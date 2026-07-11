@@ -1,16 +1,25 @@
 import express from "express";
 import AdminForth from "adminforth";
 import usersResource from "./resources/adminuser.js";
+import chainsResource from "./resources/chains.js";
 import blockchainsResource from "./resources/blockchains.js";
+import coinsResource from "./resources/coins.js";
 import tokensResource from "./resources/tokens.js";
 import transactionsResource from "./resources/transactions.js";
 import sweepingSessionsResource from "./resources/sweeping_sessions.js";
 import sweepsResource from "./resources/sweeps.js";
 import walletsResource from "./resources/wallets.js";
+import walletMetaResource from "./resources/wallet_meta.js";
+import walletSyncCursorsResource from "./resources/wallet_sync_cursors.js";
 import { fileURLToPath } from "url";
 import path from "path";
+import { initInternalApi } from "./api/fiatless.js";
+import { initSweepingFlowApi } from "./api/sweepingFlow.js";
+import { initSweepingApi } from "./api/sweeping.js";
 
 const ADMIN_BASE_URL = "/admin";
+const appMode =
+  process.env.MODE?.toLowerCase() === "mainnet" ? "mainnet" : "testnet";
 
 export const admin = new AdminForth({
   baseUrl: ADMIN_BASE_URL,
@@ -18,7 +27,7 @@ export const admin = new AdminForth({
     usersResourceId: "admin_users",
     usernameField: "email",
     passwordHashField: "password_hash",
-    rememberMeDays: 30,
+    rememberMeDuration: "30d",
     loginBackgroundImage: "@@/assets/login-background.png",
   },
   customization: {
@@ -30,6 +39,16 @@ export const admin = new AdminForth({
     timeFormat: "HH:mm a",
     showBrandNameInSidebar: true,
     emptyFieldPlaceholder: "-",
+    globalInjections: {
+      header: [
+        {
+          file: "@@/ModeBadge.vue",
+          meta: {
+            mode: appMode,
+          },
+        },
+      ],
+    },
     styles: {
       colors: {
         light: {
@@ -51,23 +70,27 @@ export const admin = new AdminForth({
   ],
   resources: [
     usersResource,
+    chainsResource,
     blockchainsResource,
+    coinsResource,
     tokensResource,
     transactionsResource,
     sweepingSessionsResource,
     sweepsResource,
     walletsResource,
+    walletMetaResource,
+    walletSyncCursorsResource,
   ],
   menu: [
     {
-      label: "Blockchains",
+      label: "Chains",
       icon: "hugeicons:blockchain-04",
-      resourceId: "blockchains",
+      resourceId: "chains",
     },
     {
-      label: "Tokens",
+      label: "Coins",
       icon: "token:btc",
-      resourceId: "tokens",
+      resourceId: "coins",
     },
     {
       label: "Transactions",
@@ -84,6 +107,11 @@ export const admin = new AdminForth({
       icon: "flowbite:wallet-solid",
       resourceId: "wallets",
     },
+    {
+      label: "Wallet Sync",
+      icon: "hugeicons:refresh",
+      resourceId: "wallet_sync_cursors",
+    },
     { type: "heading", label: "SYSTEM" },
     {
       label: "Users",
@@ -96,6 +124,10 @@ export const admin = new AdminForth({
 if (fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const app = express();
   app.use(express.json());
+
+  initInternalApi(app, admin);
+  initSweepingFlowApi(admin);
+  initSweepingApi(admin);
 
   const port = 3500;
 

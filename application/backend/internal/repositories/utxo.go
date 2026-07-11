@@ -28,34 +28,37 @@ func (r *SQLUTXORepository) GetUTXOsByWalletAddresses(ctx context.Context, walle
 	var utxos []models.UTXO
 	result := r.db.WithContext(ctx).Model(&models.UTXO{}).Preload("Transaction").Where("address IN ?", walletAddresses).Find(&utxos)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("get utxos by wallet addresses", result.Error)
 	}
 	return utxos, nil
 }
 
 func (r *SQLUTXORepository) DeleteUTXOByTxIDWithVout(ctx context.Context, txID string, vout int) error {
-	var transaction models.Transaction
-	err := r.db.WithContext(ctx).Where("tx_id = ?", txID).First(&transaction).Error
-	if err != nil {
-		return err
-	}
-
-	return r.db.WithContext(ctx).Model(&models.UTXO{}).Where("transaction_id = ? AND vout = ?", transaction.ID, vout).Delete(&models.UTXO{}).Error
+	// The lookup and the delete are run in one transaction so the UTXO can't be
+	// resolved against a transaction row that changes underneath the delete.
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var transaction models.Transaction
+		if err := tx.Where("tx_id = ?", txID).First(&transaction).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.UTXO{}).Where("transaction_id = ? AND vout = ?", transaction.ID, vout).Delete(&models.UTXO{}).Error
+	})
+	return wrap("delete utxo by tx id and vout", err)
 }
 
 func (r *SQLUTXORepository) DeleteUTXO(ctx context.Context, utxo *models.UTXO) error {
-	return r.db.WithContext(ctx).Delete(utxo).Error
+	return wrap("delete utxo", r.db.WithContext(ctx).Delete(utxo).Error)
 }
 
 func (r *SQLUTXORepository) CreateUTXO(ctx context.Context, utxo *models.UTXO) error {
-	return r.db.WithContext(ctx).Create(utxo).Error
+	return wrap("create utxo", r.db.WithContext(ctx).Create(utxo).Error)
 }
 
 func (r *SQLUTXORepository) GetBalance(ctx context.Context, address string) (*decimal.Decimal, error) {
 	var balance decimal.Decimal
 	err := r.db.WithContext(ctx).Model(&models.UTXO{}).Where("address = ?", address).Select("COALESCE(SUM(amount), 0)").Scan(&balance).Error
 	if err != nil {
-		return nil, err
+		return nil, wrap("utxo balance", err)
 	}
 	return &balance, nil
 }

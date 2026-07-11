@@ -24,9 +24,9 @@ func NewSQLSweepingSessionRepository(db *gorm.DB) SweepingSessionRepository {
 }
 
 func (r *SQLSweepingSessionRepository) CreateSweepingSession(ctx context.Context, sweepingSession *models.SweepingSession) (*models.SweepingSession, error) {
-	result := r.db.WithContext(ctx).Create(&sweepingSession)
+	result := r.db.WithContext(ctx).Create(sweepingSession)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("create sweeping session", result.Error)
 	}
 	return sweepingSession, nil
 }
@@ -34,7 +34,10 @@ func (r *SQLSweepingSessionRepository) CreateSweepingSession(ctx context.Context
 func (r *SQLSweepingSessionRepository) UpdateSweepingSessionStatus(ctx context.Context, sweepingSessionID uuid.UUID, status models.SweepingSessionStatus) error {
 	result := r.db.WithContext(ctx).Model(&models.SweepingSession{}).Where("id = ?", sweepingSessionID).Update("status", status)
 	if result.Error != nil {
-		return result.Error
+		return wrap("update sweeping session status", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return wrap("update sweeping session status", gorm.ErrRecordNotFound)
 	}
 	return nil
 }

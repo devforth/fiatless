@@ -1,160 +1,128 @@
 package models
 
 import (
-	bsc_address "fiatless/pkg/bsc/address"
-	ethereum_address "fiatless/pkg/ethereum/address"
-	tron_address "fiatless/pkg/tron/address"
 	"time"
+
+	"fiatless/pkg/blockchains/kernel"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/datatypes"
 )
 
-type TokenType string
-
-const (
-	TokenTypeTRC20  TokenType = "TRC-20"
-	TokenTypeTRC10  TokenType = "TRC-10"
-	TokenTypeNative TokenType = "NATIVE"
-	TokenTypeERC20  TokenType = "ERC-20"
-	TokenTypeBEP20  TokenType = "BEP-20"
+// The domain value types live in pkg/blockchains/kernel so the reusable pkg/
+// libraries can reference them without importing internal/. They are re-exported
+// here (aliases + constant re-exports) so existing persistence code keeps using
+// models.* names unchanged.
+type (
+	TokenType         = kernel.TokenType
+	BlockchainNetwork = kernel.BlockchainNetwork
+	TransactionType   = kernel.TransactionType
+	EthereumNetwork   = kernel.EthereumNetwork
+	TronNetwork       = kernel.TronNetwork
+	BSCNetwork        = kernel.BSCNetwork
+	BitcoinNetwork    = kernel.BitcoinNetwork
+	SolanaNetwork     = kernel.SolanaNetwork
+	XRPLNetwork       = kernel.XRPLNetwork
 )
 
-type BlockchainNetwork string
-
-type TransactionType string
-
 const (
-	TransactionTypeDeposit  TransactionType = "DEPOSIT"
-	TransactionTypeWithdraw TransactionType = "WITHDRAW"
-	TransactionTypeTransfer TransactionType = "TRANSFER"
+	TokenTypeTRC20  = kernel.TokenTypeTRC20
+	TokenTypeTRC10  = kernel.TokenTypeTRC10
+	TokenTypeNative = kernel.TokenTypeNative
+	TokenTypeERC20  = kernel.TokenTypeERC20
+	TokenTypeBEP20  = kernel.TokenTypeBEP20
+
+	TransactionTypeDeposit  = kernel.TransactionTypeDeposit
+	TransactionTypeWithdraw = kernel.TransactionTypeWithdraw
+	TransactionTypeTransfer = kernel.TransactionTypeTransfer
+
+	TronTestnetNile        = kernel.TronTestnetNile
+	EthereumTestnetSepolia = kernel.EthereumTestnetSepolia
+	BSCTestnet             = kernel.BSCTestnet
+	TronMainnet            = kernel.TronMainnet
+	EthereumMainnet        = kernel.EthereumMainnet
+	BSCMainnet             = kernel.BSCMainnet
+	BitcoinSignet          = kernel.BitcoinSignet
+	BitcoinMainnet         = kernel.BitcoinMainnet
+	SolanaDevnet           = kernel.SolanaDevnet
+	SolanaMainnet          = kernel.SolanaMainnet
+	XRPLTestnet            = kernel.XRPLTestnet
+	XRPLMainnet            = kernel.XRPLMainnet
 )
-
-type EthereumNetwork BlockchainNetwork
-type TronNetwork BlockchainNetwork
-type BSCNetwork BlockchainNetwork
-type BitcoinNetwork BlockchainNetwork
-type SolanaNetwork BlockchainNetwork
-type XRPLNetwork BlockchainNetwork
-
-const (
-	TronTestnetNile        TronNetwork     = "NILE"
-	EthereumTestnetSepolia EthereumNetwork = "SEPOLIA"
-	BSCTestnet             BSCNetwork      = "TESTNET"
-	TronMainnet            TronNetwork     = "MAINNET"
-	EthereumMainnet        EthereumNetwork = "MAINNET"
-	BSCMainnet             BSCNetwork      = "MAINNET"
-	BitcoinSignet          BitcoinNetwork  = "SIGNET"
-	BitcoinMainnet         BitcoinNetwork  = "MAINNET"
-	SolanaDevnet           SolanaNetwork   = "DEVNET"
-	SolanaMainnet          SolanaNetwork   = "MAINNET"
-	XRPLTestnet            XRPLNetwork     = "TESTNET"
-	XRPLMainnet            XRPLNetwork     = "MAINNET"
-)
-
-type TronWalletBalance struct {
-	TRXBalance         decimal.Decimal `json:"trx_balance"`
-	AvailableEnergy    int64           `json:"available_energy"`
-	TotalEnergy        int64           `json:"total_energy"`
-	AvailableBandwidth int64           `json:"available_bandwidth"`
-	TotalBandwidth     int64           `json:"total_bandwidth"`
-	TRC20Balances      []TRC20Balance  `json:"trc20_balances"`
-	TRC10Balances      []TRC10Balance  `json:"trc10_balances"`
-}
-
-type EthereumWalletBalance struct {
-	ETHBalance    decimal.Decimal `json:"eth_balance"`
-	ERC20Balances []ERC20Balance  `json:"erc20_balances"`
-}
-
-type BitcoinWalletBalance struct {
-	Balance decimal.Decimal `json:"btc_balance"`
-}
-
-type BSCWalletBalance struct {
-	BNBBalance    decimal.Decimal `json:"bnb_balance"`
-	BEP20Balances []BEP20Balance  `json:"bep20_balances"`
-}
-
-type XRPLWalletBalance struct {
-	Balance string `json:"xrp_balance"`
-}
-
-type SolanaWalletBalance struct {
-	SOLBalance decimal.Decimal `json:"sol_balance"`
-}
-
-type BEP20Balance struct {
-	ContractAddress bsc_address.BSCAddress `json:"contract_address"`
-	Balance         decimal.Decimal        `json:"balance"`
-}
-
-type ERC20Balance struct {
-	ContractAddress ethereum_address.EthereumAddress `json:"contract_address"`
-	Balance         decimal.Decimal                  `json:"balance"`
-}
-
-type TRC20Balance struct {
-	ContractAddress tron_address.TronAddress `json:"contract_address"`
-	Balance         decimal.Decimal          `json:"balance"`
-}
-
-type TRC10Balance struct {
-	TokenID string          `json:"token_id"`
-	Balance decimal.Decimal `json:"balance"`
-}
-
-type WithdrawResponse struct {
-	TransactionID string `json:"transaction_id"`
-	Result        bool   `json:"result"`
-	Code          string `json:"code"`
-	Message       string `json:"message"`
-}
-
-type BSCWithdrawRequest struct {
-	ContractAddress *bsc_address.BSCAddress `json:"contract_address,omitempty"`
-	PrivateKey      string                  `json:"private_key"`
-	ToAddress       bsc_address.BSCAddress  `json:"to_address"`
-	Amount          decimal.Decimal         `json:"amount"`
-}
-
-type BSCWithdrawResponse struct {
-	TransactionID string `json:"transaction_id"`
-}
-
-type BitcoinWithdrawResponse struct {
-	TransactionID string `json:"transaction_id"`
-}
 
 //**** SQL Models ****//
 
-type Token struct {
-	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
-	TokenID      *string
-	Type         TokenType
-	Name         string
-	Symbol       string
-	IsActive     bool
-	BlockchainID uuid.UUID `gorm:"type:uuid"`
-	LogoURL      string
-	YahooSymbol  string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
+// Coin is the logical asset identity (e.g. USDT). Display metadata lives here
+// once; the per-network deployments live in Tokens, which share this Coin's ID
+// via Token.CoinID. External systems use Coin.ID as the stable cross-chain
+// asset identifier.
+type Coin struct {
+	ID          uuid.UUID `gorm:"type:uuid;primary_key"`
+	Code        string    `gorm:"uniqueIndex"`
+	Name        string
+	Symbol      string
+	LogoURL     string
+	YahooSymbol string
+	IsActive    bool
+	Meta        *datatypes.JSON `gorm:"type:jsonb"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Tokens      []Token `gorm:"foreignKey:CoinID"`
 }
 
+// Chain is the logical blockchain family (e.g. Tron). The concrete networks
+// (Tron MAINNET, Tron NILE) are Blockchain rows that point back here via
+// Blockchain.ChainID. NativeCoinID is the chain's native asset (TRX, ETH, …).
+//
+// Naming: Chain = logical family; Blockchain = concrete network. Keep that
+// distinction in mind — the two are easy to confuse.
+type Chain struct {
+	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
+	Code         string    `gorm:"uniqueIndex"`
+	Name         string
+	Symbol       string
+	NativeCoinID *uuid.UUID `gorm:"type:uuid"`
+	LogoURL      string
+	IsActive     bool
+	Meta         *datatypes.JSON `gorm:"type:jsonb"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Networks     []Blockchain `gorm:"foreignKey:ChainID"`
+}
+
+type Token struct {
+	ID              uuid.UUID `gorm:"type:uuid;primary_key"`
+	CoinID          uuid.UUID `gorm:"type:uuid"`
+	ContractAddress *string
+	Type            TokenType
+	Name            string
+	Symbol          string
+	Decimals        int
+	BlockchainID    uuid.UUID `gorm:"type:uuid"`
+	LogoURL         string
+	YahooSymbol     string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Blockchain      Blockchain `gorm:"foreignKey:BlockchainID"`
+	Coin            Coin       `gorm:"foreignKey:CoinID"`
+}
+
+// Blockchain is a concrete network of a Chain (e.g. Tron MAINNET). ChainID
+// links it to its logical parent; see Chain for the naming distinction.
 type Blockchain struct {
 	ID          uuid.UUID `gorm:"type:uuid;primary_key"`
+	ChainID     uuid.UUID `gorm:"type:uuid"`
 	Name        string
 	Symbol      string
 	Network     BlockchainNetwork
-	IsActive    bool
 	LogoURL     string
 	ExplorerURL string
+	Meta        *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	Tokens      []Token `gorm:"foreignKey:BlockchainID"`
+	Chain       Chain   `gorm:"foreignKey:ChainID"`
 }
 
 type BlockchainParse struct {
@@ -197,6 +165,35 @@ type Transaction struct {
 	UpdatedAt time.Time
 }
 
+// WalletSyncCursor remembers how far the wallet history sync engine
+// (internal/walletsync) has consumed one provider stream for one wallet — and,
+// for token streams, one token contract. The ledger stays in Transaction; a
+// cursor row is engine-internal resume state: position, last error, and when
+// the wallet's initial backfill finished. Which position fields are used
+// depends on the stream: EVM streams advance by block number, Tron streams by
+// block timestamp, signature/marker-paginated chains by tx id or page token.
+type WalletSyncCursor struct {
+	ID                  uuid.UUID `gorm:"type:uuid;primary_key"`
+	Provider            string
+	Stream              string
+	BlockchainID        uuid.UUID  `gorm:"type:uuid"`
+	Blockchain          Blockchain `gorm:"foreignKey:BlockchainID"`
+	WalletID            *uuid.UUID `gorm:"type:uuid"`
+	WalletAddress       string
+	TokenID             *uuid.UUID `gorm:"type:uuid"`
+	Token               *Token     `gorm:"foreignKey:TokenID"`
+	TokenContract       *string
+	LastBlockNumber     *int64
+	LastBlockTimestamp  *int64
+	LastTxID            *string
+	LastPageToken       *string
+	BackfillCompletedAt *time.Time
+	LastSyncedAt        *time.Time
+	LastError           *string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
 type SweepingSessionStatus string
 
 const (
@@ -237,4 +234,12 @@ type UTXO struct {
 
 func (Blockchain) TableName() string {
 	return "blockchains"
+}
+
+func (Chain) TableName() string {
+	return "chains"
+}
+
+func (Coin) TableName() string {
+	return "coins"
 }

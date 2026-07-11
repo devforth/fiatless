@@ -26,7 +26,7 @@ func (r *SQLBlockchainParseRepository) GetBlockchainParse(ctx context.Context, b
 	var blockchainParse models.BlockchainParse
 	result := r.db.WithContext(ctx).Model(&models.BlockchainParse{}).Where("blockchain_id = ?", blockchainID).First(&blockchainParse)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("get blockchain parse", result.Error)
 	}
 	return &blockchainParse, nil
 }
@@ -34,7 +34,13 @@ func (r *SQLBlockchainParseRepository) GetBlockchainParse(ctx context.Context, b
 func (r *SQLBlockchainParseRepository) UpdateBlockchainParse(ctx context.Context, blockchainID uuid.UUID, lastBlockNumber uint64) error {
 	result := r.db.WithContext(ctx).Model(&models.BlockchainParse{}).Where("blockchain_id = ?", blockchainID).Update("last_block_number", lastBlockNumber)
 	if result.Error != nil {
-		return result.Error
+		return wrap("update blockchain parse", result.Error)
+	}
+	// A zero-row update means the cursor row never existed: the caller believes
+	// progress was persisted when it was not, which silently re-scans from the
+	// start next cycle. Surface it as a not-found rather than a false success.
+	if result.RowsAffected == 0 {
+		return wrap("update blockchain parse", gorm.ErrRecordNotFound)
 	}
 	return nil
 }
@@ -44,5 +50,5 @@ func (r *SQLBlockchainParseRepository) CreateBlockchainParse(ctx context.Context
 		BlockchainID:    blockchainID,
 		LastBlockNumber: lastBlockNumber,
 	}
-	return r.db.WithContext(ctx).Create(&blockchainParse).Error
+	return wrap("create blockchain parse", r.db.WithContext(ctx).Create(&blockchainParse).Error)
 }

@@ -2,21 +2,6 @@ package wallet
 
 import "crypto/ecdsa"
 
-// WalletManager defines the common interface for all wallet managers
-type WalletManager interface {
-	// CreateWallet creates a new wallet
-	CreateWallet() (Wallet, error)
-	Init() error
-	// CreateWalletWithIndex creates a wallet at a specific index
-	CreateWalletWithIndex(addressIndex uint32) (Wallet, error)
-
-	// GetLastAddressIndex returns the last used address index
-	GetLastAddressIndex() uint32
-
-	// SetLastAddressIndex sets the last used address index
-	SetLastAddressIndex(index uint32)
-}
-
 // BaseWalletManager implements common wallet manager functionality
 type BaseWalletManager struct {
 	keyGenerator KeyGenerator

@@ -1,0 +1,15 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        pkg-no-internal:
+          list-mode: lax
+          files:
+            - "pkg/**/*.go"
+          deny:
+            - pkg: "fiatless/internal/"
+              desc: "pkg is the reusable layer; move app orchestration to internal or extract dependency-free types to pkg."

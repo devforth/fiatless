@@ -13,9 +13,10 @@ type TokenRepository interface {
 	GetTokensByTypeAndBlockchain(ctx context.Context, tokenType models.TokenType, blockchainID uuid.UUID) ([]models.Token, error)
 	GetToken(ctx context.Context, token *models.Token) (*models.Token, error)
 	GetTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
+	GetActiveTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
 	GetTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error)
-	GetAllTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
-	GetTokenByTokenID(ctx context.Context, tokenID *string) (*models.Token, error)
+	GetActiveTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error)
+	GetTokenByBlockchainAndContractAddress(ctx context.Context, blockchainID uuid.UUID, contractAddress *string) (*models.Token, error)
 	AddToken(ctx context.Context, token *models.Token) error
 }
 
@@ -29,23 +30,48 @@ func NewSQLTokenRepository(db *gorm.DB) TokenRepository {
 	}
 }
 
-func (r *SQLTokenRepository) GetToken(ctx context.Context, token *models.Token) (*models.Token, error) {
-	var tokenResult *models.Token
+func (r *SQLTokenRepository) tokensQuery(ctx context.Context, token *models.Token) *gorm.DB {
+	query := r.db.WithContext(ctx).Model(&models.Token{}).Preload("Coin")
+	if token != nil {
+		query = query.Where(token)
+	}
+	return query
+}
 
-	result := r.db.WithContext(ctx).Where(token).First(&tokenResult)
+func (r *SQLTokenRepository) activeTokensQuery(ctx context.Context, token *models.Token) *gorm.DB {
+	return r.tokensQuery(ctx, token).
+		Joins("JOIN coins ON coins.id = tokens.coin_id").
+		Where("coins.is_active = ?", true)
+}
+
+func (r *SQLTokenRepository) GetToken(ctx context.Context, token *models.Token) (*models.Token, error) {
+	var tokenResult models.Token
+
+	result := r.tokensQuery(ctx, token).First(&tokenResult)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("get token", result.Error)
 	}
 
-	return tokenResult, nil
+	return &tokenResult, nil
 }
 
 func (r *SQLTokenRepository) GetTokens(ctx context.Context, token *models.Token) ([]models.Token, error) {
 	var tokens []models.Token
 
-	result := r.db.WithContext(ctx).Where(token).Find(&tokens)
+	result := r.tokensQuery(ctx, token).Find(&tokens)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("list tokens", result.Error)
+	}
+
+	return tokens, nil
+}
+
+func (r *SQLTokenRepository) GetActiveTokens(ctx context.Context, token *models.Token) ([]models.Token, error) {
+	var tokens []models.Token
+
+	result := r.activeTokensQuery(ctx, token).Find(&tokens)
+	if result.Error != nil {
+		return nil, wrap("list active tokens", result.Error)
 	}
 
 	return tokens, nil
@@ -54,23 +80,24 @@ func (r *SQLTokenRepository) GetTokens(ctx context.Context, token *models.Token)
 func (r *SQLTokenRepository) GetTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error) {
 	var tokens []models.Token
 
-	query := r.db.WithContext(ctx).Where(token).Where("blockchain_id IN ?", blockchainIDs)
+	query := r.tokensQuery(ctx, token).Where("tokens.blockchain_id IN ?", blockchainIDs)
 
 	result := query.Find(&tokens)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("list tokens by blockchains", result.Error)
 	}
 
 	return tokens, nil
 }
 
-func (r *SQLTokenRepository) GetAllTokens(ctx context.Context, token *models.Token) ([]models.Token, error) {
+func (r *SQLTokenRepository) GetActiveTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error) {
 	var tokens []models.Token
 
-	result := r.db.WithContext(ctx).Where(token).Find(&tokens)
+	query := r.activeTokensQuery(ctx, token).Where("tokens.blockchain_id IN ?", blockchainIDs)
 
+	result := query.Find(&tokens)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("list active tokens by blockchains", result.Error)
 	}
 
 	return tokens, nil
@@ -84,10 +111,14 @@ func (r *SQLTokenRepository) GetTokensByTypeAndBlockchain(ctx context.Context, t
 	return r.GetTokens(ctx, &models.Token{Type: tokenType, BlockchainID: blockchainID})
 }
 
-func (r *SQLTokenRepository) GetTokenByTokenID(ctx context.Context, tokenID *string) (*models.Token, error) {
-	return r.GetToken(ctx, &models.Token{TokenID: tokenID})
+// GetTokenByBlockchainAndContractAddress resolves a token deployment by its
+// (blockchain, contract) pair. Scoping by blockchain is required because the
+// same contract string can appear on multiple chains (e.g. deterministic EVM
+// deployments), so a contract-only lookup is ambiguous.
+func (r *SQLTokenRepository) GetTokenByBlockchainAndContractAddress(ctx context.Context, blockchainID uuid.UUID, contractAddress *string) (*models.Token, error) {
+	return r.GetToken(ctx, &models.Token{BlockchainID: blockchainID, ContractAddress: contractAddress})
 }
 
 func (r *SQLTokenRepository) AddToken(ctx context.Context, token *models.Token) error {
-	return r.db.WithContext(ctx).Create(token).Error
+	return wrap("add token", r.db.WithContext(ctx).Create(token).Error)
 }

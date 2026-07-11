@@ -22,9 +22,9 @@ func NewSQLSweepRepository(db *gorm.DB) SweepRepository {
 }
 
 func (r *SQLSweepRepository) CreateSweep(ctx context.Context, sweep *models.Sweep) (*models.Sweep, error) {
-	result := r.db.WithContext(ctx).Create(&sweep)
+	result := r.db.WithContext(ctx).Create(sweep)
 	if result.Error != nil {
-		return nil, result.Error
+		return nil, wrap("create sweep", result.Error)
 	}
 	return sweep, nil
 }

@@ -1,24 +1,58 @@
--- Create blockchains table first since it's referenced by other tables
-CREATE TABLE IF NOT EXISTS blockchains (
+-- Logical asset identity (one row per coin, e.g. USDT). Created first because
+-- chains.native_coin_id and tokens.coin_id reference it.
+CREATE TABLE IF NOT EXISTS coins (
     id UUID PRIMARY KEY,
+    code VARCHAR(100) NOT NULL UNIQUE,
     name VARCHAR(255) NOT NULL,
     symbol VARCHAR(50) NOT NULL,
-    network VARCHAR(50),
-    is_active BOOLEAN NOT NULL DEFAULT false,
     logo_url TEXT,
-    explorer_url TEXT,
+    yahoo_symbol VARCHAR(50),
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    meta JSONB,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Create tokens table with foreign key to blockchains
+-- Logical blockchain identity (one row per chain family, e.g. Tron). The
+-- concrete networks live in the blockchains table below and point back here.
+CREATE TABLE IF NOT EXISTS chains (
+    id UUID PRIMARY KEY,
+    code VARCHAR(100) NOT NULL UNIQUE,
+    name VARCHAR(255) NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    native_coin_id UUID REFERENCES coins(id),
+    logo_url TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    meta JSONB,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Concrete network of a chain (e.g. Tron MAINNET). Referenced by tokens and
+-- other tables; chain_id links it to its logical parent.
+CREATE TABLE IF NOT EXISTS blockchains (
+    id UUID PRIMARY KEY,
+    chain_id UUID NOT NULL REFERENCES chains(id),
+    name VARCHAR(255) NOT NULL,
+    symbol VARCHAR(50) NOT NULL,
+    network VARCHAR(50),
+    logo_url TEXT,
+    explorer_url TEXT,
+    meta JSONB,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Concrete on-chain deployment of a coin. coin_id is the logical asset;
+-- blockchain_id is the network it lives on.
 CREATE TABLE IF NOT EXISTS tokens (
     id UUID PRIMARY KEY,
-    token_id VARCHAR(255),
+    coin_id UUID NOT NULL REFERENCES coins(id),
+    contract_address VARCHAR(255),
     type VARCHAR(50),
     name VARCHAR(255) NOT NULL,
     symbol VARCHAR(50) NOT NULL,
-    is_active BOOLEAN NOT NULL DEFAULT false,
+    decimals INTEGER NOT NULL,
     blockchain_id UUID NOT NULL REFERENCES blockchains(id),
     logo_url TEXT,
     yahoo_symbol VARCHAR(50),
@@ -111,6 +145,19 @@ CREATE TABLE IF NOT EXISTS admin_users (
 
 CREATE INDEX idx_tokens_blockchain_id ON tokens(blockchain_id);
 CREATE INDEX idx_tokens_symbol ON tokens(symbol);
-CREATE INDEX idx_tokens_token_id ON tokens(token_id);
+CREATE INDEX idx_tokens_contract_address ON tokens(contract_address);
+CREATE INDEX idx_tokens_coin_id ON tokens(coin_id);
+CREATE INDEX idx_blockchains_chain_id ON blockchains(chain_id);
+-- One deployment per (network, contract); native coins (NULL contract) are
+-- unique per network via the empty-string coalesce.
+CREATE UNIQUE INDEX uq_tokens_blockchain_contract
+    ON tokens(blockchain_id, COALESCE(contract_address, ''));
+-- One row per concrete network of a chain.
+CREATE UNIQUE INDEX uq_blockchains_chain_network
+    ON blockchains(chain_id, network);
 CREATE INDEX idx_wallets_address ON wallets(address);
 CREATE INDEX idx_wallets_meta_blockchain_main_wallet ON wallet_meta(blockchain_id, main_wallet);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_dedup
+    ON transactions (tx_id, token_id, to_address, amount);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_wallets_meta_index
+    ON wallets (meta_id, "index");

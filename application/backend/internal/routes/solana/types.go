@@ -1,7 +1,7 @@
 package solana
 
 import (
-	"fiatless/pkg/solana/address"
+	"fiatless/pkg/blockchains/solana/address"
 
 	"github.com/shopspring/decimal"
 )

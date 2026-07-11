@@ -3,12 +3,12 @@ package solana
 import (
 	"context"
 	"errors"
+	"fmt"
+
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	solana_service "fiatless/internal/services/solana"
-	"fiatless/pkg/solana"
-	"log"
+	"fiatless/internal/wallets/solana"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,22 +18,19 @@ import (
 
 type BlocksTask struct {
 	BlockchainID  uuid.UUID
-	service       *solana_service.Service
 	walletManager *solana.WalletManager
 	repositories  *repositories.Repositories
 }
 
-func NewBlocksTask(blockchainID uuid.UUID, service *solana_service.Service, walletManager *solana.WalletManager, repositories *repositories.Repositories) *BlocksTask {
+func NewBlocksTask(blockchainID uuid.UUID, walletManager *solana.WalletManager, repositories *repositories.Repositories) *BlocksTask {
 	return &BlocksTask{
 		BlockchainID:  blockchainID,
-		service:       service,
 		walletManager: walletManager,
 		repositories:  repositories,
 	}
 }
 
 func (t *BlocksTask) Do(ctx context.Context) error {
-	log.Println("SolanaBlocks: fetching addresses")
 	wallets, err := t.walletManager.GetAllAddresses()
 	if err != nil {
 		return err
@@ -56,26 +53,35 @@ func (t *BlocksTask) Do(ctx context.Context) error {
 	network := constants.GetSolanaNetByBlockchainID(t.BlockchainID)
 	// Resolve native SOL token ID from DB (BlockchainID + Native type)
 	nativeToken := constants.GetSolanaTokenID(network)
+	nativeTokenID, err := uuid.Parse(nativeToken)
+	if err != nil {
+		return fmt.Errorf("parse solana token id: %w", err)
+	}
 
-	// Call service to parse blocks
-	resp, err := t.service.ParseBlocks(wallets, nativeToken, lastBlockNumber)
+	// Call client to parse blocks
+	resp, err := t.walletManager.Client.ParseBlocks(ctx, wallets, nativeToken, lastBlockNumber)
 	if err != nil {
 		return err
 	}
 
 	// Persist deposits as transactions
 	for _, dep := range resp.Deposits {
-		amt, _ := decimal.NewFromString(dep.Amount)
-		t.repositories.Transaction.CreateTransaction(ctx, &models.Transaction{
+		amt, err := decimal.NewFromString(dep.Amount)
+		if err != nil {
+			return fmt.Errorf("parse solana deposit amount for tx %s: %w", dep.TxID, err)
+		}
+		if err := t.repositories.Transaction.CreateTransaction(ctx, &models.Transaction{
 			ID:        uuid.New(),
 			TxID:      dep.TxID,
-			TokenID:   uuid.MustParse(nativeToken),
+			TokenID:   nativeTokenID,
 			ToAddress: dep.ToAddress,
 			Amount:    amt,
 			Fee:       decimal.Zero,
 			Type:      models.TransactionTypeDeposit,
 			CreatedAt: time.Unix(dep.Timestamp, 0),
-		})
+		}); err != nil {
+			return fmt.Errorf("create solana deposit transaction %s: %w", dep.TxID, err)
+		}
 	}
 
 	// Update last parsed block number

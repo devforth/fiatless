@@ -22,6 +22,17 @@ export default {
       delete: false,
       create: false,
     },
+    // The show page is fully replaced by the custom money-flow panel below.
+    // Every column is hidden from `show` so AdminForth renders no default field
+    // card (it only renders the card when at least one column has showIn.show).
+    pageInjections: {
+      list: {
+        beforeActionButtons: "@@/RunSweeping.vue",
+      },
+      show: {
+        bottom: "@@/SweepingSessionFlow.vue",
+      },
+    },
   },
   columns: [
     {
@@ -30,6 +41,7 @@ export default {
       type: AdminForthDataTypes.STRING,
       fillOnCreate: ({ initialRecord, adminUser }) => randomUUID(),
       showIn: {
+        show: false,
         edit: false,
         create: false,
       },
@@ -42,11 +54,22 @@ export default {
     {
       name: "token_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { all: false },
+      foreignResource: {
+        resourceId: "tokens",
+      },
+      showIn: {
+        show: false,
+        list: true,
+        filter: true,
+        edit: false,
+        create: false,
+      },
     },
     {
+      // DB column is DECIMAL(38,18); it was previously mistyped as BOOLEAN, which
+      // made the connector coerce the threshold to `true`/`false`.
       name: "min_amount_threshold",
-      type: AdminForthDataTypes.BOOLEAN,
+      type: AdminForthDataTypes.DECIMAL,
       showIn: { all: false },
     },
     {
@@ -62,6 +85,9 @@ export default {
     {
       name: "created_at",
       type: AdminForthDataTypes.DATETIME,
+      showIn: {
+        show: false,
+      },
     },
   ],
 } as AdminForthResourceInput;

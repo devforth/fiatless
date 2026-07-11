@@ -1,0 +1,223 @@
+// Package tronscan is a thin client for the public Tronscan API
+// (https://docs.tronscan.org). It serves the wallet history sync's two Tron
+// streams: TRC20 transfer events and native TRX transfers. Transport concerns
+// only — rate limiting, auth header, decoding; no wallet or ledger knowledge.
+package tronscan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"fiatless/pkg/httpclient"
+)
+
+const DefaultBaseURL = "https://apilist.tronscanapi.com"
+
+// apiKeyHeader is Tronscan's auth header. The key raises rate limits; requests
+// work without one.
+const apiKeyHeader = "TRON-PRO-API-KEY"
+
+var ErrRateLimited = errors.New("tronscan: rate limited")
+
+type Client struct {
+	baseURL string
+	apiKey  string
+	http    *http.Client
+}
+
+// NewClient builds a Tronscan client. baseURL "" means the public endpoint;
+// rps <= 0 disables client-side rate limiting; base nil uses
+// http.DefaultTransport.
+func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
+	return &Client{
+		baseURL: baseURL,
+		apiKey:  apiKey,
+		http: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: httpclient.NewRateLimitedTransport(rps, base),
+		},
+	}
+}
+
+// TokenInfo is the embedded token metadata of a TRC20 transfer row.
+type TokenInfo struct {
+	TokenDecimal int `json:"tokenDecimal"`
+}
+
+// TRC20Transfer is one row of /api/token_trc20/transfers.
+type TRC20Transfer struct {
+	TransactionID   string    `json:"transaction_id"`
+	Block           int64     `json:"block"`
+	BlockTS         int64     `json:"block_ts"` // milliseconds
+	FromAddress     string    `json:"from_address"`
+	ToAddress       string    `json:"to_address"`
+	Quant           string    `json:"quant"` // raw integer amount
+	ContractAddress string    `json:"contract_address"`
+	Confirmed       bool      `json:"confirmed"`
+	Revert          bool      `json:"revert"`
+	ContractRet     string    `json:"contractRet"`
+	FinalResult     string    `json:"finalResult"`
+	EventType       string    `json:"event_type"`
+	TokenInfo       TokenInfo `json:"tokenInfo"`
+}
+
+// TRC20Page is one page of TRC20 transfers plus the window's total row count.
+type TRC20Page struct {
+	Total     int64
+	Transfers []TRC20Transfer
+}
+
+// ListTRC20Transfers returns one newest-first page of the wallet's transfers
+// for one TRC20 contract. startTS/endTS bound the window in milliseconds
+// (0 means unbounded); start is the page offset.
+func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract string, startTS, endTS int64, start, limit int) (TRC20Page, error) {
+	q := url.Values{
+		"relatedAddress":   {address},
+		"contract_address": {contract},
+		"start":            {strconv.Itoa(start)},
+		"limit":            {strconv.Itoa(limit)},
+		"sort":             {"-timestamp"},
+		"count":            {"true"},
+	}
+	if startTS > 0 {
+		q.Set("start_timestamp", strconv.FormatInt(startTS, 10))
+	}
+	if endTS > 0 {
+		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
+	}
+
+	var envelope struct {
+		Total int64 `json:"total"`
+		// The documented field is token_transfers; some deployments answer
+		// with data. Accept either.
+		TokenTransfers []TRC20Transfer `json:"token_transfers"`
+		Data           []TRC20Transfer `json:"data"`
+	}
+	if err := c.get(ctx, "/api/token_trc20/transfers", q, &envelope); err != nil {
+		return TRC20Page{}, err
+	}
+	transfers := envelope.TokenTransfers
+	if len(transfers) == 0 {
+		transfers = envelope.Data
+	}
+	return TRC20Page{Total: envelope.Total, Transfers: transfers}, nil
+}
+
+// TRXTransfer is one row of /api/transfer/trx. Older deployments name a few
+// fields differently; both spellings decode.
+type TRXTransfer struct {
+	Hash           string      `json:"hash"`
+	Block          int64       `json:"block"`
+	BlockTimestamp int64       `json:"block_timestamp"` // milliseconds
+	Timestamp      int64       `json:"timestamp"`       // legacy spelling
+	From           string      `json:"from"`
+	To             string      `json:"to"`
+	LegacyFrom     string      `json:"transferFromAddress"`
+	LegacyTo       string      `json:"transferToAddress"`
+	Amount         json.Number `json:"amount"` // SUN (10^-6 TRX)
+	Confirmed      bool        `json:"confirmed"`
+	Revert         bool        `json:"revert"`
+	ContractRet    string      `json:"contract_ret"`
+	ContractType   string      `json:"contract_type"`
+	Direction      int         `json:"direction"`
+	Decimals       int         `json:"decimals"`
+}
+
+// TimestampMS returns the row timestamp in milliseconds, whichever spelling
+// the API used.
+func (t TRXTransfer) TimestampMS() int64 {
+	if t.BlockTimestamp > 0 {
+		return t.BlockTimestamp
+	}
+	return t.Timestamp
+}
+
+// Sender returns the from address, whichever spelling the API used.
+func (t TRXTransfer) Sender() string {
+	if t.From != "" {
+		return t.From
+	}
+	return t.LegacyFrom
+}
+
+// Recipient returns the to address, whichever spelling the API used.
+func (t TRXTransfer) Recipient() string {
+	if t.To != "" {
+		return t.To
+	}
+	return t.LegacyTo
+}
+
+// TRXPage is one page of native TRX transfers plus the total row count.
+type TRXPage struct {
+	Total     int64
+	Transfers []TRXTransfer
+}
+
+// ListTRXTransfers returns one newest-first page of the wallet's native TRX
+// transfers. startTS/endTS bound the window in milliseconds (0 = unbounded).
+func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TRXPage, error) {
+	q := url.Values{
+		"address":    {address},
+		"start":      {strconv.Itoa(start)},
+		"limit":      {strconv.Itoa(limit)},
+		"direction":  {"0"},
+		"reverse":    {"true"},
+		"fee":        {"true"},
+		"db_version": {"1"},
+	}
+	if startTS > 0 {
+		q.Set("start_timestamp", strconv.FormatInt(startTS, 10))
+	}
+	if endTS > 0 {
+		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
+	}
+
+	var envelope struct {
+		Total int64         `json:"total"`
+		Data  []TRXTransfer `json:"data"`
+	}
+	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {
+		return TRXPage{}, err
+	}
+	return TRXPage{Total: envelope.Total, Transfers: envelope.Data}, nil
+}
+
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return fmt.Errorf("tronscan %s: build request: %w", path, err)
+	}
+	if c.apiKey != "" {
+		req.Header.Set(apiKeyHeader, c.apiKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("tronscan %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("%w (%s, HTTP %s)", ErrRateLimited, path, resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("tronscan %s: HTTP %s", path, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return fmt.Errorf("tronscan %s: read response: %w", path, err)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("tronscan %s: malformed response: %w", path, err)
+	}
+	return nil
+}

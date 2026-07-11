@@ -1,7 +1,7 @@
 package tron
 
 import (
-	"fiatless/pkg/tron/address"
+	"fiatless/pkg/blockchains/tron/address"
 
 	"github.com/shopspring/decimal"
 )
@@ -20,9 +20,9 @@ type CreateWalletResponse struct {
 }
 
 type WithdrawRequestBody struct {
-	Address string `json:"address"`
-	Amount  string `json:"amount"`
-	Token   string `json:"token,omitempty"`
+	Address         string `json:"address"`
+	Amount          string `json:"amount"`
+	ContractAddress string `json:"contractAddress,omitempty"`
 }
 
 type WithdrawRequest struct {
@@ -30,8 +30,9 @@ type WithdrawRequest struct {
 }
 
 type StartSweepingRequestBody struct {
-	MinAmount *decimal.Decimal `json:"min_amount,omitempty"`
-	TokenID   string           `json:"token_id"`
+	MinAmount    *decimal.Decimal `json:"min_amount,omitempty"`
+	TokenID      string           `json:"token_id"`
+	TargetWallet string           `json:"target_wallet,omitempty"`
 }
 
 type StartSweepingRequest struct {
@@ -53,11 +54,4 @@ type GetBalanceRequest struct {
 	IncludeResources bool   `in:"query=include_resources"`
 	IncludeTRC20     bool   `in:"query=include_trc20"`
 	IncludeTRC10     bool   `in:"query=include_trc10"`
-}
-
-type GetMainWalletBalanceRequest struct {
-	IncludeTRX       bool `in:"query=include_trx"`
-	IncludeResources bool `in:"query=include_resources"`
-	IncludeTRC20     bool `in:"query=include_trc20"`
-	IncludeTRC10     bool `in:"query=include_trc10"`
 }

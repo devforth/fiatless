@@ -2,24 +2,95 @@ package constants
 
 import (
 	"context"
+	"errors"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
-// InitDatabaseData initializes all blockchain and token data using code instead of SQL
+// InitDatabaseData initializes all reference data using code instead of SQL.
+//
+// Seeding runs in dependency order: coins and chains are the logical parents,
+// then the concrete blockchain networks (which reference chains) and token
+// deployments (which reference coins and blockchains). Every step is an
+// idempotent upsert keyed by deterministic UUID, so re-running is safe.
 func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) error {
-	// Initialize blockchains first
+	if err := initCoins(ctx, repos); err != nil {
+		return err
+	}
+	if err := initChains(ctx, repos); err != nil {
+		return err
+	}
 	if err := initBlockchains(ctx, repos); err != nil {
 		return err
 	}
-
-	// Initialize tokens
 	if err := initTokens(ctx, repos); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// initCoins seeds one logical coin row per Coin in the registry. IDs are derived
+// from each coin's immutable Code.
+func initCoins(ctx context.Context, repos *repositories.Repositories) error {
+	for _, coin := range Coins {
+		c := models.Coin{
+			ID:          coin.CoinID(),
+			Code:        coin.Code,
+			Name:        coin.Name,
+			Symbol:      coin.Symbol,
+			LogoURL:     coin.LogoURL,
+			YahooSymbol: coin.YahooSymbol,
+			IsActive:    coin.IsActive,
+			CreatedAt:   time.Now(),
+			UpdatedAt:   time.Now(),
+		}
+
+		existing, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: c.ID})
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if existing == nil {
+			if err := repos.Coin.AddCoin(ctx, &c); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// initChains seeds one logical chain row per ChainInfo, linking each to its
+// native coin. IDs are derived from each chain's Code.
+func initChains(ctx context.Context, repos *repositories.Repositories) error {
+	for _, chain := range Chains {
+		nativeCoinID := chain.NativeCoinID()
+		c := models.Chain{
+			ID:           chain.ChainID(),
+			Code:         chain.Code,
+			Name:         chain.Name,
+			Symbol:       chain.Symbol,
+			NativeCoinID: &nativeCoinID,
+			LogoURL:      chain.LogoURL,
+			IsActive:     true,
+			CreatedAt:    time.Now(),
+			UpdatedAt:    time.Now(),
+		}
+
+		existing, err := repos.Chain.GetChain(ctx, &models.Chain{ID: c.ID})
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if existing == nil {
+			if err := repos.Chain.AddChain(ctx, &c); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil
@@ -33,7 +104,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Tron",
 			Symbol:      "TRX",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -44,7 +114,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Tron",
 			Symbol:      "TRX",
 			Network:     "NILE",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -55,7 +124,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Ethereum",
 			Symbol:      "ETH",
 			Network:     "SEPOLIA",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -66,7 +134,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Ethereum",
 			Symbol:      "ETH",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -77,7 +144,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Binance Smart Chain",
 			Symbol:      "BSC",
 			Network:     "TESTNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -88,7 +154,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Binance Smart Chain",
 			Symbol:      "BSC",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -99,7 +164,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Bitcoin",
 			Symbol:      "BTC",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -110,7 +174,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Bitcoin",
 			Symbol:      "BTC",
 			Network:     "SIGNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -121,7 +184,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Solana",
 			Symbol:      "SOL",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -132,7 +194,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "Solana",
 			Symbol:      "SOL",
 			Network:     "DEVNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -143,7 +204,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "XRPL",
 			Symbol:      "XRP",
 			Network:     "MAINNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -154,7 +214,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Name:        "XRPL",
 			Symbol:      "XRP",
 			Network:     "TESTNET",
-			IsActive:    true,
 			LogoURL:     "",
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
@@ -163,9 +222,16 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	}
 
 	for _, blockchain := range blockchains {
+		// Link each concrete network to its logical chain.
+		chainID, ok := ChainIDForBlockchain(blockchain.ID.String())
+		if !ok {
+			return fmt.Errorf("no logical chain mapped for blockchain %s (%s %s)", blockchain.ID, blockchain.Name, blockchain.Network)
+		}
+		blockchain.ChainID = chainID
+
 		// Check if blockchain already exists
 		existing, err := repos.Blockchain.GetBlockchainByID(ctx, blockchain.ID)
-		if err != nil && err != gorm.ErrRecordNotFound {
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 		if existing == nil {
@@ -178,256 +244,43 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	return nil
 }
 
-// initTokens creates all token records
+// initTokens creates one token row per Coin deployment. The Coins registry is
+// the single source of truth; each row's ID is derived from its blockchain and
+// contract address, so this seed and every runtime lookup agree without any
+// hand-maintained ID constants.
 func initTokens(ctx context.Context, repos *repositories.Repositories) error {
-	tokens := []models.Token{
-		// Native tokens
-		{
-			ID:           uuid.MustParse(TronMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Tron",
-			Symbol:       "TRX",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(TronMainnetBlockchainID),
-			IsActive:     false,
-			LogoURL:      "/static/trx.svg",
-			YahooSymbol:  "TRX-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(TronNileNativeTokenID),
-			TokenID:      nil,
-			Name:         "Tron",
-			Symbol:       "TRX",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(TronNileBlockchainID),
-			IsActive:     false,
-			LogoURL:      "/static/trx.svg",
-			YahooSymbol:  "TRX-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(EthereumMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Ethereum",
-			Symbol:       "ETH",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(EthereumMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/eth.svg",
-			YahooSymbol:  "ETH-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(EthereumSepoliaNativeTokenID),
-			TokenID:      nil,
-			Name:         "Ethereum",
-			Symbol:       "ETH",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(EthereumSepoliaBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/eth.svg",
-			YahooSymbol:  "ETH-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(BSCMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Binance Smart Chain",
-			Symbol:       "BNB",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(BSCMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/bnb.svg",
-			YahooSymbol:  "BNB-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(BSCTestnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Binance Smart Chain",
-			Symbol:       "BNB",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(BSCTestnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/bnb.svg",
-			YahooSymbol:  "BNB-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(BitcoinMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Bitcoin",
-			Symbol:       "BTC",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(BitcoinMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/btc.svg",
-			YahooSymbol:  "BTC-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(BitcoinSignetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Bitcoin",
-			Symbol:       "BTC",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(BitcoinSignetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/btc.svg",
-			YahooSymbol:  "BTC-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(XRPLMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "XRPL",
-			Symbol:       "XRP",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(XRPLMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/xrp.svg",
-			YahooSymbol:  "XRP-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(XRPLTestnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "XRPL",
-			Symbol:       "XRP",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(XRPLTestnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/xrp.svg",
-			YahooSymbol:  "XRP-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(SolanaMainnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Solana",
-			Symbol:       "SOL",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(SolanaMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/sol.svg",
-			YahooSymbol:  "SOL-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(SolanaDevnetNativeTokenID),
-			TokenID:      nil,
-			Name:         "Solana",
-			Symbol:       "SOL",
-			Type:         models.TokenTypeNative,
-			BlockchainID: uuid.MustParse(SolanaDevnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/sol.svg",
-			YahooSymbol:  "SOL-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		// Contract tokens
-		{
-			ID:           uuid.MustParse(USDTTronMainnetTokenID),
-			TokenID:      &USDTTronMainnetContractAddress,
-			Name:         "USD Tether",
-			Symbol:       "USDT",
-			Type:         models.TokenTypeTRC20,
-			BlockchainID: uuid.MustParse(TronMainnetBlockchainID),
-			IsActive:     false,
-			LogoURL:      "/static/usdt.svg",
-			YahooSymbol:  "USDT-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(USDTEthereumMainnetTokenID),
-			TokenID:      &USDTEthereumMainnetContractAddress,
-			Name:         "USD Tether",
-			Symbol:       "USDT",
-			Type:         models.TokenTypeERC20,
-			BlockchainID: uuid.MustParse(EthereumMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/usdt.svg",
-			YahooSymbol:  "USDT-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(USDTBSCMainnetTokenID),
-			TokenID:      &USDTBSCMainnetContractAddress,
-			Name:         "USD Tether",
-			Symbol:       "USDT",
-			Type:         models.TokenTypeBEP20,
-			BlockchainID: uuid.MustParse(BSCMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/usdt.svg",
-			YahooSymbol:  "USDT-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(USDTBSCTestnetTokenID),
-			TokenID:      &USDTBSCTestnetContractAddress,
-			Name:         "USD Tether",
-			Symbol:       "USDT",
-			Type:         models.TokenTypeBEP20,
-			BlockchainID: uuid.MustParse(BSCTestnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/usdt.svg",
-			YahooSymbol:  "USDT-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(USDCEthereumMainnetTokenID),
-			TokenID:      &USDCEthereumMainnetContractAddress,
-			Name:         "USD Coin",
-			Symbol:       "USDC",
-			Type:         models.TokenTypeERC20,
-			BlockchainID: uuid.MustParse(EthereumMainnetBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/usdc.svg",
-			YahooSymbol:  "USDC-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-		{
-			ID:           uuid.MustParse(USDCEthereumSepoliaTokenID),
-			TokenID:      &USDCEthereumSepoliaContractAddress,
-			Name:         "USD Coin",
-			Symbol:       "USDC",
-			Type:         models.TokenTypeERC20,
-			BlockchainID: uuid.MustParse(EthereumSepoliaBlockchainID),
-			IsActive:     true,
-			LogoURL:      "/static/usdc.svg",
-			YahooSymbol:  "USDC-USD",
-			CreatedAt:    time.Now(),
-			UpdatedAt:    time.Now(),
-		},
-	}
+	for _, coin := range Coins {
+		for _, deployment := range coin.Deployments {
+			var contractAddress *string
+			if deployment.Address != "" {
+				addr := deployment.Address
+				contractAddress = &addr
+			}
 
-	for _, token := range tokens {
-		// Check if token already exists
-		existing, err := repos.Token.GetToken(ctx, &models.Token{ID: token.ID})
-		if err != nil && err != gorm.ErrRecordNotFound {
-			return err
-		}
-		if existing == nil {
-			if err := repos.Token.AddToken(ctx, &token); err != nil {
+			token := models.Token{
+				ID:              deployment.TokenID(),
+				CoinID:          coin.CoinID(),
+				ContractAddress: contractAddress,
+				Name:            coin.Name,
+				Symbol:          coin.Symbol,
+				Type:            deployment.Type,
+				Decimals:        deployment.Decimals,
+				BlockchainID:    uuid.MustParse(deployment.BlockchainID),
+				LogoURL:         coin.LogoURL,
+				YahooSymbol:     coin.YahooSymbol,
+				CreatedAt:       time.Now(),
+				UpdatedAt:       time.Now(),
+			}
+
+			// Check if token already exists
+			existing, err := repos.Token.GetToken(ctx, &models.Token{ID: token.ID})
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if existing == nil {
+				if err := repos.Token.AddToken(ctx, &token); err != nil {
+					return err
+				}
 			}
 		}
 	}

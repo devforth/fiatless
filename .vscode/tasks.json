@@ -28,11 +28,24 @@
       }
     },
     {
-      "label": "Run DB and Msg Broker",
+      "label": "Run DB",
       "type": "shell",
-      "command": "docker compose -f application/deploy/local/compose.yml up db msg-broker",
+      "command": "docker compose -f application/deploy/local/compose.yml up db",
       "options": {
         "cwd": "${workspaceFolder}",
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Run Migrations",
+      "type": "shell",
+      "command": "while IFS= read -r line; do [[ $line =~ ^[^#]*= ]] && export \"$line\"; done < ../../.env && migrate -path ./migrations -database \"${DATABASE_URL:-postgres://fiatless:fiatless@localhost:5432/fiatless?sslmode=disable}\" up",
+      "options": {
+        "cwd": "${workspaceFolder}/application/backend"
       },
       "problemMatcher": [],
       "group": {
@@ -63,22 +76,26 @@
       }
     },
     {
-      "label": "Run Payment Processor",
+      "label": "Run Fiatless",
       "type": "shell",
-      "command": "while IFS= read -r line; do [[ $line =~ ^[^#]*= ]] && export \"$line\"; done < ../../.env && go run cmd/payment-processor/main.go",
+      "command": "while IFS= read -r line; do [[ $line =~ ^[^#]*= ]] && export \"$line\"; done < ../../.env && go run cmd/fiatless/main.go",
       "options": {
-        "cwd": "${workspaceFolder}/application/backend",
+        "cwd": "${workspaceFolder}/application/backend"
       },
       "problemMatcher": []
     },
     {
-      "label": "Run Blockchain Processor",
+      "label": "Run Go Linter",
       "type": "shell",
-      "command": "while IFS= read -r line; do [[ $line =~ ^[^#]*= ]] && export \"$line\"; done < ../../.env && go run cmd/blockchain-processor/main.go",
+      "command": "golangci-lint run",
       "options": {
-        "cwd": "${workspaceFolder}/application/backend",
+        "cwd": "${workspaceFolder}/application/backend"
       },
-      "problemMatcher": []
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      }
     }
   ],
   "inputs": [

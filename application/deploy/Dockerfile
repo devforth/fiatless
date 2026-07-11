@@ -1,4 +1,4 @@
-FROM golang:1.24-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
 
@@ -27,13 +27,13 @@ COPY application/frontend/admin-app/ /code/
 RUN npx adminforth bundle
 
 # Final runtime stage - use postgres alpine directly with supervisor and nodejs
-FROM postgres:17.4-alpine3.21
+FROM postgres:18.1-alpine3.23
 
 # Install additional packages
 RUN apk add --no-cache supervisor curl tzdata libc6-compat nodejs npm
 
 # Copy the binaries from the builder stage
-COPY --from=builder /app/payment-processor /app/payment-processor
+COPY --from=builder /app/fiatless /app/fiatless
 COPY --from=builder /app/blockchain-processor /app/blockchain-processor
 COPY --from=builder /app/static /static
 
@@ -47,13 +47,8 @@ COPY application/backend/migrations /app/migrations
 COPY application/deploy/run.sh /run.sh
 COPY application/deploy/init-db.sh /init-db.sh
 COPY application/deploy/supervisord.conf /etc/supervisor/supervisord.conf
-COPY application/deploy/start.sh /start.sh
 COPY application/deploy/admin-start.sh /admin-start.sh
 RUN chmod +x /run.sh /init-db.sh /start.sh /admin-start.sh
-
-# Copy ijson from the external image
-COPY --from=lega911/ijson /ijson /ijson
-RUN chmod +x /ijson
 
 # Add volume for PostgreSQL data persistence
 VOLUME ["/var/lib/postgresql/data"]

@@ -1,7 +1,7 @@
 package bitcoin
 
 import (
-	"fiatless/pkg/bitcoin/address"
+	"fiatless/pkg/blockchains/bitcoin/address"
 
 	"github.com/shopspring/decimal"
 )
@@ -28,8 +28,8 @@ type CreateWalletResponse struct {
 }
 
 type WithdrawRequestBody struct {
-	Address address.BitcoinAddress `json:"address"`
-	Amount  decimal.Decimal        `json:"amount"`
+	Address string          `json:"address"`
+	Amount  decimal.Decimal `json:"amount"`
 }
 
 type WithdrawRequest struct {

@@ -1,14 +1,5 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AdminUser } from "adminforth";
-import { randomUUID } from "crypto";
-
-async function allowedForSuperAdmin({
-  adminUser,
-}: {
-  adminUser: AdminUser;
-}): Promise<boolean> {
-  return adminUser.dbUser.role === "superadmin";
-}
 
 export default {
   dataSource: "maindb",
@@ -22,6 +13,11 @@ export default {
       delete: false,
       create: false,
     },
+    pageInjections: {
+      list: {
+        beforeActionButtons: '@@/AddEVMChain.vue'
+      }
+    }
   },
   columns: [
     {
@@ -31,10 +27,23 @@ export default {
       showIn: { all: false },
     },
     {
-      name: "name",
-      required: true,
-      isUnique: true,
+      name: "chain_id",
       type: AdminForthDataTypes.STRING,
+      foreignResource: {
+        resourceId: "chains",
+      },
+      showIn: {
+        show: true,
+        list: true,
+        filter: true,
+        create: false,
+        edit: false,
+      },
+    },
+    {
+      name: "name",
+      type: AdminForthDataTypes.STRING,
+      showIn: { create: false },
     },
     {
       name: "symbol",
@@ -43,6 +52,7 @@ export default {
         show: true,
         list: false,
         filter: false,
+        create: false,
       },
     },
     {
@@ -52,12 +62,8 @@ export default {
         show: true,
         list: true,
         filter: true,
+        create: false,
       },
-    },
-    {
-      name: "is_active",
-      type: AdminForthDataTypes.BOOLEAN,
-      showIn: { all: false },
     },
     {
       name: "logo_url",
@@ -67,7 +73,7 @@ export default {
     {
       name: "explorer_url",
       type: AdminForthDataTypes.STRING,
-      showIn: { all: false },
+      showIn: { show: true },
     },
     {
       name: "created_at",
