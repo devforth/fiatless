@@ -12,11 +12,15 @@ import (
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 
+	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
+	xrplruntimeassets "fiatless/internal/chainsync/xrpl/runtimeassets"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/historybackfill"
+	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	xrpl_routes "fiatless/internal/routes/xrpl"
@@ -50,6 +54,14 @@ type xrplConfig struct {
 	// observed effects, so a lane running without that runtime would find
 	// nothing admitted and send nothing, silently.
 	Outbound xrploutbound.TaskConfig
+
+	// History bounds the wallet backfill lane. It lives here rather than in
+	// xrplruntime.Config because the adapter is composed by this module; the
+	// values mirror Tron's, whose lane has the same shape.
+	CheckpointMaximumAge   time.Duration `env:"XRPL_CHECKPOINT_MAXIMUM_AGE, default=10m"`
+	HistoryMaximumAttempts int           `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	HistoryTaskTimeout     time.Duration `env:"XRPL_HISTORY_TASK_TIMEOUT, default=120s"`
+	History                historybackfill.Config
 }
 
 type xrplChain struct {
@@ -62,6 +74,13 @@ type xrplChain struct {
 	bundle *xrplruntime.Bundle
 	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
 	withdrawalWorker *xrploutbound.Worker
+
+	// The bounded history lane. Both are assigned together in Provision, after
+	// the canonical runtime has provisioned: the boundary a history job freezes
+	// IS that runtime's checkpoint, so there is nothing to enqueue against
+	// before it exists.
+	historyWorker *historybackfill.Worker
+	historyHook   *historybackfill.ActivationEnqueuer
 }
 
 // Provision composes and provisions the canonical XRPL runtime when
@@ -111,12 +130,123 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	}
 	c.bundle = bundle
 
+	if err := c.composeHistory(ctx, bundle.NetworkID()); err != nil {
+		return err
+	}
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
 		return fmt.Errorf("compose XRPL withdrawal worker: %w", err)
 	}
 	c.withdrawalWorker = worker
 	return nil
+}
+
+// composeHistory builds the bounded wallet-history lane.
+//
+// It runs after the canonical runtime has provisioned, and it must: the adapter
+// needs a decoder pinned to the activated allowlist revision, and on a fresh
+// deployment that revision does not exist until provisioning seeds it. The
+// decoder is loaded from that same revision through the same loader the live
+// scanner uses, so history and live parse identically rather than by agreement.
+//
+// There is no "off" path. Every other chain's history lane can be composed away
+// by leaving an explorer credential unset; this one talks only to the node the
+// scanner already talks to, so an XRPL deployment that provisions canonically
+// always has one. That matters because the absence is invisible: without this
+// lane every deposit wallet stays at history_sync_status = 'pending' forever and
+// any future consolidation lane silently claims nothing.
+func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
+	snapshot, err := xrplruntimeassets.Load(ctx, c.deps.DB, networkID)
+	if err != nil {
+		return fmt.Errorf("load canonical XRPL assets for history: %w", err)
+	}
+	decoder, err := snapshot.Decoder()
+	if err != nil {
+		return fmt.Errorf("compose XRPL history decoder: %w", err)
+	}
+	// Its own transport, not the scanner's: a bounded backfill sharing a rate
+	// limiter with a live scanner lets either starve the other, and the scanner
+	// falling behind is what makes deposits late.
+	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, &http.Client{
+		Timeout:   xrplNodeTimeout,
+		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+	})
+	if err != nil {
+		return fmt.Errorf("compose XRPL history discovery: %w", err)
+	}
+	source, err := chainxrpl.NewSource(chainxrpl.SourceConfig{
+		URL: c.cfg.NodeUrl,
+		Client: &http.Client{
+			Timeout:   xrplNodeTimeout,
+			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("compose XRPL history ledger source: %w", err)
+	}
+	adapter, err := historyxrpl.NewAdapter(
+		networkID, discovery, source, decoder, historyxrpl.Config{})
+	if err != nil {
+		return fmt.Errorf("compose XRPL history adapter: %w", err)
+	}
+	registry, err := historybackfill.NewRegistry(adapter)
+	if err != nil {
+		return fmt.Errorf("compose XRPL history registry: %w", err)
+	}
+	// AddressExact must match the runtime writer's mode for this network. XRPL
+	// classic addresses are case-sensitive base58check, so folding would let two
+	// distinct addresses collide onto one balance — and the two writers
+	// disagreeing about it would make history and live credit different wallets.
+	writer, err := canonical.NewWriter(
+		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
+	if err != nil {
+		return fmt.Errorf("compose XRPL history canonical writer: %w", err)
+	}
+	pageWriter, err := historybackfill.NewCanonicalPageWriter(writer)
+	if err != nil {
+		return fmt.Errorf("compose XRPL history page writer: %w", err)
+	}
+	store, err := historybackfill.NewSQLStore(c.deps.DB, pageWriter)
+	if err != nil {
+		return fmt.Errorf("compose XRPL history store: %w", err)
+	}
+	worker, err := historybackfill.NewWorker(store, registry, c.cfg.History)
+	if err != nil {
+		return fmt.Errorf("compose XRPL history worker: %w", err)
+	}
+	hook, err := historybackfill.NewActivationEnqueuer(historyxrpl.ActivationPlan(
+		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+	if err != nil {
+		return fmt.Errorf("compose XRPL history activation plan: %w", err)
+	}
+	c.historyWorker, c.historyHook = worker, hook
+	return nil
+}
+
+// ActivationHook freezes H and enqueues an H-bounded history job inside the
+// wallet-allocation transaction, satisfying chains.ActivationHookProvider.
+func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
+	if c.bundle == nil || c.historyHook == nil {
+		return nil
+	}
+	return c.historyHook
+}
+
+// historyTask is the bounded import loop. Nil when no history lane exists, so a
+// deployment without one schedules nothing rather than polling an empty queue.
+func (c *xrplChain) historyTask() *tasks.Task {
+	if c.bundle == nil || c.historyWorker == nil {
+		return nil
+	}
+	cycle := c.historyWorker.Config().PollPeriod
+	return &tasks.Task{
+		Name:       "canonical-xrpl-history-" + c.bundle.NetworkID().String(),
+		Timeout:    c.cfg.HistoryTaskTimeout,
+		CycleDelay: &cycle,
+		Do: func(ctx context.Context) error {
+			return c.historyWorker.ProcessNext(ctx)
+		},
+	}
 }
 
 // buildWithdrawalWorker binds the treasury account and rippled's submit call to
@@ -198,6 +328,9 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	out := c.bundle.Tasks()
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
+	}
+	if history := c.historyTask(); history != nil {
+		out = append(out, *history)
 	}
 	return out
 }
@@ -287,6 +420,9 @@ func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical XRPL runtime is not provisioned")
 	}
 	expected := canonicalScannerTasks("xrpl", c.bundle.NetworkID().String())
+	if history := c.historyTask(); history != nil {
+		expected = append(expected, history.Name)
+	}
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
@@ -323,7 +459,10 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	}}
 }
 
-var _ PublicAssetCapabilityProvider = (*xrplChain)(nil)
+var (
+	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
+	_ ActivationHookProvider        = (*xrplChain)(nil)
+)
 
 // signerBinding describes the custody identity this deployment signs XRPL with.
 func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {

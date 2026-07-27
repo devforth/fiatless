@@ -12,10 +12,15 @@ import (
 
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 
+	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
+	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
+	solanaruntimeassets "fiatless/internal/chainsync/solana/runtimeassets"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/historybackfill"
+	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	solana_routes "fiatless/internal/routes/solana"
@@ -52,6 +57,14 @@ type solanaConfig struct {
 	// checkpoint before it will call a transaction dead, so without that runtime
 	// no withdrawal could ever be retried.
 	Outbound solanaoutbound.TaskConfig
+
+	// History bounds the wallet backfill lane. It lives here rather than in
+	// solanaruntime.Config because the adapter is composed by this module; the
+	// values mirror Tron's, whose lane has the same shape and the same node.
+	CheckpointMaximumAge   time.Duration `env:"SOLANA_CHECKPOINT_MAXIMUM_AGE, default=10m"`
+	HistoryMaximumAttempts int           `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	HistoryTaskTimeout     time.Duration `env:"SOLANA_HISTORY_TASK_TIMEOUT, default=120s"`
+	History                historybackfill.Config
 }
 
 type solanaChain struct {
@@ -64,6 +77,13 @@ type solanaChain struct {
 	bundle *solanaruntime.Bundle
 	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
 	withdrawalWorker *solanaoutbound.Worker
+
+	// The bounded history lane. Both are assigned together in Provision, after
+	// the canonical runtime has provisioned: the boundary a history job freezes
+	// IS that runtime's checkpoint, so there is nothing to enqueue against
+	// before it exists.
+	historyWorker *historybackfill.Worker
+	historyHook   *historybackfill.ActivationEnqueuer
 }
 
 // Provision composes and provisions the canonical Solana runtime when
@@ -106,12 +126,126 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	c.bundle = bundle
 
+	if err := c.composeHistory(ctx, bundle.NetworkID()); err != nil {
+		return err
+	}
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
 		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
 	}
 	c.withdrawalWorker = worker
 	return nil
+}
+
+// composeHistory builds the bounded wallet-history lane.
+//
+// It runs after the canonical runtime has provisioned, and it must: the adapter
+// needs a decoder pinned to the activated allowlist revision, and on a fresh
+// deployment that revision does not exist until provisioning seeds it. The
+// decoder is loaded from that same revision through the same loader the live
+// scanner uses, so history and live parse identically rather than by agreement.
+//
+// There is no "off" path. Every other chain's history lane can be composed away
+// by leaving an explorer credential unset; this one talks only to the node the
+// scanner already talks to, so a Solana deployment that provisions canonically
+// always has one. That matters because the absence is invisible: without this
+// lane every deposit wallet stays at history_sync_status = 'pending' forever and
+// any future consolidation lane silently claims nothing.
+func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
+	snapshot, err := solanaruntimeassets.Load(ctx, c.deps.DB, networkID)
+	if err != nil {
+		return fmt.Errorf("load canonical Solana assets for history: %w", err)
+	}
+	decoder, err := snapshot.Decoder()
+	if err != nil {
+		return fmt.Errorf("compose Solana history decoder: %w", err)
+	}
+	// Its own client, not the scanner's: a bounded backfill sharing a rate
+	// limiter with a live scanner lets either starve the other, and the scanner
+	// falling behind is what makes deposits late.
+	rpcClient := solana_rpc.New(c.nodeURL())
+	if c.cfg.RPS > 0 {
+		rpcClient = solana_rpc.NewWithCustomRPCClient(
+			solana_rpc.NewWithRateLimit(c.nodeURL(), int(math.Ceil(c.cfg.RPS))))
+	}
+	discovery, err := historysolana.NewNodeDiscovery(rpcClient)
+	if err != nil {
+		return fmt.Errorf("compose Solana history discovery: %w", err)
+	}
+	// The zero config leaves the source at the `finalized` commitment, matching
+	// the runtime's own source. History that read at `confirmed` could import a
+	// transaction the cluster later drops, and nothing re-checks an import.
+	source, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{})
+	if err != nil {
+		return fmt.Errorf("compose Solana history block source: %w", err)
+	}
+	assets, err := historysolana.NewSQLAssetLoader(c.deps.DB)
+	if err != nil {
+		return fmt.Errorf("compose Solana history asset loader: %w", err)
+	}
+	adapter, err := historysolana.NewAdapter(
+		networkID, discovery, source, decoder, assets, historysolana.Config{})
+	if err != nil {
+		return fmt.Errorf("compose Solana history adapter: %w", err)
+	}
+	registry, err := historybackfill.NewRegistry(adapter)
+	if err != nil {
+		return fmt.Errorf("compose Solana history registry: %w", err)
+	}
+	// AddressExact must match the runtime writer's mode for this network. Solana
+	// addresses are case-sensitive base58, so folding would let two distinct
+	// addresses collide onto one balance — and the two writers disagreeing about
+	// it would make history and live credit different wallets.
+	writer, err := canonical.NewWriter(
+		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
+	if err != nil {
+		return fmt.Errorf("compose Solana history canonical writer: %w", err)
+	}
+	pageWriter, err := historybackfill.NewCanonicalPageWriter(writer)
+	if err != nil {
+		return fmt.Errorf("compose Solana history page writer: %w", err)
+	}
+	store, err := historybackfill.NewSQLStore(c.deps.DB, pageWriter)
+	if err != nil {
+		return fmt.Errorf("compose Solana history store: %w", err)
+	}
+	worker, err := historybackfill.NewWorker(store, registry, c.cfg.History)
+	if err != nil {
+		return fmt.Errorf("compose Solana history worker: %w", err)
+	}
+	hook, err := historybackfill.NewActivationEnqueuer(historysolana.ActivationPlan(
+		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+	if err != nil {
+		return fmt.Errorf("compose Solana history activation plan: %w", err)
+	}
+	c.historyWorker, c.historyHook = worker, hook
+	return nil
+}
+
+// ActivationHook freezes H and enqueues an H-bounded history job inside the
+// wallet-allocation transaction, satisfying chains.ActivationHookProvider.
+func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
+	if c.bundle == nil || c.historyHook == nil {
+		return nil
+	}
+	return c.historyHook
+}
+
+// historyTask is the bounded import loop. Nil when no history lane exists, so a
+// deployment without one schedules nothing rather than polling an empty queue.
+func (c *solanaChain) historyTask() *tasks.Task {
+	if c.bundle == nil || c.historyWorker == nil {
+		return nil
+	}
+	cycle := c.historyWorker.Config().PollPeriod
+	return &tasks.Task{
+		Name:       "canonical-solana-history-" + c.bundle.NetworkID().String(),
+		Timeout:    c.cfg.HistoryTaskTimeout,
+		CycleDelay: &cycle,
+		Do: func(ctx context.Context) error {
+			return c.historyWorker.ProcessNext(ctx)
+		},
+	}
 }
 
 // buildWithdrawalWorker binds the treasury key and the cluster's send call to
@@ -263,6 +397,9 @@ func (c *solanaChain) Tasks() []tasks.Task {
 		if c.withdrawalWorker != nil {
 			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 		}
+		if history := c.historyTask(); history != nil {
+			out = append(out, *history)
+		}
 		return out
 	}
 	return []tasks.Task{
@@ -283,6 +420,9 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Solana runtime is not provisioned")
 	}
 	expected := canonicalScannerTasks("solana", c.bundle.NetworkID().String())
+	if history := c.historyTask(); history != nil {
+		expected = append(expected, history.Name)
+	}
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
@@ -339,7 +479,10 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 	}
 }
 
-var _ PublicAssetCapabilityProvider = (*solanaChain)(nil)
+var (
+	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
+	_ ActivationHookProvider        = (*solanaChain)(nil)
+)
 
 // signerBinding describes the custody identity this deployment signs Solana
 // with. Solana derives ed25519 keys, but the PATH is still BIP-44 shaped, which
