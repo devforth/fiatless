@@ -11,6 +11,11 @@ import (
 
 type WalletMetaRepository interface {
 	GetWalletMetaByBlockchainIDAndWalletAddress(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (*models.WalletMeta, error)
+	// GetWalletMetaByBlockchainID returns the chain's custody root whatever its
+	// main wallet is. Looking up by chain AND address cannot see a row written
+	// under a different seed, which is exactly the row a rotation must not walk
+	// past.
+	GetWalletMetaByBlockchainID(ctx context.Context, blockchainID uuid.UUID) (*models.WalletMeta, error)
 	CreateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error
 	// IncrementLastIndex atomically increments last_index for the matching
 	// wallet meta row and returns the new value. It is safe under concurrent
@@ -33,6 +38,14 @@ func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainIDAndWalletAddress(ct
 	var walletMeta models.WalletMeta
 	if err := r.db.WithContext(ctx).Where("blockchain_id = ? AND main_wallet = ?", blockchainID, walletAddress).First(&walletMeta).Error; err != nil {
 		return nil, wrap("get wallet meta", err)
+	}
+	return &walletMeta, nil
+}
+
+func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainID(ctx context.Context, blockchainID uuid.UUID) (*models.WalletMeta, error) {
+	var walletMeta models.WalletMeta
+	if err := r.db.WithContext(ctx).Where("blockchain_id = ?", blockchainID).First(&walletMeta).Error; err != nil {
+		return nil, wrap("get wallet meta by blockchain", err)
 	}
 	return &walletMeta, nil
 }

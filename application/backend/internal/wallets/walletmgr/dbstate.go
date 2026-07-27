@@ -18,6 +18,28 @@ func EnsureInit(ctx context.Context, repositories *repositories.Repositories, bl
 	walletMeta, err := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// The lookup above is keyed by address, so it cannot see a custody
+			// root derived from a DIFFERENT seed. Without this check a rotated
+			// mnemonic inserts a second root for the same chain and address
+			// indexing restarts at 0 — every address already given to a
+			// customer stops being derivable by this process, silently, and
+			// funds sent to them are no longer swept or spendable.
+			//
+			// Refusing is the only safe answer: which seed owns the money
+			// already received is an operator decision, not one a startup path
+			// may make. The database refuses the second row as well (migration
+			// 54); this exists to say WHY rather than surfacing a bare unique
+			// violation.
+			if existing, lookupErr := repositories.WalletMeta.GetWalletMetaByBlockchainID(ctx, blockchainId); lookupErr == nil {
+				if existing != nil && existing.MainWallet != mainWalletAddress {
+					return uuid.Nil, fmt.Errorf(
+						"wallet manager refuses to start: chain %s already has custody root %s but this configuration derives %s; "+
+							"a rotated seed would restart address indexing at 0 and orphan every address already issued",
+						blockchainId, existing.MainWallet, mainWalletAddress)
+				}
+			} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+				return uuid.Nil, lookupErr
+			}
 			candidate := &models.WalletMeta{
 				ID:           uuid.NewSHA1(blockchainId, []byte(mainWalletAddress)),
 				MainWallet:   mainWalletAddress,

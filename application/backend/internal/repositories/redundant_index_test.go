@@ -17,8 +17,11 @@ import (
 // give new deployments a different schema from existing ones with nothing to
 // detect the divergence. Two duplicate indexes cost far less than that.
 var knownRedundantIndexes = map[string]string{
-	"idx_blockchains_chain_id":                "migration 1 is published; editing it would diverge new deployments from existing ones",
-	"idx_wallets_meta_blockchain_main_wallet": "migration 1 is published; editing it would diverge new deployments from existing ones",
+	"idx_blockchains_chain_id": "migration 1 is published; editing it would diverge new deployments from existing ones",
+	// idx_wallets_meta_blockchain_main_wallet was here until migration 54
+	// dropped it. Dropping an index a published migration created is safe in a
+	// way that editing that migration is not: every database converges on the
+	// same schema because the drop is its own ordered step.
 }
 
 // TestNoRedundantIndexes fails when a non-unique index's key columns are a
