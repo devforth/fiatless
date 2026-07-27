@@ -22,6 +22,9 @@ func (a *App) StartTasks() error {
 	if a.WebhookDeliveryTask != nil {
 		planned = append(planned, *a.WebhookDeliveryTask)
 	}
+	if a.WithdrawalExhaustionTask != nil {
+		planned = append(planned, *a.WithdrawalExhaustionTask)
+	}
 	for _, chain := range a.Chains {
 		provider, ok := chain.(chains.TaskProvider)
 		if !ok {

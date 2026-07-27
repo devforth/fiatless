@@ -17,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 
+	"gorm.io/gorm"
+
 	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
@@ -25,6 +27,7 @@ import (
 	"fiatless/internal/db"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
+	"fiatless/internal/withdrawalreaper"
 )
 
 // App holds every long-lived service the process needs. It is the single,
@@ -46,6 +49,11 @@ type App struct {
 	// by PostgreSQL leases. Singleton scheduling avoids local overlap while the
 	// DB lease remains authoritative across replicas.
 	DepositWalletAllocationTask *tasks.Task
+	// WithdrawalExhaustionTask closes withdrawals that spent every attempt. It
+	// is chain-neutral: each lane refuses to claim such a row, so without this
+	// nothing owns it and it sits queued forever.
+	WithdrawalExhaustionTask *tasks.Task
+
 	// WebhookDeliveryTask is nil when no signing key is configured; delivery is
 	// then off for this deployment rather than sending unsigned callbacks.
 	WebhookDeliveryTask *tasks.Task
@@ -172,7 +180,30 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
+	a.WithdrawalExhaustionTask, err = buildWithdrawalExhaustionTask(database, a.Chains)
+	if err != nil {
+		return nil, err
+	}
+
 	return a, nil
+}
+
+// buildWithdrawalExhaustionTask composes the chain-neutral lane that closes
+// withdrawals whose attempts are spent. It returns nil when no chain is
+// enabled, which is the only configuration with nothing for it to do.
+func buildWithdrawalExhaustionTask(
+	database *gorm.DB, enabled []chains.Chain,
+) (*tasks.Task, error) {
+	networkIDs := chains.EnabledBlockchainIDs(enabled)
+	if len(networkIDs) == 0 {
+		return nil, nil
+	}
+	store, err := withdrawalreaper.NewStore(database)
+	if err != nil {
+		return nil, fmt.Errorf("compose the withdrawal exhaustion lane: %w", err)
+	}
+	task := store.Task(withdrawalreaper.Config{NetworkIDs: networkIDs})
+	return &task, nil
 }
 
 func initDatabaseVariables(ctx context.Context, repositories *repositories.Repositories) error {
