@@ -55,7 +55,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		var transaction models.ChainTransaction
 		query := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
 			Where("blockchain_id = ?", blockchainID).
-			Where(`
+			Where(fmt.Sprintf(`
 				(
 					state IN ('detected', 'confirming') AND (
 						processed_position IS DISTINCT FROM ? OR
@@ -75,8 +75,31 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 							WHERE reversal.reverses_posting_id = posting.id
 						  )
 					)
+				) OR (
+					-- An ownership link may arrive after the transaction
+					-- confirmed: the linking lane can be down for exactly the
+					-- window in which materialization ran. Nothing else ever
+					-- revisits a confirmed transaction, so without this arm the
+					-- effect it could not attribute is dropped permanently and
+					-- silently.
+					--
+					-- ponytail: evaluates the ownership union per confirmed row
+					-- of the blockchain on every claim. Upgrade path when the
+					-- table is large enough to notice is a materialization
+					-- watermark column invalidated by triggers on the link
+					-- tables, not a time bound — a time bound reintroduces the
+					-- silent drop for anything older than it.
+					state = 'nonexistent' AND EXISTS (
+						SELECT 1
+						FROM (%s) AS owned
+						WHERE NOT EXISTS (
+							SELECT 1 FROM project_asset_postings posting
+							WHERE posting.chain_effect_id = owned.effect_id
+						)
+					)
 				)
-			`, continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag, checkpoint.NodeHeadsObservedAt).
+			`, ownedConfirmedEffectsQuery("chain_transactions.id")),
+				continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag, checkpoint.NodeHeadsObservedAt).
 			Order("created_at, id").Limit(1)
 		if err := query.First(&transaction).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -88,8 +111,11 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-		if transaction.State == models.ChainTransactionStateReverted {
+		switch transaction.State {
+		case models.ChainTransactionStateReverted:
 			return p.ReverseReorgTx(ctx, tx, transaction.ID, now)
+		case models.ChainTransactionStateConfirmed:
+			return p.materializeConfirmedEffects(ctx, tx, &transaction, now)
 		}
 		return p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now)
 	})
@@ -289,117 +315,132 @@ type confirmedEffectRow struct {
 	EffectIndex  int                    `gorm:"column:effect_index"`
 }
 
+// ownedConfirmedEffectsQuery resolves which effects of one chain transaction a
+// project owns. transactionRef names that transaction: materialization binds a
+// parameter, the claim predicate correlates on chain_transactions.id. Both
+// render the same text because they must agree exactly — a claim predicate
+// wider than materialization re-claims a transaction whose remaining effects
+// nobody owns, forever, and a narrower one never reaches the effect it would
+// have posted.
+//
+// Ownership is the union of three disjoint sources. The first is ordinary
+// deposit-wallet custody. The second and third admit the counterparty side of
+// a sweep — EVM-shaped and Bitcoin-shaped respectively — because the treasury
+// is a signer address, never a deposit wallet, so without them its credit
+// would be silently dropped and a sweep would leave the project ledger short
+// by its own principal.
+//
+// Disjointness is what keeps this safe, and it holds on two levels. The first
+// branch requires wallet ownership and the other two require its absence, so
+// no non-sweep transaction changes behaviour. Between the sweep branches, a
+// transaction is linked by one lane or the other and never both — they are
+// written by different chains' workers into different tables. So a single
+// effect can never be claimed twice, which matters because each claim is a
+// posting and a duplicate posting is money invented.
+func ownedConfirmedEffectsQuery(transactionRef string) string {
+	return fmt.Sprintf(`
+		SELECT effect.id AS effect_id, deposit.project_id,
+		       effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount,
+		       effect.kind,
+		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
+		       effect.effect_index
+		FROM chain_effects effect
+		JOIN chain_events event
+		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		JOIN deposit_wallets deposit
+		  ON deposit.wallet_id = effect.wallet_id
+		 AND deposit.blockchain_id = effect.blockchain_id
+		 AND deposit.status = 'active'
+		JOIN project_chain_transactions visibility
+		  ON visibility.project_id = deposit.project_id
+		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		 AND visibility.blockchain_id = event.blockchain_id
+		WHERE event.chain_transaction_id = %[1]s
+		  AND event.status = 'canonical'
+		  AND event.finality IN ('confirmed', 'finalized')
+		  AND effect.wallet_id IS NOT NULL
+		UNION ALL
+		SELECT effect.id AS effect_id, link.project_id,
+		       effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount,
+		       effect.kind,
+		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
+		       effect.effect_index
+		FROM chain_effects effect
+		JOIN chain_events event
+		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		JOIN evm_sweep_transaction_links link
+		  ON link.chain_transaction_id = event.chain_transaction_id
+		 AND link.blockchain_id = event.blockchain_id
+		JOIN project_chain_transactions visibility
+		  ON visibility.project_id = link.project_id
+		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		 AND visibility.blockchain_id = event.blockchain_id
+		WHERE event.chain_transaction_id = %[1]s
+		  AND event.status = 'canonical'
+		  AND event.finality IN ('confirmed', 'finalized')
+		  AND effect.wallet_id IS NULL
+		  -- No lower(): case folding is the ingest layer's decision, not
+		  -- this predicate's. An EVM network ingests with
+		  -- AddressCaseInsensitive so these are already lowercase, and the
+		  -- link columns are CHECK-pinned lowercase hex — so dropping it
+		  -- changes nothing for EVM. A chain ingesting with AddressExact
+		  -- (Tron base58check, which is case-sensitive and starts 'T')
+		  -- could never match a folded address, and the treasury credit
+		  -- would be silently dropped, leaving the project ledger short by
+		  -- the sweep's own principal.
+		  AND btrim(effect.address) IN (
+		      link.source_address, link.destination_address
+		  )
+		UNION ALL
+		-- The same counterparty problem, on the chain where it takes a
+		-- different shape. A Bitcoin consolidation spends MANY deposit
+		-- addresses into ONE treasury address, so its link set is one row per
+		-- address rather than a single source/destination pair, and the
+		-- treasury is the row that matters: without it the deposit legs post
+		-- their debits and nothing posts the credit, so a sweep silently
+		-- removes its entire principal from the project's ledger.
+		--
+		-- Restricted to the treasury row on purpose. The source addresses are
+		-- deposit wallets and are already claimed by the first branch; letting
+		-- this branch match them too would post each debit twice.
+		SELECT effect.id AS effect_id, bitcoin_link.project_id,
+		       effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount,
+		       effect.kind,
+		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
+		       effect.effect_index
+		FROM chain_effects effect
+		JOIN chain_events event
+		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		JOIN bitcoin_sweep_transaction_links bitcoin_link
+		  ON bitcoin_link.chain_transaction_id = event.chain_transaction_id
+		 AND bitcoin_link.blockchain_id = effect.blockchain_id
+		 AND bitcoin_link.is_treasury
+		JOIN project_chain_transactions visibility
+		  ON visibility.project_id = bitcoin_link.project_id
+		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		 AND visibility.blockchain_id = event.blockchain_id
+		WHERE event.chain_transaction_id = %[1]s
+		  AND event.status = 'canonical'
+		  AND event.finality IN ('confirmed', 'finalized')
+		  AND effect.wallet_id IS NULL
+		  -- No lower(), for the reason given above and more sharply here:
+		  -- Bitcoin addresses are bech32 or base58check, both case
+		  -- significant, and neither survives folding.
+		  AND btrim(effect.address) = bitcoin_link.address
+	`, transactionRef)
+}
+
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
-	// Ownership is the union of three disjoint sources. The first is ordinary
-	// deposit-wallet custody. The second and third admit the counterparty side of
-	// a sweep — EVM-shaped and Bitcoin-shaped respectively — because the treasury
-	// is a signer address, never a deposit wallet, so without them its credit
-	// would be silently dropped and a sweep would leave the project ledger short
-	// by its own principal.
-	//
-	// Disjointness is what keeps this safe, and it holds on two levels. The first
-	// branch requires wallet ownership and the other two require its absence, so
-	// no non-sweep transaction changes behaviour. Between the sweep branches, a
-	// transaction is linked by one lane or the other and never both — they are
-	// written by different chains' workers into different tables. So a single
-	// effect can never be claimed twice, which matters because each claim is a
-	// posting and a duplicate posting is money invented.
 	var effects []confirmedEffectRow
-	if err := tx.WithContext(ctx).Raw(`
+	if err := tx.WithContext(ctx).Raw(fmt.Sprintf(`
 		SELECT effect_id, project_id, blockchain_id, chain_asset_id,
 		       amount, kind, effective_at, effect_index
-		  FROM (
-			SELECT effect.id AS effect_id, deposit.project_id,
-			       effect.blockchain_id, effect.chain_asset_id,
-			       effect.amount::text AS amount,
-			       effect.kind, COALESCE(event.event_time, ?) AS effective_at,
-			       effect.effect_index
-			FROM chain_effects effect
-			JOIN chain_events event
-			  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-			JOIN deposit_wallets deposit
-			  ON deposit.wallet_id = effect.wallet_id
-			 AND deposit.blockchain_id = effect.blockchain_id
-			 AND deposit.status = 'active'
-			JOIN project_chain_transactions visibility
-			  ON visibility.project_id = deposit.project_id
-			 AND visibility.chain_transaction_id = event.chain_transaction_id
-			 AND visibility.blockchain_id = event.blockchain_id
-			WHERE event.chain_transaction_id = ?
-			  AND event.status = 'canonical'
-			  AND event.finality IN ('confirmed', 'finalized')
-			  AND effect.wallet_id IS NOT NULL
-			UNION ALL
-			SELECT effect.id AS effect_id, link.project_id,
-			       effect.blockchain_id, effect.chain_asset_id,
-			       effect.amount::text AS amount,
-			       effect.kind, COALESCE(event.event_time, ?) AS effective_at,
-			       effect.effect_index
-			FROM chain_effects effect
-			JOIN chain_events event
-			  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-			JOIN evm_sweep_transaction_links link
-			  ON link.chain_transaction_id = event.chain_transaction_id
-			 AND link.blockchain_id = event.blockchain_id
-			JOIN project_chain_transactions visibility
-			  ON visibility.project_id = link.project_id
-			 AND visibility.chain_transaction_id = event.chain_transaction_id
-			 AND visibility.blockchain_id = event.blockchain_id
-			WHERE event.chain_transaction_id = ?
-			  AND event.status = 'canonical'
-			  AND event.finality IN ('confirmed', 'finalized')
-			  AND effect.wallet_id IS NULL
-			  -- No lower(): case folding is the ingest layer's decision, not
-			  -- this predicate's. An EVM network ingests with
-			  -- AddressCaseInsensitive so these are already lowercase, and the
-			  -- link columns are CHECK-pinned lowercase hex — so dropping it
-			  -- changes nothing for EVM. A chain ingesting with AddressExact
-			  -- (Tron base58check, which is case-sensitive and starts 'T')
-			  -- could never match a folded address, and the treasury credit
-			  -- would be silently dropped, leaving the project ledger short by
-			  -- the sweep's own principal.
-			  AND btrim(effect.address) IN (
-			      link.source_address, link.destination_address
-			  )
-			UNION ALL
-			-- The same counterparty problem, on the chain where it takes a
-			-- different shape. A Bitcoin consolidation spends MANY deposit
-			-- addresses into ONE treasury address, so its link set is one row per
-			-- address rather than a single source/destination pair, and the
-			-- treasury is the row that matters: without it the deposit legs post
-			-- their debits and nothing posts the credit, so a sweep silently
-			-- removes its entire principal from the project's ledger.
-			--
-			-- Restricted to the treasury row on purpose. The source addresses are
-			-- deposit wallets and are already claimed by the first branch; letting
-			-- this branch match them too would post each debit twice.
-			SELECT effect.id AS effect_id, bitcoin_link.project_id,
-			       effect.blockchain_id, effect.chain_asset_id,
-			       effect.amount::text AS amount,
-			       effect.kind, COALESCE(event.event_time, ?) AS effective_at,
-			       effect.effect_index
-			FROM chain_effects effect
-			JOIN chain_events event
-			  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-			JOIN bitcoin_sweep_transaction_links bitcoin_link
-			  ON bitcoin_link.chain_transaction_id = event.chain_transaction_id
-			 AND bitcoin_link.blockchain_id = effect.blockchain_id
-			 AND bitcoin_link.is_treasury
-			JOIN project_chain_transactions visibility
-			  ON visibility.project_id = bitcoin_link.project_id
-			 AND visibility.chain_transaction_id = event.chain_transaction_id
-			 AND visibility.blockchain_id = event.blockchain_id
-			WHERE event.chain_transaction_id = ?
-			  AND event.status = 'canonical'
-			  AND event.finality IN ('confirmed', 'finalized')
-			  AND effect.wallet_id IS NULL
-			  -- No lower(), for the reason given above and more sharply here:
-			  -- Bitcoin addresses are bech32 or base58check, both case
-			  -- significant, and neither survives folding.
-			  AND btrim(effect.address) = bitcoin_link.address
-		  ) AS owned
+		  FROM (%s) AS owned
 		 ORDER BY project_id, effect_index, effect_id
-	`, now, transaction.ID, now, transaction.ID, now, transaction.ID).Scan(&effects).Error; err != nil {
+	`, ownedConfirmedEffectsQuery("?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
 	reapplicationAudits := make(map[uuid.UUID]uuid.UUID)
