@@ -384,6 +384,16 @@ func TestXRPLSettlesWithoutAFeeEffect(t *testing.T) {
 // is what XRPL actually produces on a successful payment.
 func (f *fixture) observeInclusion(t *testing.T, txHash string, feeDrops int64) {
 	t.Helper()
+	f.observeOutcome(t, txHash, feeDrops, true)
+}
+
+// observeOutcome is observeInclusion with the RESULT left open. succeeded=false
+// is a tec-class result: validated into a ledger, the fee burned, the sequence
+// consumed, and no XRP moved.
+func (f *fixture) observeOutcome(
+	t *testing.T, txHash string, feeDrops int64, succeeded bool,
+) {
+	t.Helper()
 	blockHash := "0x" + strings.Repeat("7a", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
@@ -412,9 +422,9 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeDrops int64) 
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		uuid.New(), f.blockchainID, txHash, blockID, blockHash, treasuryAddress,
+		uuid.New(), f.blockchainID, txHash, blockID, blockHash, succeeded, treasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 }
 

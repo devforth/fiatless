@@ -290,6 +290,17 @@ func (f adoptionFixture) confirmationPolicyID(t *testing.T) uuid.UUID {
 // without it.
 func (f adoptionFixture) observeInclusion(t *testing.T, txHash string, feeSun int64) {
 	t.Helper()
+	f.observeOutcome(t, txHash, feeSun, true)
+}
+
+// observeOutcome is observeInclusion with the RECEIPT left open. succeeded=false
+// is a contractRet of REVERT or OUT_OF_ENERGY: included, charged, delivered
+// nothing. The fee event is seeded either way because the decoder emits it
+// whenever the fee is positive, which on a failure it always is.
+func (f adoptionFixture) observeOutcome(
+	t *testing.T, txHash string, feeSun int64, succeeded bool,
+) {
+	t.Helper()
 	blockHash := "0x" + strings.Repeat("5b", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
@@ -322,9 +333,9 @@ func (f adoptionFixture) observeInclusion(t *testing.T, txHash string, feeSun in
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, blockID, blockHash,
+		txID, f.blockchainID, txHash, blockID, blockHash, succeeded,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
 

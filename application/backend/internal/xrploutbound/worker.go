@@ -244,7 +244,15 @@ type settlementCandidate struct {
 	TransactionID uuid.UUID `gorm:"column:transaction_id"`
 	TxHash        string    `gorm:"column:tx_hash"`
 	FeeText       string    `gorm:"column:fee"`
+	Succeeded     bool      `gorm:"column:succeeded"`
 }
+
+// protocolExecutionFailed is the failure code an included-but-failed withdrawal
+// takes, and it is not a free choice: migration 45's fee-settlement branch admits
+// a `failed` withdrawal only when its failure_code is exactly this string, so any
+// chain-flavoured code makes the fee posting unpostable and the lane cannot
+// finish. What the chain actually said belongs in the message.
+const protocolExecutionFailed = "protocol_execution_failed"
 
 // SettleNext posts the ledger side of one settled XRPL withdrawal.
 //
@@ -252,6 +260,12 @@ type settlementCandidate struct {
 // permits at most one live sequence per withdrawal, so only one transaction can
 // be included. Bitcoin cannot do this — its retries share coins and an earlier
 // attempt may land — but XRPL's nonce makes the hash decisive.
+//
+// `succeeded IS NOT NULL` asks only that the scanner reached a VERDICT, which is
+// all a claim may ask. Which verdict it reached decides confirmed versus failed,
+// and that is read from candidate.Succeeded below — reading it in the predicate
+// would leave every tec-class inclusion unclaimable, and therefore unsettleable,
+// forever.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -261,7 +275,8 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		result := tx.Raw(`
 			SELECT withdrawal.id AS withdrawal_id, withdrawal.project_id,
 			       withdrawal.blockchain_id, transaction.id AS transaction_id,
-			       transaction.tx_hash, transaction.fee::text AS fee
+			       transaction.tx_hash, transaction.fee::text AS fee,
+			       transaction.succeeded
 			  FROM withdrawals AS withdrawal
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.withdrawal_id = withdrawal.id
@@ -319,24 +334,79 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err := settleHolds(tx, candidate, owner, now); err != nil {
 			return err
 		}
-		confirmed := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirmed', completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
-		`, now, now, candidate.WithdrawalID)
-		if confirmed.Error != nil {
-			return fmt.Errorf("confirm the XRPL withdrawal: %w", confirmed.Error)
-		}
-		if confirmed.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		return finishWithdrawal(tx, candidate, now)
 	})
+}
+
+// finishWithdrawal takes the withdrawal to the terminal state the RESULT CODE
+// says it reached.
+//
+// # Why `succeeded IS NOT NULL` was not enough
+//
+// The claim predicate only asks that the scanner reached a verdict. FALSE is a
+// verdict: a tec-class result is a transaction that was included in a validated
+// ledger, charged its fee, and moved no XRP. Confirming it debited the customer
+// in full for a payment that never happened, and `confirmed` is terminal, so
+// nothing downstream could undo it.
+//
+// # Why a tec failure is not retried
+//
+// `failed` is terminal and the lifecycle trigger refuses to move it, which is
+// the point rather than a limitation. A tec result CONSUMED the account
+// sequence, so the account has moved on and a retry would be an entirely new
+// payment at a new sequence — a decision about whether to pay at all, not a
+// resumption of this one. The principal is released instead, so the money is
+// spendable again and an operator may raise a fresh withdrawal command knowing
+// why the first did not land.
+func finishWithdrawal(tx *gorm.DB, candidate settlementCandidate, now time.Time) error {
+	statement := `
+		UPDATE withdrawals
+		   SET status = 'confirmed', completed_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'confirming'
+	`
+	arguments := []any{now, now, candidate.WithdrawalID}
+	if !candidate.Succeeded {
+		statement = `
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
+			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			 WHERE id = ? AND status = 'confirming'
+		`
+		arguments = []any{
+			protocolExecutionFailed,
+			"the XRPL transaction was included but its result was not tesSUCCESS",
+			now, now, candidate.WithdrawalID,
+		}
+	}
+	result := tx.Exec(statement, arguments...)
+	if result.Error != nil {
+		return fmt.Errorf("finish the XRPL withdrawal: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // settleHolds posts the principal at what was held and the fee at what the
 // scanner recorded. XRPL's fee is fixed at signing, so the two normally agree —
 // but the validator compares them, so the recorded one is what must be posted.
+//
+// # What changes when the transaction failed
+//
+// Only the principal. The fee posts either way, because a tec-class result burns
+// the fee exactly as a tesSUCCESS does — that is what "tec" means. The principal
+// is RELEASED instead of posted: it never left the treasury, so debiting the
+// customer for it would charge them for a payment that delivered nothing.
+// Migration 45 is the referee here and not merely a second opinion — its
+// principal branch requires withdrawal_status = 'confirmed', so a principal
+// posting on this path is refused at COMMIT no matter what this function
+// intends.
+//
+// Nothing posts the fee twice. Canonical ingestion materialises effects only for
+// deposit-wallet custody and for the two sweep link tables, and the lone fee
+// effect a tec failure produces sits on the SIGNER address, which is none of
+// those — so this posting is the only one the fee ever gets.
 func settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
@@ -366,6 +436,20 @@ func settleHolds(
 		if hold.Purpose == "network_fee" {
 			role = models.ProjectAssetPostingRoleNetworkFee
 			amountText = candidate.FeeText
+		} else if !candidate.Succeeded {
+			released := tx.Exec(`
+				UPDATE withdrawal_reservations
+				   SET status = 'released', release_reason_code = ?, released_by = ?,
+				       terminal_at = ?, updated_at = ?
+				 WHERE id = ? AND status = 'active' AND purpose = 'principal'
+			`, protocolExecutionFailed, owner, now, now, hold.ID)
+			if released.Error != nil {
+				return fmt.Errorf("release the failed XRPL principal: %w", released.Error)
+			}
+			if released.RowsAffected != 1 {
+				return ErrStateConflict
+			}
+			continue
 		}
 		amount, err := ledger.ParseExactAmount(amountText)
 		if err != nil || amount.IsZero() {

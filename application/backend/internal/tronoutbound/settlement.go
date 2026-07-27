@@ -17,6 +17,13 @@ import (
 // ErrNothingToSettle is the ordinary idle outcome.
 var ErrNothingToSettle = errors.New("no Tron withdrawal is ready to settle")
 
+// protocolExecutionFailed is the failure code an included-but-failed withdrawal
+// takes, and it is not a free choice: migration 45's fee-settlement branch admits
+// a `failed` withdrawal only when its failure_code is exactly this string, so any
+// chain-flavoured code makes the fee posting unpostable and the lane cannot
+// finish. What the chain actually said belongs in the message.
+const protocolExecutionFailed = "protocol_execution_failed"
+
 // settlementCandidate is one broadcast withdrawal whose signed transaction has
 // been observed on chain.
 type settlementCandidate struct {
@@ -84,19 +91,58 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err := settleTronHolds(tx, candidate, owner, now); err != nil {
 			return err
 		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirmed', completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
-		`, now, now, candidate.WithdrawalID)
-		if result.Error != nil {
-			return fmt.Errorf("confirm the Tron withdrawal: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		return finishTronWithdrawal(tx, candidate, now)
 	})
+}
+
+// finishTronWithdrawal takes the withdrawal to the terminal state the RECEIPT
+// says it reached.
+//
+// # Why `succeeded IS NOT NULL` was not enough
+//
+// The claim predicate only asks that the scanner reached a verdict. FALSE is a
+// verdict: a contractRet of REVERT or OUT_OF_ENERGY is a transaction that was
+// included, charged for, and delivered nothing. Confirming it debited the
+// customer in full for a transfer that never happened, and `confirmed` is
+// terminal, so nothing downstream could undo it.
+//
+// # Why a failure is not retried
+//
+// `failed` is terminal and the lifecycle trigger refuses to move it, which is
+// the point rather than a limitation. A Tron transfer that reverts usually
+// cannot succeed on a retry either — a frozen or unactivated destination, a
+// contract that refuses the transfer — so re-signing would burn a second fee to
+// reach the same result. The principal is released instead, so the money is
+// spendable again and an operator may raise a fresh withdrawal command with
+// full knowledge of why the first did not land.
+func finishTronWithdrawal(tx *gorm.DB, candidate settlementCandidate, now time.Time) error {
+	statement := `
+		UPDATE withdrawals
+		   SET status = 'confirmed', completed_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'confirming'
+	`
+	arguments := []any{now, now, candidate.WithdrawalID}
+	if !candidate.Succeeded {
+		statement = `
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
+			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			 WHERE id = ? AND status = 'confirming'
+		`
+		arguments = []any{
+			protocolExecutionFailed,
+			"the Tron transaction was included but its contract result was not SUCCESS",
+			now, now, candidate.WithdrawalID,
+		}
+	}
+	result := tx.Exec(statement, arguments...)
+	if result.Error != nil {
+		return fmt.Errorf("finish the Tron withdrawal: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // claimTronSettlement takes one withdrawal whose signed transaction is confirmed.
@@ -104,6 +150,11 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 // It joins through signed_transaction_intents rather than withdrawals.tx_hash:
 // the intent is immutable, so it is evidence of what this system actually signed,
 // while tx_hash is a mutable convenience column.
+//
+// `succeeded IS NOT NULL` asks only that the scanner reached a VERDICT, which is
+// all a claim may ask. Which verdict it reached decides confirmed versus failed,
+// and that is read from candidate.Succeeded further down — reading it here would
+// leave every failed inclusion unclaimable, and therefore unsettleable, forever.
 func claimTronSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	var candidate settlementCandidate
 	result := tx.Raw(`
@@ -159,7 +210,8 @@ func ensureTronWithdrawalVisibility(
 	return nil
 }
 
-// settleTronHolds converts every active hold into a posting.
+// settleTronHolds takes every active hold to the terminal state the receipt
+// justifies.
 //
 // The network fee is posted at the fee the SCANNER recorded, not at the ceiling
 // that was held. Tron charges bandwidth and energy against what a transaction
@@ -167,6 +219,22 @@ func ensureTronWithdrawalVisibility(
 // difference belongs to the project, because it was never spent. The settlement
 // validator enforces this equality independently, which is what makes posting
 // the held figure impossible rather than merely wrong.
+//
+// # What changes when the transaction failed
+//
+// Only the principal. The fee posts either way, because a failed Tron
+// transaction consumed real bandwidth and energy — that money is gone and the
+// canonical fee effect proves it. The principal is RELEASED instead of posted:
+// it never left the treasury, so debiting the customer for it would charge them
+// for a transfer that delivered nothing. Migration 45 is the referee here and
+// not merely a second opinion — its principal branch requires
+// withdrawal_status = 'confirmed', so a principal posting on this path is
+// refused at COMMIT no matter what this function intends.
+//
+// Nothing posts the fee twice. Canonical ingestion materialises effects only for
+// deposit-wallet custody and for the two sweep link tables, and a withdrawal's
+// fee effect sits on the SIGNER address, which is none of those — so this
+// posting is the only one the fee ever gets.
 func settleTronHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
@@ -197,6 +265,20 @@ func settleTronHolds(
 		if hold.Purpose == "network_fee" {
 			role = models.ProjectAssetPostingRoleNetworkFee
 			amountText = candidate.FeeText
+		} else if !candidate.Succeeded {
+			released := tx.Exec(`
+				UPDATE withdrawal_reservations
+				   SET status = 'released', release_reason_code = ?, released_by = ?,
+				       terminal_at = ?, updated_at = ?
+				 WHERE id = ? AND status = 'active' AND purpose = 'principal'
+			`, protocolExecutionFailed, owner, now, now, hold.ID)
+			if released.Error != nil {
+				return fmt.Errorf("release the failed Tron principal: %w", released.Error)
+			}
+			if released.RowsAffected != 1 {
+				return ErrStateConflict
+			}
+			continue
 		}
 		amount, err := ledger.ParseExactAmount(amountText)
 		if err != nil || amount.IsZero() {
