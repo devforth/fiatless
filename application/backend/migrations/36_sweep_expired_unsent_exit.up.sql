@@ -816,6 +816,8 @@ DECLARE
     case_id UUID;
     case_status TEXT;
     case_fence BIGINT;
+    -- Named distinctly from evm_sweep_reconciliation_cases.resolution_code so
+    -- plpgsql cannot resolve the SELECT list ambiguously (SQLSTATE 42702).
     case_resolution_code TEXT;
     has_unresolved_reorg_case BOOLEAN;
 BEGIN

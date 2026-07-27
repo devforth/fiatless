@@ -187,7 +187,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron withdrawal worker: %w", err)
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID())
+	sweeper, err := c.buildSweepWorker(bundle)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
 	}
@@ -205,8 +205,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 // operational choice, not stuck customer money -- so refusing to start would be
 // imposing a policy rather than preventing a fault.
 func (c *tronChain) buildSweepWorker(
-	networkID uuid.UUID,
+	bundle *tronruntime.Bundle,
 ) (*evmsweep.TronSweepWorker, error) {
+	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
 	policies, enabled, err := resolveTronSweepPolicies(
 		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
@@ -246,12 +247,14 @@ func (c *tronChain) buildSweepWorker(
 	// configuration one. Without a Tronscan base URL no history lane composes,
 	// no wallet leaves history_sync_status = 'pending', and the sweep lane can
 	// never claim one.
-	if c.bundle == nil || c.bundle.ActivationHook() == nil {
-		return nil, errors.New(
-			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +
-				"selects only deposit wallets at history_sync_status='completed', and only the " +
-				"history backfill advances that. Configure TRONSCAN_BASE_URL so wallet history " +
-				"can be imported")
+	// Checked on the bundle PARAMETER, not on c.bundle. Provision assigns
+	// c.bundle only after this function returns, so a field read here is nil on
+	// every fresh provision — which is exactly what happened: the gate refused
+	// the lane even when Tronscan was fully configured, fail-closed but
+	// unstartable, with no positive test to say so. Taking the bundle as a
+	// parameter makes that ordering mistake unrepresentable.
+	if err := tronSweepHistoryGate(bundle.ActivationHook()); err != nil {
+		return nil, err
 	}
 	config := c.cfg.Sweep
 	if config.Owner == "" {
@@ -589,3 +592,23 @@ func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
 }
 
 var _ ActivationHookProvider = (*tronChain)(nil)
+
+// tronSweepHistoryGate refuses a consolidation lane whose wallets can never
+// become claimable.
+//
+// The sweep claim query selects only deposit wallets at
+// history_sync_status = 'completed', and only the history backfill advances
+// that column. No composed history lane means every wallet stays 'pending'
+// forever and the lane runs a full, healthy-looking schedule that consolidates
+// nothing — the exact silence this project keeps re-learning to refuse at
+// startup instead.
+func tronSweepHistoryGate(hook walletallocation.ActivationHook) error {
+	if hook == nil {
+		return errors.New(
+			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +
+				"selects only deposit wallets at history_sync_status='completed', and only the " +
+				"history backfill advances that. Configure TRONSCAN_BASE_URL so wallet history " +
+				"can be imported")
+	}
+	return nil
+}

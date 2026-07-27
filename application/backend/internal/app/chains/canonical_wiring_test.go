@@ -4,14 +4,17 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"fiatless/internal/bitcoinoutbound"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/walletallocation"
 )
 
 // TestCanonicalRuntimesAreOffByDefault proves an unconfigured deployment
@@ -225,5 +228,37 @@ func TestMainnetRefusesAChainWithoutCanonicalIngestion(t *testing.T) {
 		if err := provision(config.ModeTestnet); err != nil {
 			t.Fatalf("testnet %s was forced onto the canonical runtime: %v", name, err)
 		}
+	}
+}
+
+// stubActivationHook satisfies walletallocation.ActivationHook with no
+// behaviour, which is all the history gate inspects — presence, not conduct.
+type stubActivationHook struct{}
+
+func (stubActivationHook) WalletActivated(
+	context.Context, *gorm.DB, walletallocation.Job, walletallocation.Allocation, time.Time,
+) error {
+	return nil
+}
+
+// TestTronSweepHistoryGate covers both directions of the gate that decides
+// whether Tron consolidation may compose.
+//
+// The positive direction is the one that was missing. The first version of this
+// gate read c.bundle, which Provision assigns only AFTER the sweep worker is
+// built — nil on every fresh provision — so TRON_SWEEP_ENABLED=true refused
+// startup even with Tronscan fully configured. Fail-closed, invisible to every
+// existing test, and exactly the "lane that can never start" class this
+// codebase keeps refusing at startup elsewhere. The gate now takes the hook as
+// a value, which makes the ordering mistake unrepresentable, and this test is
+// the proof the gate can actually open.
+func TestTronSweepHistoryGate(t *testing.T) {
+	if err := tronSweepHistoryGate(nil); err == nil {
+		t.Fatal("a missing history lane was accepted; the sweep would run and consolidate nothing")
+	} else if !strings.Contains(err.Error(), "TRONSCAN_BASE_URL") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
+	}
+	if err := tronSweepHistoryGate(stubActivationHook{}); err != nil {
+		t.Fatalf("a composed history lane was refused: %v", err)
 	}
 }
