@@ -37,21 +37,6 @@ type WithdrawResponse struct {
 	ExplorerURL   string `json:"explorer_url"`
 }
 
-type StartSweepingRequestBody struct {
-	MinAmount    *decimal.Decimal `json:"min_amount,omitempty"`
-	TokenID      string           `json:"token_id"`
-	TargetWallet string           `json:"target_wallet,omitempty"`
-}
-
-type StartSweepingRequest struct {
-	ChainID int64                     `in:"path=chain_id"`
-	Payload *StartSweepingRequestBody `in:"body=json"`
-}
-
-type StartSweepingResponse struct {
-	SessionID string `json:"session_id"`
-}
-
 type GetBalanceRequest struct {
 	ChainID      int64  `in:"path=chain_id"`
 	Address      string `in:"path=address"`

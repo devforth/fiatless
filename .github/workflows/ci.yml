@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend build, vet, and PostgreSQL 18 tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Build backend
+        run: go build ./...
+
+      - name: Vet backend
+        run: go vet -p=1 ./...
+
+      # The existing test harness starts postgres:18-alpine with testcontainers.
+      # Repository tests include the migration down/up and role-boundary checks.
+      - name: Run full tests and migration smoke
+        run: go test -count=1 -p=1 ./...
+
+  race:
+    name: Money-moving and canonical race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Race-test outbound, sweeping, and confirmation packages
+        run: go test -race -count=1 -p=1 ./internal/evmoutbound ./internal/evmsweep ./internal/confirmationworker
+
+      - name: Race-test canonical EVM runtime
+        run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
+
+      - name: Race-test repository serialization boundaries
+        run: >-
+          go test -race -count=1 -p=1
+          -run '^(TestCanonicalityGenerationDownSerializesConcurrentTransition|TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestEVMSweepReservationAndCancellationRacesRemainSingleOwner)$'
+          ./internal/repositories
+
+  admin:
+    name: Admin and OpenAPI contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: application/frontend/admin-app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: application/frontend/admin-app/.node-version
+          cache: npm
+          cache-dependency-path: application/frontend/admin-app/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Type-check admin
+        run: npm run typecheck
+
+      - name: Test admin
+        run: npm test
+
+      # AdminForth 3.12's CLI does not await its bundle promise, so invoke the
+      # same implementation directly to preserve a failing process exit code.
+      - name: Bundle admin
+        run: node --input-type=module --eval "await (await import('./node_modules/adminforth/commands/bundle.js')).default();"
+
+      - name: Validate OpenAPI 3.1 contract
+        working-directory: .
+        env:
+          REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
+          REDOCLY_TELEMETRY: "off"
+        run: npx --yes @redocly/cli@2.40.0 lint docs/openapi/fiatless-v1.yaml --extends=minimal
+
+  images:
+    name: API and admin images
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build API image
+        run: docker build --progress=plain --target api-runtime --tag fiatless-api:ci --file application/deploy/Dockerfile .
+
+      - name: Build admin image
+        run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .

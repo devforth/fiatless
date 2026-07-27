@@ -10,16 +10,18 @@ type GetAvailableEVMChainsResponse struct {
 }
 
 type CreateEVMChainRequestBody struct {
-	Name           string            `json:"name"`
-	Symbol         string            `json:"symbol"`
-	ChainID        int64             `json:"chain_id"`
-	RPCURL         string            `json:"rpc_url"`
-	Variables      map[string]string `json:"variables"`
-	ExplorerURL    string            `json:"explorer_url"`
-	NativeName     string            `json:"native_name"`
-	NativeSymbol   string            `json:"native_symbol"`
-	NativeDecimals int               `json:"native_decimals"`
-	Slip44         uint32            `json:"slip44"`
+	Name           string  `json:"name"`
+	Symbol         string  `json:"symbol"`
+	ChainID        int64   `json:"chain_id"`
+	ExplorerURL    string  `json:"explorer_url"`
+	NativeName     string  `json:"native_name"`
+	NativeSymbol   string  `json:"native_symbol"`
+	NativeDecimals *int    `json:"native_decimals"`
+	Slip44         *uint32 `json:"slip44"`
+
+	SignerProfile  string `json:"signer_profile"`
+	NodeProfile    string `json:"node_profile"`
+	IndexerProfile string `json:"indexer_profile"`
 }
 
 type CreateEVMChainRequest struct {
@@ -27,5 +29,7 @@ type CreateEVMChainRequest struct {
 }
 
 type CreateEVMChainResponse struct {
-	ID string `json:"id"`
+	ID           string `json:"id"`
+	Status       string `json:"status"`
+	ConfigDigest string `json:"config_digest"`
 }

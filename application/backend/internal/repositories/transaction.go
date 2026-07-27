@@ -105,6 +105,40 @@ func (r *SQLTransactionRepository) RecordWithdrawal(ctx context.Context, tokenID
 	return debitID, nil
 }
 
+// GetBalance sums the LEGACY wallet ledger and is not a spendable balance.
+//
+// # It drifts upward, by exactly the gas the wallet has paid
+//
+// It sums `amount` and never touches `fee`. walletsync.MapTransfer writes the
+// transfer value in Amount and gas in Fee, so a spending EVM or Tron wallet's
+// total here grows by its cumulative gas — money it does not have. (Bitcoin
+// happens to be correct: its Amount is a net of received minus spent, and spent
+// already includes the fee.)
+//
+// # Why that is not fixed by folding Fee in
+//
+// Two reasons, and both are worse than the drift:
+//
+//   - WRONG ASSET. A row carries one token_id, but an ERC-20 or TRC-20 transfer
+//     pays its fee in the NATIVE asset. Folding it in deducts a native fee from
+//     a token balance.
+//   - DUPLICATE ROWS. CreateTransaction dedupes ON CONFLICT (tx_id, token_id,
+//     to_address, amount) — `amount` is IN the conflict target, and MapTransfer's
+//     shapes were built to match what the block scanner and RecordInternalTransfer
+//     already write so a swept transfer dedupes against its existing rows.
+//     Changing what `amount` means breaks that match and records money twice.
+//
+// The real fix is a separate native-asset fee row applied consistently across
+// MapTransfer, RecordInternalTransfer and the block scanner — one change or
+// none — and it belongs to the legacy path, which mainnet no longer admits at
+// all (see requireCanonicalOnMainnet).
+//
+// # What to use instead
+//
+// The authoritative balance is project_asset_postings summed over
+// project_asset_accounts, which records fees as their own effects and is what
+// every reservation, sweep and withdrawal reads. This method has no production
+// callers and must not acquire one.
 func (r *SQLTransactionRepository) GetBalance(ctx context.Context, address string, token_id string) (*decimal.Decimal, error) {
 	var balance decimal.Decimal
 	err := r.db.WithContext(ctx).Model(&models.Transaction{}).Where("to_address = ? AND token_id = ?", address, token_id).Select("COALESCE(SUM(amount), 0)").Scan(&balance).Error

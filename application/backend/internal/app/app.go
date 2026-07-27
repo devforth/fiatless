@@ -19,6 +19,7 @@ import (
 
 	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
+	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/db"
@@ -33,13 +34,25 @@ import (
 // scheduler iterate over it and probe each chain for optional HTTP routes and
 // background tasks, so neither needs to know which chains exist.
 type App struct {
-	Config       *config.Config
-	Repositories *repositories.Repositories
+	Config             *config.Config
+	Repositories       *repositories.Repositories
+	DynamicEVMProfiles *runtimeconfig.DynamicProfileCatalog
 
 	Chains []chains.Chain
 
 	Scheduler   gocron.Scheduler
 	TaskFactory *tasks.TaskFactory
+	// DepositWalletAllocationTask is a process-local scheduler trigger backed
+	// by PostgreSQL leases. Singleton scheduling avoids local overlap while the
+	// DB lease remains authoritative across replicas.
+	DepositWalletAllocationTask *tasks.Task
+	// WebhookDeliveryTask is nil when no signing key is configured; delivery is
+	// then off for this deployment rather than sending unsigned callbacks.
+	WebhookDeliveryTask *tasks.Task
+	// DepositWalletAddressTypes is the immutable runtime capability map used by
+	// POST /wallets. A network absent from the map cannot accept allocation
+	// commands, including when the worker is explicitly disabled.
+	DepositWalletAddressTypes map[uuid.UUID]string
 
 	// TokenBlockchainIDs is the set of blockchain IDs the cross-chain token
 	// endpoints (/api/v1/tokens) filter by. It is the union of every chain's
@@ -51,6 +64,21 @@ type App struct {
 // configuration enables. It returns an error instead of crashing so the caller
 // (main) owns the process lifecycle.
 func New(ctx context.Context, cfg *config.Config) (*App, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("application config is required")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("validate application config: %w", err)
+	}
+	dynamicEVMProfiles, err := runtimeconfig.ParseDynamicProfileCatalog(
+		cfg.DynamicEVM.SignerProfilesJSON,
+		cfg.DynamicEVM.NodeProfilesJSON,
+		cfg.DynamicEVM.IndexerProfilesJSON,
+		cfg.DynamicEVM.AllowPrivateRPC,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parse dynamic EVM profile catalog: %w", err)
+	}
 	// Configure the process-wide structured logger before anything logs: text in
 	// dev (testnet), JSON in prod (mainnet).
 	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
@@ -72,23 +100,41 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	a := &App{
-		Config:       cfg,
-		Repositories: repos,
-		TaskFactory:  tasks.NewTaskFactory(),
-		Scheduler:    scheduler,
+		Config:             cfg,
+		Repositories:       repos,
+		DynamicEVMProfiles: dynamicEVMProfiles,
+		TaskFactory:        tasks.NewTaskFactory(),
+		Scheduler:          scheduler,
 	}
 
-	deps := chains.Deps{Repos: repos, Scheduler: a.Scheduler, TaskFactory: a.TaskFactory}
+	deps := chains.Deps{
+		Context: ctx, Mode: cfg.Mode, Repos: repos, Scheduler: a.Scheduler,
+		TaskFactory: a.TaskFactory, DB: database,
+		DynamicEVMProfiles:         dynamicEVMProfiles,
+		DynamicEVMAdmissionTimeout: cfg.DynamicEVM.AdmissionTimeout,
+		DynamicEVMMaxNetworks:      cfg.DynamicEVM.MaxNetworks,
+		DynamicEVMAllowPrivateRPC:  cfg.DynamicEVM.AllowPrivateRPC,
+	}
 
-	for _, chain := range chains.All() {
+	configuredChains := chains.All()
+	for _, chain := range configuredChains {
 		// Each chain owns its config schema; the orchestrator owns the loader.
 		if err := envconfig.Process(ctx, chain.Config()); err != nil {
 			return nil, fmt.Errorf("%s config: %w", chain.Name(), err)
 		}
-		// Collected from every chain (not just the enabled ones) so the token
-		// filter is independent of which mnemonics happen to be configured.
-		a.TokenBlockchainIDs = append(a.TokenBlockchainIDs, chain.BlockchainIDs()...)
+		// MODE has exactly one owner: the validated root config. Apply it before
+		// BlockchainIDs, endpoint defaults, or Init can resolve a network. This
+		// also covers disabled chains retained in the token reference catalog.
+		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
+			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
+		}
+	}
+	// Collected from every chain (not just enabled chains) only after root mode
+	// injection. The helper de-duplicates and sorts the IDs, keeping the token
+	// filter stable across mnemonic rotation and chain registration order.
+	a.TokenBlockchainIDs = chains.ConfiguredBlockchainIDs(configuredChains)
 
+	for _, chain := range configuredChains {
 		enabled, err := chain.Init(deps)
 		if err != nil {
 			return nil, fmt.Errorf("init %s: %w", chain.Name(), err)
@@ -98,6 +144,32 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 			continue
 		}
 		a.Chains = append(a.Chains, chain)
+	}
+
+	// Explicit, context-bound startup transition for chains that need one (the
+	// canonical EVM runtime verifies node identity and freezes its authoritative
+	// H/H+1 checkpoint). It runs after every chain is initialized and before the
+	// deposit-wallet worker is built, so a chain's activation hook exists before
+	// the allocation store is created and no money worker ever starts against a
+	// partially provisioned runtime.
+	for _, chain := range a.Chains {
+		provisioner, ok := chain.(chains.Provisioner)
+		if !ok {
+			continue
+		}
+		if err := provisioner.Provision(ctx); err != nil {
+			return nil, fmt.Errorf("provision %s: %w", chain.Name(), err)
+		}
+	}
+
+	a.DepositWalletAllocationTask, a.DepositWalletAddressTypes, err = buildDepositWalletAllocationTask(ctx, database, a.Chains)
+	if err != nil {
+		return nil, err
+	}
+
+	a.WebhookDeliveryTask, err = buildWebhookDeliveryTask(database, cfg.Webhooks, "")
+	if err != nil {
+		return nil, err
 	}
 
 	return a, nil

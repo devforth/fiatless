@@ -1,0 +1,312 @@
+// Package historybackfill owns the chain-neutral delivery loop for durable,
+// bounded wallet-history imports. The live scanner owns the frozen boundary;
+// provider adapters own cursor and page payload shapes. The Store owns
+// PostgreSQL leasing and the atomic commit that makes imported records and
+// cursor progress indivisible.
+package historybackfill
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrNoJob              = errors.New("no history backfill job is ready")
+	ErrLeaseLost          = errors.New("history backfill lease lost")
+	ErrAdapterUnavailable = errors.New("history backfill adapter unavailable")
+	ErrInvalidBoundary    = errors.New("invalid history backfill boundary")
+	ErrInvalidPage        = errors.New("invalid history backfill page")
+)
+
+const (
+	DefaultLeaseDuration     = 45 * time.Second
+	DefaultHeartbeatPeriod   = 15 * time.Second
+	DefaultPollPeriod        = time.Second
+	DefaultRetryBaseDelay    = 5 * time.Second
+	DefaultRetryMaximumDelay = 5 * time.Minute
+	DefaultAttemptTimeout    = 10 * time.Minute
+)
+
+// Config is environment-loadable at the composition root. Values are safe
+// testnet defaults; production values still require the mainnet ADR gate.
+type Config struct {
+	Enabled           bool          `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
+	WorkerID          string        `env:"HISTORY_BACKFILL_WORKER_ID"`
+	LeaseDuration     time.Duration `env:"HISTORY_BACKFILL_LEASE_DURATION, default=45s"`
+	HeartbeatPeriod   time.Duration `env:"HISTORY_BACKFILL_HEARTBEAT_PERIOD, default=15s"`
+	PollPeriod        time.Duration `env:"HISTORY_BACKFILL_POLL_PERIOD, default=1s"`
+	RetryBaseDelay    time.Duration `env:"HISTORY_BACKFILL_RETRY_BASE_DELAY, default=5s"`
+	RetryMaximumDelay time.Duration `env:"HISTORY_BACKFILL_RETRY_MAX_DELAY, default=5m"`
+	AttemptTimeout    time.Duration `env:"HISTORY_BACKFILL_ATTEMPT_TIMEOUT, default=10m"`
+}
+
+func DefaultConfig() Config {
+	return Config{
+		Enabled:           true,
+		LeaseDuration:     DefaultLeaseDuration,
+		HeartbeatPeriod:   DefaultHeartbeatPeriod,
+		PollPeriod:        DefaultPollPeriod,
+		RetryBaseDelay:    DefaultRetryBaseDelay,
+		RetryMaximumDelay: DefaultRetryMaximumDelay,
+		AttemptTimeout:    DefaultAttemptTimeout,
+	}
+}
+
+func (c Config) Validate() error {
+	if !c.Enabled {
+		return nil
+	}
+	if c.LeaseDuration <= 0 {
+		return errors.New("history backfill lease duration must be positive")
+	}
+	if c.HeartbeatPeriod <= 0 || c.HeartbeatPeriod >= c.LeaseDuration {
+		return errors.New("history backfill heartbeat period must be positive and shorter than the lease")
+	}
+	if c.PollPeriod <= 0 {
+		return errors.New("history backfill poll period must be positive")
+	}
+	if c.RetryBaseDelay <= 0 || c.RetryMaximumDelay < c.RetryBaseDelay {
+		return errors.New("history backfill retry delays are invalid")
+	}
+	if c.AttemptTimeout <= c.HeartbeatPeriod {
+		return errors.New("history backfill attempt timeout must exceed the heartbeat period")
+	}
+	if len(strings.TrimSpace(c.WorkerID)) > 255 {
+		return errors.New("history backfill worker id exceeds 255 characters")
+	}
+	return nil
+}
+
+// AdapterKey is an exact, case-sensitive capability key. Provider and Stream
+// must already be canonical: the worker never trims or case-folds a claimed
+// row into a different registered capability.
+type AdapterKey struct {
+	BlockchainID uuid.UUID
+	Provider     string
+	Stream       string
+}
+
+func (k AdapterKey) String() string {
+	return k.BlockchainID.String() + "/" + k.Provider + "/" + k.Stream
+}
+
+func (k AdapterKey) validate() error {
+	if k.BlockchainID == uuid.Nil {
+		return errors.New("history backfill adapter blockchain id is required")
+	}
+	if k.Provider == "" || k.Provider != strings.TrimSpace(k.Provider) || len(k.Provider) > 100 {
+		return errors.New("history backfill adapter provider must be canonical and at most 100 characters")
+	}
+	if k.Stream == "" || k.Stream != strings.TrimSpace(k.Stream) || len(k.Stream) > 100 {
+		return errors.New("history backfill adapter stream must be canonical and at most 100 characters")
+	}
+	return nil
+}
+
+// Boundary is a chain-scanner-owned JSON object frozen atomically with wallet
+// activation before a job becomes claimable. A type alias is intentional:
+// generic infrastructure only validates and round-trips it; public-indexer
+// adapters must never select or mutate the history/live handoff point.
+type Boundary json.RawMessage
+
+func (b Boundary) clone() Boundary {
+	return append(Boundary(nil), b...)
+}
+
+func (b Boundary) validate() error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return ErrInvalidBoundary
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &object); err != nil || object == nil {
+		return ErrInvalidBoundary
+	}
+	return nil
+}
+
+// Job contains immutable command identity, provider-owned progress, and the
+// current lease fence. AttemptCount is the number of consecutive failed
+// adapter deliveries, not the number of claims or successfully committed
+// pages. LeaseOwner plus LeaseAcquiredAt form the fencing token.
+type Job struct {
+	ID                  uuid.UUID
+	ProjectID           uuid.UUID
+	DepositWalletID     uuid.UUID
+	WalletID            uuid.UUID
+	BlockchainID        uuid.UUID
+	Address             string
+	RoutingTag          *int64
+	Provider            string
+	Stream              string
+	Generation          int64
+	FrozenUpperBoundary Boundary
+	OpaqueCursor        json.RawMessage
+	AllowlistRevision   int64
+	AttemptCount        int
+	DeliveryCount       int64
+	MaxAttempts         int
+	LeaseOwner          string
+	LeaseAcquiredAt     time.Time
+	LeaseExpiresAt      time.Time
+	CreatedAt           time.Time
+}
+
+func (j Job) Key() AdapterKey {
+	return AdapterKey{BlockchainID: j.BlockchainID, Provider: j.Provider, Stream: j.Stream}
+}
+
+func (j Job) hasBoundary() bool { return len(bytes.TrimSpace(j.FrozenUpperBoundary)) != 0 }
+
+func (j Job) validateClaim(owner string) error {
+	if j.ID == uuid.Nil || j.ProjectID == uuid.Nil || j.DepositWalletID == uuid.Nil || j.WalletID == uuid.Nil {
+		return errors.New("history backfill claimed job identity is incomplete")
+	}
+	if err := j.Key().validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(j.Address) == "" {
+		return errors.New("history backfill claimed job address is empty")
+	}
+	if j.Generation <= 0 || j.AllowlistRevision <= 0 {
+		return errors.New("history backfill claimed job revisions are invalid")
+	}
+	if j.AttemptCount < 0 || j.MaxAttempts <= 0 || j.AttemptCount >= j.MaxAttempts {
+		return errors.New("history backfill claimed job failure budget is invalid")
+	}
+	if j.LeaseOwner != owner || j.LeaseAcquiredAt.IsZero() || j.LeaseExpiresAt.IsZero() ||
+		!j.LeaseExpiresAt.After(j.LeaseAcquiredAt) {
+		return errors.New("history backfill claimed job lease fence is invalid")
+	}
+	if err := validateCursor(j.OpaqueCursor); err != nil {
+		return err
+	}
+	if !j.hasBoundary() {
+		return fmt.Errorf("%w: claimed job has no frozen live-checkpoint boundary", ErrInvalidBoundary)
+	}
+	return j.FrozenUpperBoundary.validate()
+}
+
+// Page is one bounded provider response. Payload is deliberately opaque to
+// this package, but not optional to the persistence contract: Store.CommitPage
+// must validate the adapter payload type and atomically persist it with
+// OpaqueCursor. Done means the frozen boundary has been fully consumed.
+type Page struct {
+	OpaqueCursor json.RawMessage
+	Payload      any
+	Done         bool
+}
+
+func (p Page) validate(previous json.RawMessage) error {
+	if err := validateCursor(p.OpaqueCursor); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidPage, err)
+	}
+	if !p.Done && jsonValuesEqual(previous, p.OpaqueCursor) {
+		return fmt.Errorf("%w: nonterminal cursor did not advance", ErrInvalidPage)
+	}
+	return nil
+}
+
+func validateCursor(cursor json.RawMessage) error {
+	if len(bytes.TrimSpace(cursor)) == 0 || !json.Valid(cursor) {
+		return errors.New("history backfill cursor must be valid JSON")
+	}
+	return nil
+}
+
+func jsonValuesEqual(left, right json.RawMessage) bool {
+	var l, r any
+	if json.Unmarshal(left, &l) != nil || json.Unmarshal(right, &r) != nil {
+		return false
+	}
+	return reflect.DeepEqual(l, r)
+}
+
+// Adapter owns public-indexer protocol details. Implementations must only
+// return history at or below the frozen boundary and must keep live node
+// scanning out of this path.
+type Adapter interface {
+	Key() AdapterKey
+	FetchPage(context.Context, Job) (Page, error)
+}
+
+// Store is the durable transaction boundary expected from PostgreSQL.
+//
+// Claim and FinalizeExhausted must restrict selection to the exact keys passed
+// by the immutable registry, leaving unsupported rows untouched. Every mutator
+// must fence on job ID, LeaseOwner, LeaseAcquiredAt, and a non-expired lease.
+// CommitPage must atomically persist Payload plus OpaqueCursor and reset
+// attempt_count to zero. Yield releases a successful nonterminal page for fair
+// redelivery; Complete is the terminal transition after a successful final
+// page. Retry increments the consecutive-failure count exactly once. Exhaust
+// writes the dead terminal state after a retryable failure consumes the final
+// budget; Fail writes the failed terminal state for a nonretryable failure.
+type Store interface {
+	FinalizeExhausted(context.Context, []AdapterKey) (bool, error)
+	Claim(context.Context, string, []AdapterKey, time.Duration) (*Job, error)
+	Heartbeat(context.Context, Job, time.Duration) error
+	CommitPage(context.Context, Job, Page) error
+	Yield(context.Context, Job) error
+	Complete(context.Context, Job) error
+	Retry(context.Context, Job, SafeError, time.Duration) error
+	Fail(context.Context, Job, SafeError) error
+	Exhaust(context.Context, Job, SafeError) error
+}
+
+// SafeError separates a bounded operator/public failure from its private
+// cause. The worker strips Cause before passing a failure to Store.
+type SafeError struct {
+	Code          string
+	PublicMessage string
+	Retryable     bool
+	Cause         error
+}
+
+func (e *SafeError) Error() string {
+	if e == nil {
+		return "history backfill failed"
+	}
+	if e.Cause != nil {
+		return fmt.Sprintf("%s: %v", e.Code, e.Cause)
+	}
+	return e.Code
+}
+
+func (e *SafeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
+var safeCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,99}$`)
+
+func normalizeFailure(err error) SafeError {
+	var safe *SafeError
+	if errors.As(err, &safe) && safe != nil && safeCodePattern.MatchString(safe.Code) &&
+		strings.TrimSpace(safe.PublicMessage) != "" && len(safe.PublicMessage) <= 500 {
+		return SafeError{
+			Code:          safe.Code,
+			PublicMessage: strings.TrimSpace(safe.PublicMessage),
+			Retryable:     safe.Retryable,
+		}
+	}
+	return SafeError{
+		Code:          "history_backfill_unavailable",
+		PublicMessage: "Wallet history synchronization is temporarily unavailable.",
+		Retryable:     true,
+	}
+}
+
+func internalFailureText(failure SafeError) string {
+	return "history backfill failed with code " + failure.Code
+}

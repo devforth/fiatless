@@ -55,6 +55,7 @@
 import { ref, computed } from "vue";
 import { Select, Input, Dialog, Button } from "@/afcl";
 import { callAdminForthApi } from "@/utils";
+import { isPositiveExactDecimal } from "./exactDecimal";
 
 const blockchains = ref<any[]>([]);
 const blockchainId = ref<string>("");
@@ -109,8 +110,7 @@ async function onStart(dialog: any) {
     error.value = "Select a token";
     return;
   }
-  const amount = Number(minAmount.value);
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (!isPositiveExactDecimal(minAmount.value)) {
     error.value = "Enter a positive minimum amount";
     return;
   }

@@ -11,8 +11,6 @@ import (
 type CoinRepository interface {
 	GetCoin(ctx context.Context, filter *models.Coin) (*models.Coin, error)
 	GetCoins(ctx context.Context, filter *models.Coin) ([]models.Coin, error)
-	GetCoinWithTokens(ctx context.Context, coinID uuid.UUID) (*models.Coin, error)
-	GetTokensByCoin(ctx context.Context, coinID uuid.UUID) ([]models.Token, error)
 	// GetTokenDeployment resolves the concrete token deployment of a coin on a
 	// given blockchain network — the cross-chain "coin_id + blockchain_id ->
 	// token" lookup external integrations need.
@@ -47,23 +45,6 @@ func (r *SQLCoinRepository) GetCoins(ctx context.Context, filter *models.Coin) (
 		return nil, wrap("list coins", err)
 	}
 	return coins, nil
-}
-
-func (r *SQLCoinRepository) GetCoinWithTokens(ctx context.Context, coinID uuid.UUID) (*models.Coin, error) {
-	var coin models.Coin
-	result := r.db.WithContext(ctx).Preload("Tokens").Where(&models.Coin{ID: coinID}).First(&coin)
-	if result.Error != nil {
-		return nil, wrap("get coin with tokens", result.Error)
-	}
-	return &coin, nil
-}
-
-func (r *SQLCoinRepository) GetTokensByCoin(ctx context.Context, coinID uuid.UUID) ([]models.Token, error) {
-	var tokens []models.Token
-	if err := r.db.WithContext(ctx).Where(&models.Token{CoinID: coinID}).Find(&tokens).Error; err != nil {
-		return nil, wrap("list tokens by coin", err)
-	}
-	return tokens, nil
 }
 
 func (r *SQLCoinRepository) GetTokenDeployment(ctx context.Context, coinID, blockchainID uuid.UUID) (*models.Token, error) {

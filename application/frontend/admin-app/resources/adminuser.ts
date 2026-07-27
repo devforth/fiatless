@@ -22,6 +22,7 @@ export default {
   recordLabel: (r) => `👤 ${r.email}`,
   options: {
     allowedActions: {
+      create: allowedForSuperAdmin,
       edit: allowedForSuperAdmin,
       delete: allowedForSuperAdmin,
     },

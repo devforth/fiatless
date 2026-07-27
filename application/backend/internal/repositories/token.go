@@ -9,7 +9,6 @@ import (
 )
 
 type TokenRepository interface {
-	GetTokensByType(ctx context.Context, tokenType models.TokenType) ([]models.Token, error)
 	GetTokensByTypeAndBlockchain(ctx context.Context, tokenType models.TokenType, blockchainID uuid.UUID) ([]models.Token, error)
 	GetToken(ctx context.Context, token *models.Token) (*models.Token, error)
 	GetTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
@@ -101,10 +100,6 @@ func (r *SQLTokenRepository) GetActiveTokensByBlockchains(ctx context.Context, t
 	}
 
 	return tokens, nil
-}
-
-func (r *SQLTokenRepository) GetTokensByType(ctx context.Context, tokenType models.TokenType) ([]models.Token, error) {
-	return r.GetTokens(ctx, &models.Token{Type: tokenType})
 }
 
 func (r *SQLTokenRepository) GetTokensByTypeAndBlockchain(ctx context.Context, tokenType models.TokenType, blockchainID uuid.UUID) ([]models.Token, error) {

@@ -1,6 +1,8 @@
 package chains
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -10,41 +12,183 @@ import (
 
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 
+	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	solana_routes "fiatless/internal/routes/solana"
+	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
+	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/solana"
 	solana_client "fiatless/pkg/blockchains/solana/client"
 	"fiatless/pkg/wallet"
 )
 
 type solanaConfig struct {
-	Mode       config.Mode `env:"MODE, default=testnet"`
-	Mnemonic   string      `env:"SOLANA_WALLET_MNEMONIC"`
-	Passphrase string      `env:"SOLANA_WALLET_PASSPHRASE"`
+	// Mode is injected from config.Config before any network-derived value is
+	// read. It deliberately has no env tag: MODE has one process-wide owner.
+	Mode       config.Mode
+	Mnemonic   string `env:"SOLANA_WALLET_MNEMONIC"`
+	Passphrase string `env:"SOLANA_WALLET_PASSPHRASE"`
 	// NodeUrl has no static default: the right public endpoint depends on
 	// MODE, so it is resolved per network in nodeURL().
 	NodeUrl string  `env:"SOLANA_NODE_URL"`
 	RPS     float64 `env:"SOLANA_RPS, default=10"`
+
+	// Canonical Solana runtime (internal/chainsync/solana/runtime). Default OFF.
+	// When enabled the chain composes the canonical live/confirmation/watchdog
+	// lane over the shared machinery in chainsync/scan, and the legacy
+	// transactions task must not also run: two writers on one network
+	// double-count.
+	Canonical solanaruntime.Config
+
+	// Outbound is the durable withdrawal execution lane
+	// (internal/solanaoutbound). Default OFF, and only composed alongside the
+	// canonical runtime — the lane's recovery step requires a fresh canonical
+	// checkpoint before it will call a transaction dead, so without that runtime
+	// no withdrawal could ever be retried.
+	Outbound solanaoutbound.TaskConfig
 }
 
 type solanaChain struct {
 	cfg     solanaConfig
 	manager *solana.WalletManager
 	deps    Deps
+
+	// bundle is the composed canonical runtime, non-nil only after a successful
+	// Provision.
+	bundle *solanaruntime.Bundle
+	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
+	withdrawalWorker *solanaoutbound.Worker
+}
+
+// Provision composes and provisions the canonical Solana runtime when
+// SOLANA_CANONICAL_ENABLED is set. It runs after Init and before any worker
+// starts, satisfying chains.Provisioner, and is idempotent.
+//
+// Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
+// than falling back to the legacy task, because the two disagree about what a
+// deposit is and running both would double-count.
+func (c *solanaChain) Provision(ctx context.Context) error {
+	if !c.cfg.Canonical.Enabled {
+		return requireCanonicalOnMainnet(
+			"Solana", c.cfg.Mode, c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
+	}
+	config := c.cfg.Canonical
+	if config.Owner == "" {
+		config.Owner = "fiatless-solana"
+	}
+	bundle, err := solanaruntime.New(
+		c.deps.DB, solana_rpc.New(c.nodeURL()), solanaruntime.Network{
+			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
+			Reference:    c.canonicalReference(),
+		}, config)
+	if err != nil {
+		return fmt.Errorf("compose canonical Solana runtime: %w", err)
+	}
+	if bundle == nil {
+		return nil
+	}
+	if err := bundle.Provision(ctx); err != nil {
+		return fmt.Errorf("provision canonical Solana runtime: %w", err)
+	}
+	c.bundle = bundle
+
+	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
+	}
+	c.withdrawalWorker = worker
+	return nil
+}
+
+// buildWithdrawalWorker binds the treasury key and the cluster's send call to
+// the durable outbound state machine. It returns (nil, nil) when Solana
+// withdrawals are switched off, which is the default.
+//
+// Mainnet is the exception: a canonical Solana deployment that accepts
+// withdrawal requests but cannot execute them would queue real customer money
+// forever, so the omission is refused at startup rather than discovered later.
+func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
+	if !c.cfg.Outbound.Enabled {
+		if c.cfg.Mode == config.ModeMainnet {
+			return nil, errors.New(
+				"mainnet Solana requires SOLANA_OUTBOUND_ENABLED=true alongside the canonical runtime")
+		}
+		return nil, nil
+	}
+	if c.manager == nil {
+		return nil, errors.New("Solana withdrawals require an initialized wallet manager")
+	}
+	store, err := solanaoutbound.NewStore(c.deps.DB)
+	if err != nil {
+		return nil, err
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("load Solana treasury wallet: %w", err)
+	}
+	signer, err := solanaoutbound.NewKeySigner(mainWallet.GetPrivateKey())
+	if err != nil {
+		return nil, err
+	}
+	// The signer derived its address from the key, the manager from the path.
+	// Base58 is case significant and compared exactly downstream, so a
+	// divergence here would fail the chain_signer_bindings check at signing
+	// time rather than at startup.
+	if address := mainWallet.GetAddress().String(); signer.Address() != address {
+		return nil, fmt.Errorf(
+			"Solana treasury signer holds %s but the wallet manager derived %s",
+			signer.Address(), address)
+	}
+	// Its own client, not the scanner's: a send queued behind a backlog of slot
+	// reads is a transaction whose blockhash expires in the queue, and this
+	// chain's window is about a minute.
+	node, err := solanaoutbound.NewNodeRPC(solana_rpc.New(c.nodeURL()), "")
+	if err != nil {
+		return nil, err
+	}
+	owner := c.cfg.Outbound.Owner
+	if owner == "" {
+		owner = "fiatless-solana-outbound"
+	}
+	return solanaoutbound.NewWorker(store, node, signer, solanaoutbound.WorkerConfig{
+		Owner: owner, NetworkIDs: []uuid.UUID{networkID},
+		LeaseDuration: c.cfg.Outbound.LeaseDuration,
+		FeeLamports:   c.cfg.Outbound.FeeLamports,
+		RetryDelay:    c.cfg.Outbound.RetryDelay,
+		ProviderID:    "solana-jsonrpc",
+	})
+}
+
+// canonicalReference is the CAIP-2 reference for this cluster: the first 32
+// characters of its genesis hash. The runtime verifies it against the node
+// before provisioning, so a devnet endpoint configured as mainnet is refused
+// rather than recorded as an immutable mainnet identity over devnet blocks.
+func (c *solanaChain) canonicalReference() string {
+	if c.network() == models.SolanaMainnet {
+		return solanaruntime.MainnetReference
+	}
+	return solanaruntime.DevnetReference
 }
 
 func (c *solanaChain) Name() string { return "Solana" }
 
 func (c *solanaChain) Config() any { return &c.cfg }
 
+func (c *solanaChain) ApplyProcessMode(mode config.Mode) error {
+	return applyProcessMode(&c.cfg.Mode, mode, c.Name())
+}
+
 func (c *solanaChain) BlockchainIDs() []uuid.UUID {
 	return []uuid.UUID{constants.GetSolanaBlockchainID(c.network())}
 }
 
 func (c *solanaChain) Init(d Deps) (bool, error) {
+	if err := c.ApplyProcessMode(d.Mode); err != nil {
+		return false, err
+	}
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
@@ -69,10 +213,62 @@ func (c *solanaChain) RegisterRoutes(router *mux.Router) {
 	solana_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 
+func (c *solanaChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+	networkID := constants.GetSolanaBlockchainID(c.network())
+	allocator, err := walletallocation.NewManagerAllocator(
+		networkID,
+		"solana_base58",
+		func(ctx context.Context, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			return wallet.GetAddress().String(), nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return []*walletallocation.ManagerAllocator{allocator}, nil
+}
+
 func (c *solanaChain) Tasks() []tasks.Task {
+	// Canonical mode owns ingestion end to end. The legacy transactions task is
+	// deliberately not scheduled alongside it: both write deposits for the same
+	// network on a different model, and running them together double-counts.
+	// A bundle that exists but has not provisioned contributes no tasks, and the
+	// legacy task is NOT resurrected in that case: the operator asked for
+	// canonical ingestion, and falling back would write a different model into
+	// the same tables.
+	if c.bundle != nil {
+		out := c.bundle.Tasks()
+		if c.withdrawalWorker != nil {
+			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
+		}
+		return out
+	}
 	return []tasks.Task{
 		c.deps.TaskFactory.CreateSolanaTransactionsTask(constants.GetSolanaBlockchainID(c.network()), 12*time.Hour, 30*time.Second, c.manager, c.deps.Repos),
 	}
+}
+
+// ValidateTasks proves that canonical mode owns Solana's schedule exactly.
+//
+// The legacy transactions task is the one that must not appear: it writes
+// deposits for the same network on a different model, and running it beside the
+// canonical scanner double-counts.
+func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
+	if !c.cfg.Canonical.Enabled {
+		return nil
+	}
+	if c.bundle == nil {
+		return errors.New("canonical Solana runtime is not provisioned")
+	}
+	expected := canonicalScannerTasks("solana", c.bundle.NetworkID().String())
+	if c.withdrawalWorker != nil {
+		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
+	}
+	return validateCanonicalTaskCoverage("Solana", provided, expected)
 }
 
 func (c *solanaChain) network() models.SolanaNetwork {

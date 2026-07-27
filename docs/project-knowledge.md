@@ -1,6 +1,6 @@
 # Fiatless Project Knowledge Index
 
-Last updated: 2026-07-09
+Last updated: 2026-07-22
 
 This repository is a Go crypto payment gateway plus an AdminForth operator
 console. The current working tree is mid-refactor toward a single
@@ -51,11 +51,13 @@ PostgreSQL data model, and AdminForth BFF endpoints for operator workflows.
 
 ## Current Verification
 
-Backend tests passed in the current working tree:
+Run the Docker-backed backend suite serially across packages. The test harness
+starts one PostgreSQL container per package, so default package parallelism can
+exhaust local Docker networking and produce false connection failures:
 
 ```bash
 cd application/backend
-go test ./...
+go test -p 1 ./... -count=1
 ```
 
 ## Known Documentation Gaps

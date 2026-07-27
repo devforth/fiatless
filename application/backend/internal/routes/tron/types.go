@@ -2,8 +2,6 @@ package tron
 
 import (
 	"fiatless/pkg/blockchains/tron/address"
-
-	"github.com/shopspring/decimal"
 )
 
 type CreateWalletRequestBody struct {
@@ -27,20 +25,6 @@ type WithdrawRequestBody struct {
 
 type WithdrawRequest struct {
 	Payload *WithdrawRequestBody `in:"body=json"`
-}
-
-type StartSweepingRequestBody struct {
-	MinAmount    *decimal.Decimal `json:"min_amount,omitempty"`
-	TokenID      string           `json:"token_id"`
-	TargetWallet string           `json:"target_wallet,omitempty"`
-}
-
-type StartSweepingRequest struct {
-	Payload *StartSweepingRequestBody `in:"body=json"`
-}
-
-type StartSweepingResponse struct {
-	SessionID string `json:"session_id"`
 }
 
 type WithdrawResponse struct {

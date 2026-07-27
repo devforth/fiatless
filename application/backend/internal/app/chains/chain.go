@@ -12,21 +12,46 @@
 package chains
 
 import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"gorm.io/gorm"
 
+	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/config"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
+	"fiatless/internal/walletallocation"
 )
 
 // Deps carries the process-wide services a chain needs to wire itself up. It is
 // passed to Init and stashed by the chain so the optional RouteProvider/
 // TaskProvider methods can reuse it after construction.
 type Deps struct {
+	Context context.Context
+	// Mode is the already-validated process mode from config.Config. Chains must
+	// use this value for network composition instead of decoding MODE again.
+	Mode        config.Mode
 	Repos       *repositories.Repositories
 	Scheduler   gocron.Scheduler
 	TaskFactory *tasks.TaskFactory
+	// DB is the raw gorm handle. A chain needs it to compose canonical runtime
+	// components (durable leases, checkpoints, ledger) that operate below the
+	// repository layer; Repos wraps the same connection for ordinary CRUD.
+	DB *gorm.DB
+	// Dynamic EVM profile catalogs are parsed once by the composition root and
+	// shared with both runtime startup and the testnet control plane. The
+	// remaining values are bounded and validated by config.Config before this
+	// dependency set is built.
+	DynamicEVMProfiles         *runtimeconfig.DynamicProfileCatalog
+	DynamicEVMAdmissionTimeout time.Duration
+	DynamicEVMMaxNetworks      int
+	DynamicEVMAllowPrivateRPC  bool
 }
 
 // Chain is one supported blockchain. Implementations are constructed zero-valued
@@ -41,6 +66,13 @@ type Chain interface {
 	// chain never imports the config-loading mechanism itself.
 	Config() any
 
+	// ApplyProcessMode injects the already-validated, process-wide mode before
+	// any network-derived identity or endpoint is resolved. MODE deliberately
+	// belongs to config.Config alone; chain-local config structs must not decode
+	// it independently. Requiring this method on every Chain keeps that contract
+	// compile-time visible for newly added modules, including disabled chains.
+	ApplyProcessMode(config.Mode) error
+
 	// BlockchainIDs returns the static, config-derived blockchain IDs this chain
 	// manages (EVM reports both Ethereum and BSC). It is valid after Config has
 	// been processed, even for a disabled chain, and feeds the cross-chain token
@@ -52,6 +84,26 @@ type Chain interface {
 	// disabled chain returns (false, nil) and is skipped for routes and tasks.
 	// An error is returned only for a genuine wiring failure.
 	Init(Deps) (enabled bool, err error)
+}
+
+// applyProcessMode is the shared fail-closed implementation used by every
+// chain module. Init calls each module's public method again defensively so
+// direct construction in tests and future non-App composition cannot retain a
+// stale literal mode.
+func applyProcessMode(target *config.Mode, mode config.Mode, chainName string) error {
+	switch mode {
+	case config.ModeTestnet, config.ModeMainnet:
+		*target = mode
+		return nil
+	default:
+		return fmt.Errorf(
+			"%s process mode must be %q or %q, got %q",
+			chainName,
+			config.ModeTestnet,
+			config.ModeMainnet,
+			mode,
+		)
+	}
 }
 
 // RouteProvider is implemented by chains that mount HTTP routes. The router
@@ -66,6 +118,164 @@ type RouteProvider interface {
 // omits the method.
 type TaskProvider interface {
 	Tasks() []tasks.Task
+}
+
+// TaskSetValidator lets a chain enforce an exact task-ownership contract after
+// task construction but before any job is registered with the scheduler. The
+// canonical EVM runtime uses it to prove the complete 3*N+1 task set.
+type TaskSetValidator interface {
+	ValidateTasks([]tasks.Task) error
+}
+
+// RuntimeNetworkProvider is implemented by a chain whose initialized runtime
+// network set differs from its static, config-derived catalog. Dynamic EVM is
+// the primary example: only managers that initialized successfully may accept
+// public API commands.
+type RuntimeNetworkProvider interface {
+	RuntimeBlockchainIDs() []uuid.UUID
+}
+
+// DepositWalletAllocatorProvider exposes one deterministic allocator for every
+// runtime-enabled blockchain owned by a chain module. The composition root
+// verifies this set exactly matches EnabledBlockchainIDs before starting the
+// worker, so an enabled public network can never enqueue into a missing or
+// ambiguous allocator.
+type DepositWalletAllocatorProvider interface {
+	DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error)
+}
+
+// Provisioner is implemented by a chain that must perform an explicit,
+// context-bound startup transition after Init but before any money worker or
+// deposit-wallet activation runs. The canonical EVM runtime uses it to verify
+// node identity and freeze its authoritative H/H+1 checkpoint. The composition
+// root calls Provision on every enabled chain that implements it; a chain
+// without one simply omits the method. Provision must be idempotent.
+type Provisioner interface {
+	Provision(context.Context) error
+}
+
+// ActivationHookProvider is implemented by a chain that contributes an atomic
+// wallet-allocation activation hook (the canonical history enqueuer freezes H
+// and inserts H-bounded jobs inside the allocation transaction). The
+// composition root injects the hook into the deposit-wallet allocation store.
+// A provider returns nil when it has nothing to contribute (for example, the
+// canonical runtime is disabled or not yet provisioned); the root treats a nil
+// hook as "no contribution". The root scopes every contribution to the
+// provider's runtime network IDs and rejects overlapping claims, allowing
+// canonical hooks from multiple disjoint chain modules.
+type ActivationHookProvider interface {
+	ActivationHook() walletallocation.ActivationHook
+}
+
+// PublicAssetCapabilityProvider advertises only workflows that an initialized
+// chain actually composed. The public API intersects this runtime snapshot with
+// persisted chain_asset_states so either side can disable money admission.
+type PublicAssetCapabilityProvider interface {
+	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
+}
+
+// CollectPublicAssetCapabilities validates ownership and overlap once while
+// the router is composed. Deposit and sweep admission are additionally
+// process-local: without an executable worker on THIS replica the capability
+// fails closed, so an API-only host never advertises something nothing here can
+// perform.
+func CollectPublicAssetCapabilities(
+	enabled []Chain,
+	depositWorkerReady bool,
+	sweepWorkerReady bool,
+) ([]repositories.RuntimeAssetCapability, error) {
+	var capabilities []repositories.RuntimeAssetCapability
+	seen := make(map[string]struct{})
+	for _, chain := range enabled {
+		provider, ok := chain.(PublicAssetCapabilityProvider)
+		if !ok {
+			continue
+		}
+		owned := make(map[uuid.UUID]struct{})
+		ids := chain.BlockchainIDs()
+		if runtimeProvider, ok := chain.(RuntimeNetworkProvider); ok {
+			ids = runtimeProvider.RuntimeBlockchainIDs()
+		}
+		for _, id := range ids {
+			if id != uuid.Nil {
+				owned[id] = struct{}{}
+			}
+		}
+		for _, capability := range provider.PublicAssetCapabilities() {
+			if _, ok := owned[capability.NetworkID]; !ok {
+				return nil, fmt.Errorf(
+					"%s public asset capability references unowned network %s",
+					chain.Name(),
+					capability.NetworkID,
+				)
+			}
+			if !depositWorkerReady {
+				capability.DepositEnabled = false
+			}
+			if !sweepWorkerReady {
+				capability.SweepEnabled = false
+			}
+			key := capability.NetworkID.String() + "\x00" + string(capability.Standard)
+			if _, duplicate := seen[key]; duplicate {
+				return nil, fmt.Errorf(
+					"duplicate public asset capability for network %s standard %s",
+					capability.NetworkID,
+					capability.Standard,
+				)
+			}
+			seen[key] = struct{}{}
+			capabilities = append(capabilities, capability)
+		}
+	}
+	return capabilities, nil
+}
+
+// EnabledBlockchainIDs returns the deterministic, de-duplicated network set
+// actually backed by initialized chain managers. It intentionally accepts only
+// the enabled chain slice retained by app.App after Init succeeds.
+func EnabledBlockchainIDs(enabled []Chain) []uuid.UUID {
+	unique := make(map[uuid.UUID]struct{})
+	for _, chain := range enabled {
+		ids := chain.BlockchainIDs()
+		if provider, ok := chain.(RuntimeNetworkProvider); ok {
+			ids = provider.RuntimeBlockchainIDs()
+		}
+		for _, id := range ids {
+			if id != uuid.Nil {
+				unique[id] = struct{}{}
+			}
+		}
+	}
+
+	ids := make([]uuid.UUID, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	return ids
+}
+
+// ConfiguredBlockchainIDs returns the deterministic network catalog used by
+// cross-chain reference-data endpoints. It intentionally considers every
+// configured module, not only modules enabled by custody credentials, so API
+// filtering remains stable when a mnemonic is rotated or temporarily absent.
+// ApplyProcessMode must have succeeded for every chain before this is called.
+func ConfiguredBlockchainIDs(configured []Chain) []uuid.UUID {
+	unique := make(map[uuid.UUID]struct{})
+	for _, chain := range configured {
+		for _, id := range chain.BlockchainIDs() {
+			if id != uuid.Nil {
+				unique[id] = struct{}{}
+			}
+		}
+	}
+
+	ids := make([]uuid.UUID, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	return ids
 }
 
 // All returns one zero-valued instance of every supported chain, in the order

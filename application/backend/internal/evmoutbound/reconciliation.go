@@ -1,0 +1,696 @@
+package evmoutbound
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const (
+	maxReconciliationLeaseDuration = 5 * time.Minute
+	maxReconciliationRetryDelay    = 24 * time.Hour
+
+	reconciliationLeaseExpiredCode = "reconciliation_lease_expired"
+	reconciliationExhaustedCode    = "reconciliation_attempts_exhausted"
+	reconciliationInvalidCode      = "reconciliation_evidence_invalid"
+)
+
+var (
+	ErrNoReconciliationWork      = errors.New("no ready EVM reconciliation work")
+	ErrReconciliationLeaseLost   = errors.New("EVM reconciliation lease lost")
+	ErrReconciliationEscalated   = errors.New("EVM reconciliation escalated to operator attention")
+	ErrInvalidReconciliationWork = errors.New("invalid EVM reconciliation request")
+)
+
+// ReconciliationLease is the exact immutable transaction plus its fenced
+// database ownership. String formatting intentionally omits signed bytes.
+type ReconciliationLease struct {
+	CaseID                     uuid.UUID
+	ProjectID                  uuid.UUID
+	BlockchainID               uuid.UUID
+	WithdrawalID               uuid.UUID
+	SignedTransactionIntentID  uuid.UUID
+	OriginalBroadcastAttemptID uuid.UUID
+	WithdrawalFencingToken     int64
+
+	Owner        string
+	FencingToken int64
+	AttemptCount int
+	MaxAttempts  int
+	AcquiredAt   time.Time
+	ExpiresAt    time.Time
+
+	TxHash     string
+	ProviderID string
+
+	signedTransactionBytes []byte
+}
+
+func (lease ReconciliationLease) SignedTransactionBytes() []byte {
+	return bytes.Clone(lease.signedTransactionBytes)
+}
+
+func (lease ReconciliationLease) String() string {
+	return fmt.Sprintf(
+		"ReconciliationLease{case=%s intent=%s attempt=%s tx_hash=%s provider=%s owner=%s fence=%d attempt_count=%d/%d acquired_at=%s expires_at=%s signed_bytes=[REDACTED]}",
+		lease.CaseID, lease.SignedTransactionIntentID, lease.OriginalBroadcastAttemptID,
+		lease.TxHash, lease.ProviderID, lease.Owner, lease.FencingToken,
+		lease.AttemptCount, lease.MaxAttempts, lease.AcquiredAt.Format(time.RFC3339Nano),
+		lease.ExpiresAt.Format(time.RFC3339Nano),
+	)
+}
+
+func (lease ReconciliationLease) GoString() string { return lease.String() }
+
+type reconciliationEvidenceRow struct {
+	CaseID                     uuid.UUID  `gorm:"column:case_id"`
+	ProjectID                  uuid.UUID  `gorm:"column:project_id"`
+	BlockchainID               uuid.UUID  `gorm:"column:blockchain_id"`
+	WithdrawalID               uuid.UUID  `gorm:"column:withdrawal_id"`
+	SignedTransactionIntentID  uuid.UUID  `gorm:"column:signed_transaction_intent_id"`
+	OriginalBroadcastAttemptID *uuid.UUID `gorm:"column:original_broadcast_attempt_id"`
+	Status                     string     `gorm:"column:status"`
+	AttemptCount               int        `gorm:"column:attempt_count"`
+	MaxAttempts                int        `gorm:"column:max_attempts"`
+	LeaseOwner                 *string    `gorm:"column:lease_owner"`
+	LeaseFencingToken          int64      `gorm:"column:lease_fencing_token"`
+	LeaseExpiresAt             *time.Time `gorm:"column:lease_expires_at"`
+	IntentProtocol             string     `gorm:"column:intent_protocol"`
+	TxHash                     string     `gorm:"column:tx_hash"`
+	SignedTransactionBytes     []byte     `gorm:"column:signed_transaction_bytes"`
+	SignedTransactionSHA256    []byte     `gorm:"column:signed_transaction_sha256"`
+	WithdrawalFencingToken     int64      `gorm:"column:withdrawal_fencing_token"`
+	ProviderID                 *string    `gorm:"column:provider_id"`
+	OriginalAttemptStatus      *string    `gorm:"column:original_attempt_status"`
+	OriginalAttemptDeferred    bool       `gorm:"column:original_attempt_deferred"`
+}
+
+type claimedReconciliationRow struct {
+	CaseID        uuid.UUID `gorm:"column:case_id"`
+	Owner         string    `gorm:"column:lease_owner"`
+	Fence         int64     `gorm:"column:lease_fencing_token"`
+	AttemptCount  int       `gorm:"column:attempt_count"`
+	MaxAttempts   int       `gorm:"column:max_attempts"`
+	LeaseAcquired time.Time `gorm:"column:lease_acquired_at"`
+	LeaseExpires  time.Time `gorm:"column:lease_expires_at"`
+}
+
+// ClaimReconciliation claims one ready EVM reconciliation case. An expired
+// RUNNING case is first returned to RETRY and then claimed in this transaction.
+// Exhausted or malformed evidence is durably escalated instead of returned.
+func (s *Store) ClaimReconciliation(
+	ctx context.Context,
+	owner string,
+	leaseDuration time.Duration,
+) (ReconciliationLease, error) {
+	return s.claimReconciliation(ctx, owner, leaseDuration, nil)
+}
+
+// ClaimReconciliationForNetworks limits reconciliation ownership to the exact
+// runtime networks wired to the caller. An empty allowlist is invalid and must
+// never silently widen to every EVM network.
+func (s *Store) ClaimReconciliationForNetworks(
+	ctx context.Context,
+	owner string,
+	leaseDuration time.Duration,
+	networkIDs []uuid.UUID,
+) (ReconciliationLease, error) {
+	allowed, err := normalizeReconciliationNetworkAllowlist(networkIDs)
+	if err != nil {
+		return ReconciliationLease{}, err
+	}
+	return s.claimReconciliation(ctx, owner, leaseDuration, allowed)
+}
+
+func (s *Store) claimReconciliation(
+	ctx context.Context,
+	owner string,
+	leaseDuration time.Duration,
+	networkIDs []uuid.UUID,
+) (ReconciliationLease, error) {
+	if !validReconciliationOwner(owner) || !validReconciliationLeaseDuration(leaseDuration) {
+		return ReconciliationLease{}, ErrInvalidReconciliationWork
+	}
+	allNetworks := len(networkIDs) == 0
+	if allNetworks {
+		networkIDs = []uuid.UUID{uuid.Nil}
+	}
+
+	var claimed ReconciliationLease
+	var escalation bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		evidence, found, err := selectReconciliationCandidate(tx, allNetworks, networkIDs)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+
+		if !validReconciliationEvidence(evidence) {
+			if err := escalateReconciliation(tx, evidence, reconciliationInvalidCode); err != nil {
+				return err
+			}
+			escalation = true
+			return nil
+		}
+		if evidence.AttemptCount >= evidence.MaxAttempts {
+			if err := escalateReconciliation(tx, evidence, reconciliationExhaustedCode); err != nil {
+				return err
+			}
+			escalation = true
+			return nil
+		}
+		if evidence.Status == "running" {
+			if err := recoverExpiredReconciliation(tx, evidence); err != nil {
+				return err
+			}
+		}
+
+		claimRow, err := claimReadyReconciliation(tx, evidence.CaseID, owner, leaseDuration)
+		if err != nil {
+			return err
+		}
+		claimed = reconciliationLease(evidence, claimRow)
+		return nil
+	})
+	if err != nil {
+		return ReconciliationLease{}, err
+	}
+	if escalation {
+		return ReconciliationLease{}, ErrReconciliationEscalated
+	}
+	if claimed.CaseID == uuid.Nil {
+		return ReconciliationLease{}, ErrNoReconciliationWork
+	}
+	return claimed, nil
+}
+
+func normalizeReconciliationNetworkAllowlist(networkIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(networkIDs) == 0 {
+		return nil, ErrInvalidReconciliationWork
+	}
+	allowed := make([]uuid.UUID, 0, len(networkIDs))
+	seen := make(map[uuid.UUID]struct{}, len(networkIDs))
+	for _, networkID := range networkIDs {
+		if networkID == uuid.Nil {
+			return nil, ErrInvalidReconciliationWork
+		}
+		if _, duplicate := seen[networkID]; duplicate {
+			continue
+		}
+		seen[networkID] = struct{}{}
+		allowed = append(allowed, networkID)
+	}
+	return allowed, nil
+}
+
+// RenewReconciliation monotonically extends a live fenced lease and reloads
+// immutable evidence from PostgreSQL rather than trusting the caller's copy.
+func (s *Store) RenewReconciliation(
+	ctx context.Context,
+	lease ReconciliationLease,
+	leaseDuration time.Duration,
+) (ReconciliationLease, error) {
+	if !validReconciliationLeaseToken(lease) || !validReconciliationLeaseDuration(leaseDuration) {
+		return ReconciliationLease{}, ErrInvalidReconciliationWork
+	}
+
+	var renewed ReconciliationLease
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row claimedReconciliationRow
+		result := tx.Raw(`
+			UPDATE outbound_reconciliation_cases
+			   SET lease_expires_at = GREATEST(
+			           lease_expires_at,
+			           clock_timestamp() + (? * INTERVAL '1 microsecond')
+			       ),
+			       updated_at = clock_timestamp()
+			 WHERE id = ?
+			   AND status = 'running'
+			   AND lease_owner = ?
+			   AND lease_fencing_token = ?
+			   AND lease_expires_at > clock_timestamp()
+			 RETURNING id AS case_id, lease_owner, lease_fencing_token,
+			           attempt_count, max_attempts, lease_acquired_at, lease_expires_at
+		`, leaseDuration.Microseconds(), lease.CaseID, lease.Owner, lease.FencingToken).Scan(&row)
+		if result.Error != nil {
+			return fmt.Errorf("renew EVM reconciliation lease: %w", result.Error)
+		}
+		if result.RowsAffected != 1 || row.CaseID == uuid.Nil {
+			return ErrReconciliationLeaseLost
+		}
+
+		evidence, found, err := loadReconciliationEvidence(tx, row.CaseID)
+		if err != nil {
+			return err
+		}
+		if !found || !validReconciliationEvidence(evidence) {
+			return ErrReconciliationLeaseLost
+		}
+		renewed = reconciliationLease(evidence, row)
+		return nil
+	})
+	if err != nil {
+		return ReconciliationLease{}, err
+	}
+	return renewed, nil
+}
+
+// RetryReconciliation records one safe classification and either schedules a
+// bounded retry or requests immutable operator attention at max attempts.
+func (s *Store) RetryReconciliation(
+	ctx context.Context,
+	lease ReconciliationLease,
+	delay time.Duration,
+	safeErrorCode string,
+) error {
+	if !validReconciliationLeaseToken(lease) || delay < 0 ||
+		(delay > 0 && delay.Microseconds() == 0) ||
+		delay > maxReconciliationRetryDelay || !validSafeCode(safeErrorCode) {
+		return ErrInvalidReconciliationWork
+	}
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		state, found, err := lockReconciliationState(tx, lease.CaseID)
+		if err != nil {
+			return err
+		}
+		if !found || state.Fence != lease.FencingToken {
+			return ErrReconciliationLeaseLost
+		}
+		if retryReplayMatches(state, safeErrorCode) {
+			return nil
+		}
+		if state.Status != "running" || state.Owner == nil || *state.Owner != lease.Owner || !state.Live {
+			return ErrReconciliationLeaseLost
+		}
+		if state.AttemptCount >= state.MaxAttempts {
+			return escalateRunningReconciliation(tx, state, safeErrorCode)
+		}
+		result := tx.Exec(`
+			UPDATE outbound_reconciliation_cases
+			   SET status = 'retry',
+			       next_attempt_at = clock_timestamp() + (? * INTERVAL '1 microsecond'),
+			       lease_owner = NULL,
+			       lease_acquired_at = NULL,
+			       lease_expires_at = NULL,
+			       last_safe_error_code = ?,
+			       last_error_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE id = ?
+			   AND status = 'running'
+			   AND lease_owner = ?
+			   AND lease_fencing_token = ?
+			   AND lease_expires_at > clock_timestamp()
+		`, delay.Microseconds(), safeErrorCode, lease.CaseID, lease.Owner, lease.FencingToken)
+		if result.Error != nil {
+			return fmt.Errorf("retry EVM reconciliation safely: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrReconciliationLeaseLost
+		}
+		return nil
+	})
+}
+
+func selectReconciliationCandidate(
+	tx *gorm.DB,
+	allNetworks bool,
+	networkIDs []uuid.UUID,
+) (reconciliationEvidenceRow, bool, error) {
+	var row reconciliationEvidenceRow
+	result := tx.Raw(`
+		WITH db_time AS MATERIALIZED (
+			SELECT clock_timestamp() AS now
+		)
+		SELECT reconciliation.id AS case_id,
+		       reconciliation.project_id,
+		       reconciliation.blockchain_id,
+		       reconciliation.withdrawal_id,
+		       reconciliation.signed_transaction_intent_id,
+		       reconciliation.broadcast_attempt_id AS original_broadcast_attempt_id,
+		       reconciliation.status,
+		       reconciliation.attempt_count,
+		       reconciliation.max_attempts,
+		       reconciliation.lease_owner,
+		       reconciliation.lease_fencing_token,
+		       reconciliation.lease_expires_at,
+		       intent.protocol AS intent_protocol,
+		       intent.tx_hash,
+		       intent.signed_transaction_bytes,
+		       intent.signed_transaction_sha256,
+		       intent.withdrawal_fencing_token,
+		       attempt.provider AS provider_id,
+		       attempt.status AS original_attempt_status,
+		       attempt.safe_context =
+		           '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}'::jsonb
+		           AS original_attempt_deferred
+		  FROM outbound_reconciliation_cases AS reconciliation
+		  JOIN signed_transaction_intents AS intent
+		    ON intent.id = reconciliation.signed_transaction_intent_id
+		   AND intent.withdrawal_id = reconciliation.withdrawal_id
+		   AND intent.blockchain_id = reconciliation.blockchain_id
+		  JOIN withdrawals AS withdrawal
+		    ON withdrawal.id = intent.withdrawal_id
+		   AND withdrawal.project_id = intent.project_id
+		   AND withdrawal.blockchain_id = intent.blockchain_id
+		   AND withdrawal.chain_asset_id = intent.chain_asset_id
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
+		   AND checkpoint.allowlist_revision = (
+		       SELECT revision.revision
+		         FROM asset_allowlist_revisions AS revision
+		        WHERE revision.blockchain_id = reconciliation.blockchain_id
+		          AND revision.activated_at <= (SELECT now FROM db_time)
+		        ORDER BY revision.revision DESC
+		        LIMIT 1
+		   )
+		   AND checkpoint.version > 0
+		   AND checkpoint.next_position > 0
+		   AND checkpoint.last_block_id IS NOT NULL
+		   AND checkpoint.last_block_hash IS NOT NULL
+		   AND btrim(checkpoint.last_block_hash) <> ''
+		   AND checkpoint.node_heads_observed_at IS NOT NULL
+		   AND checkpoint.last_successful_scan_at IS NOT NULL
+		   AND checkpoint.scanner_stale IS FALSE
+		   AND checkpoint.scanner_lag = 0
+		   AND checkpoint.halted_at IS NULL
+		   AND checkpoint.halt_reason IS NULL
+		   AND checkpoint.last_error IS NULL
+		  LEFT JOIN outbound_broadcast_attempts AS attempt
+		    ON attempt.id = reconciliation.broadcast_attempt_id
+		   AND attempt.signed_transaction_intent_id = reconciliation.signed_transaction_intent_id
+		   AND attempt.withdrawal_id = reconciliation.withdrawal_id
+		   AND attempt.blockchain_id = reconciliation.blockchain_id
+		 CROSS JOIN db_time
+		 WHERE intent.protocol = 'evm'
+		   AND (? OR reconciliation.blockchain_id IN ?)
+		   AND (
+		       (reconciliation.status IN ('pending', 'retry') AND
+		        reconciliation.next_attempt_at <= db_time.now) OR
+		       (reconciliation.status = 'running' AND
+		        reconciliation.lease_expires_at <= db_time.now)
+		   )
+		 ORDER BY CASE WHEN reconciliation.status = 'running' THEN 0 ELSE 1 END,
+		          COALESCE(reconciliation.lease_expires_at, reconciliation.next_attempt_at),
+		          reconciliation.created_at,
+		          reconciliation.id
+		 FOR UPDATE OF reconciliation SKIP LOCKED
+		 LIMIT 1
+	`, allNetworks, networkIDs).Scan(&row)
+	if result.Error != nil {
+		return reconciliationEvidenceRow{}, false, fmt.Errorf("select EVM reconciliation candidate: %w", result.Error)
+	}
+	return row, result.RowsAffected == 1 && row.CaseID != uuid.Nil, nil
+}
+
+func loadReconciliationEvidence(tx *gorm.DB, caseID uuid.UUID) (reconciliationEvidenceRow, bool, error) {
+	var row reconciliationEvidenceRow
+	result := tx.Raw(`
+		SELECT reconciliation.id AS case_id,
+		       reconciliation.project_id,
+		       reconciliation.blockchain_id,
+		       reconciliation.withdrawal_id,
+		       reconciliation.signed_transaction_intent_id,
+		       reconciliation.broadcast_attempt_id AS original_broadcast_attempt_id,
+		       reconciliation.status,
+		       reconciliation.attempt_count,
+		       reconciliation.max_attempts,
+		       reconciliation.lease_owner,
+		       reconciliation.lease_fencing_token,
+		       reconciliation.lease_expires_at,
+		       intent.protocol AS intent_protocol,
+		       intent.tx_hash,
+		       intent.signed_transaction_bytes,
+		       intent.signed_transaction_sha256,
+		       intent.withdrawal_fencing_token,
+		       attempt.provider AS provider_id,
+		       attempt.status AS original_attempt_status,
+		       attempt.safe_context =
+		           '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}'::jsonb
+		           AS original_attempt_deferred
+		  FROM outbound_reconciliation_cases AS reconciliation
+		  JOIN signed_transaction_intents AS intent
+		    ON intent.id = reconciliation.signed_transaction_intent_id
+		   AND intent.withdrawal_id = reconciliation.withdrawal_id
+		   AND intent.blockchain_id = reconciliation.blockchain_id
+		  LEFT JOIN outbound_broadcast_attempts AS attempt
+		    ON attempt.id = reconciliation.broadcast_attempt_id
+		   AND attempt.signed_transaction_intent_id = reconciliation.signed_transaction_intent_id
+		   AND attempt.withdrawal_id = reconciliation.withdrawal_id
+		   AND attempt.blockchain_id = reconciliation.blockchain_id
+		 WHERE reconciliation.id = ?
+	`, caseID).Scan(&row)
+	if result.Error != nil {
+		return reconciliationEvidenceRow{}, false, fmt.Errorf("load immutable EVM reconciliation evidence: %w", result.Error)
+	}
+	return row, result.RowsAffected == 1 && row.CaseID != uuid.Nil, nil
+}
+
+func validReconciliationEvidence(row reconciliationEvidenceRow) bool {
+	if row.CaseID == uuid.Nil || row.ProjectID == uuid.Nil || row.BlockchainID == uuid.Nil ||
+		row.WithdrawalID == uuid.Nil || row.SignedTransactionIntentID == uuid.Nil ||
+		row.OriginalBroadcastAttemptID == nil || *row.OriginalBroadcastAttemptID == uuid.Nil ||
+		row.IntentProtocol != "evm" || row.WithdrawalFencingToken <= 0 ||
+		row.ProviderID == nil || !providerIDPattern.MatchString(*row.ProviderID) ||
+		row.OriginalAttemptStatus == nil ||
+		(*row.OriginalAttemptStatus != "ambiguous" &&
+			(*row.OriginalAttemptStatus != "rejected" || !row.OriginalAttemptDeferred)) ||
+		!canonicalEVMTransactionHash(row.TxHash) || len(row.SignedTransactionSHA256) != sha256.Size ||
+		len(row.SignedTransactionBytes) == 0 {
+		return false
+	}
+	digest := sha256.Sum256(row.SignedTransactionBytes)
+	if !bytes.Equal(digest[:], row.SignedTransactionSHA256) {
+		return false
+	}
+	var transaction types.Transaction
+	if err := transaction.UnmarshalBinary(row.SignedTransactionBytes); err != nil {
+		return false
+	}
+	return strings.ToLower(transaction.Hash().Hex()) == row.TxHash
+}
+
+func recoverExpiredReconciliation(tx *gorm.DB, row reconciliationEvidenceRow) error {
+	result := tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'retry',
+		       next_attempt_at = clock_timestamp(),
+		       lease_owner = NULL,
+		       lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       last_safe_error_code = ?,
+		       last_error_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ?
+		   AND status = 'running'
+		   AND lease_fencing_token = ?
+		   AND lease_expires_at <= clock_timestamp()
+	`, reconciliationLeaseExpiredCode, row.CaseID, row.LeaseFencingToken)
+	if result.Error != nil {
+		return fmt.Errorf("recover expired EVM reconciliation lease: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrReconciliationLeaseLost
+	}
+	return nil
+}
+
+func claimReadyReconciliation(
+	tx *gorm.DB,
+	caseID uuid.UUID,
+	owner string,
+	leaseDuration time.Duration,
+) (claimedReconciliationRow, error) {
+	var row claimedReconciliationRow
+	result := tx.Raw(`
+		WITH db_time AS MATERIALIZED (
+			SELECT clock_timestamp() AS now
+		)
+		UPDATE outbound_reconciliation_cases AS reconciliation
+		   SET status = 'running',
+		       attempt_count = reconciliation.attempt_count + 1,
+		       next_attempt_at = NULL,
+		       last_attempt_at = db_time.now,
+		       lease_owner = ?,
+		       lease_acquired_at = db_time.now,
+		       lease_expires_at = db_time.now + (? * INTERVAL '1 microsecond'),
+		       lease_fencing_token = reconciliation.lease_fencing_token + 1,
+		       updated_at = db_time.now
+		  FROM db_time
+		 WHERE reconciliation.id = ?
+		   AND reconciliation.status IN ('pending', 'retry')
+		   AND reconciliation.next_attempt_at <= db_time.now
+		   AND reconciliation.attempt_count < reconciliation.max_attempts
+		 RETURNING reconciliation.id AS case_id,
+		           reconciliation.lease_owner,
+		           reconciliation.lease_fencing_token,
+		           reconciliation.attempt_count,
+		           reconciliation.max_attempts,
+		           reconciliation.lease_acquired_at,
+		           reconciliation.lease_expires_at
+	`, owner, leaseDuration.Microseconds(), caseID).Scan(&row)
+	if result.Error != nil {
+		return claimedReconciliationRow{}, fmt.Errorf("claim ready EVM reconciliation: %w", result.Error)
+	}
+	if result.RowsAffected != 1 || row.CaseID == uuid.Nil {
+		return claimedReconciliationRow{}, ErrReconciliationLeaseLost
+	}
+	return row, nil
+}
+
+func escalateReconciliation(tx *gorm.DB, row reconciliationEvidenceRow, safeCode string) error {
+	result := tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'operator_attention',
+		       next_attempt_at = NULL,
+		       lease_owner = NULL,
+		       lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       last_safe_error_code = ?,
+		       last_error_at = clock_timestamp(),
+		       attention_reason_code = ?,
+		       attention_requested_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ?
+		   AND status = ?
+		   AND lease_fencing_token = ?
+	`, safeCode, safeCode, row.CaseID, row.Status, row.LeaseFencingToken)
+	if result.Error != nil {
+		return fmt.Errorf("escalate EVM reconciliation safely: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrReconciliationLeaseLost
+	}
+	return nil
+}
+
+type lockedReconciliationState struct {
+	CaseID          uuid.UUID  `gorm:"column:case_id"`
+	Status          string     `gorm:"column:status"`
+	Owner           *string    `gorm:"column:lease_owner"`
+	Fence           int64      `gorm:"column:lease_fencing_token"`
+	AttemptCount    int        `gorm:"column:attempt_count"`
+	MaxAttempts     int        `gorm:"column:max_attempts"`
+	Live            bool       `gorm:"column:lease_live"`
+	LastSafeCode    *string    `gorm:"column:last_safe_error_code"`
+	NextAttemptAt   *time.Time `gorm:"column:next_attempt_at"`
+	AttentionReason *string    `gorm:"column:attention_reason_code"`
+}
+
+func lockReconciliationState(
+	tx *gorm.DB,
+	caseID uuid.UUID,
+) (lockedReconciliationState, bool, error) {
+	var state lockedReconciliationState
+	result := tx.Raw(`
+		SELECT id AS case_id, status, lease_owner, lease_fencing_token,
+		       attempt_count, max_attempts,
+		       COALESCE(lease_expires_at > clock_timestamp(), false) AS lease_live,
+		       last_safe_error_code, next_attempt_at, attention_reason_code
+		  FROM outbound_reconciliation_cases
+		 WHERE id = ?
+		 FOR UPDATE
+	`, caseID).Scan(&state)
+	if result.Error != nil {
+		return lockedReconciliationState{}, false, fmt.Errorf("lock EVM reconciliation state: %w", result.Error)
+	}
+	return state, result.RowsAffected == 1, nil
+}
+
+func retryReplayMatches(state lockedReconciliationState, safeCode string) bool {
+	if state.LastSafeCode == nil || *state.LastSafeCode != safeCode {
+		return false
+	}
+	if state.Status == "retry" {
+		return state.Owner == nil && state.NextAttemptAt != nil
+	}
+	return state.Status == "operator_attention" && state.Owner == nil &&
+		state.AttemptCount >= state.MaxAttempts && state.AttentionReason != nil &&
+		*state.AttentionReason == reconciliationExhaustedCode
+}
+
+func escalateRunningReconciliation(
+	tx *gorm.DB,
+	state lockedReconciliationState,
+	safeErrorCode string,
+) error {
+	result := tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'operator_attention',
+		       next_attempt_at = NULL,
+		       lease_owner = NULL,
+		       lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       last_safe_error_code = ?,
+		       last_error_at = clock_timestamp(),
+		       attention_reason_code = ?,
+		       attention_requested_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ?
+		   AND status = 'running'
+		   AND lease_owner = ?
+		   AND lease_fencing_token = ?
+		   AND lease_expires_at > clock_timestamp()
+	`, safeErrorCode, reconciliationExhaustedCode, state.CaseID, state.Owner, state.Fence)
+	if result.Error != nil {
+		return fmt.Errorf("escalate exhausted EVM reconciliation: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrReconciliationLeaseLost
+	}
+	return nil
+}
+
+func reconciliationLease(
+	evidence reconciliationEvidenceRow,
+	claimed claimedReconciliationRow,
+) ReconciliationLease {
+	return ReconciliationLease{
+		CaseID: evidence.CaseID, ProjectID: evidence.ProjectID,
+		BlockchainID: evidence.BlockchainID, WithdrawalID: evidence.WithdrawalID,
+		SignedTransactionIntentID:  evidence.SignedTransactionIntentID,
+		OriginalBroadcastAttemptID: *evidence.OriginalBroadcastAttemptID,
+		WithdrawalFencingToken:     evidence.WithdrawalFencingToken,
+		Owner:                      claimed.Owner, FencingToken: claimed.Fence,
+		AttemptCount: claimed.AttemptCount, MaxAttempts: claimed.MaxAttempts,
+		AcquiredAt: claimed.LeaseAcquired.UTC(), ExpiresAt: claimed.LeaseExpires.UTC(),
+		TxHash: evidence.TxHash, ProviderID: *evidence.ProviderID,
+		signedTransactionBytes: bytes.Clone(evidence.SignedTransactionBytes),
+	}
+}
+
+func validReconciliationOwner(owner string) bool {
+	if owner == "" || owner != strings.TrimSpace(owner) || len(owner) > 255 {
+		return false
+	}
+	for index, character := range owner {
+		if (character >= 'a' && character <= 'z') ||
+			(character >= 'A' && character <= 'Z') ||
+			(character >= '0' && character <= '9') ||
+			(index > 0 && (character == '.' || character == '_' || character == '-')) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validReconciliationLeaseDuration(duration time.Duration) bool {
+	return duration.Microseconds() > 0 && duration <= maxReconciliationLeaseDuration
+}
+
+func validReconciliationLeaseToken(lease ReconciliationLease) bool {
+	return lease.CaseID != uuid.Nil && validReconciliationOwner(lease.Owner) && lease.FencingToken > 0
+}

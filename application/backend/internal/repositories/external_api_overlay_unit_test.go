@@ -1,0 +1,38 @@
+package repositories
+
+import (
+	"encoding/json"
+	"testing"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/models"
+
+	"github.com/google/uuid"
+)
+
+func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) {
+	record := WithdrawalRecord{
+		ID: uuid.New(), NetworkID: uuid.New(), AssetID: uuid.New(),
+		Amount:             ledger.MustParseExactAmount("1"),
+		Status:             models.WithdrawalStatusConfirmed,
+		EffectiveStatus:    "operator_attention",
+		LastSettledStatus:  models.WithdrawalStatusConfirmed,
+		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
+	}
+	body, err := marshalWithdrawalRecord(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(body, &document); err != nil {
+		t.Fatal(err)
+	}
+	if document["status"] != "operator_attention" || document["last_settled_status"] != "confirmed" {
+		t.Fatalf("marshalled withdrawal status overlay = %#v", document)
+	}
+	for _, forbidden := range []string{"signed_transaction_bytes", "signed_bytes", "case_id", "reason_code"} {
+		if _, exposed := document[forbidden]; exposed {
+			t.Fatalf("marshalled withdrawal exposed internal field %q", forbidden)
+		}
+	}
+}

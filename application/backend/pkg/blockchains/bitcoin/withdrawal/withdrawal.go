@@ -8,17 +8,19 @@ import (
 
 	"fiatless/pkg/blockchains/bitcoin/address"
 	bitcoin_models "fiatless/pkg/blockchains/bitcoin/models"
+	"fiatless/pkg/blockchains/bitcoin/txsize"
 	"fiatless/pkg/blockchains/kernel"
 
 	"bytes"
 
+	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
-	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/chaincfg"
-	"github.com/btcsuite/btcd/chaincfg/chainhash"
-	"github.com/btcsuite/btcd/txscript"
-	"github.com/btcsuite/btcd/wire"
+	"github.com/btcsuite/btcd/btcutil/v2"
+	"github.com/btcsuite/btcd/chaincfg/v2"
+	"github.com/btcsuite/btcd/chainhash/v2"
+	"github.com/btcsuite/btcd/txscript/v2"
+	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/mr-tron/base58"
 	"github.com/shopspring/decimal"
 )
@@ -91,6 +93,91 @@ func (p *WithdrawProcessor) CreateAndSignWithPerInputKeys(ctx context.Context, c
 	return tx, fee, nil
 }
 
+// SignReservedInputs signs a transaction spending EXACTLY the coins it is given.
+//
+// # Why this does not select
+//
+// On the canonical path selection already happened, durably, when these coins were
+// reserved — one outpoint, one reservation, recorded with the totals the payment
+// was quoted against. Re-selecting here could spend a subset of them, and then the
+// reservation would hold coins the transaction does not spend while its recorded
+// totals describe a transaction that was never built. Nothing would report an
+// error; the extra coins would simply stay held until something noticed.
+//
+// So the caller supplies the coins and the exact output amounts, and this function
+// spends all of them or fails. The fee is what is left over, and it is returned
+// rather than computed, because on a UTXO chain the fee is not a field — it is the
+// difference between the inputs and the outputs, and that difference is the only
+// number a miner will actually take.
+func (p *WithdrawProcessor) SignReservedInputs(
+	coins []Coin,
+	recipientScript []byte, recipientSat int64,
+	changeScript []byte, changeSat int64,
+) (*wire.MsgTx, btcutil.Amount, error) {
+	if len(coins) == 0 {
+		return nil, 0, errors.New("no reserved coins to spend")
+	}
+	if recipientSat <= 0 || len(recipientScript) == 0 {
+		return nil, 0, errors.New("a positive recipient amount and script are required")
+	}
+	if changeSat < 0 {
+		return nil, 0, fmt.Errorf("negative change amount %d", changeSat)
+	}
+	if changeSat > 0 {
+		if len(changeScript) == 0 {
+			return nil, 0, errors.New("change amount given with no change script")
+		}
+		// Below the dust limit an output is unrelayable, so a transaction
+		// carrying one is rejected by the network rather than by us. Refusing
+		// here turns that into a caller error instead of a send that appears to
+		// succeed and never propagates.
+		if dust := txsize.DustLimit(changeScript); changeSat < dust {
+			return nil, 0, fmt.Errorf(
+				"change of %d sat is below the %d sat dust limit", changeSat, dust)
+		}
+	}
+
+	var inputSat int64
+	for _, coin := range coins {
+		if coin.Value <= 0 {
+			return nil, 0, fmt.Errorf("reserved coin %s has no value", coin.OutPoint)
+		}
+		inputSat += int64(coin.Value)
+	}
+	fee := inputSat - recipientSat - changeSat
+	if fee <= 0 {
+		return nil, 0, fmt.Errorf(
+			"reserved coins total %d sat but the outputs claim %d: fee would be %d",
+			inputSat, recipientSat+changeSat, fee)
+	}
+
+	tx := wire.NewMsgTx(wire.TxVersion)
+	for i := range coins {
+		input := wire.NewTxIn(&coins[i].OutPoint, nil, nil)
+		// OPT IN TO REPLACE-BY-FEE (BIP125).
+		//
+		// wire.NewTxIn defaults Sequence to 0xffffffff, the maximum, which signals
+		// neither RBF nor a relative locktime. A fee bump over the same outpoints
+		// would then be refused by any node that has not enabled full-RBF —
+		// txn-mempool-conflict — while the original sits in the mempool and
+		// confirms at the old rate. Full-RBF only became the default in Core 28,
+		// so relying on it would make the retry path silently version-dependent.
+		//
+		// 0xfffffffd is the standard opt-in value: below 0xfffffffe, so BIP125
+		// signals replaceability, and it leaves nLockTime inactive.
+		input.Sequence = wire.MaxTxInSequenceNum - 2
+		tx.AddTxIn(input)
+	}
+	tx.AddTxOut(wire.NewTxOut(recipientSat, recipientScript))
+	if changeSat > 0 {
+		tx.AddTxOut(wire.NewTxOut(changeSat, changeScript))
+	}
+	if err := p.signSupportedInputs(tx, coins); err != nil {
+		return nil, 0, err
+	}
+	return tx, btcutil.Amount(fee), nil
+}
+
 // signSupportedInputs signs P2WPKH and P2TR keypath inputs using per-coin private key.
 func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) error {
 	for idx, txIn := range tx.TxIn {
@@ -102,7 +189,7 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 		if txscript.IsPayToWitnessPubKeyHash(c.PkScript) {
 			// Verify priv matches pkScript's pubkeyhash
 			pubBytes := c.PrivKey.PubKey().SerializeCompressed()
-			computedHash := btcutil.Hash160(pubBytes)
+			computedHash := btcaddress.Hash160(pubBytes)
 			expectedHash := c.PkScript[2:22] // OP_0 OP_PUSHBYTES_20 [20-byte hash]
 			if !bytes.Equal(computedHash, expectedHash) {
 				return fmt.Errorf("private key does not match P2WPKH input %d scriptPubKey", idx)
@@ -177,10 +264,10 @@ func toParams(n kernel.BitcoinNetwork) *chaincfg.Params {
 	}
 }
 
-func toAddrRaw(a address.BitcoinAddress, net kernel.BitcoinNetwork) (btcutil.Address, error) {
-	// Re-decode to get btcutil.Address under the right net params
-	// because address.BitcoinAddress holds btcutil.Address but network may differ.
-	return btcutil.DecodeAddress(a.String(), toParams(net))
+func toAddrRaw(a address.BitcoinAddress, net kernel.BitcoinNetwork) (btcaddress.Address, error) {
+	// Re-decode under the right network parameters because the requested
+	// network may differ from the one stored by address.BitcoinAddress.
+	return btcaddress.DecodeAddress(a.String(), toParams(net))
 }
 
 // Coin is an internal representation used by the InputSource
@@ -274,27 +361,22 @@ func (p *WithdrawProcessor) selectCoinsAndFee(coins []Coin, outputs []*wire.TxOu
 	return nil, 0, 0, errors.New("insufficient funds")
 }
 
+// estimateVSizeWithInputs sizes a transaction whose outputs are already measured.
+//
+// The per-input figures come from pkg/blockchains/bitcoin/txsize rather than a
+// table kept here. Two callers depend on these numbers agreeing — this signer and
+// the UTXO reservation lane, which decides how much value to hold — and if they
+// drifted apart the reservation would either be short of the fee the signed
+// transaction owes or hand the surplus to a miner.
 func estimateVSizeWithInputs(inputs []Coin, outputsLen int) int {
 	// version(4) + marker(1) + flag(1) + locktime(4) + varint inputs(1) + varint outputs(1)
 	base := 4 + 1 + 1 + 4 + 1 + 1
-	// Sum per-input vbytes based on script type
 	inVBytes := 0
 	for _, c := range inputs {
-		switch {
-		case txscript.IsPayToTaproot(c.PkScript):
-			// Approx. P2TR keypath input virtual size
-			inVBytes += 58
-		case txscript.IsPayToWitnessPubKeyHash(c.PkScript):
-			// Approx. P2WPKH input virtual size
-			inVBytes += 68
-		default:
-			// Unsupported input types for our signer path; be conservative
-			inVBytes += 148
-		}
+		inVBytes += txsize.InputVBytes(c.PkScript)
 	}
 	// Outputs length already excludes witness
-	outBytes := outputsLen
-	return base + inVBytes + outBytes
+	return base + inVBytes + outputsLen
 }
 
 func varIntSerializeSize(val uint64) int {

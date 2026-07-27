@@ -26,9 +26,6 @@ export default {
     // Every column is hidden from `show` so AdminForth renders no default field
     // card (it only renders the card when at least one column has showIn.show).
     pageInjections: {
-      list: {
-        beforeActionButtons: "@@/RunSweeping.vue",
-      },
       show: {
         bottom: "@@/SweepingSessionFlow.vue",
       },
@@ -69,7 +66,7 @@ export default {
       // DB column is DECIMAL(38,18); it was previously mistyped as BOOLEAN, which
       // made the connector coerce the threshold to `true`/`false`.
       name: "min_amount_threshold",
-      type: AdminForthDataTypes.DECIMAL,
+      type: AdminForthDataTypes.STRING,
       showIn: { all: false },
     },
     {

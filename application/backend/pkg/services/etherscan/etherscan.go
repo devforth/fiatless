@@ -47,8 +47,9 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		http: &http.Client{
-			Timeout:   30 * time.Second,
-			Transport: httpclient.NewRateLimitedTransport(rps, base),
+			Timeout:       30 * time.Second,
+			Transport:     httpclient.NewRateLimitedTransport(rps, base),
+			CheckRedirect: httpclient.RefuseRedirect,
 		},
 	}
 }
@@ -124,11 +125,11 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("etherscan %s: build request: %w", action, err)
+		return nil, redactedTransportError(action, "build request", err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("etherscan %s: %w", action, err)
+		return nil, redactedTransportError(action, "transport request", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

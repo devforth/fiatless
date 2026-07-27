@@ -1,4 +1,9 @@
 import AdminForth, { Filters, Sorts } from "adminforth";
+import {
+  absExactDecimal,
+  addExactDecimals,
+  approximateDecimalWeight,
+} from "../custom/exactDecimal.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -12,13 +17,7 @@ function fmtDec(value: unknown): string {
 }
 
 function absStr(value: unknown): string {
-  const s = fmtDec(value);
-  return s.startsWith("-") ? s.slice(1) : s;
-}
-
-function toNum(value: unknown): number {
-  const n = parseFloat(String(value ?? "0"));
-  return Number.isFinite(n) ? Math.abs(n) : 0;
+  return absExactDecimal(fmtDec(value));
 }
 
 // Mirror IdentityCell.vue: turn a relative logo path into an absolute URL.
@@ -93,8 +92,8 @@ export function initSweepingFlowApi(admin: AdminForth) {
       const txById = new Map<string, any>(transactions.map((t: any) => [t.id, t]));
 
       const distinctSources = new Set<string>();
-      let sweptWeight = 0;
-      let feesWeight = 0;
+      let sweptAmount = "0";
+      let totalFees = "0";
       let successCount = 0;
       let failedCount = 0;
 
@@ -111,13 +110,15 @@ export function initSweepingFlowApi(admin: AdminForth) {
         const sourceAddress = isInflowToMain ? null : toAddress || null;
         if (sourceAddress) distinctSources.add(sourceAddress);
 
-        const amountNum = toNum(tx.amount);
+        const amount = absStr(tx.amount);
+        const fee = absStr(tx.fee);
+        const amountWeight = approximateDecimalWeight(amount);
         if (failed) {
           failedCount += 1;
         } else {
           successCount += 1;
-          sweptWeight += amountNum;
-          feesWeight += toNum(tx.fee);
+          sweptAmount = addExactDecimals(sweptAmount, amount);
+          totalFees = addExactDecimals(totalFees, fee);
         }
 
         return {
@@ -125,9 +126,9 @@ export function initSweepingFlowApi(admin: AdminForth) {
           txId: txId.startsWith("failed:") ? null : txId,
           failed,
           errorMessage: sweep.error_message ?? null,
-          amount: absStr(tx.amount),
-          amountWeight: amountNum,
-          fee: absStr(tx.fee),
+          amount,
+          amountWeight,
+          fee,
           type: tx.type ?? null,
           createdAt: sweep.created_at ?? tx.created_at ?? null,
           sourceAddress,
@@ -170,9 +171,8 @@ export function initSweepingFlowApi(admin: AdminForth) {
           totalCount: flows.length,
           successCount,
           failedCount,
-          sweptAmount: fmtDec(sweptWeight),
-          sweptWeight,
-          totalFees: fmtDec(feesWeight),
+          sweptAmount,
+          totalFees,
           distinctSources: distinctSources.size,
           derivedWalletCount,
         },

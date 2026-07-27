@@ -11,9 +11,7 @@ import (
 type BlockchainRepository interface {
 	GetBlockchain(ctx context.Context, blockchain *models.Blockchain) (*models.Blockchain, error)
 	GetBlockchainByID(ctx context.Context, id uuid.UUID) (*models.Blockchain, error)
-	GetBlockchainBySymbol(ctx context.Context, symbol string) (*models.Blockchain, error)
 	GetBlockchainBySymbolAndNetwork(ctx context.Context, symbol string, network models.BlockchainNetwork) (*models.Blockchain, error)
-	GetBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error)
 	GetActiveBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error)
 	AddBlockchain(ctx context.Context, blockchain *models.Blockchain) error
 }
@@ -43,25 +41,12 @@ func (r *SQLBlockchainRepository) GetBlockchainByID(ctx context.Context, id uuid
 	return r.GetBlockchain(ctx, &models.Blockchain{ID: id})
 }
 
-func (r *SQLBlockchainRepository) GetBlockchainBySymbol(ctx context.Context, symbol string) (*models.Blockchain, error) {
-	return r.GetBlockchain(ctx, &models.Blockchain{Symbol: symbol})
-}
-
 func (r *SQLBlockchainRepository) GetBlockchainBySymbolAndNetwork(ctx context.Context, symbol string, network models.BlockchainNetwork) (*models.Blockchain, error) {
 	return r.GetBlockchain(ctx, &models.Blockchain{Symbol: symbol, Network: network})
 }
 
 func (r *SQLBlockchainRepository) AddBlockchain(ctx context.Context, blockchain *models.Blockchain) error {
 	return wrap("add blockchain", r.db.WithContext(ctx).Create(blockchain).Error)
-}
-
-func (r *SQLBlockchainRepository) GetBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error) {
-	var blockchains []*models.Blockchain
-	query := r.blockchainsQuery(ctx, filter)
-	if err := query.Find(&blockchains).Error; err != nil {
-		return nil, wrap("list blockchains", err)
-	}
-	return blockchains, nil
 }
 
 func (r *SQLBlockchainRepository) GetActiveBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error) {

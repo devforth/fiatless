@@ -1,45 +1,220 @@
 package chains
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 
+	chainxrpl "fiatless/internal/chainsync/xrpl"
+	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	xrpl_routes "fiatless/internal/routes/xrpl"
+	"fiatless/internal/tasks"
+	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/xrpl"
+	"fiatless/internal/xrploutbound"
 	xrpl_client "fiatless/pkg/blockchains/xrpl/client"
+	"fiatless/pkg/httpclient"
 	"fiatless/pkg/wallet"
 )
 
 type xrplConfig struct {
-	Mode       config.Mode `env:"MODE, default=testnet"`
-	Mnemonic   string      `env:"XRPL_WALLET_MNEMONIC"`
-	Passphrase string      `env:"XRPL_WALLET_PASSPHRASE"`
-	NodeUrl    string      `env:"XRPL_NODE_URL"`
-	RPS        float64     `env:"XRPL_RPS, default=10"`
+	// Mode is injected from config.Config before any network-derived value is
+	// read. It deliberately has no env tag: MODE has one process-wide owner.
+	Mode       config.Mode
+	Mnemonic   string  `env:"XRPL_WALLET_MNEMONIC"`
+	Passphrase string  `env:"XRPL_WALLET_PASSPHRASE"`
+	NodeUrl    string  `env:"XRPL_NODE_URL"`
+	RPS        float64 `env:"XRPL_RPS, default=10"`
+
+	// Canonical XRPL runtime (internal/chainsync/xrpl/runtime). Default OFF.
+	// This chain has no legacy ingestion task, so the canonical lane is its only
+	// writer when enabled.
+	Canonical xrplruntime.Config
+
+	// Outbound is the durable withdrawal execution lane (internal/xrploutbound).
+	// Default OFF, and only composed alongside the canonical runtime: the
+	// database's spend gate proves a withdrawal is covered from canonically
+	// observed effects, so a lane running without that runtime would find
+	// nothing admitted and send nothing, silently.
+	Outbound xrploutbound.TaskConfig
 }
 
 type xrplChain struct {
 	cfg     xrplConfig
 	manager *xrpl.WalletManager
 	deps    Deps
+
+	// bundle is the composed canonical runtime, non-nil only after a successful
+	// Provision.
+	bundle *xrplruntime.Bundle
+	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
+	withdrawalWorker *xrploutbound.Worker
 }
+
+// Provision composes and provisions the canonical XRPL runtime when
+// XRPL_CANONICAL_ENABLED is set. It runs after Init and before any worker
+// starts, satisfying chains.Provisioner, and is idempotent.
+func (c *xrplChain) Provision(ctx context.Context) error {
+	if !c.cfg.Canonical.Enabled {
+		return requireCanonicalOnMainnet(
+			"XRPL", c.cfg.Mode, c.cfg.Canonical.Enabled, "XRPL_CANONICAL_ENABLED")
+	}
+	if c.cfg.NodeUrl == "" {
+		return fmt.Errorf("canonical XRPL runtime requires XRPL_NODE_URL")
+	}
+	config := c.cfg.Canonical
+	if config.Owner == "" {
+		config.Owner = "fiatless-xrpl"
+	}
+	// The Source speaks rippled's JSON-RPC itself rather than going through the
+	// SDK, so it needs this deployment's rate-limited transport handed to it.
+	// It refuses a nil client rather than defaulting: an unlimited scanner
+	// against a shared public node gets the deployment banned, silently.
+	bundle, err := xrplruntime.New(c.deps.DB, chainxrpl.SourceConfig{
+		URL: c.cfg.NodeUrl,
+		Client: &http.Client{
+			Timeout:   xrplNodeTimeout,
+			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+		},
+	}, xrplruntime.Network{
+		BlockchainID: constants.GetXRPLBlockchainID(c.network()),
+		Reference:    c.canonicalReference(),
+	}, config)
+	if err != nil {
+		return fmt.Errorf("compose canonical XRPL runtime: %w", err)
+	}
+	if bundle == nil {
+		return nil
+	}
+	if err := bundle.Provision(ctx); err != nil {
+		return fmt.Errorf("provision canonical XRPL runtime: %w", err)
+	}
+	c.bundle = bundle
+
+	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose XRPL withdrawal worker: %w", err)
+	}
+	c.withdrawalWorker = worker
+	return nil
+}
+
+// buildWithdrawalWorker binds the treasury account and rippled's submit call to
+// the durable outbound state machine. It returns (nil, nil) when XRPL
+// withdrawals are switched off, which is the default.
+//
+// Mainnet is the exception: a canonical XRPL deployment that accepts withdrawal
+// requests but cannot execute them would queue real customer money forever, so
+// the omission is refused at startup rather than discovered later.
+func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Worker, error) {
+	if !c.cfg.Outbound.Enabled {
+		if c.cfg.Mode == config.ModeMainnet {
+			return nil, errors.New(
+				"mainnet XRPL requires XRPL_OUTBOUND_ENABLED=true alongside the canonical runtime")
+		}
+		return nil, nil
+	}
+	if c.manager == nil {
+		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
+	}
+	store, err := xrploutbound.NewStore(c.deps.DB)
+	if err != nil {
+		return nil, err
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("load XRPL treasury wallet: %w", err)
+	}
+	signer, err := xrploutbound.NewKeySigner(mainWallet.SDKWallet())
+	if err != nil {
+		return nil, err
+	}
+	// The signer derived its own address from the key; the manager derived one
+	// from the path. They must be the same account, and a mismatch means the
+	// lane would sign for an account the ledger does not consider the payer —
+	// every transaction rejected as tefBAD_AUTH after being recorded as sent.
+	if address := mainWallet.GetAddress().String(); signer.Address() != address {
+		return nil, fmt.Errorf(
+			"XRPL treasury signer holds %s but the wallet manager derived %s",
+			signer.Address(), address)
+	}
+	// Its own client, not the scanner's: a submit queued behind a backlog of
+	// ledger reads is a withdrawal whose LastLedgerSequence expires in the queue.
+	node, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
+		Timeout:   xrplNodeTimeout,
+		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+	})
+	if err != nil {
+		return nil, err
+	}
+	owner := c.cfg.Outbound.Owner
+	if owner == "" {
+		owner = "fiatless-xrpl-outbound"
+	}
+	return xrploutbound.NewWorker(store, node, signer, xrploutbound.WorkerConfig{
+		Owner: owner, NetworkIDs: []uuid.UUID{networkID},
+		LeaseDuration: c.cfg.Outbound.LeaseDuration,
+		LedgerWindow:  c.cfg.Outbound.LedgerWindow,
+		FeeDrops:      c.cfg.Outbound.FeeDrops,
+		RetryDelay:    c.cfg.Outbound.RetryDelay,
+		ProviderID:    "xrpl-jsonrpc",
+	})
+}
+
+// Tasks returns the canonical runtime's loops. XRPL has no legacy ingestion, so
+// an unprovisioned runtime simply contributes nothing.
+func (c *xrplChain) Tasks() []tasks.Task {
+	if c.bundle == nil {
+		return nil
+	}
+	out := c.bundle.Tasks()
+	if c.withdrawalWorker != nil {
+		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
+	}
+	return out
+}
+
+// canonicalReference is the CAIP-2 reference for this network, which on XRPL is
+// the network id itself. The runtime verifies it against the node's server_info
+// before provisioning, and refuses a rippled too old to name its own network
+// rather than reading the silence as Mainnet.
+func (c *xrplChain) canonicalReference() string {
+	if c.network() == models.XRPLMainnet {
+		return xrplruntime.MainnetReference
+	}
+	return xrplruntime.TestnetReference
+}
+
+// xrplNodeTimeout is a backstop against a socket that never answers, not the
+// request deadline: the caller's context is.
+const xrplNodeTimeout = 30 * time.Second
 
 func (c *xrplChain) Name() string { return "XRPL" }
 
 func (c *xrplChain) Config() any { return &c.cfg }
+
+func (c *xrplChain) ApplyProcessMode(mode config.Mode) error {
+	return applyProcessMode(&c.cfg.Mode, mode, c.Name())
+}
 
 func (c *xrplChain) BlockchainIDs() []uuid.UUID {
 	return []uuid.UUID{constants.GetXRPLBlockchainID(c.network())}
 }
 
 func (c *xrplChain) Init(d Deps) (bool, error) {
+	if err := c.ApplyProcessMode(d.Mode); err != nil {
+		return false, err
+	}
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
@@ -56,6 +231,48 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 
 func (c *xrplChain) RegisterRoutes(router *mux.Router) {
 	xrpl_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
+}
+
+func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+	networkID := constants.GetXRPLBlockchainID(c.network())
+	allocator, err := walletallocation.NewManagerAllocator(
+		networkID,
+		"xrpl_classic",
+		func(ctx context.Context, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			// V1 uses one derived XRPL account per deposit wallet. It does not
+			// invent a destination tag for this mode.
+			return wallet.GetAddress().String(), nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return []*walletallocation.ManagerAllocator{allocator}, nil
+}
+
+// ValidateTasks proves that canonical mode owns XRPL's schedule exactly.
+//
+// XRPL has no legacy ingestion task, so unlike Bitcoin and Solana there is
+// nothing today that could double-count. The check still earns its place on the
+// other half: a canonical lane short one loop starts cleanly and then simply
+// does not do that part of its job, which is the failure mode this codebase has
+// hit repeatedly.
+func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
+	if !c.cfg.Canonical.Enabled {
+		return nil
+	}
+	if c.bundle == nil {
+		return errors.New("canonical XRPL runtime is not provisioned")
+	}
+	expected := canonicalScannerTasks("xrpl", c.bundle.NetworkID().String())
+	if c.withdrawalWorker != nil {
+		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
+	}
+	return validateCanonicalTaskCoverage("XRPL", provided, expected)
 }
 
 func (c *xrplChain) network() models.XRPLNetwork {

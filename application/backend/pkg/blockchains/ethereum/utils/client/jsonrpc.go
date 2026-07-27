@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fiatless/pkg/blockchains/ethereum/models"
 	"fiatless/pkg/blockchains/ethereum/utils/address"
 	"fiatless/pkg/blockchains/ethereum/utils/contract"
@@ -11,6 +12,8 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -26,13 +29,90 @@ type EthereumClient struct {
 	rateTransport *httpclient.RateLimitedTransport
 }
 
+// RPCTransportError preserves the underlying error for errors.Is/errors.As but
+// keeps Error() free of the configured endpoint. Provider URLs frequently
+// contain credential-bearing paths or query parameters.
+type RPCTransportError struct {
+	cause error
+}
+
+var ErrInvalidRestrictedRPCEndpoint = errors.New("ethereum restricted RPC endpoint is invalid")
+
+// RPCRuntimeTransportError is the shared redaction boundary for every method
+// using a restricted dynamic RPC endpoint. The underlying error remains
+// available to errors.Is/errors.As, while ordinary logs never receive the
+// credential-bearing endpoint or provider response body.
+type RPCRuntimeTransportError struct {
+	cause error
+}
+
+func (e *RPCRuntimeTransportError) Error() string {
+	return "ethereum restricted RPC request failed"
+}
+
+func (e *RPCRuntimeTransportError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
+type restrictedRPCStatusError struct {
+	statusCode int
+}
+
+func (e *restrictedRPCStatusError) Error() string {
+	return "ethereum restricted RPC returned a non-success HTTP status"
+}
+
+// restrictedRPCEndpointTransport keeps the real endpoint below net/http's
+// public error boundary. go-ethereum builds requests against a credential-free
+// placeholder, this transport clones and rewrites them only for the validated
+// dial, and every transport/status error is replaced before returning upward.
+type restrictedRPCEndpointTransport struct {
+	endpoint *url.URL
+	base     http.RoundTripper
+}
+
+func (t *restrictedRPCEndpointTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t == nil || t.endpoint == nil || t.base == nil || req == nil {
+		return nil, &RPCRuntimeTransportError{cause: ErrInvalidRestrictedRPCEndpoint}
+	}
+	request := req.Clone(req.Context())
+	endpoint := *t.endpoint
+	request.URL = &endpoint
+	request.Host = endpoint.Host
+	response, err := t.base.RoundTrip(request)
+	if err != nil {
+		return nil, &RPCRuntimeTransportError{cause: err}
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		if response.Body != nil {
+			_ = response.Body.Close()
+		}
+		if response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest {
+			return nil, &RPCRuntimeTransportError{cause: httpclient.ErrRedirectRefused}
+		}
+		return nil, &RPCRuntimeTransportError{cause: &restrictedRPCStatusError{statusCode: response.StatusCode}}
+	}
+	return response, nil
+}
+
+func (e *RPCTransportError) Error() string { return "ethereum RPC transport initialization failed" }
+func (e *RPCTransportError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
 // if rps > 0, the client will be rate limited
 func NewEthereumClient(url string, rps float64) (*EthereumClient, error) {
 	rateTransport := httpclient.NewRateLimitedTransport(rps, nil)
 	rpcClient, err := rpc.DialOptions(context.Background(), url, rpc.WithHTTPClient(&http.Client{Transport: rateTransport}))
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to ethereum node: %w", err)
+		return nil, &RPCTransportError{cause: err}
 	}
 	// Create ethclient
 	ethClient := ethclient.NewClient(rpcClient)
@@ -40,6 +120,42 @@ func NewEthereumClient(url string, rps float64) (*EthereumClient, error) {
 	return &EthereumClient{
 		rpcClient:     rpcClient,
 		ethClient:     ethClient,
+		rateTransport: rateTransport,
+	}, nil
+}
+
+// NewRestrictedEthereumClient keeps the real endpoint below the public error
+// boundary while enforcing a connection-time DNS policy, disabling environment
+// proxies, and refusing all redirects. Dynamic profiles normally disallow
+// private addresses; deployment-owned built-ins may pass an explicit private
+// endpoint allowance. WebSocket endpoints are deliberately unsupported because
+// this HTTP transport cannot apply its resolved-IP guarantee to a WS dialer.
+func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) (*EthereumClient, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" ||
+		(parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, &RPCTransportError{cause: ErrInvalidRestrictedRPCEndpoint}
+	}
+	restrictedTransport := httpclient.NewRestrictedTransport(allowPrivate)
+	rateTransport := httpclient.NewRateLimitedTransport(rps, restrictedTransport)
+	httpClient := &http.Client{
+		Transport: &restrictedRPCEndpointTransport{
+			endpoint: parsed,
+			base:     rateTransport,
+		},
+		CheckRedirect: httpclient.RefuseRedirect,
+	}
+	// The real URL is held only by restrictedRPCEndpointTransport. net/http and
+	// go-ethereum therefore format all outer errors with this inert placeholder.
+	rpcClient, err := rpc.DialOptions(
+		context.Background(), "http://restricted-rpc.invalid", rpc.WithHTTPClient(httpClient),
+	)
+	if err != nil {
+		return nil, &RPCTransportError{cause: err}
+	}
+	return &EthereumClient{
+		rpcClient:     rpcClient,
+		ethClient:     ethclient.NewClient(rpcClient),
 		rateTransport: rateTransport,
 	}, nil
 }

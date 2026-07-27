@@ -16,8 +16,13 @@ import (
 )
 
 const (
-	testDBUser     = "fiatless"
-	testDBPassword = "fiatless"
+	testDBUser          = "fiatless"
+	testDBPassword      = "fiatless"
+	testRolePassword    = "fiatless-test-role"
+	PostgresSchemaOwner = "fiatless_schema_owner"
+	PostgresRuntimeRole = "fiatless_runtime"
+	PostgresAdminRole   = "fiatless_admin"
+	PostgresSweepWriter = "fiatless_sweep_writer"
 	// adminDBName is the maintenance database used to issue CREATE/DROP DATABASE.
 	adminDBName = "fiatless"
 	// templateDBName holds the migrated schema once; per-test databases are
@@ -30,7 +35,7 @@ const (
 type sharedState struct {
 	container *tcpostgres.PostgresContainer
 	admin     *gorm.DB
-	dsnFor    func(dbName string) string
+	dsnFor    func(dbName, user, password string) string
 }
 
 var (
@@ -77,30 +82,49 @@ func StartSharedPostgres() (func(), error) {
 		terminate()
 		return nil, fmt.Errorf("get container port: %w", err)
 	}
-	dsnFor := func(dbName string) string {
+	dsnFor := func(dbName, user, password string) string {
 		return fmt.Sprintf(
 			"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
-			host, port.Port(), testDBUser, testDBPassword, dbName,
+			host, port.Port(), user, password, dbName,
 		)
 	}
 
-	admin, err := gorm.Open(postgres.Open(dsnFor(adminDBName)), &gorm.Config{})
+	admin, err := gorm.Open(postgres.Open(dsnFor(adminDBName, testDBUser, testDBPassword)), &gorm.Config{})
 	if err != nil {
 		terminate()
 		return nil, fmt.Errorf("connect admin db: %w", err)
+	}
+	for _, statement := range []string{
+		"CREATE ROLE " + PostgresSchemaOwner + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
+		"CREATE ROLE " + PostgresRuntimeRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
+		"CREATE ROLE " + PostgresAdminRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
+		"CREATE ROLE " + PostgresSweepWriter + " NOLOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
+	} {
+		if err := admin.Exec(statement).Error; err != nil {
+			terminate()
+			return nil, fmt.Errorf("create postgres test role: %w", err)
+		}
 	}
 
 	// Build the template once: create it, apply migrations, then close the
 	// connection so it has no open sessions (a prerequisite for being used as a
 	// CREATE DATABASE template).
-	if err := admin.Exec("CREATE DATABASE " + templateDBName).Error; err != nil {
+	if err := admin.Exec("CREATE DATABASE " + templateDBName + " OWNER " + PostgresSchemaOwner).Error; err != nil {
 		terminate()
 		return nil, fmt.Errorf("create template db: %w", err)
 	}
-	templateDB, err := gorm.Open(postgres.Open(dsnFor(templateDBName)), &gorm.Config{})
+	templateDB, err := gorm.Open(
+		postgres.Open(dsnFor(templateDBName, PostgresSchemaOwner, testRolePassword)),
+		&gorm.Config{},
+	)
 	if err != nil {
 		terminate()
 		return nil, fmt.Errorf("connect template db: %w", err)
+	}
+	if err := templateDB.Exec("ALTER SCHEMA public OWNER TO " + PostgresSchemaOwner).Error; err != nil {
+		closeGorm(templateDB)
+		terminate()
+		return nil, fmt.Errorf("assign template public schema owner: %w", err)
 	}
 	if err := applyMigrations(templateDB); err != nil {
 		closeGorm(templateDB)
@@ -140,11 +164,31 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 	}
 
 	name := fmt.Sprintf("test_%d", dbSeq.Add(1))
-	if err := s.admin.Exec(fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", name, templateDBName)).Error; err != nil {
+	if err := s.admin.Exec(fmt.Sprintf(
+		"CREATE DATABASE %s TEMPLATE %s OWNER %s", name, templateDBName, PostgresSchemaOwner,
+	)).Error; err != nil {
 		t.Fatalf("create test db %s: %v", name, err)
 	}
+	// CREATE DATABASE does not copy the template database's catalog ACL. Mirror
+	// migration 24's database-level boundary before opening the clone; schema,
+	// relation and routine ACLs are already part of the copied template.
+	if err := s.admin.Exec(fmt.Sprintf(
+		"REVOKE ALL PRIVILEGES ON DATABASE %s FROM PUBLIC, %s, %s, %s",
+		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
+	)).Error; err != nil {
+		t.Fatalf("revoke test db %s public/application privileges: %v", name, err)
+	}
+	if err := s.admin.Exec(fmt.Sprintf(
+		"GRANT CONNECT ON DATABASE %s TO %s, %s, %s",
+		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
+	)).Error; err != nil {
+		t.Fatalf("grant test db %s application connect: %v", name, err)
+	}
 
-	db, err := gorm.Open(postgres.Open(s.dsnFor(name)), &gorm.Config{})
+	db, err := gorm.Open(
+		postgres.Open(s.dsnFor(name, PostgresSchemaOwner, testRolePassword)),
+		&gorm.Config{},
+	)
 	if err != nil {
 		t.Fatalf("connect test db %s: %v", name, err)
 	}
@@ -158,6 +202,97 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 		}
 	})
 	return db
+}
+
+// PostgresRoleDSN returns a connection string for a fixed application role in
+// db's isolated test database. It supports real-login tests in addition to the
+// faster SET ROLE helper below.
+func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
+	t.Helper()
+
+	switch role {
+	case PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter:
+	default:
+		t.Fatalf("unsupported postgres test role %q", role)
+	}
+
+	var databaseName string
+	if err := db.Raw("SELECT current_database()").Scan(&databaseName).Error; err != nil {
+		t.Fatalf("read postgres test database name: %v", err)
+	}
+	sharedMu.RLock()
+	s := shared
+	sharedMu.RUnlock()
+	if s == nil {
+		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
+	}
+	return s.dsnFor(databaseName, role, testRolePassword)
+}
+
+// WithPostgresRole pins one physical test-superuser connection to db's cloned
+// database, assumes a known restricted application role for the duration of
+// run, and resets it before returning. The sweep writer is deliberately a
+// NOLOGIN role, matching production before its dedicated worker is enabled.
+func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)) {
+	t.Helper()
+
+	quotedRole := ""
+	switch role {
+	case PostgresRuntimeRole:
+		quotedRole = `"` + PostgresRuntimeRole + `"`
+	case PostgresAdminRole:
+		quotedRole = `"` + PostgresAdminRole + `"`
+	case PostgresSweepWriter:
+		quotedRole = `"` + PostgresSweepWriter + `"`
+	default:
+		t.Fatalf("unsupported postgres test role %q", role)
+	}
+
+	var databaseName string
+	if err := db.Raw("SELECT current_database()").Scan(&databaseName).Error; err != nil {
+		t.Fatalf("read postgres test database name: %v", err)
+	}
+	sharedMu.RLock()
+	s := shared
+	sharedMu.RUnlock()
+	if s == nil {
+		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
+	}
+	adminDB, err := gorm.Open(
+		postgres.Open(s.dsnFor(databaseName, testDBUser, testDBPassword)),
+		&gorm.Config{},
+	)
+	if err != nil {
+		t.Fatalf("connect postgres role test database: %v", err)
+	}
+	defer closeGorm(adminDB)
+
+	err = adminDB.Connection(func(roleDB *gorm.DB) (callbackErr error) {
+		if err := roleDB.Exec("SET ROLE " + quotedRole).Error; err != nil {
+			return fmt.Errorf("set postgres role %s: %w", role, err)
+		}
+		defer func() {
+			if err := roleDB.Exec("RESET ROLE").Error; err != nil && callbackErr == nil {
+				callbackErr = fmt.Errorf("reset postgres role %s: %w", role, err)
+			}
+		}()
+
+		var currentUser string
+		if err := roleDB.Raw("SELECT current_user").Scan(&currentUser).Error; err != nil {
+			return fmt.Errorf("read current postgres role: %w", err)
+		}
+		if currentUser != role {
+			return fmt.Errorf("current postgres role is %q, want %q", currentUser, role)
+		}
+		// Give the callback its own GORM statement chain. Permission-denial
+		// assertions intentionally produce errors; they must not poison the
+		// pinned connection handle needed by the deferred RESET ROLE.
+		run(roleDB.Session(&gorm.Session{NewDB: true}))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func closeGorm(db *gorm.DB) {

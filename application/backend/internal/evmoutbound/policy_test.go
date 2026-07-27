@@ -1,0 +1,73 @@
+package evmoutbound
+
+import (
+	"math/big"
+	"testing"
+
+	"fiatless/internal/models"
+)
+
+func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {
+	policy := testOutboundPolicy()
+	if err := policy.Validate(); err != nil {
+		t.Fatalf("validate policy: %v", err)
+	}
+	for _, test := range []struct {
+		name       string
+		feePolicy  models.WithdrawalFeePolicy
+		multiplier uint64
+		want       int64
+	}{
+		{name: "slow", feePolicy: models.WithdrawalFeePolicySlow, multiplier: 10_000, want: 1_000},
+		{name: "normal", feePolicy: models.WithdrawalFeePolicyNormal, multiplier: 12_500, want: 1_250},
+		{name: "fast", feePolicy: models.WithdrawalFeePolicyFast, multiplier: 15_000, want: 1_500},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			multiplier, err := policy.multiplier(test.feePolicy)
+			if err != nil || multiplier != test.multiplier {
+				t.Fatalf("multiplier = %d, %v; want %d", multiplier, err, test.multiplier)
+			}
+			fee, err := policy.fee(big.NewInt(1_000), multiplier)
+			if err != nil || !fee.IsInt64() || fee.Int64() != test.want {
+				t.Fatalf("fee = %v, %v; want %d", fee, err, test.want)
+			}
+		})
+	}
+
+	gas, err := policy.gasLimit(21_001)
+	if err != nil || gas != 25_202 {
+		t.Fatalf("gas with headroom = %d, %v; want 25202", gas, err)
+	}
+	if err := policy.validateTotalFee(gas, big.NewInt(1_500)); err != nil {
+		t.Fatalf("valid total fee: %v", err)
+	}
+
+	policy.MaximumTotalFeeAtomic = big.NewInt(1)
+	if err := policy.validateTotalFee(gas, big.NewInt(1_500)); err == nil {
+		t.Fatal("total fee above ceiling was admitted")
+	}
+}
+
+func TestNetworkPolicyRejectsUnsafeConfiguration(t *testing.T) {
+	valid := testOutboundPolicy()
+	tests := []struct {
+		name   string
+		mutate func(*NetworkPolicy)
+	}{
+		{name: "headroom below one", mutate: func(p *NetworkPolicy) { p.GasHeadroomBPS = 9_999 }},
+		{name: "multiplier above bound", mutate: func(p *NetworkPolicy) { p.FastFeeMultiplierBPS = 100_001 }},
+		{name: "fee classes out of order", mutate: func(p *NetworkPolicy) { p.SlowFeeMultiplierBPS = 20_000 }},
+		{name: "zero gas ceiling", mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 0 }},
+		{name: "zero fee ceiling", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = new(big.Int) }},
+		{name: "missing total ceiling", mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = nil }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			policy := valid.clone()
+			test.mutate(&policy)
+			if err := policy.Validate(); err == nil {
+				t.Fatal("unsafe EVM outbound policy was admitted")
+			}
+		})
+	}
+}

@@ -1,0 +1,286 @@
+package evmoutbound
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/models"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
+)
+
+type fakeOutboundNode struct {
+	nonce     uint64
+	gasPrice  *big.Int
+	gasTip    *big.Int
+	gasLimit  uint64
+	header    *types.Header
+	calls     []ethereum.CallMsg
+	lookups   []common.Hash
+	sent      [][]byte
+	found     *types.Transaction
+	pending   bool
+	lookupErr error
+	sendErr   error
+}
+
+func (n *fakeOutboundNode) PendingNonceAt(context.Context, common.Address) (uint64, error) {
+	return n.nonce, nil
+}
+
+func (n *fakeOutboundNode) SuggestGasPrice(context.Context) (*big.Int, error) {
+	return new(big.Int).Set(n.gasPrice), nil
+}
+
+func (n *fakeOutboundNode) EstimateGas(_ context.Context, call ethereum.CallMsg) (uint64, error) {
+	n.calls = append(n.calls, call)
+	if n.gasLimit == 0 {
+		return 21_000, nil
+	}
+	return n.gasLimit, nil
+}
+
+func (n *fakeOutboundNode) SuggestGasTipCap(context.Context) (*big.Int, error) {
+	if n.gasTip == nil {
+		return big.NewInt(1_000_000_000), nil
+	}
+	return new(big.Int).Set(n.gasTip), nil
+}
+
+func (n *fakeOutboundNode) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	if n.header == nil {
+		return &types.Header{Number: big.NewInt(1)}, nil
+	}
+	return types.CopyHeader(n.header), nil
+}
+
+func (n *fakeOutboundNode) TransactionByHash(
+	_ context.Context,
+	hash common.Hash,
+) (*types.Transaction, bool, error) {
+	n.lookups = append(n.lookups, hash)
+	if n.lookupErr != nil {
+		return nil, false, n.lookupErr
+	}
+	if n.found == nil {
+		return nil, false, ethereum.NotFound
+	}
+	return n.found, n.pending, nil
+}
+
+// SendRawTransaction returns the real hash of the wire bytes so AcceptBroadcast,
+// which requires the provider hash to equal the locally computed one, succeeds.
+func (n *fakeOutboundNode) SendRawTransaction(_ context.Context, wire []byte) (common.Hash, error) {
+	n.sent = append(n.sent, wire)
+	if n.sendErr != nil {
+		return common.Hash{}, n.sendErr
+	}
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(wire); err != nil {
+		return common.Hash{}, err
+	}
+	return tx.Hash(), nil
+}
+
+func testOutboundPolicy() NetworkPolicy {
+	return NetworkPolicy{
+		GasHeadroomBPS: 12_000, BaseFeeHeadroomBPS: 20_000,
+		SlowFeeMultiplierBPS: 10_000, NormalFeeMultiplierBPS: 12_500,
+		FastFeeMultiplierBPS: 15_000, MaximumGasLimit: 500_000,
+		MaximumFeePerGasAtomic: big.NewInt(200_000_000_000),
+		MaximumTotalFeeAtomic:  big.NewInt(100_000_000_000_000_000),
+	}
+}
+
+func nativeWorker(t *testing.T, fixture preparationFixture, node NodeRPC) *Worker {
+	t.Helper()
+	worker, err := NewWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
+		map[uuid.UUID]Network{
+			fixture.blockchainID: {
+				Provider: preparationProviderID,
+				Node:     node,
+				Signer:   testWallet(t, strings.Repeat("1", 64)),
+				Policy:   testOutboundPolicy(),
+			},
+		})
+	if err != nil {
+		t.Fatalf("new worker: %v", err)
+	}
+	return worker
+}
+
+func count(t *testing.T, fixture preparationFixture, model any, query string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	if err := fixture.db.Model(model).Where(query, args...).Count(&n).Error; err != nil {
+		t.Fatalf("count %T: %v", model, err)
+	}
+	return n
+}
+
+func TestWorkerProcessNextBroadcastsNativeWithdrawal(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
+	worker := nativeWorker(t, fixture, node)
+
+	if err := worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("process next: %v", err)
+	}
+
+	var wd models.Withdrawal
+	if err := fixture.db.First(&wd, "id = ?", withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if wd.Status != models.WithdrawalStatusBroadcast {
+		t.Fatalf("withdrawal status = %s, want broadcast", wd.Status)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("node broadcasts = %d, want 1", len(node.sent))
+	}
+	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+		t.Fatalf("signed intents = %d, want 1", got)
+	}
+	if got := count(t, fixture, &models.EVMNonceAllocation{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+		t.Fatalf("nonce allocations = %d, want 1", got)
+	}
+	if got := count(t, fixture, &models.OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID); got != 1 {
+		t.Fatalf("accepted broadcast attempts = %d, want 1", got)
+	}
+}
+
+func TestWorkerProcessNextIdleIsNoop(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
+	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
+		t.Fatalf("idle process next: %v", err)
+	}
+	if len(node.sent) != 0 {
+		t.Fatal("idle worker broadcast a transaction")
+	}
+}
+
+func TestWorkerProcessNextDoesNotClaimUnwiredNetwork(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
+	worker, err := NewWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
+		map[uuid.UUID]Network{
+			uuid.New(): {
+				Provider: preparationProviderID,
+				Node:     node,
+				Signer:   testWallet(t, strings.Repeat("1", 64)),
+				Policy:   testOutboundPolicy(),
+			},
+		})
+	if err != nil {
+		t.Fatalf("new worker: %v", err)
+	}
+
+	if err := worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("process next: %v", err)
+	}
+	var withdrawal models.Withdrawal
+	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 0 {
+		t.Fatalf("unwired withdrawal state = %s/%d, want queued/0", withdrawal.Status, withdrawal.AttemptCount)
+	}
+	if len(node.sent) != 0 {
+		t.Fatal("worker sent a withdrawal for an unwired network")
+	}
+}
+
+func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+	node := &fakeOutboundNode{
+		nonce: 7, gasPrice: big.NewInt(1_000_000_000), gasTip: big.NewInt(1_000_000_000),
+		gasLimit: 60_000,
+		header:   &types.Header{Number: big.NewInt(100), BaseFee: big.NewInt(2_000_000_000)},
+	}
+
+	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
+		t.Fatalf("process ERC-20 withdrawal: %v", err)
+	}
+	if len(node.calls) != 1 || node.calls[0].To == nil ||
+		strings.ToLower(node.calls[0].To.Hex()) != storeContract || len(node.calls[0].Data) != 68 {
+		t.Fatalf("ERC-20 estimate call = %#v", node.calls)
+	}
+	if node.calls[0].Value == nil || node.calls[0].Value.Sign() != 0 {
+		t.Fatalf("ERC-20 estimate call value = %v, want zero", node.calls[0].Value)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("ERC-20 node broadcasts = %d, want 1", len(node.sent))
+	}
+	var transaction types.Transaction
+	if err := transaction.UnmarshalBinary(node.sent[0]); err != nil {
+		t.Fatalf("decode ERC-20 transaction: %v", err)
+	}
+	if transaction.Type() != types.DynamicFeeTxType || transaction.Gas() != 72_000 || transaction.Nonce() != 7 {
+		t.Fatalf("ERC-20 transaction type/gas/nonce = %d/%d/%d", transaction.Type(), transaction.Gas(), transaction.Nonce())
+	}
+	var withdrawal models.Withdrawal
+	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if withdrawal.Status != models.WithdrawalStatusBroadcast {
+		t.Fatalf("ERC-20 withdrawal status = %s, want broadcast", withdrawal.Status)
+	}
+}
+
+func TestWorkerProcessNextRequeuesFeeAboveConfiguredCeiling(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(500_000_000_000), gasLimit: 21_000}
+
+	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
+		t.Fatalf("process capped withdrawal: %v", err)
+	}
+	var withdrawal models.Withdrawal
+	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 1 {
+		t.Fatalf("capped withdrawal state = %s/%d, want queued/1", withdrawal.Status, withdrawal.AttemptCount)
+	}
+	if len(node.sent) != 0 {
+		t.Fatal("fee-capped withdrawal reached network send")
+	}
+}
+
+// A failed send must never lose the signed evidence: it is persisted before the
+// network call, so reconciliation (not a blind rebroadcast) owns the outcome.
+func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000), sendErr: errors.New("rpc timeout")}
+	worker := nativeWorker(t, fixture, node)
+
+	if err := worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("process next with failing send: %v", err)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("send attempts = %d, want 1", len(node.sent))
+	}
+	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+		t.Fatalf("signed intents = %d, want 1 (evidence must survive a failed send)", got)
+	}
+	if got := count(t, fixture, &models.OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+		t.Fatalf("reconciliation cases = %d, want 1", got)
+	}
+}

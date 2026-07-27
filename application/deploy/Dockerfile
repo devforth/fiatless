@@ -1,71 +1,106 @@
-FROM golang:1.25-alpine AS builder
+# syntax=docker/dockerfile:1.7
+
+ARG GO_VERSION=1.26.4
+ARG NODE_VERSION=22.22.2
+ARG ALPINE_VERSION=3.23
+ARG POSTGRES_IMAGE_TAG=18.4-alpine3.23
+
+FROM golang:${GO_VERSION}-alpine3.23 AS backend-builder
+
+WORKDIR /src
+
+# A few blockchain dependencies use CGO-backed implementations.
+RUN apk add --no-cache build-base git linux-headers
+
+COPY application/backend/go.mod application/backend/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY application/backend/ ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/fiatless ./cmd/fiatless
+
+FROM node:${NODE_VERSION}-alpine3.23 AS admin-builder
+
+ENV CI=true
+WORKDIR /code
+
+COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+
+COPY application/frontend/admin-app/api ./api
+COPY application/frontend/admin-app/custom ./custom
+COPY application/frontend/admin-app/resources ./resources
+COPY application/frontend/admin-app/index.ts \
+    application/frontend/admin-app/bootstrapAdmin.ts \
+    application/frontend/admin-app/bootstrapAdmin.test.ts \
+    application/frontend/admin-app/runtimeAdmission.ts \
+    application/frontend/admin-app/runtimeAdmission.test.ts \
+    application/frontend/admin-app/tsconfig.json ./
+RUN npm run build
+
+# The standalone API image is the production-oriented backend target.
+FROM alpine:${ALPINE_VERSION} AS api-runtime
+
+RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
+    && addgroup -S fiatless \
+    && adduser -S -G fiatless -h /app fiatless
 
 WORKDIR /app
+COPY --from=backend-builder --chown=fiatless:fiatless /out/fiatless ./fiatless
+COPY --from=backend-builder --chown=fiatless:fiatless /src/static ./static
+COPY --from=backend-builder --chown=fiatless:fiatless /src/migrations ./migrations
 
-# Install dependencies required for CGO and secp256k1
-RUN apk add --no-cache build-base linux-headers git
+USER fiatless
+EXPOSE 8080
+ENTRYPOINT ["/app/fiatless"]
 
-# Copy the Go module files
-COPY application/backend/go.mod application/backend/go.sum ./
-RUN go mod download
+# The standalone admin image uses the exact Node release used for bundling.
+FROM node:${NODE_VERSION}-alpine3.23 AS admin-runtime
 
-# Copy the source code
-COPY application/backend/ ./
+ENV NODE_ENV=production
+WORKDIR /code
+COPY --from=admin-builder --chown=node:node /code/ /code/
+COPY application/deploy/admin-start.sh /usr/local/bin/admin-start
+RUN chmod 0555 /usr/local/bin/admin-start
 
-# Build the binaries with CGO enabled but with optimizations
-RUN go build -ldflags="-s -w" -o payment-processor ./cmd/payment-processor/main.go
-RUN go build -ldflags="-s -w" -o blockchain-processor ./cmd/blockchain-processor/main.go
+USER node
+EXPOSE 3500
+ENTRYPOINT ["/usr/local/bin/admin-start"]
 
-# Build admin app dependencies (and optionally bundle) in a separate stage
-FROM node:22-slim AS admin-builder
+FROM migrate/migrate:v4.18.3 AS migrate-cli
 
-WORKDIR /code/
+# Development/demo convenience image: PostgreSQL, API and admin under
+# Supervisor. Production deployments should use api-runtime and admin-runtime
+# with PostgreSQL as a separate service.
+FROM postgres:${POSTGRES_IMAGE_TAG} AS demo
 
-COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json /code/
-RUN npm ci
-COPY application/frontend/admin-app/ /code/
-RUN npx adminforth bundle
+RUN apk add --no-cache ca-certificates curl libgcc libstdc++ supervisor tzdata \
+    && addgroup -S fiatless \
+    && adduser -S -G fiatless -h /home/fiatless fiatless \
+    && addgroup -S adminforth \
+    && adduser -S -G adminforth -h /home/adminforth adminforth
 
-# Final runtime stage - use postgres alpine directly with supervisor and nodejs
-FROM postgres:18.1-alpine3.23
+# Keep the demo runtime on the same pinned Node toolchain as the admin build.
+COPY --from=admin-builder /usr/local/ /usr/local/
+COPY --from=migrate-cli /usr/local/bin/migrate /usr/local/bin/migrate
 
-# Install additional packages
-RUN apk add --no-cache supervisor curl tzdata libc6-compat nodejs npm
+WORKDIR /app
+COPY --from=backend-builder --chown=fiatless:fiatless /out/fiatless ./fiatless
+COPY --from=backend-builder --chown=fiatless:fiatless /src/static ./static
+COPY --from=backend-builder /src/migrations ./migrations
+COPY --from=admin-builder --chown=adminforth:adminforth /code/ /code/
 
-# Copy the binaries from the builder stage
-COPY --from=builder /app/fiatless /app/fiatless
-COPY --from=builder /app/blockchain-processor /app/blockchain-processor
-COPY --from=builder /app/static /static
-
-# Copy the admin app (already installed via npm ci in admin-builder)
-COPY --from=admin-builder /code/ /code/
-
-# Copy the migrations
-COPY application/backend/migrations /app/migrations
-
-# Copy runtime scripts and configs
 COPY application/deploy/run.sh /run.sh
 COPY application/deploy/init-db.sh /init-db.sh
-COPY application/deploy/supervisord.conf /etc/supervisor/supervisord.conf
+COPY application/deploy/bootstrap-db-roles.sh /bootstrap-db-roles.sh
 COPY application/deploy/admin-start.sh /admin-start.sh
-RUN chmod +x /run.sh /init-db.sh /start.sh /admin-start.sh
+COPY application/deploy/supervisord.conf /etc/supervisor/supervisord.conf
+RUN chmod +x /run.sh /init-db.sh /bootstrap-db-roles.sh /admin-start.sh
 
-# Add volume for PostgreSQL data persistence
-VOLUME ["/var/lib/postgresql/data"]
-
-# Install migrate CLI
-RUN apk add --no-cache go git && \
-    go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.3 && \
-    mv /root/go/bin/migrate /usr/local/bin/migrate && \
-    apk del go git && \
-    rm -rf /root/go
+VOLUME ["/var/lib/postgresql", "/var/secrets"]
 
 ENV WORKER_COUNT=1
+EXPOSE 8080 3500
 
-# Fiatless API
-EXPOSE 8080
-
-# Admin (frontend) app
-EXPOSE 3500
-
-CMD ["/bin/sh","/run.sh"]
+CMD ["/run.sh"]

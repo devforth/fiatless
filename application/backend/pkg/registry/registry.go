@@ -2,6 +2,7 @@ package registry
 
 import (
 	"errors"
+	"fmt"
 
 	"fiatless/pkg/blockchains/ethereum"
 	"fiatless/pkg/blockchains/ethereum/models"
@@ -32,8 +33,26 @@ func NewRegistry() *Registry {
 	}
 }
 
-func (r *Registry) RegisterEVMManager(chainId int64, manager EVMWalletManager) {
-	r.evmManagers[chainId] = manager
+func (r *Registry) RegisterEVMManager(chainID int64, manager EVMWalletManager) error {
+	if r == nil || r.evmManagers == nil {
+		return errors.New("EVM registry is not initialized")
+	}
+	if chainID <= 0 || manager == nil || manager.GetBlockchainID() == uuid.Nil {
+		return errors.New("positive EVM chain ID and manager blockchain ID are required")
+	}
+	if _, exists := r.evmManagers[chainID]; exists {
+		return fmt.Errorf("EVM chain ID %d is already registered", chainID)
+	}
+	for incumbentChainID, incumbent := range r.evmManagers {
+		if incumbent.GetBlockchainID() == manager.GetBlockchainID() {
+			return fmt.Errorf(
+				"EVM blockchain %s is already registered as chain ID %d",
+				manager.GetBlockchainID(), incumbentChainID,
+			)
+		}
+	}
+	r.evmManagers[chainID] = manager
+	return nil
 }
 
 func (r *Registry) GetEVMManager(chainId int64) (EVMWalletManager, error) {

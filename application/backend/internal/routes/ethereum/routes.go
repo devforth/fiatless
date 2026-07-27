@@ -2,7 +2,6 @@ package ethereum
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fiatless/internal/apperr"
 	"fiatless/internal/models"
@@ -15,7 +14,6 @@ import (
 	"fiatless/pkg/utils"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
@@ -23,7 +21,6 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
 	"github.com/shopspring/decimal"
-	"gorm.io/datatypes"
 )
 
 // evmRegistry is the subset of *registry.Registry the handlers depend on:
@@ -57,7 +54,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
-	s.Handle("/start-sweeping", alice.New(httpin.NewInput(StartSweepingRequest{})).ThenFunc(apperr.Wrap(h.StartSweeping))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetEthereumTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -291,76 +287,6 @@ func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, response)
-}
-
-func (h *Handler) StartSweeping(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*StartSweepingRequest)
-
-	manager, err := h.registry.GetEVMManager(request.ChainID)
-	if err != nil {
-		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
-	}
-	if request.Payload == nil || request.Payload.MinAmount == nil {
-		return apperr.E(apperr.Invalid, "min_amount is required", nil)
-	}
-
-	tokenID, err := uuid.Parse(request.Payload.TokenID)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid token ID", err)
-	}
-	token, err := h.repos.Token.GetToken(r.Context(), &models.Token{ID: tokenID, BlockchainID: manager.GetBlockchainID()})
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load token", err)
-	}
-
-	mainWallet, err := manager.GetMainWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load main wallet", err)
-	}
-	walletDb, err := h.repos.Wallet.GetWalletByAddress(r.Context(), mainWallet.GetAddress().String())
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load wallet", err)
-	}
-
-	// Target wallet: where swept funds are sent. Defaults to the main wallet when
-	// not provided; an arbitrary external address is accepted (format-validated
-	// only, not required to be a wallet we own). Persisted in the session Meta.
-	var targetAddress *address.EthereumAddress
-	if request.Payload.TargetWallet != "" {
-		targetAddress, err = address.NewEthereumAddressFromString(request.Payload.TargetWallet)
-		if err != nil {
-			return apperr.E(apperr.Invalid, "invalid target wallet address", err)
-		}
-	} else {
-		targetAddress = mainWallet.GetAddress()
-	}
-	sessionMetaBytes, _ := json.Marshal(map[string]string{"target_wallet": targetAddress.String()})
-	sessionMeta := datatypes.JSON(sessionMetaBytes)
-
-	sweepingSession, err := h.repos.SweepingSession.CreateSweepingSession(r.Context(), &models.SweepingSession{
-		ID:                 uuid.New(),
-		WalletMetaID:       walletDb.MetaID,
-		TokenID:            token.ID,
-		MinAmountThreshold: *request.Payload.MinAmount,
-		Meta:               &sessionMeta,
-		CreatedAt:          time.Now(),
-		Status:             models.SweepingSessionStatusPending,
-	})
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not create sweeping session", err)
-	}
-
-	wallets, err := manager.GetWallets(true)
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load wallets", err)
-	}
-	if err := tasks.Schedule(h.scheduler, h.taskFactory.CreateEVMSweepingTask(sweepingSession, wallets, mainWallet, targetAddress, 30*time.Second, h.repos)); err != nil {
-		return apperr.E(apperr.Internal, "could not schedule sweeping task", err)
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, StartSweepingResponse{
-		SessionID: sweepingSession.ID.String(),
-	})
 }
 
 func (h *Handler) GetEthereumTokens(w http.ResponseWriter, r *http.Request) error {

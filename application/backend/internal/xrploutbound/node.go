@@ -1,0 +1,235 @@
+// Package xrploutbound is XRPL's durable withdrawal execution lane.
+//
+// # XRPL is the best-protected of the five chains, and the lane is shaped by that
+//
+// EVM has a nonce but must reconstruct a non-delivery proof from account state.
+// Tron has a definitive expiry but nothing on chain stops two signings from both
+// landing. Bitcoin's outpoint is enforced by the chain but nothing ever expires.
+// XRPL has BOTH halves:
+//
+//   - Sequence is a strict per-account nonce, consumed on inclusion and rejected
+//     for anything else, so two transactions at one sequence are mutually
+//     exclusive exactly as on EVM. Re-signing at the same sequence is therefore
+//     free, which is what makes a fee bump safe.
+//   - LastLedgerSequence caps validity. Once a ledger at or above it is
+//     validated, the transaction can never be included by anyone — Tron's proof
+//     without Tron's clock dependence, because a ledger index cannot drift.
+//
+// So this lane needs neither a reconciliation lane nor a blanket refusal of the
+// second signing. Migration 44 encodes exactly that: a new intent is admitted
+// when it reuses the sequence, or when the previous window has closed.
+package xrploutbound
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// maxResponseBytes bounds one reply. account_info and submit are small; a
+// response beyond this is a misconfigured endpoint, not an XRPL node.
+const maxResponseBytes = 4 << 20
+
+// SendOutcome is what a broadcast attempt established.
+type SendOutcome string
+
+const (
+	SendAccepted SendOutcome = "accepted"
+	SendRejected SendOutcome = "rejected"
+	// SendAmbiguous means the outcome is unknown. On XRPL this resolves itself:
+	// either the transaction appears in a validated ledger, or its
+	// LastLedgerSequence passes and it is proven never to have happened.
+	SendAmbiguous SendOutcome = "ambiguous"
+)
+
+// NodeRPC speaks rippled's JSON-RPC directly.
+//
+// It does not use the xrpl-go client, for the same reason the canonical XRPL
+// source does not: that client builds its own context and sleeps between
+// retries, so a cancelled operation cannot abort an in-flight call and a lease
+// outlives the work it is protecting.
+type NodeRPC struct {
+	url    string
+	client *http.Client
+}
+
+func NewNodeRPC(url string, client *http.Client) (*NodeRPC, error) {
+	if strings.TrimSpace(url) == "" {
+		return nil, errors.New("XRPL outbound node requires a JSON-RPC URL")
+	}
+	if client == nil {
+		// Refused rather than defaulted: an unlimited sender against a shared
+		// public node gets the deployment banned, silently, at 3am.
+		return nil, errors.New("XRPL outbound node requires an HTTP client")
+	}
+	return &NodeRPC{url: strings.TrimRight(url, "/"), client: client}, nil
+}
+
+// AccountState is what a signing needs to know about the sending account.
+type AccountState struct {
+	// Sequence is the next sequence number this account will accept.
+	Sequence uint32
+	// ValidatedLedger is the highest ledger the node considers validated. It is
+	// the base for LastLedgerSequence, and it is read in the SAME call as the
+	// sequence so the two cannot describe different moments.
+	ValidatedLedger uint32
+}
+
+// AccountState reads the account's next sequence and the validated ledger index.
+func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountState, error) {
+	var reply struct {
+		Result struct {
+			AccountData struct {
+				Sequence uint32 `json:"Sequence"`
+			} `json:"account_data"`
+			LedgerCurrentIndex uint32 `json:"ledger_current_index"`
+			LedgerIndex        uint32 `json:"ledger_index"`
+			Validated          bool   `json:"validated"`
+		} `json:"result"`
+	}
+	// `validated` is requested explicitly: the current ledger is still open and
+	// its contents can change, so a sequence read from it may already be stale
+	// by the time the transaction is signed.
+	if err := n.call(ctx, "account_info", map[string]any{
+		"account": address, "ledger_index": "validated",
+	}, &reply); err != nil {
+		return AccountState{}, err
+	}
+	if !reply.Result.Validated {
+		return AccountState{}, errors.New(
+			"XRPL account_info did not answer from a validated ledger")
+	}
+	if reply.Result.AccountData.Sequence == 0 {
+		return AccountState{}, fmt.Errorf(
+			"XRPL account %s has no sequence; it may be unfunded", address)
+	}
+	ledger := reply.Result.LedgerIndex
+	if ledger == 0 {
+		ledger = reply.Result.LedgerCurrentIndex
+	}
+	if ledger == 0 {
+		return AccountState{}, errors.New("XRPL account_info reported no ledger index")
+	}
+	return AccountState{
+		Sequence: reply.Result.AccountData.Sequence, ValidatedLedger: ledger,
+	}, nil
+}
+
+// Submit broadcasts a signed transaction blob and classifies the answer.
+//
+// # How rippled reports an outcome, and what each class means here
+//
+// The engine result is advisory, not final: only a validated ledger settles
+// anything. But the classes still matter for what this lane does next.
+//
+//	tesSUCCESS   provisionally applied — accepted.
+//	terQUEUED    held for a later ledger — also accepted; it is live.
+//	tef*         malformed or already-applied. The transaction can never succeed
+//	             AS WRITTEN, so it is a rejection.
+//	tem*         malformed. Rejection.
+//	tec*         claimed a fee and failed. It IS in a ledger, so the sequence is
+//	             consumed and the money question is settled — accepted, because
+//	             re-signing at that sequence would be refused by the network.
+//	ter*         retryable — the node could not apply it now. Ambiguous.
+func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string, error) {
+	var reply struct {
+		Result struct {
+			EngineResult  string `json:"engine_result"`
+			EngineMessage string `json:"engine_result_message"`
+			TxJSON        struct {
+				Hash string `json:"hash"`
+			} `json:"tx_json"`
+		} `json:"result"`
+	}
+	if err := n.call(ctx, "submit", map[string]any{"tx_blob": blob}, &reply); err != nil {
+		// Never reached a decision. The transaction may be propagating.
+		return SendAmbiguous, "", err
+	}
+	code := reply.Result.EngineResult
+	hash := NormalizeHash(reply.Result.TxJSON.Hash)
+	switch {
+	case code == "tesSUCCESS", code == "terQUEUED":
+		return SendAccepted, hash, nil
+	case strings.HasPrefix(code, "tec"):
+		// A tec result is IN a ledger: it consumed the sequence and burned the
+		// fee. Calling it a rejection would invite a re-sign the network will
+		// refuse, and would hide a fee that really was charged.
+		return SendAccepted, hash, nil
+	case strings.HasPrefix(code, "ter"):
+		return SendAmbiguous, hash, fmt.Errorf(
+			"XRPL submit was not applied: %s (%s)", code, reply.Result.EngineMessage)
+	default:
+		return SendRejected, hash, fmt.Errorf(
+			"XRPL submit rejected: %s (%s)", code, reply.Result.EngineMessage)
+	}
+}
+
+func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any, out any) error {
+	body, err := json.Marshal(map[string]any{
+		"method": method, "params": []any{params},
+	})
+	if err != nil {
+		return fmt.Errorf("encode XRPL %s request: %w", method, err)
+	}
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, n.url, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build XRPL %s request: %w", method, err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := n.client.Do(request)
+	if err != nil {
+		return fmt.Errorf("call XRPL %s: %w", method, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("read XRPL %s response: %w", method, err)
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("XRPL %s returned HTTP %s", method, response.Status)
+	}
+	// A command-level failure arrives inside a 200 with status "error", so the
+	// body has to be inspected rather than the status trusted.
+	var status struct {
+		Result struct {
+			Status       string `json:"status"`
+			Error        string `json:"error"`
+			ErrorMessage string `json:"error_message"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payload, &status); err != nil {
+		return fmt.Errorf("XRPL %s returned malformed JSON: %w", method, err)
+	}
+	if status.Result.Status == "error" || status.Result.Error != "" {
+		return fmt.Errorf("XRPL %s failed: %s (%s)",
+			method, status.Result.Error, status.Result.ErrorMessage)
+	}
+	if err := json.Unmarshal(payload, out); err != nil {
+		return fmt.Errorf("decode XRPL %s response: %w", method, err)
+	}
+	return nil
+}
+
+// NormalizeHash converts rippled's UPPERCASE bare hex into this deployment's one
+// spelling.
+//
+// Every chain here stores hashes 0x-prefixed and lowercase, and the CHECKs
+// enforce it. Recording rippled's form would let one transaction exist under two
+// identities, and settlement would never match a broadcast to its own ingested
+// transaction.
+func NormalizeHash(hash string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(hash))
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "0x") {
+		return trimmed
+	}
+	return "0x" + trimmed
+}

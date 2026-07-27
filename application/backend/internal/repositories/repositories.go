@@ -5,6 +5,7 @@ import (
 )
 
 type Repositories struct {
+	DB               *gorm.DB
 	Token            TokenRepository
 	Coin             CoinRepository
 	Blockchain       BlockchainRepository
@@ -13,14 +14,13 @@ type Repositories struct {
 	WalletMeta       WalletMetaRepository
 	Transaction      TransactionRepository
 	BlockchainParse  BlockchainParseRepository
-	SweepingSession  SweepingSessionRepository
-	Sweep            SweepRepository
 	UTXO             UTXORepository
 	WalletSyncCursor WalletSyncCursorRepository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {
 	return &Repositories{
+		DB:               db,
 		Token:            NewSQLTokenRepository(db),
 		Coin:             NewSQLCoinRepository(db),
 		Blockchain:       NewSQLBlockchainRepository(db),
@@ -29,8 +29,6 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		WalletMeta:       NewSQLWalletMetaRepository(db),
 		Transaction:      NewSQLTransactionRepository(db),
 		BlockchainParse:  NewSQLBlockchainParseRepository(db),
-		SweepingSession:  NewSQLSweepingSessionRepository(db),
-		Sweep:            NewSQLSweepRepository(db),
 		UTXO:             NewSQLUTXORepository(db),
 		WalletSyncCursor: NewSQLWalletSyncCursorRepository(db),
 	}

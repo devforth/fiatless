@@ -12,7 +12,6 @@ import (
 type WalletMetaRepository interface {
 	GetWalletMetaByBlockchainIDAndWalletAddress(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (*models.WalletMeta, error)
 	CreateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error
-	UpdateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error
 	// IncrementLastIndex atomically increments last_index for the matching
 	// wallet meta row and returns the new value. It is safe under concurrent
 	// callers: the increment happens in a single UPDATE ... RETURNING, so two
@@ -40,10 +39,6 @@ func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainIDAndWalletAddress(ct
 
 func (r *SQLWalletMetaRepository) CreateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error {
 	return wrap("create wallet meta", r.db.WithContext(ctx).Create(walletMeta).Error)
-}
-
-func (r *SQLWalletMetaRepository) UpdateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error {
-	return wrap("update wallet meta", r.db.WithContext(ctx).Save(walletMeta).Error)
 }
 
 func (r *SQLWalletMetaRepository) IncrementLastIndex(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (uint32, error) {

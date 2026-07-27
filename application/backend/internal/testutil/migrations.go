@@ -5,24 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
-	"testing"
 
 	"gorm.io/gorm"
 )
 
-// ApplyMigrations runs every *.up.sql migration, in version order, against db.
+// applyMigrations runs every *.up.sql migration, in version order, against db.
 // It mirrors the `migrate ... up` step from deploy/init-db.sh but runs
 // in-process so tests need no external migrate tooling.
-func ApplyMigrations(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	if err := applyMigrations(db); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// applyMigrations is the error-returning core of ApplyMigrations, usable from
-// one-time setup paths (e.g. TestMain) that have no *testing.T.
 func applyMigrations(db *gorm.DB) error {
 	dir, err := migrationsDir()
 	if err != nil {
@@ -39,9 +30,9 @@ func applyMigrations(db *gorm.DB) error {
 			upFiles = append(upFiles, e.Name())
 		}
 	}
-	// Files are version-prefixed (1_, 2_, ...), so a lexical sort applies them
-	// in order for the single-digit range currently in the repo.
-	sort.Strings(upFiles)
+	if err := sortMigrationNames(upFiles); err != nil {
+		return err
+	}
 
 	for _, name := range upFiles {
 		sqlBytes, err := os.ReadFile(filepath.Join(dir, name))
@@ -52,6 +43,31 @@ func applyMigrations(db *gorm.DB) error {
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
 	}
+	return nil
+}
+
+func sortMigrationNames(names []string) error {
+	versions := make(map[string]uint64, len(names))
+	seen := make(map[uint64]string, len(names))
+	for _, name := range names {
+		prefix, _, ok := strings.Cut(name, "_")
+		if !ok || prefix == "" {
+			return fmt.Errorf("migration %q must start with a numeric version followed by underscore", name)
+		}
+		version, err := strconv.ParseUint(prefix, 10, 64)
+		if err != nil {
+			return fmt.Errorf("migration %q has invalid numeric version: %w", name, err)
+		}
+		if previous, exists := seen[version]; exists {
+			return fmt.Errorf("migrations %q and %q use duplicate version %d", previous, name, version)
+		}
+		versions[name] = version
+		seen[version] = name
+	}
+
+	sort.Slice(names, func(i, j int) bool {
+		return versions[names[i]] < versions[names[j]]
+	})
 	return nil
 }
 

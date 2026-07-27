@@ -19,7 +19,8 @@ export default {
   recordLabel: (r) => `🔗 ${r.name} (${r.code})`,
   options: {
     allowedActions: {
-      edit: true,
+      create: false,
+      edit: false,
       delete: false,
     },
   },
@@ -78,9 +79,9 @@ export default {
       required: true,
       isUnique: true,
       editingNote: {
-        edit: "The code is the chain's stable external identity — avoid changing it.",
+        create: "Immutable external codec identity after creation.",
       },
-      showIn: { list: false },
+      showIn: { list: false, edit: false },
     },
     {
       name: "name",

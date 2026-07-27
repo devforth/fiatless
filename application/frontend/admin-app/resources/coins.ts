@@ -19,7 +19,8 @@ export default {
   recordLabel: (r) => `${r.symbol} (${r.code})`,
   options: {
     allowedActions: {
-      edit: true,
+      create: false,
+      edit: false,
       delete: false,
     },
   },

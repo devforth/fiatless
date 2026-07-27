@@ -1,0 +1,169 @@
+package solanaoutbound
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Node is the network boundary one withdrawal cycle needs.
+type Node interface {
+	Window(ctx context.Context) (BlockhashWindow, error)
+	BlockHeight(ctx context.Context) (uint64, error)
+	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
+}
+
+// WorkerConfig bounds one worker.
+type WorkerConfig struct {
+	Owner         string
+	NetworkIDs    []uuid.UUID
+	LeaseDuration time.Duration
+	FeeLamports   int64
+	RetryDelay    time.Duration
+	ProviderID    string
+}
+
+type Worker struct {
+	store  *Store
+	node   Node
+	signer Signer
+	config WorkerConfig
+}
+
+var ErrInvalidWorker = errors.New("invalid Solana outbound worker")
+
+func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Worker, error) {
+	if store == nil || node == nil || signer == nil {
+		return nil, ErrInvalidWorker
+	}
+	config.Owner = strings.TrimSpace(config.Owner)
+	config.ProviderID = strings.TrimSpace(config.ProviderID)
+	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
+		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
+		config.RetryDelay < 0 || config.FeeLamports <= 0 {
+		return nil, ErrInvalidWorker
+	}
+	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+}
+
+// ProcessNext claims one withdrawal, signs it against a fresh blockhash, and
+// sends it.
+func (w *Worker) ProcessNext(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	execution, err := w.store.Claim(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	if errors.Is(err, ErrNoWork) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	window, err := w.node.Window(ctx)
+	if err != nil {
+		return errors.Join(
+			fmt.Errorf("read a Solana blockhash window: %w", err),
+			w.release(ctx, execution.Lease, "blockhash_unavailable"))
+	}
+
+	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
+		SigningRequest{
+			Window: window, FeeLamports: w.config.FeeLamports,
+			ProviderID: w.config.ProviderID,
+		})
+	if err != nil {
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+	}
+	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
+	return err
+}
+
+// RecoverExpired reads the cluster's height and lets the store retire any
+// withdrawal whose every blockhash has aged out.
+func (w *Worker) RecoverExpired(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	// The height comes from the node, never from a stored value: the whole proof
+	// rests on it, and a stale one would call a live transaction dead.
+	height, err := w.node.BlockHeight(ctx)
+	if err != nil {
+		return fmt.Errorf("read the Solana block height: %w", err)
+	}
+	if height == 0 {
+		return errors.New("Solana node reported block height zero")
+	}
+	err = w.store.RecoverExpired(
+		ctx, w.config.Owner, w.config.NetworkIDs, height, w.config.RetryDelay)
+	if errors.Is(err, ErrStillLive) {
+		return nil
+	}
+	return err
+}
+
+// release returns a claim to the queue.
+//
+// # Why this cannot be left to RecoverExpired
+//
+// Recovery joins solana_transaction_intents: it resolves a withdrawal by proving
+// every intent's blockhash has aged out. A claim that failed BEFORE an intent was
+// written has no such row, so recovery cannot see it and Claim only matches
+// `queued` — the withdrawal would sit in `signing` forever, holding its
+// reservations, with nothing scheduled that could ever free it.
+func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
+	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
+		return fmt.Errorf("release the claim after %s: %w", code, err)
+	}
+	return nil
+}
+
+// ReleaseClaim returns a claimed withdrawal to the queue after a signing that
+// never produced a transaction.
+func (s *Store) ReleaseClaim(
+	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
+) error {
+	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil {
+		return ErrInvalidStore
+	}
+	if strings.TrimSpace(code) == "" {
+		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Refuse if an intent exists. Requeueing then would let a second signing
+		// take a fresh blockhash while the first transaction is still includable —
+		// exactly the double-pay this chain has no nonce to prevent. Recovery, not
+		// this path, resolves that case.
+		var intents int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM solana_transaction_intents WHERE withdrawal_id = ?
+		`, lease.WithdrawalID).Scan(&intents).Error; err != nil {
+			return fmt.Errorf("count the Solana intents: %w", err)
+		}
+		if intents > 0 {
+			return ErrStillLive
+		}
+		result := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued',
+			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       last_error = ?, last_error_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, retryDelay.Microseconds(), code, lease.WithdrawalID, lease.FencingToken)
+		if result.Error != nil {
+			return fmt.Errorf("release the Solana withdrawal claim: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
+	})
+}

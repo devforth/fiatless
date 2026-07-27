@@ -1,0 +1,8 @@
+.git
+.gitnexus
+.env
+.env.*
+application/frontend/admin-app/node_modules
+application/frontend/admin-app/.env
+application/frontend/admin-app/.env.local
+application/frontend/admin-app/.env.prod

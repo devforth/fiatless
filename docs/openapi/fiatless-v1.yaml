@@ -1,0 +1,2060 @@
+openapi: 3.1.0
+info:
+  title: Fiatless External API
+  version: 1.0.0
+  summary: Chain-neutral wallet, ledger, and withdrawal API for backend integrations.
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    Fiatless v1 exposes one project-scoped API across Bitcoin, EVM/BSC,
+    TRON, Solana, and XRPL networks. The authenticated credential determines
+    the project. A request can never select or override a project with a path,
+    query parameter, header, or JSON property.
+
+    Monetary values are canonical decimal strings. JSON numbers and exponent
+    notation are never accepted for monetary fields. POST commands are durable,
+    idempotent, asynchronous operations and return `202 Accepted`; acceptance
+    does not mean that an address is ready or a transaction is broadcast.
+
+    This document is the target v1 contract. It is not a description of the
+    legacy chain-specific synchronous endpoints.
+servers:
+  - url: /api/v1
+    description: Relative to the deployment-specific API origin.
+security:
+  - BearerAuth: []
+tags:
+  - name: Catalog
+    description: Network and asset discovery.
+  - name: Wallets
+    description: Asynchronous project wallet allocation and wallet ledger reads.
+  - name: Transactions
+    description: Canonical historical and live ledger transaction projections.
+  - name: Withdrawals
+    description: Durable asynchronous withdrawal intents.
+  - name: Webhooks
+    description: Signed event delivery to project-owned HTTPS endpoints.
+  - name: Operations
+    description: Operational telemetry for the deployment's own monitoring.
+
+paths:
+  /networks:
+    get:
+      operationId: listNetworks
+      tags: [Catalog]
+      summary: List networks available to the authenticated project.
+      description: |
+        Returns the currently enabled concrete networks, including dynamically
+        configured EVM networks. V1 intentionally exposes only persisted
+        identity, display, explorer, and confirmation-policy fields; capability
+        and health projections are deferred until they have authoritative data.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A stable cursor page of networks.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /assets:
+    get:
+      operationId: listAssets
+      tags: [Catalog]
+      summary: List canonical assets.
+      description: |
+        Assets are scoped by concrete network. `asset_key` is unique only
+        inside its `network_id`; every native asset therefore has the key
+        `native`. Each capability is the fail-closed intersection of persisted
+        asset state and a process-local workflow snapshot. A registered,
+        activating, or database-enabled asset is not implicitly safe for money
+        movement when its worker was not composed.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: network_id
+          in: query
+          required: false
+          description: Concrete network UUID returned by `GET /networks`.
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AssetState'
+      responses:
+        '200':
+          description: A stable cursor page of assets.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallets:
+    get:
+      operationId: listWallets
+      tags: [Wallets]
+      summary: List project wallets.
+      description: |
+        Returns only wallets owned by the credential-bound project. The
+        external ID is a project/business reference and can be combined with
+        network and status filters for deterministic lookup.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: external_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: network_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/WalletStatus'
+      responses:
+        '200':
+          description: Stable cursor page of project wallets.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createWallet
+      tags: [Wallets]
+      summary: Queue a wallet allocation.
+      description: |
+        Atomically records an idempotency claim and a queued wallet allocation.
+        Address derivation and persistence occur in a PostgreSQL-leased worker
+        after this response. The returned `address` is therefore explicitly
+        `null` while queued. Poll `GET /wallets/{id}` for readiness.
+
+        Historical-indexer enqueue is not wired to allocation yet, so
+        `history_sync.status` remains `pending` even after base-address
+        activation. The current runtime publisher admits only canonical EVM
+        native/ERC-20 workflows. Other standards fail closed until their full
+        allocation/activation pipelines publish authoritative capabilities.
+
+        Private keys, seeds, and derivation material are never returned.
+      x-required-scopes: [wallets:write]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWalletRequest'
+      responses:
+        '202':
+          description: Allocation durably queued, or an exact idempotent replay.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Location:
+              $ref: '#/components/headers/WalletLocation'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wallet'
+              examples:
+                queued:
+                  value:
+                    id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    status: queued
+                    address: null
+                    routing_tag: null
+                    external_id: order-48291
+                    address_type: p2tr
+                    asset_ids:
+                      - 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    history_sync:
+                      status: pending
+                      completed_at: null
+                      failure: null
+                    failure: null
+                    created_at: '2026-07-11T20:00:00Z'
+                    updated_at: '2026-07-11T20:00:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ChainRuleRejected'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallets/{id}:
+    get:
+      operationId: getWallet
+      tags: [Wallets]
+      summary: Get a wallet allocation and history-sync state.
+      description: |
+        Polling companion for `POST /wallets`. A valid UUID owned by another
+        project is returned as `404`, not `403`, to avoid tenant enumeration.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: Current wallet allocation state.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wallet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /wallets/{id}/balances:
+    get:
+      operationId: getWalletBalances
+      tags: [Wallets]
+      summary: Get exact project custody balances for a wallet's network.
+      description: |
+        The wallet UUID is a project-ownership and concrete-network selector.
+        Values are the authenticated project's canonical custody-ledger
+        balances on that network; they are not node/RPC lookups and are not an
+        assertion about the current on-chain balance of the wallet address.
+
+        Each asset row is derived in one PostgreSQL statement. Confirmed is
+        append-only credits minus debits, held is the sum of active durable
+        withdrawal reservations, and available is exactly confirmed minus
+        held. Released and consumed reservations are excluded. Reservations
+        are durable holds, not leases, so there is no expired status. Negative
+        confirmed or available values are returned without clamping. Requested
+        assets with no account activity are returned as zeroes, established
+        project accounts for the network are also included, and rows sort by
+        asset UUID ascending.
+
+        A valid wallet UUID owned by another project returns the same 404 as a
+        missing wallet. No chain node, public indexer, signer, or floating-point
+        conversion participates in this read.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: Exact project custody balance projection for the selected network.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletBalances'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /transactions:
+    get:
+      operationId: listTransactions
+      tags: [Transactions]
+      summary: List canonical project transactions.
+      description: |
+        Historical indexer observations and live block-parser observations are
+        projected into one canonical list. The cursor is an opaque pagination
+        position; clients must not parse or modify it. Confirmation arithmetic
+        is server-calculated and identical to the transaction detail response.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: wallet_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: network_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: asset_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: source
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TransactionSource'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TransactionStatus'
+        - name: tx_hash
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: created_from
+          in: query
+          required: false
+          description: Inclusive RFC 3339 lower time boundary.
+          schema:
+            type: string
+            format: date-time
+        - name: created_to
+          in: query
+          required: false
+          description: Exclusive RFC 3339 upper time boundary.
+          schema:
+            type: string
+            format: date-time
+        - name: confirmation_mode
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ConfirmationMode'
+        - name: scanner_stale
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Reverse-chronological stable cursor page.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /transactions/{id}:
+    get:
+      operationId: getTransaction
+      tags: [Transactions]
+      summary: Get one canonical transaction.
+      description: |
+        Returns the same transaction and `confirmations` DTO used by the list
+        endpoint. A transaction outside the authenticated project returns 404.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: Current canonical transaction projection.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /withdrawals:
+    post:
+      operationId: createWithdrawal
+      tags: [Withdrawals]
+      summary: Queue a withdrawal intent.
+      description: |
+        Persists a project-scoped withdrawal intent and outbox event. The HTTP
+        request validates and canonicalizes the chain destination but never
+        builds, signs, or broadcasts a chain transaction and never invokes a
+        legacy synchronous withdrawal handler. A future worker owns the
+        node-backed fee/reserve/token-account/trust-line preflights, signing,
+        broadcast, and reconciliation.
+
+        `202 Accepted` means only that the intent is durable. Poll the returned
+        withdrawal resource to observe broadcast and confirmation state.
+      x-required-scopes: [withdrawals:write]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWithdrawalRequest'
+      responses:
+        '202':
+          description: Withdrawal durably queued, or an exact idempotent replay.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Location:
+              $ref: '#/components/headers/WithdrawalLocation'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Withdrawal'
+              examples:
+                queued:
+                  value:
+                    id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    source: treasury
+                    asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    destination:
+                      type: address
+                      address: TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA
+                      tag: null
+                      memo: null
+                    amount: '125.5'
+                    fee_policy: normal
+                    status: queued
+                    last_settled_status: queued
+                    chain_transaction_id: null
+                    tx_hash: null
+                    transaction: null
+                    failure: null
+                    created_at: '2026-07-11T20:05:00Z'
+                    updated_at: '2026-07-11T20:05:00Z'
+                    completed_at: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ChainRuleRejected'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /withdrawals/{id}:
+    get:
+      operationId: getWithdrawal
+      tags: [Withdrawals]
+      summary: Get a withdrawal and its confirmation progress.
+      description: |
+        Returns the current durable intent, broadcast identifiers, safe failure
+        information, and the linked canonical transaction envelope when one is
+        available. A withdrawal owned by another project is returned as `404`.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: Current withdrawal state.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Withdrawal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /webhook-endpoints:
+    post:
+      operationId: registerWebhookEndpoint
+      tags: [Webhooks]
+      summary: Register an HTTPS destination for signed event delivery.
+      description: |
+        Returns the endpoint's signing `secret`. This is the only response that
+        discloses it: it is derived, never stored, and cannot be read back.
+        Store it before handling the response.
+
+        Registration is idempotent on the URL rather than on an
+        `Idempotency-Key`, because a stored idempotency response would put the
+        secret at rest. Re-registering a URL already registered by this project
+        returns `200` with the existing endpoint and its current secret, so a
+        client that lost the original response recovers without creating a
+        duplicate destination that would double every callback.
+
+        The URL must be `https` with no embedded credentials and no fragment.
+        A deployment that configures no signing key answers `503`.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterWebhookEndpointRequest'
+      responses:
+        '201':
+          description: Endpoint registered; body carries the signing secret.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointWithSecret'
+        '200':
+          description: URL was already registered; the existing endpoint is returned.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointWithSecret'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/WebhooksUnavailable'
+    get:
+      operationId: listWebhookEndpoints
+      tags: [Webhooks]
+      summary: List this project's webhook endpoints.
+      description: |
+        Never discloses a signing secret. Disabled endpoints remain listed with
+        their reason code so an operator can see why delivery stopped.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of endpoints, newest first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /webhook-endpoints/{id}/disable:
+    post:
+      operationId: disableWebhookEndpoint
+      tags: [Webhooks]
+      summary: Stop delivering to an endpoint.
+      description: |
+        Endpoints are never deleted, so the record of what was delivered to this
+        destination survives. Disabling is idempotent: repeating it succeeds and
+        preserves the originally recorded reason code.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisableWebhookEndpointRequest'
+      responses:
+        '200':
+          description: Endpoint is disabled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /webhook-endpoints/{id}/rotate-secret:
+    post:
+      operationId: rotateWebhookEndpointSecret
+      tags: [Webhooks]
+      summary: Issue a new signing secret for an endpoint.
+      description: |
+        The previous secret stops being produced immediately, so deploy the
+        returned secret before the next event is delivered. Rotation applies to
+        one endpoint; it does not affect any other destination. A disabled
+        endpoint cannot rotate and returns `409`.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: New secret issued.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpointWithSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/WebhooksUnavailable'
+
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Operations]
+      summary: Prometheus exposition of operational backlogs.
+      description: |
+        Text exposition (`text/plain; version=0.0.4`) of the deployment's
+        backlogs and parked state machines: wallet and withdrawal counts by
+        status, webhook delivery counts, unresolved reconciliation and reorg
+        cases, unpublished outbox depth and age, and per-network scanner
+        checkpoint freshness.
+
+        Deployment-wide, not project-scoped — the series describe the whole
+        installation. It is authenticated like every other route because those
+        counts reveal business volume; scrape it with a credential holding only
+        `admin:metrics`.
+
+        Responses are cached briefly, so a fast scrape interval does not turn
+        into database load. A scrape that cannot read state returns `503` with
+        no series rather than a successful all-zero body.
+      x-required-scopes: [admin:metrics]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Prometheus text exposition.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP fiatless_withdrawals Withdrawals by durable status.
+                # TYPE fiatless_withdrawals gauge
+                fiatless_withdrawals{status="queued"} 3
+                fiatless_withdrawals{status="confirmed"} 128
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Operational state could not be read; no series are emitted.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Fiatless API key
+      description: |
+        The secret API key. Its server-side identity supplies an immutable
+        project ID and explicit scopes. Never send a project selector.
+
+  parameters:
+    XRequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Optional caller correlation ID, echoed in every response.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Non-secret caller-generated key, unique across all POST operations for
+        the credential-bound project. Repeating the same key with the same
+        canonical operation and body replays the stored status/body. Reusing it
+        for another operation or body returns `409 idempotency_key_conflict`.
+        The key is retained for 24 hours. At or after its database-clock expiry,
+        the namespace may be reused for a new request; this never alters the
+        resource created by the expired request.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: '^[!-~]+$'
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque, versioned, integrity-protected cursor returned by the preceding
+        page. It is bound to the authenticated project, this collection, and
+        all filters, and it expires. Replaying it with the same filters is
+        supported; the bounded `limit` may change. Tampered, expired,
+        cross-project, cross-collection, cross-filter, and legacy unsigned
+        cursors all return `400 invalid_request`. Do not parse or modify it.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum resources to return.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      description: Non-zero UUID of the project-scoped resource.
+      schema:
+        type: string
+        format: uuid
+
+  headers:
+    XRequestID:
+      description: Correlation ID for logs, audit records, and support.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    IdempotentReplayed:
+      description: Present with value `true` only for a stored idempotent replay.
+      required: false
+      schema:
+        type: boolean
+        const: true
+    WalletLocation:
+      description: Polling URL for the queued wallet allocation.
+      required: true
+      schema:
+        type: string
+        example: /api/v1/wallets/1080986a-b3b8-458c-a9cb-855f77f0189a
+    WithdrawalLocation:
+      description: Polling URL for the queued withdrawal.
+      required: true
+      schema:
+        type: string
+        example: /api/v1/withdrawals/c17401b0-2256-438c-b9fd-4b860c9216a7
+  responses:
+    BadRequest:
+      description: |
+        Malformed input, unsupported field/query parameter, invalid cursor, or
+        missing `Idempotency-Key`. Stable codes are `invalid_request` and
+        `idempotency_key_required`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing or invalid Bearer credential.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          required: true
+          schema:
+            type: string
+            const: 'Bearer realm="fiatless"'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: |
+        Credential is valid but lacks the operation's explicit scope. The
+        stable code is `permission_denied`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Resource does not exist or is outside the credential-bound project.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: |
+        Idempotency conflict/in-progress state or incompatible resource state.
+        Stable codes are `idempotency_key_conflict`,
+        `idempotency_in_progress`, and `resource_conflict`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ChainRuleRejected:
+      description: |
+        The asset is unavailable for the operation or the amount has unsupported
+        precision. Stable codes are `asset_unavailable` and
+        `invalid_amount_precision`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnsupportedMediaType:
+      description: POST body is not sent as `application/json`; code `unsupported_media_type`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    WebhooksUnavailable:
+      description: |
+        This deployment configures no webhook signing key, so no callback could
+        be authenticated. The stable code is `webhooks_unavailable`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: Safe internal error; implementation details remain server-side.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    Network:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chain_id
+        - chain_code
+        - name
+        - symbol
+        - network
+        - explorer_url
+        - confirmation_policy
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        chain_id:
+          type: string
+          format: uuid
+          description: Logical chain UUID shared by its concrete network rows.
+        chain_code:
+          type: string
+          minLength: 1
+          example: tron
+        name:
+          type: string
+          minLength: 1
+          example: TRON Mainnet
+        symbol:
+          type: string
+          minLength: 1
+          example: TRX
+        network:
+          type: string
+          minLength: 1
+          description: Persisted protocol network identifier such as `MAINNET`, `NILE`, or `SEPOLIA`.
+        explorer_url:
+          type: string
+          description: Configured explorer base URL; it can be empty when none is configured.
+        confirmation_policy:
+          oneOf:
+            - $ref: '#/components/schemas/ConfirmationPolicy'
+            - type: 'null'
+          description: Null until an active immutable policy head is configured.
+        created_at:
+          type: string
+          format: date-time
+
+    ConfirmationPolicy:
+      type: object
+      additionalProperties: false
+      required: [id, version, mode, required_confirmation_count, target_phase]
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        mode:
+          $ref: '#/components/schemas/ConfirmationMode'
+        required_confirmation_count:
+          type: [integer, 'null']
+          minimum: 1
+          description: Non-null only for count mode.
+        target_phase:
+          oneOf:
+            - $ref: '#/components/schemas/ConfirmationPhase'
+            - type: 'null'
+          description: Non-null only for phase modes.
+
+    NetworkPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Network'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    AssetStandard:
+      type: string
+      enum:
+        - native
+        - evm_erc20
+        - tron_trc10
+        - tron_trc20
+        - solana_spl
+        - solana_token_2022
+        - xrpl_issued
+        - legacy_contract
+      description: |
+        `legacy_contract` is migration compatibility only and does not imply a
+        known parser. Capability flags still fail closed.
+
+    AmountModel:
+      type: string
+      enum: [atomic_integer, xrpl_decimal]
+
+    AssetState:
+      type: string
+      enum: [pending_validation, pending_backfill, active, quarantined, rejected]
+
+    Asset:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - coin_id
+        - network_id
+        - asset_key
+        - standard
+        - amount_model
+        - decimals
+        - onchain_identity
+        - name
+        - symbol
+        - logo_url
+        - state
+        - reason_code
+        - capabilities
+        - allowlist_revision
+        - verified_position
+        - verified_block_hash
+        - verification
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        coin_id:
+          type: string
+          format: uuid
+          description: Stable logical coin identity shared by deployments on different networks.
+        network_id:
+          type: string
+          format: uuid
+        asset_key:
+          type: string
+          minLength: 1
+          description: Canonical key unique within network_id, never globally.
+          examples:
+            - native
+            - evm:erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
+            - tron:trc10:1002000
+            - tron:trc20:TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj
+            - solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+            - xrpl:USD:r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59
+        standard:
+          $ref: '#/components/schemas/AssetStandard'
+        symbol:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+        logo_url:
+          type: string
+          description: Configured logo URL; it can be empty when no logo is configured.
+        amount_model:
+          $ref: '#/components/schemas/AmountModel'
+        decimals:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 255
+          description: Required for atomic_integer and null for xrpl_decimal.
+        onchain_identity:
+          $ref: '#/components/schemas/AssetIdentity'
+        state:
+          $ref: '#/components/schemas/AssetState'
+        reason_code:
+          type: [string, 'null']
+          description: Stable machine-readable reason when the asset is not active.
+        capabilities:
+          $ref: '#/components/schemas/AssetCapabilities'
+        allowlist_revision:
+          type: integer
+          minimum: 1
+        verified_position:
+          type: [integer, 'null']
+          minimum: 0
+          description: Last chain position at which identity and risk controls were verified.
+        verified_block_hash:
+          type: [string, 'null']
+          description: Block hash paired with `verified_position`, when available.
+        verification:
+          type: object
+          additionalProperties: true
+          description: Persisted safe verification projection for this exact asset state.
+        created_at:
+          type: string
+          format: date-time
+
+    AssetIdentity:
+      type: object
+      additionalProperties: true
+      description: |
+        Persisted canonical on-chain identity object. Its exact keys are selected
+        by `standard`; consumers should treat unknown compatible keys as forward
+        additions and use `asset_key` as the stable selector.
+
+    AssetCapabilities:
+      type: object
+      additionalProperties: false
+      description: |
+        Effective operation admission: persisted lifecycle/capability AND the
+        immutable workflow snapshot composed by this process. Missing runtime
+        coverage is represented as false.
+      required:
+        - deposit
+        - withdraw
+        - sweep
+      properties:
+        deposit:
+          type: boolean
+        withdraw:
+          type: boolean
+        sweep:
+          type: boolean
+
+    AssetPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    CreateWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [network_id, external_id, asset_ids]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Business reference unique within the credential-bound project and network.
+        address_type:
+          anyOf:
+            - $ref: '#/components/schemas/AddressType'
+            - type: 'null'
+          description: Optional exact runtime manager capability; omission selects that configured type.
+        asset_ids:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          maxItems: 100
+          description: |
+            Deposit-capable assets whose current allowlist revisions are pinned
+            to the allocation. At least one exact asset is required. Runtime
+            workflow coverage and persisted state must both allow deposit.
+          items:
+            type: string
+            format: uuid
+
+    AddressType:
+      type: string
+      enum:
+        - p2pkh
+        - p2sh
+        - bech32
+        - p2tr
+        - evm_hex
+        - tron_base58check
+        - solana_base58
+        - xrpl_classic
+
+    WalletStatus:
+      type: string
+      enum: [queued, allocating, active, failed]
+
+    Wallet:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - external_id
+        - network_id
+        - status
+        - address
+        - address_type
+        - routing_tag
+        - asset_ids
+        - history_sync
+        - failure
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+        network_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/WalletStatus'
+        address:
+          type: [string, 'null']
+          description: Null until allocation reaches active.
+        address_type:
+          allOf:
+            - $ref: '#/components/schemas/AddressType'
+          description: Actual allocated type when known; otherwise the normalized requested/default type.
+        routing_tag:
+          type: [string, 'null']
+          description: Chain routing identifier such as an XRPL destination tag, when assigned.
+        asset_ids:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        history_sync:
+          $ref: '#/components/schemas/WalletHistorySync'
+        failure:
+          oneOf:
+            - $ref: '#/components/schemas/AsyncFailure'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    WalletHistorySync:
+      type: object
+      additionalProperties: false
+      required: [status, completed_at, failure]
+      properties:
+        status:
+          type: string
+          enum: [pending, running, completed, failed]
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+        failure:
+          oneOf:
+            - $ref: '#/components/schemas/AsyncFailure'
+            - type: 'null'
+
+    WalletPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Wallet'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    WalletBalance:
+      type: object
+      additionalProperties: false
+      required: [network_id, asset_id, confirmed, held, available, spendable]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+          description: Concrete network selected by the project-owned wallet.
+        asset_id:
+          type: string
+          format: uuid
+          description: Canonical chain asset UUID within network_id.
+        confirmed:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        held:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: Sum of active durable reservations only; always non-negative.
+        available:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: >-
+            Exact confirmed minus held value while spendable. It is returned as
+            exact zero when the account is frozen or closed, including an
+            unresolved outbound canonical-reorg fence; confirmed and held remain
+            visible for reconciliation.
+        spendable:
+          type: boolean
+          description: False whenever the project asset account is not active or has an unresolved canonical-reorg fence.
+
+    WalletBalances:
+      type: object
+      additionalProperties: false
+      required: [wallet_id, balances]
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: Project-owned wallet used as the network and ownership gate.
+        balances:
+          type: array
+          description: Deterministically ordered by asset_id ascending.
+          items:
+            $ref: '#/components/schemas/WalletBalance'
+
+    TransactionSource:
+      type: string
+      enum: [deposit, withdrawal, sweep, manual]
+
+    TransactionStatus:
+      type: string
+      enum: [detected, confirming, confirmed, reverted]
+
+    Transaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - tx_hash
+        - sources
+        - status
+        - inclusion
+        - confirmations
+        - fee
+        - raw_fee
+        - sender_address
+        - recipient_address
+        - confirmed_at
+        - reverted_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        tx_hash:
+          type: string
+          minLength: 1
+          maxLength: 512
+        sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: >-
+            All project-scoped roles for this chain transaction, ordered as
+            deposit, withdrawal, sweep, then manual. A transaction may have
+            more than one role, for example an outbound payment into another
+            project-owned deposit wallet.
+          items:
+            $ref: '#/components/schemas/TransactionSource'
+        status:
+          $ref: '#/components/schemas/TransactionStatus'
+        inclusion:
+          oneOf:
+            - $ref: '#/components/schemas/TransactionInclusion'
+            - type: 'null'
+        confirmations:
+          $ref: '#/components/schemas/Confirmation'
+        fee:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: Canonical parsed chain fee when it is representable.
+        raw_fee:
+          type: [string, 'null']
+          description: Lossless source fee representation when no canonical amount is available.
+        sender_address:
+          type: [string, 'null']
+        recipient_address:
+          type: [string, 'null']
+        confirmed_at:
+          type: [string, 'null']
+          format: date-time
+        reverted_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TransactionPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    TransactionInclusion:
+      type: object
+      additionalProperties: false
+      required: [position, hash]
+      properties:
+        position:
+          type: [integer, 'null']
+          minimum: 0
+          description: Block height, Solana slot, or XRPL ledger index.
+        hash:
+          type: [string, 'null']
+          description: Canonical inclusion block/ledger hash when available.
+
+    CreateWithdrawalRequest:
+      type: object
+      additionalProperties: false
+      required: [source, asset_id, amount, destination, fee_policy]
+      properties:
+        source:
+          $ref: '#/components/schemas/WithdrawalSource'
+        asset_id:
+          type: string
+          format: uuid
+          description: Selects both the exact asset identity and concrete network; no network_id is accepted.
+        destination:
+          $ref: '#/components/schemas/WithdrawalDestinationRequest'
+        amount:
+          $ref: '#/components/schemas/PositiveExactAmountString'
+        fee_policy:
+          $ref: '#/components/schemas/FeePolicy'
+
+    WithdrawalSource:
+      type: string
+      enum: [treasury]
+      description: V1 broadcasts only from the project's configured treasury/custody source.
+
+    FeePolicy:
+      type: string
+      enum: [slow, normal, fast]
+
+    WithdrawalDestinationRequest:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties:
+        type:
+          type: string
+          enum: [address, wallet_owner, token_account]
+          default: address
+          description: |
+            Use address for Bitcoin/EVM/TRON/XRPL and ordinary Solana native
+            transfers. Solana token withdrawals must explicitly distinguish a
+            wallet owner from an already derived token account.
+        address:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: |
+            Validated and canonicalized before idempotency hashing and again in
+            the command transaction. V1 accepts network-correct Bitcoin P2PKH,
+            P2SH, Bech32/P2WPKH and P2TR; strict EIP-55 Ethereum/BSC/dynamic-EVM;
+            canonical TRON Base58Check; canonical 32-byte Solana keys; and XRPL
+            classic addresses. Known zero/System-Program destinations are
+            rejected. Solana token-account mint/program/owner checks and other
+            ledger-state preflights remain mandatory before signing.
+        tag:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 4294967295
+          description: Unsigned 32-bit XRPL destination tag when required.
+        memo:
+          type: 'null'
+          description: Must be null in this v1 slice; chain-specific memo encoding is not implemented.
+
+    WithdrawalDestination:
+      type: object
+      additionalProperties: false
+      required: [address, type, tag, memo]
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 512
+        type:
+          type: string
+          enum: [address, wallet_owner, token_account]
+        tag:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 4294967295
+        memo:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 1024
+
+    WithdrawalStatus:
+      type: string
+      description: Effective public status, including the fail-closed canonical-reorg overlay.
+      enum:
+        - queued
+        - signing
+        - broadcast
+        - confirming
+        - confirmed
+        - failed
+        - cancelled
+        - reconciliation_required
+        - operator_attention
+
+    SettledWithdrawalStatus:
+      type: string
+      description: Immutable status persisted on the withdrawal row before applying any canonical-reorg overlay.
+      enum:
+        - queued
+        - signing
+        - broadcast
+        - confirming
+        - confirmed
+        - failed
+        - cancelled
+
+    Withdrawal:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - asset_id
+        - source
+        - amount
+        - destination
+        - fee_policy
+        - status
+        - last_settled_status
+        - chain_transaction_id
+        - tx_hash
+        - transaction
+        - failure
+        - created_at
+        - updated_at
+        - completed_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+          description: Derived from asset_id; never request-selected.
+        source:
+          $ref: '#/components/schemas/WithdrawalSource'
+        asset_id:
+          type: string
+          format: uuid
+        destination:
+          $ref: '#/components/schemas/WithdrawalDestination'
+        amount:
+          $ref: '#/components/schemas/ExactAmountString'
+        fee_policy:
+          $ref: '#/components/schemas/FeePolicy'
+        status:
+          $ref: '#/components/schemas/WithdrawalStatus'
+        last_settled_status:
+          $ref: '#/components/schemas/SettledWithdrawalStatus'
+        chain_transaction_id:
+          type: [string, 'null']
+          format: uuid
+          description: Canonical transaction resource UUID after linking.
+        tx_hash:
+          type: [string, 'null']
+          description: Chain transaction hash after broadcast/linking.
+        transaction:
+          oneOf:
+            - $ref: '#/components/schemas/Transaction'
+            - type: 'null'
+          description: Same lossless transaction envelope as the transaction endpoints when linked.
+        failure:
+          oneOf:
+            - $ref: '#/components/schemas/AsyncFailure'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+
+    ExactAmountString:
+      type: string
+      pattern: '^(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$'
+      description: |
+        Canonical non-negative plain decimal output with no exponent, sign,
+        leading zeroes, or insignificant trailing fractional zeroes. Thus an
+        accepted input `125.500000` is returned and idempotently stored as
+        `125.5`.
+      examples: ['0', '19', '0.000001', '125.5']
+
+    SignedExactAmountString:
+      type: string
+      pattern: '^(?:0|-?(?:(?:[1-9][0-9]*)(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9]))$'
+      description: |
+        Canonical signed plain decimal output. Zero has no sign; non-zero
+        values have no exponent, leading zeroes, or insignificant trailing
+        fractional zeroes. Balance deficits are represented exactly instead
+        of being clamped to zero.
+      examples: ['0', '19', '-2.5', '0.000001', '-0.000001']
+
+    PositiveExactAmountString:
+      type: string
+      pattern: '^(?=.*[1-9])(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$'
+      description: |
+        Exact input greater than zero. Input scale is accepted, including
+        `125.500000`; JSON numbers and exponent notation are invalid. The
+        service normalizes the value before request hashing and output.
+      examples: ['1', '0.000001', '125.500000']
+
+    ConfirmationMode:
+      type: string
+      enum: [count, safe_tag, finalized_tag, commitment, validated]
+
+    ConfirmationPhase:
+      type: string
+      enum:
+        - pending
+        - included
+        - safe
+        - processed
+        - confirmed
+        - finalized
+        - pending_validation
+        - validated
+
+    Confirmation:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - current
+        - required
+        - remaining
+        - progress_percent
+        - inclusion_position
+        - processed_position
+        - required_position
+        - current_phase
+        - target_phase
+        - policy_id
+        - policy_version
+        - calculated_at
+        - scanner_stale
+        - scanner_lag
+      properties:
+        mode:
+          $ref: '#/components/schemas/ConfirmationMode'
+        current:
+          type: [integer, 'null']
+          minimum: 0
+        required:
+          type: [integer, 'null']
+          minimum: 1
+        remaining:
+          type: [integer, 'null']
+          minimum: 0
+        progress_percent:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+        inclusion_position:
+          type: [integer, 'null']
+          minimum: 0
+        processed_position:
+          type: [integer, 'null']
+          minimum: 0
+        required_position:
+          type: [integer, 'null']
+          minimum: 0
+        current_phase:
+          oneOf:
+            - $ref: '#/components/schemas/ConfirmationPhase'
+            - type: 'null'
+        target_phase:
+          oneOf:
+            - $ref: '#/components/schemas/ConfirmationPhase'
+            - type: 'null'
+        policy_id:
+          type: string
+          format: uuid
+        policy_version:
+          type: integer
+          minimum: 1
+        calculated_at:
+          type: string
+          format: date-time
+        scanner_stale:
+          type: boolean
+        scanner_lag:
+          type: [integer, 'null']
+          minimum: 0
+      examples:
+        - mode: count
+          current: 5
+          required: 19
+          remaining: 14
+          progress_percent: 26
+          inclusion_position: 67123450
+          processed_position: 67123454
+          required_position: 67123468
+          current_phase: null
+          target_phase: null
+          policy_id: 8295bd60-2dba-4a52-a48a-7cd8a7c3ed7b
+          policy_version: 3
+          calculated_at: '2026-07-11T20:10:00Z'
+          scanner_stale: false
+          scanner_lag: 0
+
+        - mode: commitment
+          current: null
+          required: null
+          remaining: null
+          progress_percent: null
+          inclusion_position: 351220001
+          processed_position: 351220014
+          required_position: null
+          current_phase: confirmed
+          target_phase: finalized
+          policy_id: dc6926e0-8215-4c83-9898-a2ececdcf344
+          policy_version: 2
+          calculated_at: '2026-07-11T20:10:00Z'
+          scanner_stale: false
+          scanner_lag: 0
+
+    CursorPage:
+      type: object
+      additionalProperties: false
+      required: [next_cursor, has_more]
+      properties:
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor for the next page; null at the end.
+        has_more:
+          type: boolean
+
+    AsyncFailure:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]*$'
+        message:
+          type: string
+          minLength: 1
+          description: Safe public message with no provider response, secret, or stack trace.
+        retryable:
+          type: boolean
+
+    ErrorCode:
+      type: string
+      enum:
+        - internal_error
+        - authentication_required
+        - invalid_request
+        - unsupported_media_type
+        - resource_not_found
+        - resource_conflict
+        - idempotency_key_required
+        - idempotency_key_conflict
+        - idempotency_in_progress
+        - asset_unavailable
+        - invalid_amount_precision
+        - permission_denied
+
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          minLength: 1
+          description: Safe human-readable summary; clients branch on code, not message.
+
+    WebhookEndpointStatus:
+      type: string
+      enum: [active, disabled]
+
+    WebhookEndpoint:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - url
+        - description
+        - status
+        - secret_version
+        - disabled_reason_code
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          description: Always `https`.
+        description:
+          oneOf:
+            - type: string
+              maxLength: 255
+            - type: 'null'
+        status:
+          $ref: '#/components/schemas/WebhookEndpointStatus'
+        secret_version:
+          type: integer
+          minimum: 1
+          description: |
+            Increments on rotation. Present so an integrator running two secrets
+            during a rollout can tell which one signed a request.
+        disabled_reason_code:
+          oneOf:
+            - type: string
+              pattern: '^[a-z][a-z0-9_]{0,99}$'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    WebhookEndpointWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEndpoint'
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              type: string
+              pattern: '^whsec_[0-9a-f]{64}$'
+              description: |
+                Disclosed only by registration and rotation. It is derived from
+                deployment key material and is never stored, so it cannot be
+                recovered from any other endpoint.
+
+    WebhookEndpointPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookEndpoint'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    RegisterWebhookEndpointRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          pattern: '^https://'
+          description: |
+            Must be `https`, carry no embedded credentials, and have no
+            fragment. In any shared deployment it must also resolve to a
+            publicly routable address: delivery uses a transport that refuses
+            private address space, so an internal URL is never reached.
+        description:
+          type: string
+          maxLength: 255
+
+    DisableWebhookEndpointRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason_code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,99}$'
+          description: |
+            Operator vocabulary, not free text; it is stored and shown back.
+            Defaults to `disabled_by_operator`.
+
+    WebhookEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - aggregate_type
+        - aggregate_id
+        - schema_version
+        - occurred_at
+        - data
+      description: |
+        The JSON body POSTed to a registered endpoint.
+
+        Delivery is at-least-once and unordered: the same `id` may arrive more
+        than once, and a retry of an older event may arrive after a newer one.
+        Treat `id` as the deduplication key and reconcile against the API rather
+        than assuming arrival order.
+
+        Verify before trusting. Read `X-Fiatless-Signature`, which has the form
+        `t=<unix-seconds>,v1=<hex>`. Compute
+        `HMAC_SHA256(secret, "<t>." + raw_request_body)` over the exact bytes
+        received — not a re-serialized copy — and compare in constant time.
+        Reject a `t` outside your freshness window; it is inside the signed
+        material precisely so a captured request cannot be replayed later.
+
+        Respond `2xx` once the event is durably recorded on your side. Any other
+        status is retried with exponential backoff up to 12 attempts; `410 Gone`
+        stops retries permanently for that delivery.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Stable event identity; the deduplication key.
+        type:
+          type: string
+          minLength: 1
+        aggregate_type:
+          type: string
+          minLength: 1
+        aggregate_id:
+          type: string
+          minLength: 1
+        schema_version:
+          type: integer
+          minimum: 1
+        occurred_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          description: Event-type-specific payload.
+
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+      examples:
+        - error:
+            code: invalid_request
+            message: 'invalid request field: amount'
+          request_id: 9481da45-9ae5-4fce-a252-0190235a8f45

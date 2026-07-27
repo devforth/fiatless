@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	bitcoinTasks "fiatless/internal/tasks/bitcoin"
 	ethereumTasks "fiatless/internal/tasks/ethereum"
@@ -16,10 +15,6 @@ import (
 	"fiatless/internal/wallets/solana"
 	"fiatless/internal/wallets/tron"
 	"fiatless/internal/walletsync"
-	eth_address "fiatless/pkg/blockchains/ethereum/utils/address"
-	eth_wallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
-	tron_address "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/blockchains/tron/wallet"
 	"fiatless/pkg/registry"
 )
 
@@ -74,17 +69,6 @@ func (f *TaskFactory) CreateEVMBlocksTask(blockchainID uuid.UUID, timeout, cycle
 	}
 }
 
-func (f *TaskFactory) CreateEVMSweepingTask(sweepingSession *models.SweepingSession, wallets []*eth_wallet.EthereumWallet, mainWallet *eth_wallet.EthereumWallet, targetAddress *eth_address.EthereumAddress, timeout time.Duration, repositories *repositories.Repositories) Task {
-	sweepingTask := ethereumTasks.NewSweepingTask(sweepingSession, wallets, mainWallet, targetAddress, repositories)
-
-	return Task{
-		Name:       "EVMSweeping-" + sweepingSession.ID.String(),
-		Timeout:    timeout,
-		CycleDelay: nil,
-		Do:         sweepingTask.Do,
-	}
-}
-
 func (f *TaskFactory) CreateTronBlocksTask(blockchainID uuid.UUID, timeout, cycleDelay time.Duration, walletManager *tron.WalletManager, repositories *repositories.Repositories) Task {
 	blocksTask := tronTasks.NewBlocksTask(blockchainID, walletManager, repositories)
 
@@ -122,18 +106,5 @@ func (f *TaskFactory) CreateWalletBackfillTask(source walletsync.Source, engine 
 		Do: func(ctx context.Context) error {
 			return engine.BackfillWallet(ctx, source, walletAddress)
 		},
-	}
-}
-
-func (f *TaskFactory) CreateTronSweepingTask(sweepingSession *models.SweepingSession, wallets []*wallet.TronWallet, mainWallet wallet.TronWallet, trxHolderWallet wallet.TronWallet, targetAddress *tron_address.TronAddress, timeout time.Duration, repositories *repositories.Repositories, trxTokenID uuid.UUID) Task {
-	sweepingTask := tronTasks.NewSweepingTask(sweepingSession, wallets, mainWallet, trxHolderWallet, targetAddress, repositories, trxTokenID)
-
-	return Task{
-		// Unique per session: concurrent sweeping sessions must not share a
-		// taskControls key, otherwise one would overwrite/stop the other.
-		Name:       "TronSweeping-" + sweepingSession.ID.String(),
-		Timeout:    timeout,
-		CycleDelay: nil,
-		Do:         sweepingTask.Do,
 	}
 }

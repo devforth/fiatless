@@ -1,0 +1,178 @@
+package tronoutbound
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"time"
+
+	api "fiatless/pkg/proto/tron/api"
+
+	"github.com/google/uuid"
+)
+
+// Node is the network boundary one withdrawal cycle needs. It is deliberately
+// small: everything else about the send is already decided and signed.
+type Node interface {
+	// NowBlock supplies the reference block a signing commits to.
+	NowBlock(context.Context) (*api.BlockExtention, error)
+	// BroadcastRaw sends exact signed bytes. It must report accepted only when
+	// a node acknowledged the transaction, and must return an error rather than
+	// a rejection when the outcome is unknown.
+	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
+}
+
+// WorkerConfig bounds one worker. Every value is validated at construction, so
+// a misconfigured deployment fails at startup rather than mid-withdrawal.
+type WorkerConfig struct {
+	Owner      string
+	NetworkIDs []uuid.UUID
+	// LeaseDuration must outlive one signing and send cycle.
+	LeaseDuration time.Duration
+	// ExpirationWindow is how long a signed transaction may remain includable.
+	// Shorter means a failed send is proven dead sooner; longer tolerates more
+	// network delay before a transaction is wasted.
+	ExpirationWindow time.Duration
+	// MaximumFeeSun is held against the project's native balance for one send.
+	MaximumFeeSun *big.Int
+	// FeeLimitSun caps energy on a TRC-20 call.
+	FeeLimitSun int64
+	// RetryDelay defers the next claim after a proven non-send.
+	RetryDelay time.Duration
+	ProviderID string
+}
+
+// Worker runs one Tron withdrawal per invocation.
+type Worker struct {
+	store  *Store
+	node   Node
+	signer Signer
+	config WorkerConfig
+}
+
+var ErrInvalidWorker = errors.New("invalid Tron outbound worker")
+
+func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Worker, error) {
+	if store == nil || node == nil || signer == nil {
+		return nil, ErrInvalidWorker
+	}
+	config.Owner = strings.TrimSpace(config.Owner)
+	config.ProviderID = strings.TrimSpace(config.ProviderID)
+	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
+		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
+		config.RetryDelay < 0 || config.FeeLimitSun < 0 ||
+		config.MaximumFeeSun == nil || config.MaximumFeeSun.Sign() <= 0 {
+		return nil, ErrInvalidWorker
+	}
+	if config.ExpirationWindow <= 0 || config.ExpirationWindow > maxExpirationWindow {
+		return nil, fmt.Errorf(
+			"%w: expiration window must be positive and at most %s",
+			ErrInvalidWorker, maxExpirationWindow)
+	}
+	// A signed transaction that outlives its own lease could be re-signed by
+	// another worker while the first is still includable, which is exactly the
+	// double send this lane exists to prevent.
+	if config.ExpirationWindow >= config.LeaseDuration {
+		return nil, fmt.Errorf(
+			"%w: expiration window must be shorter than the lease duration",
+			ErrInvalidWorker)
+	}
+	return &Worker{store: store, node: node, signer: signer, config: config}, nil
+}
+
+// ProcessNext claims one withdrawal, signs it, and sends it. It returns nil
+// when there is nothing to do.
+//
+// An unknown send outcome is left unresolved on purpose. Deciding it here would
+// mean guessing; the expiry sweep below decides it later with proof.
+func (w *Worker) ProcessNext(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	execution, err := w.store.Claim(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	if errors.Is(err, ErrNoWork) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	block, err := w.node.NowBlock(ctx)
+	if err != nil {
+		return fmt.Errorf("read Tron reference block: %w", err)
+	}
+	reference, err := ReferenceBlockOf(block)
+	if err != nil {
+		return err
+	}
+
+	request := SigningRequest{
+		Reference: reference, ExpirationAfter: w.config.ExpirationWindow,
+		MaximumFeeSun: new(big.Int).Set(w.config.MaximumFeeSun),
+		FeeLimitSun:   w.config.FeeLimitSun, ProviderID: w.config.ProviderID,
+	}
+	prepared, err := w.store.PrepareSignedTransaction(
+		ctx, execution.Lease, w.signer, request)
+	if err != nil {
+		return err
+	}
+
+	_, err = w.store.Broadcast(ctx, prepared,
+		func(sendCtx context.Context, wire []byte) (SendOutcome, string, error) {
+			accepted, providerReference, sendErr := w.node.BroadcastRaw(sendCtx, wire)
+			if sendErr != nil {
+				// Unknown, not failed. Claiming rejection here would let a
+				// second transaction be signed while this one may still land.
+				return SendAmbiguous, providerReference, sendErr
+			}
+			if accepted {
+				return SendAccepted, providerReference, nil
+			}
+			return SendRejected, providerReference, nil
+		})
+	return err
+}
+
+// RecoverExpired finds one withdrawal stuck in signing whose transaction can no
+// longer be included, proves it never landed, and releases its holds so it can
+// be signed again. It returns nil when there is nothing to recover.
+//
+// This must not run ahead of the scanner: the proof requires that no chain
+// transaction carries the hash, and a lagging scanner has not yet had the
+// chance to record one. ErrStillLive is therefore not an error — it means the
+// proof is not yet available, and the next cycle will look again.
+func (w *Worker) RecoverExpired(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	_, err := w.store.RecoverNext(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
+	if errors.Is(err, ErrStillLive) {
+		return nil
+	}
+	return err
+}
+
+// ReferenceBlockOf validates a node block into the reference a signature commits
+// to.
+//
+// Exported because the SWEEP lane needs the identical validation: a 32-byte block
+// id and a non-negative height are what bind signed bytes to a fork, and a second
+// copy of those two checks would be a second place for them to drift. The sweep
+// path is internal/evmsweep/tron_signing.go.
+func ReferenceBlockOf(block *api.BlockExtention) (ReferenceBlock, error) {
+	if block == nil || block.BlockHeader == nil ||
+		block.BlockHeader.RawData == nil || len(block.Blockid) != 32 {
+		return ReferenceBlock{}, errors.New("Tron reference block is incomplete")
+	}
+	if block.BlockHeader.RawData.Number < 0 {
+		return ReferenceBlock{}, errors.New("Tron reference block number is negative")
+	}
+	return ReferenceBlock{
+		Number: block.BlockHeader.RawData.Number,
+		ID:     append([]byte(nil), block.Blockid...),
+	}, nil
+}

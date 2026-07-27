@@ -1,17 +1,27 @@
 package blockchains
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"time"
+
 	"fiatless/internal/apperr"
+	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/blockchains/evm/chainsource"
 	"fiatless/pkg/utils"
-	"fmt"
-	"net/http"
-	"strings"
+	"fiatless/pkg/wallet"
 
 	"github.com/ggicci/httpin"
 	"github.com/gorilla/mux"
@@ -20,20 +30,28 @@ import (
 	"gorm.io/gorm"
 )
 
-// Handler serves the dynamic EVM-chain management endpoints.
+var dynamicEVMConfigConflict = errors.New("dynamic EVM configuration conflicts with the existing immutable resource")
+
+// Handler serves the testnet-only dynamic EVM-chain management endpoints.
+// Mainnet does not mount these routes; mainnet activation remains an audited
+// provisioning/runbook operation.
 type Handler struct {
-	repos    *repositories.Repositories
-	provider *chainsource.ChainIDNetworkProvider
+	repos            *repositories.Repositories
+	provider         *chainsource.ChainIDNetworkProvider
+	profiles         *runtimeconfig.DynamicProfileCatalog
+	admissionTimeout time.Duration
 }
 
-func NewHandler(repos *repositories.Repositories) *Handler {
+func NewHandler(repos *repositories.Repositories, profiles *runtimeconfig.DynamicProfileCatalog, admissionTimeout time.Duration) *Handler {
+	if admissionTimeout <= 0 {
+		admissionTimeout = 15 * time.Second
+	}
 	return &Handler{
-		repos:    repos,
-		provider: chainsource.NewChainIDNetworkProvider(),
+		repos: repos, provider: chainsource.NewChainIDNetworkProvider(),
+		profiles: profiles, admissionTimeout: admissionTimeout,
 	}
 }
 
-// Register mounts the blockchain-management routes on the given router.
 func (h *Handler) Register(router *mux.Router) {
 	router.Handle("/api/v1/blockchains/evm/available", alice.New(httpin.NewInput(GetAvailableEVMChainsRequest{})).ThenFunc(apperr.Wrap(h.GetAvailableEVMChains))).Methods("GET")
 	router.Handle("/api/v1/blockchains", alice.New(httpin.NewInput(CreateEVMChainRequest{})).ThenFunc(apperr.Wrap(h.CreateEVMChain))).Methods("POST")
@@ -44,154 +62,265 @@ func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list available chains", err)
 	}
-
-	response := GetAvailableEVMChainsResponse{
-		Chains: chains,
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
+	return utils.RespondWithJSON(w, http.StatusOK, GetAvailableEVMChainsResponse{Chains: chains})
 }
 
+// CreateEVMChain stages one canonical metadata-v1 dynamic network. It accepts
+// only signer/node/indexer references—never secret values—and creates the
+// coin/chain/blockchain/native-token aggregate in one locked transaction.
+// The running process does not hot-load it, so success is explicitly pending a
+// validated restart.
 func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*CreateEVMChainRequest)
-
-	if request.Payload == nil {
+	request, ok := r.Context().Value(httpin.Input).(*CreateEVMChainRequest)
+	if !ok || request == nil || request.Payload == nil {
 		return apperr.E(apperr.Invalid, "Invalid request body", nil)
 	}
-
-	req := request.Payload
-
-	// Resolve native-coin metadata, falling back to the chain's own name/symbol
-	// and the EVM-standard 18 decimals when the chain source didn't supply them.
-	nativeName := req.NativeName
-	if nativeName == "" {
-		nativeName = req.Name
+	if h == nil || h.repos == nil || h.repos.DB == nil {
+		return apperr.E(apperr.Internal, "Dynamic EVM configuration store is unavailable", nil)
 	}
-	nativeSymbol := req.NativeSymbol
-	if nativeSymbol == "" {
-		nativeSymbol = req.Symbol
+	prepared, err := prepareDynamicEVMCreate(*request.Payload, h.profiles)
+	if err != nil {
+		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration", err)
 	}
-	nativeDecimals := req.NativeDecimals
-	if nativeDecimals <= 0 {
-		nativeDecimals = 18
+	preflightCtx, cancel := context.WithTimeout(r.Context(), h.admissionTimeout)
+	defer cancel()
+	if err := verifyDynamicEVMNode(preflightCtx, prepared.node, request.Payload.ChainID); err != nil {
+		return apperr.E(apperr.Invalid, "Dynamic EVM node preflight failed", err)
 	}
-
-	// Native coin for this EVM chain. Without it a dynamically added chain has no
-	// tokens at all — not even its native coin — so it can't be used for balances,
-	// withdrawals, or sweeping. The ID is derived from the numeric chain id, so
-	// re-adding the same network reuses the coin instead of duplicating it
-	// (matching the chain row below). Created before the chain so the chain can
-	// reference it as its native coin.
-	nativeCoinCode := fmt.Sprintf("evm-%d-native", req.ChainID)
-	nativeCoinID := constants.DeriveCoinID(nativeCoinCode)
-	existingCoin, err := h.repos.Coin.GetCoin(r.Context(), &models.Coin{ID: nativeCoinID})
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return apperr.E(apperr.Internal, "Failed to look up native coin", err)
-	}
-	if existingCoin == nil {
-		if err := h.repos.Coin.AddCoin(r.Context(), &models.Coin{
-			ID:       nativeCoinID,
-			Code:     nativeCoinCode,
-			Name:     nativeName,
-			Symbol:   nativeSymbol,
-			IsActive: true,
-		}); err != nil {
-			return apperr.E(apperr.Internal, "Failed to create native coin", err)
+	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared); err != nil {
+		if errors.Is(err, dynamicEVMConfigConflict) {
+			return apperr.E(apperr.Conflict, "Dynamic EVM configuration conflicts with the existing chain", err)
 		}
+		return apperr.E(apperr.Internal, "Failed to stage dynamic EVM configuration", err)
+	}
+	return utils.RespondWithJSON(w, http.StatusAccepted, CreateEVMChainResponse{
+		ID: prepared.blockchain.ID.String(), Status: "pending_restart", ConfigDigest: prepared.digest,
+	})
+}
+
+type dynamicEVMCreate struct {
+	coin       models.Coin
+	chain      models.Chain
+	blockchain models.Blockchain
+	token      models.Token
+	digest     string
+	node       runtimeconfig.ResolvedDynamicNodeProfile
+}
+
+func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimeconfig.DynamicProfileCatalog) (dynamicEVMCreate, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Symbol = strings.TrimSpace(req.Symbol)
+	req.NativeName = strings.TrimSpace(req.NativeName)
+	req.NativeSymbol = strings.TrimSpace(req.NativeSymbol)
+	req.SignerProfile = strings.TrimSpace(req.SignerProfile)
+	req.NodeProfile = strings.TrimSpace(req.NodeProfile)
+	req.IndexerProfile = strings.TrimSpace(req.IndexerProfile)
+	if req.ChainID <= 0 || req.Name == "" || req.Symbol == "" ||
+		req.NativeName == "" || req.NativeSymbol == "" {
+		return dynamicEVMCreate{}, errors.New("positive chain ID and non-blank chain/native names and symbols are required")
+	}
+	if runtimeconfig.IsReservedBuiltinEVMChainID(req.ChainID) {
+		return dynamicEVMCreate{}, errors.New("built-in Ethereum and BSC chain IDs cannot be configured as dynamic EVM networks")
+	}
+	if req.NativeDecimals == nil || *req.NativeDecimals != 18 ||
+		req.Slip44 == nil || *req.Slip44 >= 1<<31 {
+		return dynamicEVMCreate{}, errors.New("v1 requires explicit native_decimals=18 and an explicit slip44 below 2^31")
+	}
+	resolved, err := profiles.Resolve(
+		runtimeconfig.DynamicEnvironmentTestnet, req.ChainID,
+		req.SignerProfile, req.NodeProfile, req.IndexerProfile,
+	)
+	if err != nil {
+		return dynamicEVMCreate{}, err
+	}
+	// Validate the referenced custody material before committing an immutable,
+	// active aggregate. The private key never leaves this stack frame.
+	if _, err := wallet.NewBIP44KeyGenerator(
+		resolved.Signer.Mnemonic, resolved.Signer.Passphrase,
+	).CreatePrivateKey(*req.Slip44, 0, 0, 0); err != nil {
+		return dynamicEVMCreate{}, fmt.Errorf("derive selected dynamic EVM signer profile: %w", err)
+	}
+	explorerURL, err := canonicalExplorerURL(req.ExplorerURL)
+	if err != nil {
+		return dynamicEVMCreate{}, err
 	}
 
-	meta := map[string]interface{}{
-		"chain_id":  req.ChainID,
-		"rpc_url":   req.RPCURL,
-		"variables": req.Variables,
-	}
-	if req.Slip44 > 0 {
-		// The dynamic EVM manager reads meta.slip44 to choose the BIP44 coin type
-		// for key derivation (it defaults to Ethereum's 60 when absent).
-		meta["slip44"] = req.Slip44
+	meta := runtimeconfig.DynamicEVMMetaV1{
+		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion,
+		Environment:   runtimeconfig.DynamicEnvironmentTestnet,
+		ChainID:       req.ChainID,
+		SignerProfile: req.SignerProfile, Slip44: *req.Slip44, NativeDecimals: *req.NativeDecimals,
+		NodeProfile: req.NodeProfile, IndexerProfile: req.IndexerProfile,
 	}
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
-		return apperr.E(apperr.Internal, "Failed to marshal meta", err)
+		return dynamicEVMCreate{}, fmt.Errorf("marshal canonical dynamic EVM metadata: %w", err)
 	}
-	metaJSON := datatypes.JSON(metaBytes)
+	metadata := datatypes.JSON(metaBytes)
+	digestBytes := sha256.Sum256(metaBytes)
+	digest := hex.EncodeToString(digestBytes[:])
 
-	// Every blockchain network needs a logical chain parent (chain_id is NOT
-	// NULL). A dynamically added EVM network is its own chain family, keyed by
-	// its numeric EVM chain id so re-adding the same network resolves to the
-	// same logical chain instead of creating a duplicate.
 	chainCode := fmt.Sprintf("evm-%d", req.ChainID)
+	nativeCoinCode := chainCode + "-native"
+	nativeCoinID := constants.DeriveCoinID(nativeCoinCode)
 	chainID := constants.DeriveChainID(chainCode)
-	if _, err := h.repos.Chain.GetChain(r.Context(), &models.Chain{ID: chainID}); err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return apperr.E(apperr.Internal, "Failed to look up chain", err)
-		}
-		if err := h.repos.Chain.AddChain(r.Context(), &models.Chain{
-			ID:           chainID,
-			Code:         chainCode,
-			Name:         req.Name,
-			Symbol:       req.Symbol,
-			NativeCoinID: &nativeCoinID,
-			IsActive:     true,
-		}); err != nil {
-			return apperr.E(apperr.Internal, "Failed to create chain", err)
-		}
-	}
-
-	// EIP3091 explorers expose transactions at /tx/<hash>; store the same
-	// {{tx_id}} template the seeded chains use so explorer links render correctly
-	// (the chain source supplies only the base explorer URL).
-	explorerURL := req.ExplorerURL
-	if explorerURL != "" && !strings.Contains(explorerURL, "{{tx_id}}") {
-		explorerURL = strings.TrimRight(explorerURL, "/") + "/tx/{{tx_id}}"
-	}
-
-	// Derive the blockchain id from the chain code so re-adding the same network
-	// resolves to the same row instead of inserting a duplicate.
 	blockchainID := constants.DeriveBlockchainID(chainCode)
-	existingBlockchain, err := h.repos.Blockchain.GetBlockchainByID(r.Context(), blockchainID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return apperr.E(apperr.Internal, "Failed to look up blockchain", err)
+	coin := models.Coin{
+		ID: nativeCoinID, Code: nativeCoinCode, Name: req.NativeName,
+		Symbol: req.NativeSymbol, IsActive: true,
 	}
-
+	chain := models.Chain{
+		ID: chainID, Code: chainCode, Name: req.Name, Symbol: req.Symbol,
+		NativeCoinID: &nativeCoinID, IsActive: true,
+	}
 	blockchain := models.Blockchain{
-		ID:          blockchainID,
-		ChainID:     chainID,
-		Name:        req.Name,
-		Symbol:      req.Symbol,
-		Network:     "EVM", // Use generic EVM network indicator
-		ExplorerURL: explorerURL,
-		Meta:        &metaJSON,
+		ID: blockchainID, ChainID: chainID, Name: req.Name, Symbol: req.Symbol,
+		Network: "EVM", ExplorerURL: explorerURL, Meta: &metadata,
 	}
+	token := models.Token{
+		ID: constants.DeriveTokenID(blockchainID, ""), CoinID: nativeCoinID,
+		Name: req.NativeName, Symbol: req.NativeSymbol, Type: models.TokenTypeNative,
+		Decimals: *req.NativeDecimals, BlockchainID: blockchainID,
+	}
+	return dynamicEVMCreate{
+		coin: coin, chain: chain, blockchain: blockchain, token: token,
+		digest: digest, node: resolved.Node,
+	}, nil
+}
 
-	if existingBlockchain == nil {
-		if err := h.repos.Blockchain.AddBlockchain(r.Context(), &blockchain); err != nil {
-			return apperr.E(apperr.Internal, "Failed to create blockchain", err)
+func canonicalExplorerURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if !strings.Contains(raw, "{{tx_id}}") {
+		raw = strings.TrimRight(raw, "/") + "/tx/{{tx_id}}"
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return "", errors.New("explorer URL must be empty or an absolute credential-free HTTPS URL")
+	}
+	return raw, nil
+}
+
+func verifyDynamicEVMNode(ctx context.Context, node runtimeconfig.ResolvedDynamicNodeProfile, chainID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rpc, err := client.NewRestrictedEthereumClient(node.RPCURL, node.RPS, node.AllowPrivate)
+	if err != nil {
+		return fmt.Errorf("create selected dynamic EVM node client: %w", err)
+	}
+	defer rpc.Close()
+	if err := runtimeconfig.VerifyRPCChainID(ctx, rpc, chainID); err != nil {
+		return fmt.Errorf("verify selected dynamic EVM node identity: %w", &dynamicNodePreflightError{cause: err})
+	}
+	return nil
+}
+
+type dynamicNodePreflightError struct{ cause error }
+
+func (e *dynamicNodePreflightError) Error() string {
+	return "dynamic EVM RPC preflight failed"
+}
+
+func (e *dynamicNodePreflightError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
+func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCreate) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(
+			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+			prepared.chain.Code,
+		).Error; err != nil {
+			return fmt.Errorf("lock dynamic EVM chain identity: %w", err)
 		}
-	}
-
-	// Native token: the native coin's deployment on this blockchain. An empty
-	// contract address marks it native.
-	nativeTokenID := constants.DeriveTokenID(blockchain.ID, "")
-	existingToken, err := h.repos.Token.GetToken(r.Context(), &models.Token{ID: nativeTokenID})
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return apperr.E(apperr.Internal, "Failed to look up native token", err)
-	}
-	if existingToken == nil {
-		if err := h.repos.Token.AddToken(r.Context(), &models.Token{
-			ID:           nativeTokenID,
-			CoinID:       nativeCoinID,
-			Name:         nativeName,
-			Symbol:       nativeSymbol,
-			Type:         models.TokenTypeNative,
-			Decimals:     nativeDecimals,
-			BlockchainID: blockchain.ID,
-		}); err != nil {
-			return apperr.E(apperr.Internal, "Failed to create native token", err)
+		repos := repositories.NewRepositories(tx)
+		if err := ensureExactCoin(ctx, repos, prepared.coin); err != nil {
+			return err
 		}
-	}
-
-	return utils.RespondWithJSON(w, http.StatusCreated, CreateEVMChainResponse{
-		ID: blockchain.ID.String(),
+		if err := ensureExactChain(ctx, repos, prepared.chain); err != nil {
+			return err
+		}
+		if err := ensureExactBlockchain(ctx, repos, prepared.blockchain); err != nil {
+			return err
+		}
+		if err := ensureExactToken(ctx, repos, prepared.token); err != nil {
+			return err
+		}
+		return nil
 	})
+}
+
+func ensureExactCoin(ctx context.Context, repos *repositories.Repositories, want models.Coin) error {
+	got, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: want.ID})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return repos.Coin.AddCoin(ctx, &want)
+	}
+	if err != nil {
+		return err
+	}
+	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol || !got.IsActive {
+		return fmt.Errorf("%w: native coin", dynamicEVMConfigConflict)
+	}
+	return nil
+}
+
+func ensureExactChain(ctx context.Context, repos *repositories.Repositories, want models.Chain) error {
+	got, err := repos.Chain.GetChain(ctx, &models.Chain{ID: want.ID})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return repos.Chain.AddChain(ctx, &want)
+	}
+	if err != nil {
+		return err
+	}
+	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol ||
+		!got.IsActive || got.NativeCoinID == nil || *got.NativeCoinID != *want.NativeCoinID {
+		return fmt.Errorf("%w: logical chain", dynamicEVMConfigConflict)
+	}
+	return nil
+}
+
+func ensureExactBlockchain(ctx context.Context, repos *repositories.Repositories, want models.Blockchain) error {
+	got, err := repos.Blockchain.GetBlockchainByID(ctx, want.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return repos.Blockchain.AddBlockchain(ctx, &want)
+	}
+	if err != nil {
+		return err
+	}
+	if got.ChainID != want.ChainID || got.Name != want.Name || got.Symbol != want.Symbol ||
+		got.Network != want.Network || got.ExplorerURL != want.ExplorerURL ||
+		got.Meta == nil || !equalJSON([]byte(*got.Meta), []byte(*want.Meta)) {
+		return fmt.Errorf("%w: concrete blockchain", dynamicEVMConfigConflict)
+	}
+	return nil
+}
+
+func equalJSON(left, right []byte) bool {
+	var leftValue, rightValue any
+	if json.Unmarshal(left, &leftValue) != nil || json.Unmarshal(right, &rightValue) != nil {
+		return false
+	}
+	return reflect.DeepEqual(leftValue, rightValue)
+}
+
+func ensureExactToken(ctx context.Context, repos *repositories.Repositories, want models.Token) error {
+	got, err := repos.Token.GetToken(ctx, &models.Token{ID: want.ID})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return repos.Token.AddToken(ctx, &want)
+	}
+	if err != nil {
+		return err
+	}
+	if got.CoinID != want.CoinID || got.BlockchainID != want.BlockchainID ||
+		got.Name != want.Name || got.Symbol != want.Symbol || got.Type != want.Type ||
+		got.Decimals != want.Decimals || got.ContractAddress != nil {
+		return fmt.Errorf("%w: native token", dynamicEVMConfigConflict)
+	}
+	return nil
 }

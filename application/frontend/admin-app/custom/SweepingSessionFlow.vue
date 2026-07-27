@@ -306,6 +306,7 @@
 import { ref, computed, onMounted, watch } from "vue";
 import { callAdminForthApi } from "@/utils";
 import { useAdminforth } from "@/adminforth";
+import { addExactDecimals } from "./exactDecimal";
 
 const props = defineProps(["record", "resource", "adminUser", "meta"]);
 const { alert } = useAdminforth();
@@ -435,13 +436,15 @@ const graph = computed(() => {
   groupArr.forEach((g, i) => {
     const y = PT + i * (NH + G);
     const cy = y + NH / 2;
-    const amount = g.flows.reduce((s, f) => s + (f.failed ? 0 : f.amountWeight || 0), 0);
+    const amountWeight = g.flows.reduce((sum, flow) => sum + (flow.failed ? 0 : flow.amountWeight || 0), 0);
+    const amount = g.flows.reduce(
+      (sum, flow) => addExactDecimals(sum, flow.failed ? "0" : flow.amount || "0"),
+      "0",
+    );
     const anyFailed = g.flows.some((f) => f.failed);
     const anySuccess = g.flows.some((f) => !f.failed);
     const failed = anyFailed && !anySuccess;
     const rep = g.flows[0];
-    const fmt = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(8))));
-
     const label = g.addr ? shorten(g.addr, 10, 8) : "Source not recorded";
     const gas = failed && isGasFailure(rep.errorMessage);
     const sub = failed
@@ -451,7 +454,7 @@ const graph = computed(() => {
     const explorerUrl = g.flows.find((f) => f.explorerUrl)?.explorerUrl ?? null;
     const title = [
       g.addr ? `Source: ${g.addr}` : "Source address not recorded (EVM success — only the destination is captured on-chain)",
-      `${failed ? "Failed" : "Swept"}: ${fmt(amount)} ${sym}`,
+      `${failed ? "Failed" : "Swept"}: ${amount} ${sym}`,
       rep.fee && rep.fee !== "0" ? `Fee: ${rep.fee}` : null,
       rep.errorMessage ? `Reason: ${rep.errorMessage}` : null,
     ].filter(Boolean).join("\n");
@@ -459,7 +462,7 @@ const graph = computed(() => {
     sourceNodes.push({
       key: g.key, x: LX, y, w: SW, cy, h: NH, addr: g.addr,
       label, sub, failed, gas, explorerUrl, title, edgeIndex: i,
-      amountLabel: failed ? "" : `+${fmt(amount)}`,
+      amountLabel: failed ? "" : `+${amount}`,
     });
 
     // Edge arrives near-horizontally at the tall destination bar (clamped away
@@ -468,7 +471,7 @@ const graph = computed(() => {
     const anchorY = Math.min(Math.max(cy, destTop + 16), destTop + destH - 16);
     const x1 = LX + SW, y1 = cy, x2 = DX, y2 = anchorY;
     const cx = (x2 - x1) * 0.45;
-    const width = maxAmount > 0 && !failed ? 3 + 13 * (amount / maxAmount) : 3;
+    const width = maxAmount > 0 && !failed ? 3 + 13 * (amountWeight / maxAmount) : 3;
     edges.push({
       d: `M ${x1} ${y1} C ${x1 + cx} ${y1}, ${x2 - cx} ${y2}, ${x2} ${y2}`,
       width, failed, explorerUrl, title,

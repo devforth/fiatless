@@ -6,11 +6,11 @@ import (
 	"fiatless/pkg/blockchains/kernel"
 	"fmt"
 
+	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
-	"github.com/btcsuite/btcd/btcutil"
-	"github.com/btcsuite/btcd/chaincfg"
-	"github.com/btcsuite/btcd/txscript"
+	"github.com/btcsuite/btcd/chaincfg/v2"
+	"github.com/btcsuite/btcd/txscript/v2"
 )
 
 // BitcoinAddressType represents the type of Bitcoin address
@@ -24,7 +24,7 @@ const (
 )
 
 type BitcoinAddress struct {
-	address     btcutil.Address
+	address     btcaddress.Address
 	addressType BitcoinAddressType
 	network     kernel.BitcoinNetwork
 }
@@ -37,7 +37,7 @@ func NewBitcoinAddressFromString(addressStr string, network kernel.BitcoinNetwor
 
 	btcutilNetwork := toBtcutilNetwork(network)
 
-	addr, err := btcutil.DecodeAddress(addressStr, btcutilNetwork)
+	addr, err := btcaddress.DecodeAddress(addressStr, btcutilNetwork)
 	if err != nil {
 		return nil, fmt.Errorf("invalid bitcoin address: %w", err)
 	}
@@ -70,28 +70,28 @@ func NewBitcoinAddressFromPrivateKey(privateKey *btcec.PrivateKey, addressType B
 	pubKeyBytes := publicKey.SerializeCompressed()
 
 	// Create the appropriate address type
-	var addr btcutil.Address
+	var addr btcaddress.Address
 	var err error
 
 	switch addressType {
 	case P2PKH:
-		pubKeyHash := btcutil.Hash160(pubKeyBytes)
-		addr, err = btcutil.NewAddressPubKeyHash(pubKeyHash, btcutilNetwork)
+		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
+		addr, err = btcaddress.NewAddressPubKeyHash(pubKeyHash, btcutilNetwork)
 	case P2SH:
-		pubKeyHash := btcutil.Hash160(pubKeyBytes)
+		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
 		witnessProgram := append([]byte{0x00, 0x14}, pubKeyHash...)
-		scriptHash := btcutil.Hash160(witnessProgram)
-		addr, err = btcutil.NewAddressScriptHash(scriptHash, btcutilNetwork)
+		scriptHash := btcaddress.Hash160(witnessProgram)
+		addr, err = btcaddress.NewAddressScriptHash(scriptHash, btcutilNetwork)
 	case P2WPKH:
-		pubKeyHash := btcutil.Hash160(pubKeyBytes)
-		addr, err = btcutil.NewAddressWitnessPubKeyHash(pubKeyHash, btcutilNetwork)
+		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
+		addr, err = btcaddress.NewAddressWitnessPubKeyHash(pubKeyHash, btcutilNetwork)
 	case P2TR:
 		// BIP86: compute tweaked output x-only from the private key
 		tweakedXOnly, errTweaked := computeBIP86TweakedXOnly(privateKey)
 		if errTweaked != nil {
 			return nil, fmt.Errorf("failed to compute BIP86 tweak: %w", errTweaked)
 		}
-		addr, err = btcutil.NewAddressTaproot(tweakedXOnly, btcutilNetwork)
+		addr, err = btcaddress.NewAddressTaproot(tweakedXOnly, btcutilNetwork)
 	default:
 		return nil, errors.New("unsupported address type")
 	}
@@ -171,16 +171,16 @@ func (a BitcoinAddress) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a.String())
 }
 
-// getAddressType determines the address type from a btcutil.Address
-func getAddressType(addr btcutil.Address) BitcoinAddressType {
+// getAddressType determines the address type from a Bitcoin address.
+func getAddressType(addr btcaddress.Address) BitcoinAddressType {
 	switch addr.(type) {
-	case *btcutil.AddressTaproot:
+	case *btcaddress.AddressTaproot:
 		return P2TR
-	case *btcutil.AddressPubKeyHash:
+	case *btcaddress.AddressPubKeyHash:
 		return P2PKH
-	case *btcutil.AddressScriptHash:
+	case *btcaddress.AddressScriptHash:
 		return P2SH
-	case *btcutil.AddressWitnessPubKeyHash:
+	case *btcaddress.AddressWitnessPubKeyHash:
 		return P2WPKH
 	default:
 		return P2PKH // Default to P2PKH for unknown types

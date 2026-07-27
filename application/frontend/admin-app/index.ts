@@ -6,6 +6,8 @@ import blockchainsResource from "./resources/blockchains.js";
 import coinsResource from "./resources/coins.js";
 import tokensResource from "./resources/tokens.js";
 import transactionsResource from "./resources/transactions.js";
+import chainTransactionsResource from "./resources/chain_transactions.js";
+import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import sweepingSessionsResource from "./resources/sweeping_sessions.js";
 import sweepsResource from "./resources/sweeps.js";
 import walletsResource from "./resources/wallets.js";
@@ -15,11 +17,20 @@ import { fileURLToPath } from "url";
 import path from "path";
 import { initInternalApi } from "./api/fiatless.js";
 import { initSweepingFlowApi } from "./api/sweepingFlow.js";
-import { initSweepingApi } from "./api/sweeping.js";
+import { bootstrapAdminUser } from "./bootstrapAdmin.js";
+import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
 
 const ADMIN_BASE_URL = "/admin";
-const appMode =
-  process.env.MODE?.toLowerCase() === "mainnet" ? "mainnet" : "testnet";
+const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+// AdminForth imports this module while bundling the SPA. Runtime startup takes
+// the fail-closed branch; the CLI-only placeholder is never used to connect.
+const runtimeConfig = isDirectRun
+  ? readAdminRuntimeConfig(process.env)
+  : {
+      databaseUrl: "postgresql://fiatless_admin@localhost/fiatless",
+      mode: "testnet" as const,
+    };
+const appMode = runtimeConfig.mode;
 
 export const admin = new AdminForth({
   baseUrl: ADMIN_BASE_URL,
@@ -65,7 +76,7 @@ export const admin = new AdminForth({
   dataSources: [
     {
       id: "maindb",
-      url: `${process.env.DATABASE_URL}`,
+      url: runtimeConfig.databaseUrl,
     },
   ],
   resources: [
@@ -75,6 +86,8 @@ export const admin = new AdminForth({
     coinsResource,
     tokensResource,
     transactionsResource,
+    chainTransactionsResource,
+    confirmationPolicyHeadsResource,
     sweepingSessionsResource,
     sweepsResource,
     walletsResource,
@@ -96,6 +109,16 @@ export const admin = new AdminForth({
       label: "Transactions",
       icon: "hugeicons:bitcoin-transaction",
       resourceId: "transactions",
+    },
+    {
+      label: "Confirmations",
+      icon: "hugeicons:checkmark-badge-01",
+      resourceId: "chain_transactions",
+    },
+    {
+      label: "Confirmation Policies",
+      icon: "hugeicons:settings-02",
+      resourceId: "confirmation_policy_heads",
     },
     {
       label: "Sweeping Sessions",
@@ -121,39 +144,40 @@ export const admin = new AdminForth({
   ],
 });
 
-if (fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+async function startAdminApp(): Promise<void> {
   const app = express();
   app.use(express.json());
 
   initInternalApi(app, admin);
   initSweepingFlowApi(admin);
-  initSweepingApi(admin);
 
   const port = 3500;
 
-  admin
-    .bundleNow({ hotReload: process.env.NODE_ENV === "development" })
-    .then(() => {
-      console.log("Bundling AdminForth SPA done.");
-    });
-
-  admin.express.serve(app);
-
-  admin.discoverDatabases().then(async () => {
-    if ((await admin.resource("admin_users").count()) === 0) {
-      const email = "adminforth";
-      const password = "adminforth";
-      await admin.resource("admin_users").create({
-        email,
-        password_hash: await AdminForth.Utils.generatePasswordHash(password),
-        role: "superadmin",
-      });
-    }
+  await admin.discoverDatabases();
+  await bootstrapAdminUser({
+    users: admin.resource("admin_users"),
+    environment: process.env,
+    mode: appMode,
+    hashPassword: AdminForth.Utils.generatePasswordHash,
   });
 
+  await admin.bundleNow({
+    hotReload: process.env.NODE_ENV === "development",
+  });
+  console.log("Bundling AdminForth SPA done.");
+
+  admin.express.serve(app);
   admin.express.listen(port, () => {
     console.log(
       `\n⚡ AdminForth is available at http://localhost:${port}${ADMIN_BASE_URL}\n`
     );
+  });
+}
+
+if (isDirectRun) {
+  void startAdminApp().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`AdminForth startup failed: ${message}`);
+    process.exitCode = 1;
   });
 }

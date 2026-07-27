@@ -1,0 +1,538 @@
+package evmsweep
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrNoSweepSettlement = errors.New("no EVM sweep settlement work")
+	// ErrSweepSettlementConflict means persisted evidence contradicts what
+	// settlement expected. It is never retried blindly.
+	ErrSweepSettlementConflict = errors.New(
+		"EVM sweep settlement conflicts with persisted evidence",
+	)
+	// ErrSweepFeeExceedsHold means the confirmed network fee is larger than the
+	// hold frozen at planning time. The database refuses to consume it and the
+	// case needs an operator, never a silent top-up.
+	ErrSweepFeeExceedsHold = errors.New(
+		"confirmed EVM sweep network fee exceeds its reserved maximum",
+	)
+)
+
+// SweepSettlementResult is safe to log: it carries durable identities only.
+type SweepSettlementResult struct {
+	ExecutionID        uuid.UUID
+	ChainTransactionID uuid.UUID
+	Linked             bool
+	Settled            bool
+}
+
+// SettleNextCanonicalSweep links one broadcast sweep leg to the canonical
+// transaction carrying its exact signed hash, then settles it once the shared
+// confirmation runtime has proved that transaction confirmed.
+//
+// It never queries a node. Principal is an internal custody movement posted by
+// canonical ingestion on both sides, so settlement posts nothing itself: it
+// consumes the native fee hold against the exact fee posting ingestion already
+// wrote, confirms the shared nonce allocation, and marks the leg settled.
+func (s *ExecutionStore) SettleNextCanonicalSweep(
+	ctx context.Context,
+	workerID string,
+	networkIDs []uuid.UUID,
+) (SweepSettlementResult, error) {
+	workerID = strings.TrimSpace(workerID)
+	allowed, err := normalizeExecutionNetworks(networkIDs)
+	if s == nil || s.db == nil || ctx == nil || err != nil ||
+		!validSweepBroadcastActor(workerID) {
+		return SweepSettlementResult{}, ErrSweepSettlementConflict
+	}
+
+	var result SweepSettlementResult
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		candidate, found, err := findSweepSettlementCandidate(tx, allowed)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNoSweepSettlement
+		}
+		// Resolve the full locator (including live attempt status) before
+		// taking the shared money-path locks.
+		locator, err := locateSweepBroadcast(tx, sweepSettlementLocator(candidate))
+		if err != nil {
+			return err
+		}
+		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		if err != nil {
+			return err
+		}
+		if !validSweepSettlementState(state, candidate) {
+			return ErrSweepSettlementConflict
+		}
+		now, err := sweepBroadcastDatabaseTime(tx)
+		if err != nil {
+			return err
+		}
+		result = SweepSettlementResult{
+			ExecutionID:        candidate.ExecutionID,
+			ChainTransactionID: candidate.TransactionID,
+		}
+
+		// Visibility first: canonical ingestion only posts effects for a
+		// project that already owns the transaction.
+		if err := ensureSweepTransactionRole(tx, candidate, now); err != nil {
+			return err
+		}
+		linked, err := ensureSweepTransactionLink(tx, state, candidate, workerID, now)
+		if err != nil {
+			return err
+		}
+		result.Linked = linked
+
+		if candidate.TransactionState != "confirmed" {
+			// Detected and confirming transactions are linked so ingestion can
+			// admit the treasury side, but they consume no hold.
+			return nil
+		}
+		if !candidate.TransactionHasOutcome ||
+			candidate.TransactionConfirmedAt == nil ||
+			strings.TrimSpace(candidate.TransactionFee) == "" ||
+			!strings.EqualFold(candidate.TransactionSender, state.Execution.SourceAddress) {
+			return ErrSweepSettlementConflict
+		}
+
+		posting, err := lockSweepFeePosting(tx, state, candidate)
+		if err != nil {
+			return err
+		}
+		if posting.ID == uuid.Nil {
+			// Canonical ingestion has not written the fee posting yet. The next
+			// pass settles; nothing is charged in the meantime.
+			return nil
+		}
+		// Charge this leg's fee to the shared hold before the leg leaves
+		// broadcast, then close the hold only if this was the last leg.
+		if err := recordSweepFeeSettlement(
+			tx, state, posting, workerID, now); err != nil {
+			return err
+		}
+		if err := confirmSweepNonceAllocation(tx, state, now); err != nil {
+			return err
+		}
+		if err := markSweepExecutionSettled(tx, state, now); err != nil {
+			return err
+		}
+		if err := consumeSweepFeeHold(tx, state, posting.ID, now); err != nil {
+			return err
+		}
+		result.Settled = true
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrNoSweepSettlement) {
+			return SweepSettlementResult{}, ErrNoSweepSettlement
+		}
+		return SweepSettlementResult{}, normalizeSweepSettlementError(err)
+	}
+	return result, nil
+}
+
+type sweepSettlementCandidate struct {
+	ExecutionID            uuid.UUID  `gorm:"column:execution_id"`
+	ItemID                 uuid.UUID  `gorm:"column:item_id"`
+	SessionID              uuid.UUID  `gorm:"column:session_id"`
+	ProjectID              uuid.UUID  `gorm:"column:project_id"`
+	BlockchainID           uuid.UUID  `gorm:"column:blockchain_id"`
+	ChainAssetID           uuid.UUID  `gorm:"column:chain_asset_id"`
+	NonceStateID           uuid.UUID  `gorm:"column:nonce_state_id"`
+	AllocationID           uuid.UUID  `gorm:"column:allocation_id"`
+	IntentID               uuid.UUID  `gorm:"column:intent_id"`
+	AttemptID              uuid.UUID  `gorm:"column:attempt_id"`
+	AttemptToken           uuid.UUID  `gorm:"column:attempt_token"`
+	TxHash                 string     `gorm:"column:tx_hash"`
+	TransactionID          uuid.UUID  `gorm:"column:transaction_id"`
+	TransactionState       string     `gorm:"column:transaction_state"`
+	TransactionHasOutcome  bool       `gorm:"column:transaction_has_outcome"`
+	TransactionSucceeded   bool       `gorm:"column:transaction_succeeded"`
+	TransactionFee         string     `gorm:"column:transaction_fee"`
+	TransactionSender      string     `gorm:"column:transaction_sender"`
+	TransactionConfirmedAt *time.Time `gorm:"column:transaction_confirmed_at"`
+}
+
+// findSweepSettlementCandidate joins a broadcast leg to the canonical
+// transaction carrying its immutable signed hash. The hash lives on the signed
+// intent, never on the execution, so the join goes through it.
+func findSweepSettlementCandidate(
+	tx *gorm.DB,
+	networkIDs []uuid.UUID,
+) (sweepSettlementCandidate, bool, error) {
+	var candidate sweepSettlementCandidate
+	result := tx.Raw(`
+		SELECT execution.id AS execution_id,
+		       execution.evm_sweep_item_id AS item_id,
+		       execution.session_id, execution.project_id,
+		       execution.blockchain_id, execution.chain_asset_id,
+		       allocation.nonce_state_id,
+		       allocation.id AS allocation_id,
+		       intent.id AS intent_id,
+		       intent.tx_hash,
+		       root_attempt.id AS attempt_id,
+		       root_attempt.attempt_token,
+		       transaction.id AS transaction_id,
+		       transaction.state AS transaction_state,
+		       transaction.succeeded IS NOT NULL AS transaction_has_outcome,
+		       COALESCE(transaction.succeeded, FALSE) AS transaction_succeeded,
+		       COALESCE(transaction.fee::text, '') AS transaction_fee,
+		       COALESCE(transaction.sender_address, '') AS transaction_sender,
+		       transaction.confirmed_at AS transaction_confirmed_at
+		  FROM evm_sweep_leg_executions AS execution
+		  JOIN evm_sweep_signed_transaction_intents AS intent
+		    ON intent.evm_sweep_leg_execution_id = execution.id
+		   AND intent.blockchain_id = execution.blockchain_id
+		  JOIN evm_sweep_nonce_allocations AS allocation
+		    ON allocation.id = intent.evm_sweep_nonce_allocation_id
+		   AND allocation.evm_sweep_leg_execution_id = execution.id
+		   AND allocation.blockchain_id = execution.blockchain_id
+		  JOIN evm_sweep_broadcast_attempts AS root_attempt
+		    ON root_attempt.signed_transaction_intent_id = intent.id
+		   AND root_attempt.reconciliation_case_id IS NULL
+		  JOIN chain_transactions AS transaction
+		    ON transaction.blockchain_id = execution.blockchain_id
+		   AND transaction.tx_hash = intent.tx_hash
+		 WHERE execution.blockchain_id IN ?
+		   AND execution.status = 'broadcast'
+		   AND allocation.status = 'broadcast'
+		   AND transaction.state IN ('detected','confirming','confirmed')
+		 ORDER BY
+		       CASE WHEN transaction.state = 'confirmed' THEN 0 ELSE 1 END,
+		       execution.created_at, execution.id
+		 LIMIT 1
+	`, networkIDs).Scan(&candidate)
+	if result.Error != nil {
+		return sweepSettlementCandidate{}, false,
+			fmt.Errorf("find EVM sweep settlement candidate: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return sweepSettlementCandidate{}, false, nil
+	}
+	if candidate.ExecutionID == uuid.Nil || candidate.TransactionID == uuid.Nil {
+		return sweepSettlementCandidate{}, false, ErrSweepSettlementConflict
+	}
+	return candidate, true, nil
+}
+
+func sweepSettlementLocator(
+	candidate sweepSettlementCandidate,
+) sweepBroadcastLocator {
+	return sweepBroadcastLocator{
+		ExecutionID:  candidate.ExecutionID,
+		ItemID:       candidate.ItemID,
+		SessionID:    candidate.SessionID,
+		ProjectID:    candidate.ProjectID,
+		BlockchainID: candidate.BlockchainID,
+		ChainAssetID: candidate.ChainAssetID,
+		NonceStateID: candidate.NonceStateID,
+		AllocationID: candidate.AllocationID,
+		IntentID:     candidate.IntentID,
+		AttemptID:    candidate.AttemptID,
+		AttemptToken: candidate.AttemptToken,
+	}
+}
+
+func validSweepSettlementState(
+	state sweepBroadcastState,
+	candidate sweepSettlementCandidate,
+) bool {
+	return state.structuralIdentityValid() &&
+		verifySweepBroadcastEvidence(state) == nil &&
+		state.Execution.Status == "broadcast" &&
+		state.Allocation.Status == "broadcast" &&
+		state.Allocation.TerminalAt == nil &&
+		state.Intent.ID == candidate.IntentID &&
+		state.Intent.TxHash == candidate.TxHash
+}
+
+// ensureSweepTransactionRole grants project visibility for the canonical
+// transaction. role='sweep' is reserved for exactly this.
+func ensureSweepTransactionRole(
+	tx *gorm.DB,
+	candidate sweepSettlementCandidate,
+	now time.Time,
+) error {
+	if err := tx.Exec(`
+		INSERT INTO project_chain_transaction_roles (
+			project_id, chain_transaction_id, blockchain_id, role, created_at
+		) VALUES (?, ?, ?, 'sweep', ?)
+		ON CONFLICT DO NOTHING
+	`, candidate.ProjectID, candidate.TransactionID,
+		candidate.BlockchainID, now).Error; err != nil {
+		return fmt.Errorf("grant EVM sweep transaction visibility: %w", err)
+	}
+	var present int64
+	if err := tx.Raw(`
+		SELECT count(*) FROM project_chain_transaction_roles
+		 WHERE project_id = ? AND chain_transaction_id = ? AND role = 'sweep'
+	`, candidate.ProjectID, candidate.TransactionID).Scan(&present).Error; err != nil {
+		return fmt.Errorf("verify EVM sweep transaction visibility: %w", err)
+	}
+	if present != 1 {
+		return ErrSweepSettlementConflict
+	}
+	return nil
+}
+
+// ensureSweepTransactionLink writes the durable settlement provenance once.
+// Canonical ingestion reads it to admit the treasury side of the transfer,
+// which owns no deposit wallet and would otherwise never post.
+func ensureSweepTransactionLink(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	candidate sweepSettlementCandidate,
+	workerID string,
+	now time.Time,
+) (bool, error) {
+	var existing struct {
+		TransactionID uuid.UUID `gorm:"column:chain_transaction_id"`
+	}
+	result := tx.Raw(`
+		SELECT chain_transaction_id
+		  FROM evm_sweep_transaction_links
+		 WHERE evm_sweep_leg_execution_id = ?
+	`, candidate.ExecutionID).Scan(&existing)
+	if result.Error != nil {
+		return false, fmt.Errorf("load EVM sweep settlement link: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		if existing.TransactionID != candidate.TransactionID {
+			return false, ErrSweepSettlementConflict
+		}
+		return false, nil
+	}
+	if err := tx.Exec(`
+		INSERT INTO evm_sweep_transaction_links (
+			id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
+			chain_transaction_id, project_id, blockchain_id, tx_hash,
+			source_address, destination_address, linked_by, linked_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, uuid.New(), candidate.ExecutionID, candidate.IntentID,
+		candidate.TransactionID, candidate.ProjectID, candidate.BlockchainID,
+		candidate.TxHash, state.Execution.SourceAddress,
+		state.Execution.DestinationAddress, workerID, now, now).Error; err != nil {
+		return false, fmt.Errorf("link EVM sweep settlement transaction: %w", err)
+	}
+	return true, nil
+}
+
+// lockSweepFeePosting finds the exact native-fee posting canonical ingestion
+// wrote for this transaction. Returning uuid.Nil means ingestion has not posted
+// yet, which is an ordinary wait rather than a conflict.
+// sweepFeePosting is the exact native-fee debit canonical ingestion wrote for
+// one leg, with the amount the hold is charged.
+type sweepFeePosting struct {
+	ID     uuid.UUID `gorm:"column:id"`
+	Amount string    `gorm:"column:amount"`
+}
+
+func lockSweepFeePosting(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	candidate sweepSettlementCandidate,
+) (sweepFeePosting, error) {
+	var posting sweepFeePosting
+	result := tx.Raw(`
+		SELECT posting.id, posting.amount::text AS amount
+		  FROM project_asset_postings AS posting
+		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		  JOIN chain_events AS event
+		    ON event.id = effect.event_id
+		   AND event.blockchain_id = effect.blockchain_id
+		 WHERE event.chain_transaction_id = ?
+		   AND posting.project_id = ?
+		   AND posting.project_asset_account_id = ?
+		   AND posting.role = 'network_fee'
+		   AND posting.direction = 'debit'
+		 ORDER BY posting.created_at, posting.id
+		 LIMIT 1
+		 FOR UPDATE OF posting
+	`, candidate.TransactionID, candidate.ProjectID,
+		state.Evidence.feeReservation.ProjectAssetAccountID).Scan(&posting)
+	if result.Error != nil {
+		return sweepFeePosting{}, fmt.Errorf("lock EVM sweep fee posting: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return sweepFeePosting{}, nil
+	}
+	return posting, nil
+}
+
+// recordSweepFeeSettlement charges one leg's confirmed fee against the shared
+// hold. It is the fan-out a two-leg sweep needs: the hold covers the aggregate
+// of both legs, so no single leg may consume it, and the database refuses the
+// insert once the running total would exceed what was reserved.
+func recordSweepFeeSettlement(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	posting sweepFeePosting,
+	workerID string,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		INSERT INTO evm_sweep_fee_settlements (
+			id, fee_reservation_id, evm_sweep_leg_execution_id,
+			project_asset_posting_id, project_id, blockchain_id, amount,
+			settled_by, settled_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
+		ON CONFLICT (evm_sweep_leg_execution_id) DO NOTHING
+	`, uuid.New(), state.Evidence.feeReservation.ID, state.Execution.ExecutionID,
+		posting.ID, state.Session.ProjectID, state.Session.BlockchainID,
+		posting.Amount, workerID, now, now)
+	if result.Error != nil {
+		if isSweepFeeCeilingViolation(result.Error) {
+			return ErrSweepFeeExceedsHold
+		}
+		return fmt.Errorf("record EVM sweep fee settlement: %w", result.Error)
+	}
+	return nil
+}
+
+// consumeSweepFeeHold closes the hold once every leg the plan called for has
+// settled, and does nothing before then. Consuming early would release the
+// money the remaining leg still has to spend; the commit-time barrier enforces
+// the same rule from the other side.
+func consumeSweepFeeHold(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	postingID uuid.UUID,
+	now time.Time,
+) error {
+	var counts struct {
+		Settled  int64 `gorm:"column:settled_legs"`
+		Expected int64 `gorm:"column:expected_legs"`
+	}
+	// Counted over fee settlements, matching the commit-time barrier. A leg's
+	// status is mutable — a reorg moves it back out of settled — while its fee
+	// settlement is immutable evidence that money actually left.
+	if err := tx.Raw(`
+		SELECT (
+		    SELECT count(*)
+		      FROM evm_sweep_fee_settlements AS settlement
+		     WHERE settlement.fee_reservation_id = reservation.id
+		) AS settled_legs,
+		CASE
+		    WHEN reservation.native_plan_id IS NOT NULL THEN 1
+		    ELSE (
+		        SELECT count(*)
+		          FROM evm_sweep_erc20_plan_legs AS leg
+		         WHERE leg.erc20_plan_id = reservation.erc20_plan_id
+		           AND leg.blockchain_id = reservation.blockchain_id
+		    )
+		END AS expected_legs
+		  FROM evm_sweep_fee_reservations AS reservation
+		 WHERE reservation.id = ?
+	`, state.Evidence.feeReservation.ID).Scan(&counts).Error; err != nil {
+		return fmt.Errorf("count settled EVM sweep legs: %w", err)
+	}
+	if counts.Expected <= 0 || counts.Settled < counts.Expected {
+		return nil
+	}
+
+	result := tx.Exec(`
+		UPDATE evm_sweep_fee_reservations
+		   SET status = 'consumed', settlement_posting_id = ?,
+		       terminal_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'active'
+	`, postingID, now, now, state.Evidence.feeReservation.ID)
+	if result.Error != nil {
+		if isSweepFeeCeilingViolation(result.Error) {
+			return ErrSweepFeeExceedsHold
+		}
+		return fmt.Errorf("consume EVM sweep fee hold: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrSweepSettlementConflict
+	}
+	return nil
+}
+
+func confirmSweepNonceAllocation(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_nonce_allocations
+		   SET status = 'confirmed', terminal_at = ?, updated_at = ?
+		 WHERE id = ? AND nonce_state_id = ?
+		   AND evm_sweep_leg_execution_id = ? AND blockchain_id = ?
+		   AND allocation_fencing_token = ? AND status = 'broadcast'
+	`, now, now, state.Allocation.ID, state.NonceState.ID,
+		state.Execution.ExecutionID, state.Session.BlockchainID,
+		state.Allocation.AllocationFence)
+	if result.Error != nil {
+		return fmt.Errorf("confirm EVM sweep nonce allocation: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrSweepSettlementConflict
+	}
+	return nil
+}
+
+func markSweepExecutionSettled(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_leg_executions
+		   SET status = 'settled', updated_at = ?
+		 WHERE id = ? AND evm_sweep_item_id = ? AND session_id = ?
+		   AND project_id = ? AND blockchain_id = ?
+		   AND status = 'broadcast'
+	`, now, state.Execution.ExecutionID, state.Item.ItemID,
+		state.Session.SessionID, state.Session.ProjectID,
+		state.Session.BlockchainID)
+	if result.Error != nil {
+		return fmt.Errorf("settle EVM sweep leg execution: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrSweepSettlementConflict
+	}
+	return nil
+}
+
+func isSweepFeeCeilingViolation(err error) bool {
+	return err != nil && strings.Contains(
+		err.Error(),
+		"consumed EVM sweep fee reservation requires an exact native-fee debit",
+	)
+}
+
+func normalizeSweepSettlementError(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, sentinel := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		ErrNoSweepSettlement,
+		ErrSweepFeeExceedsHold,
+		ErrSweepSettlementConflict,
+	} {
+		if errors.Is(err, sentinel) {
+			return sentinel
+		}
+	}
+	switch normalized := normalizeExecutionError(err); normalized {
+	case ErrExecutionUnavailable, ErrPolicyUnavailable, ErrCheckpointUnavailable:
+		return ErrExecutionUnavailable
+	default:
+		return ErrSweepSettlementConflict
+	}
+}

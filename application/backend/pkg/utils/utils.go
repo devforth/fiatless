@@ -15,12 +15,6 @@ func GetFunctionSelector(signature string) []byte {
 	return hash[:4]
 }
 
-func DecodeJSON(r *http.Request, dst any) error {
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields() // Prevent unknown fields
-	return decoder.Decode(dst)
-}
-
 // RespondWithJSON marshals payload and writes it with the given status. It
 // buffers the body BEFORE writing the status, so an encode failure returns an
 // error with no bytes on the wire (the caller can still produce a clean 500). A

@@ -14,7 +14,7 @@ import (
 	"fiatless/pkg/utils"
 	wallet_types "fiatless/pkg/wallet"
 
-	"github.com/btcsuite/btcd/btcutil/base58"
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/shopspring/decimal"
 )
 

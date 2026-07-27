@@ -1,14 +1,113 @@
 services:
   db:
-    image: postgres:18.3-alpine3.23
+    image: postgres:18.4-alpine3.23
     environment:
-      - POSTGRES_USER=fiatless
-      - POSTGRES_PASSWORD=fiatless
-      - POSTGRES_DB=fiatless
+      # Cluster-bootstrap credential only. API, AdminForth and migrations use
+      # separate least-privilege roles provisioned by db-role-bootstrap.
+      POSTGRES_USER: ${POSTGRES_USER:-fiatless}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fiatless}
+      POSTGRES_DB: ${POSTGRES_DB:-fiatless}
     volumes:
+      # PostgreSQL 18 stores versioned data below this parent directory.
       - fiatless_db_data:/var/lib/postgresql
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  db-role-bootstrap:
+    image: postgres:18.4-alpine3.23
+    entrypoint: ["/bin/sh", "/bootstrap-db-roles.sh"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-fiatless}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-fiatless}
+      POSTGRES_DB: ${POSTGRES_DB:-fiatless}
+      FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP: "true"
+      FIATLESS_REQUIRE_URI_SAFE_ROLE_PASSWORDS: "true"
+      FIATLESS_SCHEMA_OWNER_PASSWORD: ${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}
+      FIATLESS_RUNTIME_PASSWORD: ${FIATLESS_RUNTIME_PASSWORD:-fiatless-runtime-local}
+      FIATLESS_ADMIN_PASSWORD: ${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}
+    volumes:
+      - ../bootstrap-db-roles.sh:/bootstrap-db-roles.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    command:
+      - -path=/migrations
+      - -database=postgres://fiatless_schema_owner:${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
+      - up
+    volumes:
+      - ../../backend/migrations:/migrations:ro
+    depends_on:
+      db-role-bootstrap:
+        condition: service_completed_successfully
+    restart: "no"
+
+  fiatless:
+    build:
+      context: ../../..
+      dockerfile: application/deploy/Dockerfile
+      target: api-runtime
+    environment:
+      # This Compose stack intentionally cannot be promoted to mainnet with an
+      # environment toggle; mainnet credentials must be explicitly injected by
+      # a production deployment.
+      MODE: testnet
+      PORT: "8080"
+      DATABASE_HOST: db
+      DATABASE_USER: fiatless_runtime
+      DATABASE_PASSWORD: ${FIATLESS_RUNTIME_PASSWORD:-fiatless-runtime-local}
+      DATABASE_NAME: ${POSTGRES_DB:-fiatless}
+      DATABASE_PORT: "5432"
+      DATABASE_SSLMODE: disable
+      DATABASE_TIMEZONE: UTC
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
+      API_CURSOR_HMAC_KEY: a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s
+    ports:
+      - "127.0.0.1:${FIATLESS_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  admin:
+    build:
+      context: ../../..
+      dockerfile: application/deploy/Dockerfile
+      target: admin-runtime
+    environment:
+      MODE: testnet
+      NODE_ENV: production
+      DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
+      ADMINFORTH_SECRET: ${ADMINFORTH_SECRET:-local-development-secret-change-me}
+      # Testnet-only bootstrap. Production deployments must inject unique
+      # secret-store values and remove them after the first administrator exists.
+      ADMINFORTH_BOOTSTRAP_EMAIL: ${ADMINFORTH_BOOTSTRAP_EMAIL:-admin@fiatless.local}
+      ADMINFORTH_BOOTSTRAP_PASSWORD: ${ADMINFORTH_BOOTSTRAP_PASSWORD:-local-development-admin-change-me}
+      FIATLESS_BASE_URL: http://fiatless:8080
+      # Server-only credential. Never rename this to a VITE_* variable.
+      FIATLESS_API_KEY: fiatless-local-admin-key
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-3500}:3500"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
 
 volumes:
   fiatless_db_data:

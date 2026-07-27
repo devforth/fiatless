@@ -1,0 +1,126 @@
+// Package runtimeassets loads one immutable Solana decoder configuration from
+// PostgreSQL. Selecting and validating the allowlist revision is shared with
+// every chain and lives in chainsync/runtimeassets; this package supplies only
+// what is Solana's own — the SPL token binding and the concrete decoder.
+package runtimeassets
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	assetidentity "fiatless/internal/assets"
+	shared "fiatless/internal/chainsync/runtimeassets"
+	chainsolana "fiatless/internal/chainsync/solana"
+	"fiatless/internal/models"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Snapshot is the exact allowlist revision consumed by one Solana live scanner.
+// Tokens is keyed by MINT, which is what the decoder matches a token balance on.
+type Snapshot struct {
+	Revision int64
+	Native   chainsolana.Asset
+	Tokens   map[string]chainsolana.Asset
+}
+
+// Decoder returns an immutable pure decoder for this snapshot.
+func (s Snapshot) Decoder() (*chainsolana.Decoder, error) {
+	if s.Revision <= 0 {
+		return nil, errors.New("Solana runtime asset snapshot has no positive revision")
+	}
+	return chainsolana.NewDecoder(s.Native, s.Tokens)
+}
+
+// Load selects the newest activated immutable revision and validates every
+// manifest entry against immutable chain_assets rows. An unsupported standard
+// fails the whole snapshot rather than being silently dropped: an asset the
+// decoder cannot see is money the ledger never records.
+//
+// Only the original SPL Token Program is bound. Token-2022 has a canonical
+// identity and its own standard, but its confidential-transfer extension moves
+// balances that meta.preTokenBalances/postTokenBalances do not report, so this
+// decoder would read such a transfer as zero movement. Refusing the whole
+// snapshot ("unsupported standard") is the loud failure; decoding it would be
+// the silent one. Binding Token-2022 is a deliberate later step that needs
+// per-mint evidence that the extension is absent.
+func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
+	loaded, err := shared.Load(ctx, db, blockchainID, splBinding())
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := Snapshot{
+		Revision: loaded.Revision,
+		Native: chainsolana.Asset{
+			ChainAssetID: loaded.Native.ChainAssetID, Decimals: loaded.Native.Decimals,
+		},
+		Tokens: make(map[string]chainsolana.Asset, len(loaded.Tokens)),
+	}
+	for mint, asset := range loaded.Tokens {
+		snapshot.Tokens[mint] = chainsolana.Asset{
+			ChainAssetID: asset.ChainAssetID, Decimals: asset.Decimals,
+		}
+	}
+	if _, err := snapshot.Decoder(); err != nil {
+		return Snapshot{}, fmt.Errorf("build Solana runtime decoder: %w", err)
+	}
+	return snapshot, nil
+}
+
+// splBinding bridges two different spellings of one asset.
+//
+// The stored canonical asset_key is "solana:<token program>:<mint>", because a
+// mint is only unique within the program that owns it. The DECODER, however,
+// keys its allowlist on the MINT ALONE: meta.preTokenBalances reports a mint and
+// never a program, so a program-qualified key is one the decoder would never
+// look up. Returning the wrong spelling here fails in the silent direction — an
+// admitted SPL token is simply never decoded, with no error, no event and no
+// ledger row.
+//
+// So the mint is extracted, but the stored identity is proved to round-trip to
+// the canonical form first rather than trusted: that is what catches a row whose
+// asset_key, program or mint were written by anything other than
+// assetidentity.NewSolanaFungible.
+//
+// Solana addresses are case-sensitive base58, so unlike ERC-20 there is no
+// lowercase normalisation to assert — folding one would produce a different,
+// unreachable mint.
+func splBinding() shared.TokenBinding {
+	return shared.TokenBinding{
+		Standard: models.AssetStandardSolanaSPL,
+		Key: func(identity json.RawMessage, assetKey string) (string, error) {
+			var stored struct {
+				TokenProgramID string `json:"token_program_id"`
+				Mint           string `json:"mint"`
+			}
+			if err := shared.DecodeIdentity(identity, &stored); err != nil {
+				return "", err
+			}
+			canonical, err := assetidentity.NewSolanaFungible(stored.TokenProgramID, stored.Mint)
+			if err != nil {
+				return "", err
+			}
+			// The standard check is what rejects a Token-2022 mint filed under the
+			// SPL standard: the identity's program decides the standard, and a row
+			// where the two disagree describes an asset that does not exist.
+			if canonical.Key().String() != assetKey ||
+				canonical.Standard().String() != string(models.AssetStandardSolanaSPL) {
+				return "", errors.New("stored identity is not the canonical SPL form")
+			}
+			// The decoder matches token balances against its own normalised
+			// spelling, so the key must go through the same normalisation rather
+			// than trust the stored string.
+			normalized, err := chainsolana.NormalizeAddress(stored.Mint)
+			if err != nil {
+				return "", err
+			}
+			if normalized != stored.Mint {
+				return "", errors.New("stored SPL mint is not in canonical base58 form")
+			}
+			return normalized, nil
+		},
+	}
+}

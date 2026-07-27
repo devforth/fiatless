@@ -1,0 +1,827 @@
+package bitcoinoutbound
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/testutil"
+
+	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/chaincfg/v2"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+
+// outboundFixture is a Bitcoin network that can actually sign: a bound treasury
+// whose key this test holds, funded coins on it, a healthy canonical checkpoint
+// (the withdrawal spend gate refuses without one), and a queued withdrawal.
+type outboundFixture struct {
+	// depositKeys are the keys behind the deposit addresses the sweep tests fund.
+	// The withdrawal lane's signer never sees them.
+	depositKeys  map[string]*btcec.PrivateKey
+	walletMetaID uuid.UUID
+
+	db           *gorm.DB
+	blockchainID uuid.UUID
+	assetID      uuid.UUID
+	treasury     string
+	script       []byte
+	signer       *TreasurySigner
+	withdrawalID uuid.UUID
+	store        *Store
+	blockID      uuid.UUID
+	chainTxID    uuid.UUID
+}
+
+func newOutboundFixture(t *testing.T) *outboundFixture {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	key := testKey(1)
+	treasury, script := taprootAddress(t, key)
+
+	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
+	suffix := blockchainID.String()[:8]
+	mustExec(t, db, `
+		INSERT INTO coins (id, code, name, symbol, is_active)
+		VALUES (?, ?, 'Bitcoin', 'BTC', true)`, coinID, "btc-"+suffix)
+	mustExec(t, db, `
+		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
+		VALUES (?, ?, 'Bitcoin', 'BTC', ?, true)`, chainID, "bitcoin-"+suffix, coinID)
+	mustExec(t, db, `
+		INSERT INTO blockchains (id, chain_id, name, symbol, network)
+		VALUES (?, ?, 'Bitcoin outbound test', 'BTC', 'signet')`, blockchainID, chainID)
+
+	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+		BlockchainID: blockchainID, Namespace: "bip122", Reference: "00000008819873e925422c1f",
+		NativeDecimals: 8, RequiredConfirmations: 1,
+		ProvisioningReason: "bitcoin outbound test", VerificationSource: "test",
+	}}, "bitcoin-outbound-test"); err != nil {
+		t.Fatalf("provision the canonical Bitcoin configuration: %v", err)
+	}
+
+	// The signer binding is what loadExecution reads as the source address, and
+	// PrepareSignedTransaction refuses if the in-process signer disagrees with it.
+	mustExec(t, db, `
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type,
+			main_address, main_derivation_path, activated_at, created_by, change_reason
+		) VALUES (?, 'local', 'bip86', 1, ?, 'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`,
+		blockchainID, treasury)
+
+	var assetID uuid.UUID
+	if err := db.Raw(`
+		SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'
+	`, blockchainID).Row().Scan(&assetID); err != nil {
+		t.Fatalf("load the native asset: %v", err)
+	}
+
+	f := &outboundFixture{
+		db: db, blockchainID: blockchainID, assetID: assetID,
+		treasury: treasury, script: script,
+		signer: testSigner(t, key, treasury),
+	}
+	f.seedCheckpoint(t)
+	f.seedAccount(t)
+	f.blockID, f.chainTxID = f.seedProvenance(t)
+	f.withdrawalID = f.seedWithdrawal(t, "0.005")
+
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatalf("build the outbound store: %v", err)
+	}
+	f.store = store
+	return f
+}
+
+// seedCheckpoint satisfies migration 31's spend gate: a withdrawal reservation is
+// refused unless the network has exactly one healthy canonical checkpoint. Without
+// it the lane would sign against a chain nothing is scanning.
+func (f *outboundFixture) seedCheckpoint(t *testing.T) {
+	t.Helper()
+	hash := "0x" + strings.Repeat("1", 64)
+	blockID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+		blockID, f.blockchainID, hash)
+	mustExec(t, f.db, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, last_block_id, last_block_hash,
+			allowlist_revision, version, observed_position, observed_hash,
+			node_heads_observed_at, last_successful_scan_at, scanner_stale,
+			scanner_lag, created_at, updated_at
+		) VALUES (?, ?, 'live:bitcoin:canonical:v1', 1, ?, ?, 1, 1, 0, ?,
+			now(), now(), false, 0, now(), now())`,
+		uuid.New(), f.blockchainID, blockID, hash, hash)
+}
+
+// seedAccount opens the project's asset account and credits it, because a
+// withdrawal reservation is checked against spendable balance.
+func (f *outboundFixture) seedAccount(t *testing.T) {
+	t.Helper()
+	accountID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_accounts (
+			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
+		accountID, defaultProjectID, f.blockchainID, f.assetID)
+	// An operator adjustment needs its audit event: the posting table will not
+	// accept money appearing with no recorded reason.
+	auditID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (
+			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			metadata, occurred_at
+		) VALUES (?, ?, 'admin_user', 'operator@example.test',
+			'outbound.balance.adjustment', 'project_asset_account', ?,
+			'{"safe":true}'::jsonb, now())`,
+		auditID, defaultProjectID, uuid.NewString())
+	// raw_amount = amount::text is a CHECK, so the two spellings must match
+	// exactly rather than merely denote the same quantity.
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			direction, amount, raw_amount, role, source_type, audit_event_id,
+			created_by, effective_at
+		) VALUES (?, ?, ?, ?, ?, 'credit', 1::numeric, '1', 'adjustment',
+			'operator_adjustment', ?, 'operator@example.test', now())`,
+		uuid.New(), accountID, defaultProjectID, f.blockchainID, f.assetID, auditID)
+}
+
+// seedProvenance creates the block and transaction a coin must point at. The
+// provenance columns on bitcoin_utxos are NOT NULL so a coin cannot exist without
+// saying where it came from.
+func (f *outboundFixture) seedProvenance(t *testing.T) (uuid.UUID, uuid.UUID) {
+	t.Helper()
+	blockHash := "0x" + strings.Repeat("22", 32)
+	blockID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("33", 32))
+
+	var policyID uuid.UUID
+	if err := f.db.Raw(`
+		SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?
+	`, f.blockchainID).Row().Scan(&policyID); err != nil {
+		t.Fatalf("load the confirmation policy head: %v", err)
+	}
+	chainTxID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
+			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			remaining_confirmation_count, progress_percent, confirmed_at,
+			confirmation_calculated_at, scanner_stale, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
+			now(), now(), false, now(), now())`,
+		chainTxID, f.blockchainID, "0x"+strings.Repeat("44", 32), blockID, blockHash, policyID)
+	return blockID, chainTxID
+}
+
+// fund adds one spendable coin on the treasury.
+func (f *outboundFixture) fund(t *testing.T, txid string, vout int, sats int64) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO bitcoin_utxos (
+			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
+			observed_block_id, observed_position, chain_transaction_id, status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 5, ?, 'available')`,
+		id, f.blockchainID, txid, vout, f.treasury, f.script, sats,
+		f.blockID, f.chainTxID)
+	return id
+}
+
+func (f *outboundFixture) seedWithdrawal(t *testing.T, amount string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	// A real signet P2TR destination, because the signer derives its script.
+	destination, _ := taprootAddress(t, testKey(7))
+	mustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			source, amount, raw_amount, destination_type, destination_address,
+			fee_policy, status, max_attempts, next_attempt_at, requested_by,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, 1, 'treasury', ?::numeric, ?, 'address', ?,
+			'normal', 'queued', 10, now(), 'outbound-test', now(), now())`,
+		id, defaultProjectID, f.blockchainID, f.assetID, amount, amount, destination)
+	return id
+}
+
+func (f *outboundFixture) claim(t *testing.T) *Execution {
+	t.Helper()
+	execution, err := f.store.Claim(
+		context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	return execution
+}
+
+func (f *outboundFixture) request() SigningRequest {
+	return SigningRequest{
+		FeeRateSatPerVByte: 10, CoinLeaseDuration: 10 * time.Minute,
+		ProviderID: "bitcoin-core",
+	}
+}
+
+func (f *outboundFixture) scalar(t *testing.T, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := f.db.Raw(query, args...).Row().Scan(&value); err != nil {
+		t.Fatalf("scalar %q: %v", strings.Fields(query)[0], err)
+	}
+	return value
+}
+
+func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
+	t.Helper()
+	if err := db.Exec(query, args...).Error; err != nil {
+		t.Fatalf("exec %q: %v", strings.Fields(query)[0], err)
+	}
+}
+
+// TestABitcoinWithdrawalSignsAndBroadcasts is the whole lane: claim, reserve,
+// sign against the real key, persist the intent pair, send, settle the attempt.
+func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	if execution.AmountSat != 500_000 {
+		t.Fatalf("principal = %d sat, want 500000", execution.AmountSat)
+	}
+	if execution.SourceAddress != f.treasury {
+		t.Fatalf("source = %q, want the bound treasury %q", execution.SourceAddress, f.treasury)
+	}
+
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if len(prepared.SignedTransactionBytes()) == 0 {
+		t.Fatal("no signed bytes were persisted")
+	}
+
+	// The intent pair must exist and agree with the reservation — migration 42's
+	// trigger checks the second against the first.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != "1" {
+		t.Fatalf("bitcoin intents = %s, want 1", got)
+	}
+	if got := f.scalar(t, `
+		SELECT txid FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != prepared.TxID {
+		t.Fatalf("intent txid %s does not match the signed transaction %s", got, prepared.TxID)
+	}
+	// Both ledger holds, principal and network fee, against the same asset.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("active ledger holds = %s, want principal and network fee", got)
+	}
+	// The coin is held, not merely selected.
+	if got := f.scalar(t, `
+		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ?
+	`, f.blockchainID); got != "reserved" {
+		t.Fatalf("coin is %s, want reserved", got)
+	}
+
+	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Minute,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAccepted, "node-1", nil
+		})
+	if err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+	if outcome != SendAccepted {
+		t.Fatalf("outcome = %s", outcome)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s, want broadcast", got)
+	}
+	if got := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID); got != prepared.TxID {
+		t.Fatalf("withdrawal carries %s, want the signed txid %s", got, prepared.TxID)
+	}
+}
+
+// TestARejectedSendRequeuesAndKeepsTheCoins is Bitcoin's distinctive recovery.
+//
+// The coins stay reserved — migration 42 refuses to release a signed reservation
+// — and the withdrawal returns to queued. That is safe here and nowhere else: the
+// retry spends the same outpoints, so the chain permits at most one of the two
+// transactions to confirm.
+func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Minute,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendRejected, "", errors.New("min relay fee not met")
+		})
+	if err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+	if outcome != SendRejected {
+		t.Fatalf("outcome = %s, want rejected", outcome)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued" {
+		t.Fatalf("withdrawal is %s, want requeued", got)
+	}
+	// THE POINT: the coins are still held.
+	if got := f.scalar(t, `
+		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ?
+	`, f.blockchainID); got != "reserved" {
+		t.Fatalf("coin is %s after a rejection, want still reserved", got)
+	}
+}
+
+// TestARetrySpendsTheSameCoins. Reserving a second, disjoint set would produce
+// two transactions that could BOTH confirm — the one thing this lane exists to
+// prevent. A fee bump must therefore reuse the existing hold.
+func TestARetrySpendsTheSameCoins(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	// A second coin. Which one the selector prefers is its business — what
+	// matters is that the retry does not get to choose again.
+	f.fund(t, "0x"+strings.Repeat("5a", 32), 0, 5_000_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("first prepare: %v", err)
+	}
+	firstCoins := f.reservedOutpoints(t, prepared.CoinReservationID)
+	if firstCoins == "" {
+		t.Fatal("the first attempt reserved no coins")
+	}
+	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendRejected, "", errors.New("rejected")
+		}); err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+
+	// Re-claim and re-sign at a higher fee rate.
+	retry := f.claim(t)
+	bumped := f.request()
+	bumped.FeeRateSatPerVByte = 40
+	second, err := f.store.PrepareSignedTransaction(
+		context.Background(), retry.Lease, f.signer, bumped)
+	if err != nil {
+		t.Fatalf("retry prepare: %v", err)
+	}
+	if second.CoinReservationID != prepared.CoinReservationID {
+		t.Fatal("the retry took a new reservation instead of reusing the held coins")
+	}
+	// The same OUTPOINTS, not merely the same reservation row. This is the
+	// property the chain relies on to make the two transactions exclusive.
+	if firstCoins != f.reservedOutpoints(t, second.CoinReservationID) {
+		t.Fatalf("the retry spends %s, the first attempt spent %s",
+			f.reservedOutpoints(t, second.CoinReservationID), firstCoins)
+	}
+	if second.TxID == prepared.TxID {
+		t.Fatal("a fee bump must produce a different transaction")
+	}
+	if second.FeeSat <= prepared.FeeSat {
+		t.Fatalf("bumped fee %d is not above the original %d", second.FeeSat, prepared.FeeSat)
+	}
+}
+
+// reservedOutpoints is the coin set a reservation holds, as a stable string.
+func (f *outboundFixture) reservedOutpoints(t *testing.T, reservationID uuid.UUID) string {
+	t.Helper()
+	return f.scalar(t, `
+		SELECT COALESCE(string_agg(txid || ':' || vout, ',' ORDER BY txid, vout), '')
+		  FROM bitcoin_utxos WHERE reserved_by_reservation_id = ?
+	`, reservationID)
+}
+
+// TestAnUnknownSendAlsoRequeues. An ambiguous outcome might be propagating right
+// now, and on every other chain that forces a reconciliation lane. Here it does
+// not: the retry conflicts with it by construction.
+func TestAnUnknownSendAlsoRequeues(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Minute,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAmbiguous, "", fmt.Errorf("connection reset")
+		})
+	if err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+	if outcome != SendAmbiguous {
+		t.Fatalf("outcome = %s, want ambiguous", outcome)
+	}
+	if got := f.scalar(t, `
+		SELECT safe_error_code FROM outbound_broadcast_attempts WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != "send_outcome_unknown" {
+		t.Fatalf("attempt recorded %q, want send_outcome_unknown", got)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued" {
+		t.Fatalf("withdrawal is %s, want requeued", got)
+	}
+}
+
+// TestSignedCoinsCannotBeHandedBack is the guard the whole lane rests on, and it
+// is the one that has no counterpart on EVM or Tron.
+//
+// A signed Bitcoin transaction never expires: its bytes stay valid for as long
+// as its inputs are unspent. So releasing the reservation would return coins a
+// live transaction may still spend to the selectable set, where a second
+// withdrawal could take them — and if the first transaction then confirmed, the
+// second would be invalid forever while its ledger entry said funded.
+//
+// Reclaim is asserted too, because it is the path a recovery lane would reach
+// for: an expired lease proves a worker stopped, never that it stopped before
+// broadcasting, so it must not be an escape hatch around this refusal.
+func TestSignedCoinsCannotBeHandedBack(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+
+	coins, err := bitcoinutxo.NewStore(f.db)
+	if err != nil {
+		t.Fatalf("build the reservation store: %v", err)
+	}
+	held, err := coins.Load(context.Background(), prepared.CoinReservationID)
+	if err != nil {
+		t.Fatalf("load the reservation: %v", err)
+	}
+
+	release := bitcoinutxo.ReleaseRequest{
+		ReservationID: prepared.CoinReservationID,
+		Owner:         held.LeaseOwner, FencingToken: held.FencingToken,
+		ReasonCode: "operator_cancelled", ReleasedBy: "operator",
+	}
+	if err := coins.Release(context.Background(), release); !errors.Is(
+		err, bitcoinutxo.ErrReservationSigned) {
+		t.Fatalf("releasing signed coins returned %v, want ErrReservationSigned", err)
+	}
+
+	// The same refusal must hold for a reclaim of an expired lease, which is what
+	// a crash-recovery lane would try.
+	mustExec(t, f.db, `
+		UPDATE bitcoin_utxo_reservations
+		   SET lease_acquired_at = clock_timestamp() - interval '20 minutes',
+		       lease_expires_at  = clock_timestamp() - interval '10 minutes'
+		 WHERE id = ?`, prepared.CoinReservationID)
+	release.Reclaim = true
+	if err := coins.Release(context.Background(), release); !errors.Is(
+		err, bitcoinutxo.ErrReservationSigned) {
+		t.Fatalf("reclaiming signed coins returned %v, want ErrReservationSigned", err)
+	}
+
+	// And the refusal rolled the whole thing back: the coins are still held, not
+	// merely un-released.
+	if got := f.scalar(t, `
+		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ?
+	`, f.blockchainID); got != "reserved" {
+		t.Fatalf("coin is %s after two refused releases, want still reserved", got)
+	}
+	if got := f.scalar(t, `
+		SELECT status FROM bitcoin_utxo_reservations WHERE id = ?
+	`, prepared.CoinReservationID); got != "active" {
+		t.Fatalf("reservation is %s, want still active", got)
+	}
+}
+
+// TestSigningRefusesAnUnfundedTreasury. Insufficient funds must be a legible
+// refusal the worker can wait on, not a partially written intent.
+func TestSigningRefusesAnUnfundedTreasury(t *testing.T) {
+	f := newOutboundFixture(t)
+	// A coin far too small to cover the payment plus its fee.
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 1_000)
+
+	execution := f.claim(t)
+	_, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err == nil {
+		t.Fatal("an unfunded treasury must be refused")
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != "0" {
+		t.Fatalf("a failed signing left %s intents behind", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_utxo_reservations WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != "0" {
+		t.Fatalf("a failed signing left %s coin reservations behind", got)
+	}
+}
+
+// stubNode and stubFees let the worker run without a node.
+type stubNode struct {
+	outcome SendOutcome
+	err     error
+	// calls counts broadcasts, so a test can assert that a lane which decided
+	// NOT to send really did not send. Without it "no error" and "nothing
+	// happened" look the same.
+	calls int
+}
+
+func (s *stubNode) SendRaw(context.Context, []byte) (SendOutcome, string, error) {
+	s.calls++
+	return s.outcome, "", s.err
+}
+
+type stubFees struct {
+	rate int64
+	err  error
+}
+
+func (s *stubFees) FeeRate(context.Context) (int64, error) { return s.rate, s.err }
+
+func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worker {
+	t.Helper()
+	worker, err := NewWorker(f.store, node, fees, f.signer, WorkerConfig{
+		Owner: "worker-1", NetworkIDs: []uuid.UUID{f.blockchainID},
+		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
+		RetryDelay: time.Second, ProviderID: "bitcoin-core",
+	})
+	if err != nil {
+		t.Fatalf("build the worker: %v", err)
+	}
+	return worker
+}
+
+// TestAFailedSigningReleasesTheClaim.
+//
+// Claim moves a withdrawal to `signing` in its own transaction, and Claim only
+// ever matches `queued`. So before this release existed, every ordinary signing
+// failure — a fee estimate outside policy, an unfundable treasury, more coins
+// than one transaction may hold — left the withdrawal in a state no worker could
+// ever pick up again. Not a race: the common path.
+func TestAFailedSigningReleasesTheClaim(t *testing.T) {
+	for name, setup := range map[string]struct {
+		fees  *stubFees
+		funds int64
+	}{
+		"no usable fee estimate":  {fees: &stubFees{err: errors.New("no estimate")}, funds: 900_000},
+		"treasury cannot fund it": {fees: &stubFees{rate: 10}, funds: 1_000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, "0x"+nonPalindromicTxID, 0, setup.funds)
+			worker := f.worker(t, &stubNode{outcome: SendAccepted}, setup.fees)
+
+			// The error is reported, not swallowed — except for insufficient
+			// funds, which is a wait. Either way the RELEASE must have happened,
+			// so a release failure here is itself the bug.
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Logf("ProcessNext reported: %v", err)
+			}
+
+			if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+				f.withdrawalID); got != "queued" {
+				t.Fatalf("withdrawal is %s after a failed signing, want queued", got)
+			}
+			// And it is genuinely claimable again, not merely labelled queued.
+			mustExec(t, f.db, `
+				UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
+				f.withdrawalID)
+			if _, err := f.store.Claim(context.Background(), "worker-2",
+				[]uuid.UUID{f.blockchainID}, time.Minute); err != nil {
+				t.Fatalf("the released withdrawal could not be re-claimed: %v", err)
+			}
+		})
+	}
+}
+
+// observeSpend runs the REAL canonical ingester over a transaction spending the
+// given outpoints.
+//
+// It deliberately does not simulate the spend by writing bitcoin_utxos directly.
+// The collision this lane was built around lived exactly at that seam — ingestion
+// clears the reservation pointer, and a settlement that assumed otherwise could
+// never run — so a fixture that bypassed the ingester would test a path
+// production never takes.
+func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints []string) {
+	t.Helper()
+	// The block hash must differ from the spending txid but stay well-formed.
+	blockHash := "0x" + strings.Repeat("c", 63) + "c"
+	blockID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, 9, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("77", 32))
+
+	var policyID uuid.UUID
+	if err := f.db.Raw(`
+		SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?
+	`, f.blockchainID).Row().Scan(&policyID); err != nil {
+		t.Fatalf("load the confirmation policy head: %v", err)
+	}
+	// The fee and the success flag are what canonical ingestion records, and the
+	// settlement trigger checks the posting against them. The Bitcoin decoder
+	// derives the fee as inputs minus outputs; here it is read back from the
+	// intent that signed this txid, which is the same number by construction.
+	var feeSat int64
+	if err := f.db.Raw(`
+		SELECT COALESCE(max(fee_sat), 0) FROM bitcoin_transaction_intents
+		 WHERE blockchain_id = ? AND txid = ?
+	`, f.blockchainID, spendHash).Row().Scan(&feeSat); err != nil {
+		t.Fatalf("read the intent fee: %v", err)
+	}
+	txID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
+			inclusion_block_hash, state, succeeded, fee, raw_fee,
+			effective_policy_id, effective_policy_version,
+			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			remaining_confirmation_count, progress_percent, confirmed_at,
+			confirmation_calculated_at, scanner_stale, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 9, ?, 'confirmed', true,
+			(?::numeric / 100000000), ?,
+			?, 1, 'count', 1, 1, 0, 100,
+			now(), now(), false, now(), now())`,
+		txID, f.blockchainID, spendHash, blockID, blockHash,
+		feeSat, strconv.FormatInt(feeSat, 10), policyID)
+
+	eventID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, block_id, block_position, block_hash, event_key,
+			tx_id, event_kind, source, status, finality, allowlist_revision,
+			event_time, created_at, updated_at
+		) VALUES (?, ?, ?, 9, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
+			'finalized', 1, now(), now(), now())`,
+		eventID, f.blockchainID, blockID, blockHash, spendHash, spendHash)
+
+	for index, outpoint := range outpoints {
+		mustExec(t, f.db, `
+			INSERT INTO chain_effects (
+				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+				address, amount, raw_amount, kind
+			) VALUES (?, ?, ?, ?, ?, ?, ?, (-0.005)::numeric, '-0.005', 'balance_delta')`,
+			uuid.New(), f.blockchainID, eventID, "in:"+outpoint, index, f.assetID, f.treasury)
+	}
+
+	ingester, err := bitcoinutxo.NewIngester(
+		f.db, f.blockchainID, &chaincfg.SigNetParams, bitcoinutxo.IngestConfig{})
+	if err != nil {
+		t.Fatalf("build the ingester: %v", err)
+	}
+	if _, err := ingester.RunOnce(context.Background()); err != nil {
+		t.Fatalf("ingest the spend: %v", err)
+	}
+}
+
+// TestSettlementKeysOnTheCoinsNotTheRecordedHash is the money test for this lane.
+//
+// The reachable sequence: attempt 1 is accepted but its response is lost, so the
+// lane records an unknown outcome and requeues; attempt 2 fee-bumps over the same
+// coins and is rejected as a mempool conflict; attempt 1 then confirms. The
+// withdrawal's recorded tx_hash is now the transaction that can NEVER confirm.
+//
+// A settlement keyed on tx_hash waits forever while the money has already moved.
+// Keyed on the reservation's coins it settles correctly and corrects the hash.
+func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
+	// Bitcoin settles WITHOUT a canonical fee effect, and migration 45 is what
+	// permits that. On a UTXO chain no address pays the fee — it is inputs minus
+	// outputs and the miner takes the difference — so the proof is the fee the
+	// scanner recorded on the transaction, not an effect attributed to a payer.
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	// Attempt 1: accepted, then lost.
+	first := f.claim(t)
+	attemptOne, err := f.store.PrepareSignedTransaction(
+		context.Background(), first.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("first prepare: %v", err)
+	}
+	if _, err := f.store.Broadcast(context.Background(), attemptOne, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAmbiguous, "", errors.New("connection reset")
+		}); err != nil {
+		t.Fatalf("first broadcast: %v", err)
+	}
+
+	// Attempt 2: a fee bump over the same coins, accepted by the node — so this
+	// is the hash the withdrawal ends up recording.
+	second := f.claim(t)
+	bumped := f.request()
+	bumped.FeeRateSatPerVByte = 40
+	attemptTwo, err := f.store.PrepareSignedTransaction(
+		context.Background(), second.Lease, f.signer, bumped)
+	if err != nil {
+		t.Fatalf("second prepare: %v", err)
+	}
+	if _, err := f.store.Broadcast(context.Background(), attemptTwo, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAccepted, "node-1", nil
+		}); err != nil {
+		t.Fatalf("second broadcast: %v", err)
+	}
+	if got := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != attemptTwo.TxID {
+		t.Fatalf("withdrawal records %s, want attempt two %s", got, attemptTwo.TxID)
+	}
+
+	// But attempt ONE is what lands on chain.
+	if attemptOne.TxID == attemptTwo.TxID {
+		t.Fatal("the two attempts must be different transactions for this test to mean anything")
+	}
+	// ATTEMPT ONE's real hash is what lands, not the one the withdrawal recorded.
+	f.observeSpend(t, attemptOne.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+
+	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "confirmed" {
+		t.Fatalf("withdrawal is %s, want confirmed", got)
+	}
+	// Both ledger holds became postings.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'consumed' AND settlement_posting_id IS NOT NULL
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("consumed holds = %s, want principal and network fee", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("settlement postings = %s, want 2", got)
+	}
+}
+
+// TestSettlementRefusesASpendItDidNotSign. The coins left the treasury, but
+// nothing here can say the payee was the withdrawal's destination — so this is
+// neither a settlement nor a failure, it is an operator's problem.
+func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAccepted, "node-1", nil
+		}); err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+
+	// Spent by a transaction this system never signed.
+	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
+
+	err = f.store.SettleNext(context.Background(), "settler-1")
+	if !errors.Is(err, ErrUnrecognisedSpend) {
+		t.Fatalf("settle returned %v, want ErrUnrecognisedSpend", err)
+	}
+	// The withdrawal is NOT advanced and NOT failed: it stays visible.
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s, want left alone at broadcast", got)
+	}
+}

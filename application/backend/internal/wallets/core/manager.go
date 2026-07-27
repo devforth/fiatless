@@ -9,6 +9,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/walletmgr"
+	"gorm.io/gorm"
 )
 
 // Driver supplies the per-chain specifics the generic Manager needs. W is the
@@ -103,6 +105,88 @@ func (m *Manager[W, A]) CreateWallet() (W, error) {
 	return wallet, nil
 }
 
+// CreateWalletWithID creates or recovers a wallet using a caller-reserved
+// durable identity. Deposit-wallet allocation reserves its command ID before
+// doing key derivation; reusing that ID here closes the crash window between
+// inserting the legacy wallet row and attaching it to the public resource.
+//
+// A retry never allocates a new address when the reserved row already exists.
+// Recovery fails closed if the ID belongs to another manager or if the stored
+// derivation data no longer reproduces the stored address.
+func (m *Manager[W, A]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, error) {
+	var zero W
+	if ctx == nil {
+		return zero, errors.New("wallet allocation context is required")
+	}
+	if id == uuid.Nil {
+		return zero, errors.New("wallet allocation id is required")
+	}
+
+	metaID, err := m.metaID()
+	if err != nil {
+		return zero, err
+	}
+	if existing, err := m.d.Repos.Wallet.GetWalletByID(ctx, id); err == nil {
+		return m.recoverReservedWallet(existing, metaID)
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return zero, fmt.Errorf("load reserved wallet: %w", err)
+	}
+
+	mainWallet, err := m.d.Derive(0)
+	if err != nil {
+		return zero, err
+	}
+	index, err := walletmgr.IncrementLastAddressIndex(
+		ctx,
+		m.d.Repos,
+		m.d.BlockchainID,
+		m.d.AddressOf(mainWallet),
+	)
+	if err != nil {
+		return zero, err
+	}
+	wallet, err := m.d.Derive(index)
+	if err != nil {
+		return zero, err
+	}
+	record := &models.Wallet{
+		ID:             id,
+		Address:        m.d.AddressOf(wallet),
+		Index:          index,
+		DerivationPath: m.d.DerivationPath(index),
+		MetaID:         metaID,
+	}
+	if err := m.d.Repos.Wallet.CreateWallet(ctx, record); err != nil {
+		// Another lease holder may have won the same reserved-ID race after
+		// this worker allocated an index. The resulting index gap is harmless;
+		// recovering the winner prevents a second wallet for the command.
+		existing, recoveryErr := m.d.Repos.Wallet.GetWalletByID(ctx, id)
+		if recoveryErr == nil {
+			return m.recoverReservedWallet(existing, metaID)
+		}
+		return zero, fmt.Errorf("persist reserved wallet: %w", err)
+	}
+	return wallet, nil
+}
+
+func (m *Manager[W, A]) recoverReservedWallet(record *models.Wallet, metaID uuid.UUID) (W, error) {
+	var zero W
+	if record == nil || record.MetaID != metaID {
+		return zero, errors.New("reserved wallet id belongs to a different wallet manager")
+	}
+	wallet, err := m.d.Derive(record.Index)
+	if err != nil {
+		return zero, err
+	}
+	if expected := m.d.AddressOf(wallet); expected != record.Address {
+		return zero, errors.New("reserved wallet address does not match its derivation index")
+	}
+	if expected := m.d.DerivationPath(record.Index); expected != record.DerivationPath {
+		return zero, errors.New("reserved wallet path does not match its derivation index")
+	}
+	return wallet, nil
+}
+
 // metaID returns the wallet meta id under a read lock, or an error if Init has
 // not completed. Reading initialized and walletsMetaId together under the lock
 // is what makes the manager safe to use concurrently with Init.
@@ -134,10 +218,11 @@ func (m *Manager[W, A]) GetMainWallet() (W, error) {
 // main wallet's and otherwise reporting "wallet not found".
 func (m *Manager[W, A]) GetWallet(addr string) (W, error) {
 	var zero W
-	if _, err := m.metaID(); err != nil {
+	metaID, err := m.metaID()
+	if err != nil {
 		return zero, err
 	}
-	dbWallet, err := m.d.Repos.Wallet.GetWalletByAddress(context.Background(), addr)
+	dbWallet, err := m.d.Repos.Wallet.GetWalletByMetadataIDAndAddress(context.Background(), metaID, addr)
 	if err != nil {
 		mainWallet, err := m.GetMainWallet()
 		if err != nil {
@@ -148,7 +233,14 @@ func (m *Manager[W, A]) GetWallet(addr string) (W, error) {
 		}
 		return zero, errors.New("wallet not found")
 	}
-	return m.d.Derive(dbWallet.Index)
+	wallet, err := m.d.Derive(dbWallet.Index)
+	if err != nil {
+		return zero, err
+	}
+	if m.d.AddressOf(wallet) != addr {
+		return zero, errors.New("stored wallet address does not match its derivation index")
+	}
+	return wallet, nil
 }
 
 // GetAllAddresses returns every stored deposit address (parsed into the chain

@@ -11,6 +11,10 @@
     "dev": "npm run _env:dev -- tsx watch index.ts",
     "prod": "tsx index.ts",
     "start": "npm run dev",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test api/exactDecimal.test.ts api/sweeping.test.ts bootstrapAdmin.test.ts runtimeAdmission.test.ts custom/confirmationProgress.test.ts",
+    "bundle": "adminforth bundle",
+    "build": "npm run typecheck && npm test && npm run bundle",
     "makemigration": "npm run _env:dev -- npx --yes prisma migrate dev --create-only",
     "migrate:local": "npm run _env:dev -- npx --yes prisma migrate deploy",
     "migrate:prod": "npm run _env:prod -- npx --yes prisma migrate deploy",
@@ -18,21 +22,23 @@
     "_env:prod": "dotenvx run -f .env.prod --"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.0 <23",
+    "npm": ">=10.9.0 <11"
   },
+  "packageManager": "npm@10.9.7",
   "dependencies": {
-    "@adminforth/connector-postgres": "^1.0.4",
-    "@adminforth/foreign-inline-list": "^1.10.26",
-    "@dotenvx/dotenvx": "^1.34.0",
-    "adminforth": "latest",
-    "express": "latest-4"
+    "@adminforth/connector-postgres": "1.0.5",
+    "@adminforth/foreign-inline-list": "1.11.3",
+    "@dotenvx/dotenvx": "2.18.0",
+    "adminforth": "3.12.0",
+    "express": "5.2.1"
   },
   "devDependencies": {
-    "@prisma/client": "latest",
-    "@types/express": "latest",
-    "@types/node": "latest",
-    "prisma": "latest",
-    "tsx": "4.11.2",
-    "typescript": "5.4.5"
+    "@prisma/client": "7.9.0",
+    "@types/express": "5.0.6",
+    "@types/node": "22.20.1",
+    "prisma": "7.9.0",
+    "tsx": "4.23.1",
+    "typescript": "7.0.2"
   }
 }

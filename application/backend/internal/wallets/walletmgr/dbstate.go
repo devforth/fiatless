@@ -3,6 +3,8 @@ package walletmgr
 import (
 	"context"
 	"errors"
+	"fmt"
+
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 
@@ -16,41 +18,61 @@ func EnsureInit(ctx context.Context, repositories *repositories.Repositories, bl
 	walletMeta, err := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			generatedId := uuid.New()
-			err = repositories.WalletMeta.CreateWalletMeta(ctx, &models.WalletMeta{
-				ID:           generatedId,
+			candidate := &models.WalletMeta{
+				ID:           uuid.NewSHA1(blockchainId, []byte(mainWalletAddress)),
 				MainWallet:   mainWalletAddress,
 				BlockchainID: blockchainId,
-			})
-			if err != nil {
+			}
+			if err = repositories.WalletMeta.CreateWalletMeta(ctx, candidate); err == nil {
+				walletMeta = candidate
+			} else if winner, recoveryErr := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress); recoveryErr == nil {
+				walletMeta = winner
+			} else {
 				return uuid.Nil, err
 			}
-			walletMeta = &models.WalletMeta{ID: generatedId}
 		} else {
 			return uuid.Nil, err
 		}
 	}
 
-	// Ensure main wallet exists
-	_, err = repositories.Wallet.GetWalletByAddress(ctx, mainWalletAddress)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			err = repositories.Wallet.CreateWallet(ctx, &models.Wallet{
-				ID:             uuid.New(),
-				Address:        mainWalletAddress,
-				Index:          0,
-				DerivationPath: mainWalletDerivationPath,
-				MetaID:         walletMeta.ID,
-			})
-			if err != nil {
-				return uuid.Nil, err
-			}
-		} else {
-			return uuid.Nil, err
-		}
+	if err := ensureMainWallet(ctx, repositories, walletMeta.ID, mainWalletAddress, mainWalletDerivationPath); err != nil {
+		return uuid.Nil, err
 	}
 
 	return walletMeta.ID, nil
+}
+
+func ensureMainWallet(ctx context.Context, repositories *repositories.Repositories, metaID uuid.UUID, address, derivationPath string) error {
+	existing, err := repositories.Wallet.GetWalletByMetadataIDAndAddress(ctx, metaID, address)
+	if err == nil {
+		return validateMainWallet(existing, metaID, address, derivationPath)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+
+	candidate := &models.Wallet{
+		ID:             uuid.NewSHA1(metaID, []byte("main-wallet")),
+		Address:        address,
+		Index:          0,
+		DerivationPath: derivationPath,
+		MetaID:         metaID,
+	}
+	if err := repositories.Wallet.CreateWallet(ctx, candidate); err == nil {
+		return nil
+	} else if winner, recoveryErr := repositories.Wallet.GetWalletByMetadataIDAndAddress(ctx, metaID, address); recoveryErr == nil {
+		return validateMainWallet(winner, metaID, address, derivationPath)
+	} else {
+		return err
+	}
+}
+
+func validateMainWallet(wallet *models.Wallet, metaID uuid.UUID, address, derivationPath string) error {
+	if wallet == nil || wallet.MetaID != metaID || wallet.Index != 0 ||
+		wallet.Address != address || wallet.DerivationPath != derivationPath {
+		return fmt.Errorf("wallet manager main-wallet record does not match configured derivation")
+	}
+	return nil
 }
 
 // IncrementLastAddressIndex atomically allocates the next address index for a

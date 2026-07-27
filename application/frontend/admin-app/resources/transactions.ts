@@ -11,6 +11,14 @@ async function allowedForSuperAdmin({
   return adminUser.dbUser.role === "superadmin";
 }
 
+// Monetary values stay strings end to end. Converting through Number or
+// parseFloat would round large atomic values and high-precision token amounts.
+export function formatAssetAmount(value: unknown, symbol: unknown): string {
+  const amount = value == null ? "" : String(value);
+  const assetSymbol = symbol == null ? "" : String(symbol).trim();
+  return assetSymbol ? `${amount} ${assetSymbol}` : amount;
+}
+
 export default {
   dataSource: "maindb",
   table: "transactions",
@@ -71,7 +79,7 @@ export default {
     },
     {
       name: "fee",
-      type: AdminForthDataTypes.DECIMAL,
+      type: AdminForthDataTypes.STRING,
       showIn: { show: true },
     },
     {
@@ -102,7 +110,7 @@ export default {
         await Promise.all(response.map(async (record: any) => {
           const token = await adminforth.resource("tokens").get([Filters.EQ("id", record.token_id)]);
           if (token) {
-            record.amount = parseFloat(record.amount).toString() + " " + token.symbol;
+            record.amount = formatAssetAmount(record.amount, token.symbol);
           }
         }));
         return { ok: true };
@@ -113,7 +121,7 @@ export default {
         await Promise.all(response.map(async (record: any) => {
           const token = await adminforth.resource("tokens").get([Filters.EQ("id", record.token_id)]);
           if (token) {
-            record.amount = parseFloat(record.amount).toString() + " " + token.symbol;
+            record.amount = formatAssetAmount(record.amount, token.symbol);
           }
         }));
         return { ok: true };

@@ -11,7 +11,6 @@ import (
 type UTXORepository interface {
 	GetUTXOsByWalletAddresses(ctx context.Context, walletAddresses []string) ([]models.UTXO, error)
 	DeleteUTXOByTxIDWithVout(ctx context.Context, txID string, vout int) error
-	DeleteUTXO(ctx context.Context, utxo *models.UTXO) error
 	CreateUTXO(ctx context.Context, utxo *models.UTXO) error
 	GetBalance(ctx context.Context, address string) (*decimal.Decimal, error)
 }
@@ -44,10 +43,6 @@ func (r *SQLUTXORepository) DeleteUTXOByTxIDWithVout(ctx context.Context, txID s
 		return tx.Model(&models.UTXO{}).Where("transaction_id = ? AND vout = ?", transaction.ID, vout).Delete(&models.UTXO{}).Error
 	})
 	return wrap("delete utxo by tx id and vout", err)
-}
-
-func (r *SQLUTXORepository) DeleteUTXO(ctx context.Context, utxo *models.UTXO) error {
-	return wrap("delete utxo", r.db.WithContext(ctx).Delete(utxo).Error)
 }
 
 func (r *SQLUTXORepository) CreateUTXO(ctx context.Context, utxo *models.UTXO) error {

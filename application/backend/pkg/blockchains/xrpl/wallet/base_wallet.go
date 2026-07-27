@@ -26,6 +26,18 @@ func (w *BaseXRPLWallet) SignTransaction(tx map[string]interface{}) (string, err
 	return txBlob, nil
 }
 
+// SDKWallet exposes the signing wallet so a caller that needs more than
+// SignTransaction returns — the canonical outbound lane needs the transaction
+// hash the SDK computes alongside the blob, which this wrapper discards — can
+// use the SAME derived key rather than re-deriving it from the path and risking
+// the two drifting apart.
+func (w *BaseXRPLWallet) SDKWallet() *xrpl_wallet.Wallet {
+	if w == nil {
+		return nil
+	}
+	return w.wallet
+}
+
 func FromBip32Key(bip32Key *bip32.Key) *xrpl_wallet.Wallet {
 	privKey := strings.ToUpper(hex.EncodeToString(bip32Key.Key))
 	pubKey := strings.ToUpper(hex.EncodeToString(bip32Key.PublicKey().Key))

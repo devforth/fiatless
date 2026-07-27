@@ -1,18 +1,26 @@
 package chains
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
 	"fiatless/internal/applog"
+	tronsync "fiatless/internal/chainsync/tron"
+	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
+	"fiatless/internal/tronoutbound"
+	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
 	"fiatless/internal/walletsync"
 	tron_sync "fiatless/internal/walletsync/tron"
@@ -23,9 +31,11 @@ import (
 )
 
 type tronConfig struct {
-	Mode       config.Mode `env:"MODE, default=testnet"`
-	Mnemonic   string      `env:"TRON_WALLET_MNEMONIC"`
-	Passphrase string      `env:"TRON_WALLET_PASSPHRASE"`
+	// Mode is injected from config.Config before any network-derived value is
+	// read. It deliberately has no env tag: MODE has one process-wide owner.
+	Mode       config.Mode
+	Mnemonic   string `env:"TRON_WALLET_MNEMONIC"`
+	Passphrase string `env:"TRON_WALLET_PASSPHRASE"`
 	// NodeAddress has no static default: the right gRPC endpoint depends on
 	// MODE, so it is resolved per network in nodeAddress().
 	NodeAddress string  `env:"TRON_NODE_ADDRESS"`
@@ -43,6 +53,29 @@ type tronConfig struct {
 	TronscanPageSize  int     `env:"TRONSCAN_PAGE_SIZE, default=50"`
 	TronscanMaxPages  int     `env:"TRONSCAN_MAX_PAGES_PER_RUN, default=5"`
 	TronscanOverlapMS int64   `env:"TRONSCAN_OVERLAP_MS, default=300000"`
+
+	// Canonical Tron runtime (internal/chainsync/tron/runtime). Default OFF.
+	// When enabled the chain composes the canonical live/confirmation/watchdog
+	// lane over the shared machinery in chainsync/scan, and the legacy block
+	// parser must not also run: two writers on one network would double-count.
+	Canonical tronruntime.Config
+
+	// Outbound is the durable Tron withdrawal lane. It requires the canonical
+	// runtime, because an accepted send is settled by the canonical scanner and
+	// by nothing else.
+	Outbound tronoutbound.TaskConfig
+
+	// Sweep is the durable Tron sweep lane: deposit wallets are swept to the
+	// treasury. Like Outbound it requires the canonical runtime, because a sweep
+	// is settled by the canonical scanner and its fee is posted by canonical
+	// ingestion. Unlike Outbound it is NOT required on mainnet -- a deployment
+	// that never sweeps merely leaves balances on deposit addresses, which is a
+	// cost decision, not stuck customer money.
+	Sweep evmsweep.TronSweepTaskConfig
+	// SweepPolicies is the per-asset sweep policy, in the same JSON shape
+	// EVM_SWEEP_POLICIES_JSON uses. It is parsed by the shared strict parser so
+	// the two chains cannot drift into different policy dialects.
+	SweepPoliciesJSON string `env:"TRON_SWEEP_POLICIES_JSON"`
 }
 
 type tronChain struct {
@@ -52,17 +85,35 @@ type tronChain struct {
 
 	engine *walletsync.Engine
 	source walletsync.Source
+
+	// node is the error-returning canonical view of the gRPC client. bundle is
+	// the composed canonical runtime, non-nil only after a successful Provision.
+	node   *tronsync.NodeRPC
+	bundle *tronruntime.Bundle
+
+	// grpcClient is retained for the outbound lane, which needs the raw
+	// broadcast call the ingestion view deliberately does not expose.
+	grpcClient       *tron_grpc.TronClient
+	withdrawalWorker *tronoutbound.Worker
+	sweepWorker      *evmsweep.TronSweepWorker
 }
 
 func (c *tronChain) Name() string { return "Tron" }
 
 func (c *tronChain) Config() any { return &c.cfg }
 
+func (c *tronChain) ApplyProcessMode(mode config.Mode) error {
+	return applyProcessMode(&c.cfg.Mode, mode, c.Name())
+}
+
 func (c *tronChain) BlockchainIDs() []uuid.UUID {
 	return []uuid.UUID{constants.GetTronBlockchainID(c.network())}
 }
 
 func (c *tronChain) Init(d Deps) (bool, error) {
+	if err := c.ApplyProcessMode(d.Mode); err != nil {
+		return false, err
+	}
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
@@ -73,6 +124,8 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 		return false, fmt.Errorf("create tron grpc client: %w", err)
 	}
 	client := tron_client.NewTron(grpcClient)
+	c.node = tronsync.NewNodeRPC(grpcClient)
+	c.grpcClient = grpcClient
 
 	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), client, d.Repos, c.network())
 	if err := c.manager.Init(); err != nil {
@@ -80,6 +133,208 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	}
 	c.initWalletSync(d)
 	return true, nil
+}
+
+// Provision composes and provisions the canonical Tron runtime when
+// TRON_CANONICAL_ENABLED is set. It runs after Init and before any worker
+// starts, satisfying chains.Provisioner, and is idempotent.
+//
+// Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
+// than falling back to the legacy parser, because the two disagree about what a
+// deposit is and running both would double-count.
+func (c *tronChain) Provision(ctx context.Context) error {
+	if !c.cfg.Canonical.Enabled {
+		return requireCanonicalOnMainnet(
+			"Tron", c.cfg.Mode, c.cfg.Canonical.Enabled, "TRON_CANONICAL_ENABLED")
+	}
+	if c.node == nil {
+		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
+	}
+	config := c.cfg.Canonical
+	if config.Owner == "" {
+		config.Owner = "fiatless-tron"
+	}
+	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
+		BlockchainID: constants.GetTronBlockchainID(c.network()),
+		Reference:    c.canonicalReference(),
+	}, config)
+	if err != nil {
+		return fmt.Errorf("compose canonical Tron runtime: %w", err)
+	}
+	if bundle == nil {
+		return nil
+	}
+	if err := bundle.Provision(ctx); err != nil {
+		return fmt.Errorf("provision canonical Tron runtime: %w", err)
+	}
+
+	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose canonical Tron withdrawal worker: %w", err)
+	}
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
+	}
+	c.bundle = bundle
+	c.withdrawalWorker = worker
+	c.sweepWorker = sweeper
+	return nil
+}
+
+// buildSweepWorker composes the durable Tron sweep lane. It returns (nil, nil)
+// when TRON_SWEEP_ENABLED is unset, which is the default.
+//
+// Unlike the withdrawal worker there is no mainnet requirement. A deployment that
+// never sweeps leaves balances sitting on deposit addresses -- a cost and
+// operational choice, not stuck customer money -- so refusing to start would be
+// imposing a policy rather than preventing a fault.
+func (c *tronChain) buildSweepWorker(
+	networkID uuid.UUID,
+) (*evmsweep.TronSweepWorker, error) {
+	reference := c.canonicalReference()
+	policies, enabled, err := resolveTronSweepPolicies(
+		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
+	}
+	if !enabled {
+		return nil, nil
+	}
+	if c.grpcClient == nil {
+		return nil, errors.New("Tron sweeping requires an initialized node client")
+	}
+	config := c.cfg.Sweep
+	if config.Owner == "" {
+		config.Owner = "fiatless-tron-sweep"
+	}
+
+	node, err := evmsweep.NewTronSweepNode(c.grpcClient)
+	if err != nil {
+		return nil, err
+	}
+	observation, err := evmsweep.NewTronObservationNetwork(
+		networkID, reference, tronSweepProviderID, node,
+	)
+	if err != nil {
+		return nil, err
+	}
+	// The fee policy digest is DERIVED from the fee model, not configured. See
+	// evmsweep.TronFeePolicyDigest for why a configured one would go stale
+	// against the constants it claims to describe.
+	planning, err := evmsweep.NewTronPlanningNetwork(
+		networkID, reference, tronSweepProviderID, node,
+		evmsweep.TronFeePolicyDigest(),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	store, err := evmsweep.NewStore(c.deps.DB, policies)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := NewTronSweepSourceSignerResolver(
+		networkID, wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase),
+	)
+	if err != nil {
+		return nil, err
+	}
+	executions, err := evmsweep.NewTronExecutionStore(c.deps.DB, policies, resolver)
+	if err != nil {
+		return nil, err
+	}
+	// The broadcaster is a SEPARATE value from the node above, and deliberately
+	// so: TronSweepNode cannot broadcast by construction, which is what stops an
+	// observation or fee-quote path from moving money even by mistake.
+	return evmsweep.NewTronSweepWorker(
+		store, executions, observation, planning,
+		tronoutbound.NewNodeRPC(c.grpcClient), config.WorkerConfig(),
+	)
+}
+
+// buildWithdrawalWorker binds the treasury key and the node's broadcast call to
+// the durable outbound state machine. It returns (nil, nil) when Tron
+// withdrawals are switched off, which is the default.
+//
+// Mainnet is the exception: a canonical Tron deployment that accepts withdrawal
+// requests but cannot execute them would queue real customer money forever, so
+// the omission is refused at startup rather than discovered later.
+func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Worker, error) {
+	if !c.cfg.Outbound.Enabled {
+		if c.cfg.Mode == config.ModeMainnet {
+			return nil, errors.New(
+				"mainnet Tron requires TRON_OUTBOUND_ENABLED=true alongside the canonical runtime")
+		}
+		return nil, nil
+	}
+	if c.grpcClient == nil {
+		return nil, errors.New("Tron withdrawals require an initialized node client")
+	}
+	store, err := tronoutbound.NewStore(c.deps.DB)
+	if err != nil {
+		return nil, err
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("load Tron treasury wallet: %w", err)
+	}
+	signer, err := tronoutbound.NewKeySigner(mainWallet.GetPrivateKey())
+	if err != nil {
+		return nil, err
+	}
+	owner := c.cfg.Outbound.Owner
+	if owner == "" {
+		owner = "fiatless-tron-outbound"
+	}
+	return tronoutbound.NewWorker(
+		store, tronoutbound.NewNodeRPC(c.grpcClient), signer,
+		tronoutbound.WorkerConfig{
+			Owner: owner, NetworkIDs: []uuid.UUID{networkID},
+			LeaseDuration:    c.cfg.Outbound.LeaseDuration,
+			ExpirationWindow: c.cfg.Outbound.ExpirationWindow,
+			MaximumFeeSun:    big.NewInt(c.cfg.Outbound.MaximumFeeSun),
+			FeeLimitSun:      c.cfg.Outbound.FeeLimitSun,
+			RetryDelay:       c.cfg.Outbound.RetryDelay,
+			ProviderID:       "tron-grpc",
+		})
+}
+
+// ValidateTasks proves that canonical mode owns Tron's schedule exactly. The
+// hazard it exists to catch is the legacy block parser or the Tronscan wallet
+// sync still being scheduled beside the canonical scanner: all three write
+// deposits for the same network on different models, so any overlap
+// double-counts real money.
+func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
+	if !c.cfg.Canonical.Enabled {
+		return nil
+	}
+	if c.bundle == nil || !c.bundle.Ready() {
+		return errors.New("canonical Tron runtime is not provisioned")
+	}
+	expected := canonicalScannerTasks("tron", c.bundle.NetworkID().String())
+	// Both lanes name their own loops. Restating them here is how one goes
+	// missing: this check listed only broadcast and recovery while the
+	// withdrawal lane grew a settlement loop, which would have refused every
+	// canonical Tron start the moment withdrawals were switched on.
+	if c.withdrawalWorker != nil {
+		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
+	}
+	if c.sweepWorker != nil {
+		expected = append(expected, evmsweep.TronSweepTaskNames()...)
+	}
+	return validateCanonicalTaskCoverage("Tron", provided, expected)
+}
+
+// canonicalReference maps the process mode's Tron network to its CAIP-2
+// reference. It is written to an immutable runtime-identity row, so a wrong
+// value is not correctable in place.
+func (c *tronChain) canonicalReference() string {
+	if c.network() == models.TronMainnet {
+		return tronruntime.MainnetReference
+	}
+	return tronruntime.NileReference
 }
 
 // initWalletSync builds the Tronscan history source for this Tron blockchain
@@ -132,6 +387,25 @@ func (c *tronChain) RegisterRoutes(router *mux.Router) {
 	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory, backfill).Register(router)
 }
 
+func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
+	networkID := constants.GetTronBlockchainID(c.network())
+	allocator, err := walletallocation.NewManagerAllocator(
+		networkID,
+		"tron_base58check",
+		func(ctx context.Context, id uuid.UUID) (string, error) {
+			wallet, err := c.manager.CreateWalletWithID(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			return wallet.GetAddress().String(), nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return []*walletallocation.ManagerAllocator{allocator}, nil
+}
+
 // scheduleBackfill launches the one-time history download for a freshly
 // created Tron wallet. Best-effort: on failure the recurring sync task picks
 // the wallet up on its next cycle.
@@ -179,6 +453,20 @@ func (c *tronChain) tronscanBaseURL() string {
 }
 
 func (c *tronChain) Tasks() []tasks.Task {
+	// Canonical mode owns ingestion end to end. The legacy block parser and the
+	// Tronscan wallet sync are deliberately not scheduled alongside it: both
+	// write deposits for the same network on a different model, and running
+	// either concurrently would double-count.
+	if c.bundle != nil {
+		out := c.bundle.Tasks()
+		if c.withdrawalWorker != nil {
+			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
+		}
+		if c.sweepWorker != nil {
+			out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
+		}
+		return out
+	}
 	out := []tasks.Task{
 		c.deps.TaskFactory.CreateTronBlocksTask(constants.GetTronBlockchainID(c.network()), 1*time.Hour, 30*time.Second, c.manager, c.deps.Repos),
 	}
