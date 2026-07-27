@@ -17,7 +17,12 @@ import { fileURLToPath } from "url";
 import path from "path";
 import { initInternalApi } from "./api/fiatless.js";
 import { initSweepingFlowApi } from "./api/sweepingFlow.js";
-import { bootstrapAdminUser } from "./bootstrapAdmin.js";
+import { randomBytes } from "node:crypto";
+import {
+  bootstrapAdminUser,
+  describeGeneratedCredential,
+  generateBootstrapPassword,
+} from "./bootstrapAdmin.js";
 import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
 
 const ADMIN_BASE_URL = "/admin";
@@ -154,12 +159,17 @@ async function startAdminApp(): Promise<void> {
   const port = 3500;
 
   await admin.discoverDatabases();
-  await bootstrapAdminUser({
+  const bootstrap = await bootstrapAdminUser({
     users: admin.resource("admin_users"),
     environment: process.env,
     mode: appMode,
     hashPassword: AdminForth.Utils.generatePasswordHash,
+    generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
   });
+  const reveal = describeGeneratedCredential(bootstrap);
+  if (reveal) {
+    console.log(reveal);
+  }
 
   await admin.bundleNow({
     hotReload: process.env.NODE_ENV === "development",

@@ -47,6 +47,13 @@ Run the repository's testnet-only stack with:
 docker compose -f application/deploy/local/compose.yml up --build
 ```
 
+The admin console listens on http://127.0.0.1:3500. On first boot — when
+`admin_users` is still empty — it mints a superadmin credential and prints it
+once, in a banner in the `admin` service's logs. Store it then: only its hash
+is kept. Set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD`
+together to own that credential yourself instead; a mainnet deployment must,
+because it never mints one.
+
 The stack provisions four fixed PostgreSQL roles before applying migrations:
 `fiatless_schema_owner` runs migrations, `fiatless_runtime` serves the API,
 `fiatless_admin` serves AdminForth, and the dormant `fiatless_sweep_writer`

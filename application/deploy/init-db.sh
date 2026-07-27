@@ -30,7 +30,13 @@ export FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true
 # Check if PostgreSQL is initialized
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
   echo "Initializing PostgreSQL database..."
-  su postgres -c 'initdb -D "$PGDATA"'
+  # initdb defaults every method to `trust`, which nullifies migration 24: the
+  # four least-privilege roles it verifies are meaningless when any local
+  # connection may claim any of them without a password. TCP (how the API,
+  # AdminForth and migrations all connect) therefore demands scram-sha-256;
+  # the Unix socket uses peer, so the OS postgres user still administers the
+  # cluster without a password and role bootstrap below keeps working.
+  su postgres -c 'initdb -D "$PGDATA" --auth-local=peer --auth-host=scram-sha-256'
 fi
 
 # Start PostgreSQL

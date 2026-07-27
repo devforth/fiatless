@@ -62,17 +62,64 @@ export interface BootstrapAdminOptions {
   environment: AdminBootstrapEnvironment;
   mode: AdminBootstrapMode;
   hashPassword(password: string): Promise<string>;
+  /**
+   * Supplied only by the process entrypoint. When present and the stack is
+   * testnet with no configured credential, the first boot mints one and
+   * returns it for a single reveal.
+   */
+  generatePassword?(): string;
 }
 
 export type BootstrapAdminResult =
   | { status: "existing"; userCount: number }
-  | { status: "created"; email: string };
+  | { status: "created"; email: string; generatedPassword?: string };
+
+/**
+ * The default identity for an unconfigured testnet stack. Its local part is
+ * deliberately not a substring any generated password can contain — see
+ * generateBootstrapPassword.
+ */
+export const DEFAULT_TESTNET_BOOTSTRAP_EMAIL = "admin@fiatless.local";
+
+/**
+ * Generates a bootstrap credential that the strength rules above provably
+ * accept, whatever the admin's email is.
+ *
+ * Hexadecimal is not an aesthetic choice: the alphabet is 0-9a-f, so the
+ * output cannot contain "admin", "password" or any other weak marker built
+ * from letters outside that range, and cannot collide with an email local
+ * part containing them. A base64 credential would satisfy the rules only
+ * probabilistically, and would fail a boot roughly once in millions — the
+ * worst failure rate to debug.
+ */
+export function generateBootstrapPassword(randomBytes: (size: number) => Uint8Array): string {
+  const bytes = randomBytes(24);
+  if (bytes.length !== 24) {
+    throw new Error("bootstrap password generation received a short random buffer.");
+  }
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function requireBootstrapCredentials(
   environment: AdminBootstrapEnvironment,
-): { email: string; password: string } {
-  const email = environment[BOOTSTRAP_EMAIL_ENV]?.trim();
-  const password = environment[BOOTSTRAP_PASSWORD_ENV];
+  mode: AdminBootstrapMode,
+  generatePassword: (() => string) | undefined,
+): { email: string; password: string; generated: boolean } {
+  const configuredEmail = environment[BOOTSTRAP_EMAIL_ENV]?.trim();
+  const configuredPassword = environment[BOOTSTRAP_PASSWORD_ENV];
+
+  // A testnet stack with no configuration at all must still reach a usable
+  // admin — an operator who cannot log in has no way to fix anything. Mainnet
+  // stays fail-closed: an auto-generated production credential would have to be
+  // revealed through the logs, which is not a channel a real deployment should
+  // be handed its superadmin password over.
+  const mayGenerate =
+    mode === "testnet" &&
+    generatePassword !== undefined &&
+    (configuredPassword === undefined || configuredPassword.length === 0);
+
+  const email = configuredEmail || (mayGenerate ? DEFAULT_TESTNET_BOOTSTRAP_EMAIL : configuredEmail);
+  const password = mayGenerate ? generatePassword!() : configuredPassword;
 
   if (!email || password === undefined || password.length === 0) {
     throw new Error(
@@ -85,7 +132,7 @@ function requireBootstrapCredentials(
   if (password !== password.trim()) {
     throw new Error(`${BOOTSTRAP_PASSWORD_ENV} must not have leading or trailing whitespace.`);
   }
-  return { email, password };
+  return { email, password, generated: mayGenerate };
 }
 
 function assertStrongBootstrapPassword(
@@ -120,6 +167,7 @@ export async function bootstrapAdminUser({
   environment,
   mode,
   hashPassword,
+  generatePassword,
 }: BootstrapAdminOptions): Promise<BootstrapAdminResult> {
   const userCount = await users.count();
   if (!Number.isSafeInteger(userCount) || userCount < 0) {
@@ -129,7 +177,7 @@ export async function bootstrapAdminUser({
     return { status: "existing", userCount };
   }
 
-  const { email, password } = requireBootstrapCredentials(environment);
+  const { email, password, generated } = requireBootstrapCredentials(environment, mode, generatePassword);
   assertStrongBootstrapPassword(email, password, mode);
 
   const passwordHash = await hashPassword(password);
@@ -148,5 +196,31 @@ export async function bootstrapAdminUser({
     );
   }
 
-  return { status: "created", email };
+  return generated ? { status: "created", email, generatedPassword: password } : { status: "created", email };
+}
+
+/**
+ * The one-time reveal of a credential the process minted itself. It returns
+ * null for an operator-supplied password: that secret is already held
+ * somewhere the operator manages, and echoing it into the logs would leak it
+ * to every log consumer for no benefit.
+ */
+export function describeGeneratedCredential(result: BootstrapAdminResult): string | null {
+  if (result.status !== "created" || !result.generatedPassword) {
+    return null;
+  }
+  return [
+    "",
+    "═".repeat(72),
+    "  FIATLESS — first boot: a superadmin was created with a generated password.",
+    "  This is shown ONCE. Store it now; it is not recoverable from the database.",
+    "",
+    `    email:    ${result.email}`,
+    `    password: ${result.generatedPassword}`,
+    "",
+    "  Change it after signing in, or set ADMINFORTH_BOOTSTRAP_EMAIL and",
+    "  ADMINFORTH_BOOTSTRAP_PASSWORD to own the credential yourself.",
+    "═".repeat(72),
+    "",
+  ].join("\n");
 }

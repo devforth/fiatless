@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
   bootstrapAdminUser,
+  describeGeneratedCredential,
+  generateBootstrapPassword,
+  DEFAULT_TESTNET_BOOTSTRAP_EMAIL,
   type AdminBootstrapRecord,
   type AdminBootstrapUsers,
 } from "./bootstrapAdmin.js";
@@ -126,4 +131,111 @@ test("explicit strong values create exactly one superadmin with the injected has
       role: "superadmin",
     },
   ]);
+});
+
+test("an unconfigured testnet stack mints a credential and reveals it exactly once", async () => {
+  const fixture = usersFixture(0);
+
+  const result = await bootstrapAdminUser({
+    users: fixture.users,
+    environment: {},
+    mode: "testnet",
+    async hashPassword(password) {
+      return `hashed:${password}`;
+    },
+    generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+  });
+
+  assert.equal(result.status, "created");
+  assert.equal(fixture.records.length, 1);
+  assert.equal(fixture.records[0].email, DEFAULT_TESTNET_BOOTSTRAP_EMAIL);
+  assert.equal(fixture.records[0].role, "superadmin");
+  if (result.status !== "created" || !result.generatedPassword) {
+    throw new Error("a generated credential must be returned for the one-time reveal");
+  }
+  // The hash stored is the hash OF the revealed password: an operator can
+  // actually sign in with what the banner printed.
+  assert.equal(fixture.records[0].password_hash, `hashed:${result.generatedPassword}`);
+
+  const reveal = describeGeneratedCredential(result);
+  assert.ok(reveal && reveal.includes(result.generatedPassword));
+  assert.ok(reveal.includes(DEFAULT_TESTNET_BOOTSTRAP_EMAIL));
+});
+
+test("mainnet never mints its own superadmin credential", async () => {
+  const fixture = usersFixture(0);
+
+  await assert.rejects(
+    bootstrapAdminUser({
+      users: fixture.users,
+      environment: {},
+      mode: "mainnet",
+      async hashPassword() {
+        return "unused";
+      },
+      generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    }),
+    /requires explicit ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD/,
+  );
+  assert.equal(fixture.records.length, 0);
+});
+
+test("an operator-supplied credential is never echoed to the logs", async () => {
+  const fixture = usersFixture(0);
+
+  const result = await bootstrapAdminUser({
+    users: fixture.users,
+    environment: {
+      ADMINFORTH_BOOTSTRAP_EMAIL: "owner@example.com",
+      ADMINFORTH_BOOTSTRAP_PASSWORD: "Unique-Generated-Secret-42",
+    },
+    mode: "testnet",
+    async hashPassword(password) {
+      return `hashed:${password}`;
+    },
+    generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+  });
+
+  assert.deepEqual(result, { status: "created", email: "owner@example.com" });
+  assert.equal(describeGeneratedCredential(result), null);
+});
+
+test("every generated credential satisfies the strength rules it must pass", async () => {
+  // The generator's alphabet is what makes this deterministic rather than
+  // lucky: hex cannot contain "admin", so it can never collide with the
+  // default email's local part. Iterating proves the property holds for real
+  // randomness rather than for one hand-picked sample.
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const fixture = usersFixture(0);
+    const result = await bootstrapAdminUser({
+      users: fixture.users,
+      environment: {},
+      mode: "testnet",
+      async hashPassword(password) {
+        return `hashed:${password}`;
+      },
+      generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),
+    });
+    assert.equal(result.status, "created");
+    assert.equal(fixture.records.length, 1);
+  }
+});
+
+test("the shipped compose stack ships no bootstrap password of its own", () => {
+  // The compose defaults once paired admin@fiatless.local with a password
+  // containing "admin", which the identity rule above rejects — so the
+  // documented `docker compose up` never created an administrator at all.
+  const compose = readFileSync(
+    new URL("../../deploy/local/compose.yml", import.meta.url),
+    "utf8",
+  );
+  const passwordDefault = compose.match(
+    /ADMINFORTH_BOOTSTRAP_PASSWORD:\s*\$\{ADMINFORTH_BOOTSTRAP_PASSWORD:-([^}]*)\}/,
+  );
+  assert.ok(passwordDefault, "compose must still declare ADMINFORTH_BOOTSTRAP_PASSWORD");
+  assert.equal(
+    passwordDefault[1],
+    "",
+    "compose must not ship a default admin password: an empty value makes first boot mint and reveal one",
+  );
 });

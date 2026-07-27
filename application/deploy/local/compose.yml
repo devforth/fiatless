@@ -95,10 +95,14 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://fiatless_admin:${FIATLESS_ADMIN_PASSWORD:-fiatless-admin-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable
       ADMINFORTH_SECRET: ${ADMINFORTH_SECRET:-local-development-secret-change-me}
-      # Testnet-only bootstrap. Production deployments must inject unique
-      # secret-store values and remove them after the first administrator exists.
-      ADMINFORTH_BOOTSTRAP_EMAIL: ${ADMINFORTH_BOOTSTRAP_EMAIL:-admin@fiatless.local}
-      ADMINFORTH_BOOTSTRAP_PASSWORD: ${ADMINFORTH_BOOTSTRAP_PASSWORD:-local-development-admin-change-me}
+      # Deliberately empty: an unset password makes first boot mint a strong
+      # credential and print it once (bootstrapAdmin.ts). The previous shipped
+      # default paired admin@fiatless.local with a password containing "admin",
+      # which the strength rules reject, so this stack never created an
+      # administrator. Production injects both values from a secret store and
+      # removes them once the first administrator exists.
+      ADMINFORTH_BOOTSTRAP_EMAIL: ${ADMINFORTH_BOOTSTRAP_EMAIL:-}
+      ADMINFORTH_BOOTSTRAP_PASSWORD: ${ADMINFORTH_BOOTSTRAP_PASSWORD:-}
       FIATLESS_BASE_URL: http://fiatless:8080
       # Server-only credential. Never rename this to a VITE_* variable.
       FIATLESS_API_KEY: fiatless-local-admin-key
