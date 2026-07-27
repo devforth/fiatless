@@ -312,10 +312,21 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, processed_position,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100,
-			now(), now(), false, 1, 0, now(), now())`,
+		) VALUES (?, ?, ?, ?, 1, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0,
+			NULL, now(), false, 1, 0, now(), now())`,
 		txID, blockchainID, txHash, blockID, blockHash,
 		policyID, version, required, required)
+	// Confirm it the way the worker does, with an UPDATE. canonicality_generation
+	// is database-owned and only advances on a real state TRANSITION, so a row
+	// inserted straight into `confirmed` has generation 0 — a state production
+	// never produces, and one the outbox rightly refuses to describe.
+	mustExec(t, db, `
+		UPDATE chain_transactions
+		   SET state = 'confirmed', confirmed_at = now(),
+		       current_confirmation_count = required_confirmation_count,
+		       remaining_confirmation_count = 0, progress_percent = 100,
+		       confirmation_calculated_at = now(), updated_at = now()
+		 WHERE id = ?`, txID)
 	mustExec(t, db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash,
@@ -347,5 +358,49 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		db: db, blockchainID: blockchainID, assetID: assetID,
 		transactionID: txID, ownedEffectID: ownedEffectID,
 		depositAddress: depositAddress,
+	}
+}
+
+// TestALateLinkedProjectIsAlsoNotified. The credit alone is not the whole
+// obligation: the confirmation event was emitted when the transaction
+// confirmed, for whoever was visible THEN, so a project whose ownership link
+// arrived afterwards got the money in its ledger and no notification that
+// anything happened. Re-emitting is safe because the outbox deduplicates per
+// transaction, status, scope and project.
+func TestALateLinkedProjectIsAlsoNotified(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	processor, err := NewProcessor(fixture.db, "late-link-notify-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkTransactionToProject(t, fixture)
+
+	if err := processor.ProcessNext(
+		t.Context(), fixture.blockchainID, lateLinkStream,
+	); err != nil {
+		t.Fatalf("materialize after the link appeared: %v", err)
+	}
+
+	var events int64
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'
+	`, fixture.transactionID.String()).Scan(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if events != 1 {
+		t.Fatalf("the late-linked project has %d confirmation events, want exactly 1", events)
+	}
+
+	// Running again must not emit a second one.
+	_ = processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream)
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'
+	`, fixture.transactionID.String()).Scan(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if events != 1 {
+		t.Fatalf("a second pass emitted %d events, want the outbox to deduplicate", events)
 	}
 }

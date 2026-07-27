@@ -508,7 +508,14 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
-	return nil
+	// A project whose ownership link arrived after confirmation has just been
+	// credited, and would otherwise never be told: the confirmation event was
+	// emitted when the transaction confirmed, for whoever was visible THEN.
+	// Re-emitting is safe because the outbox deduplicates per transaction,
+	// status, scope and project, so everyone who already has the event keeps
+	// exactly one.
+	return p.appendStatusOutbox(
+		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
 
 func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.ProjectAssetAccount, error) {
