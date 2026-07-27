@@ -353,7 +353,10 @@ func assertRepeatedReorgOutbox(
 			"chain-transaction:%s:%s:%s:canonicality-generation:%d:%s",
 			transactionID, status, blockHash, generation, projectID,
 		)
-		var payload map[string]string
+		// The payload is no longer uniformly stringly-typed: confirmation events
+		// carry an `amounts` array so a merchant can reconcile from the event
+		// alone, so the coordinates are read out of a generic object.
+		var payload map[string]any
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			t.Fatal(err)
 		}

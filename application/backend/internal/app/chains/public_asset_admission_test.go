@@ -194,13 +194,18 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 	}
 }
 
-// TestSolanaAdvertisesSPLDepositsWithoutSPLWithdrawals.
+// TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches.
 //
-// The Solana decoder binds SPL, but solanaoutbound's claim query selects
-// asset.standard = 'native' alone. A capability that copied the native row onto
-// SPL would admit a withdrawal no lane can ever claim, leaving customer money
-// queued with nothing failing.
-func TestSolanaAdvertisesSPLDepositsWithoutSPLWithdrawals(t *testing.T) {
+// This test used to assert deposit-only, because solanaoutbound's claim query
+// selected asset.standard = 'native' alone and advertising SPL withdrawals
+// would have admitted money no lane could claim. That query now reads
+// `standard IN ('native','solana_spl')` and the signer builds TransferChecked,
+// so the capability follows the lane: withdrawals are advertised exactly when
+// this replica composed a worker that can execute them.
+//
+// The direction that matters has not changed — the capability must never
+// promise more than the lane delivers — only which side of it SPL sits on.
+func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	chain := &solanaChain{
 		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
 		withdrawalWorker: &solanaoutbound.Worker{},
@@ -211,8 +216,8 @@ func TestSolanaAdvertisesSPLDepositsWithoutSPLWithdrawals(t *testing.T) {
 			continue
 		}
 		found = true
-		if !capability.DepositEnabled || capability.WithdrawalEnabled {
-			t.Fatalf("SPL capability = %#v, want deposit-only", capability)
+		if !capability.DepositEnabled || !capability.WithdrawalEnabled {
+			t.Fatalf("SPL capability = %#v, want deposit and withdrawal with a composed worker", capability)
 		}
 	}
 	if !found {

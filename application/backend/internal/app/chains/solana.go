@@ -472,9 +472,17 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 		{
-			NetworkID:      networkID,
-			Standard:       models.AssetStandardSolanaSPL,
-			DepositEnabled: true,
+			NetworkID: networkID,
+			Standard:  models.AssetStandardSolanaSPL,
+			// The same worker signs both standards, so a composed lane can pay
+			// out an SPL token exactly as it pays out SOL. Leaving this at its
+			// zero value made the whole SPL withdrawal path unreachable:
+			// admission ANDs this capability with the database flag, and
+			// CreateQueuedWithdrawal is the only writer of withdrawals rows, so
+			// no SPL withdrawal could ever be created however the operator
+			// configured the chain.
+			DepositEnabled:    true,
+			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}
 }
