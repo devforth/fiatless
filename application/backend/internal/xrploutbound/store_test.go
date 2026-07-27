@@ -266,11 +266,12 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 
 // TestARejectedSendRequeuesForTheSameSequence.
 //
-// Re-signing is safe on XRPL because the sequence is a nonce the network
-// enforces: two transactions bearing it are mutually exclusive. So a failed send
-// requeues immediately with no recovery lane — and migration 44 is what decides
-// whether the retry may proceed, by admitting the same sequence and refusing a
-// different one while the old window is open.
+// A rejection is the one answer that establishes something: the transaction can
+// never apply as written and nothing consumed the sequence. So it requeues
+// immediately — no park, no waiting for a window — and the retry re-reads the
+// same sequence, which migration 44 admits because the two are mutually
+// exclusive on chain. An unanswered submit establishes none of that and parks
+// instead; see TestAnAmbiguousSendParksInsteadOfRequeueing.
 func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)

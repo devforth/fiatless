@@ -43,6 +43,11 @@ $$;
 -- below encode exactly that: a second intent is admitted when it REUSES the
 -- sequence (the chain will pick one), or when the previous one is provably dead
 -- (its ledger has passed and no transaction carries its hash).
+--
+-- BOTH halves of that proof are enforced in SQL. Window closure alone says only
+-- that no NEW inclusion can occur; it says nothing about one that already
+-- happened, and a signing that follows a landed transaction necessarily carries
+-- a different sequence — which is a second payment for one obligation.
 
 CREATE TABLE public.xrpl_transaction_intents (
     signed_transaction_intent_id UUID PRIMARY KEY,
@@ -138,6 +143,119 @@ BEFORE UPDATE OR DELETE ON public.xrpl_transaction_intents
 FOR EACH ROW
 EXECUTE FUNCTION public.reject_xrpl_transaction_intent_mutation();
 
+-- ── The absence proof ──────────────────────────────────────────────────────
+--
+-- "The window closed" is not "the transaction never happened". A submit whose
+-- outcome was never learned may be sitting in rippled's queue and can still
+-- validate at any ledger up to its LastLedgerSequence, so the only durable
+-- evidence that it did not land is that nothing on chain carries its hash.
+--
+-- Both halves are read from ingested state, never from a clock:
+--
+--   1. the canonical XRPL lane has INGESTED past every intent's window.
+--      next_position is the next ledger to scan, so the chain is ingested
+--      through next_position - 1. A freshness test ("the scanner ran recently")
+--      answers a different question and would call a live transaction dead
+--      whenever the scanner is merely running behind.
+--   2. no chain transaction carries any of those intents' hashes. Any state
+--      counts: a transaction in a validated ledger consumed its sequence
+--      whether it succeeded or claimed only a fee.
+--
+-- Requiring at least one XRPL intent is what scopes this to this chain — a
+-- withdrawal with no intent at all would satisfy both halves vacuously.
+CREATE FUNCTION public.xrpl_signed_send_is_provably_absent(
+    checked_withdrawal_id UUID,
+    checked_blockchain_id UUID
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = pg_catalog, public
+AS $$
+    SELECT EXISTS (
+               SELECT 1
+                 FROM public.xrpl_transaction_intents AS intent
+                WHERE intent.withdrawal_id = checked_withdrawal_id
+                  AND intent.blockchain_id = checked_blockchain_id
+           )
+       AND NOT EXISTS (
+               SELECT 1
+                 FROM public.xrpl_transaction_intents AS intent
+                WHERE intent.withdrawal_id = checked_withdrawal_id
+                  AND intent.blockchain_id = checked_blockchain_id
+                  AND NOT EXISTS (
+                          SELECT 1
+                            FROM public.chain_sync_checkpoints AS checkpoint
+                           WHERE checkpoint.blockchain_id = intent.blockchain_id
+                             AND checkpoint.stream = 'live:xrpl:canonical:v1'
+                             AND checkpoint.next_position > intent.last_ledger_sequence
+                      )
+           )
+       AND NOT EXISTS (
+               SELECT 1
+                 FROM public.signed_transaction_intents AS signed
+                 JOIN public.chain_transactions AS landed
+                   ON landed.blockchain_id = signed.blockchain_id
+                  AND landed.tx_hash = signed.tx_hash
+                WHERE signed.withdrawal_id = checked_withdrawal_id
+                  AND signed.blockchain_id = checked_blockchain_id
+                  AND signed.protocol = 'xrpl'
+           );
+$$;
+
+-- An ambiguous submit parks the withdrawal in `broadcast`, where settlement can
+-- still claim it by hash. Freeing it again is a re-sign at a new sequence, so
+-- the database — not the worker — decides whether that is admissible, and it
+-- admits it on the same proof migration 44 admits a second intent on.
+--
+-- This SUPERSEDES migration 6's definition of the guard. The transition table
+-- is reproduced verbatim; only the final arm is new. Migration 44's rollback
+-- restores migration 6's body.
+CREATE OR REPLACE FUNCTION public.protect_withdrawal_identity_and_lifecycle()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.id IS DISTINCT FROM OLD.id OR
+       NEW.project_id IS DISTINCT FROM OLD.project_id OR
+       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
+       NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
+       NEW.allowlist_revision IS DISTINCT FROM OLD.allowlist_revision OR
+       NEW.source IS DISTINCT FROM OLD.source OR
+       NEW.amount IS DISTINCT FROM OLD.amount OR
+       NEW.raw_amount IS DISTINCT FROM OLD.raw_amount OR
+       NEW.destination_type IS DISTINCT FROM OLD.destination_type OR
+       NEW.destination_address IS DISTINCT FROM OLD.destination_address OR
+       NEW.destination_tag IS DISTINCT FROM OLD.destination_tag OR
+       NEW.destination_memo IS DISTINCT FROM OLD.destination_memo OR
+       NEW.fee_policy IS DISTINCT FROM OLD.fee_policy OR
+       NEW.requested_by IS DISTINCT FROM OLD.requested_by OR
+       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+        RAISE EXCEPTION 'withdrawal command identity is immutable'
+            USING ERRCODE = '55000';
+    END IF;
+
+    IF OLD.status IN ('confirmed', 'failed', 'cancelled') AND NEW IS DISTINCT FROM OLD THEN
+        RAISE EXCEPTION 'terminal withdrawal is immutable'
+            USING ERRCODE = '55000';
+    END IF;
+
+    IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+        (OLD.status = 'queued' AND NEW.status IN ('signing', 'failed', 'cancelled')) OR
+        (OLD.status = 'signing' AND NEW.status IN ('queued', 'broadcast', 'failed')) OR
+        (OLD.status = 'broadcast' AND NEW.status IN ('confirming', 'confirmed', 'failed')) OR
+        (OLD.status = 'confirming' AND NEW.status IN ('confirmed', 'failed')) OR
+        (OLD.status = 'broadcast' AND NEW.status = 'queued' AND
+         public.xrpl_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id))
+    ) THEN
+        RAISE EXCEPTION 'invalid withdrawal status transition % -> %', OLD.status, NEW.status
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 -- ── The single-send rule ───────────────────────────────────────────────────
 
 CREATE FUNCTION public.validate_new_xrpl_transaction_intent()
@@ -156,6 +274,7 @@ DECLARE
     asset_standard TEXT;
     conflicting_intent UUID;
     conflicting_sequence BIGINT;
+    conflicting_hash TEXT;
 BEGIN
     SELECT intent.protocol, intent.withdrawal_id, intent.project_id,
            intent.blockchain_id, intent.chain_asset_id
@@ -237,6 +356,30 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
+    -- The second half of the same rule. A closed window proves only that no NEW
+    -- inclusion can occur; a transaction that ALREADY landed consumed its
+    -- sequence, which is precisely why the account now reports a different one.
+    -- Admitting that signing would pay the withdrawal twice, so the hash decides.
+    SELECT previous.signed_transaction_intent_id, previous.account_sequence,
+           landed.tx_hash
+      INTO conflicting_intent, conflicting_sequence, conflicting_hash
+      FROM public.xrpl_transaction_intents AS previous
+      JOIN public.signed_transaction_intents AS signed
+        ON signed.id = previous.signed_transaction_intent_id
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = signed.blockchain_id
+       AND landed.tx_hash = signed.tx_hash
+     WHERE previous.withdrawal_id = NEW.withdrawal_id
+       AND previous.account_sequence IS DISTINCT FROM NEW.account_sequence
+     LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION
+            'withdrawal % already has signed intent % at sequence % whose transaction % is on chain; a second sequence would pay it twice',
+            NEW.withdrawal_id, conflicting_intent, conflicting_sequence,
+            conflicting_hash
+            USING ERRCODE = '55000';
+    END IF;
+
     RETURN NEW;
 END;
 $$;
@@ -249,6 +392,11 @@ EXECUTE FUNCTION public.validate_new_xrpl_transaction_intent();
 -- ── Role grants ────────────────────────────────────────────────────────────
 
 GRANT SELECT, INSERT ON public.xrpl_transaction_intents TO fiatless_runtime;
+
+-- The recovery lane calls this directly, and the lifecycle guard calls it as
+-- whoever is updating the withdrawal. Both are the runtime.
+GRANT EXECUTE ON FUNCTION
+    public.xrpl_signed_send_is_provably_absent(UUID, UUID) TO fiatless_runtime;
 
 -- NO fiatless_admin grant. AdminForth surfaces no XRPL intent resource, and
 -- TestDatabaseRoleBoundaryMatchesAdminForthResources asserts the admin role reads

@@ -15,23 +15,32 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var ErrNothingToSettle = errors.New("no XRPL withdrawal is ready to settle")
+var (
+	ErrNothingToSettle = errors.New("no XRPL withdrawal is ready to settle")
+	// ErrNothingToRecover covers both "no parked withdrawal" and "parked, but
+	// nothing proves it unsent yet". Neither is an error, and the difference is
+	// not one this worker may act on.
+	ErrNothingToRecover = errors.New("no XRPL withdrawal is provably unsent")
+)
 
 // Broadcast submits the exact signed blob and records what rippled said.
 //
-// # Why a failed send simply requeues, with no recovery lane
+// # Why only a REJECTED send requeues
 //
-// Re-signing is safe here for the same reason it is on Bitcoin, by a different
-// mechanism: the account SEQUENCE is a nonce the network enforces, so two
-// transactions bearing it are mutually exclusive. A retry re-reads account_info,
-// sees the same sequence while the first is unincluded, and signs over it —
-// which migration 44 admits precisely because the chain will pick one.
+// Requeue means re-sign and re-send, and that is safe only against a
+// transaction that is known dead. rippled rejecting a submit says exactly that:
+// the transaction can never apply as written and nothing consumed the sequence,
+// so the retry re-reads the same one — which migration 44 admits precisely
+// because the chain would pick at most one of the two.
 //
-// And if the first DID land, account_info returns a higher sequence, so the
-// retry would carry a different one — which migration 44 refuses while the old
-// window is still open. That refusal is the protection: it stops a second
-// payment. Once the window closes the old transaction is provably dead and a new
-// sequence is admitted. The schema decides all of this; the worker only requeues.
+// An AMBIGUOUS send establishes nothing. The submit may already be queued at the
+// node and can still validate at any ledger up to the signed
+// LastLedgerSequence. A re-signed transaction takes a NEW sequence, so both can
+// validate and the customer is paid twice. So it PARKS in `broadcast`, where an
+// accepted send goes: settlement keys on the intent's hash for `broadcast` rows,
+// so a transaction that does land settles with no further work, and
+// RecoverParked frees the rest once the chain has been ingested past the window
+// with the hash nowhere on it.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -74,7 +83,11 @@ func (s *Store) Broadcast(
 		if result.RowsAffected != 1 {
 			return ErrStateConflict
 		}
-		if outcome == SendAccepted {
+		// Accepted and ambiguous share this branch on purpose: what the node
+		// answered is recorded on the attempt above, and the withdrawal's own
+		// state must describe what could still happen to the money, which for
+		// both is "a signed transaction may be included".
+		if outcome != SendRejected {
 			moved := tx.Exec(`
 				UPDATE withdrawals
 				   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
@@ -110,6 +123,88 @@ func (s *Store) Broadcast(
 		return "", err
 	}
 	return outcome, nil
+}
+
+// RecoverParked returns one parked withdrawal to the queue, and only on proof
+// that nothing it signed reached the chain.
+//
+// # Why a closed window is not on its own the proof
+//
+// Once a ledger at or above an intent's LastLedgerSequence is validated, that
+// transaction can never be included AGAIN — but it says nothing about whether it
+// was already included, and an ambiguous submit is parked precisely because that
+// is the open question. Requeueing on window closure alone would re-sign at a
+// new sequence over a payment that already left.
+//
+// So the predicate is an absence: the canonical lane has ingested past every
+// intent's window, and no chain transaction carries any of their hashes. Both
+// live in xrpl_signed_send_is_provably_absent, which is also what the schema
+// makes the broadcast → queued transition conditional on — this query only
+// chooses which row to offer it.
+//
+// There is deliberately no node call and no freshness window. The ingested
+// ledger index IS the evidence; asking whether the scanner ran recently would
+// answer a different question, and answer it wrongly whenever the scanner is
+// merely behind.
+func (s *Store) RecoverParked(
+	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
+) error {
+	if s == nil || s.db == nil || ctx == nil || owner == "" || len(networkIDs) == 0 {
+		return ErrInvalidStore
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var candidate struct {
+			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+		}
+		result := tx.Raw(`
+			SELECT withdrawal.id AS withdrawal_id
+			  FROM withdrawals AS withdrawal
+			 WHERE withdrawal.blockchain_id IN ?
+			   AND withdrawal.status = 'broadcast'
+			   AND xrpl_signed_send_is_provably_absent(
+			           withdrawal.id, withdrawal.blockchain_id)
+			 ORDER BY withdrawal.broadcast_at
+			 LIMIT 1
+			   FOR UPDATE OF withdrawal SKIP LOCKED
+		`, networkIDs).Scan(&candidate)
+		if result.Error != nil {
+			return fmt.Errorf("find an unsent XRPL transaction: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrNothingToRecover
+		}
+
+		released := tx.Exec(`
+			UPDATE withdrawal_reservations
+			   SET status = 'released',
+			       release_reason_code = 'ledger_window_closed_without_inclusion',
+			       released_by = ?, terminal_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE withdrawal_id = ? AND status = 'active'
+		`, owner, candidate.WithdrawalID)
+		if released.Error != nil {
+			return fmt.Errorf("release the unsent XRPL holds: %w", released.Error)
+		}
+		// tx_hash and broadcast_at go with the status: ck_withdrawals_prebroadcast
+		// refuses a queued withdrawal that still claims a broadcast, and keeping
+		// them would advertise a transaction this proved never existed.
+		requeued := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued',
+			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+			       tx_hash = NULL, broadcast_at = NULL,
+			       last_error = 'ledger_window_closed_without_inclusion',
+			       last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'broadcast'
+		`, retryDelay.Microseconds(), candidate.WithdrawalID)
+		if requeued.Error != nil {
+			return fmt.Errorf("requeue the unsent XRPL withdrawal: %w", requeued.Error)
+		}
+		if requeued.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
+	})
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that

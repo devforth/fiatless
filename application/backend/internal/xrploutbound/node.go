@@ -15,9 +15,12 @@
 //     validated, the transaction can never be included by anyone — Tron's proof
 //     without Tron's clock dependence, because a ledger index cannot drift.
 //
-// So this lane needs neither a reconciliation lane nor a blanket refusal of the
-// second signing. Migration 44 encodes exactly that: a new intent is admitted
-// when it reuses the sequence, or when the previous window has closed.
+// So this lane needs no reconciliation of account state: migration 44 admits a
+// new intent when it reuses the sequence, or when the previous one is provably
+// dead. What neither half supplies is knowledge of WHICH happened when the node
+// never answered, so a send with no answer parks in `broadcast` and RecoverParked
+// frees it against the ingested chain — the window closing is half that proof,
+// the hash's absence is the other half.
 package xrploutbound
 
 import (
@@ -41,9 +44,11 @@ type SendOutcome string
 const (
 	SendAccepted SendOutcome = "accepted"
 	SendRejected SendOutcome = "rejected"
-	// SendAmbiguous means the outcome is unknown. On XRPL this resolves itself:
-	// either the transaction appears in a validated ledger, or its
-	// LastLedgerSequence passes and it is proven never to have happened.
+	// SendAmbiguous means the outcome is unknown. It resolves against the chain,
+	// not against this process: either the transaction appears in a validated
+	// ledger, or the ingested chain passes its LastLedgerSequence without it.
+	// Until one of those happens the withdrawal stays parked, because a re-sign
+	// would carry a second sequence and both could still be included.
 	SendAmbiguous SendOutcome = "ambiguous"
 )
 

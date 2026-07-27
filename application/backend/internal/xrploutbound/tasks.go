@@ -25,25 +25,27 @@ type TaskConfig struct {
 	FeeDrops int64 `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
 
 	BroadcastPollInterval  time.Duration `env:"XRPL_OUTBOUND_BROADCAST_POLL_INTERVAL, default=5s"`
+	RecoveryPollInterval   time.Duration `env:"XRPL_OUTBOUND_RECOVERY_POLL_INTERVAL, default=30s"`
 	SettlementPollInterval time.Duration `env:"XRPL_OUTBOUND_SETTLEMENT_POLL_INTERVAL, default=10s"`
 	BroadcastTimeout       time.Duration `env:"XRPL_OUTBOUND_BROADCAST_TIMEOUT, default=30s"`
 }
 
-// Tasks returns the two durable loops: sign-and-send, and settlement.
+// Tasks returns the three durable loops: sign-and-send, recovery, and settlement.
 //
-// # Why there is no recovery loop
+// # What the recovery loop is for, given XRPL has a nonce
 //
-// XRPL is the only chain here with BOTH protections. The sequence is a nonce the
-// network enforces, so a retry that reuses it is mutually exclusive with the
-// original — which means a failed send can requeue immediately, inside Broadcast,
-// with no sweep to write. And if the first DID land, the account's sequence has
-// advanced, so the retry would carry a different one and migration 44 refuses it
-// until the old ledger window closes. The database decides; no loop needed.
+// The sequence makes a RE-SIGN safe: two transactions bearing it are mutually
+// exclusive, so a rejected send requeues inside Broadcast with nothing to undo.
+// What the sequence cannot do is tell this process which of the two happened
+// when the node never answered — and a re-sign then carries a NEW sequence,
+// which is a second includable transaction. So an ambiguous send parks, and this
+// loop is what frees it, on the absence proof rather than on a timer.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
 	broadcast := config.BroadcastPollInterval
+	recovery := config.RecoveryPollInterval
 	settlement := config.SettlementPollInterval
 	return []tasks.Task{
 		{
@@ -52,10 +54,27 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 			CycleDelay: &broadcast, Do: w.ProcessNext,
 		},
 		{
+			Name: "canonical-xrpl-withdrawal-recovery", Timeout: time.Minute,
+			CycleDelay: &recovery, Do: w.RecoverParked,
+		},
+		{
 			Name: "canonical-xrpl-withdrawal-settlement", Timeout: time.Minute,
 			CycleDelay: &settlement, Do: w.SettleNext,
 		},
 	}
+}
+
+// RecoverParked absorbs the ordinary idle outcome.
+func (w *Worker) RecoverParked(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidWorker
+	}
+	err := w.store.RecoverParked(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
+	if errors.Is(err, ErrNothingToRecover) {
+		return nil
+	}
+	return err
 }
 
 // SettleNext absorbs the ordinary idle outcome.

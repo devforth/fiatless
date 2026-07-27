@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	xrpl_routes "fiatless/internal/routes/xrpl"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
@@ -298,6 +299,31 @@ func (c *xrplChain) network() models.XRPLNetwork {
 	}
 	return models.XRPLTestnet
 }
+
+// PublicAssetCapabilities reports what THIS process composed for XRPL, which is
+// the only thing the public API may admit money for.
+//
+// It reads composed values, never configuration. On mainnet
+// XRPL_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so
+// mainnet XRPL advertises deposit-only truthfully.
+//
+// Native is the only standard on any axis: the XRPL decoder emits XRP effects
+// alone and xrploutbound's claim query admits asset.standard = 'native', so an
+// issued currency is invisible to both halves. See
+// chainsync/xrpl/runtimeassets for why that absence is the safety mechanism.
+func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
+	if c.bundle == nil {
+		return nil
+	}
+	return []repositories.RuntimeAssetCapability{{
+		NetworkID:         constants.GetXRPLBlockchainID(c.network()),
+		Standard:          models.AssetStandardNative,
+		DepositEnabled:    true,
+		WithdrawalEnabled: c.withdrawalWorker != nil,
+	}}
+}
+
+var _ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 
 // signerBinding describes the custody identity this deployment signs XRPL with.
 func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {

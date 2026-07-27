@@ -151,6 +151,7 @@ func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 	expectLoops(t, "xrpl withdrawal",
 		(&xrploutbound.Worker{}).TaskNames(xrploutbound.TaskConfig{}),
 		"canonical-xrpl-withdrawal-broadcast",
+		"canonical-xrpl-withdrawal-recovery",
 		"canonical-xrpl-withdrawal-settlement")
 	expectLoops(t, "solana withdrawal",
 		(&solanaoutbound.Worker{}).TaskNames(solanaoutbound.TaskConfig{}),
