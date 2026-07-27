@@ -89,7 +89,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 					-- watermark column invalidated by triggers on the link
 					-- tables, not a time bound — a time bound reintroduces the
 					-- silent drop for anything older than it.
-					state = 'nonexistent' AND EXISTS (
+					state = 'confirmed' AND EXISTS (
 						SELECT 1
 						FROM (%s) AS owned
 						WHERE NOT EXISTS (
