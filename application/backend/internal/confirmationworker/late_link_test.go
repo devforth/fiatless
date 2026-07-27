@@ -2,6 +2,7 @@ package confirmationworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -402,5 +403,55 @@ func TestALateLinkedProjectIsAlsoNotified(t *testing.T) {
 	}
 	if events != 1 {
 		t.Fatalf("a second pass emitted %d events, want the outbox to deduplicate", events)
+	}
+}
+
+// TestTheConfirmationEventCarriesWhatMoved. A merchant that receives
+// transaction.confirmed and still has to call back to learn the amount is
+// making exactly the round trip the event exists to remove. The amounts are
+// scoped to the receiving project, because two projects can own different
+// effects of one transaction and neither may see the other's.
+func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	processor, err := NewProcessor(fixture.db, "confirmed-payload-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkTransactionToProject(t, fixture)
+	if err := processor.ProcessNext(
+		t.Context(), fixture.blockchainID, lateLinkStream,
+	); err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+
+	var payload string
+	if err := fixture.db.Raw(`
+		SELECT payload::text FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'
+	`, fixture.transactionID.String()).Scan(&payload).Error; err != nil {
+		t.Fatal(err)
+	}
+	if payload == "" {
+		t.Fatal("no confirmation event was emitted")
+	}
+	var decoded struct {
+		Amounts []struct {
+			ChainAssetID string `json:"chain_asset_id"`
+			Amount       string `json:"amount"`
+		} `json:"amounts"`
+	}
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatalf("payload is not decodable: %v (%s)", err, payload)
+	}
+	if len(decoded.Amounts) != 1 {
+		t.Fatalf("payload carries %d amounts, want the one owned effect: %s",
+			len(decoded.Amounts), payload)
+	}
+	if decoded.Amounts[0].ChainAssetID != fixture.assetID.String() {
+		t.Fatalf("payload names asset %s, want %s",
+			decoded.Amounts[0].ChainAssetID, fixture.assetID)
+	}
+	if decoded.Amounts[0].Amount == "" || decoded.Amounts[0].Amount == "0" {
+		t.Fatalf("payload amount is %q, want the effect's amount", decoded.Amounts[0].Amount)
 	}
 }

@@ -337,6 +337,46 @@ type confirmedEffectRow struct {
 // written by different chains' workers into different tables. So a single
 // effect can never be claimed twice, which matters because each claim is a
 // posting and a duplicate posting is money invented.
+// ownedTransactionAmounts sums what one project's own effects moved in a
+// transaction, per asset. It reads the same ownership rule materialisation
+// uses, so the event cannot describe a movement the ledger did not post.
+func ownedTransactionAmounts(
+	tx *gorm.DB, transactionID, projectID uuid.UUID,
+) ([]map[string]string, error) {
+	var rows []struct {
+		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Amount       string    `gorm:"column:amount"`
+	}
+	// The ownership query is a UNION of three branches and names the
+	// transaction once per branch, so the id is bound as many times as the
+	// template actually asks for it rather than as many as it looks like.
+	inner := ownedConfirmedEffectsQuery("?")
+	arguments := make([]any, 0, strings.Count(inner, "?")+1)
+	for range strings.Count(inner, "?") {
+		arguments = append(arguments, transactionID)
+	}
+	arguments = append(arguments, projectID)
+	query := fmt.Sprintf(`
+		SELECT owned.chain_asset_id, SUM(owned.amount::numeric)::text AS amount
+		  FROM (%s) AS owned
+		 WHERE owned.project_id = ?
+		   AND owned.kind <> 'fee'
+		 GROUP BY owned.chain_asset_id
+		 ORDER BY owned.chain_asset_id
+	`, inner)
+	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load owned transaction amounts: %w", err)
+	}
+	amounts := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		amounts = append(amounts, map[string]string{
+			"chain_asset_id": row.ChainAssetID.String(),
+			"amount":         row.Amount,
+		})
+	}
+	return amounts, nil
+}
+
 func ownedConfirmedEffectsQuery(transactionRef string) string {
 	return fmt.Sprintf(`
 		SELECT effect.id AS effect_id, deposit.project_id,
@@ -622,12 +662,23 @@ func (p *Processor) appendStatusOutbox(
 		return err
 	}
 	for _, project := range projects {
-		payload := map[string]string{
+		payload := map[string]any{
 			"transaction_id": transaction.ID.String(), "network_id": transaction.BlockchainID.String(),
 			"tx_hash": transaction.TxHash, "status": string(status),
 		}
 		for key, value := range payloadCoordinate {
 			payload[key] = value
+		}
+		// What moved, for THIS project only. Without it a merchant receiving
+		// the event still has to call back to learn what was paid, which is the
+		// round trip the event exists to remove. Scoped per project because two
+		// projects can own different effects of one transaction.
+		amounts, err := ownedTransactionAmounts(tx, transaction.ID, project.ProjectID)
+		if err != nil {
+			return err
+		}
+		if len(amounts) > 0 {
+			payload["amounts"] = amounts
 		}
 		payloadBytes, _ := json.Marshal(payload)
 		record := models.OutboxEvent{
