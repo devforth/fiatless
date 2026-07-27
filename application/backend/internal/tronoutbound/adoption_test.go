@@ -617,3 +617,56 @@ func TestARevertedTransactionStopsStrandingTheWithdrawal(t *testing.T) {
 		t.Fatal("the withdrawal is still stranded after its transaction was reverted")
 	}
 }
+
+// TestACrashBeforeBroadcastDoesNotStrandTheWithdrawal.
+//
+// A process that dies between PrepareSignedTransaction and Broadcast leaves its
+// broadcast attempt `started`, and nothing in the lane ever closes an orphaned
+// attempt. Both endings tested "is anything in flight?" as "does a started
+// attempt exist?", so that corpse blocked adoption AND expiry recovery
+// permanently — the withdrawal stayed in `signing` with its holds active.
+//
+// An attempt is in flight only while a worker still holds the lease to finish
+// it, which is what the predicates ask now.
+func TestACrashBeforeBroadcastDoesNotStrandTheWithdrawal(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+
+	// A lease short enough to lapse inside the test; the schema refuses to
+	// shorten one after the fact, so it has to be claimed this way.
+	execution, err := fixture.store.Claim(
+		context.Background(), "tron-worker-that-dies", fixture.networks(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	reference := make([]byte, 32)
+	for index := range reference {
+		reference[index] = byte(index + 1)
+	}
+	prepared, err := fixture.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, fixture.signer, SigningRequest{
+			Reference:       ReferenceBlock{Number: 1, ID: reference},
+			ExpirationAfter: 2 * time.Second,
+			MaximumFeeSun:   big.NewInt(1_100_000),
+			ProviderID:      "tron-node",
+		})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	// The crash is the absence of a Broadcast call: the attempt stays started.
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM outbound_broadcast_attempts
+		 WHERE withdrawal_id = ? AND status = 'started'
+	`, fixture.withdrawalID); got != 1 {
+		t.Fatal("the fixture did not leave an open attempt, so this proves nothing")
+	}
+	fixture.waitForExpiry(t, prepared.Expiration)
+
+	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
+		t.Fatalf("an orphaned attempt must not block recovery: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM withdrawals WHERE id = ? AND status = 'queued'
+	`, fixture.withdrawalID); got != 1 {
+		t.Fatal("the withdrawal is still stranded behind a dead worker's attempt")
+	}
+}

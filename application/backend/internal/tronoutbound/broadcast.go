@@ -163,6 +163,13 @@ func (s *Store) AdoptLandedTransaction(
 			         FROM outbound_broadcast_attempts AS attempt
 			        WHERE attempt.signed_transaction_intent_id = intent.id
 			          AND attempt.status = 'started'
+			          -- An attempt is only in flight while a worker is still
+			          -- there to finish it. A process that died between
+			          -- PrepareSignedTransaction and Broadcast leaves this row
+			          -- open forever, and nothing else ever closes it — so
+			          -- without the lease check both endings were blocked and
+			          -- the withdrawal was stranded by a corpse.
+			          AND withdrawal.lease_expires_at > clock_timestamp()
 			   )
 			   AND EXISTS (
 			       SELECT 1
@@ -339,6 +346,13 @@ func (s *Store) resolveDead(
 			         FROM outbound_broadcast_attempts AS attempt
 			        WHERE attempt.signed_transaction_intent_id = intent.id
 			          AND attempt.status = 'started'
+			          -- An attempt is only in flight while a worker is still
+			          -- there to finish it. A process that died between
+			          -- PrepareSignedTransaction and Broadcast leaves this row
+			          -- open forever, and nothing else ever closes it — so
+			          -- without the lease check both endings were blocked and
+			          -- the withdrawal was stranded by a corpse.
+			          AND withdrawal.lease_expires_at > clock_timestamp()
 			   )
 			   AND NOT EXISTS (
 			       SELECT 1
