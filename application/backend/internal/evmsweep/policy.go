@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -280,4 +281,27 @@ func (set PolicySet) digests() ([]string, error) {
 	}
 	sort.Strings(digests)
 	return digests, nil
+}
+
+// EIP155AssetKeys lists the asset keys this policy set admits on one EIP-155
+// chain, sorted, or nothing when the chain is not covered.
+//
+// Composition uses it to write chain_asset_states.sweep_enabled for exactly the
+// assets the deployment asked for. Admitting a whole network instead would flip
+// the gate on tokens with no policy: they could never be planned, so nothing
+// would break visibly, but the database would advertise a capability the lane
+// does not have.
+func (set PolicySet) EIP155AssetKeys(chainID int64) []string {
+	if chainID <= 0 {
+		return nil
+	}
+	reference := strconv.FormatInt(chainID, 10)
+	keys := make([]string, 0, len(set.entries))
+	for key := range set.entries {
+		if key.namespace == EIP155Profile.Namespace && key.reference == reference {
+			keys = append(keys, key.assetKey)
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }

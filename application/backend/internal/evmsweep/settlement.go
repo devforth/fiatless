@@ -96,6 +96,15 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		}
 		result.Linked = linked
 
+		// A link first written against an already-confirmed transaction is
+		// ORDINARY, not an incident: findSweepSettlementCandidate orders
+		// confirmed candidates first and settles one leg per tick, so any lane
+		// with more than a handful of broadcast legs links most of them after
+		// they confirmed. The treasury credit is not lost -- the confirmation
+		// worker's claim predicate re-claims a 'confirmed' transaction that owns
+		// an unposted effect (internal/confirmationworker/processor.go, the
+		// state = 'confirmed' arm, proven by late_link_test.go), so the link
+		// written here is picked up on the next drain and the effect posts.
 		if candidate.TransactionState != "confirmed" {
 			// Detected and confirming transactions are linked so ingestion can
 			// admit the treasury side, but they consume no hold.

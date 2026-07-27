@@ -4,15 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
 )
 
 var (
@@ -328,13 +325,6 @@ func (w *TronSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	return err
 }
 
-// tronReservationCandidate is one item eligible for observation and reservation,
-// with the asset standard that decides which path it takes.
-type tronReservationCandidate struct {
-	ItemID   uuid.UUID            `gorm:"column:item_id"`
-	Standard models.AssetStandard `gorm:"column:standard"`
-}
-
 // observeForStandard reads the balances this item's plan will be built from and
 // returns the observation's id.
 //
@@ -343,7 +333,7 @@ type tronReservationCandidate struct {
 // to hand back, only the id the planner needs.
 func (w *TronSweepWorker) observeForStandard(
 	ctx context.Context,
-	candidate tronReservationCandidate,
+	candidate sweepReservationCandidate,
 ) (uuid.UUID, error) {
 	observationContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)
 	defer cancel()
@@ -381,78 +371,20 @@ func (w *TronSweepWorker) observeForStandard(
 	return observation.ID, nil
 }
 
-// tronReservationCandidateWindow bounds the pool one reservation tick draws
-// from. See nextReservableItem for why the pick inside it is random.
-const tronReservationCandidateWindow = 50
+// tronSweepStandards are the two asset standards the Tron lane can sweep.
+var tronSweepStandards = []models.AssetStandard{
+	models.AssetStandardNative,
+	models.AssetStandardTronTRC20,
+}
 
-// nextReservableItem picks one enrolled item that has no fee hold yet.
-//
-// # Why it takes no lock
-//
-// The reservation path below takes every lock that matters, and holding a row
-// here across two node round trips would pin a transaction open for the whole
-// observation and quote. The cost of the race is bounded by making the
-// reservation token a function of the item, so two workers that pick the same
-// item converge on one reservation instead of creating two.
-//
-// # Why the pick is random inside a window
-//
-// A plain `ORDER BY item.id LIMIT 1` starves the lane on one bad item. Nothing
-// durable records a FAILED observation -- the row is only written on success --
-// so an item that reliably fails (an address whose node balance sits below what
-// our ledger confirmed, say) stays queued, sorts first every tick, and no other
-// item is ever reached. The lane would look busy and sweep nothing.
-//
-// Drawing at random from the first N eligible items bounds that: a poison item
-// costs roughly one tick in N instead of all of them.
-//
-// ponytail: this bounds a poison item's blast radius, it does not quarantine it.
-// A durable per-item attempt counter is the real fix, and it needs a schema
-// change -- worth doing if the soak shows items failing repeatedly.
+// nextReservableItem picks one enrolled Tron item that has no fee hold yet. See
+// nextReservableSweepItem for why the pick is windowed and random.
 func (w *TronSweepWorker) nextReservableItem(
 	ctx context.Context,
-) (tronReservationCandidate, bool, error) {
-	var candidate tronReservationCandidate
-	result := w.store.db.WithContext(ctx).Raw(`
-		SELECT candidate.item_id, candidate.standard
-		  FROM (
-		      SELECT item.id AS item_id, asset.standard
-		        FROM evm_sweep_items AS item
-		        JOIN evm_sweep_sessions AS session
-		          ON session.id = item.session_id
-		         AND session.status = 'planned'
-		        JOIN chain_assets AS asset
-		          ON asset.id = session.chain_asset_id
-		         AND asset.blockchain_id = session.blockchain_id
-		         AND asset.standard IN ('native','tron_trc20')
-		        JOIN chain_runtime_identities AS runtime
-		          ON runtime.blockchain_id = item.blockchain_id
-		         AND runtime.namespace = ?
-		         AND runtime.activated_at <= clock_timestamp()
-		       WHERE item.blockchain_id = ?
-		         AND item.status = 'queued'
-		         AND item.skip_reason_code IS NULL
-		         AND NOT EXISTS (
-		             SELECT 1
-		               FROM evm_sweep_fee_reservations AS reservation
-		              WHERE reservation.evm_sweep_item_id = item.id
-		         )
-		       ORDER BY item.id
-		       LIMIT ?
-		  ) AS candidate
-		 ORDER BY random()
-		 LIMIT 1
-	`, TronProfile.Namespace, w.blockchainID, tronReservationCandidateWindow,
-	).Scan(&candidate)
-	if result.Error != nil {
-		return tronReservationCandidate{}, false, fmt.Errorf(
-			"select a reservable Tron sweep item: %w", result.Error,
-		)
-	}
-	if result.RowsAffected == 0 || candidate.ItemID == uuid.Nil {
-		return tronReservationCandidate{}, false, nil
-	}
-	return candidate, true, nil
+) (sweepReservationCandidate, bool, error) {
+	return nextReservableSweepItem(
+		ctx, w.store.db, w.networkIDs, TronProfile.Namespace, tronSweepStandards,
+	)
 }
 
 // tronSweepReservationToken derives the idempotency key from the item.
@@ -464,106 +396,21 @@ func (w *TronSweepWorker) nextReservableItem(
 // converge instead: both workers issue the same command, and the loser replays
 // the winner's reservation.
 func tronSweepReservationToken(itemID uuid.UUID) uuid.UUID {
-	return uuid.NewSHA1(itemID, []byte("tron-sweep-reservation:1"))
+	return sweepReservationToken(itemID, "tron-sweep-reservation:1")
 }
 
 // QueueTronSweepSessions opens one sweep session per project holding swept
 // balances on this network, and is a no-op for a project that already has an
 // open one.
-//
-// The session is the unit of planning, so something has to create it. Doing it
-// here rather than from an operator action is what makes sweeping continuous.
-//
-// # Why the request token is random
-//
-// A token derived from the item and a time bucket looks more careful and is
-// worse. QueueSession replays by (project, request_token), so a token that
-// repeats within its bucket would return the COMPLETED session from earlier in
-// that bucket instead of opening a new one -- and sweeping would silently stop
-// for the rest of the bucket. Duplicate suppression does not need the token: the
-// database has uq_evm_sweep_sessions_active_asset, a partial unique index over
-// (project, blockchain, asset) for exactly the three open statuses. Two racing
-// workers therefore produce one session and one 23505, which is handled below.
 func (w *TronSweepWorker) QueueTronSweepSessions(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidTronSweepWorker
 	}
-	var candidates []struct {
-		ProjectID    uuid.UUID `gorm:"column:project_id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
-	result := w.store.db.WithContext(ctx).Raw(`
-		SELECT DISTINCT deposit.project_id,
-		       asset.id AS chain_asset_id
-		  FROM deposit_wallets AS deposit
-		  JOIN chain_assets AS asset
-		    ON asset.blockchain_id = deposit.blockchain_id
-		   -- Both standards this lane can sweep. Filtering to 'native' here made
-		   -- the entire TRC-20 pipeline unreachable: QueueSession is the only
-		   -- session opener, items exist only inside a session, so no TRC-20
-		   -- item was ever created and every stage below simply found no work.
-		   AND asset.standard IN ('native','tron_trc20')
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		   AND asset_state.state = 'active'
-		   AND asset_state.sweep_enabled
-		  JOIN projects AS project
-		    ON project.id = deposit.project_id AND project.status = 'active'
-		 WHERE deposit.blockchain_id = ?
-		   AND deposit.status = 'active'
-		   AND deposit.history_sync_status = 'completed'
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM evm_sweep_sessions AS session
-		        WHERE session.project_id = deposit.project_id
-		          AND session.blockchain_id = deposit.blockchain_id
-		          AND session.chain_asset_id = asset.id
-		          AND session.status IN ('queued','planning','planned')
-		   )
-		 ORDER BY deposit.project_id, asset.id
-	`, w.blockchainID).Scan(&candidates)
-	if result.Error != nil {
-		return fmt.Errorf("select Tron sweep session candidates: %w", result.Error)
-	}
-
-	sort.Slice(candidates, func(left, right int) bool {
-		if candidates[left].ProjectID != candidates[right].ProjectID {
-			return candidates[left].ProjectID.String() <
-				candidates[right].ProjectID.String()
-		}
-		return candidates[left].ChainAssetID.String() <
-			candidates[right].ChainAssetID.String()
-	})
-	for _, candidate := range candidates {
-		_, err := w.store.QueueSession(ctx, QueueSessionRequest{
-			ProjectID:    candidate.ProjectID,
-			BlockchainID: w.blockchainID,
-			ChainAssetID: candidate.ChainAssetID,
-			RequestToken: uuid.New(),
-			CreatedBy:    w.owner,
-		})
-		if err == nil || errors.Is(err, ErrSessionConflict) ||
-			isSweepSessionAlreadyOpen(err) {
-			continue
-		}
-		// A network that is not currently sweepable -- a stale checkpoint, a
-		// paused asset, a revision mid-migration -- is an ordinary state, not a
-		// worker failure. The next tick tries again.
-		if errors.Is(err, ErrPolicyDrift) || errors.Is(err, ErrPolicyUnavailable) ||
-			errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
+	candidates, err := sweepSessionCandidates(
+		ctx, w.store.db, w.networkIDs, tronSweepStandards,
+	)
+	if err != nil {
 		return err
 	}
-	return nil
-}
-
-// isSweepSessionAlreadyOpen reports the partial unique index firing, i.e. this
-// project/asset already has an open session. It is the expected outcome of two
-// workers racing, not an error worth surfacing.
-func isSweepSessionAlreadyOpen(err error) bool {
-	var databaseError *pgconn.PgError
-	return errors.As(err, &databaseError) && databaseError.Code == "23505" &&
-		databaseError.ConstraintName == "uq_evm_sweep_sessions_active_asset"
+	return openSweepSessions(ctx, w.store, w.owner, candidates)
 }

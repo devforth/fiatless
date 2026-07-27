@@ -6,11 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math/big"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -522,6 +518,7 @@ func newSweepWorkerFixture(t *testing.T) sweepWorkerFixture {
 		1,
 		"worker-test",
 		node,
+		testSweepPlanningViews(t, blockchainID, 1, "worker-test"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -534,12 +531,14 @@ func newSweepWorkerFixture(t *testing.T) sweepWorkerFixture {
 	}
 	worker, err := NewSweepWorker(
 		store,
+		sharedUnitPlanningStore(t),
 		SweepWorkerConfig{
 			Owner:              lease.Owner,
 			LeaseDuration:      time.Minute,
 			ObservationTimeout: time.Second,
 			BroadcastTimeout:   time.Second,
 			RetryDelay:         time.Second,
+			PlanningPageSize:   250,
 		},
 		[]SweepWorkerNetwork{network},
 	)
@@ -1234,57 +1233,45 @@ func TestNewSweepWorkerRejectsUnsafeCallbackBudgetAndTypedNilNode(t *testing.T) 
 		ObservationTimeout: time.Second,
 		BroadcastTimeout:   5 * time.Second,
 		RetryDelay:         time.Second,
+		PlanningPageSize:   250,
 	}
 	if _, err := NewSweepWorker(
 		fixture.store,
+		sharedUnitPlanningStore(t),
 		config,
 		[]SweepWorkerNetwork{fixture.network},
 	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("unsafe callback budget error = %v", err)
 	}
 
+	// A worker with no planning store can only claim work nothing creates, which
+	// is indistinguishable at runtime from a lane with nothing to sweep.
+	if _, err := NewSweepWorker(
+		fixture.store,
+		nil,
+		SweepWorkerConfig{
+			Owner:              fixture.lease.Owner,
+			LeaseDuration:      time.Minute,
+			ObservationTimeout: time.Second,
+			BroadcastTimeout:   time.Second,
+			RetryDelay:         time.Second,
+			PlanningPageSize:   250,
+		},
+		[]SweepWorkerNetwork{fixture.network},
+	); !errors.Is(err, ErrInvalidSweepWorker) {
+		t.Fatalf("missing planning store error = %v", err)
+	}
+
+	blockchainID := uuid.New()
 	var typedNil *fakeSweepWorkerNode
 	if _, err := NewSweepWorkerNetwork(
-		uuid.New(),
+		blockchainID,
 		1,
 		"worker-test",
 		typedNil,
+		testSweepPlanningViews(t, blockchainID, 1, "worker-test"),
 	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("typed nil node error = %v", err)
-	}
-}
-
-func TestSweepWorkerRemainsUncomposed(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate worker test")
-	}
-	appDirectory := filepath.Clean(
-		filepath.Join(filepath.Dir(currentFile), "..", "app"),
-	)
-	err := filepath.WalkDir(
-		appDirectory,
-		func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() ||
-				!strings.HasSuffix(entry.Name(), ".go") ||
-				strings.HasSuffix(entry.Name(), "_test.go") {
-				return nil
-			}
-			source, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if bytes.Contains(source, []byte("NewSweepWorker(")) {
-				t.Fatalf("migration-27 sweep worker is composed in %s", path)
-			}
-			return nil
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

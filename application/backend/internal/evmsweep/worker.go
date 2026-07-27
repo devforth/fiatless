@@ -52,6 +52,44 @@ type SweepWorkerNode interface {
 	SendRawTransaction(context.Context, []byte) (common.Hash, error)
 }
 
+// SweepPlanningViews are the four read-only node bindings the front half of the
+// lane needs: it observes a balance, then prices the transfer that would move it.
+//
+// They are mandatory rather than optional. A worker holding only the back half
+// claims preparation work that nothing creates, which is indistinguishable at
+// runtime from a lane with nothing to sweep — the failure mode this codebase has
+// shipped most often.
+type SweepPlanningViews struct {
+	NativeObservation NativeObservationNetwork
+	ERC20Observation  ERC20ObservationNetwork
+	NativePlanning    NativePlanningNetwork
+	ERC20Planning     ERC20PlanningNetwork
+}
+
+// boundTo reports whether every view names the exact network the back half is
+// bound to. Observing one network and pricing on another would quote a fee at
+// the wrong chain's gas prices.
+func (views SweepPlanningViews) boundTo(blockchainID uuid.UUID, chainID int64, provider string) bool {
+	return views.NativeObservation.blockchainID == blockchainID &&
+		views.NativeObservation.chainID == chainID &&
+		views.NativeObservation.provider == provider &&
+		views.NativeObservation.node != nil &&
+		views.ERC20Observation.blockchainID == blockchainID &&
+		views.ERC20Observation.chainID == chainID &&
+		views.ERC20Observation.provider == provider &&
+		views.ERC20Observation.node != nil &&
+		views.NativePlanning.blockchainID == blockchainID &&
+		views.NativePlanning.chainID == chainID &&
+		views.NativePlanning.provider == provider &&
+		views.NativePlanning.node != nil &&
+		views.ERC20Planning.blockchainID == blockchainID &&
+		views.ERC20Planning.chainID == chainID &&
+		views.ERC20Planning.provider == provider &&
+		views.ERC20Planning.node != nil &&
+		validNativeReservationNetwork(views.NativePlanning) &&
+		validERC20ReservationNetwork(views.ERC20Planning)
+}
+
 // SweepWorkerNetwork binds one database network identity to one exact EIP-155
 // identity, provider label, and node. Its fields are private so callers cannot
 // mutate identity independently after construction.
@@ -60,6 +98,7 @@ type SweepWorkerNetwork struct {
 	chainID      int64
 	providerID   string
 	node         SweepWorkerNode
+	views        SweepPlanningViews
 }
 
 func NewSweepWorkerNetwork(
@@ -67,10 +106,12 @@ func NewSweepWorkerNetwork(
 	chainID int64,
 	providerID string,
 	node SweepWorkerNode,
+	views SweepPlanningViews,
 ) (SweepWorkerNetwork, error) {
 	providerID = strings.TrimSpace(providerID)
 	if blockchainID == uuid.Nil || chainID <= 0 ||
-		!validObservationProvider(providerID) || nilInterface(node) {
+		!validObservationProvider(providerID) || nilInterface(node) ||
+		!views.boundTo(blockchainID, chainID, providerID) {
 		return SweepWorkerNetwork{}, ErrInvalidSweepWorker
 	}
 	return SweepWorkerNetwork{
@@ -78,6 +119,7 @@ func NewSweepWorkerNetwork(
 		chainID:      chainID,
 		providerID:   providerID,
 		node:         node,
+		views:        views,
 	}, nil
 }
 
@@ -353,13 +395,17 @@ type SweepWorkerConfig struct {
 	ObservationTimeout time.Duration
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
+	// PlanningPageSize bounds how many deposit wallets one planning tick enrols.
+	PlanningPageSize int
 }
 
-// SweepWorker is intentionally not composed into application tasks in
-// migration 27. It orchestrates only preparation, exact-byte broadcast, crash
-// recovery, and reconciliation; canonical settlement remains a later slice.
+// SweepWorker drives one or more EVM networks through the whole sweep lane:
+// opening sessions, enrolling wallets, observing balances, planning and holding
+// the fee, then preparation, exact-byte broadcast, crash recovery, canonical
+// settlement and reconciliation.
 type SweepWorker struct {
 	store              sweepWorkerStore
+	planning           *Store
 	networks           map[uuid.UUID]SweepWorkerNetwork
 	networkIDs         []uuid.UUID
 	owner              string
@@ -367,15 +413,17 @@ type SweepWorker struct {
 	observationTimeout time.Duration
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
+	planningPageSize   int
 }
 
 func NewSweepWorker(
 	store sweepWorkerStore,
+	planning *Store,
 	config SweepWorkerConfig,
 	networks []SweepWorkerNetwork,
 ) (*SweepWorker, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
-	if nilInterface(store) ||
+	if nilInterface(store) || planning == nil || planning.db == nil ||
 		!validSweepReconciliationOwner(config.Owner) ||
 		config.LeaseDuration.Microseconds() <= 0 ||
 		config.LeaseDuration > maxExecutionLeaseDuration ||
@@ -386,6 +434,7 @@ func NewSweepWorker(
 		config.BroadcastTimeout >= config.LeaseDuration-sweepWorkerPersistenceMargin ||
 		config.BroadcastTimeout >= live.ReorgFenceWaitTimeout-sweepWorkerPersistenceMargin ||
 		!validSweepReconciliationRetryDelay(config.RetryDelay) ||
+		config.PlanningPageSize <= 0 || config.PlanningPageSize > maxPlanningPageSize ||
 		len(networks) == 0 {
 		return nil, ErrInvalidSweepWorker
 	}
@@ -395,7 +444,9 @@ func NewSweepWorker(
 	for _, network := range networks {
 		if network.blockchainID == uuid.Nil || network.chainID <= 0 ||
 			!validObservationProvider(network.providerID) ||
-			nilInterface(network.node) {
+			nilInterface(network.node) ||
+			!network.views.boundTo(
+				network.blockchainID, network.chainID, network.providerID) {
 			return nil, ErrInvalidSweepWorker
 		}
 		if _, duplicate := bound[network.blockchainID]; duplicate {
@@ -409,6 +460,7 @@ func NewSweepWorker(
 	})
 	return &SweepWorker{
 		store:              store,
+		planning:           planning,
 		networks:           bound,
 		networkIDs:         networkIDs,
 		owner:              config.Owner,
@@ -416,11 +468,12 @@ func NewSweepWorker(
 		observationTimeout: config.ObservationTimeout,
 		broadcastTimeout:   config.BroadcastTimeout,
 		retryDelay:         config.RetryDelay,
+		planningPageSize:   config.PlanningPageSize,
 	}, nil
 }
 
 func (w SweepWorker) String() string {
-	return "<uncomposed EVM sweep worker>"
+	return "<EVM sweep worker>"
 }
 
 func (w SweepWorker) GoString() string {
@@ -429,13 +482,11 @@ func (w SweepWorker) GoString() string {
 
 func (w SweepWorker) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Type       string `json:"type"`
-		Uncomposed bool   `json:"uncomposed"`
-		Redacted   bool   `json:"redacted"`
+		Type     string `json:"type"`
+		Redacted bool   `json:"redacted"`
 	}{
-		Type:       "EVMSweepWorker",
-		Uncomposed: true,
-		Redacted:   true,
+		Type:     "EVMSweepWorker",
+		Redacted: true,
 	})
 }
 

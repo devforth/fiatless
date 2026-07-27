@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/confirmationworker"
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -265,5 +267,103 @@ func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
 		SELECT count(*) FROM evm_sweep_transaction_links
 	`); got != 0 {
 		t.Fatal("an unwired worker must not link another runtime's sweep")
+	}
+}
+
+// TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits is the fence for a
+// guard that was added on a premise that is no longer true.
+//
+// findSweepSettlementCandidate orders CONFIRMED candidates first and settles one
+// leg per tick, so any lane with more than a handful of broadcast legs links most
+// of them after their transactions confirmed. That is the ordinary path, not an
+// incident: a guard that parked it for an operator attention would fire on the
+// FIRST settlement attempt of a perfectly healthy sweep.
+//
+// The link is late, and nothing is lost. The confirmation worker re-claims a
+// 'confirmed' transaction that owns an effect with no posting, so the treasury
+// credit this link makes visible posts on the next drain — which is what the
+// second half of this test proves, because "it did not error" would still pass
+// against a lane that silently dropped the credit.
+func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
+	fixture, prepared := seedBroadcastSweep(t)
+	const principalAtomic = "500000000000000000"
+	const feeAtomic = "21000000000000"
+	writeSweepCanonicalTransfer(t, fixture, prepared.TxHash, principalAtomic, feeAtomic)
+
+	// Confirm through the real runtime BEFORE the sweep lane has linked anything.
+	advanceConfirmationCheckpoint(
+		t, fixture.db, fixture.checkpoint.ID,
+		fixture.block.Position+2, fixture.block.Position+2,
+	)
+	processor, err := confirmationworker.NewProcessor(
+		fixture.db, "late-link-confirmation-worker",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.ProcessNext(
+		context.Background(), fixture.asset.BlockchainID, confirmationTestStream,
+	); err != nil {
+		t.Fatalf("confirm the sweep transfer before it is linked: %v", err)
+	}
+	var transaction models.ChainTransaction
+	if err := fixture.db.First(&transaction, "blockchain_id = ? AND tx_hash = ?",
+		fixture.asset.BlockchainID, prepared.TxHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if transaction.State != models.ChainTransactionStateConfirmed {
+		t.Fatalf("transaction state = %s, want confirmed before the first settle",
+			transaction.State)
+	}
+
+	// THE ORDINARY PATH: the first settlement attempt this leg ever makes lands
+	// on an already-confirmed transaction.
+	result, err := settleSweepOnce(t, fixture)
+	if err != nil {
+		t.Fatalf("the first settlement of a healthy confirmed sweep failed: %v", err)
+	}
+	if !result.Linked || !result.Settled || result.ChainTransactionID != transaction.ID {
+		t.Fatalf("settlement result = %+v, want the confirmed transaction linked "+
+			"and settled in one pass", result)
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_leg_executions
+		 WHERE id = ? AND status = 'settled'
+	`, prepared.ExecutionID); got != 1 {
+		t.Fatal("a late-linked leg did not reach settled")
+	}
+
+	// The link is what lets ingestion admit the treasury side; the next drain
+	// posts it.
+	if err := processor.ProcessNext(
+		context.Background(), fixture.asset.BlockchainID, confirmationTestStream,
+	); err != nil && !errors.Is(err, confirmationworker.ErrNoTransaction) {
+		t.Fatalf("re-drain the linked transaction: %v", err)
+	}
+	credits := sweepScalar(t, fixture.db, `
+		SELECT count(*)
+		  FROM project_asset_postings AS posting
+		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		  JOIN chain_events AS event
+		    ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		 WHERE event.chain_transaction_id = ? AND posting.direction = 'credit'
+	`, transaction.ID)
+	if credits != 1 {
+		t.Fatalf("treasury credit postings = %d, want exactly 1 — a link written "+
+			"after confirmation must not drop the credit, and must not double it",
+			credits)
+	}
+
+	// Nothing is left to settle, and nothing was consumed twice.
+	if _, err := settleSweepOnce(t, fixture); !errors.Is(err, evmsweep.ErrNoSweepSettlement) {
+		t.Fatalf("replayed settlement error = %v, want no work", err)
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_fee_settlements AS settlement
+		 JOIN evm_sweep_fee_reservations AS reservation
+		   ON reservation.id = settlement.fee_reservation_id
+		 WHERE reservation.id = ?
+	`, fixture.reservation.ID); got != 1 {
+		t.Fatalf("fee settlements = %d, want exactly 1", got)
 	}
 }

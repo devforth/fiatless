@@ -1,0 +1,317 @@
+package chains
+
+import (
+	"context"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/chainsync/evm/provisioning"
+	"fiatless/internal/config"
+	"fiatless/internal/evmoutbound"
+	"fiatless/internal/evmsweep"
+	"fiatless/internal/ops"
+	"fiatless/internal/tasks"
+	"fiatless/internal/testutil"
+	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	"fiatless/pkg/registry"
+	keywallet "fiatless/pkg/wallet"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const evmSweepCompositionChainID int64 = 137
+
+// evmSweepCompositionFixture builds the chain exactly as a fresh testnet
+// deployment does: the REAL canonical seeder provisions the network, and nothing
+// else touches the sweep admission column.
+func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gorm.DB, uuid.UUID) {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedDynamicBindingNetwork(t, db, evmSweepCompositionChainID)
+	if err := provisioning.SeedEVMCanonical(
+		context.Background(), db, []provisioning.Network{{
+			BlockchainID: blockchainID, ChainID: evmSweepCompositionChainID,
+			NativeDecimals: 18, RequiredConfirmations: 12,
+		}}, "evm-sweep-composition-test"); err != nil {
+		t.Fatalf("seed canonical EVM config: %v", err)
+	}
+
+	// A restricted client that never dials. buildSweepWorker only binds it.
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10, true)
+	if err != nil {
+		t.Fatalf("build node client: %v", err)
+	}
+	t.Cleanup(node.Close)
+
+	generator := keywallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "")
+	manager := &evmSweepResolverManager{
+		blockchainID: blockchainID,
+		wallet:       evmSweepResolverDerivedWallet(t, generator, 60, 0),
+	}
+	chainRegistry := registry.NewRegistry()
+	if err := chainRegistry.RegisterEVMManager(
+		evmSweepCompositionChainID, manager); err != nil {
+		t.Fatalf("register EVM manager: %v", err)
+	}
+
+	chain := &evmChain{
+		cfg: evmConfig{
+			Mode:             mode,
+			CanonicalEnabled: true,
+			Sweep: validEVMSweepConfig(
+				"[" + validEVMSweepPolicyJSON(evmSweepCompositionChainID, "native") + "]"),
+		},
+		deps:     Deps{DB: db},
+		registry: chainRegistry,
+		dynamicRuntime: map[int64]dynamicEVMRuntime{
+			evmSweepCompositionChainID: {
+				blockchainID: blockchainID, chainID: evmSweepCompositionChainID,
+				provider: "evm-sweep-composition", nativeDecimals: 18, slip44: 60,
+				signer: resolvedDynamicSigner{id: "test", mnemonic: dynamicTestMnemonic},
+			},
+		},
+		canonicalRPC: map[int64]*eth_client.EthereumClient{
+			evmSweepCompositionChainID: node,
+		},
+	}
+	return chain, db, blockchainID
+}
+
+func evmSweepCompositionFeePolicies() map[int64]evmoutbound.NetworkPolicy {
+	return map[int64]evmoutbound.NetworkPolicy{
+		evmSweepCompositionChainID: {
+			GasHeadroomBPS: 10_000, BaseFeeHeadroomBPS: 10_000,
+			SlowFeeMultiplierBPS: 10_000, NormalFeeMultiplierBPS: 10_000,
+			FastFeeMultiplierBPS: 10_000, MaximumGasLimit: 100_000,
+			MaximumFeePerGasAtomic: big.NewInt(1_000),
+			MaximumTotalFeeAtomic:  big.NewInt(100_000_000),
+		},
+	}
+}
+
+func evmSweepAdmittedAssets(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) int64 {
+	t.Helper()
+	var admitted int64
+	if err := db.Raw(`
+		SELECT count(*) FROM chain_asset_states
+		 WHERE blockchain_id = ? AND state = 'active' AND sweep_enabled
+	`, blockchainID).Scan(&admitted).Error; err != nil {
+		t.Fatal(err)
+	}
+	return admitted
+}
+
+// TestEVMSweepLaneStartsOnAFreshDeployment is the positive proof the whole lane
+// exists for: a deployment that sets EVM_SWEEP_ENABLED gets a worker whose
+// selectors can actually match something.
+//
+// The gate it guards is chain_asset_states.sweep_enabled. Every sweep selector
+// requires it, it defaults false, migration 13 forced every EIP-155 asset back
+// to false, and the canonical seeder deliberately does not set it — so before
+// this composition wrote it, the lane would have started, reported healthy and
+// consolidated nothing forever. The assertion that it is FALSE straight after
+// seeding is what keeps this test honest: without it the test would still pass
+// if the admission were deleted.
+func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
+	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
+
+	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
+		t.Fatalf("canonical seeding admitted %d sweepable assets; the fixture no "+
+			"longer proves this composition is what opens the gate", admitted)
+	}
+
+	worker, err := chain.buildSweepWorker(
+		context.Background(), evmSweepCompositionFeePolicies())
+	if err != nil {
+		t.Fatalf("a fresh testnet deployment could not compose the sweep lane: %v", err)
+	}
+	if worker == nil {
+		t.Fatal("EVM_SWEEP_ENABLED=true composed no sweep worker")
+	}
+	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
+		t.Fatalf("sweepable assets after composition = %d, want 1", admitted)
+	}
+
+	// The lane must also be schedulable: ValidateTasks refuses any set it does
+	// not name, so a loop missing from either side stops the whole chain.
+	chain.sweepWorker = worker
+	emitted := worker.Tasks(chain.sweepTaskConfig())
+	if len(emitted) != len(evmsweep.SweepTaskNames()) {
+		t.Fatalf("sweep tasks = %d, want %d", len(emitted), len(evmsweep.SweepTaskNames()))
+	}
+	provided := append([]tasks.Task{
+		{Name: "canonical-evm-live-" + blockchainID.String()},
+		{Name: "canonical-evm-confirmation-" + blockchainID.String()},
+		{Name: "canonical-evm-watchdog-" + blockchainID.String()},
+		{Name: "canonical-evm-history-backfill"},
+	}, emitted...)
+	if err := validateCanonicalEVMTasks(
+		[]uuid.UUID{blockchainID}, false, true, provided); err != nil {
+		t.Fatalf("the composed sweep schedule is not accepted: %v", err)
+	}
+}
+
+// TestEVMSweepMainnetRequiresProvisionedAdmission proves the admission write is
+// testnet-only, so a mainnet deployment cannot enable a money path by setting an
+// environment variable. Mainnet's asset rows are the audited operator step.
+//
+// The message is asserted as hard as the refusal. A gate that can only be opened
+// by a command the error does not name is not a gate, it is a dead end — which
+// is exactly what the previous version of this code was: it excluded mainnet
+// from the only writer of sweep_enabled and left no other one.
+func TestEVMSweepMainnetRequiresProvisionedAdmission(t *testing.T) {
+	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
+
+	worker, err := chain.buildSweepWorker(
+		context.Background(), evmSweepCompositionFeePolicies())
+	if err == nil {
+		t.Fatal("mainnet composed a sweep lane over unadmitted assets")
+	}
+	if worker != nil {
+		t.Fatal("a refused mainnet composition returned a worker")
+	}
+	for _, want := range []string{
+		"EVM_SWEEP_ENABLED", "fiatless enable-asset", "-sweep",
+		blockchainID.String(),
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q does not name %q, so an operator cannot act on it",
+				err, want)
+		}
+	}
+	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
+		t.Fatalf("mainnet admitted %d assets from an environment variable", admitted)
+	}
+
+	// And it costs the chain nothing else: deposits, ingestion and confirmation
+	// keep running, because the operator can open this gate in one command
+	// without a redeploy.
+	resolved, err := resolveEVMSweepWorker(
+		chain.buildSweepWorker(context.Background(), evmSweepCompositionFeePolicies()))
+	if err != nil {
+		t.Fatalf("an unadmitted mainnet asset aborted the whole chain: %v", err)
+	}
+	if resolved != nil {
+		t.Fatal("the downgraded composition still produced a sweep worker")
+	}
+}
+
+// TestEVMSweepMainnetComposesAfterOperatorAdmission is the positive half, and
+// the one that proves the refusal above is escapable.
+//
+// It opens the gate through the REAL audited path — internal/ops EnableAsset,
+// what `fiatless enable-asset -sweep` runs — rather than by writing the column
+// directly. Writing it directly would prove only that composition reads a
+// boolean; this proves the command the refusal names actually sets the column
+// that composition reads, which is the whole claim.
+func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
+	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
+	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)
+
+	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
+		t.Fatalf("the operator command admitted %d sweepable assets, want 1", admitted)
+	}
+	worker, err := chain.buildSweepWorker(
+		context.Background(), evmSweepCompositionFeePolicies())
+	if err != nil {
+		t.Fatalf("mainnet refused a lane over an operator-admitted asset: %v", err)
+	}
+	if worker == nil {
+		t.Fatal("an operator-admitted mainnet asset composed no sweep worker")
+	}
+
+	// The audit row is the point of routing this through ops at all: a mainnet
+	// money path must name who opened it and why.
+	var audited int64
+	if err := db.Raw(`
+		SELECT count(*) FROM audit_events
+		 WHERE action = 'chain_asset.enable' AND target_id = ?
+	`, assetID.String()).Scan(&audited).Error; err != nil {
+		t.Fatal(err)
+	}
+	if audited != 1 {
+		t.Fatalf("audit rows for the enable = %d, want 1", audited)
+	}
+}
+
+// operatorEnableEVMSweepAsset performs the mainnet operator step: an inert
+// admitted asset, activated with the sweep capability through internal/ops.
+//
+// The seeder leaves the native asset active because testnet auto-provisions it;
+// mainnet never runs that seeder (Provision skips it), so the row this rewinds
+// to — pending_validation with no capabilities — is the state admit-asset
+// actually leaves behind.
+func operatorEnableEVMSweepAsset(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
+) uuid.UUID {
+	t.Helper()
+	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
+	if err := db.Exec(`
+		UPDATE chain_asset_states
+		   SET state = 'pending_validation', reason_code = 'awaiting_validation',
+		       deposit_enabled = FALSE, withdraw_enabled = FALSE,
+		       sweep_enabled = FALSE, updated_at = clock_timestamp()
+		 WHERE chain_asset_id = ? AND blockchain_id = ?
+	`, assetID, blockchainID).Error; err != nil {
+		t.Fatalf("rewind the asset to its admitted state: %v", err)
+	}
+	// EnableAsset verifies against a position this deployment has actually read.
+	if err := db.Exec(`
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, allowlist_revision
+		) VALUES (?, ?, 'evm:canonical', 128, 1)
+	`, uuid.New(), blockchainID).Error; err != nil {
+		t.Fatalf("seed the verification checkpoint: %v", err)
+	}
+	result, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: assetID,
+		Deposit: true, Sweep: true,
+		Operator: "composition-test-operator", Reason: "sweep lane acceptance",
+		VerificationSource: "test",
+	})
+	if err != nil {
+		t.Fatalf("fiatless enable-asset -sweep failed: %v", err)
+	}
+	if result.AuditEventID == uuid.Nil {
+		t.Fatal("the enable wrote no audit event")
+	}
+	return assetID
+}
+
+// TestEVMSweepRequiresAFeePolicy proves the lane refuses rather than composing a
+// planner that cannot bound its gas spend. The sweep planner prices transfers
+// with the outbound fee model, so an unconfigured chain has no ceiling at all.
+func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
+	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
+
+	_, err := chain.buildSweepWorker(context.Background(), nil)
+	if err == nil {
+		t.Fatal("a sweep lane composed with no fee policy")
+	}
+	if !strings.Contains(err.Error(), "EVM_OUTBOUND_POLICIES_JSON") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
+	}
+}
+
+// TestEVMSweepDisabledComposesNothing keeps the default off. A money path that
+// switched itself on by being present is the failure this project fails closed
+// against everywhere else.
+func TestEVMSweepDisabledComposesNothing(t *testing.T) {
+	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
+	chain.cfg.Sweep = evmSweepConfig{PollInterval: 30 * time.Second}
+
+	worker, err := chain.buildSweepWorker(
+		context.Background(), evmSweepCompositionFeePolicies())
+	if err != nil {
+		t.Fatalf("disabled sweeping must compose cleanly, got %v", err)
+	}
+	if worker != nil {
+		t.Fatal("EVM_SWEEP_ENABLED unset composed a sweep worker")
+	}
+	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
+		t.Fatalf("disabled sweeping admitted %d assets", admitted)
+	}
+}

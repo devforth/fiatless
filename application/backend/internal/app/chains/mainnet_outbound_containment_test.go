@@ -103,17 +103,25 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 }
 
 // The EVM decision is a pure function because its inputs (the resolved policy
-// switch) are computed mid-Provision.
+// switch and the composed sweep worker) are computed mid-Provision.
 func TestMainnetEVMOutboundContainmentRefusal(t *testing.T) {
-	if err := refuseMainnetEVMOutboundWithoutSweep(true, config.ModeMainnet); err == nil ||
-		!strings.Contains(err.Error(), "refused on mainnet") ||
-		!strings.Contains(err.Error(), "V1-DEFINITION-OF-DONE") {
-		t.Fatalf("mainnet EVM outbound must refuse with its removal criterion, got %v", err)
+	if err := refuseMainnetEVMOutboundWithoutSweep(
+		true, false, config.ModeMainnet); err == nil ||
+		!strings.Contains(err.Error(), "refused on mainnet") {
+		t.Fatalf("mainnet EVM outbound without a sweep lane must refuse, got %v", err)
 	}
-	if err := refuseMainnetEVMOutboundWithoutSweep(false, config.ModeMainnet); err != nil {
+	if err := refuseMainnetEVMOutboundWithoutSweep(
+		false, false, config.ModeMainnet); err != nil {
 		t.Fatalf("mainnet deposit-only EVM must compose, got %v", err)
 	}
-	if err := refuseMainnetEVMOutboundWithoutSweep(true, config.ModeTestnet); err != nil {
+	if err := refuseMainnetEVMOutboundWithoutSweep(
+		true, false, config.ModeTestnet); err != nil {
 		t.Fatalf("testnet EVM outbound must pass the gate, got %v", err)
+	}
+	// The gate opens on the COMPOSED lane, which is the whole point: a treasury
+	// that something refills may be spent from.
+	if err := refuseMainnetEVMOutboundWithoutSweep(
+		true, true, config.ModeMainnet); err != nil {
+		t.Fatalf("mainnet EVM outbound with a composed sweep lane must compose, got %v", err)
 	}
 }

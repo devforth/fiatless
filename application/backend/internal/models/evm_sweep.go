@@ -58,6 +58,11 @@ type EVMSweepSession struct {
 	CancelledBy       *string
 	CancelReasonCode  *string
 	CancelledAt       *time.Time
+	// CompletedAt closes the session's enrolment window: its items are all out
+	// of 'queued' and no fee hold is active, so the asset is free for a fresh
+	// session that can see wallets created since. Status stays 'planned' —
+	// migration 61 explains why the completion is a timestamp and not a status.
+	CompletedAt *time.Time
 	CreatedBy         string         `gorm:"not null"`
 	Metadata          datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	CreatedAt         time.Time

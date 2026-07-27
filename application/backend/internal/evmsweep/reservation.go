@@ -478,6 +478,7 @@ func (s *Store) CancelBeforeSign(
 			  FROM db_time
 			 WHERE session.id = ?
 			   AND session.status IN ('queued','planning','planned')
+			   AND session.completed_at IS NULL
 			 RETURNING session.id AS session_id, session.cancelled_by,
 			           session.cancel_reason_code, session.cancelled_at
 		`, cancelledBy, evmSweepSessionCancelReason, sessionID).Scan(&row)

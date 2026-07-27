@@ -185,14 +185,21 @@ func TestEVMSweepConfigRejectsUnsafeInput(t *testing.T) {
 	}
 }
 
-func TestEVMInitRejectsSweepBeforeExecutionIsReady(t *testing.T) {
+// TestEVMInitRejectsSweepWithoutCanonicalIngestion pins the one configuration
+// that would produce a lane which starts and consolidates nothing.
+//
+// The sweep planner reads confirmed balances from canonical ingestion and
+// settlement links against canonical transactions. On the legacy indexer path
+// neither table is written, so every selector matches nothing forever — which is
+// indistinguishable from a lane with nothing to sweep.
+func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	chain := &evmChain{cfg: evmConfig{
 		Sweep: validEVMSweepConfig("[" + validEVMSweepPolicyJSON(1, "native") + "]"),
 	}}
 
 	if _, err := chain.Init(Deps{Mode: config.ModeTestnet}); err == nil {
-		t.Fatal("expected enabled EVM sweeping to fail closed")
-	} else if !strings.Contains(err.Error(), "ERC-20 settlement and task composition gates") {
+		t.Fatal("expected EVM sweeping without canonical ingestion to fail closed")
+	} else if !strings.Contains(err.Error(), "requires EVM_CANONICAL_ENABLED=true") {
 		t.Fatalf("unexpected enabled EVM sweeping error: %v", err)
 	}
 }
