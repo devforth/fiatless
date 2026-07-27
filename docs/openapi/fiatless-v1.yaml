@@ -1364,17 +1364,22 @@ components:
         network_id:
           type: string
           format: uuid
-          description: Concrete network selected by the project-owned wallet.
+          description: Concrete network the wallet belongs to.
         asset_id:
           type: string
           format: uuid
           description: Canonical chain asset UUID within network_id.
         confirmed:
-          $ref: '#/components/schemas/SignedExactAmountString'
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: This wallet's own confirmed position, not the project total.
         held:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
-          description: Sum of active durable reservations only; always non-negative.
+          description: >-
+            Sum of the project account's active durable reservations only;
+            always non-negative. No hold in this system names a single deposit
+            wallet, so this stays project scoped.
         available:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
@@ -1402,6 +1407,22 @@ components:
           items:
             $ref: '#/components/schemas/WalletBalance'
 
+    TransactionAmount:
+      type: object
+      additionalProperties: false
+      required: [asset_id, amount]
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+          description: Canonical chain asset UUID within the transaction's network_id.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: >-
+            Signed net delta for this asset. Negative when the project's own
+            wallets paid out more of the asset than they received.
+
     TransactionSource:
       type: string
       enum: [deposit, withdrawal, sweep, manual]
@@ -1417,6 +1438,7 @@ components:
         - id
         - network_id
         - tx_hash
+        - amounts
         - sources
         - status
         - inclusion
@@ -1440,6 +1462,17 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+        amounts:
+          type: array
+          description: >-
+            Net movement across the authenticated project's own deposit-wallet
+            custody, one row per asset, ordered by asset_id ascending. Summed
+            from the canonical effects this transaction produced for that
+            project only: a counterparty's leg and another project's leg on the
+            same transaction are never included. Present from detection onward
+            and empty when the transaction moved nothing the project owns.
+          items:
+            $ref: '#/components/schemas/TransactionAmount'
         sources:
           type: array
           minItems: 1

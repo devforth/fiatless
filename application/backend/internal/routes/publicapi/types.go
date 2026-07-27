@@ -123,10 +123,20 @@ type transactionConfirmationResponse struct {
 	ScannerLag        *int64                        `json:"scanner_lag"`
 }
 
+// transactionAmountResponse is what the transaction moved across the caller's
+// own custody, one row per asset. A transaction can touch more than one asset,
+// so a single scalar would have to pick one and would silently misreport the
+// rest.
+type transactionAmountResponse struct {
+	AssetID uuid.UUID          `json:"asset_id"`
+	Amount  ledger.ExactAmount `json:"amount"`
+}
+
 type transactionResponse struct {
 	ID               uuid.UUID                         `json:"id"`
 	NetworkID        uuid.UUID                         `json:"network_id"`
 	TxHash           string                            `json:"tx_hash"`
+	Amounts          []transactionAmountResponse       `json:"amounts"`
 	Sources          []models.ProjectTransactionSource `json:"sources"`
 	Status           models.ChainTransactionState      `json:"status"`
 	Inclusion        *transactionInclusionResponse     `json:"inclusion"`
@@ -289,10 +299,18 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 		}
 	}
 	sources := append([]models.ProjectTransactionSource{}, record.Sources...)
+	amounts := make([]transactionAmountResponse, 0, len(record.Amounts))
+	for _, amount := range record.Amounts {
+		amounts = append(amounts, transactionAmountResponse{
+			AssetID: amount.ChainAssetID,
+			Amount:  amount.Amount,
+		})
+	}
 	return transactionResponse{
 		ID:        record.ID,
 		NetworkID: record.NetworkID,
 		TxHash:    record.TxHash,
+		Amounts:   amounts,
 		Sources:   sources,
 		Status:    record.State,
 		Inclusion: inclusion,

@@ -221,10 +221,14 @@ type DepositWalletRecord struct {
 	UpdatedAt                   time.Time
 }
 
-// ExternalWalletBalanceRecord is the exact project-custody balance for one
-// network asset exposed through a project-owned wallet resource. The wallet is
-// an ownership and concrete-network selector; the accounting boundary remains
-// the immutable project/network/asset account used by withdrawals and sweeps.
+// ExternalWalletBalanceRecord is the exact balance of ONE deposit wallet for
+// one network asset. Confirmed sums only the canonical effects that wallet
+// received, so two wallets on one network answer differently.
+//
+// Held stays the project/network/asset account's active holds, because no hold
+// in this system names a deposit wallet: withdrawals and sweep fees reserve the
+// project account. Available therefore subtracts a project number from a wallet
+// number and is a floor, never an over-report.
 type ExternalWalletBalanceRecord struct {
 	NetworkID    uuid.UUID
 	ChainAssetID uuid.UUID
@@ -240,10 +244,22 @@ type ExternalFailure struct {
 	Retryable bool   `json:"retryable"`
 }
 
+// ExternalTransactionAmountRecord is one asset's net movement across the
+// custody THIS project owns. It is summed from the canonical effects the
+// transaction produced for the project's own deposit wallets, never from a raw
+// chain field and never from a counterparty's leg, so the number a merchant
+// reconciles against is the number the ledger will post.
+type ExternalTransactionAmountRecord struct {
+	ChainTransactionID uuid.UUID          `gorm:"column:chain_transaction_id"`
+	ChainAssetID       uuid.UUID          `gorm:"column:chain_asset_id"`
+	Amount             ledger.ExactAmount `gorm:"column:amount"`
+}
+
 type ExternalTransactionRecord struct {
 	ID                         uuid.UUID
 	NetworkID                  uuid.UUID
 	TxHash                     string
+	Amounts                    []ExternalTransactionAmountRecord `gorm:"-"`
 	Sources                    []models.ProjectTransactionSource `gorm:"-"`
 	SourcesCSV                 string                            `gorm:"column:sources_csv" json:"-"`
 	InclusionPosition          *int64
@@ -536,11 +552,16 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, projectID, i
 }
 
 // GetDepositWalletBalances returns a statement-consistent exact projection and
-// never contacts a chain node or provider. Credits add to confirmed balance,
-// debits subtract from it, and every active durable withdrawal or sweep hold
-// contributes to held balance. Released and consumed reservations are terminal
-// provenance and therefore do not reduce availability; holds deliberately have
-// no expiry/lease semantics.
+// never contacts a chain node or provider. Confirmed sums THIS wallet's own
+// canonical effects; every active durable withdrawal or sweep hold on the
+// project account contributes to held balance. Released and consumed
+// reservations are terminal provenance and therefore do not reduce
+// availability; holds deliberately have no expiry/lease semantics.
+//
+// available and spendable compare a wallet number against a project number, so
+// a project hold larger than one wallet's balance zeroes that wallet's
+// availability even when the project can cover the hold from its other wallets.
+// ponytail: mixed-scope gate, revisit when a hold can name a deposit wallet.
 func (s *SQLExternalAPIStore) GetDepositWalletBalances(
 	ctx context.Context,
 	projectID, walletID uuid.UUID,
@@ -817,12 +838,69 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 	if err := dbQuery.Order("chain_tx.created_at DESC, chain_tx.id DESC").Limit(query.Limit).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("list external transactions: %w", err)
 	}
+	pointers := make([]*ExternalTransactionRecord, 0, len(records))
 	for index := range records {
 		if err := records[index].hydrateSources(); err != nil {
 			return nil, fmt.Errorf("list external transactions: %w", err)
 		}
+		pointers = append(pointers, &records[index])
+	}
+	if err := s.loadTransactionAmounts(ctx, projectID, pointers); err != nil {
+		return nil, fmt.Errorf("list external transactions: %w", err)
 	}
 	return records, nil
+}
+
+// loadTransactionAmounts attributes each transaction's canonical effects to the
+// project that owns the receiving deposit wallet. Ownership is the wallet link,
+// which exists from detection onward, so a pending deposit already reports its
+// amount. Orphaned events are excluded because a reorg unmakes the movement,
+// not just its confirmation.
+func (s *SQLExternalAPIStore) loadTransactionAmounts(
+	ctx context.Context,
+	projectID uuid.UUID,
+	records []*ExternalTransactionRecord,
+) error {
+	if len(records) == 0 {
+		return nil
+	}
+	transactionIDs := make([]uuid.UUID, 0, len(records))
+	for _, record := range records {
+		transactionIDs = append(transactionIDs, record.ID)
+	}
+	var rows []ExternalTransactionAmountRecord
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT event.chain_transaction_id,
+		       effect.chain_asset_id,
+		       SUM(effect.amount) AS amount
+		  FROM chain_effects effect
+		  JOIN chain_events event
+		    ON event.id = effect.event_id
+		   AND event.blockchain_id = effect.blockchain_id
+		  JOIN deposit_wallets wallet
+		    ON wallet.wallet_id = effect.wallet_id
+		   AND wallet.blockchain_id = effect.blockchain_id
+		 WHERE event.chain_transaction_id IN ?
+		   AND wallet.project_id = ?
+		   AND wallet.status = 'active'
+		   AND event.status <> 'orphaned'
+		 GROUP BY event.chain_transaction_id, effect.chain_asset_id
+		 ORDER BY event.chain_transaction_id, effect.chain_asset_id
+	`, transactionIDs, projectID).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("load external transaction amounts: %w", err)
+	}
+	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))
+	for _, row := range rows {
+		byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID], row)
+	}
+	for _, record := range records {
+		amounts := byTransaction[record.ID]
+		if amounts == nil {
+			amounts = make([]ExternalTransactionAmountRecord, 0)
+		}
+		record.Amounts = amounts
+	}
+	return nil
 }
 
 func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, projectID, id uuid.UUID) (*ExternalTransactionRecord, error) {
@@ -846,6 +924,9 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, projectID, id 
 		return nil, fmt.Errorf("%w: transaction", ErrExternalAPINotFound)
 	}
 	if err := record.hydrateSources(); err != nil {
+		return nil, fmt.Errorf("get external transaction: %w", err)
+	}
+	if err := s.loadTransactionAmounts(ctx, projectID, []*ExternalTransactionRecord{&record}); err != nil {
 		return nil, fmt.Errorf("get external transaction: %w", err)
 	}
 	return &record, nil
