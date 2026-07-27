@@ -577,3 +577,43 @@ func TestOpenWindowWithoutInclusionStaysParked(t *testing.T) {
 			liveHash, prepared.TxHash)
 	}
 }
+
+// TestARevertedTransactionStopsStrandingTheWithdrawal.
+//
+// Adoption correctly refuses a reverted transaction — it is not on the chain,
+// so there is nothing to adopt. But the OTHER ending refused it too: the
+// dead-transaction proof treated any chain_transactions row carrying the hash
+// as inclusion, reverted or not, so once the scanner had seen and then dropped
+// the transaction, nothing could move the withdrawal again. It sat in `signing`
+// with its holds active, forever.
+//
+// Requeueing is safe here for one reason: this arm already requires the
+// ref-block window to have CLOSED, and an expired Tron transaction can never be
+// included again even if the reorg that dropped it reverses. Migration 32's
+// insert guard has always permitted the re-sign in exactly this case.
+func TestARevertedTransactionStopsStrandingTheWithdrawal(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+	prepared := fixture.signAmbiguously(t, 2*time.Second)
+
+	mustExec(t, fixture.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, state, effective_policy_id,
+			effective_policy_version, confirmation_mode,
+			required_confirmation_count, current_confirmation_count,
+			remaining_confirmation_count, progress_percent, reverted_at,
+			confirmation_calculated_at, scanner_stale, created_at, updated_at
+		) VALUES (?, ?, ?, 'reverted', ?, 1, 'count', 20, 0, 20, 0, now(),
+			now(), false, now(), now())`,
+		uuid.New(), fixture.blockchainID, prepared.TxHash, fixture.confirmationPolicyID(t))
+
+	fixture.waitForExpiry(t, prepared.Expiration)
+
+	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
+		t.Fatalf("a reverted transaction past its window must free the withdrawal: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM withdrawals WHERE id = ? AND status = 'queued'
+	`, fixture.withdrawalID); got != 1 {
+		t.Fatal("the withdrawal is still stranded after its transaction was reverted")
+	}
+}

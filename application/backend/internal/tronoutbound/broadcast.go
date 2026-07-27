@@ -345,6 +345,16 @@ func (s *Store) resolveDead(
 			         FROM chain_transactions AS landed
 			        WHERE landed.blockchain_id = intent.blockchain_id
 			          AND landed.tx_hash = intent.tx_hash
+			          -- A reverted transaction is not on the chain. Counting it
+			          -- as present stranded the withdrawal forever: adoption
+			          -- refuses it too, so nothing could move the row again.
+			          -- Safe here and only here, because this arm already
+			          -- requires the ref-block window to have CLOSED, and an
+			          -- expired Tron transaction can never be re-included even
+			          -- if the reorg that dropped it reverses. Migration 32's
+			          -- insert guard has always agreed; the two now say the
+			          -- same thing.
+			          AND landed.state <> 'reverted'
 			   )
 			 ORDER BY tron_intent.expiration DESC
 			 LIMIT 1
