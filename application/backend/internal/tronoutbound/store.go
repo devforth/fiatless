@@ -20,6 +20,7 @@ var (
 	ErrNotAdmitted     = errors.New("Tron withdrawal is not admitted for signing")
 	ErrSigningFailed   = errors.New("Tron withdrawal signing failed")
 	ErrStillLive       = errors.New("Tron transaction can still be included")
+	ErrNothingLanded   = errors.New("no signed Tron transaction has been observed on chain")
 	ErrInvalidStore    = errors.New("invalid Tron outbound store")
 	ErrStateConflict   = errors.New("Tron withdrawal state changed concurrently")
 	signerKeyVersionV1 = "local-signer-v1"

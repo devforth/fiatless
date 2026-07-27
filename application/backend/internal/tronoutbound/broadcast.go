@@ -98,6 +98,118 @@ func (s *Store) Broadcast(
 	return outcome, nil
 }
 
+// AdoptedTransaction is one signed Tron transaction found on chain after its
+// send outcome was never learned.
+type AdoptedTransaction struct {
+	WithdrawalID              uuid.UUID
+	SignedTransactionIntentID uuid.UUID
+	TxHash                    string
+}
+
+// AdoptLandedTransaction moves a withdrawal whose send outcome was never learned
+// onto the settlement path, keyed on the exact hash that was signed.
+//
+// Broadcast leaves signing only on a clean acceptance. When the node's reply was
+// ambiguous the bytes may still have propagated, and if they did, nothing else
+// would ever notice: settlement considers only broadcast and confirming, and the
+// expiry proof below refuses to requeue a transaction that reached the chain. The
+// withdrawal would sit in signing with both holds active — money the project
+// cannot spend and a customer cannot receive — until a human moved it.
+//
+// The hash appearing in chain_transactions is the same evidence an acceptance
+// would have been, arriving late, so it produces the same write. It is not
+// evidence that any transaction landed but that THIS one did: an adoption keyed
+// on anything looser than the immutable intent hash would attach the withdrawal
+// to a transfer it did not make.
+//
+// Only the live signing episode is adopted. Its holds are the active ones and its
+// intent is the one settlement picks, so binding the two to the same fence is
+// what keeps the adopted hash and the settled hash from being different rows.
+//
+// A reverted transaction is not adopted. Migration 32 treats it as never having
+// reached the chain — it is what lets a re-signing be admitted — and adopting one
+// would park the withdrawal in broadcast, where no loop looks.
+func (s *Store) AdoptLandedTransaction(
+	ctx context.Context,
+	networkIDs []uuid.UUID,
+) (AdoptedTransaction, error) {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
+		return AdoptedTransaction{}, ErrInvalidStore
+	}
+
+	var adopted AdoptedTransaction
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+			IntentID     uuid.UUID `gorm:"column:intent_id"`
+			TxHash       string    `gorm:"column:tx_hash"`
+			Fence        int64     `gorm:"column:lease_fencing_token"`
+		}
+		result := tx.Raw(`
+			SELECT tron_intent.withdrawal_id,
+			       tron_intent.signed_transaction_intent_id AS intent_id,
+			       intent.tx_hash,
+			       withdrawal.lease_fencing_token
+			  FROM tron_transaction_intents AS tron_intent
+			  JOIN signed_transaction_intents AS intent
+			    ON intent.id = tron_intent.signed_transaction_intent_id
+			  JOIN withdrawals AS withdrawal
+			    ON withdrawal.id = tron_intent.withdrawal_id
+			 WHERE withdrawal.status = 'signing'
+			   AND withdrawal.blockchain_id IN ?
+			   AND intent.withdrawal_fencing_token = withdrawal.lease_fencing_token
+			   AND NOT EXISTS (
+			       SELECT 1
+			         FROM outbound_broadcast_attempts AS attempt
+			        WHERE attempt.signed_transaction_intent_id = intent.id
+			          AND attempt.status = 'started'
+			   )
+			   AND EXISTS (
+			       SELECT 1
+			         FROM chain_transactions AS landed
+			        WHERE landed.blockchain_id = intent.blockchain_id
+			          AND landed.tx_hash = intent.tx_hash
+			          AND landed.state <> 'reverted'
+			   )
+			 ORDER BY tron_intent.expiration
+			 LIMIT 1
+			 FOR UPDATE OF withdrawal
+		`, networkIDs).Scan(&row)
+		if result.Error != nil {
+			return fmt.Errorf("load landed Tron transaction: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrNothingLanded
+		}
+
+		// The same write an accepted send performs, for the same reason: nothing
+		// may re-sign a withdrawal whose transaction is already on chain.
+		moved := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, row.TxHash, row.WithdrawalID, row.Fence)
+		if moved.Error != nil {
+			return fmt.Errorf("adopt landed Tron transaction: %w", moved.Error)
+		}
+		if moved.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+
+		adopted = AdoptedTransaction{
+			WithdrawalID: row.WithdrawalID, SignedTransactionIntentID: row.IntentID,
+			TxHash: row.TxHash,
+		}
+		return nil
+	})
+	if err != nil {
+		return AdoptedTransaction{}, err
+	}
+	return adopted, nil
+}
+
 // DeadTransaction is one signed Tron transaction proven unable to reach the
 // chain.
 type DeadTransaction struct {

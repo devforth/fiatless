@@ -20,6 +20,7 @@ import (
 	"fiatless/internal/evmsweep"
 	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tronoutbound"
@@ -597,7 +598,47 @@ func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
 	return c.bundle.ActivationHook()
 }
 
-var _ ActivationHookProvider = (*tronChain)(nil)
+// PublicAssetCapabilities reports what THIS process composed for Tron, which is
+// the only thing the public API may admit money for.
+//
+// It reads composed values, never configuration. On mainnet
+// TRON_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so a
+// capability that restated the switch would advertise a withdrawal lane that
+// does not exist and queue payouts nothing can claim. Mainnet Tron therefore
+// advertises deposit-only, truthfully.
+//
+// The bundle field is the deposit signal because Provision assigns it only
+// after the canonical runtime has provisioned — the same field Tasks() reads,
+// so what is advertised and what is scheduled cannot disagree.
+//
+// Both standards appear because both sides can serve them: the canonical
+// decoder binds native and TRC-20, and tronoutbound's claim query admits
+// exactly those two.
+func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
+	if c.bundle == nil {
+		return nil
+	}
+	networkID := constants.GetTronBlockchainID(c.network())
+	capabilities := make([]repositories.RuntimeAssetCapability, 0, 2)
+	for _, standard := range []models.AssetStandard{
+		models.AssetStandardNative,
+		models.AssetStandardTronTRC20,
+	} {
+		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
+			NetworkID:         networkID,
+			Standard:          standard,
+			DepositEnabled:    true,
+			WithdrawalEnabled: c.withdrawalWorker != nil,
+			SweepEnabled:      c.sweepWorker != nil,
+		})
+	}
+	return capabilities
+}
+
+var (
+	_ ActivationHookProvider        = (*tronChain)(nil)
+	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
+)
 
 // tronSweepHistoryGate refuses a consolidation lane whose wallets can never
 // become claimable.

@@ -136,17 +136,29 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// RecoverExpired finds one withdrawal stuck in signing whose transaction can no
-// longer be included, proves it never landed, and releases its holds so it can
-// be signed again. It returns nil when there is nothing to recover.
+// RecoverExpired resolves one withdrawal left in signing by a send whose outcome
+// was never learned. Both endings live here because the evidence is the same
+// lookup: either the signed hash is on chain, in which case the send happened
+// after all and is adopted onto the settlement path, or the window has closed
+// with the hash absent, which proves it never happened and releases the holds so
+// it can be signed again. It returns nil when there is nothing to resolve.
 //
-// This must not run ahead of the scanner: the proof requires that no chain
-// transaction carries the hash, and a lagging scanner has not yet had the
-// chance to record one. ErrStillLive is therefore not an error — it means the
-// proof is not yet available, and the next cycle will look again.
+// Adoption runs first. A transaction that reached the chain is never a candidate
+// for the expiry proof, so the two can never both apply to one withdrawal, but
+// leaving the money frozen is the worse mistake of the two and is the one this
+// order rules out.
+//
+// This must not run ahead of the scanner: both endings read what the scanner
+// recorded, and a lagging scanner has not yet had the chance to record anything.
+// ErrStillLive is therefore not an error — it means neither ending is provable
+// yet, and the next cycle will look again.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
+	}
+	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err != nil &&
+		!errors.Is(err, ErrNothingLanded) {
+		return err
 	}
 	_, err := w.store.RecoverNext(
 		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
