@@ -309,16 +309,22 @@ func (c *tronChain) buildSweepWorker(
 // the durable outbound state machine. It returns (nil, nil) when Tron
 // withdrawals are switched off, which is the default.
 //
-// Mainnet is the exception: a canonical Tron deployment that accepts withdrawal
-// requests but cannot execute them would queue real customer money forever, so
-// the omission is refused at startup rather than discovered later.
+// Mainnet is refused OUTRIGHT while the lane's A0 defect stands (see
+// docs/V1-DEFINITION-OF-DONE.md): a send that lands on chain while the node
+// reports it ambiguously strands the withdrawal in `signing` forever —
+// settlement only rescues broadcast/confirming — freezing customer money
+// until manual surgery. Deposit-only mainnet is allowed (Tron's sweep lane
+// composes independently of outbound). The refusal is removed in the same
+// commit that lands Tron's exact-hash adoption.
 func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
-		if c.cfg.Mode == config.ModeMainnet {
-			return nil, errors.New(
-				"mainnet Tron requires TRON_OUTBOUND_ENABLED=true alongside the canonical runtime")
-		}
 		return nil, nil
+	}
+	if c.cfg.Mode == config.ModeMainnet {
+		return nil, errors.New(
+			"TRON_OUTBOUND_ENABLED=true is refused on mainnet: a landed-but-ambiguous send " +
+				"strands the withdrawal in signing forever (no exact-hash adoption); mainnet " +
+				"Tron runs deposit-only until the A0 items in docs/V1-DEFINITION-OF-DONE.md land")
 	}
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron withdrawals require an initialized node client")

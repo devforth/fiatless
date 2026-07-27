@@ -117,16 +117,23 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 // the durable outbound state machine. It returns (nil, nil) when Solana
 // withdrawals are switched off, which is the default.
 //
-// Mainnet is the exception: a canonical Solana deployment that accepts
-// withdrawal requests but cannot execute them would queue real customer money
-// forever, so the omission is refused at startup rather than discovered later.
+// Mainnet is refused OUTRIGHT while the lane's A0 defects stand (see
+// docs/V1-DEFINITION-OF-DONE.md): ambiguous-send recovery gates on scanner
+// wall-clock freshness rather than the intent's blockhash horizon, which is a
+// double-pay path, and no consolidation lane funds the treasury the lane
+// spends from. Deposit-only mainnet is allowed — leaving coins where they
+// landed costs the operator, never the customer. The refusal is removed in
+// the same commit that completes Solana's A0/A3 work.
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
-		if c.cfg.Mode == config.ModeMainnet {
-			return nil, errors.New(
-				"mainnet Solana requires SOLANA_OUTBOUND_ENABLED=true alongside the canonical runtime")
-		}
 		return nil, nil
+	}
+	if c.cfg.Mode == config.ModeMainnet {
+		return nil, errors.New(
+			"SOLANA_OUTBOUND_ENABLED=true is refused on mainnet: ambiguous-send " +
+				"recovery can double-pay (wall-clock freshness instead of a blockhash-horizon " +
+				"absence proof) and no consolidation lane funds the treasury; mainnet Solana " +
+				"runs deposit-only until the A0/A3 items in docs/V1-DEFINITION-OF-DONE.md land")
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana withdrawals require an initialized wallet manager")

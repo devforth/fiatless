@@ -408,8 +408,15 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
 	}
-	if !outboundEnabled && c.cfg.Mode == config.ModeMainnet {
-		return errors.New("mainnet EVM requires EVM_OUTBOUND_ENABLED=true and an approved policy for every network")
+	// Mainnet outbound is refused OUTRIGHT until the consolidation lane exists
+	// (A2 in docs/V1-DEFINITION-OF-DONE.md). Withdrawals spend only the
+	// treasury and deposits land on per-index addresses, so with sweeping
+	// itself refused above, every payout eventually fails as insufficient
+	// funds while customer deposits sit unspendable — Bitcoin's exact
+	// argument, applied here. Deposit-only mainnet is allowed. This refusal
+	// is removed in the same commit that composes the EVM sweep lane.
+	if err := refuseMainnetEVMOutboundWithoutSweep(outboundEnabled, c.cfg.Mode); err != nil {
+		return err
 	}
 	var withdrawalWorker *evmoutbound.Worker
 	if outboundEnabled {
@@ -423,6 +430,22 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	c.withdrawalWorker = withdrawalWorker
 
 	applog.L().Info("canonical EVM runtime provisioned", "networks", len(networks))
+	return nil
+}
+
+// refuseMainnetEVMOutboundWithoutSweep is the A0 containment refusal
+// (docs/V1-DEFINITION-OF-DONE.md). It fires whenever mainnet EVM enables the
+// withdrawal lane, because the consolidation lane that would refill the
+// treasury is not composed and EVM_SWEEP_ENABLED is itself refused. It is
+// removed in the same commit that lands A2.
+func refuseMainnetEVMOutboundWithoutSweep(outboundEnabled bool, mode config.Mode) error {
+	if outboundEnabled && mode == config.ModeMainnet {
+		return errors.New(
+			"EVM_OUTBOUND_ENABLED=true is refused on mainnet: no consolidation lane funds " +
+				"the treasury withdrawals spend from (EVM_SWEEP_ENABLED is itself refused " +
+				"pending its ERC-20 settlement and reorg contract); mainnet EVM runs " +
+				"deposit-only until the A2 items in docs/V1-DEFINITION-OF-DONE.md land")
+	}
 	return nil
 }
 

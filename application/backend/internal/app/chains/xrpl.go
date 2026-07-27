@@ -122,16 +122,24 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 // the durable outbound state machine. It returns (nil, nil) when XRPL
 // withdrawals are switched off, which is the default.
 //
-// Mainnet is the exception: a canonical XRPL deployment that accepts withdrawal
-// requests but cannot execute them would queue real customer money forever, so
-// the omission is refused at startup rather than discovered later.
+// Mainnet is refused OUTRIGHT while the lane's A0 defects stand (see
+// docs/V1-DEFINITION-OF-DONE.md): an ambiguous submit is requeued and
+// re-signed exactly like a rejection while the first signed transaction can
+// still validate inside its LastLedgerSequence window — a double-pay path —
+// and migration 44's single-send rule enforces only window closure in SQL,
+// not hash absence. No consolidation lane funds the treasury either.
+// Deposit-only mainnet is allowed. The refusal is removed in the same commit
+// that completes XRPL's A0/A4 work.
 func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
-		if c.cfg.Mode == config.ModeMainnet {
-			return nil, errors.New(
-				"mainnet XRPL requires XRPL_OUTBOUND_ENABLED=true alongside the canonical runtime")
-		}
 		return nil, nil
+	}
+	if c.cfg.Mode == config.ModeMainnet {
+		return nil, errors.New(
+			"XRPL_OUTBOUND_ENABLED=true is refused on mainnet: an ambiguous submit is " +
+				"re-signed like a rejection while the original can still validate (double-pay) " +
+				"and no consolidation lane funds the treasury; mainnet XRPL runs deposit-only " +
+				"until the A0/A4 items in docs/V1-DEFINITION-OF-DONE.md land")
 	}
 	if c.manager == nil {
 		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
