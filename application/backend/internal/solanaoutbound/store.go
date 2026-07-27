@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"time"
 
 	chainsolana "fiatless/internal/chainsync/solana"
@@ -42,10 +43,31 @@ const (
 // TransferPlan is everything the signer needs. It carries no key and no database
 // handle: signing is a pure function of the transfer and its blockhash.
 type TransferPlan struct {
-	From      string
-	To        string
-	Lamports  int64
+	From string
+	To   string
+	// Amount is in the ASSET'S OWN atomic unit — lamports when Mint is empty,
+	// and the mint's own unit at Decimals otherwise. A token withdrawal of 2.5
+	// USDC is 2500000, not 2500000000.
+	Amount    int64
 	Blockhash string
+
+	// Mint empty means native SOL. Everything below is the SPL case.
+	Mint string
+	// Decimals is the mint's own, and it goes into the instruction so the
+	// cluster itself refuses a transfer whose scale disagrees with the mint.
+	Decimals uint8
+	// SourceTokenAccount and DestinationTokenAccount are the associated token
+	// accounts of From and To. They are derived, not chosen, and the signer
+	// re-derives them rather than trusting these — a token transfer names
+	// ACCOUNTS, not owners, so a wrong one moves the right amount of the right
+	// token to somebody else.
+	SourceTokenAccount      string
+	DestinationTokenAccount string
+	// CreateDestinationAccount funds the destination's token account in this
+	// same transaction. The instruction is idempotent: if the account appeared
+	// between the check and inclusion it is a no-op instead of a failure that
+	// would waste the whole blockhash window.
+	CreateDestinationAccount bool
 }
 
 // Signer owns the account key.
@@ -79,9 +101,15 @@ type Lease struct {
 }
 
 type Execution struct {
-	Lease              Lease
-	AmountLamports     int64
-	Amount             string
+	Lease Lease
+	// AmountAtomic is in the withdrawal ASSET's own unit: lamports for native
+	// SOL, the mint's own unit for an SPL token.
+	AmountAtomic  int64
+	Amount        string
+	AssetDecimals int
+	// Mint is empty for a native withdrawal and the allowlisted mint otherwise.
+	// It is what makes this an SPL execution; nothing else in this struct does.
+	Mint               string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
 	DestinationAddress string
@@ -96,11 +124,15 @@ type PreparedTransaction struct {
 	BroadcastAttemptToken     uuid.UUID
 	PrincipalReservationID    uuid.UUID
 	FeeReservationID          uuid.UUID
-	TxHash                    string
-	Blockhash                 string
-	LastValidBlockHeight      uint64
-	FeeLamports               int64
-	encoded                   string
+	// RentReservationID is nil unless this transaction funds a destination
+	// token account.
+	RentReservationID    *uuid.UUID
+	TxHash               string
+	Blockhash            string
+	LastValidBlockHeight uint64
+	FeeLamports          int64
+	RentLamports         int64
+	encoded              string
 }
 
 // EncodedTransaction is the exact base64 to submit. A retry must send it
@@ -116,6 +148,15 @@ type SigningRequest struct {
 	// FeeLamports is what the transaction will pay.
 	FeeLamports int64
 	ProviderID  string
+	// DestinationAccountRentLamports is what this transaction must fund the
+	// destination's associated token account with, as the node reported it, and
+	// zero when the account already exists. Ignored for a native withdrawal.
+	//
+	// It is passed in rather than assumed because it is a live network value:
+	// the rent-exempt minimum is a function of the cluster's own rent
+	// parameters, and a constant compiled in here would fund the account short
+	// the day they changed.
+	DestinationAccountRentLamports int64
 }
 
 // Claim takes the next ready Solana withdrawal under a fenced lease.
@@ -192,13 +233,16 @@ func (s *Store) Claim(
 
 // loadExecution re-reads the claimed withdrawal under its lease.
 //
-// Native SOL only. An SPL withdrawal needs an associated token account for the
-// destination, created and rent-funded, or the transfer fails — and signing one
-// that cannot land would burn the whole blockhash window for nothing.
+// Native SOL and SPL tokens. The amount is scaled by the WITHDRAWAL ASSET's own
+// decimals, which is the whole difference between the two: 2.5 USDC is 2500000
+// and 2.5 SOL is 2500000000, and scaling a token by 9 would send four hundred
+// times the amount requested.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       string    `gorm:"column:amount_atomic"`
 		Amount             string    `gorm:"column:amount"`
+		AssetDecimals      int       `gorm:"column:asset_decimals"`
+		Mint               *string   `gorm:"column:mint"`
 		NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
 		NativeDecimals     int       `gorm:"column:native_decimals"`
 		DestinationAddress string    `gorm:"column:destination_address"`
@@ -208,6 +252,9 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
 		           AS amount_atomic,
 		       withdrawal.amount::text AS amount,
+		       asset.decimals AS asset_decimals,
+		       CASE WHEN asset.standard = 'solana_spl'
+		            THEN asset.identity ->> 'mint' END AS mint,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
@@ -218,7 +265,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
 		   AND asset.blockchain_id = withdrawal.blockchain_id
-		   AND asset.standard = 'native'
+		   AND asset.standard IN ('native', 'solana_spl')
 		   AND asset.amount_model = 'atomic_integer'
 		   AND asset.decimals IS NOT NULL
 		  JOIN chain_asset_states AS asset_state
@@ -249,15 +296,31 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	if result.RowsAffected != 1 {
 		return Execution{}, ErrNotAdmitted
 	}
-	lamports, err := lamportsFromAtomic(row.AmountAtomic)
+	atomic, err := atomicAmount(row.AmountAtomic)
 	if err != nil {
 		return Execution{}, err
 	}
-	return Execution{
-		Lease: lease, AmountLamports: lamports, Amount: row.Amount,
+	execution := Execution{
+		Lease: lease, AmountAtomic: atomic, Amount: row.Amount,
+		AssetDecimals:      row.AssetDecimals,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: row.NativeDecimals,
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
-	}, nil
+	}
+	if row.Mint != nil {
+		// Through ingestion's own normaliser: the decoder matches a mint against
+		// that spelling, and settlement joins on what it wrote.
+		mint, err := chainsolana.NormalizeAddress(*row.Mint)
+		if err != nil {
+			return Execution{}, fmt.Errorf("%w: allowlisted mint is unusable: %v",
+				ErrNotAdmitted, err)
+		}
+		if execution.AssetDecimals < 0 || execution.AssetDecimals > 255 {
+			return Execution{}, fmt.Errorf("%w: mint %s has unusable decimals %d",
+				ErrNotAdmitted, mint, execution.AssetDecimals)
+		}
+		execution.Mint = mint
+	}
+	return execution, nil
 }
 
 // PrepareSignedTransaction signs one withdrawal and records the evidence.
@@ -270,6 +333,10 @@ func (s *Store) PrepareSignedTransaction(
 	if request.FeeLamports <= 0 {
 		return PreparedTransaction{}, fmt.Errorf(
 			"%w: a positive fee is required", ErrInvalidStore)
+	}
+	if request.DestinationAccountRentLamports < 0 {
+		return PreparedTransaction{}, fmt.Errorf(
+			"%w: rent cannot be negative", ErrInvalidStore)
 	}
 	window := request.Window
 	if window.Blockhash == "" || window.CurrentHeight == 0 ||
@@ -307,10 +374,11 @@ func (s *Store) PrepareSignedTransaction(
 			return errors.New("active project native fee account is unavailable")
 		}
 
-		encoded, signature, err := signer.Sign(TransferPlan{
-			From: execution.SourceAddress, To: execution.DestinationAddress,
-			Lamports: execution.AmountLamports, Blockhash: window.Blockhash,
-		})
+		plan, err := transferPlan(execution, window, request)
+		if err != nil {
+			return err
+		}
+		encoded, signature, err := signer.Sign(plan)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
@@ -350,6 +418,11 @@ func (s *Store) PrepareSignedTransaction(
 			LastValidBlockHeight: window.LastValidBlockHeight,
 			FeeLamports:          request.FeeLamports, encoded: encoded,
 		}
+		if plan.CreateDestinationAccount {
+			prepared.RentLamports = request.DestinationAccountRentLamports
+			rentReservationID := uuid.New()
+			prepared.RentReservationID = &rentReservationID
+		}
 
 		// Release the previous attempt's ledger holds before taking this one's:
 		// uq_withdrawal_reservations_active permits one active hold per purpose.
@@ -366,10 +439,25 @@ func (s *Store) PrepareSignedTransaction(
 			feeAccount, "network_fee", execution.NativeChainAssetID, fee); err != nil {
 			return err
 		}
+		// Rent is held like any other spend, not treated as an incidental. It is
+		// four hundred times a signature fee, it leaves the treasury for good,
+		// and without a hold two withdrawals opening two accounts can each
+		// believe the same lamports are available.
+		if prepared.RentReservationID != nil {
+			rent, err := ledger.ExactAmountFromAtomic(
+				big.NewInt(prepared.RentLamports), uint32(execution.NativeDecimals))
+			if err != nil || rent.IsZero() {
+				return errors.New("invalid durable Solana account rent")
+			}
+			if err := insertLedgerHold(tx, *prepared.RentReservationID, execution,
+				feeAccount, "account_rent", execution.NativeChainAssetID, rent); err != nil {
+				return err
+			}
+		}
 		if err := insertSignedIntent(tx, prepared, execution, encoded, now); err != nil {
 			return err
 		}
-		if err := insertSolanaIntent(tx, prepared, execution, window); err != nil {
+		if err := insertSolanaIntent(tx, prepared, execution, plan, window); err != nil {
 			return err
 		}
 		return insertBroadcastAttempt(tx, prepared, execution, request.ProviderID, now)
@@ -378,6 +466,43 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, err
 	}
 	return prepared, nil
+}
+
+// transferPlan turns one admitted execution into the exact transfer to sign.
+//
+// The ATA decision lives here rather than in the worker because it decides a
+// LEDGER fact as well as an instruction: a plan that creates the account takes a
+// rent hold, and one that does not must not. Deriving the two from one value is
+// what stops the transaction and the ledger from disagreeing about whether the
+// treasury paid for an account.
+func transferPlan(
+	execution Execution, window BlockhashWindow, request SigningRequest,
+) (TransferPlan, error) {
+	plan := TransferPlan{
+		From: execution.SourceAddress, To: execution.DestinationAddress,
+		Amount: execution.AmountAtomic, Blockhash: window.Blockhash,
+	}
+	if execution.Mint == "" {
+		if request.DestinationAccountRentLamports != 0 {
+			return TransferPlan{}, fmt.Errorf(
+				"%w: a native Solana transfer creates no token account", ErrInvalidStore)
+		}
+		return plan, nil
+	}
+	source, err := AssociatedTokenAccount(execution.SourceAddress, execution.Mint)
+	if err != nil {
+		return TransferPlan{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
+	}
+	destination, err := AssociatedTokenAccount(execution.DestinationAddress, execution.Mint)
+	if err != nil {
+		return TransferPlan{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
+	}
+	plan.Mint = execution.Mint
+	plan.Decimals = uint8(execution.AssetDecimals)
+	plan.SourceTokenAccount = source
+	plan.DestinationTokenAccount = destination
+	plan.CreateDestinationAccount = request.DestinationAccountRentLamports > 0
+	return plan, nil
 }
 
 func lockAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
@@ -481,19 +606,38 @@ func insertSignedIntent(
 }
 
 func insertSolanaIntent(
-	tx *gorm.DB, prepared PreparedTransaction, execution Execution, window BlockhashWindow,
+	tx *gorm.DB, prepared PreparedTransaction, execution Execution,
+	plan TransferPlan, window BlockhashWindow,
 ) error {
+	var (
+		lamports    *int64
+		mint        *string
+		tokenAmount *string
+		source      *string
+		destination *string
+	)
+	if plan.Mint == "" {
+		amount := execution.AmountAtomic
+		lamports = &amount
+	} else {
+		amount := strconv.FormatInt(execution.AmountAtomic, 10)
+		mint, tokenAmount = &plan.Mint, &amount
+		source, destination = &plan.SourceTokenAccount, &plan.DestinationTokenAccount
+	}
 	result := tx.Exec(`
 		INSERT INTO solana_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
 			recent_blockhash, last_valid_block_height, signed_at_block_height,
-			source_address, destination_address, amount_lamports, fee_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			source_address, destination_address, amount_lamports, fee_lamports,
+			token_mint, token_amount, source_token_account,
+			destination_token_account, rent_lamports
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
 		execution.Lease.ProjectID, execution.Lease.BlockchainID,
 		window.Blockhash, window.LastValidBlockHeight, window.CurrentHeight,
 		execution.SourceAddress, execution.DestinationAddress,
-		execution.AmountLamports, prepared.FeeLamports)
+		lamports, prepared.FeeLamports,
+		mint, tokenAmount, source, destination, prepared.RentLamports)
 	if result.Error != nil {
 		return fmt.Errorf("persist Solana transaction intent: %w", result.Error)
 	}
@@ -527,13 +671,20 @@ func insertBroadcastAttempt(
 	return nil
 }
 
-func lamportsFromAtomic(atomic string) (int64, error) {
+// atomicAmount is the withdrawal in its asset's own smallest unit.
+//
+// Solana states both lamports and token amounts as u64, and this refuses
+// anything that does not fit an int64 — half of that range. No payment
+// approaches it (a u64 of lamports is eighteen times the total supply of SOL),
+// and refusing here is the loud failure; the silent one is an instruction built
+// from a truncated amount.
+func atomicAmount(atomic string) (int64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {
 		return 0, fmt.Errorf("invalid durable Solana atomic amount %q", atomic)
 	}
 	if !value.IsInt64() || value.Sign() <= 0 {
-		return 0, fmt.Errorf("Solana withdrawal amount %s is not a usable lamport count", atomic)
+		return 0, fmt.Errorf("Solana withdrawal amount %s is not a usable atomic amount", atomic)
 	}
 	return value.Int64(), nil
 }

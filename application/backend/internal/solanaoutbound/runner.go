@@ -17,6 +17,10 @@ type Node interface {
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
+	// DestinationAccountRent is what funding the destination's associated token
+	// account costs, and zero when it already exists. Only an SPL withdrawal
+	// asks.
+	DestinationAccountRent(ctx context.Context, owner, mint string) (int64, error)
 }
 
 // WorkerConfig bounds one worker.
@@ -67,6 +71,21 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
+	// Asked BEFORE the blockhash, because it is the slow question and the
+	// blockhash is the perishable one. Taking a window first and then spending
+	// part of its 150 blocks on an account lookup shortens the only budget the
+	// send actually has.
+	var rent int64
+	if execution.Mint != "" {
+		rent, err = w.node.DestinationAccountRent(
+			ctx, execution.DestinationAddress, execution.Mint)
+		if err != nil {
+			return errors.Join(
+				fmt.Errorf("read the Solana destination token account: %w", err),
+				w.release(ctx, execution.Lease, "destination_token_account_unknown"))
+		}
+	}
+
 	window, err := w.node.Window(ctx)
 	if err != nil {
 		return errors.Join(
@@ -77,7 +96,8 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			Window: window, FeeLamports: w.config.FeeLamports,
-			ProviderID: w.config.ProviderID,
+			ProviderID:                     w.config.ProviderID,
+			DestinationAccountRentLamports: rent,
 		})
 	if err != nil {
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))

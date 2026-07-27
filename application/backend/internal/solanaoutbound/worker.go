@@ -436,11 +436,19 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		for _, hold := range holds {
 			amountText := hold.Amount
 			role := models.ProjectAssetPostingRolePrincipal
-			if hold.Purpose == "network_fee" {
+			switch hold.Purpose {
+			case "network_fee":
 				role = models.ProjectAssetPostingRoleNetworkFee
 				// The fee the scanner recorded, which is what the validator
 				// compares against.
 				amountText = candidate.FeeText
+			case "account_rent":
+				// The held amount, not the transaction fee. Rent is not part of
+				// chain_transactions.fee — a payer's native debit is fee plus
+				// rent as one number and nothing separates them — so what proves
+				// this posting is the immutable intent that recorded the funding,
+				// which migration 59 joins to the transaction that landed.
+				role = models.ProjectAssetPostingRoleRent
 			}
 			amount, err := ledger.ParseExactAmount(amountText)
 			if err != nil || amount.IsZero() {

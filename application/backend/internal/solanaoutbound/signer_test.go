@@ -43,7 +43,7 @@ func TestSignProducesAVerifiableTransaction(t *testing.T) {
 
 	encoded, signature, err := signer.Sign(TransferPlan{
 		From: signer.Address(), To: destination,
-		Lamports: 1_500_000, Blockhash: aBlockhash(t),
+		Amount: 1_500_000, Blockhash: aBlockhash(t),
 	})
 	if err != nil {
 		t.Fatalf("sign: %v", err)
@@ -100,7 +100,7 @@ func TestSignRefusesAPlanFromAnotherAccount(t *testing.T) {
 	}
 	_, _, err := signer.Sign(TransferPlan{
 		From: stranger.Address(), To: stranger.Address(),
-		Lamports: 1, Blockhash: aBlockhash(t),
+		Amount: 1, Blockhash: aBlockhash(t),
 	})
 	if err == nil {
 		t.Fatal("signing a plan from another account was accepted")
@@ -111,11 +111,11 @@ func TestSignRefusesUnusableInputs(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	valid := deterministicSigner(t, 9).Address()
 	for name, plan := range map[string]TransferPlan{
-		"zero amount":     {From: signer.Address(), To: valid, Lamports: 0, Blockhash: aBlockhash(t)},
-		"negative amount": {From: signer.Address(), To: valid, Lamports: -1, Blockhash: aBlockhash(t)},
-		"bad destination": {From: signer.Address(), To: "not base58 0OIl", Lamports: 1, Blockhash: aBlockhash(t)},
-		"empty blockhash": {From: signer.Address(), To: valid, Lamports: 1, Blockhash: ""},
-		"short blockhash": {From: signer.Address(), To: valid, Lamports: 1, Blockhash: "abc"},
+		"zero amount":     {From: signer.Address(), To: valid, Amount: 0, Blockhash: aBlockhash(t)},
+		"negative amount": {From: signer.Address(), To: valid, Amount: -1, Blockhash: aBlockhash(t)},
+		"bad destination": {From: signer.Address(), To: "not base58 0OIl", Amount: 1, Blockhash: aBlockhash(t)},
+		"empty blockhash": {From: signer.Address(), To: valid, Amount: 1, Blockhash: ""},
+		"short blockhash": {From: signer.Address(), To: valid, Amount: 1, Blockhash: "abc"},
 	} {
 		if _, _, err := signer.Sign(plan); err == nil {
 			t.Fatalf("%s was accepted", name)
@@ -146,7 +146,7 @@ func TestBlockhashCaseIsSignificant(t *testing.T) {
 	if folded == original {
 		t.Fatal("the fixture blockhash has no uppercase; the test proves nothing")
 	}
-	plan := TransferPlan{From: signer.Address(), To: destination, Lamports: 1_000}
+	plan := TransferPlan{From: signer.Address(), To: destination, Amount: 1_000}
 
 	plan.Blockhash = original
 	_, first, err := signer.Sign(plan)

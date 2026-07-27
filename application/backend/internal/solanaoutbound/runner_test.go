@@ -37,6 +37,10 @@ func (n *fakeNode) Send(context.Context, string) (SendOutcome, string, error) {
 	return SendAmbiguous, "", errors.New("recovery must not send")
 }
 
+func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
+	return 0, errors.New("recovery must not price a token account")
+}
+
 // TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot.
 //
 // The cluster's head height is not the horizon and never was. What the worker

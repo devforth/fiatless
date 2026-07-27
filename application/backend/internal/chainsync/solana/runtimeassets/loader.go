@@ -25,6 +25,10 @@ type Snapshot struct {
 	Revision int64
 	Native   chainsolana.Asset
 	Tokens   map[string]chainsolana.Asset
+	// Excluded names the allowlisted assets this snapshot deliberately does not
+	// decode — today, every Token-2022 mint. Callers that ignore it read a
+	// quarantined asset as one the revision never listed.
+	Excluded []shared.ExcludedAsset
 }
 
 // Decoder returns an immutable pure decoder for this snapshot.
@@ -40,15 +44,18 @@ func (s Snapshot) Decoder() (*chainsolana.Decoder, error) {
 // fails the whole snapshot rather than being silently dropped: an asset the
 // decoder cannot see is money the ledger never records.
 //
-// Only the original SPL Token Program is bound. Token-2022 has a canonical
-// identity and its own standard, but its confidential-transfer extension moves
-// balances that meta.preTokenBalances/postTokenBalances do not report, so this
-// decoder would read such a transfer as zero movement. Refusing the whole
-// snapshot ("unsupported standard") is the loud failure; decoding it would be
-// the silent one. Binding Token-2022 is a deliberate later step that needs
-// per-mint evidence that the extension is absent.
+// Token-2022 is the one exception, and it is quarantined rather than decoded.
+// Its confidential-transfer extension moves balances that
+// meta.preTokenBalances/postTokenBalances do not report, so this decoder would
+// read such a transfer as zero movement — the silent failure. Refusing it is
+// right; refusing the WHOLE SNAPSHOT for it was not, because that takes SOL and
+// every SPL token on the network down with it, and the asset that caused it is
+// inert anyway (admission leaves an asset pending with deposit and withdraw
+// disabled). So the mint is excluded and NAMED in Excluded, and binding it for
+// real stays a deliberate later step that needs per-mint evidence that the
+// extension is absent.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
-	loaded, err := shared.Load(ctx, db, blockchainID, splBinding())
+	loaded, err := shared.Load(ctx, db, blockchainID, splBinding(), token2022Quarantine())
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -57,7 +64,8 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 		Native: chainsolana.Asset{
 			ChainAssetID: loaded.Native.ChainAssetID, Decimals: loaded.Native.Decimals,
 		},
-		Tokens: make(map[string]chainsolana.Asset, len(loaded.Tokens)),
+		Tokens:   make(map[string]chainsolana.Asset, len(loaded.Tokens)),
+		Excluded: loaded.Excluded,
 	}
 	for mint, asset := range loaded.Tokens {
 		snapshot.Tokens[mint] = chainsolana.Asset{
@@ -68,6 +76,18 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 		return Snapshot{}, fmt.Errorf("build Solana runtime decoder: %w", err)
 	}
 	return snapshot, nil
+}
+
+// Token2022ExcludeReason is the recorded reason every quarantined Token-2022
+// asset carries. Exported so an operator surface can match on it rather than on
+// the sentence.
+const Token2022ExcludeReason = "token_2022_confidential_transfers_unobservable"
+
+func token2022Quarantine() shared.TokenBinding {
+	return shared.TokenBinding{
+		Standard:      models.AssetStandardSolanaToken2022,
+		ExcludeReason: Token2022ExcludeReason,
+	}
 }
 
 // splBinding bridges two different spellings of one asset.

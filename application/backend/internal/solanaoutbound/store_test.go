@@ -71,13 +71,29 @@ func (s *fakeSigner) Sign(plan TransferPlan) (string, string, error) {
 type fixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
-	assetID      uuid.UUID
+	// assetID is the WITHDRAWAL's asset, which is the native one only for a
+	// native fixture. nativeAssetID is always SOL: the network fee and any
+	// account rent are paid in it whatever is being withdrawn.
+	assetID       uuid.UUID
+	nativeAssetID uuid.UUID
+	// mint is empty unless this fixture withdraws an SPL token.
+	mint         string
 	withdrawalID uuid.UUID
 	store        *Store
 	signer       *fakeSigner
 }
 
 func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newNetworkFixture(t)
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	return f
+}
+
+// newNetworkFixture is everything a Solana withdrawal needs except the
+// withdrawal: the network, its signer binding, a healthy checkpoint and a
+// funded native project account.
+func newNetworkFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -114,12 +130,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("load the native asset: %v", err)
 	}
 	f := &fixture{
-		db: db, blockchainID: blockchainID, assetID: assetID,
+		db: db, blockchainID: blockchainID, assetID: assetID, nativeAssetID: assetID,
 		signer: &fakeSigner{address: sourcePubkey},
 	}
 	f.seedCheckpoint(t)
-	f.seedAccount(t)
-	f.withdrawalID = f.seedWithdrawal(t)
+	f.seedAccount(t, assetID)
 	store, err := NewStore(db)
 	if err != nil {
 		t.Fatalf("build the store: %v", err)
@@ -161,14 +176,14 @@ func (f *fixture) ingestion(height uint64) IngestionHorizon {
 	return IngestionHorizon{Slot: watermarkSlot, BlockHeight: height}
 }
 
-func (f *fixture) seedAccount(t *testing.T) {
+func (f *fixture) seedAccount(t *testing.T, assetID uuid.UUID) {
 	t.Helper()
 	accountID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (
 			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, defaultProjectID, f.blockchainID, f.assetID)
+		accountID, defaultProjectID, f.blockchainID, assetID)
 	auditID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
@@ -185,10 +200,12 @@ func (f *fixture) seedAccount(t *testing.T) {
 			created_by, effective_at
 		) VALUES (?, ?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, defaultProjectID, f.blockchainID, f.assetID, auditID)
+		uuid.New(), accountID, defaultProjectID, f.blockchainID, assetID, auditID)
 }
 
-func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
+func (f *fixture) seedWithdrawal(
+	t *testing.T, assetID uuid.UUID, revision int64, destination string,
+) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
@@ -197,9 +214,9 @@ func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, ?, ?, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now())`,
-		id, defaultProjectID, f.blockchainID, f.assetID, destinationPubkey)
+		id, defaultProjectID, f.blockchainID, assetID, revision, destination)
 	return id
 }
 
@@ -248,8 +265,8 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
-	if execution.AmountLamports != 2_500_000_000 {
-		t.Fatalf("amount = %d lamports, want 2500000000", execution.AmountLamports)
+	if execution.AmountAtomic != 2_500_000_000 {
+		t.Fatalf("amount = %d lamports, want 2500000000", execution.AmountAtomic)
 	}
 	prepared, err := f.store.PrepareSignedTransaction(
 		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
@@ -622,7 +639,7 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int6
 			address, amount, raw_amount, kind
 		) VALUES (?, ?, ?, ?, 0, ?, ?, (-?::numeric), ?, 'fee')`,
 		uuid.New(), f.blockchainID, eventID, "payer:"+sourcePubkey,
-		f.assetID, sourcePubkey, feeDisplay,
+		f.nativeAssetID, sourcePubkey, feeDisplay,
 		"-"+strconv.FormatInt(feeLamports, 10))
 }
 

@@ -233,30 +233,20 @@ func TestUnadmittedSPLMintIsInvisible(t *testing.T) {
 
 // TestLoaderFailsClosedOnStandardsTheDecoderCannotSee proves the snapshot is
 // refused rather than silently shortened. An asset the decoder cannot parse is
-// money the ledger never records, so the whole chain must refuse to start.
+// money the ledger never records, so an UNRECOGNISED standard must refuse the
+// whole revision.
 //
-// Token-2022 is the interesting case and is deliberately NOT bound: its
-// confidential-transfer extension moves balances that preTokenBalances /
-// postTokenBalances do not report, which this decoder would read as no movement
-// at all.
+// Token-2022 is deliberately not here. It is the one standard this chain
+// recognises and declines to decode, so it is quarantined per asset instead —
+// see TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown. The difference
+// is that a quarantine is declared and recorded, while everything below is a
+// standard nobody taught this loader anything about.
 func TestLoaderFailsClosedOnStandardsTheDecoderCannotSee(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		standard models.AssetStandard
 		build    func(t *testing.T) (assetKey string, identity json.RawMessage, decimals int)
 	}{
-		{
-			name: "Token-2022 mint", standard: models.AssetStandardSolanaToken2022,
-			build: func(t *testing.T) (string, json.RawMessage, int) {
-				identity, err := assetidentity.NewSolanaFungible(
-					string(assetidentity.SolanaToken2022Program),
-					solanago.NewWallet().PublicKey().String())
-				if err != nil {
-					t.Fatal(err)
-				}
-				return identity.Key().String(), identity.IdentityJSON(), 6
-			},
-		},
 		{
 			// An ERC-20 asset on a Solana network: a real misconfiguration, and
 			// one the Solana decoder has no way to parse.

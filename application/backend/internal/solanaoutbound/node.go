@@ -51,7 +51,26 @@ type RPC interface {
 		ctx context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
 	) (*solanarpc.GetBlockResult, error)
 	SendEncodedTransaction(ctx context.Context, encoded string) (solana.Signature, error)
+	GetAccountInfoWithOpts(
+		ctx context.Context, account solana.PublicKey, opts *solanarpc.GetAccountInfoOpts,
+	) (*solanarpc.GetAccountInfoResult, error)
+	GetMinimumBalanceForRentExemption(
+		ctx context.Context, size uint64, commitment solanarpc.CommitmentType,
+	) (uint64, error)
 }
+
+// tokenAccountSize is the fixed length of an SPL token account. The
+// rent-exempt minimum is a function of it, and the cluster is asked for that
+// minimum rather than a constant being compiled in — it moves with the
+// cluster's rent parameters, and funding an account short of it leaves the
+// account subject to collection.
+const tokenAccountSize = 165
+
+// maxRentLamports bounds what this lane will accept as rent. A token account's
+// rent-exempt minimum is about 2_039_280 lamports; a node answering with orders
+// of magnitude more is a node this system should not be paying, and migration 59
+// refuses the row anyway.
+const maxRentLamports = 100_000_000
 
 // Asserted rather than claimed. The comment above says *solanarpc.Client
 // satisfies this; without the assertion that was just a hope, and an anonymous
@@ -157,6 +176,47 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 		return 0, fmt.Errorf("Solana slot %d reports no block height", slot)
 	}
 	return *block.BlockHeight, nil
+}
+
+// DestinationAccountRent is what funding one destination's associated token
+// account will cost this transaction, and ZERO when the account already exists.
+//
+// # Why an existing account must read as zero and never as "probably fine"
+//
+// The answer is not only an instruction, it is a LEDGER entry: a non-zero rent
+// takes a hold and posts a debit against the treasury. Reporting rent for an
+// account that already exists debits the project for money nothing spent, and
+// reporting none for an account that does not exist funds it out of a balance
+// nobody held.
+//
+// So a node error is never flattened into "no rent needed". Not knowing is a
+// third answer, and it stops the withdrawal instead of guessing.
+func (n *NodeRPC) DestinationAccountRent(
+	ctx context.Context, owner, mint string,
+) (int64, error) {
+	address, err := AssociatedTokenAccount(owner, mint)
+	if err != nil {
+		return 0, err
+	}
+	info, err := n.rpc.GetAccountInfoWithOpts(ctx, solana.MustPublicKeyFromBase58(address),
+		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
+	switch {
+	case err == nil && info != nil && info.Value != nil:
+		// It exists and is funded. Creating it costs nothing.
+		return 0, nil
+	case err != nil && !errors.Is(err, solanarpc.ErrNotFound):
+		return 0, fmt.Errorf("read the Solana destination token account: %w", err)
+	}
+	rent, err := n.rpc.GetMinimumBalanceForRentExemption(
+		ctx, tokenAccountSize, n.commitment)
+	if err != nil {
+		return 0, fmt.Errorf("read the Solana rent-exempt minimum: %w", err)
+	}
+	if rent == 0 || rent > maxRentLamports {
+		return 0, fmt.Errorf(
+			"Solana node reported an unusable rent-exempt minimum of %d lamports", rent)
+	}
+	return int64(rent), nil
 }
 
 // Send broadcasts a base64 transaction and classifies the answer.

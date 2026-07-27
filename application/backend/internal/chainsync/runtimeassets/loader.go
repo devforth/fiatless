@@ -41,15 +41,40 @@ type Snapshot struct {
 	Revision int64
 	Native   Asset
 	Tokens   map[string]Asset
+	// Excluded names every allowlisted asset a quarantined standard kept out of
+	// Tokens, ordered as the manifest is. It is a RETURN VALUE rather than a log
+	// line so a caller cannot mistake a quarantined asset for one the revision
+	// never contained: the two states are indistinguishable from Tokens alone,
+	// and only one of them means money the decoder will not see.
+	Excluded []ExcludedAsset
+}
+
+// ExcludedAsset is one allowlisted asset the snapshot deliberately does not
+// decode.
+type ExcludedAsset struct {
+	ChainAssetID uuid.UUID
+	AssetKey     string
+	Standard     models.AssetStandard
+	Reason       string
 }
 
 // TokenBinding teaches the loader one token standard. Key validates the stored
 // identity against the chain's canonical form and returns the map key the
 // chain's decoder expects; returning an error fails the whole snapshot, because
 // an asset that cannot be keyed must never be silently omitted from parsing.
+//
+// A binding either decodes its standard or quarantines it, never both. A
+// quarantine binding carries no Key and an ExcludeReason instead: its assets are
+// kept out of Tokens and listed in Snapshot.Excluded, and the REST of the
+// revision still loads. Without one, a single asset of an unhandled standard
+// refuses the whole snapshot, which takes the chain's entire runtime down rather
+// than the one asset.
 type TokenBinding struct {
 	Standard models.AssetStandard
 	Key      func(identity json.RawMessage, assetKey string) (string, error)
+	// ExcludeReason is why this standard is not decoded. Recorded on every
+	// excluded asset, so the exclusion is answerable rather than inferred.
+	ExcludeReason string
 }
 
 type manifestEntry struct {
@@ -69,8 +94,11 @@ type revisionRow struct {
 }
 
 // Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows. Unknown standards fail
-// closed instead of being silently omitted from live parsing.
+// manifest entry against immutable chain_assets rows. An UNKNOWN standard still
+// fails closed instead of being silently omitted from live parsing; a standard
+// the chain has deliberately quarantined is excluded from the snapshot and named
+// in Excluded, which is the difference between losing one asset and losing the
+// chain.
 func Load(
 	ctx context.Context,
 	db *gorm.DB,
@@ -82,8 +110,13 @@ func Load(
 	}
 	byStandard := make(map[models.AssetStandard]TokenBinding, len(bindings))
 	for _, binding := range bindings {
-		if binding.Key == nil || !binding.Standard.Valid() ||
-			binding.Standard == models.AssetStandardNative {
+		if !binding.Standard.Valid() || binding.Standard == models.AssetStandardNative {
+			return Snapshot{}, errors.New("runtime asset token binding is invalid")
+		}
+		// Exactly one of the two. A binding with both would leave which of them
+		// applied up to this loop's order, and a binding with neither would drop
+		// its standard's assets with no reason recorded.
+		if (binding.Key == nil) == (strings.TrimSpace(binding.ExcludeReason) == "") {
 			return Snapshot{}, errors.New("runtime asset token binding is invalid")
 		}
 		if _, duplicate := byStandard[binding.Standard]; duplicate {
@@ -139,6 +172,17 @@ func Load(
 		row, exists := byID[entry.AssetID]
 		if !exists || !manifestMatchesAsset(entry, row) {
 			return Snapshot{}, fmt.Errorf("runtime manifest differs from immutable asset %s", entry.AssetID)
+		}
+		// Before any check on the row's own contents. A quarantined standard is
+		// excluded whatever its decimals or amount model say, because the point
+		// of the quarantine is that this one asset cannot refuse the revision the
+		// rest of the chain runs on.
+		if quarantine, bound := byStandard[row.Standard]; bound && quarantine.Key == nil {
+			snapshot.Excluded = append(snapshot.Excluded, ExcludedAsset{
+				ChainAssetID: row.ID, AssetKey: row.AssetKey,
+				Standard: row.Standard, Reason: quarantine.ExcludeReason,
+			})
+			continue
 		}
 		if row.AmountModel != ledger.AmountModelAtomicInteger || row.Decimals == nil ||
 			*row.Decimals < 0 || *row.Decimals > 255 {
