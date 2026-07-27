@@ -190,11 +190,11 @@ BEGIN
     -- both, and the withdrawal is paid twice. Nothing on chain prevents it, so
     -- this refusal is the only thing that does.
     --
-    -- The one arm that admits a second intent is a CLOSED window: once the
-    -- cluster's block height has passed the previous last_valid_block_height, its
-    -- blockhash has aged out and no validator will ever accept it. That is a
-    -- definitive proof of non-delivery, and refusing to re-sign after it would
-    -- strand the withdrawal forever.
+    -- A second intent needs BOTH of the arms below to pass. The first is the
+    -- CLOSED window: once the cluster's block height has passed the previous
+    -- last_valid_block_height, its blockhash has aged out and no validator will
+    -- ever accept it again, so re-signing is the only thing that can move the
+    -- withdrawal — refusing after that would strand it forever.
     SELECT previous.signed_transaction_intent_id
       INTO live_intent
       FROM public.solana_transaction_intents AS previous
@@ -205,6 +205,31 @@ BEGIN
         RAISE EXCEPTION
             'withdrawal % already has signed intent % whose blockhash is still valid; wait for block height %',
             NEW.withdrawal_id, live_intent, NEW.signed_at_block_height
+            USING ERRCODE = '55000';
+    END IF;
+
+    -- AND the closed window is not, by itself, permission to sign again.
+    --
+    -- A window closes whether the transaction was included or not, and this
+    -- database learns which only when ingestion reaches the block. An expired
+    -- intent that is already ON CHAIN has been paid; signing a second one pays
+    -- the withdrawal twice, and no expiry check can see that. The recovery
+    -- worker holds the same rule, but it holds it in a query it could be
+    -- changed to skip — this is the one place a second payment cannot get past.
+    SELECT landed_intent.id
+      INTO live_intent
+      FROM public.signed_transaction_intents AS landed_intent
+      JOIN public.chain_transactions AS landed
+        ON landed.blockchain_id = landed_intent.blockchain_id
+       AND landed.tx_hash = landed_intent.tx_hash
+     WHERE landed_intent.withdrawal_id = NEW.withdrawal_id
+       AND landed_intent.protocol = 'solana'
+       AND landed.state <> 'reverted'
+     LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION
+            'withdrawal % already has signed intent % on chain; it cannot be signed again',
+            NEW.withdrawal_id, live_intent
             USING ERRCODE = '55000';
     END IF;
 

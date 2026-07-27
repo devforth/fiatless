@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	solana_routes "fiatless/internal/routes/solana"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
@@ -306,6 +307,39 @@ func (c *solanaChain) nodeURL() string {
 	}
 	return "https://api.devnet.solana.com"
 }
+
+// PublicAssetCapabilities reports what THIS process composed for Solana, which
+// is the only thing the public API may admit money for.
+//
+// It reads composed values, never configuration. On mainnet
+// SOLANA_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so
+// mainnet Solana advertises deposit-only and says so truthfully rather than
+// queueing payouts no lane can claim.
+//
+// SPL is ingested but never withdrawable: solanaoutbound's claim query selects
+// asset.standard = 'native' alone, so an SPL withdrawal admitted here would sit
+// queued forever. Sweeping is absent because no consolidation lane exists.
+func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
+	if c.bundle == nil {
+		return nil
+	}
+	networkID := constants.GetSolanaBlockchainID(c.network())
+	return []repositories.RuntimeAssetCapability{
+		{
+			NetworkID:         networkID,
+			Standard:          models.AssetStandardNative,
+			DepositEnabled:    true,
+			WithdrawalEnabled: c.withdrawalWorker != nil,
+		},
+		{
+			NetworkID:      networkID,
+			Standard:       models.AssetStandardSolanaSPL,
+			DepositEnabled: true,
+		},
+	}
+}
+
+var _ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 
 // signerBinding describes the custody identity this deployment signs Solana
 // with. Solana derives ed25519 keys, but the PATH is still BIP-44 shaped, which

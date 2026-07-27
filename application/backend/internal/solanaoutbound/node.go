@@ -24,6 +24,7 @@ package solanaoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/gagliardetto/solana-go"
@@ -46,6 +47,9 @@ type RPC interface {
 		ctx context.Context, commitment solanarpc.CommitmentType,
 	) (*solanarpc.GetLatestBlockhashResult, error)
 	GetBlockHeight(ctx context.Context, commitment solanarpc.CommitmentType) (uint64, error)
+	GetBlockWithOpts(
+		ctx context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
+	) (*solanarpc.GetBlockResult, error)
 	SendEncodedTransaction(ctx context.Context, encoded string) (solana.Signature, error)
 }
 
@@ -116,6 +120,43 @@ func (n *NodeRPC) Window(ctx context.Context) (BlockhashWindow, error) {
 // transaction's window has closed.
 func (n *NodeRPC) BlockHeight(ctx context.Context) (uint64, error) {
 	return n.rpc.GetBlockHeight(ctx, n.commitment)
+}
+
+// noBlockRewards keeps the inflation payout list out of a response read only
+// for its height. On an epoch boundary that array is every vote account on the
+// cluster.
+var noBlockRewards = false
+
+// versionedTransactions admits v0 transactions. Without it the node refuses any
+// block containing one, and this call would fail on most of them.
+var versionedTransactions uint64 = 0
+
+// BlockHeightAt is the block height of the block occupying one slot.
+//
+// # Why this exists rather than arithmetic
+//
+// Solana counts two things and they are not convertible. Slots are allocated
+// every ~400ms whether or not their leader produces, so a skipped slot advances
+// the slot number and NOT the block height; the gap between the counters grows
+// by every skip and never closes. Canonical ingestion tracks its progress in
+// SLOTS — chain_blocks.position is a slot — while a blockhash expiry is stated
+// in BLOCK HEIGHT. Recovery has to compare the two, and the only honest way to
+// relate them is to read the height out of the block itself.
+func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error) {
+	block, err := n.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
+		Encoding:                       solana.EncodingBase64,
+		Commitment:                     n.commitment,
+		TransactionDetails:             solanarpc.TransactionDetailsNone,
+		Rewards:                        &noBlockRewards,
+		MaxSupportedTransactionVersion: &versionedTransactions,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if block == nil || block.BlockHeight == nil {
+		return 0, fmt.Errorf("Solana slot %d reports no block height", slot)
+	}
+	return *block.BlockHeight, nil
 }
 
 // Send broadcasts a base64 transaction and classifies the answer.

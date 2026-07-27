@@ -95,23 +95,140 @@ func (s *Store) Broadcast(
 	return outcome, nil
 }
 
+// IngestionHorizon is how far canonical ingestion has actually progressed,
+// stated in both of Solana's counters.
+//
+// Slot is the scanner's own watermark: the newest slot it committed a block
+// for. BlockHeight is that block's height, read from the node, and it is the
+// counter a blockhash expiry is stated in. Nothing derives one from the other —
+// see NodeRPC.BlockHeightAt.
+type IngestionHorizon struct {
+	Slot        uint64
+	BlockHeight uint64
+}
+
+// IngestedSlot is the newest slot canonical ingestion has committed a block for.
+//
+// It is the checkpoint's own last block, not next_position - 1: a skipped slot
+// advances next_position without producing a block, so the two disagree by
+// however many slots the cluster's leaders missed.
+func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint64, error) {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
+		return 0, ErrInvalidStore
+	}
+	var watermark struct {
+		Position uint64 `gorm:"column:position"`
+		Streams  int64  `gorm:"column:streams"`
+	}
+	// One healthy stream per configured network. A missing or halted checkpoint
+	// contributes no watermark, and the count is what stops the remaining
+	// networks' progress from standing in for it.
+	result := s.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(min(block.position), 0) AS position, count(*) AS streams
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN chain_blocks AS block
+		    ON block.id = checkpoint.last_block_id
+		   AND block.blockchain_id = checkpoint.blockchain_id
+		   AND block.status = 'canonical'
+		 WHERE checkpoint.blockchain_id IN ?
+		   AND checkpoint.stream = 'live:solana:canonical:v1'
+		   AND checkpoint.scanner_stale IS FALSE
+		   AND checkpoint.halted_at IS NULL
+	`, networkIDs).Scan(&watermark)
+	if result.Error != nil {
+		return 0, fmt.Errorf("read the Solana ingestion watermark: %w", result.Error)
+	}
+	if watermark.Streams != int64(len(networkIDs)) {
+		return 0, ErrStillLive
+	}
+	return watermark.Position, nil
+}
+
+// AdoptLanded moves a withdrawal whose signed transaction is ON CHAIN out of
+// `signing` and into the settling path, keyed on the exact hash that landed.
+//
+// Without this the lane waits for a timeout to resolve a question the chain has
+// already answered, and a timeout is the one thing that must never resolve it:
+// the recovery path below decides a transaction is dead, and the transaction
+// here is not.
+//
+// The signing lease is deliberately not required to have expired. An ambiguous
+// send leaves the lease running for the rest of its duration, which outlasts the
+// blockhash window it is racing.
+func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
+		return ErrInvalidStore
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var candidate struct {
+			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+			Fence        int64     `gorm:"column:lease_fencing_token"`
+			TxHash       string    `gorm:"column:tx_hash"`
+		}
+		result := tx.Raw(`
+			SELECT withdrawal.id AS withdrawal_id, withdrawal.lease_fencing_token,
+			       intent.tx_hash
+			  FROM withdrawals AS withdrawal
+			  JOIN signed_transaction_intents AS intent
+			    ON intent.withdrawal_id = withdrawal.id
+			   AND intent.blockchain_id = withdrawal.blockchain_id
+			   AND intent.protocol = 'solana'
+			  JOIN chain_transactions AS landed
+			    ON landed.blockchain_id = withdrawal.blockchain_id
+			   AND landed.tx_hash = intent.tx_hash
+			   AND landed.state <> 'reverted'
+			 WHERE withdrawal.blockchain_id IN ?
+			   AND withdrawal.status = 'signing'
+			 ORDER BY intent.signing_generation DESC
+			 LIMIT 1
+			   FOR UPDATE OF withdrawal SKIP LOCKED
+		`, networkIDs).Scan(&candidate)
+		if result.Error != nil {
+			return fmt.Errorf("find a landed Solana transaction: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrStillLive
+		}
+		adopted := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, candidate.TxHash, candidate.WithdrawalID, candidate.Fence)
+		if adopted.Error != nil {
+			return fmt.Errorf("adopt the landed Solana transaction: %w", adopted.Error)
+		}
+		if adopted.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
+	})
+}
+
 // RecoverExpired retires one signed transaction whose blockhash has aged out and
 // which never reached the chain, releasing its holds so it can be signed again.
 //
-// # The two things that together make this a proof
+// # The three things that together make this a proof
 //
 //  1. The cluster's block height is past last_valid_block_height, so no validator
 //     will ever accept that transaction again.
 //  2. No canonical chain transaction carries its hash.
+//  3. Canonical ingestion has READ PAST that same last_valid_block_height.
 //
-// The second is only meaningful if the scanner has HAD THE CHANCE to record one.
-// A lagging or halted scanner is silent for the same reason an absent transaction
-// is, and treating that silence as proof would release holds on a payment that
-// actually landed. So the checkpoint's health is part of the proof, not a
-// nicety.
+// The third is what makes the second mean anything. A scanner that is running,
+// reporting in, and simply BEHIND is silent about a transaction for exactly the
+// same reason an unincluded transaction is silent, so its silence proves nothing
+// about blocks it has not read yet. Treating it as proof releases the holds on a
+// payment that landed and signs a second one — and on this chain a second signing
+// takes a fresh blockhash, which is a second independently includable
+// transaction, so the customer is paid twice.
+//
+// Scanner freshness deliberately does NOT appear here. "Reported in recently" is
+// a statement about the scanner's clock, never about which blocks it has read.
 func (s *Store) RecoverExpired(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
-	currentHeight uint64, retryDelay time.Duration,
+	currentHeight uint64, ingested IngestionHorizon, retryDelay time.Duration,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" ||
 		len(networkIDs) == 0 || currentHeight == 0 {
@@ -147,21 +264,32 @@ func (s *Store) RecoverExpired(
 			        WHERE signed.withdrawal_id = withdrawal.id
 			          AND signed.protocol = 'solana'
 			   )
-			   -- and the scanner has had the chance to see one. Its silence is
-			   -- only evidence if it is actually looking.
+			   -- (3) and ingestion has actually READ every block those hashes
+			   -- could have appeared in. Absence is evidence only about blocks
+			   -- that were read.
+			   AND NOT EXISTS (
+			       SELECT 1 FROM solana_transaction_intents AS unread
+			        WHERE unread.withdrawal_id = withdrawal.id
+			          AND unread.last_valid_block_height > ?
+			   )
+			   -- and the watermark that horizon was measured at is still the
+			   -- scanner's own. A reorg rewinds the checkpoint, which un-reads
+			   -- blocks that had been read.
 			   AND EXISTS (
 			       SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+			         JOIN chain_blocks AS block
+			           ON block.id = checkpoint.last_block_id
+			          AND block.blockchain_id = checkpoint.blockchain_id
 			        WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
 			          AND checkpoint.stream = 'live:solana:canonical:v1'
 			          AND checkpoint.scanner_stale IS FALSE
 			          AND checkpoint.halted_at IS NULL
-			          AND checkpoint.last_successful_scan_at IS NOT NULL
-			          AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '2 minutes'
+			          AND block.position >= ?
 			   )
 			 ORDER BY withdrawal.last_attempt_at
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED
-		`, networkIDs, currentHeight).Scan(&candidate)
+		`, networkIDs, currentHeight, ingested.BlockHeight, ingested.Slot).Scan(&candidate)
 		if result.Error != nil {
 			return fmt.Errorf("find an expired Solana transaction: %w", result.Error)
 		}

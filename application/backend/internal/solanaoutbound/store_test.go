@@ -2,6 +2,7 @@ package solanaoutbound
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mr-tron/base58"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -39,6 +41,12 @@ const (
 	testBlockhash     = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
 )
 
+// watermarkSlot is the slot the fixture's canonical checkpoint has ingested
+// through. It is deliberately nothing like the block heights the tests use:
+// a slot and a block height are different counters, and a fixture that let them
+// look interchangeable would pass on code that treated them as such.
+const watermarkSlot = 500_000
+
 // fakeSigner returns a deterministic base64 transaction and a real 64-byte
 // base58 signature, which is what the lane must normalise to 0x-hex.
 type fakeSigner struct {
@@ -55,7 +63,9 @@ func (s *fakeSigner) Sign(plan TransferPlan) (string, string, error) {
 	raw := make([]byte, 64)
 	raw[0] = s.seq
 	raw[63] = 0x7f
-	return "AQABAg==", base58.Encode(raw), nil
+	// Distinct bytes per signing. Two signings ARE two different transactions,
+	// and signed_transaction_intents is unique on their digest.
+	return base64.StdEncoding.EncodeToString([]byte{1, s.seq}), base58.Encode(raw), nil
 }
 
 type fixture struct {
@@ -107,7 +117,7 @@ func newFixture(t *testing.T) *fixture {
 		db: db, blockchainID: blockchainID, assetID: assetID,
 		signer: &fakeSigner{address: sourcePubkey},
 	}
-	f.seedCheckpoint(t, true)
+	f.seedCheckpoint(t)
 	f.seedAccount(t)
 	f.withdrawalID = f.seedWithdrawal(t)
 	store, err := NewStore(db)
@@ -118,9 +128,12 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// seedCheckpoint writes the canonical checkpoint. `fresh` controls whether the
-// scanner looks alive, which RecoverExpired depends on.
-func (f *fixture) seedCheckpoint(t *testing.T, fresh bool) {
+// seedCheckpoint writes a healthy canonical checkpoint that has ingested
+// through watermarkSlot: not stale, not halted, and reporting in right now.
+//
+// Every recovery test starts from this state on purpose. A scanner that looks
+// perfectly alive and is simply BEHIND is the case the lane used to get wrong.
+func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
 	hash := "0x" + strings.Repeat("1", 64)
 	blockID := uuid.New()
@@ -128,21 +141,24 @@ func (f *fixture) seedCheckpoint(t *testing.T, fresh bool) {
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
-		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
-		blockID, f.blockchainID, hash)
-	scannedAt := "clock_timestamp()"
-	if !fresh {
-		scannedAt = "clock_timestamp() - interval '1 hour'"
-	}
-	mustExec(t, f.db, fmt.Sprintf(`
+		) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+		blockID, f.blockchainID, watermarkSlot, hash)
+	mustExec(t, f.db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash,
 			allowlist_revision, version, observed_position, observed_hash,
 			node_heads_observed_at, last_successful_scan_at, scanner_stale,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, 'live:solana:canonical:v1', 1, ?, ?, 1, 1, 0, ?,
-			now(), %s, false, 0, now(), now())`, scannedAt),
-		uuid.New(), f.blockchainID, blockID, hash, hash)
+		) VALUES (?, ?, 'live:solana:canonical:v1', ?, ?, ?, 1, 1, ?, ?,
+			now(), clock_timestamp(), false, 0, now(), now())`,
+		uuid.New(), f.blockchainID, watermarkSlot+1, blockID, hash,
+		watermarkSlot, hash)
+}
+
+// ingestion states how far ingestion has read, at the fixture's own watermark
+// slot. height is what that slot's block height is claimed to be.
+func (f *fixture) ingestion(height uint64) IngestionHorizon {
+	return IngestionHorizon{Slot: watermarkSlot, BlockHeight: height}
 }
 
 func (f *fixture) seedAccount(t *testing.T) {
@@ -291,12 +307,13 @@ func TestAFailedSolanaSendStaysInSigning(t *testing.T) {
 	}
 }
 
-// TestRecoveryWaitsForTheBlockhashToAgeOut.
-func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
-	f := newFixture(t)
+// held signs one transaction and leaves the withdrawal in `signing` after a send
+// whose outcome is unknown — the state every recovery question is asked about.
+func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransaction {
+	t.Helper()
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
+		context.Background(), execution.Lease, f.signer, f.request(height, lastValid))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
@@ -306,26 +323,38 @@ func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("broadcast: %v", err)
 	}
+	return prepared
+}
+
+func (f *fixture) recover(t *testing.T, currentHeight, ingestedHeight uint64) error {
+	t.Helper()
+	return f.store.RecoverExpired(context.Background(), "recovery",
+		[]uuid.UUID{f.blockchainID}, currentHeight, f.ingestion(ingestedHeight), time.Second)
+}
+
+func (f *fixture) status(t *testing.T) string {
+	t.Helper()
+	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
+}
+
+// TestRecoveryWaitsForTheBlockhashToAgeOut.
+func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
+	f := newFixture(t)
+	f.held(t, 100_000, 100_100)
 
 	// Still inside the window: nothing may be concluded.
-	err = f.store.RecoverExpired(
-		context.Background(), "recovery", []uuid.UUID{f.blockchainID}, 100_050, time.Second)
-	if !errors.Is(err, ErrStillLive) {
+	if err := f.recover(t, 100_050, 100_050); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted while the blockhash was still valid: %v", err)
 	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "signing" {
+	if got := f.status(t); got != "signing" {
 		t.Fatalf("withdrawal is %s, want still signing", got)
 	}
 
-	// Past the window: the transaction can never be included by anyone.
-	if err := f.store.RecoverExpired(
-		context.Background(), "recovery", []uuid.UUID{f.blockchainID},
-		100_101, time.Second); err != nil {
+	// Past the window, and ingestion has read past it too.
+	if err := f.recover(t, 100_101, 100_101); err != nil {
 		t.Fatalf("recovery after the blockhash aged out: %v", err)
 	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "queued" {
+	if got := f.status(t); got != "queued" {
 		t.Fatalf("withdrawal is %s after recovery, want queued", got)
 	}
 	if got := f.scalar(t, `
@@ -336,43 +365,173 @@ func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 	}
 }
 
-// TestRecoveryRefusesWhenTheScannerIsNotLooking is the subtle half of the proof.
+// TestRecoveryRefusesWhileIngestionLagsTheHorizon is the regression.
 //
-// "No chain transaction carries this hash" is only evidence if the scanner has
-// HAD THE CHANCE to record one. A lagging or halted scanner is silent for exactly
-// the same reason an absent transaction is, and treating that silence as proof
-// would release the holds on a payment that actually landed — then sign a second
-// one once the window closed.
-func TestRecoveryRefusesWhenTheScannerIsNotLooking(t *testing.T) {
+// The scanner here is perfectly healthy: not stale, not halted, reporting in
+// this instant. It is merely BEHIND — it has not yet read the blocks the signed
+// transaction could have been included in. Its silence about that hash therefore
+// says nothing, and the lane used to read it as proof of non-delivery because the
+// checkpoint's WALL CLOCK looked fresh. Requeueing on that re-signs against a new
+// blockhash, which on this chain is a second independently includable
+// transaction: the customer is paid twice.
+func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
+	f.held(t, 100_000, 100_100)
+
+	// The cluster is past the window, so the transaction is dead to the future.
+	// Whether it already landed is exactly what ingestion has not read far
+	// enough to say.
+	if err := f.recover(t, 100_101, 100_000); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery trusted a lagging scanner's silence: %v", err)
 	}
-	if _, err := f.store.Broadcast(context.Background(), prepared,
-		func(context.Context, string) (SendOutcome, string, error) {
-			return SendAmbiguous, "", errors.New("connection reset")
-		}); err != nil {
-		t.Fatalf("broadcast: %v", err)
+	if got := f.status(t); got != "signing" {
+		t.Fatalf("withdrawal is %s, want held until ingestion passes the horizon", got)
 	}
-	// The scanner has not reported in an hour.
+
+	// One block short is still short.
+	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery acted one block short of the horizon: %v", err)
+	}
+
+	// Ingestion has now read the last block the transaction could have been in,
+	// and no chain transaction carries its hash. Nothing else changed.
+	if err := f.recover(t, 100_101, 100_100); err != nil {
+		t.Fatalf("recovery once ingestion passed the horizon: %v", err)
+	}
+	if got := f.status(t); got != "queued" {
+		t.Fatalf("withdrawal is %s, want queued once the absence was provable", got)
+	}
+}
+
+// TestRecoveryRefusesWhenTheScannerIsHalted.
+//
+// A halted scanner stopped because it could not trust what it was reading, so
+// its watermark is not usable as a horizon at all.
+func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
+	f := newFixture(t)
+	f.held(t, 100_000, 100_100)
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints
-		   SET last_successful_scan_at = clock_timestamp() - interval '1 hour'
+		   SET halted_at = clock_timestamp(), halt_reason = 'node_head_hash_mismatch'
 		 WHERE blockchain_id = ?`, f.blockchainID)
 
-	// The blockhash HAS aged out, so the only thing holding recovery back is the
-	// scanner's silence being unusable as evidence.
-	err = f.store.RecoverExpired(
-		context.Background(), "recovery", []uuid.UUID{f.blockchainID}, 100_101, time.Second)
-	if !errors.Is(err, ErrStillLive) {
-		t.Fatalf("recovery trusted a stale scanner's silence: %v", err)
+	if _, err := f.store.IngestedSlot(
+		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("a halted checkpoint yielded a watermark: %v", err)
 	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "signing" {
-		t.Fatalf("withdrawal is %s, want held until the scanner catches up", got)
+	// Even handed a horizon that would otherwise pass.
+	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery ran against a halted scanner: %v", err)
+	}
+	if got := f.status(t); got != "signing" {
+		t.Fatalf("withdrawal is %s, want held while the scanner is halted", got)
+	}
+}
+
+// TestALandedSolanaTransactionIsAdoptedByHash.
+//
+// The chain answered the question, so nothing waits for a timeout: the exact
+// hash that landed becomes the withdrawal's, and it settles from there.
+func TestALandedSolanaTransactionIsAdoptedByHash(t *testing.T) {
+	f := newFixture(t)
+	prepared := f.held(t, 100_000, 100_100)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+
+	if err := f.store.AdoptLanded(
+		context.Background(), []uuid.UUID{f.blockchainID}); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+	if got := f.status(t); got != "broadcast" {
+		t.Fatalf("withdrawal is %s, want broadcast", got)
+	}
+	if got := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != prepared.TxHash {
+		t.Fatalf("adopted hash %s, want the one that landed %s", got, prepared.TxHash)
+	}
+	// And it settles from there, which is the whole point of adopting it.
+	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle an adopted transaction: %v", err)
+	}
+	if got := f.status(t); got != "confirmed" {
+		t.Fatalf("withdrawal is %s after settling an adopted transaction, want confirmed", got)
+	}
+}
+
+// TestRecoveryNeverRequeuesALandedTransaction.
+//
+// The hash-absence half of the proof, isolated: the window has closed and
+// ingestion has read past it, and the transaction is still on chain.
+func TestRecoveryNeverRequeuesALandedTransaction(t *testing.T) {
+	f := newFixture(t)
+	prepared := f.held(t, 100_000, 100_100)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+
+	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery requeued a withdrawal whose transaction landed: %v", err)
+	}
+	if got := f.status(t); got != "signing" {
+		t.Fatalf("withdrawal is %s, want left for adoption", got)
+	}
+}
+
+// requeueBehindTheGuards puts the withdrawal back in the queue without any of
+// the proofs recovery demands.
+//
+// Nothing in this lane may do this, which is the point: the two tests below ask
+// what stops a SECOND signing when the code that is supposed to has already
+// failed. The answer has to be the database.
+func (f *fixture) requeueBehindTheGuards(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE withdrawals
+		   SET status = 'queued', next_attempt_at = clock_timestamp(),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE id = ?`, f.withdrawalID)
+}
+
+// TestTheDatabaseRefusesASecondLiveSolanaIntent.
+//
+// Two signings are two independently includable transactions and nothing on
+// Solana refuses the second, so this refusal is the only one there is.
+func TestTheDatabaseRefusesASecondLiveSolanaIntent(t *testing.T) {
+	f := newFixture(t)
+	f.held(t, 100_000, 100_100)
+	f.requeueBehindTheGuards(t)
+
+	execution := f.claim(t)
+	_, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request(100_050, 100_150))
+	assertPostgresRefusal(t, err, "55000", "whose blockhash is still valid")
+}
+
+// TestTheDatabaseRefusesASecondIntentAfterOneLanded.
+//
+// A closed window is not permission to sign again. It proves only that the
+// transaction can never be included FROM NOW ON, and an intent that already
+// landed has been paid — so the expiry arm alone would admit this second
+// signing, and it pays the customer twice.
+func TestTheDatabaseRefusesASecondIntentAfterOneLanded(t *testing.T) {
+	f := newFixture(t)
+	prepared := f.held(t, 100_000, 100_100)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+	f.requeueBehindTheGuards(t)
+
+	execution := f.claim(t)
+	_, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request(100_200, 100_300))
+	assertPostgresRefusal(t, err, "55000", "on chain")
+}
+
+func assertPostgresRefusal(t *testing.T, err error, code, message string) {
+	t.Helper()
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) {
+		t.Fatalf("error = %T %v, want a postgres refusal", err, err)
+	}
+	if postgresError.Code != code || !strings.Contains(postgresError.Message, message) {
+		t.Fatalf("refused with SQLSTATE %s %q, want %s containing %q",
+			postgresError.Code, postgresError.Message, code, message)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 type Node interface {
 	Window(ctx context.Context) (BlockhashWindow, error)
 	BlockHeight(ctx context.Context) (uint64, error)
+	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
 }
 
@@ -85,11 +86,22 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// RecoverExpired reads the cluster's height and lets the store retire any
-// withdrawal whose every blockhash has aged out.
+// RecoverExpired resolves one signed withdrawal that never reached `broadcast`.
+//
+// Adoption is tried first, and the order is the point: a transaction that landed
+// is resolved by its own hash, which is definitive, while the expiry path below
+// resolves the opposite case from an absence. Asking the definitive question
+// first means a landed transaction never depends on a timeout.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
+	}
+	err := w.store.AdoptLanded(ctx, w.config.NetworkIDs)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, ErrStillLive) {
+		return err
 	}
 	// The height comes from the node, never from a stored value: the whole proof
 	// rests on it, and a stale one would call a live transaction dead.
@@ -100,12 +112,39 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if height == 0 {
 		return errors.New("Solana node reported block height zero")
 	}
+	ingested, err := w.ingestionHorizon(ctx)
+	if errors.Is(err, ErrStillLive) {
+		// No usable watermark, so nothing about inclusion is knowable yet.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	err = w.store.RecoverExpired(
-		ctx, w.config.Owner, w.config.NetworkIDs, height, w.config.RetryDelay)
+		ctx, w.config.Owner, w.config.NetworkIDs, height, ingested, w.config.RetryDelay)
 	if errors.Is(err, ErrStillLive) {
 		return nil
 	}
 	return err
+}
+
+// ingestionHorizon states the scanner's slot watermark in block heights, which
+// is the counter an expiry is written in.
+//
+// The two reads are ordered: the slot is taken from the database first and the
+// node is asked about THAT slot. Reading the node first would measure a height
+// the scanner may not have reached.
+func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error) {
+	slot, err := w.store.IngestedSlot(ctx, w.config.NetworkIDs)
+	if err != nil {
+		return IngestionHorizon{}, err
+	}
+	height, err := w.node.BlockHeightAt(ctx, slot)
+	if err != nil {
+		return IngestionHorizon{}, fmt.Errorf(
+			"read the Solana block height at ingested slot %d: %w", slot, err)
+	}
+	return IngestionHorizon{Slot: slot, BlockHeight: height}, nil
 }
 
 // release returns a claim to the queue.
