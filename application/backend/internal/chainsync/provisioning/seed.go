@@ -68,6 +68,22 @@ type Network struct {
 	RequiredConfirmations int64
 	ProvisioningReason    string
 	VerificationSource    string
+
+	// Signer is the custody identity this network signs with. Optional: a
+	// deposit-only network needs none, and EVM provisions its own through the
+	// dynamic-network path. When absent, withdrawals on this network cannot be
+	// admitted — chain_signer_bindings is an inner join in their admission
+	// query — so leaving it nil is a decision, not a default.
+	Signer *SignerBinding
+
+	// SweepEnabled makes the network's native asset eligible for consolidation.
+	//
+	// It exists because chain_asset_states.sweep_enabled defaults to false and
+	// EVERY sweep claim query requires it. With no way to set it, the entire
+	// EVM/Tron consolidation engine could never select a row — a lane that ran
+	// its full schedule and consolidated nothing, forever, with no error. That
+	// is indistinguishable from a lane with nothing to do.
+	SweepEnabled bool
 }
 
 // DeriveCanonicalAssetID returns the deterministic id of a network's canonical
@@ -184,12 +200,28 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: network.BlockchainID,
 			State:          models.ChainAssetStateActive,
-			DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: false,
+			DepositEnabled: true, WithdrawEnabled: true,
+			SweepEnabled:      network.SweepEnabled,
 			AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
 			Verification: datatypes.JSON(verificationJSON(verification)),
 			CreatedAt:    now, UpdatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("asset lifecycle state: %w", err)
+	}
+	// createIfAbsent leaves an EXISTING row untouched, so a deployment that
+	// turns sweeping on after its first boot would keep sweep_enabled = false
+	// and consolidate nothing. Reconcile it explicitly.
+	//
+	// Only this one capability is reconciled. deposit_enabled and
+	// withdraw_enabled are lifecycle decisions that admission and quarantine own
+	// — re-asserting them here would let a restart silently un-quarantine an
+	// asset an operator had deliberately closed.
+	if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
+		return fmt.Errorf("asset sweep capability: %w", err)
+	}
+
+	if err := seedSignerBinding(tx, network.BlockchainID, network.Signer, owner); err != nil {
+		return err
 	}
 
 	// (e)+(f) Count-based confirmation policy version 1 and its active head.
@@ -296,4 +328,38 @@ func firstNonBlank(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// reconcileSweepCapability brings an existing asset state's sweep_enabled flag
+// in line with what the deployment is configured for.
+//
+// # Why this is an UPDATE and the other capabilities are not
+//
+// createIfAbsent is the right shape for provisioning: it establishes a row and
+// then leaves it alone, so operator decisions made later survive restarts. That
+// is exactly wrong for sweep_enabled, because the flag has no other writer —
+// there is no admin surface and no API for it — so "leave it alone" means it
+// stays false forever and every sweep query silently matches nothing.
+//
+// deposit_enabled and withdraw_enabled are deliberately NOT reconciled here.
+// Those are lifecycle decisions owned by asset admission and quarantine; a
+// restart re-asserting them from static configuration would silently reopen an
+// asset an operator had closed.
+//
+// The update is scoped to active assets because the schema forbids capabilities
+// on any other state (ck_chain_asset_states_capabilities). A quarantined asset
+// therefore stays unswept, which is correct — and the startup guard reports the
+// resulting "lane enabled but nothing sweepable" rather than leaving it silent.
+func reconcileSweepCapability(tx *gorm.DB, assetID uuid.UUID, enabled bool) error {
+	result := tx.Model(&models.ChainAssetState{}).
+		Where("chain_asset_id = ? AND state = ? AND sweep_enabled <> ?",
+			assetID, models.ChainAssetStateActive, enabled).
+		Updates(map[string]any{
+			"sweep_enabled": enabled,
+			"updated_at":    gorm.Expr("CURRENT_TIMESTAMP"),
+		})
+	if result.Error != nil {
+		return fmt.Errorf("set sweep_enabled=%t on asset %s: %w", enabled, assetID, result.Error)
+	}
+	return nil
 }

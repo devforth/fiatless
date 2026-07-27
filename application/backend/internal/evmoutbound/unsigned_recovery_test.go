@@ -13,7 +13,18 @@ import (
 	"gorm.io/datatypes"
 )
 
-const unsignedRecoveryTestLease = 150 * time.Millisecond
+// unsignedRecoveryTestLease must outlast the fixture's OWN claim, not just the
+// test's patience. Tests that need it expired wait it out through
+// waitForRecoveryLeaseExpiry, which reads the row's real expiry — so the only
+// number that has to be right is this one, and it is sized for a loaded host
+// where test-database work alone can take a second.
+const unsignedRecoveryTestLease = 3 * time.Second
+
+// One constant serves both assertions on purpose. Tests here check that a claim
+// is still HELD and then that it recovers once expired, so the lease must
+// outlast the seed AND be cheap to wait out. A separate "long" constant for the
+// liveness half looks reasonable and is a trap: the same test waits the lease
+// out three lines later, so the wait becomes as long as the lease.
 
 type unsignedRecoveryFixture struct {
 	storeFixture
@@ -21,7 +32,7 @@ type unsignedRecoveryFixture struct {
 }
 
 func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(t *testing.T) {
-	fixture := seedUnsignedRecoveryFixture(t, 10, 300*time.Millisecond)
+	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 
 	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "unsigned-recovery-worker"); err != nil {
 		t.Fatalf("live unsigned recovery: %v", err)

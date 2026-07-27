@@ -213,6 +213,18 @@ func (m *Manager[W, A]) GetMainWallet() (W, error) {
 	return m.d.Derive(0)
 }
 
+// MainDerivationPath is the BIP path index 0 was derived at.
+//
+// It exists so custody provisioning can record the path ALONGSIDE the address
+// it produced, rather than a caller reconstructing the path from a coin type
+// and hoping the two agree. chain_signer_bindings is immutable by trigger, so a
+// path recorded there that does not actually produce the recorded address is a
+// permanent lie about where this deployment's funds live — and the only fix is
+// a new blockchain UUID.
+func (m *Manager[W, A]) MainDerivationPath() string {
+	return m.d.DerivationPath(0)
+}
+
 // GetWallet resolves a wallet by its address string: it looks up the stored
 // index and re-derives, falling back to the main wallet if the address is the
 // main wallet's and otherwise reporting "wallet not found".

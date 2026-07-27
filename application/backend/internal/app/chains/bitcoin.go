@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/bitcoinutxo"
 	bitcoinsync "fiatless/internal/chainsync/bitcoin"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -26,6 +27,7 @@ import (
 	"fiatless/internal/wallets/bitcoin"
 	btc_address "fiatless/pkg/blockchains/bitcoin/address"
 	bitcoin_client "fiatless/pkg/blockchains/bitcoin/client"
+	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
 
@@ -229,9 +231,20 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if config.Owner == "" {
 		config.Owner = "fiatless-bitcoin"
 	}
+	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
 	bundle, err := bitcoinruntime.New(c.deps.DB, node, bitcoinruntime.Network{
 		BlockchainID: constants.GetBitcoinBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
+		Signer:       signer,
+		// Bitcoin's consolidation lane does not consult sweep_enabled — it
+		// selects from bitcoin_utxos, which canonical ingestion materialises —
+		// but the flag is still set so the database describes what the
+		// deployment actually does. A capability column that disagrees with
+		// reality is how the next reader draws the wrong conclusion.
+		SweepEnabled: c.cfg.Sweep.Enabled,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Bitcoin runtime: %w", err)
@@ -554,4 +567,38 @@ func (c *bitcoinChain) chainParams() *chaincfg.Params {
 		return &chaincfg.MainNetParams
 	}
 	return &chaincfg.SigNetParams
+}
+
+// signerBinding describes the custody identity this deployment signs Bitcoin
+// with.
+//
+// The derivation scheme is not a constant here: BIP-86 produces taproot
+// addresses and BIP-84 produces native segwit, and Init picks the generator from
+// BITCOIN_WALLET_ADDRESS_TYPE. Recording the wrong one would claim a treasury
+// was derived by a scheme that could not have produced it.
+func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
+	if c.manager == nil {
+		return nil, errors.New("Bitcoin custody binding requires an initialized wallet manager")
+	}
+	addressType, err := parseBitcoinAddressType(c.cfg.AddressType)
+	if err != nil {
+		return nil, err
+	}
+	scheme := "bip84"
+	if addressType == btc_address.P2TR {
+		scheme = "bip86"
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("derive the Bitcoin treasury address: %w", err)
+	}
+	return &provisioning.SignerBinding{
+		Profile:            localSignerProfile,
+		DerivationScheme:   scheme,
+		CoinType:           utils.BitcoinCoinType,
+		MainAddress:        mainWallet.GetAddress().String(),
+		MainDerivationPath: c.manager.MainDerivationPath(),
+		Mainnet:            c.cfg.Mode == config.ModeMainnet,
+		ChangeReason:       "initial Bitcoin custody binding",
+	}, nil
 }

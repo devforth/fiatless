@@ -146,6 +146,17 @@ type NodeRPC interface {
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
+
+	// Signer is the custody identity this network signs with, recorded once and
+	// immutably in chain_signer_bindings. Optional, and nil means deposit-only:
+	// that table is an inner join in withdrawal admission, so without it every
+	// withdrawal on this network is refused as "not admitted" — the same error
+	// an allowlist miss produces.
+	Signer *provisioning.SignerBinding
+	// SweepEnabled makes the native asset eligible for consolidation. The flag
+	// has no other writer, and every sweep claim query requires it, so leaving
+	// it false means the lane runs its full schedule and selects nothing.
+	SweepEnabled bool
 }
 
 // Bundle is immutable after construction.
@@ -268,6 +279,7 @@ func (b *Bundle) Provision(ctx context.Context) error {
 		Namespace:    Namespace, Reference: b.network.Reference,
 		NativeDecimals: NativeDecimals, RequiredConfirmations: b.requiredConf,
 		ProvisioningReason: provisioningReason, VerificationSource: verificationSource,
+		Signer: b.network.Signer, SweepEnabled: b.network.SweepEnabled,
 	}}, b.config.Owner); err != nil {
 		return fmt.Errorf("provision canonical Solana configuration: %w", err)
 	}

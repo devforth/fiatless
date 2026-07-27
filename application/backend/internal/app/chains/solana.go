@@ -12,6 +12,7 @@ import (
 
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 
+	"fiatless/internal/chainsync/provisioning"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -22,6 +23,7 @@ import (
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/solana"
 	solana_client "fiatless/pkg/blockchains/solana/client"
+	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
 
@@ -79,10 +81,18 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if config.Owner == "" {
 		config.Owner = "fiatless-solana"
 	}
+	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_rpc.New(c.nodeURL()), solanaruntime.Network{
 			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
 			Reference:    c.canonicalReference(),
+			Signer:       signer,
+			// No consolidation lane exists for Solana, so the capability stays
+			// false rather than describing one that cannot run.
+			SweepEnabled: false,
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
@@ -288,4 +298,26 @@ func (c *solanaChain) nodeURL() string {
 		return "https://api.mainnet-beta.solana.com"
 	}
 	return "https://api.devnet.solana.com"
+}
+
+// signerBinding describes the custody identity this deployment signs Solana
+// with. Solana derives ed25519 keys, but the PATH is still BIP-44 shaped, which
+// is what the scheme records.
+func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
+	if c.manager == nil {
+		return nil, errors.New("Solana custody binding requires an initialized wallet manager")
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("derive the Solana treasury address: %w", err)
+	}
+	return &provisioning.SignerBinding{
+		Profile:            localSignerProfile,
+		DerivationScheme:   "bip44",
+		CoinType:           utils.SolanaCoinType,
+		MainAddress:        mainWallet.GetAddress().String(),
+		MainDerivationPath: c.manager.MainDerivationPath(),
+		Mainnet:            c.cfg.Mode == config.ModeMainnet,
+		ChangeReason:       "initial Solana custody binding",
+	}, nil
 }

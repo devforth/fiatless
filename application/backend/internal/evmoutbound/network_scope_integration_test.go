@@ -50,7 +50,7 @@ func TestWorkerRecoverExpiredScopesPreparedAttemptToWiredNetwork(t *testing.T) {
 }
 
 func TestWorkerRecoverExpiredScopesUnsignedClaimToWiredNetwork(t *testing.T) {
-	fixture := seedUnsignedRecoveryFixture(t, 10, 100*time.Millisecond)
+	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 
 	unwired := newNetworkScopedWorker(t, fixture.store, uuid.New(), "scope-unsigned-unwired")

@@ -12,6 +12,7 @@ import (
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 
+	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
@@ -24,6 +25,7 @@ import (
 	"fiatless/internal/xrploutbound"
 	xrpl_client "fiatless/pkg/blockchains/xrpl/client"
 	"fiatless/pkg/httpclient"
+	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
 
@@ -80,6 +82,10 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	// SDK, so it needs this deployment's rate-limited transport handed to it.
 	// It refuses a nil client rather than defaulting: an unlimited scanner
 	// against a shared public node gets the deployment banned, silently.
+	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
 	bundle, err := xrplruntime.New(c.deps.DB, chainxrpl.SourceConfig{
 		URL: c.cfg.NodeUrl,
 		Client: &http.Client{
@@ -89,6 +95,9 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	}, xrplruntime.Network{
 		BlockchainID: constants.GetXRPLBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
+		Signer:       signer,
+		// No consolidation lane exists for XRPL.
+		SweepEnabled: false,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical XRPL runtime: %w", err)
@@ -280,4 +289,24 @@ func (c *xrplChain) network() models.XRPLNetwork {
 		return models.XRPLMainnet
 	}
 	return models.XRPLTestnet
+}
+
+// signerBinding describes the custody identity this deployment signs XRPL with.
+func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
+	if c.manager == nil {
+		return nil, errors.New("XRPL custody binding requires an initialized wallet manager")
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("derive the XRPL treasury address: %w", err)
+	}
+	return &provisioning.SignerBinding{
+		Profile:            localSignerProfile,
+		DerivationScheme:   "bip44",
+		CoinType:           utils.XRPLCoinType,
+		MainAddress:        mainWallet.GetAddress().String(),
+		MainDerivationPath: c.manager.MainDerivationPath(),
+		Mainnet:            c.cfg.Mode == config.ModeMainnet,
+		ChangeReason:       "initial XRPL custody binding",
+	}, nil
 }

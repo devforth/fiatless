@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/chainsync/provisioning"
 	tronsync "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
@@ -27,6 +28,7 @@ import (
 	tron_client "fiatless/pkg/blockchains/tron/client"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
 	"fiatless/pkg/services/tronscan"
+	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
 
@@ -154,9 +156,19 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if config.Owner == "" {
 		config.Owner = "fiatless-tron"
 	}
+	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
 		BlockchainID: constants.GetTronBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
+		Signer:       signer,
+		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
+		// and nothing else in the system sets it. Deriving it from the operator's
+		// own switch is what stops TRON_SWEEP_ENABLED=true from starting a lane
+		// that consolidates nothing.
+		SweepEnabled: c.cfg.Sweep.Enabled,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
@@ -204,6 +216,35 @@ func (c *tronChain) buildSweepWorker(
 	}
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron sweeping requires an initialized node client")
+	}
+	// The lane's own claim query requires an active asset with sweep_enabled.
+	// Provisioning sets that from TRON_SWEEP_ENABLED, so this normally passes —
+	// it catches the asset being quarantined afterwards, which would otherwise
+	// turn the lane silent rather than stopping it.
+	if err := assertSweepableAssets(
+		c.deps.DB, networkID, "Tron", "TRON_SWEEP_ENABLED"); err != nil {
+		return nil, err
+	}
+	// The SECOND precondition, and it cannot currently be satisfied.
+	//
+	// nextReservableItem requires deposit.history_sync_status = 'completed'
+	// (evmsweep/tron_worker.go). The only writer of that value is
+	// historybackfill, which ships an adapter for EVM and nothing else — Tron's
+	// runtime registers no ActivationHookProvider, so its deposit wallets are
+	// created 'pending' and stay there. Every wallet is therefore invisible to
+	// the lane forever.
+	//
+	// This refuses rather than warns because the alternative is worse than doing
+	// nothing: with sweep_enabled now set by provisioning, the database would
+	// show the lane fully configured while it consolidated nothing. A silent
+	// no-op that LOOKS correct is harder to diagnose than one that never
+	// started.
+	if !tronHistorySyncAvailable {
+		return nil, errors.New(
+			"TRON_SWEEP_ENABLED=true but Tron has no history-sync adapter: the sweep lane " +
+				"selects only deposit wallets at history_sync_status='completed', and nothing " +
+				"advances a Tron wallet past 'pending', so the lane would consolidate nothing. " +
+				"Implement internal/historybackfill/tron and flip tronHistorySyncAvailable")
 	}
 	config := c.cfg.Sweep
 	if config.Owner == "" {
@@ -474,4 +515,29 @@ func (c *tronChain) Tasks() []tasks.Task {
 		out = append(out, c.deps.TaskFactory.CreateWalletSyncTask(c.source, c.engine, 5*time.Minute, time.Minute))
 	}
 	return out
+}
+
+// signerBinding describes the custody identity this deployment signs Tron with.
+//
+// The address and the path are read from the SAME manager the outbound lane
+// signs through, never reconstructed from a coin type — chain_signer_bindings is
+// immutable, so a path recorded there that does not produce the recorded address
+// is a permanent misstatement of where the treasury is.
+func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
+	if c.manager == nil {
+		return nil, errors.New("Tron custody binding requires an initialized wallet manager")
+	}
+	mainWallet, err := c.manager.GetMainWallet()
+	if err != nil {
+		return nil, fmt.Errorf("derive the Tron treasury address: %w", err)
+	}
+	return &provisioning.SignerBinding{
+		Profile:            localSignerProfile,
+		DerivationScheme:   "bip44",
+		CoinType:           utils.TronCoinType,
+		MainAddress:        mainWallet.GetAddress().String(),
+		MainDerivationPath: c.manager.MainDerivationPath(),
+		Mainnet:            c.cfg.Mode == config.ModeMainnet,
+		ChangeReason:       "initial Tron custody binding",
+	}, nil
 }
