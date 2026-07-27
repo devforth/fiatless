@@ -36,7 +36,7 @@ func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing
 		}},
 	}
 
-	withoutWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, false, false)
+	withoutWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestCollectPublicAssetCapabilitiesMasksDepositWithoutLocalWorker(t *testing
 		t.Fatal("collector mutated provider-owned capability memory")
 	}
 
-	withWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, true, false)
+	withWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testi
 			DepositEnabled: true,
 		}},
 	}
-	if _, err := CollectPublicAssetCapabilities([]Chain{foreign}, true, false); err == nil {
+	if _, err := CollectPublicAssetCapabilities([]Chain{foreign}, true); err == nil {
 		t.Fatal("collector admitted a capability for a foreign network")
 	}
 
@@ -84,7 +84,7 @@ func TestCollectPublicAssetCapabilitiesRejectsForeignAndDuplicateClaims(t *testi
 		ids:          []uuid.UUID{networkID},
 		capabilities: []repositories.RuntimeAssetCapability{duplicate},
 	}
-	if _, err := CollectPublicAssetCapabilities([]Chain{first, second}, true, false); err == nil {
+	if _, err := CollectPublicAssetCapabilities([]Chain{first, second}, true); err == nil {
 		t.Fatal("collector admitted duplicate network/standard ownership")
 	}
 }
@@ -96,39 +96,41 @@ func TestEVMCapabilitiesFailClosedBeforeCanonicalProvision(t *testing.T) {
 	}
 }
 
-// TestCollectPublicAssetCapabilitiesMasksSweepWithoutLocalWorker mirrors the
-// deposit gate for sweeping.
+// TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane.
 //
-// Sweep admission is process-local for the same reason deposit admission is: an
-// API-only replica that advertises `sweep: true` is promising something no task
-// on that host can perform. The gate existed for deposits and not for sweeps
-// only because sweeping was never enabled — harmless by luck, not by design.
-func TestCollectPublicAssetCapabilitiesMasksSweepWithoutLocalWorker(t *testing.T) {
-	networkID := uuid.New()
+// Sweep admission is process-local, and the chain itself is now the only thing
+// that knows whether THIS replica composed a sweep worker. A second,
+// process-wide flag used to override that answer with false for every chain at
+// once, so a replica genuinely sweeping Bitcoin or Tron still advertised
+// sweep: false — fail-closed, but a lie about a lane that was running.
+func TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane(t *testing.T) {
+	sweeping, idle := uuid.New(), uuid.New()
 	chain := &publicCapabilityTestChain{
-		ids: []uuid.UUID{networkID},
-		capabilities: []repositories.RuntimeAssetCapability{{
-			NetworkID: networkID, Standard: models.AssetStandardNative,
-			DepositEnabled: true, WithdrawalEnabled: true, SweepEnabled: true,
-		}},
+		ids: []uuid.UUID{sweeping, idle},
+		capabilities: []repositories.RuntimeAssetCapability{
+			{
+				NetworkID: sweeping, Standard: models.AssetStandardNative,
+				DepositEnabled: true, WithdrawalEnabled: true, SweepEnabled: true,
+			},
+			{
+				NetworkID: idle, Standard: models.AssetStandardEVMERC20,
+				DepositEnabled: true, WithdrawalEnabled: true, SweepEnabled: false,
+			},
+		},
 	}
 
-	withoutWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, true, false)
+	collected, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(withoutWorker) != 1 || withoutWorker[0].SweepEnabled {
-		t.Fatalf("capability without a local sweep worker = %#v", withoutWorker)
+	if len(collected) != 2 {
+		t.Fatalf("collected %d capabilities, want 2", len(collected))
 	}
-	if !chain.capabilities[0].SweepEnabled {
-		t.Fatal("collector mutated provider-owned capability memory")
-	}
-
-	withWorker, err := CollectPublicAssetCapabilities([]Chain{chain}, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(withWorker) != 1 || !withWorker[0].SweepEnabled {
-		t.Fatalf("capability with a local sweep worker = %#v", withWorker)
+	for _, capability := range collected {
+		want := capability.NetworkID == sweeping
+		if capability.SweepEnabled != want {
+			t.Fatalf("network %s reports sweep %v, want %v",
+				capability.NetworkID, capability.SweepEnabled, want)
+		}
 	}
 }

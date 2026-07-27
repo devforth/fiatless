@@ -182,7 +182,6 @@ type PublicAssetCapabilityProvider interface {
 func CollectPublicAssetCapabilities(
 	enabled []Chain,
 	depositWorkerReady bool,
-	sweepWorkerReady bool,
 ) ([]repositories.RuntimeAssetCapability, error) {
 	var capabilities []repositories.RuntimeAssetCapability
 	seen := make(map[string]struct{})
@@ -211,9 +210,6 @@ func CollectPublicAssetCapabilities(
 			}
 			if !depositWorkerReady {
 				capability.DepositEnabled = false
-			}
-			if !sweepWorkerReady {
-				capability.SweepEnabled = false
 			}
 			key := capability.NetworkID.String() + "\x00" + string(capability.Standard)
 			if _, duplicate := seen[key]; duplicate {

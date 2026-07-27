@@ -51,20 +51,6 @@ func NewRouter(a *app.App) *mux.Router {
 	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
 		a.Chains,
 		a.DepositWalletAllocationTask != nil,
-		// This flag governs the chains that publish capabilities here, which
-		// today is EVM only — and EVM_SWEEP_ENABLED still aborts startup, so
-		// false remains correct for them.
-		//
-		// Tron composes a real sweep worker behind TRON_SWEEP_ENABLED, but it
-		// does not implement PublicAssetCapabilityProvider at all, so it never
-		// reaches this flag. Whether a Tron asset is actually swept is decided
-		// by chain_asset_states.sweep_enabled in the database, which is the
-		// authority the sweep lane itself reads; this flag only controls what
-		// the public API advertises. When Tron does start publishing
-		// capabilities, this argument has to become per-chain rather than
-		// process-wide, or enabling one chain's sweep would advertise every
-		// chain's.
-		false,
 	)
 	if err != nil {
 		panic(fmt.Errorf("collect chain-neutral API capabilities: %w", err))

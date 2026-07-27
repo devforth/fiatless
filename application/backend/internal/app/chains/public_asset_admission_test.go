@@ -286,7 +286,7 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 func admissionStore(t *testing.T, db *gorm.DB, chain admissionChain, module Chain) *repositories.SQLExternalAPIStore {
 	t.Helper()
 
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{module}, true, true)
+	capabilities, err := CollectPublicAssetCapabilities([]Chain{module}, true)
 	if err != nil {
 		t.Fatalf("collect %s capabilities: %v", chain.name, err)
 	}
