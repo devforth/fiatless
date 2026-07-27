@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"fiatless/pkg/blockchains/bitcoin/address"
@@ -294,5 +295,34 @@ func TestSignReservedInputsRefusesOutputsItCannotFund(t *testing.T) {
 	if _, _, err := proc.SignReservedInputs(
 		coins, recipientScript, 90_000, script, 100); err == nil {
 		t.Fatal("a dust change output must be refused")
+	}
+}
+
+// TestMissingCoinIsReportedNotPanicked guards the prevout fetcher's coverage.
+//
+// NewTxSigHashes reads every input's previous output to decide which sighash
+// midstates to compute, and a fetcher with no answer for an outpoint returns
+// nil, which it dereferences. Both callers build the transaction from the same
+// coin slice they pass here, so this cannot happen today — but the named error
+// is the difference between a caller learning which input it forgot and the
+// signer crashing.
+func TestMissingCoinIsReportedNotPanicked(t *testing.T) {
+	priv := fixedPriv(1)
+	coin := Coin{
+		OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
+		Value:    btcutil.Amount(100_000),
+		PkScript: scriptFor(t, priv, address.P2TR),
+		PrivKey:  priv,
+	}
+	tx := wire.NewMsgTx(wire.TxVersion)
+	tx.AddTxIn(wire.NewTxIn(&coin.OutPoint, nil, nil))
+	orphan := wire.OutPoint{Hash: chainhash.Hash{9}, Index: 3}
+	tx.AddTxIn(wire.NewTxIn(&orphan, nil, nil))
+	tx.AddTxOut(wire.NewTxOut(90_000, scriptFor(t, fixedPriv(9), address.P2TR)))
+
+	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)
+	err := proc.signSupportedInputs(tx, []Coin{coin})
+	if err == nil || !strings.Contains(err.Error(), "missing coin for input 1") {
+		t.Fatalf("want a named missing-coin error, got %v", err)
 	}
 }

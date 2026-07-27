@@ -198,6 +198,16 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 			Value: int64(coins[i].Value), PkScript: coins[i].PkScript,
 		}
 	}
+	// Check coverage BEFORE handing the fetcher to btcd: NewTxSigHashes reads
+	// every input's previous output to decide which midstates to compute, and a
+	// fetcher that has no answer returns nil, which it dereferences. The loop
+	// below would have reported the missing coin by name; a panic inside the
+	// signer reports it as a crash.
+	for idx, txIn := range tx.TxIn {
+		if prevOuts[txIn.PreviousOutPoint] == nil {
+			return fmt.Errorf("missing coin for input %d", idx)
+		}
+	}
 	prevFetcher := txscript.NewMultiPrevOutFetcher(prevOuts)
 	sigHashes := txscript.NewTxSigHashes(tx, prevFetcher)
 

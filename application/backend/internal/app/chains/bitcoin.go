@@ -242,7 +242,7 @@ func bitcoinKeyScheme(
 	case btc_address.P2TR:
 		return "bip86", wallet.NewBIP86KeyGenerator(mnemonic, passphrase)
 	case btc_address.P2PKH:
-		return "bip84", wallet.NewBIP44KeyGenerator(mnemonic, passphrase)
+		return "bip44", wallet.NewBIP44KeyGenerator(mnemonic, passphrase)
 	default:
 		return "bip84", wallet.NewBIP84KeyGenerator(mnemonic, passphrase)
 	}
