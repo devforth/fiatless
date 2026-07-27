@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/evmsweep"
+	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
 	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
@@ -161,9 +163,10 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		return err
 	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
-		BlockchainID: constants.GetTronBlockchainID(c.network()),
-		Reference:    c.canonicalReference(),
-		Signer:       signer,
+		BlockchainID:     constants.GetTronBlockchainID(c.network()),
+		Reference:        c.canonicalReference(),
+		Signer:           signer,
+		HistoryDiscovery: c.historyDiscovery(),
 		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
 		// and nothing else in the system sets it. Deriving it from the operator's
 		// own switch is what stops TRON_SWEEP_ENABLED=true from starting a lane
@@ -235,16 +238,20 @@ func (c *tronChain) buildSweepWorker(
 	// the lane forever.
 	//
 	// This refuses rather than warns because the alternative is worse than doing
-	// nothing: with sweep_enabled now set by provisioning, the database would
-	// show the lane fully configured while it consolidated nothing. A silent
-	// no-op that LOOKS correct is harder to diagnose than one that never
-	// started.
-	if !tronHistorySyncAvailable {
+	// nothing: with sweep_enabled set by provisioning, the database would show
+	// the lane fully configured while it consolidated nothing. A silent no-op
+	// that LOOKS correct is harder to diagnose than one that never started.
+	//
+	// The adapter now exists, so this is no longer a permanent refusal — it is a
+	// configuration one. Without a Tronscan base URL no history lane composes,
+	// no wallet leaves history_sync_status = 'pending', and the sweep lane can
+	// never claim one.
+	if c.bundle == nil || c.bundle.ActivationHook() == nil {
 		return nil, errors.New(
-			"TRON_SWEEP_ENABLED=true but Tron has no history-sync adapter: the sweep lane " +
-				"selects only deposit wallets at history_sync_status='completed', and nothing " +
-				"advances a Tron wallet past 'pending', so the lane would consolidate nothing. " +
-				"Implement internal/historybackfill/tron and flip tronHistorySyncAvailable")
+			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +
+				"selects only deposit wallets at history_sync_status='completed', and only the " +
+				"history backfill advances that. Configure TRONSCAN_BASE_URL so wallet history " +
+				"can be imported")
 	}
 	config := c.cfg.Sweep
 	if config.Owner == "" {
@@ -355,6 +362,9 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Tron runtime is not provisioned")
 	}
 	expected := canonicalScannerTasks("tron", c.bundle.NetworkID().String())
+	if history := c.bundle.HistoryTask(); history != nil {
+		expected = append(expected, history.Name)
+	}
 	// Both lanes name their own loops. Restating them here is how one goes
 	// missing: this check listed only broadcast and recovery while the
 	// withdrawal lane grew a settlement loop, which would have refused every
@@ -503,6 +513,9 @@ func (c *tronChain) Tasks() []tasks.Task {
 		if c.withdrawalWorker != nil {
 			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 		}
+		if history := c.bundle.HistoryTask(); history != nil {
+			out = append(out, *history)
+		}
 		if c.sweepWorker != nil {
 			out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 		}
@@ -541,3 +554,38 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 		ChangeReason:       "initial Tron custody binding",
 	}, nil
 }
+
+// historyDiscovery builds the Tronscan source the bounded history lane walks.
+//
+// It is built from the same credentials as the legacy wallet-sync client but is
+// deliberately its OWN instance: the two lanes have different rate budgets, and
+// a bounded backfill sharing a limiter with a polling sync would let either
+// starve the other.
+//
+// Returns nil without an API base URL. That is not silent — Provision refuses a
+// Tron sweep lane when history cannot advance, so the consequence is reported
+// where it matters rather than discovered as an idle consolidation lane.
+func (c *tronChain) historyDiscovery() historytron.Discovery {
+	base := c.tronscanBaseURL()
+	if strings.TrimSpace(base) == "" {
+		return nil
+	}
+	client := tronscan.NewClient(base, c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
+	discovery, err := historytron.NewTronscanDiscovery(client)
+	if err != nil {
+		applog.L().Warn("tron history discovery disabled", "err", err)
+		return nil
+	}
+	return discovery
+}
+
+// ActivationHook contributes the H-freezing history enqueuer to wallet
+// allocation, satisfying chains.ActivationHookProvider.
+func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
+	if c.bundle == nil {
+		return nil
+	}
+	return c.bundle.ActivationHook()
+}
+
+var _ ActivationHookProvider = (*tronChain)(nil)

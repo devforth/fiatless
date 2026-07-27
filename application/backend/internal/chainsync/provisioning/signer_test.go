@@ -53,7 +53,7 @@ func networkWith(
 func testnetBinding() *provisioning.SignerBinding {
 	return &provisioning.SignerBinding{
 		Profile: "local", DerivationScheme: "bip44", CoinType: 195,
-		MainAddress:        "TQ5NMqJjW8kFyvLRcXqPn6nMPqrNvVQxQd",
+		MainAddress:        "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
 		MainDerivationPath: "m/44'/195'/0'/0/0",
 		Mainnet:            false, ChangeReason: "initial Tron custody binding",
 	}
@@ -76,7 +76,7 @@ func TestATestnetBindingIsActivated(t *testing.T) {
 	if err := db.First(&binding, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("no signer binding was written: %v", err)
 	}
-	if binding.MainAddress != "TQ5NMqJjW8kFyvLRcXqPn6nMPqrNvVQxQd" {
+	if binding.MainAddress != "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7" {
 		t.Fatalf("bound address = %q", binding.MainAddress)
 	}
 	if binding.CoinType != 195 || binding.DerivationScheme != "bip44" {
@@ -137,7 +137,7 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 
 	for name, mutate := range map[string]func(*provisioning.SignerBinding){
 		"different address": func(b *provisioning.SignerBinding) {
-			b.MainAddress = "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb"
+			b.MainAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 		},
 		"different path": func(b *provisioning.SignerBinding) {
 			b.MainDerivationPath = "m/44'/195'/0'/0/1"
@@ -165,7 +165,7 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 	if err := db.First(&binding, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("load the binding: %v", err)
 	}
-	if binding.MainAddress != "TQ5NMqJjW8kFyvLRcXqPn6nMPqrNvVQxQd" {
+	if binding.MainAddress != "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7" {
 		t.Fatalf("the stored binding was overwritten: %q", binding.MainAddress)
 	}
 }

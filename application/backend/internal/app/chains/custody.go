@@ -50,17 +50,3 @@ func assertSweepableAssets(
 	}
 	return nil
 }
-
-// tronHistorySyncAvailable records whether a Tron deposit wallet can reach
-// history_sync_status = 'completed'.
-//
-// It cannot. internal/historybackfill ships an adapter for EVM only, and the
-// Tron runtime registers no ActivationHookProvider, so its wallets are created
-// 'pending' and nothing advances them. The Tron sweep lane selects only
-// 'completed' wallets, so it can never claim one.
-//
-// This is a constant rather than a runtime probe because it is a property of
-// what is COMPILED IN, not of the database. Flip it in the same change that
-// adds internal/historybackfill/tron — and not before, or the lane goes back to
-// running a full schedule over an empty selection.
-const tronHistorySyncAvailable = false

@@ -25,7 +25,10 @@ import (
 	"fiatless/internal/chainsync/tron/live"
 	"fiatless/internal/chainsync/tron/runtimeassets"
 	"fiatless/internal/confirmationworker"
+	"fiatless/internal/historybackfill"
+	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/tasks"
+	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -80,6 +83,13 @@ type Config struct {
 	ConfirmationTimeout              time.Duration `env:"TRON_CONFIRMATION_TIMEOUT, default=60s"`
 	ConfirmationDrainMaxTransactions int           `env:"TRON_CONFIRMATION_DRAIN_MAX_TRANSACTIONS, default=200"`
 
+	// History bounds the wallet backfill lane. Defaults keep it gentle: a
+	// bounded import competes with the live scanner for the same node.
+	CheckpointMaximumAge   time.Duration `env:"TRON_CHECKPOINT_MAXIMUM_AGE, default=10m"`
+	HistoryMaximumAttempts int           `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	HistoryTaskTimeout     time.Duration `env:"TRON_HISTORY_TASK_TIMEOUT, default=120s"`
+	History                historybackfill.Config
+
 	WatchdogPollInterval time.Duration `env:"TRON_WATCHDOG_POLL_INTERVAL, default=30s"`
 	WatchdogTimeout      time.Duration `env:"TRON_WATCHDOG_TIMEOUT, default=30s"`
 }
@@ -103,6 +113,13 @@ type Network struct {
 	// has no other writer, and every sweep claim query requires it, so leaving
 	// it false means the lane runs its full schedule and selects nothing.
 	SweepEnabled bool
+
+	// HistoryDiscovery answers "which blocks has this address appeared in",
+	// which is the one question a node cannot. Optional: nil composes no
+	// history lane, and the wallets of a deployment without one stay at
+	// history_sync_status = 'pending' forever — which the sweep lane requires
+	// to be 'completed', so leaving it nil disables Tron consolidation.
+	HistoryDiscovery historytron.Discovery
 }
 
 // Bundle is immutable after construction.
@@ -111,15 +128,24 @@ type Bundle struct {
 	network Network
 	// rpc is retained past construction for the genesis check in Provision. The
 	// source alone cannot answer it: it only ever reads forward from a cursor.
-	rpc          tron.RPC
-	source       live.Source
-	writer       live.Writer
-	scanner      *live.Scanner
-	watchdog     *checkpointhealth.Watchdog
-	processor    *confirmationworker.Processor
-	config       Config
-	provisioned  bool
-	requiredConf int64
+	rpc    tron.RPC
+	source live.Source
+	writer live.Writer
+	// canonicalWriter is the same value as writer, kept concrete because the
+	// history page writer needs the type the interface hides.
+	canonicalWriter *canonical.Writer
+	scanner         *live.Scanner
+	watchdog        *checkpointhealth.Watchdog
+	processor       *confirmationworker.Processor
+	config          Config
+	provisioned     bool
+	requiredConf    int64
+
+	// Composed in Provision, not New: the history adapter needs the decoder,
+	// and the decoder is pinned to an allowlist revision that does not exist
+	// until Provision seeds it.
+	historyWorker *historybackfill.Worker
+	activation    *historybackfill.ActivationEnqueuer
 }
 
 var ErrDisabled = errors.New("canonical Tron runtime is disabled")
@@ -168,7 +194,8 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	// not exist until Provision seeds it.
 	return &Bundle{
 		db: db, network: network, rpc: rpc, source: source, writer: writer,
-		processor: processor, config: config,
+		canonicalWriter: writer,
+		processor:       processor, config: config,
 		requiredConf: config.RequiredConfirmations,
 	}, nil
 }
@@ -249,6 +276,9 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	})
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron scanner: %w", err)
+	}
+	if err := b.composeHistory(decoder); err != nil {
+		return err
 	}
 	watchdog, err := checkpointhealth.NewWatchdog(
 		b.db, b.network.BlockchainID, live.Stream, b.config.ScannerStaleAfter)
@@ -364,4 +394,92 @@ func validate(config *Config) error {
 			"TRON_CONFIRMATION_DRAIN_MAX_TRANSACTIONS must be between 1 and 10000")
 	}
 	return nil
+}
+
+// composeHistory builds the bounded history lane.
+//
+// It runs inside Provision because the adapter needs the decoder, and the
+// decoder is pinned to the allowlist revision Provision has just seeded.
+// Composing it in New would either capture a revision that does not exist yet
+// or build a second decoder that could drift from the scanner's.
+//
+// A nil discovery source composes nothing and is not an error: a deployment
+// without Tronscan credentials runs deposits and withdrawals normally. What it
+// cannot do is consolidate, because the sweep lane selects only wallets at
+// history_sync_status = 'completed' and nothing else advances that column.
+func (b *Bundle) composeHistory(decoder *tron.Decoder) error {
+	if b.network.HistoryDiscovery == nil {
+		return nil
+	}
+	adapter, err := historytron.NewAdapter(
+		b.network.BlockchainID, b.network.HistoryDiscovery, b.source, decoder,
+		mustAssetLoader(b.db), historytron.Config{},
+	)
+	if err != nil {
+		return fmt.Errorf("compose Tron history adapter: %w", err)
+	}
+	registry, err := historybackfill.NewRegistry(adapter)
+	if err != nil {
+		return fmt.Errorf("compose Tron history registry: %w", err)
+	}
+	pageWriter, err := historybackfill.NewCanonicalPageWriter(b.canonicalWriter)
+	if err != nil {
+		return fmt.Errorf("compose Tron history page writer: %w", err)
+	}
+	store, err := historybackfill.NewSQLStore(b.db, pageWriter)
+	if err != nil {
+		return fmt.Errorf("compose Tron history store: %w", err)
+	}
+	worker, err := historybackfill.NewWorker(store, registry, b.config.History)
+	if err != nil {
+		return fmt.Errorf("compose Tron history worker: %w", err)
+	}
+	activation, err := historybackfill.NewActivationEnqueuer(historybackfill.TronActivationPlan(
+		b.network.BlockchainID, b.config.CheckpointMaximumAge, b.config.HistoryMaximumAttempts,
+	))
+	if err != nil {
+		return fmt.Errorf("compose Tron history activation plan: %w", err)
+	}
+	b.historyWorker, b.activation = worker, activation
+	return nil
+}
+
+func mustAssetLoader(db *gorm.DB) historytron.AssetLoader {
+	loader, err := historytron.NewSQLAssetLoader(db)
+	if err != nil {
+		// Unreachable: the database is non-nil by the time Provision runs, and
+		// New already refused a nil one.
+		panic(err)
+	}
+	return loader
+}
+
+// ActivationHook freezes H and enqueues an H-bounded history job inside the
+// wallet-allocation transaction.
+//
+// Returning nil when there is no history lane is the contract the composition
+// root expects, and it is why a Tron deployment without Tronscan credentials
+// allocates wallets normally rather than failing.
+func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
+	if b == nil || !b.provisioned || b.activation == nil {
+		return nil
+	}
+	return b.activation
+}
+
+// HistoryTask is the bounded import loop. Nil when no history lane exists, so a
+// deployment without one schedules nothing rather than polling an empty queue.
+func (b *Bundle) HistoryTask() *tasks.Task {
+	if b == nil || !b.Ready() || b.historyWorker == nil {
+		return nil
+	}
+	cycle := b.historyWorker.Config().PollPeriod
+	return &tasks.Task{
+		Name:       "canonical-tron-history-" + b.network.BlockchainID.String(),
+		Timeout:    b.config.HistoryTaskTimeout,
+		CycleDelay: &cycle,
+		Do: func(ctx context.Context) error {
+			return b.historyWorker.ProcessNext(ctx)
+		},
+	}
 }
