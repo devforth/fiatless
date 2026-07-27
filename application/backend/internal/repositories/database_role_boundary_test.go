@@ -52,7 +52,10 @@ var databaseRoleSweepTables = []string{
 	"evm_sweep_erc20_plan_legs",
 }
 
-var databaseRoleAdminReads = []string{
+// databaseRoleAdminReadsAtMigration24 is the console's read surface as
+// migration 24 left it. The sticky test rolls back to that migration, so it
+// must compare against what was granted THEN, not what later migrations added.
+var databaseRoleAdminReadsAtMigration24 = []string{
 	"admin_users",
 	"blockchains",
 	"chain_transactions",
@@ -67,6 +70,22 @@ var databaseRoleAdminReads = []string{
 	"wallet_sync_cursors",
 	"wallets",
 }
+
+// databaseRoleAdminReads is the current surface: the tables backing the
+// AdminForth resources in application/frontend/admin-app/resources. A resource
+// added without its grant is a console page that throws, and a grant added
+// without its resource widens the console's reach for nothing — this list is
+// where the two are held together.
+var databaseRoleAdminReads = append(
+	append([]string(nil), databaseRoleAdminReadsAtMigration24...),
+	// migration 55, operator console
+	"audit_events",
+	"chain_sync_checkpoints",
+	"deposit_wallets",
+	"outbound_canonical_reorg_cases",
+	"outbound_reconciliation_cases",
+	"withdrawals",
+)
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
@@ -491,7 +510,7 @@ func TestDatabaseRoleBoundaryMigration24IsStickyAndRepeatable(t *testing.T) {
 	if owner != testutil.PostgresSchemaOwner {
 		t.Fatalf("sticky down public owner = %q, want %q", owner, testutil.PostgresSchemaOwner)
 	}
-	if got := databaseRoleReadableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, databaseRoleAdminReads) {
+	if got := databaseRoleReadableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, databaseRoleAdminReadsAtMigration24) {
 		t.Fatalf("sticky down changed AdminForth reads: %v", got)
 	}
 	var writerRelationACLs int64

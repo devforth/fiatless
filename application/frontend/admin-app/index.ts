@@ -13,6 +13,12 @@ import sweepsResource from "./resources/sweeps.js";
 import walletsResource from "./resources/wallets.js";
 import walletMetaResource from "./resources/wallet_meta.js";
 import walletSyncCursorsResource from "./resources/wallet_sync_cursors.js";
+import withdrawalsResource from "./resources/withdrawals.js";
+import depositWalletsResource from "./resources/deposit_wallets.js";
+import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
+import reconciliationCasesResource from "./resources/outbound_reconciliation_cases.js";
+import reorgCasesResource from "./resources/outbound_canonical_reorg_cases.js";
+import auditEventsResource from "./resources/audit_events.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { initInternalApi } from "./api/fiatless.js";
@@ -98,6 +104,12 @@ export const admin = new AdminForth({
     walletsResource,
     walletMetaResource,
     walletSyncCursorsResource,
+    withdrawalsResource,
+    depositWalletsResource,
+    chainSyncCheckpointsResource,
+    reconciliationCasesResource,
+    reorgCasesResource,
+    auditEventsResource,
   ],
   menu: [
     {
@@ -139,6 +151,37 @@ export const admin = new AdminForth({
       label: "Wallet Sync",
       icon: "hugeicons:refresh",
       resourceId: "wallet_sync_cursors",
+    },
+    {
+      label: "Withdrawals",
+      icon: "hugeicons:money-send-square",
+      resourceId: "withdrawals",
+    },
+    {
+      label: "Deposit Wallets",
+      icon: "hugeicons:money-receive-square",
+      resourceId: "deposit_wallets",
+    },
+    { type: "heading", label: "OPERATIONS" },
+    {
+      label: "Chain Sync",
+      icon: "hugeicons:radar-01",
+      resourceId: "chain_sync_checkpoints",
+    },
+    {
+      label: "Reconciliation Cases",
+      icon: "hugeicons:alert-02",
+      resourceId: "outbound_reconciliation_cases",
+    },
+    {
+      label: "Reorg Cases",
+      icon: "hugeicons:git-branch",
+      resourceId: "outbound_canonical_reorg_cases",
+    },
+    {
+      label: "Audit Events",
+      icon: "hugeicons:note-01",
+      resourceId: "audit_events",
     },
     { type: "heading", label: "SYSTEM" },
     {
