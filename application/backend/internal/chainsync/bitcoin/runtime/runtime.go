@@ -86,13 +86,22 @@ type Config struct {
 	// the only finality there is.
 	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
 	// MaxReorgDepth bounds how far the scanner will rewind before halting for an
-	// operator. A hundred is the coinbase maturity boundary: below it a reorg
-	// only reshuffles ordinary spends, above it previously mature coinbase
-	// outputs become unspendable and the chain has had a consensus failure, not
-	// a race. The deepest post-2013 mainnet reorg was four blocks, so this is
-	// twenty-five times the observed worst case and still refuses to
-	// automatically rewrite an incident.
-	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=100"`
+	// operator. It is a tripwire, not a window: a rewind within it is repaired
+	// quietly, and one beyond it stops the lane with reorg_depth_exceeded.
+	//
+	// It must therefore stay BELOW RequiredConfirmations, which validate()
+	// enforces. Reverting d blocks reverses one that had d confirmations, so any
+	// depth at or above the policy rewrites a transaction this deployment has
+	// already called confirmed — and on Bitcoin that is not only a posting to
+	// reverse: bitcoinutxo materialises coins on confirmation and hands them to
+	// the reservation lane, where they may already be reserved, signed, or spent
+	// by a transaction that is out on the network. None of that is undoable, so
+	// the only correct response is to stop and fetch a human.
+	//
+	// Five under the default six confirmations is the deepest quiet self-repair
+	// that never touches a confirmed coin. The deepest post-2013 mainnet reorg
+	// was four blocks, so it still absorbs every rewind anyone has observed.
+	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
 
 	// A ten-minute block target makes a three-second poll two hundred wasted
 	// round trips per block. Thirty seconds costs at most 30s of extra deposit
@@ -376,6 +385,15 @@ func validate(config *Config) error {
 	}
 	if config.MaxReorgDepth == 0 || config.MaxReorgDepth > 100_000 {
 		return errors.New("canonical Bitcoin maximum reorg depth must be between 1 and 100000")
+	}
+	// A rewind of d blocks reverses one that had d confirmations, so a depth at
+	// or above the policy silently rewrites coins the UTXO lane already made
+	// spendable — and a coin that is reserved, signed, or already spent on the
+	// network cannot be un-created. Beyond this bound the scanner halts instead.
+	if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) {
+		return fmt.Errorf(
+			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d",
+			config.MaxReorgDepth, config.RequiredConfirmations)
 	}
 	for name, value := range map[string]time.Duration{
 		"BITCOIN_SCANNER_POLL_INTERVAL":      config.ScannerPollInterval,

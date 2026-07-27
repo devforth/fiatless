@@ -1,7 +1,9 @@
 package bitcoinoutbound
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -45,6 +47,19 @@ func (s *Store) Broadcast(
 	case SendAccepted, SendRejected, SendAmbiguous:
 	default:
 		outcome = SendAmbiguous
+	}
+	if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
+		// A node that answers "already in the UTXO set" acknowledges the
+		// transaction without echoing its txid, so the send returns an empty
+		// reference. The attempt row requires one for an accepted status
+		// (migration 8), and this is the ONLY recovery path for a crash after
+		// send — leaving it empty rolls the write back and re-strands exactly
+		// the withdrawal this is here to rescue.
+		//
+		// The txid is not invented: it is the identity of the bytes that were
+		// sent, which is what a provider reference means here in the first
+		// place.
+		providerReference = prepared.TxID
 	}
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -125,6 +140,101 @@ func (s *Store) Broadcast(
 		return "", err
 	}
 	return outcome, nil
+}
+
+// RecoverStrandedSend finishes a send whose worker died before it could record
+// the outcome. It reports ErrNoWork when nothing is stranded.
+//
+// # The state, and why nothing else can move it
+//
+// Broadcast sends before it writes, for the reason above. A process that dies in
+// that window leaves the withdrawal in `signing` with a lapsed lease, its
+// broadcast attempt still `started`, and its signed bytes durable — possibly
+// already on the network. Every ordinary path is closed to that row: the claim
+// matches `queued` only, migration 8 refuses to hand a `signing` row to a second
+// owner, and migration 12 refuses a NEW attempt whose fencing token differs from
+// its intent's, which a re-claim would guarantee. Before this existed the
+// withdrawal simply stayed there forever.
+//
+// # Why it re-SENDS rather than re-signs
+//
+// The persisted bytes are the transaction. Re-signing the same reservation at
+// the same fee rate reproduces them exactly — the coins are pinned, the outputs
+// follow, and the signatures are deterministic — and the schema refuses that
+// twice over: the digest is unique per network, and the new attempt could not
+// carry the old intent's fence. Sending the same bytes again is the only
+// recovery the durable model admits, and it is safe unconditionally: an
+// identical transaction is either already in the mempool, already confirmed, or
+// absent, and a node reports the first two as acceptance rather than as a second
+// payment.
+//
+// The attempt row is fenced, not the lease: two workers that both re-send push
+// identical bytes, and only one of them can write the outcome.
+func (s *Store) RecoverStrandedSend(
+	ctx context.Context,
+	networkIDs []uuid.UUID,
+	retryDelay time.Duration,
+	send func(context.Context, []byte) (SendOutcome, string, error),
+) (SendOutcome, error) {
+	if s == nil || s.db == nil || ctx == nil || send == nil || len(networkIDs) == 0 {
+		return "", ErrInvalidStore
+	}
+	var stranded struct {
+		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+		Fence        int64     `gorm:"column:lease_fencing_token"`
+		IntentID     uuid.UUID `gorm:"column:signed_transaction_intent_id"`
+		AttemptID    uuid.UUID `gorm:"column:attempt_id"`
+		AttemptToken uuid.UUID `gorm:"column:attempt_token"`
+		TxID         string    `gorm:"column:tx_hash"`
+		Wire         []byte    `gorm:"column:signed_transaction_bytes"`
+		Digest       []byte    `gorm:"column:signed_transaction_sha256"`
+	}
+	result := s.db.WithContext(ctx).Raw(`
+		SELECT withdrawal.id AS withdrawal_id, withdrawal.lease_fencing_token,
+		       intent.id AS signed_transaction_intent_id,
+		       attempt.id AS attempt_id, attempt.attempt_token,
+		       intent.tx_hash, intent.signed_transaction_bytes,
+		       intent.signed_transaction_sha256
+		  FROM withdrawals AS withdrawal
+		  JOIN chain_runtime_identities AS runtime
+		    ON runtime.blockchain_id = withdrawal.blockchain_id
+		   AND runtime.namespace = 'bip122'
+		   AND runtime.activated_at <= clock_timestamp()
+		  JOIN outbound_broadcast_attempts AS attempt
+		    ON attempt.withdrawal_id = withdrawal.id
+		   AND attempt.blockchain_id = withdrawal.blockchain_id
+		   AND attempt.withdrawal_fencing_token = withdrawal.lease_fencing_token
+		   AND attempt.status = 'started'
+		  JOIN signed_transaction_intents AS intent
+		    ON intent.id = attempt.signed_transaction_intent_id
+		 WHERE withdrawal.blockchain_id IN ?
+		   AND withdrawal.status = 'signing'
+		   AND withdrawal.lease_expires_at <= clock_timestamp()
+		 ORDER BY withdrawal.lease_expires_at, withdrawal.id
+		 LIMIT 1
+	`, networkIDs).Scan(&stranded)
+	if result.Error != nil {
+		return "", fmt.Errorf("load a stranded Bitcoin send: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return "", ErrNoWork
+	}
+	// The digest is stored so tampering between signing and broadcast is
+	// detectable, and this is the one path that reads the bytes back out of the
+	// database rather than holding the ones it just signed.
+	if digest := sha256.Sum256(stranded.Wire); !bytes.Equal(digest[:], stranded.Digest) {
+		return "", fmt.Errorf(
+			"%w: stored Bitcoin transaction %s does not match its recorded digest",
+			ErrStateConflict, stranded.IntentID)
+	}
+	return s.Broadcast(ctx, PreparedTransaction{
+		WithdrawalID: stranded.WithdrawalID, WithdrawalFencingToken: stranded.Fence,
+		SignedTransactionIntentID: stranded.IntentID,
+		BroadcastAttemptID:        stranded.AttemptID,
+		BroadcastAttemptToken:     stranded.AttemptToken,
+		TxID:                      stranded.TxID,
+		signedBytes:               stranded.Wire,
+	}, retryDelay, send)
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that

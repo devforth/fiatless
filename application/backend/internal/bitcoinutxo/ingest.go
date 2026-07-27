@@ -42,7 +42,10 @@ import (
 //
 // A reorg deeper than the confirmation policy remains the scanner's halt case,
 // exactly as on every other chain. This lane inherits that boundary rather than
-// inventing a second one.
+// inventing a second one — and it is a boundary rather than a hope because the
+// Bitcoin runtime refuses to start unless MaxReorgDepth is below the policy, so
+// a rewind that would reach a materialised coin exhausts the scanner's search
+// and halts it instead of being repaired.
 type Ingester struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID

@@ -34,13 +34,17 @@ type TaskConfig struct {
 
 // Tasks returns the two durable loops: sign-and-send, and settlement.
 //
-// # Why there is no recovery loop, unlike Tron and Solana
+// # Why recovery is not a third loop, unlike Tron and Solana
 //
-// Those chains must wait for an expiry before a retry is safe. Bitcoin never
-// needs to: a retry spends the SAME outpoints, and the chain permits at most one
-// transaction spending them to confirm. So a rejected or unknown send requeues
-// inside Broadcast itself and the ordinary loop picks it up again — there is no
-// state that only a separate sweep could resolve.
+// Those chains must wait out an expiry before a retry is safe, which is work on
+// its own schedule. Bitcoin never waits: a rejected or unknown send requeues
+// inside Broadcast itself, because the retry spends the SAME outpoints and the
+// chain permits at most one transaction spending them to confirm.
+//
+// What does need recovering is the crash between the send and the write of its
+// outcome, and that is one query — so ProcessNext does it at the top of the same
+// loop rather than paying for a lane, a lease and a poll interval to find
+// nothing on almost every cycle.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

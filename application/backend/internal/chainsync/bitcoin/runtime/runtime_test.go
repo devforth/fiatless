@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -184,7 +185,9 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 func testConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
 		Enabled: true, Owner: owner,
-		RequiredConfirmations: 2, MaxReorgDepth: 2,
+		// The depth stays below the confirmation count, which the runtime
+		// enforces: a rewind that deep would reverse a confirmed transaction.
+		RequiredConfirmations: 2, MaxReorgDepth: 1,
 		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 10 * time.Second,
 		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 10 * time.Minute,
 		LiveDrainMaxSteps:        10,
@@ -459,6 +462,13 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 			c.RequiredConfirmations = 0
 		}, "confirmations"},
 		{"no reorg bound", func(c *bitcoinruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
+		// A rewind of d blocks reverses one that had d confirmations. At or above
+		// the policy that is a confirmed transaction, and on Bitcoin its coins are
+		// already in the spendable set — possibly reserved, signed, or spent by a
+		// transaction out on the network, none of which a rewind can undo.
+		{"reorg window reaches confirmed coins", func(c *bitcoinruntime.Config) {
+			c.RequiredConfirmations, c.MaxReorgDepth = 6, 6
+		}, "6 must be below BITCOIN_CANONICAL_CONFIRMATIONS 6"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("bitcoin-runtime-test")
@@ -468,6 +478,23 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 				t.Fatalf("error = %v, want one mentioning %q", err, test.want)
 			}
 		})
+	}
+
+	// And the shipped defaults satisfy the relationships they describe. The
+	// numbers live only in the struct tags, so they are loaded the way the
+	// process loads them rather than restated here where they could drift.
+	defaults := bitcoinruntime.Config{}
+	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+		Target: &defaults,
+		Lookuper: envconfig.MapLookuper(map[string]string{
+			"BITCOIN_CANONICAL_ENABLED": "true",
+			"BITCOIN_CANONICAL_OWNER":   "bitcoin-runtime-test",
+		}),
+	}); err != nil {
+		t.Fatalf("load the shipped Bitcoin defaults: %v", err)
+	}
+	if _, err := bitcoinruntime.New(db, node, network, defaults); err != nil {
+		t.Fatalf("the shipped Bitcoin defaults are refused: %v", err)
 	}
 
 	// An unrecognised network reference is refused too: a wrong CAIP-2 identity

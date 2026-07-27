@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/bitcoinutxo"
 
 	"github.com/google/uuid"
@@ -75,17 +76,32 @@ func NewWorker(
 	return &Worker{store: store, node: node, fees: fees, signer: signer, config: config}, nil
 }
 
-// ProcessNext claims one withdrawal, signs it, and sends it. It returns nil when
-// there is nothing to do.
+// ProcessNext does one unit of outbound work: it finishes a send that a dead
+// worker left in the air, or else claims a withdrawal, signs it and sends it. It
+// returns nil when there is nothing to do.
 //
-// Unlike the Tron and EVM lanes there is no companion recovery loop. A rejected
-// or unknown send requeues the withdrawal directly, because on Bitcoin retrying
-// is safe unconditionally: the retry spends the same outpoints, and the chain
-// permits at most one transaction spending them to confirm.
+// Recovery goes first because it is the state with money in it. A withdrawal
+// left in `signing` by a crash has bytes that may already be propagating, and
+// nothing else in this lane can reach that row — the claim below matches
+// `queued` only.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	// Recovery runs first, but its failure must never become the lane's
+	// failure. Returning here would let ONE unrecoverable stranded row stop
+	// every other withdrawal from being claimed — a blast radius strictly worse
+	// than the strand this recovery exists to fix. The row stays stranded and
+	// is retried next cycle; the log is how an operator learns it is stuck.
+	if _, err := w.store.RecoverStrandedSend(
+		ctx, w.config.NetworkIDs, w.config.RetryDelay, w.node.SendRaw,
+	); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNoWork) {
+		applog.L().Error("bitcoin stranded-send recovery failed; continuing to claim",
+			"error", err)
+	}
+
 	execution, err := w.store.Claim(
 		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
 	if errors.Is(err, ErrNoWork) {

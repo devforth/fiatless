@@ -388,6 +388,13 @@ func insertBitcoinIntent(
 	return nil
 }
 
+// insertBroadcastAttempt opens the send record for this signing.
+//
+// The attempt number is 1 and stays 1: migration 12 requires an attempt to carry
+// its intent's fencing token, and a re-claim increments that — so every signing
+// generation gets its own intent and its own single attempt. Re-sending the
+// bytes of an earlier one is RecoverStrandedSend's job, and it completes the
+// attempt that already exists rather than opening a second.
 func insertBroadcastAttempt(
 	tx *gorm.DB,
 	prepared PreparedTransaction,

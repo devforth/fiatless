@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	bitcoin_routes "fiatless/internal/routes/bitcoin"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
@@ -545,6 +546,35 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	}
 	return validateCanonicalTaskCoverage("Bitcoin", provided, expected)
 }
+
+// PublicAssetCapabilities reports what THIS process composed for Bitcoin, which
+// is the only thing the public API may admit money for.
+//
+// It reads composed values, never configuration. Bitcoin has no mainnet
+// containment refusal, but the same rule applies: an operator switch that was
+// refused, or a lane whose dependency is missing, must not be advertised.
+//
+// Both money lanes are additionally gated on the UTXO ingester because Tasks()
+// is: without it neither lane is scheduled, and neither could do anything if it
+// were — they spend a coin set only the ingester fills, so every request would
+// report insufficient funds, which reads exactly like an empty wallet.
+//
+// Native is the only standard. Bitcoin has no token standard at all.
+func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
+	if c.bundle == nil {
+		return nil
+	}
+	spendable := c.ingester != nil
+	return []repositories.RuntimeAssetCapability{{
+		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
+		Standard:          models.AssetStandardNative,
+		DepositEnabled:    true,
+		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
+		SweepEnabled:      spendable && c.sweepWorker != nil,
+	}}
+}
+
+var _ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
 
 // canonicalReference is the CAIP-2 reference for the network this process runs.
 //

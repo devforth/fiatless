@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -456,6 +457,187 @@ func TestAnUnknownSendAlsoRequeues(t *testing.T) {
 	}
 }
 
+// TestACrashAfterSendingIsRecovered is the window Broadcast leaves open on
+// purpose: the send happens before its outcome is written, so a process that
+// dies in between leaves the withdrawal in `signing` under a lease nobody holds,
+// its attempt still `started`, and its bytes possibly propagating.
+//
+// Every ordinary path is closed to that row — the claim matches `queued` only —
+// so before the recovery existed it stayed there forever.
+func TestACrashAfterSendingIsRecovered(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	// Long enough to sign under, short enough to lapse inside a test. It cannot
+	// be shortened afterwards: migration 8 refuses a signing lease whose expiry
+	// decreases, which is the very fence this recovery has to respect.
+	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
+		[]uuid.UUID{f.blockchainID}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	// The crash is the absence of a Broadcast call.
+	f.awaitLapsedLease(t)
+
+	// A withdrawal that reached an intent is NOT requeued for a fresh signing.
+	// The new generation would have to sign new bytes — migration 12 binds an
+	// attempt to its intent's fence — and the old bytes would still be out there.
+	if _, err := f.store.Claim(context.Background(), "worker-2",
+		[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("a signed withdrawal was requeued for re-signing: %v", err)
+	}
+
+	// Through the worker, because a recovery nothing calls looks exactly like a
+	// lane with nothing to recover.
+	node := &captureNode{}
+	if err := f.worker(t, node, &stubFees{rate: 10}).
+		ProcessNext(context.Background()); err != nil {
+		t.Fatalf("recover the stranded send: %v", err)
+	}
+	// THE POINT: the same bytes, not a re-signing. A second signing over these
+	// coins would be a second transaction the network could hold at once.
+	if !bytes.Equal(node.wire, prepared.SignedTransactionBytes()) {
+		t.Fatal("the recovery sent bytes other than the ones that were signed")
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s after recovery, want broadcast", got)
+	}
+	if got := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != prepared.TxID {
+		t.Fatalf("withdrawal records %s, want the signed %s", got, prepared.TxID)
+	}
+	if got := f.scalar(t, `
+		SELECT status FROM outbound_broadcast_attempts WHERE id = ?
+	`, prepared.BroadcastAttemptID); got != "accepted" {
+		t.Fatalf("the stranded attempt is %s, want accepted", got)
+	}
+}
+
+// TestACrashBeforeSigningIsRequeued is the other half of the same window. Claim
+// moves a withdrawal to `signing` in its own transaction, so a worker that dies
+// before it signs leaves a row with no intent and no held coins — safe to sign
+// from scratch, and unreachable until something requeues it.
+func TestACrashBeforeSigningIsRequeued(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
+		[]uuid.UUID{f.blockchainID}, 2*time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	f.awaitLapsedLease(t)
+
+	retry, err := f.store.Claim(context.Background(), "worker-2",
+		[]uuid.UUID{f.blockchainID}, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("the stranded withdrawal was never requeued: %v", err)
+	}
+	if retry.Lease.WithdrawalID != f.withdrawalID {
+		t.Fatalf("claimed %s, want the stranded %s",
+			retry.Lease.WithdrawalID, f.withdrawalID)
+	}
+	// A fenced claim like any other: the dead worker's writes can no longer land.
+	if retry.Lease.FencingToken <= execution.Lease.FencingToken {
+		t.Fatalf("recovered fence %d does not exceed the dead worker's %d",
+			retry.Lease.FencingToken, execution.Lease.FencingToken)
+	}
+	if got := f.scalar(t, `SELECT last_error FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "signing_lease_expired" {
+		t.Fatalf("recorded reason %q, want signing_lease_expired", got)
+	}
+}
+
+// TestALiveSigningLeaseIsNotStolen. An expired lease is what proves a worker
+// stopped; a live one proves nothing, and a second worker acting beside the
+// first would either sign a second transaction over one reservation or resend
+// bytes whose outcome the first is still waiting for.
+//
+// Both recoveries are run against both states on purpose. Before an intent
+// exists only the requeue can reach the row, after one exists only the resend
+// can, and they are separate predicates over the same lease — a test that
+// exercised one state would leave the other's expiry check unproven.
+func TestALiveSigningLeaseIsNotStolen(t *testing.T) {
+	for name, signed := range map[string]bool{
+		"before signing": false,
+		"after signing":  true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+			execution := f.claim(t)
+			if signed {
+				if _, err := f.store.PrepareSignedTransaction(
+					context.Background(), execution.Lease, f.signer, f.request()); err != nil {
+					t.Fatalf("prepare: %v", err)
+				}
+			}
+
+			if _, err := f.store.RecoverStrandedSend(context.Background(),
+				[]uuid.UUID{f.blockchainID}, time.Minute,
+				func(context.Context, []byte) (SendOutcome, string, error) {
+					t.Error("a live send was re-sent underneath its own worker")
+					return SendAccepted, "", nil
+				}); !errors.Is(err, ErrNoWork) {
+				t.Fatalf("a live send was recovered: %v", err)
+			}
+			if _, err := f.store.Claim(context.Background(), "worker-2",
+				[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
+				t.Fatalf("a live signing lease was claimable: %v", err)
+			}
+
+			if got := f.scalar(t, `SELECT lease_owner FROM withdrawals WHERE id = ?`,
+				f.withdrawalID); got != "worker-1" {
+				t.Fatalf("lease owner is %q, want the original worker-1", got)
+			}
+			if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+				f.withdrawalID); got != "signing" {
+				t.Fatalf("withdrawal is %s under a live lease, want still signing", got)
+			}
+			if got := f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`,
+				f.withdrawalID); got != strconv.FormatInt(execution.Lease.FencingToken, 10) {
+				t.Fatalf("fence moved to %s under a live lease, want %d",
+					got, execution.Lease.FencingToken)
+			}
+		})
+	}
+}
+
+// captureNode keeps the exact bytes it was handed, which is what a recovery has
+// to be judged on: re-sending anything else would be a second transaction.
+type captureNode struct{ wire []byte }
+
+func (n *captureNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string, error) {
+	n.wire = wire
+	// What a node answers for a transaction it already holds.
+	return SendAccepted, "txn-already-known", nil
+}
+
+// awaitLapsedLease waits for the withdrawal's signing lease to expire ON THE
+// DATABASE CLOCK. The Go clock is only the timeout: the lease is compared
+// against clock_timestamp() everywhere it matters, and a container whose clock
+// sits milliseconds away from this process would make the wait flake.
+func (f *outboundFixture) awaitLapsedLease(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if f.scalar(t, `
+			SELECT (lease_expires_at <= clock_timestamp())::text
+			  FROM withdrawals WHERE id = ?`, f.withdrawalID) == "true" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("the signing lease never lapsed")
+}
+
 // TestSignedCoinsCannotBeHandedBack is the guard the whole lane rests on, and it
 // is the one that has no counterpart on EVM or Tron.
 //
@@ -823,5 +1005,52 @@ func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
 	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
 		f.withdrawalID); got != "broadcast" {
 		t.Fatalf("withdrawal is %s, want left alone at broadcast", got)
+	}
+}
+
+// acknowledgingNode answers the way bitcoind does for a transaction it already
+// holds (RPC_VERIFY_ALREADY_IN_UTXO_SET, -27): accepted, with NO txid echoed
+// back. captureNode above returns a reference, which is why it could not see
+// this — and the crash-after-send case, the one recovery exists for, is
+// precisely the case that produces this answer.
+type acknowledgingNode struct{ wire []byte }
+
+func (n *acknowledgingNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string, error) {
+	n.wire = wire
+	return SendAccepted, "", nil
+}
+
+func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
+		[]uuid.UUID{f.blockchainID}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	f.awaitLapsedLease(t)
+
+	node := &acknowledgingNode{}
+	if err := f.worker(t, node, &stubFees{rate: 10}).
+		ProcessNext(context.Background()); err != nil {
+		t.Fatalf("recover a send the node already has: %v", err)
+	}
+
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s, want broadcast — the recovery rolled back", got)
+	}
+	// The attempt must carry a reference: an accepted attempt without one is
+	// refused by migration 8, which is what rolled the whole recovery back.
+	if got := f.scalar(t, `
+		SELECT provider_reference FROM outbound_broadcast_attempts WHERE id = ?
+	`, prepared.BroadcastAttemptID); got != prepared.TxID {
+		t.Fatalf("attempt reference = %q, want the sent transaction's id %s", got, prepared.TxID)
 	}
 }

@@ -167,6 +167,9 @@ func (s *Store) Claim(
 
 	var execution *Execution
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requeueStrandedSigning(tx, networkIDs); err != nil {
+			return err
+		}
 		var claimed struct {
 			WithdrawalID uuid.UUID `gorm:"column:id"`
 			ProjectID    uuid.UUID `gorm:"column:project_id"`
@@ -232,6 +235,64 @@ func (s *Store) Claim(
 		return nil, err
 	}
 	return execution, nil
+}
+
+// requeueStrandedSigning returns one withdrawal to the queue: a signing whose
+// lease lapsed before it ever signed anything, so the claim below can see it.
+//
+// # The state this recovers
+//
+// Claim moves a withdrawal to `signing` in its own transaction, and the worker
+// then reads a fee rate and signs. A process that dies in between — or one whose
+// release itself fails — leaves the row in `signing` under a lease nobody holds,
+// and nothing would ever pick it up again: the claim matches `queued` only, and
+// migration 8 refuses to hand a `signing` row to a second owner. So the recovery
+// is to finish the requeue the dead worker never reached, not to steal its
+// lease.
+//
+// # Why the started-attempt exclusion is the whole safety argument
+//
+// A withdrawal that got as far as an intent has a `started` broadcast attempt,
+// written in the same transaction, and its bytes may be on the network. That one
+// is NOT requeued here: a fresh signing generation would have to produce new
+// bytes, because migration 12 binds an attempt to its intent's fencing token and
+// a re-claim increments it. RecoverStrandedSend finishes those instead, by
+// re-sending the exact bytes that were signed. Here there is no intent at all,
+// so there is nothing on the network to conflict with and no coins are held.
+func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
+	result := tx.Exec(`
+		UPDATE withdrawals AS stranded
+		   SET status = 'queued',
+		       next_attempt_at = clock_timestamp(),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = 'signing_lease_expired', last_error_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE stranded.id = (
+		       SELECT candidate.id
+		         FROM withdrawals AS candidate
+		         JOIN chain_runtime_identities AS runtime
+		           ON runtime.blockchain_id = candidate.blockchain_id
+		          AND runtime.namespace = 'bip122'
+		          AND runtime.activated_at <= clock_timestamp()
+		        WHERE candidate.blockchain_id IN ?
+		          AND candidate.status = 'signing'
+		          AND candidate.lease_expires_at <= clock_timestamp()
+		          AND NOT EXISTS (
+		              SELECT 1
+		                FROM outbound_broadcast_attempts AS attempt
+		               WHERE attempt.withdrawal_id = candidate.id
+		                 AND attempt.blockchain_id = candidate.blockchain_id
+		                 AND attempt.status = 'started'
+		          )
+		        ORDER BY candidate.lease_expires_at, candidate.id
+		        FOR UPDATE SKIP LOCKED
+		        LIMIT 1
+		 )
+	`, networkIDs)
+	if result.Error != nil {
+		return fmt.Errorf("requeue a stranded Bitcoin signing: %w", result.Error)
+	}
+	return nil
 }
 
 // loadExecution re-reads the claimed withdrawal under its lease and proves the
