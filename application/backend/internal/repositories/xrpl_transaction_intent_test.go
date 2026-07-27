@@ -214,6 +214,12 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
+	// The window closing is not enough on its own: the rule requires that THIS
+	// deployment has read past it, because a node in a load-balanced pool can be
+	// ahead of the one that accepted the first submit. Advance the canonical
+	// checkpoint the way ingestion would.
+	f.ingestThrough(t, 1021)
+
 	// Signing at ledger 1021: the first intent's window closed at 1020.
 	if err := f.sign(t, xrplIntent{
 		sequence: 43, signedAtLedger: 1021, lastLedger: 1040, seed: 2,
@@ -295,5 +301,60 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("a self-payment was accepted")
+	}
+}
+
+// ingestThrough records that this deployment has read the XRPL ledger through
+// the given index, which is what the single-send rule asks about — not what a
+// node claims the current ledger is. A deployment with no canonical checkpoint
+// has read nothing and can prove nothing absent, which is why the rule refuses
+// a second sequence until this row exists and has passed the window.
+func (f *xrplIntentFixture) ingestThrough(t *testing.T, ledger int64) {
+	t.Helper()
+	if err := f.db.Exec(`
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, allowlist_revision, version,
+			next_position, scanner_stale, created_at, updated_at
+		) VALUES (gen_random_uuid(), ?, 'live:xrpl:canonical:v1', 1, 1, ?,
+			false, now(), now())
+		ON CONFLICT (blockchain_id, stream) DO UPDATE
+		   SET next_position = GREATEST(chain_sync_checkpoints.next_position, EXCLUDED.next_position),
+		       updated_at = clock_timestamp()
+	`, f.blockchainID, ledger+1).Error; err != nil {
+		t.Fatalf("record ingestion through ledger %d: %v", ledger, err)
+	}
+}
+
+// TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar is the other
+// half of the rule, and the reason it is not simply "has the window closed".
+//
+// The window index the worker compares against comes from a NODE. In a
+// load-balanced rippled pool the node answering now can be ahead of the one
+// that accepted the first submit, so a worker can believe the window closed
+// while this deployment has not read those ledgers — and therefore has not seen
+// the transaction that may be sitting in them. Signing a second sequence then
+// pays twice.
+func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing.T) {
+	f := seedXRPLIntentFixture(t)
+	if err := f.sign(t, xrplIntent{
+		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
+	}); err != nil {
+		t.Fatalf("first signing: %v", err)
+	}
+	// The node says 1021 — past the first window — while ingestion has only
+	// reached 1005.
+	f.ingestThrough(t, 1005)
+
+	err := f.sign(t, xrplIntent{
+		sequence: 43, signedAtLedger: 1021, lastLedger: 1040, seed: 2,
+	})
+	if err == nil {
+		t.Fatal("a second sequence was admitted on a node's word alone")
+	}
+	if !strings.Contains(err.Error(), "still open as far as this deployment has ingested") {
+		t.Fatalf("refused for the wrong reason: %v", err)
+	}
+	if got := f.count(t); got != 1 {
+		t.Fatalf("intents = %d, want only the first", got)
 	}
 }
