@@ -178,12 +178,55 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	return tx, btcutil.Amount(fee), nil
 }
 
-// signSupportedInputs signs P2WPKH and P2TR keypath inputs using per-coin private key.
+// signSupportedInputs signs P2PKH, P2WPKH and P2TR keypath inputs using the
+// per-coin private key. The set it handles is what address.Signable declares;
+// nothing may be allocated that does not land in one of these arms.
 func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) error {
+	// ONE fetcher over the WHOLE coin set, not one canned to each input.
+	//
+	// BIP341's sighash commits to the amounts and scriptPubKeys of every input,
+	// so a taproot signature is only valid if the signer saw all of them. A
+	// per-input CannedPrevOutputFetcher answers with the same output for every
+	// outpoint, which produces the right preimage exactly when the coins happen
+	// to be identical — one address, one value — and the wrong one as soon as
+	// they are not. A consolidation sweeps many addresses of differing value, so
+	// that is the normal case, and the resulting transaction is rejected by the
+	// network rather than by anything here.
+	prevOuts := make(map[wire.OutPoint]*wire.TxOut, len(coins))
+	for i := range coins {
+		prevOuts[coins[i].OutPoint] = &wire.TxOut{
+			Value: int64(coins[i].Value), PkScript: coins[i].PkScript,
+		}
+	}
+	prevFetcher := txscript.NewMultiPrevOutFetcher(prevOuts)
+	sigHashes := txscript.NewTxSigHashes(tx, prevFetcher)
+
 	for idx, txIn := range tx.TxIn {
 		c, ok := findCoinByOutPoint(coins, txIn.PreviousOutPoint)
 		if !ok {
 			return fmt.Errorf("missing coin for input %d", idx)
+		}
+
+		if txscript.IsPayToPubKeyHash(c.PkScript) {
+			// Legacy inputs carry their unlocking data in the scriptSig, with no
+			// witness and no witness discount — txsize prices them at 148 vB.
+			//
+			// The key check mirrors the witness arm below: a signature made with a
+			// key that does not hash to this output is not rejected here by btcd,
+			// only by the network, and by then the coins are reserved and the
+			// withdrawal intent is written.
+			pubBytes := c.PrivKey.PubKey().SerializeCompressed()
+			// OP_DUP OP_HASH160 OP_PUSHBYTES_20 [20-byte hash] OP_EQUALVERIFY OP_CHECKSIG
+			if !bytes.Equal(btcaddress.Hash160(pubBytes), c.PkScript[3:23]) {
+				return fmt.Errorf("private key does not match P2PKH input %d scriptPubKey", idx)
+			}
+			sigScript, err := txscript.SignatureScript(
+				tx, idx, c.PkScript, txscript.SigHashAll, c.PrivKey, true)
+			if err != nil {
+				return fmt.Errorf("failed to create scriptSig for input %d: %w", idx, err)
+			}
+			tx.TxIn[idx].SignatureScript = sigScript
+			continue
 		}
 
 		if txscript.IsPayToWitnessPubKeyHash(c.PkScript) {
@@ -196,8 +239,6 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 			}
 
 			// Proceed to sign
-			prevFetcher := txscript.NewCannedPrevOutputFetcher(c.PkScript, int64(c.Value))
-			sigHashes := txscript.NewTxSigHashes(tx, prevFetcher)
 			witness, err := txscript.WitnessSignature(tx, sigHashes, idx, int64(c.Value), c.PkScript, txscript.SigHashAll, c.PrivKey, true)
 			if err != nil {
 				return fmt.Errorf("failed to create witness for input %d: %w", idx, err)
@@ -215,8 +256,6 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 				return fmt.Errorf("internal key does not derive this P2TR output (BIP86 mismatch)")
 			}
 
-			prevFetcher := txscript.NewCannedPrevOutputFetcher(c.PkScript, int64(c.Value))
-			sigHashes := txscript.NewTxSigHashes(tx, prevFetcher)
 			// Manually compute taproot sighash and signature using tweaked private key
 			sighash, err := txscript.CalcTaprootSignatureHash(sigHashes, txscript.SigHashDefault, tx, idx, prevFetcher)
 			if err != nil {

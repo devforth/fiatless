@@ -23,6 +23,29 @@ const (
 	P2TR                             // Pay-to-Taproot
 )
 
+// Signable reports whether the withdrawal signer can build an unlocking script
+// for outputs of this type. It is the single gate on which types a deployment
+// may derive its OWN addresses as.
+//
+// It says nothing about who may be PAID: a customer's P2SH address decodes and
+// receives normally. The asymmetry is that a P2SH scriptPubKey commits to an
+// opaque script hash, so spending one needs a redeem script this wallet was
+// never told and cannot reconstruct from the key alone. Allocating deposit
+// addresses of a type the signer cannot unlock credits deposits and takes holds
+// against coins no payout can ever move — visible only when the first
+// withdrawal is attempted.
+//
+// pkg/blockchains/bitcoin/withdrawal is the other half of this statement, and
+// its tests hold the two together for every type declared here.
+func (t BitcoinAddressType) Signable() bool {
+	switch t {
+	case P2PKH, P2WPKH, P2TR:
+		return true
+	default:
+		return false
+	}
+}
+
 type BitcoinAddress struct {
 	address     btcaddress.Address
 	addressType BitcoinAddressType

@@ -120,13 +120,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 		return false, err
 	}
 
-	// Select generator by address type: P2TR -> BIP86, else default to BIP84.
-	var keyGen wallet.KeyGenerator
-	if addressType == btc_address.P2TR {
-		keyGen = wallet.NewBIP86KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)
-	} else {
-		keyGen = wallet.NewBIP84KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)
-	}
+	_, keyGen := bitcoinKeyScheme(addressType, c.cfg.Mnemonic, c.cfg.Passphrase)
 
 	rpcClient, err := bitcoin_client.NewBitcoinClient(c.cfg.NodeUrl, c.cfg.RPS)
 	if err != nil {
@@ -171,12 +165,14 @@ func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAll
 	return []*walletallocation.ManagerAllocator{allocator}, nil
 }
 
+// externalBitcoinAddressType is the public API's spelling of a wallet type. It
+// covers exactly the signable set — an unsignable type has no external spelling
+// here, because advertising one would let a caller request deposit addresses
+// this deployment could never spend.
 func externalBitcoinAddressType(addressType btc_address.BitcoinAddressType) (string, error) {
 	switch addressType {
 	case btc_address.P2PKH:
 		return "p2pkh", nil
-	case btc_address.P2SH:
-		return "p2sh", nil
 	case btc_address.P2WPKH:
 		return "bech32", nil
 	case btc_address.P2TR:
@@ -193,18 +189,62 @@ func (c *bitcoinChain) network() models.BitcoinNetwork {
 	return models.BitcoinSignet
 }
 
+// bitcoinWalletAddressTypes is the operator-facing spelling of every type this
+// deployment can both allocate and spend.
+const bitcoinWalletAddressTypes = "p2tr, p2wpkh, p2pkh"
+
+// parseBitcoinAddressType resolves BITCOIN_WALLET_ADDRESS_TYPE.
+//
+// Allocation takes its address type from the wallet this produces, so the one
+// thing that must not happen here is returning a type the withdrawal signer
+// cannot unlock: deposits would be credited and holds taken against coins no
+// payout could ever move, and nothing would say so until the first withdrawal
+// was attempted. address.Signable is that boundary, and it is the same
+// statement the signer implements.
 func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
-	switch strings.ToLower(s) {
+	normalized := strings.ToLower(strings.TrimSpace(s))
+	var parsed btc_address.BitcoinAddressType
+	switch normalized {
 	case "p2tr":
-		return btc_address.P2TR, nil
-	case "p2sh":
-		return btc_address.P2SH, nil
+		parsed = btc_address.P2TR
 	case "p2wpkh":
-		return btc_address.P2WPKH, nil
+		parsed = btc_address.P2WPKH
 	case "p2pkh":
-		return btc_address.P2PKH, nil
+		parsed = btc_address.P2PKH
+	case "p2sh":
+		parsed = btc_address.P2SH
 	default:
-		return 0, fmt.Errorf("invalid bitcoin address type: %s. Available types: p2tr, p2sh, p2wpkh, p2pkh", s)
+		return 0, fmt.Errorf("invalid bitcoin address type: %s. Available types: %s", s, bitcoinWalletAddressTypes)
+	}
+	if !parsed.Signable() {
+		return 0, fmt.Errorf(
+			"bitcoin address type %s cannot be spent by this deployment: a P2SH output "+
+				"commits to a redeem script the wallet cannot reconstruct from its key, so "+
+				"deposits to it would be credited and never payable. Available types: %s",
+			normalized, bitcoinWalletAddressTypes)
+	}
+	return parsed, nil
+}
+
+// bitcoinKeyScheme is the BIP a wallet type's addresses are derived under,
+// together with the generator that produces them.
+//
+// The two are returned as one because the scheme name is what the custody
+// binding records and the generator is what actually derived the treasury. They
+// are not a label and an implementation: BIP-44, BIP-84 and BIP-86 each define
+// the address type at their path, so a P2PKH address sitting at a BIP-84 path is
+// not what any standard wallet reconstructs from the mnemonic — the recovery
+// procedure would look at the right seed and find nothing.
+func bitcoinKeyScheme(
+	addressType btc_address.BitcoinAddressType, mnemonic, passphrase string,
+) (string, wallet.KeyGenerator) {
+	switch addressType {
+	case btc_address.P2TR:
+		return "bip86", wallet.NewBIP86KeyGenerator(mnemonic, passphrase)
+	case btc_address.P2PKH:
+		return "bip84", wallet.NewBIP44KeyGenerator(mnemonic, passphrase)
+	default:
+		return "bip84", wallet.NewBIP84KeyGenerator(mnemonic, passphrase)
 	}
 }
 
@@ -603,9 +643,10 @@ func (c *bitcoinChain) chainParams() *chaincfg.Params {
 // with.
 //
 // The derivation scheme is not a constant here: BIP-86 produces taproot
-// addresses and BIP-84 produces native segwit, and Init picks the generator from
-// BITCOIN_WALLET_ADDRESS_TYPE. Recording the wrong one would claim a treasury
-// was derived by a scheme that could not have produced it.
+// addresses, BIP-84 native segwit and BIP-44 legacy, and Init picks the
+// generator from BITCOIN_WALLET_ADDRESS_TYPE. Recording the wrong one would
+// claim a treasury was derived by a scheme that could not have produced it, so
+// it is read from bitcoinKeyScheme — the same call Init derived with.
 func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
 	if c.manager == nil {
 		return nil, errors.New("Bitcoin custody binding requires an initialized wallet manager")
@@ -614,10 +655,7 @@ func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
 	if err != nil {
 		return nil, err
 	}
-	scheme := "bip84"
-	if addressType == btc_address.P2TR {
-		scheme = "bip86"
-	}
+	scheme, _ := bitcoinKeyScheme(addressType, c.cfg.Mnemonic, c.cfg.Passphrase)
 	mainWallet, err := c.manager.GetMainWallet()
 	if err != nil {
 		return nil, fmt.Errorf("derive the Bitcoin treasury address: %w", err)
