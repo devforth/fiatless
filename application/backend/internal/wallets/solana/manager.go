@@ -1,8 +1,6 @@
 package solana
 
 import (
-	"fmt"
-
 	"fiatless/internal/constants"
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
@@ -25,9 +23,16 @@ type WalletManager struct {
 func NewWalletManager(generator wallet.Ed25519KeyGenerator, client *client.Solana, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet, address.SolanaAddress]{
-			Repos:          repositories,
-			BlockchainID:   constants.GetSolanaBlockchainID(network),
-			DerivationPath: func(index uint32) string { return fmt.Sprintf("m/44'/501'/0'/0/%d", index) },
+			Repos:        repositories,
+			BlockchainID: constants.GetSolanaBlockchainID(network),
+			// Ask the generator for the path spelling rather than hand-writing
+			// it (the XRPL manager's pattern). A hand-written string here once
+			// drifted from what SLIP-10 ed25519 actually derives — it wrote an
+			// unhardened change/index while every derived segment is hardened —
+			// and this string is recorded in the IMMUTABLE chain_signer_bindings
+			// row. Same arguments as Derive below, so the recorded path and the
+			// derivation cannot disagree.
+			DerivationPath: func(index uint32) string { return generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, index) },
 			Derive: func(index uint32) (*solana_wallet.SolanaWallet, error) {
 				priv, err := generator.CreateEd25519PrivateKey(utils.SolanaCoinType, 0, 0, index)
 				if err != nil {

@@ -249,7 +249,7 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, err
 	}
 
-	next, done := advanceCursor(state, len(contracts), exhausted)
+	next, done := advanceCursor(state, len(contracts), a.config.PageSize, exhausted)
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return historybackfill.Page{}, permanentFailure("history_tron_cursor_encoding_failed", err)
@@ -294,9 +294,14 @@ func (a *Adapter) discover(
 }
 
 // advanceCursor moves through TRX, then every token, then terminates.
-func advanceCursor(state cursor, contracts int, exhausted bool) (cursor, bool) {
+func advanceCursor(state cursor, contracts, pageSize int, exhausted bool) (cursor, bool) {
 	if !exhausted {
-		state.Offset++
+		// Offset is Tronscan's ROW offset (its `start` parameter), so a full
+		// page advances by the page size. This was `Offset++`, which re-read
+		// 49 of every 50 rows — harmless for correctness because canonical
+		// events are keyed and duplicates are absorbed, but a ~50× request
+		// amplification against a rate-limited public API.
+		state.Offset += pageSize
 		return state, false
 	}
 	if state.Phase == phaseTRX {

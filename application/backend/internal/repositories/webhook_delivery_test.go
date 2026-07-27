@@ -214,6 +214,37 @@ func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 	}
 }
 
+// TestWebhookDeliveryGoneEndpointDeadLettersImmediately proves an HTTP 410
+// dead-letters on the FIRST attempt, with the endpoint's real status code
+// recorded. The prior code passed MaxAttempts where the status code belongs —
+// outside the 100-599 range nothing was stored — while the terminal decision
+// kept reading the attempt count, so the first 410 was silently retried.
+func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
+	fixture := newWebhookFixture(t, func() int { return http.StatusGone })
+	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
+
+	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("attempt webhook: %v", err)
+	}
+	if got := webhookScalar(t, fixture.db, `
+		SELECT count(*) FROM webhook_deliveries
+		 WHERE outbox_event_id = ? AND status = 'failed'
+		   AND attempt_count = 1 AND last_status_code = 410
+		   AND last_error_code = 'endpoint_gone'
+		   AND terminal_at IS NOT NULL AND lease_owner IS NULL
+	`, eventID); got != 1 {
+		t.Fatal("a 410 response was not dead-lettered on the first attempt with its status code recorded")
+	}
+
+	// Dead means dead: no further requests reach the endpoint.
+	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	if len(fixture.deliveries()) != 1 {
+		t.Fatalf("a dead-lettered delivery was retried: endpoint saw %d requests", len(fixture.deliveries()))
+	}
+}
+
 // TestWebhookDeliveryPublishesEventsWithNoEndpoints proves the outbox cannot
 // grow without bound when a project has registered nobody.
 func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {

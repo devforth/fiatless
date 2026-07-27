@@ -124,7 +124,9 @@ export default {
         adminUser: AdminUser;
         resource: AdminForthResource;
       }) => {
-        console.log("Updating user", updates);
+        // Never log the updates object itself: on a password change it carries the
+        // PLAINTEXT credential before hashing, and stdout feeds log aggregation.
+        console.log("Updating user", { fields: Object.keys(updates) });
         if (oldRecord.id === adminUser.dbUser.id && updates.role) {
           return { ok: false, error: "You cannot change your own role" };
         }

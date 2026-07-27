@@ -313,6 +313,44 @@ func (s *Store) MarkAttemptFailed(
 	return nil
 }
 
+// MarkPermanentlyFailed dead-letters a delivery regardless of how many
+// attempts remain, recording the endpoint's actual status code.
+//
+// It exists for responses that make retrying meaningless — HTTP 410, where the
+// endpoint has stated it is gone forever. Routing those through
+// MarkAttemptFailed cannot work: its terminal decision reads the attempt
+// count, and no argument can override that.
+func (s *Store) MarkPermanentlyFailed(
+	ctx context.Context,
+	claim Claim,
+	statusCode int,
+	safeErrorCode string,
+) error {
+	if s == nil || s.db == nil || ctx == nil || !validSafeCode(safeErrorCode) {
+		return ErrInvalidDelivery
+	}
+	var code *int
+	if statusCode >= 100 && statusCode <= 599 {
+		code = &statusCode
+	}
+	result := s.db.WithContext(ctx).Exec(`
+		UPDATE webhook_deliveries
+		   SET status = 'failed', last_status_code = ?, last_error_code = ?,
+		       terminal_at = clock_timestamp(),
+		       lease_owner = NULL, lease_acquired_at = NULL,
+		       lease_expires_at = NULL, updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'delivering'
+		   AND lease_fencing_token = ?
+	`, code, safeErrorCode, claim.DeliveryID, claim.FencingToken)
+	if result.Error != nil {
+		return fmt.Errorf("dead-letter webhook delivery: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrDeliveryLost
+	}
+	return nil
+}
+
 // RetryDelay is the capped exponential backoff for the attempt just made.
 func RetryDelay(attempt int) time.Duration {
 	if attempt < 1 {

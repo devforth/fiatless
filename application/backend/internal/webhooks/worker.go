@@ -131,9 +131,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return w.store.MarkDelivered(ctx, *claim, statusCode)
 	case statusCode == http.StatusGone:
 		// The endpoint states it is permanently gone; stop wasting attempts.
-		return w.store.MarkAttemptFailed(
-			ctx, *claim, claim.MaxAttempts, "endpoint_gone",
-		)
+		//
+		// This previously passed claim.MaxAttempts where the STATUS CODE
+		// belongs — out of the 100–599 range, so nothing was recorded — while
+		// the terminal decision kept reading the attempt count, so the first
+		// 410 was retried despite the comment above. Dead-lettering has to be
+		// an explicit store operation, not a smuggled argument.
+		return w.store.MarkPermanentlyFailed(ctx, *claim, statusCode, "endpoint_gone")
 	default:
 		return w.store.MarkAttemptFailed(ctx, *claim, statusCode, "endpoint_rejected")
 	}

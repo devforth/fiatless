@@ -316,3 +316,30 @@ func transferObservation(from, to, valueSun string) chaintron.Observation {
 		ValueSun: valueSun, FeeSun: "1000", Succeeded: true,
 	}
 }
+
+// TestAdvanceCursorFullPageAdvancesByPageSize pins the offset arithmetic to
+// Tronscan's actual pagination contract: `start` is a ROW offset, so consuming
+// a full page moves it by the page size. This was `Offset++`, which re-read 49
+// of every 50 rows on each request.
+func TestAdvanceCursorFullPageAdvancesByPageSize(t *testing.T) {
+	next, done := advanceCursor(cursor{Phase: phaseTRX, Offset: 100}, 3, 50, false)
+	if done {
+		t.Fatal("a non-exhausted page must not finish the backfill")
+	}
+	if next.Offset != 150 {
+		t.Fatalf("full page advanced offset 100 -> %d, want 150 (row offset moves by page size)", next.Offset)
+	}
+	if next.Phase != phaseTRX || next.AssetIndex != 0 {
+		t.Fatalf("a full page must not change phase: got %+v", next)
+	}
+
+	// Exhaustion still rolls phases with a reset offset.
+	next, done = advanceCursor(cursor{Phase: phaseTRX, Offset: 150}, 1, 50, true)
+	if done || next.Phase != phaseTRC20 || next.AssetIndex != 0 || next.Offset != 0 {
+		t.Fatalf("TRX exhaustion should enter TRC20 at offset 0: got %+v done=%v", next, done)
+	}
+	next, done = advanceCursor(cursor{Phase: phaseTRC20, AssetIndex: 0, Offset: 150}, 1, 50, true)
+	if !done {
+		t.Fatalf("exhausting the last contract should finish: got %+v", next)
+	}
+}
