@@ -422,6 +422,10 @@ func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 
 // TestAnAllowlistDriftIsRefused. The job froze a revision; a snapshot from a
 // different one describes assets this boundary was never computed against.
+// TestAnAllowlistDriftIsRefused pins the loader interface's contract, not a
+// state the shipped loader can reach: SQLAssetLoader builds the snapshot from
+// job.AllowlistRevision, so only a substituted implementation can lie here. The
+// stub is therefore the point of the test rather than a shortcut in it.
 func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	blockchainID := uuid.New()
 	decoder, err := chainsolana.NewDecoder(

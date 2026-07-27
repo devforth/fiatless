@@ -247,6 +247,12 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
+	// The loader is an interface, and this asserts the one thing an
+	// implementation must never get wrong: the snapshot has to be the revision
+	// the job froze, or the walk decodes against an asset set the job was not
+	// admitted for. The shipped SQL loader cannot fail it — it builds the
+	// snapshot from job.AllowlistRevision and validates every row against it —
+	// so this fires only for a future or substituted loader.
 	if snapshot.Revision != job.AllowlistRevision {
 		return historybackfill.Page{}, permanentFailure(
 			"history_solana_allowlist_drift",
