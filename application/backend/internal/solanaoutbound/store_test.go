@@ -625,3 +625,30 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int6
 		f.assetID, sourcePubkey, feeDisplay,
 		"-"+strconv.FormatInt(feeLamports, 10))
 }
+
+// TestALandedTransactionIsNotAdoptedFromUnderALiveSender. Adoption asks "has
+// anyone stopped working on this row", and a send that has not answered yet
+// means nobody has. Taking the row then does not lose money — the worker's own
+// write simply fails — but it turns an ordinary in-flight send into a state
+// conflict nobody can explain from the logs.
+func TestALandedTransactionIsNotAdoptedFromUnderALiveSender(t *testing.T) {
+	f := newFixture(t)
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	// No Broadcast call: the attempt stays 'started', which is exactly what a
+	// worker waiting on a send looks like. The transaction has nonetheless
+	// landed, so every other adoption condition is satisfied.
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+
+	if err := f.store.AdoptLanded(
+		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("adoption under a live sender = %v, want ErrStillLive", err)
+	}
+	if got := f.status(t); got != "signing" {
+		t.Fatalf("withdrawal is %s, want it left with its sender", got)
+	}
+}

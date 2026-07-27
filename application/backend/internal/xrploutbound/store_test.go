@@ -417,3 +417,40 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeDrops int64) 
 		uuid.New(), f.blockchainID, txHash, blockID, blockHash, treasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 }
+
+// TestADifferentSequenceIsRefusedUntilThisDeploymentHasRead PAST the window.
+//
+// The window test used to be `previous.last_ledger_sequence >= signed_at_ledger`
+// — a comparison against a ledger index the WORKER read from a node. A
+// load-balanced rippled pool can answer from a node ahead of the one that
+// accepted the first submit, so the worker can believe the window closed while
+// this deployment's own scanner has not read those ledgers yet, and the landed
+// transaction is therefore not in chain_transactions either. Both halves of the
+// old rule pass and a second sequence is admitted: a double pay.
+//
+// The rule now asks the question only this deployment can answer honestly —
+// have WE ingested past it — which is the same proof the recovery loop uses.
+func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *testing.T) {
+	f := newFixture(t)
+	execution := f.claim(t)
+	if _, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
+		t.Fatalf("first prepare: %v", err)
+	}
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),
+		    lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
+		 WHERE id = ?`, f.withdrawalID)
+
+	retry := f.claim(t)
+	// The node claims ledger 1030 — past the first intent's window, which closes
+	// at 1020 — while the canonical checkpoint has read nothing near it.
+	_, err := f.store.PrepareSignedTransaction(
+		context.Background(), retry.Lease, f.signer, f.request(8, 1030))
+	if err == nil {
+		t.Fatal("a second sequence was admitted on a node's word alone")
+	}
+	if !strings.Contains(err.Error(), "still open as far as this deployment has ingested") {
+		t.Fatalf("refused for the wrong reason: %v", err)
+	}
+}

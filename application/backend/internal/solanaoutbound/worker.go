@@ -179,6 +179,24 @@ func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 			   AND landed.state <> 'reverted'
 			 WHERE withdrawal.blockchain_id IN ?
 			   AND withdrawal.status = 'signing'
+			   -- Nothing may be in flight. A worker that is mid-send moves
+			   -- this row itself when its send answers, and adopting underneath
+			   -- it wins nothing while turning that worker's own write into a
+			   -- conflict it cannot explain. Two things prove nobody is acting:
+			   -- the attempt is closed (the ambiguous-send case, true
+			   -- immediately), or the lease has lapsed (the dead-worker case,
+			   -- where the attempt stays open forever).
+			   AND (
+			       NOT EXISTS (
+			           SELECT 1
+			             FROM outbound_broadcast_attempts AS attempt
+			            WHERE attempt.withdrawal_id = withdrawal.id
+			              AND attempt.withdrawal_fencing_token = withdrawal.lease_fencing_token
+			              AND attempt.status = 'started'
+			       )
+			       OR withdrawal.lease_expires_at IS NULL
+			       OR withdrawal.lease_expires_at <= clock_timestamp()
+			   )
 			 ORDER BY intent.signing_generation DESC
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED

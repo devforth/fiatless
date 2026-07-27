@@ -346,37 +346,32 @@ BEGIN
       FROM public.xrpl_transaction_intents AS previous
      WHERE previous.withdrawal_id = NEW.withdrawal_id
        AND previous.account_sequence IS DISTINCT FROM NEW.account_sequence
-       AND previous.last_ledger_sequence >= NEW.signed_at_ledger
      LIMIT 1;
-    IF FOUND THEN
+    IF FOUND AND NOT public.xrpl_signed_send_is_provably_absent(
+            NEW.withdrawal_id, NEW.blockchain_id) THEN
+        -- Which half failed decides the message. An operator reading "its
+        -- transaction is on chain" has a different problem from one reading
+        -- "we have not ingested that far yet", and a single merged sentence
+        -- would hide which.
+        SELECT landed.tx_hash INTO conflicting_hash
+          FROM public.signed_transaction_intents AS signed
+          JOIN public.chain_transactions AS landed
+            ON landed.blockchain_id = signed.blockchain_id
+           AND landed.tx_hash = signed.tx_hash
+         WHERE signed.withdrawal_id = NEW.withdrawal_id
+           AND signed.blockchain_id = NEW.blockchain_id
+           AND signed.protocol = 'xrpl'
+         LIMIT 1;
+        IF conflicting_hash IS NOT NULL THEN
+            RAISE EXCEPTION
+                'withdrawal % already has signed intent % at sequence % whose transaction % is on chain; that signing consumed its sequence and paying again would pay twice',
+                NEW.withdrawal_id, conflicting_intent, conflicting_sequence,
+                conflicting_hash
+                USING ERRCODE = '55000';
+        END IF;
         RAISE EXCEPTION
-            'withdrawal % already has signed intent % at sequence % whose ledger window is still open; reuse that sequence or wait for ledger %',
-            NEW.withdrawal_id, conflicting_intent, conflicting_sequence,
-            NEW.signed_at_ledger
-            USING ERRCODE = '55000';
-    END IF;
-
-    -- The second half of the same rule. A closed window proves only that no NEW
-    -- inclusion can occur; a transaction that ALREADY landed consumed its
-    -- sequence, which is precisely why the account now reports a different one.
-    -- Admitting that signing would pay the withdrawal twice, so the hash decides.
-    SELECT previous.signed_transaction_intent_id, previous.account_sequence,
-           landed.tx_hash
-      INTO conflicting_intent, conflicting_sequence, conflicting_hash
-      FROM public.xrpl_transaction_intents AS previous
-      JOIN public.signed_transaction_intents AS signed
-        ON signed.id = previous.signed_transaction_intent_id
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = signed.blockchain_id
-       AND landed.tx_hash = signed.tx_hash
-     WHERE previous.withdrawal_id = NEW.withdrawal_id
-       AND previous.account_sequence IS DISTINCT FROM NEW.account_sequence
-     LIMIT 1;
-    IF FOUND THEN
-        RAISE EXCEPTION
-            'withdrawal % already has signed intent % at sequence % whose transaction % is on chain; a second sequence would pay it twice',
-            NEW.withdrawal_id, conflicting_intent, conflicting_sequence,
-            conflicting_hash
+            'withdrawal % already has signed intent % at sequence % whose ledger window is still open as far as this deployment has ingested; reuse that sequence, or wait until the canonical lane has read past its LastLedgerSequence',
+            NEW.withdrawal_id, conflicting_intent, conflicting_sequence
             USING ERRCODE = '55000';
     END IF;
 
