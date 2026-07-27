@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"fiatless/internal/models"
 )
 
 // Usage is printed for an unknown or absent subcommand. Keeping it in one
@@ -22,6 +24,25 @@ Operator actions (each records an audit_events row):
                -checkpoint <uuid>   the halted chain_sync_checkpoints row
                -operator <name>     who is accountable for this change
                -reason <text>       why the halt is safe to clear
+
+  admit-asset  Publish an allowlist revision containing a token. The token is
+               admitted INERT: decodable, but nothing may move it yet.
+               -chain <uuid>        blockchain id
+               -standard <name>     evm_erc20 | tron_trc20 | solana_spl
+               -contract <address>  contract address, or Solana mint
+               -token-program <id>  Solana token program id
+               -decimals <n>        the token's own decimals
+               -coin <code|uuid>    the ledger coin it settles as
+               -operator <name>     who is accountable
+               -reason <text>       why this token is being listed
+
+  enable-asset Activate an admitted token and grant its capabilities.
+               -chain <uuid>        blockchain id
+               -asset <uuid>        chain asset id (printed by admit-asset)
+               -deposit -withdraw -sweep   capabilities to grant
+               -verified-by <text>  how the token was verified
+               -operator <name>     who is accountable
+               -reason <text>       why it is safe to activate
 
 With no command, fiatless runs the server.
 `
@@ -40,6 +61,10 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return flag.ErrHelp
 	case "clear-halt":
 		return runClearHalt(ctx, db, output, args[1:])
+	case "admit-asset":
+		return runAdmitAsset(ctx, db, output, args[1:])
+	case "enable-asset":
+		return runEnableAsset(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -86,5 +111,95 @@ closed until it has proven a fresh canonical head — clearing the halt alone
 never reopens spending.
 `, result.CheckpointID, result.BlockchainID, result.HaltedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		result.HaltReason, result.LastError, result.AuditEventID)
+	return nil
+}
+
+func runAdmitAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("admit-asset", flag.ContinueOnError)
+	set.SetOutput(output)
+	chain := set.String("chain", "", "blockchain id")
+	standard := set.String("standard", "", "evm_erc20 | tron_trc20 | solana_spl")
+	contract := set.String("contract", "", "contract address, or Solana mint")
+	tokenProgram := set.String("token-program", "", "Solana token program id")
+	decimals := set.Int("decimals", -1, "the token's own decimals")
+	coin := set.String("coin", "", "ledger coin code or uuid")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why this token is being listed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	blockchainID, err := uuid.Parse(*chain)
+	if err != nil {
+		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+	}
+	if *decimals < 0 {
+		return errors.New("-decimals is required and must not be negative")
+	}
+
+	result, err := AdmitAsset(ctx, db, AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandard(*standard),
+		Contract: *contract, TokenProgram: *tokenProgram, Decimals: *decimals,
+		Coin: *coin, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	if result.AlreadyAdmitted {
+		fmt.Fprintf(output, "asset %s was already admitted at revision %d; nothing published\n",
+			result.ChainAssetID, result.Revision)
+		return nil
+	}
+	fmt.Fprintf(output, `admitted asset %s at allowlist revision %d (%d assets in the manifest)
+
+It is INERT until activated. Grant capabilities with:
+
+  fiatless enable-asset -chain %s -asset %s \
+    -deposit -operator <name> -verified-by <how> -reason <why>
+`, result.ChainAssetID, result.Revision, result.AssetCount, blockchainID, result.ChainAssetID)
+	return nil
+}
+
+func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("enable-asset", flag.ContinueOnError)
+	set.SetOutput(output)
+	chain := set.String("chain", "", "blockchain id")
+	asset := set.String("asset", "", "chain asset id")
+	deposit := set.Bool("deposit", false, "allow deposits of this asset")
+	withdraw := set.Bool("withdraw", false, "allow withdrawals of this asset")
+	sweep := set.Bool("sweep", false, "allow consolidation of this asset")
+	verifiedBy := set.String("verified-by", "", "how the token was verified")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why it is safe to activate")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	blockchainID, err := uuid.Parse(*chain)
+	if err != nil {
+		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+	}
+	assetID, err := uuid.Parse(*asset)
+	if err != nil {
+		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
+	}
+
+	result, err := EnableAsset(ctx, db, EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: assetID,
+		Deposit: *deposit, Withdraw: *withdraw, Sweep: *sweep,
+		Operator: *operator, Reason: *reason, VerificationSource: *verifiedBy,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrAssetNotAdmitted):
+			return fmt.Errorf("%w — run admit-asset first", err)
+		case errors.Is(err, ErrCheckpointUnusable):
+			return fmt.Errorf("%w — an asset is verified against a chain this deployment has actually read", err)
+		}
+		return err
+	}
+	fmt.Fprintf(output, `activated asset %s
+  verified at position: %d
+  verified block hash:  %s
+  audit event:          %s
+`, result.ChainAssetID, result.VerifiedPosition, result.VerifiedHash, result.AuditEventID)
 	return nil
 }

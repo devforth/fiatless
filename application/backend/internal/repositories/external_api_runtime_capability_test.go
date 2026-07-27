@@ -255,7 +255,6 @@ func commandArtifactCounts(t *testing.T, db *gorm.DB) externalCommandArtifactCou
 		"audit_events",
 		"history_backfill_jobs",
 		"history_backfill_job_assets",
-		"asset_activation_jobs",
 		"idempotency_keys",
 		"outbox_events",
 	} {

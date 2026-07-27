@@ -101,52 +101,6 @@ func (s HistoryBackfillJobStatus) Terminal() bool {
 		s == HistoryBackfillJobStatusDead || s == HistoryBackfillJobStatusCancelled
 }
 
-type AssetActivationPhase string
-
-const (
-	AssetActivationPhaseBoundary    AssetActivationPhase = "boundary"
-	AssetActivationPhaseCoverage    AssetActivationPhase = "coverage"
-	AssetActivationPhaseLiveHandoff AssetActivationPhase = "live_handoff"
-	AssetActivationPhaseComplete    AssetActivationPhase = "complete"
-)
-
-func (p AssetActivationPhase) Valid() bool {
-	return p == AssetActivationPhaseBoundary || p == AssetActivationPhaseCoverage ||
-		p == AssetActivationPhaseLiveHandoff || p == AssetActivationPhaseComplete
-}
-
-type AssetActivationJobStatus string
-
-const (
-	AssetActivationJobStatusPending   AssetActivationJobStatus = "pending"
-	AssetActivationJobStatusRunning   AssetActivationJobStatus = "running"
-	AssetActivationJobStatusRetry     AssetActivationJobStatus = "retry"
-	AssetActivationJobStatusActive    AssetActivationJobStatus = "active"
-	AssetActivationJobStatusFailed    AssetActivationJobStatus = "failed"
-	AssetActivationJobStatusDead      AssetActivationJobStatus = "dead"
-	AssetActivationJobStatusCancelled AssetActivationJobStatus = "cancelled"
-)
-
-func (s AssetActivationJobStatus) Valid() bool {
-	switch s {
-	case AssetActivationJobStatusPending,
-		AssetActivationJobStatusRunning,
-		AssetActivationJobStatusRetry,
-		AssetActivationJobStatusActive,
-		AssetActivationJobStatusFailed,
-		AssetActivationJobStatusDead,
-		AssetActivationJobStatusCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s AssetActivationJobStatus) Terminal() bool {
-	return s == AssetActivationJobStatusActive || s == AssetActivationJobStatusFailed ||
-		s == AssetActivationJobStatusDead || s == AssetActivationJobStatusCancelled
-}
-
 type AuditActorType string
 
 const (
@@ -244,39 +198,6 @@ type HistoryBackfillJob struct {
 	CompletedAt         *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
-}
-
-// AssetActivationJob proves bounded existing-wallet coverage and an exact live
-// checkpoint handoff before an allowlisted asset becomes active.
-type AssetActivationJob struct {
-	ID                      uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID               uuid.UUID `gorm:"type:uuid"`
-	BlockchainID            uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID            uuid.UUID `gorm:"type:uuid"`
-	AllowlistRevision       int64
-	FrozenUpperBoundary     datatypes.JSON `gorm:"type:jsonb"`
-	BoundaryCapturedAt      *time.Time
-	CoverageTotal           *int64
-	CoverageCompleted       int64
-	CoverageCursor          datatypes.JSON `gorm:"type:jsonb;not null"`
-	CoverageCompletedAt     *time.Time
-	LiveHandoffCheckpointID *uuid.UUID `gorm:"type:uuid"`
-	LiveHandoffPosition     *int64
-	LiveHandoffCompletedAt  *time.Time
-	Phase                   AssetActivationPhase     `gorm:"type:varchar(24);default:boundary"`
-	Status                  AssetActivationJobStatus `gorm:"type:varchar(16);default:pending"`
-	AttemptCount            int
-	MaxAttempts             int        `gorm:"default:10"`
-	NextAttemptAt           *time.Time `gorm:"default:CURRENT_TIMESTAMP"`
-	LastAttemptAt           *time.Time
-	LeaseOwner              *string
-	LeaseAcquiredAt         *time.Time
-	LeaseExpiresAt          *time.Time
-	LastError               *string
-	LastErrorAt             *time.Time
-	CompletedAt             *time.Time
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
 }
 
 // OutboxEvent is immutable domain data plus mutable delivery bookkeeping. A

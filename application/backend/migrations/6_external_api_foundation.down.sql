@@ -40,7 +40,6 @@ WHERE project.id = '00000000-0000-0000-0000-000000000001'
   AND NOT EXISTS (SELECT 1 FROM api_keys row WHERE row.project_id = project.id)
   AND NOT EXISTS (SELECT 1 FROM idempotency_keys row WHERE row.project_id = project.id)
   AND NOT EXISTS (SELECT 1 FROM history_backfill_jobs row WHERE row.project_id = project.id)
-  AND NOT EXISTS (SELECT 1 FROM asset_activation_jobs row WHERE row.project_id = project.id)
   AND NOT EXISTS (SELECT 1 FROM outbox_events row WHERE row.project_id = project.id)
   AND NOT EXISTS (SELECT 1 FROM audit_events row WHERE row.project_id = project.id);
 

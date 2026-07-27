@@ -88,6 +88,11 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 // Solana addresses are case-sensitive base58, so unlike ERC-20 there is no
 // lowercase normalisation to assert — folding one would produce a different,
 // unreachable mint.
+// Binding exposes this chain's SPL key derivation to the asset
+// admission entrypoint, so an admitted asset is keyed by exactly the
+// same rule the runtime loader uses to find it.
+func Binding() shared.TokenBinding { return splBinding() }
+
 func splBinding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard: models.AssetStandardSolanaSPL,

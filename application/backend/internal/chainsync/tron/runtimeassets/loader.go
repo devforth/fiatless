@@ -67,6 +67,11 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 // Tron addresses are case-sensitive, so unlike ERC-20 there is no lowercase
 // normalisation to assert here — case-folding one would produce a different,
 // unreachable address.
+// Binding exposes this chain's TRC-20 key derivation to the asset
+// admission entrypoint, so an admitted asset is keyed by exactly the
+// same rule the runtime loader uses to find it.
+func Binding() shared.TokenBinding { return trc20Binding() }
+
 func trc20Binding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard: models.AssetStandardTronTRC20,

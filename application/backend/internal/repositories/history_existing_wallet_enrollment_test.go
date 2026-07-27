@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -91,18 +92,29 @@ func seedActiveHistoryStatusWallet(
 	createdAt time.Time,
 ) uuid.UUID {
 	t.Helper()
-	walletID, metaID := uuid.New(), uuid.New()
+	walletID := uuid.New()
 	hex := strings.ReplaceAll(walletID.String(), "-", "")
-	metaHex := strings.ReplaceAll(metaID.String(), "-", "")
 	address := "0x" + hex + hex[:8]
-	if err := fixture.db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + metaHex + metaHex[:8], BlockchainID: fixture.blockchainID,
-	}).Error; err != nil {
-		t.Fatal(err)
+	// One custody root per chain, many wallets beneath it. Minting a second
+	// wallet_meta here would model a rotated seed, which the schema forbids and
+	// which is not what an additional deposit wallet is.
+	var root struct {
+		MetaID uuid.UUID `gorm:"column:id"`
+		Next   int       `gorm:"column:next_index"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT meta.id,
+		       COALESCE((SELECT MAX(w."index") + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
+		           AS next_index
+		  FROM wallet_meta meta
+		 WHERE meta.blockchain_id = ?
+	`, fixture.blockchainID).Scan(&root).Error; err != nil || root.MetaID == uuid.Nil {
+		t.Fatalf("the fixture chain has no custody root: id=%s err=%v", root.MetaID, err)
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: 2,
-		DerivationPath: "m/44'/60'/0'/0/2", CreatedAt: createdAt, UpdatedAt: createdAt,
+		ID: walletID, Address: address, MetaID: root.MetaID, Index: uint32(root.Next),
+		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", root.Next),
+		CreatedAt:      createdAt, UpdatedAt: createdAt,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

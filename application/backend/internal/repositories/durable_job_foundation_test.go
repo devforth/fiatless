@@ -356,79 +356,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	}
 }
 
-func TestAssetActivationRequiresCoverageAndLiveHandoff(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	blockchainID, _ := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID)
-	project := seedDurableProject(t, db, "asset-activation")
-
-	checkpoint := models.ChainSyncCheckpoint{
-		ID: uuid.New(), BlockchainID: blockchainID, Stream: "live:activation-handoff",
-		NextPosition: 501, AllowlistRevision: 1,
-	}
-	if err := db.Omit(clause.Associations).Create(&checkpoint).Error; err != nil {
-		t.Fatalf("seed live handoff checkpoint: %v", err)
-	}
-
-	now := time.Now().UTC()
-	defaultReadyID := uuid.New()
-	var defaultReadyAt time.Time
-	if err := db.Raw(`
-		INSERT INTO asset_activation_jobs (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
-			coverage_cursor
-		) VALUES (?, ?, ?, ?, ?, '{}'::jsonb)
-		RETURNING next_attempt_at
-	`, defaultReadyID, project.ID, blockchainID, assetID, 1).Scan(&defaultReadyAt).Error; err != nil {
-		t.Fatalf("insert default-ready asset activation job: %v", err)
-	}
-	if defaultReadyAt.IsZero() || defaultReadyAt.After(time.Now().UTC().Add(time.Minute)) {
-		t.Fatalf("default activation next_attempt_at = %s, want an immediate queue timestamp", defaultReadyAt)
-	}
-	if err := db.Exec("DELETE FROM asset_activation_jobs WHERE id = ?", defaultReadyID).Error; err != nil {
-		t.Fatalf("remove default-ready activation fixture: %v", err)
-	}
-
-	incomplete := models.AssetActivationJob{
-		ID: uuid.New(), ProjectID: project.ID, BlockchainID: blockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, FrozenUpperBoundary: datatypes.JSON([]byte(`{"ledger_index":500}`)),
-		BoundaryCapturedAt: durablePtr(now), CoverageTotal: durablePtr[int64](1), CoverageCompleted: 0,
-		CoverageCursor: datatypes.JSON([]byte(`{}`)), Phase: models.AssetActivationPhaseComplete,
-		Status: models.AssetActivationJobStatusActive, MaxAttempts: 5, CompletedAt: durablePtr(now),
-		CreatedAt: now.Add(-time.Second), UpdatedAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&incomplete).Error; err == nil {
-		t.Fatal("active asset job without coverage and live handoff unexpectedly succeeded")
-	}
-
-	zero := int64(0)
-	handoffPosition := int64(501)
-	active := models.AssetActivationJob{
-		ID: uuid.New(), ProjectID: project.ID, BlockchainID: blockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, FrozenUpperBoundary: datatypes.JSON([]byte(`{"ledger_index":500,"hash":"L500"}`)),
-		BoundaryCapturedAt: durablePtr(now), CoverageTotal: &zero, CoverageCompleted: 0,
-		CoverageCursor: datatypes.JSON([]byte(`{"wallet_after":null}`)), CoverageCompletedAt: durablePtr(now),
-		LiveHandoffCheckpointID: &checkpoint.ID, LiveHandoffPosition: &handoffPosition,
-		LiveHandoffCompletedAt: durablePtr(now), Phase: models.AssetActivationPhaseComplete,
-		Status: models.AssetActivationJobStatusActive, MaxAttempts: 5, CompletedAt: durablePtr(now),
-		CreatedAt: now.Add(-time.Second), UpdatedAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&active).Error; err != nil {
-		t.Fatalf("create fully handed-off asset activation: %v", err)
-	}
-
-	duplicate := active
-	duplicate.ID = uuid.New()
-	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil {
-		t.Fatal("duplicate asset/revision activation unexpectedly succeeded")
-	}
-
-	if err := db.Model(&models.AssetActivationJob{}).Where("id = ?", active.ID).
-		Update("coverage_cursor", datatypes.JSON([]byte(`{"wallet_after":"changed"}`))).Error; err == nil || !strings.Contains(err.Error(), "terminal") {
-		t.Fatalf("terminal asset activation mutation error = %v, want terminal trigger error", err)
-	}
-}
-
 func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	project := seedDurableProject(t, db, "outbox-audit")
@@ -506,7 +433,6 @@ func TestDurableJobFoundationMigrationRoundTrip(t *testing.T) {
 		"api_keys",
 		"idempotency_keys",
 		"history_backfill_jobs",
-		"asset_activation_jobs",
 		"outbox_events",
 		"audit_events",
 	} {
@@ -569,7 +495,6 @@ func TestDurableJobFoundationMigrationRoundTrip(t *testing.T) {
 		"api_keys",
 		"idempotency_keys",
 		"history_backfill_jobs",
-		"asset_activation_jobs",
 		"outbox_events",
 		"audit_events",
 	} {

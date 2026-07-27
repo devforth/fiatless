@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// testutilDB is the shared alias the ops tests use for a migrated database.
+func testutilDB(t *testing.T) *gorm.DB { return testutil.NewPostgresDB(t) }
+
 func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	t.Helper()
 	if err := db.Exec(query, args...).Error; err != nil {

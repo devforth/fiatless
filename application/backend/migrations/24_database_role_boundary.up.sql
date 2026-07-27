@@ -233,7 +233,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner IN SCHEMA public
 -- Main backend runtime. The allowlist is intentionally explicit: a future
 -- table receives no application privilege until its owning migration grants it.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
-    api_keys, asset_activation_jobs, asset_allowlist_revisions, audit_events,
+    api_keys, asset_allowlist_revisions, audit_events,
     blockchain_parse_errors, blockchain_parses, blockchains, chain_asset_states,
     chain_assets, chain_blocks, chain_effects, chain_event_observations,
     chain_events, chain_ingest_conflicts, chain_runtime_identities,

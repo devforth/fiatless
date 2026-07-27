@@ -62,6 +62,11 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 
 // erc20Binding keys ERC-20 assets by their lowercase contract address, which is
 // what the EVM decoder matches receipt logs against.
+// Binding exposes this chain's ERC-20 key derivation to the asset
+// admission entrypoint, so an admitted asset is keyed by exactly the
+// same rule the runtime loader uses to find it.
+func Binding() shared.TokenBinding { return erc20Binding() }
+
 func erc20Binding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard: models.AssetStandardEVMERC20,

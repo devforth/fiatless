@@ -81,51 +81,6 @@ func TestDurableJobFoundationEnums(t *testing.T) {
 		t.Fatal("invalid history status accepted")
 	}
 
-	for _, phase := range []AssetActivationPhase{
-		AssetActivationPhaseBoundary,
-		AssetActivationPhaseCoverage,
-		AssetActivationPhaseLiveHandoff,
-		AssetActivationPhaseComplete,
-	} {
-		if !phase.Valid() {
-			t.Fatalf("supported activation phase %q reported invalid", phase)
-		}
-	}
-	if AssetActivationPhase("invalid").Valid() {
-		t.Fatal("invalid activation phase reported valid")
-	}
-
-	activationStatuses := []AssetActivationJobStatus{
-		AssetActivationJobStatusPending,
-		AssetActivationJobStatusRunning,
-		AssetActivationJobStatusRetry,
-		AssetActivationJobStatusActive,
-		AssetActivationJobStatusFailed,
-		AssetActivationJobStatusDead,
-		AssetActivationJobStatusCancelled,
-	}
-	for _, status := range activationStatuses {
-		if !status.Valid() {
-			t.Fatalf("supported activation status %q reported invalid", status)
-		}
-	}
-	if AssetActivationJobStatusPending.Terminal() || AssetActivationJobStatusRunning.Terminal() || AssetActivationJobStatusRetry.Terminal() {
-		t.Fatal("runnable activation status reported terminal")
-	}
-	for _, status := range []AssetActivationJobStatus{
-		AssetActivationJobStatusActive,
-		AssetActivationJobStatusFailed,
-		AssetActivationJobStatusDead,
-		AssetActivationJobStatusCancelled,
-	} {
-		if !status.Terminal() {
-			t.Fatalf("terminal activation status %q reported non-terminal", status)
-		}
-	}
-	if AssetActivationJobStatus("invalid").Valid() || AssetActivationJobStatus("invalid").Terminal() {
-		t.Fatal("invalid activation status accepted")
-	}
-
 	for _, actor := range []AuditActorType{
 		AuditActorTypeAPIKey,
 		AuditActorTypeAdminUser,

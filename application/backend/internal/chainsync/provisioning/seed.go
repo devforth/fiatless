@@ -219,6 +219,9 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
 		return fmt.Errorf("asset sweep capability: %w", err)
 	}
+	if err := repairPinnedNativeAsset(tx, assetID, network, verifiedPosition, verification, now); err != nil {
+		return fmt.Errorf("native asset lifecycle repair: %w", err)
+	}
 
 	if err := seedSignerBinding(tx, network.BlockchainID, network.Signer, owner); err != nil {
 		return err
@@ -291,6 +294,46 @@ func nativeCoinID(tx *gorm.DB, blockchainID uuid.UUID) (uuid.UUID, error) {
 // createIfAbsent inserts row only when no record matches the query. probe must
 // be a pointer to a zero value of the model type. It never updates, so it is
 // safe for tables protected by immutability triggers.
+// repairPinnedNativeAsset promotes a native asset that an upgrade left inert.
+//
+// Migration 6 backfilled chain_asset_states for every pre-existing chain_asset
+// as 'pending_validation'. createIfAbsent above leaves an existing row alone,
+// so a database that already had a native asset when it upgraded kept it
+// pending forever: no deposits, no withdrawals, in the chain's OWN currency,
+// while a fresh install of the same code worked. Nothing reported it, because
+// an inert asset looks exactly like one an operator deliberately closed.
+//
+// The repair is narrow on purpose. Only the NATIVE asset, only from
+// 'pending_validation', and only to the state this function would have created
+// anyway — a quarantined or rejected asset, or any token, is a decision
+// somebody made, and a restart must not undo it.
+func repairPinnedNativeAsset(
+	tx *gorm.DB,
+	assetID uuid.UUID,
+	network Network,
+	verifiedPosition int64,
+	verification string,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE chain_asset_states
+		   SET state = 'active', reason_code = NULL,
+		       deposit_enabled = true, withdraw_enabled = true, sweep_enabled = ?,
+		       verified_position = COALESCE(verified_position, ?),
+		       verification = ?::jsonb, updated_at = ?
+		 WHERE chain_asset_id = ? AND blockchain_id = ?
+		   AND state = 'pending_validation'
+		   AND EXISTS (
+		       SELECT 1 FROM chain_assets
+		        WHERE id = chain_asset_states.chain_asset_id
+		          AND standard = 'native'
+		   )
+	`, network.SweepEnabled, verifiedPosition,
+		string(verificationJSON(verification)), now,
+		assetID, network.BlockchainID)
+	return result.Error
+}
+
 func createIfAbsent(tx *gorm.DB, probe any, query string, args ...any) error {
 	// The row to create is the last argument by convention of the callers; keep
 	// the signature explicit instead: query args then the row.

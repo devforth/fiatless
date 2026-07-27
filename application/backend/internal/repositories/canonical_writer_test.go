@@ -144,16 +144,35 @@ func (network canonicalWriterNetwork) seedWallet(
 ) canonicalWriterWallet {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	metaID := uuid.New()
-	if err := network.db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: address, BlockchainID: network.blockchainID,
-	}).Error; err != nil {
-		t.Fatalf("seed canonical writer wallet metadata: %v", err)
+	// A network has exactly one custody root; wallets differ by index beneath
+	// it. Creating one per wallet would model a rotated seed, which the schema
+	// forbids and which is not what a second deposit address is.
+	var root struct {
+		MetaID uuid.UUID `gorm:"column:id"`
+		Next   int       `gorm:"column:next_index"`
+	}
+	if err := network.db.Raw(`
+		SELECT meta.id,
+		       COALESCE((SELECT MAX(w."index") + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
+		           AS next_index
+		  FROM wallet_meta meta
+		 WHERE meta.blockchain_id = ?
+	`, network.blockchainID).Scan(&root).Error; err != nil {
+		t.Fatalf("load custody root: %v", err)
+	}
+	if root.MetaID == uuid.Nil {
+		root.MetaID, root.Next = uuid.New(), 1
+		if err := network.db.Omit(clause.Associations).Create(&models.WalletMeta{
+			ID: root.MetaID, MainWallet: address, BlockchainID: network.blockchainID,
+		}).Error; err != nil {
+			t.Fatalf("seed canonical writer wallet metadata: %v", err)
+		}
 	}
 	walletID := uuid.New()
 	if err := network.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: 1,
-		DerivationPath: "m/44'/60'/0'/0/1", CreatedAt: now, UpdatedAt: now,
+		ID: walletID, Address: address, MetaID: root.MetaID, Index: uint32(root.Next),
+		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", root.Next),
+		CreatedAt:      now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer wallet: %v", err)
 	}

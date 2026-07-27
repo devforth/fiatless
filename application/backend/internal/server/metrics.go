@@ -153,12 +153,6 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM evm_sweep_canonical_reorg_cases GROUP BY status`,
 	},
 	{
-		metric: "fiatless_asset_activation_jobs",
-		help:   "Asset activation jobs by status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM asset_activation_jobs GROUP BY status`,
-	},
-	{
 		metric: "fiatless_history_backfill_jobs",
 		help:   "Wallet history backfill jobs by status.",
 		label:  "status",
