@@ -628,7 +628,12 @@ func sameNativeObservationSession(left, right planningSessionRow) bool {
 		left.BlockchainID == right.BlockchainID && left.ChainAssetID == right.ChainAssetID &&
 		left.AllowlistRevision == right.AllowlistRevision &&
 		left.SweepPolicyDigest == right.SweepPolicyDigest &&
-		strings.EqualFold(left.TreasuryAddress, right.TreasuryAddress) &&
+		// Exact, like every other field here. Both sides are the same session
+		// column read twice, so they are already in the chain's canonical stored
+		// form; strings.EqualFold could only ever admit a pair the chain calls
+		// different, which on Tron means re-reading the session found ANOTHER
+		// treasury and this staleness check said it was the same one.
+		left.TreasuryAddress == right.TreasuryAddress &&
 		left.PlanningCutoffAt.Equal(right.PlanningCutoffAt)
 }
 

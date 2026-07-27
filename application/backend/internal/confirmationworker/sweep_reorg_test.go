@@ -17,13 +17,16 @@ import (
 func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 	const (
 		hash   = "0xabc"
-		sender = "0xsource"
+		sender = "0xab5801a7d398351b8be11c439e05c5b3259aec9b"
 	)
 	base := models.EVMSweepCanonicalReorgCase{TxHash: hash, SourceAddress: sender}
 	succeeded, failed := true, false
-	otherSender := "0xsomeoneelse"
+	otherSender := "0x0000000000000000000000000000000000000001"
 	matchingSender := sender
-	uppercaseSender := "0xSOURCE"
+	// The checksummed spelling of the SAME EVM address. Canonical ingestion
+	// stores the lowercase form, so this is the tolerance the fold buys, not a
+	// case this lane sees today.
+	checksummedSender := "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
 
 	for _, test := range []struct {
 		name        string
@@ -38,9 +41,9 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "sender case differs only",
+			name: "checksummed spelling of the same EVM sender",
 			transaction: models.ChainTransaction{
-				TxHash: hash, Succeeded: &succeeded, SenderAddress: &uppercaseSender,
+				TxHash: hash, Succeeded: &succeeded, SenderAddress: &checksummedSender,
 			},
 			want: "",
 		},
@@ -83,6 +86,51 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			transaction := test.transaction
 			if got := sweepReappearanceDivergence(base, &transaction); got != test.want {
+				t.Fatalf("divergence = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// TestSweepReappearanceRefusesACaseFoldedTronSender is the regression for the
+// comparison this classifier used to make.
+//
+// This lane carries Tron as well as EVM, and Tron addresses are base58check:
+// case is meaning there, so the two spellings below are two different addresses.
+// strings.EqualFold called them the same one, which would let a sweep leg
+// re-settle — moving money — against a sender that is not the one it was planned
+// and signed for. The EVM half of the test is the other direction: a comparison
+// tightened to plain equality would start parking healthy checksummed EVM cases
+// for an operator, so both answers have to be pinned by the same fixture.
+func TestSweepReappearanceRefusesACaseFoldedTronSender(t *testing.T) {
+	const (
+		hash        = "0x" + "ab" + "cd0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
+		tronSource  = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+		tronFolded  = "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t"
+		evmSource   = "0xab5801a7d398351b8be11c439e05c5b3259aec9b"
+		evmChecksum = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+	)
+	succeeded := true
+
+	for _, test := range []struct {
+		name   string
+		source string
+		sender string
+		want   string
+	}{
+		{"tron sender differing only in case", tronSource, tronFolded, "reappeared_sender_mismatch"},
+		{"tron sender byte for byte", tronSource, tronSource, ""},
+		{"evm sender in its checksummed spelling", evmSource, evmChecksum, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sender := test.sender
+			reorgCase := models.EVMSweepCanonicalReorgCase{
+				TxHash: hash, SourceAddress: test.source,
+			}
+			transaction := models.ChainTransaction{
+				TxHash: hash, Succeeded: &succeeded, SenderAddress: &sender,
+			}
+			if got := sweepReappearanceDivergence(reorgCase, &transaction); got != test.want {
 				t.Fatalf("divergence = %q, want %q", got, test.want)
 			}
 		})

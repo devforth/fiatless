@@ -2,8 +2,14 @@ BEGIN;
 
 -- Canonical reorg handling never rewrites terminal withdrawal, reservation,
 -- nonce-allocation, or posting evidence. This case is the durable overlay that
--- keeps the exact signed EVM transaction and affected accounts fenced until
--- the same transaction reappears. Operator-attention cases remain fenced.
+-- keeps the exact signed transaction and affected accounts fenced until the same
+-- transaction reappears. Operator-attention cases remain fenced.
+--
+-- Every protocol signed_transaction_intents admits participates. An orphaned
+-- CONFIRMED withdrawal has the same meaning on Tron, Solana, XRPL and Bitcoin as
+-- on EVM -- the ledger holds a debit for a payment that is no longer on the
+-- chain -- and a case that cannot be opened there leaves that debit standing
+-- with no fence and no operator signal.
 CREATE TABLE outbound_canonical_reorg_cases (
     id UUID PRIMARY KEY,
     withdrawal_id UUID NOT NULL,
@@ -12,12 +18,25 @@ CREATE TABLE outbound_canonical_reorg_cases (
     chain_asset_id UUID NOT NULL,
     chain_transaction_id UUID NOT NULL,
     signed_transaction_intent_id UUID NOT NULL,
-    evm_nonce_allocation_id UUID NOT NULL,
+    -- NULL off EIP-155, mirroring ck_signed_transaction_intents_protocol_nonce:
+    -- only an EVM intent owns a nonce allocation. The pairing is not restated as
+    -- a CHECK here because this column has no protocol of its own to compare
+    -- against; the insert guard asserts it equals the intent's own value, which
+    -- is the stronger statement -- it also catches a case naming ANOTHER
+    -- withdrawal's allocation.
+    evm_nonce_allocation_id UUID,
     generation BIGINT NOT NULL CHECK (generation > 0),
     status VARCHAR(32) NOT NULL DEFAULT 'open' CHECK (status IN (
         'open', 'reappeared', 'operator_attention', 'resolved'
     )),
-    tx_hash TEXT NOT NULL CHECK (tx_hash ~ '^0x[0-9a-f]{64}$'),
+    -- 32 bytes on EVM, Tron, Bitcoin and XRPL; 64 for a Solana signature. Every
+    -- lane normalizes to the 0x-prefixed lowercase form before the hash reaches
+    -- the database, so this is a length union and never a second spelling: a
+    -- bare-hex alternative would admit a value that could never join to
+    -- chain_transactions, which holds only the prefixed form.
+    tx_hash TEXT NOT NULL CHECK (
+        tx_hash ~ '^0x[0-9a-f]{64}$' OR tx_hash ~ '^0x[0-9a-f]{128}$'
+    ),
     former_withdrawal_status VARCHAR(16) NOT NULL CHECK (
         former_withdrawal_status IN ('broadcast', 'confirming', 'confirmed', 'failed')
     ),
@@ -52,9 +71,15 @@ CREATE TABLE outbound_canonical_reorg_cases (
         FOREIGN KEY (signed_transaction_intent_id, withdrawal_id, blockchain_id)
         REFERENCES signed_transaction_intents(id, withdrawal_id, blockchain_id)
         ON DELETE RESTRICT,
+    -- MATCH SIMPLE, spelled out because it is load-bearing rather than a
+    -- default: a non-EVM case carries a NULL allocation with a NOT NULL
+    -- withdrawal and blockchain, and only MATCH SIMPLE lets that row exist. The
+    -- allocation is therefore checked by the insert guard as well, which is what
+    -- keeps the EVM arm from relying on a constraint that has stopped firing.
     CONSTRAINT fk_outbound_canonical_reorg_case_nonce
         FOREIGN KEY (evm_nonce_allocation_id, withdrawal_id, blockchain_id)
         REFERENCES evm_nonce_allocations(id, withdrawal_id, blockchain_id)
+        MATCH SIMPLE
         ON DELETE RESTRICT,
     CONSTRAINT fk_outbound_canonical_reorg_case_former_block
         FOREIGN KEY (former_inclusion_block_id, blockchain_id)
@@ -155,6 +180,11 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
+    -- The protocol is read but not tested against a literal. The nonce comparison
+    -- below carries the family rule already: the intent table CHECKs that an
+    -- allocation exists exactly on 'evm', so equality with the intent's own value
+    -- admits an EVM case only with its allocation and a non-EVM case only with
+    -- NULL. Naming 'evm' here as well is what kept every other protocol out.
     SELECT intent.protocol, intent.tx_hash, intent.evm_nonce_allocation_id
       INTO intent_protocol, intent_tx_hash, intent_nonce_id
       FROM signed_transaction_intents intent
@@ -163,13 +193,15 @@ BEGIN
        AND intent.project_id = NEW.project_id
        AND intent.blockchain_id = NEW.blockchain_id
        AND intent.chain_asset_id = NEW.chain_asset_id;
-    IF NOT FOUND OR intent_protocol <> 'evm' OR intent_tx_hash IS DISTINCT FROM NEW.tx_hash OR
+    IF NOT FOUND OR intent_tx_hash IS DISTINCT FROM NEW.tx_hash OR
        intent_nonce_id IS DISTINCT FROM NEW.evm_nonce_allocation_id THEN
-        RAISE EXCEPTION 'canonical reorg case requires its exact signed EVM intent and nonce evidence'
+        RAISE EXCEPTION
+            'canonical reorg case requires the exact signed % intent and its nonce evidence',
+            COALESCE(intent_protocol, 'unknown')
             USING ERRCODE = '23514';
     END IF;
 
-    IF NOT EXISTS (
+    IF NEW.evm_nonce_allocation_id IS NOT NULL AND NOT EXISTS (
         SELECT 1
           FROM evm_nonce_allocations allocation
          WHERE allocation.id = NEW.evm_nonce_allocation_id

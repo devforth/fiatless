@@ -104,7 +104,11 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if !candidate.TransactionHasOutcome ||
 			candidate.TransactionConfirmedAt == nil ||
 			strings.TrimSpace(candidate.TransactionFee) == "" ||
-			!strings.EqualFold(candidate.TransactionSender, state.Execution.SourceAddress) {
+			!sweepSettlementSenderMatches(
+				state.Intent.Protocol,
+				candidate.TransactionSender,
+				state.Execution.SourceAddress,
+			) {
 			return ErrSweepSettlementConflict
 		}
 
@@ -142,6 +146,43 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		return SweepSettlementResult{}, normalizeSweepSettlementError(err)
 	}
 	return result, nil
+}
+
+// sweepSettlementSenderMatches proves the confirmed transaction was sent by the
+// address this leg was planned and signed against, before its fee is charged.
+//
+// It was strings.EqualFold, which is the correct equality for EVM and the wrong
+// one for Tron: base58check is case-significant, so two addresses differing only
+// in case are two different addresses and folding them together lets a leg settle
+// against a sender that is not its source. EqualFold never fails loudly for
+// that — it is symmetric, so it just quietly means less than the check intended.
+//
+// An unknown protocol is a refusal rather than a fallback comparison. Reaching
+// here with one means the intent's family and this package's profiles have
+// drifted apart, and guessing the fold at that point is guessing which of two
+// different addresses the money went to.
+func sweepSettlementSenderMatches(protocol, sender, source string) bool {
+	profile, err := sweepIntentProfile(protocol)
+	if err != nil {
+		return false
+	}
+	return profile.sameAddress(strings.TrimSpace(sender), source)
+}
+
+// sweepIntentProfile resolves an evm_sweep_signed_transaction_intents.protocol
+// value to its family profile.
+//
+// That column speaks a DIFFERENT vocabulary from profileFor: migration 35 CHECKs
+// it against ('evm','tron') while profileFor is keyed by CAIP-2 namespace, where
+// the EVM family is spelled 'eip155'. The two agree on 'tron' and nowhere else,
+// so handing the column straight to profileFor refuses every EVM leg -- silently,
+// because the refusal arrives as an ordinary settlement conflict and a lane that
+// never settles looks exactly like a lane with nothing to settle.
+func sweepIntentProfile(protocol string) (ProtocolProfile, error) {
+	if protocol == "evm" {
+		return EIP155Profile, nil
+	}
+	return profileFor(protocol)
 }
 
 type sweepSettlementCandidate struct {

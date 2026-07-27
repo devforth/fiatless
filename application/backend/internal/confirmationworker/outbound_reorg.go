@@ -19,22 +19,32 @@ import (
 const (
 	outboundCanonicalReorgReason        = "canonical_chain_reorg"
 	outboundCanonicalReorgAccountReason = "outbound_canonical_reorg"
+	// outboundEVMProtocol is the one signed_transaction_intents.protocol value
+	// that owns an EVM nonce allocation. It is the only place this lane branches
+	// on a family: everything else about an orphaned outbound transaction —
+	// the reversal, the fences, the generation — is identical on every chain.
+	outboundEVMProtocol = "evm"
 )
 
 type outboundCanonicalReorgCandidate struct {
-	WithdrawalID              uuid.UUID                    `gorm:"column:withdrawal_id"`
-	ProjectID                 uuid.UUID                    `gorm:"column:project_id"`
-	BlockchainID              uuid.UUID                    `gorm:"column:blockchain_id"`
-	ChainAssetID              uuid.UUID                    `gorm:"column:chain_asset_id"`
-	WithdrawalStatus          models.WithdrawalStatus      `gorm:"column:withdrawal_status"`
-	ChainTransactionID        uuid.UUID                    `gorm:"column:chain_transaction_id"`
-	TxHash                    string                       `gorm:"column:tx_hash"`
-	SignedTransactionIntentID uuid.UUID                    `gorm:"column:signed_transaction_intent_id"`
-	EVMNonceAllocationID      uuid.UUID                    `gorm:"column:evm_nonce_allocation_id"`
-	FormerTransactionState    models.ChainTransactionState `gorm:"column:former_transaction_state"`
-	FormerInclusionBlockID    uuid.UUID                    `gorm:"column:former_inclusion_block_id"`
-	FormerInclusionPosition   int64                        `gorm:"column:former_inclusion_position"`
-	FormerInclusionBlockHash  string                       `gorm:"column:former_inclusion_block_hash"`
+	WithdrawalID              uuid.UUID               `gorm:"column:withdrawal_id"`
+	ProjectID                 uuid.UUID               `gorm:"column:project_id"`
+	BlockchainID              uuid.UUID               `gorm:"column:blockchain_id"`
+	ChainAssetID              uuid.UUID               `gorm:"column:chain_asset_id"`
+	WithdrawalStatus          models.WithdrawalStatus `gorm:"column:withdrawal_status"`
+	ChainTransactionID        uuid.UUID               `gorm:"column:chain_transaction_id"`
+	TxHash                    string                  `gorm:"column:tx_hash"`
+	SignedTransactionIntentID uuid.UUID               `gorm:"column:signed_transaction_intent_id"`
+	Protocol                  string                  `gorm:"column:protocol"`
+	// EVMNonceAllocationID is uuid.Nil off EIP-155, where the column is NULL.
+	// google/uuid scans a NULL into the zero value without error, so the two are
+	// indistinguishable here on purpose: the database is the referee, and its
+	// insert guard refuses any case whose allocation is not exactly the intent's.
+	EVMNonceAllocationID     uuid.UUID                    `gorm:"column:evm_nonce_allocation_id"`
+	FormerTransactionState   models.ChainTransactionState `gorm:"column:former_transaction_state"`
+	FormerInclusionBlockID   uuid.UUID                    `gorm:"column:former_inclusion_block_id"`
+	FormerInclusionPosition  int64                        `gorm:"column:former_inclusion_position"`
+	FormerInclusionBlockHash string                       `gorm:"column:former_inclusion_block_hash"`
 }
 
 type outboundCanonicalReorgReservation struct {
@@ -104,7 +114,15 @@ func (p *Processor) projectOutboundCanonicalReorg(
 		ReasonCode:               outboundCanonicalReorgReason, AuditEventID: &auditID,
 		DetectedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := tx.Omit(clause.Associations).Create(&reorgCase).Error; err != nil {
+	// The nonce column is left out of the INSERT entirely off EIP-155 rather than
+	// written as the zero UUID: it carries a foreign key, and a zero would be
+	// refused as a reference to an allocation that does not exist. Omitting it
+	// takes the column's NULL default, which is what the pairing rule wants.
+	omitted := []string{clause.Associations}
+	if candidate.EVMNonceAllocationID == uuid.Nil {
+		omitted = append(omitted, "EVMNonceAllocationID")
+	}
+	if err := tx.Omit(omitted...).Create(&reorgCase).Error; err != nil {
 		return fmt.Errorf("insert outbound canonical reorg case: %w", err)
 	}
 
@@ -136,6 +154,7 @@ func loadOutboundCanonicalReorgCandidate(
 		       transaction.id AS chain_transaction_id,
 		       transaction.tx_hash,
 		       intent.id AS signed_transaction_intent_id,
+		       intent.protocol,
 		       intent.evm_nonce_allocation_id,
 		       CASE
 		         WHEN transaction.confirmed_at IS NOT NULL THEN 'confirmed'
@@ -148,7 +167,6 @@ func loadOutboundCanonicalReorgCandidate(
 		  JOIN signed_transaction_intents intent
 		    ON intent.blockchain_id = transaction.blockchain_id
 		   AND intent.tx_hash = transaction.tx_hash
-		   AND intent.protocol = 'evm'
 		  JOIN withdrawals withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
 		   AND withdrawal.project_id = intent.project_id
@@ -176,7 +194,7 @@ func loadOutboundCanonicalReorgCandidate(
 		 FOR UPDATE OF withdrawal
 	`, transactionID).Scan(&candidate)
 	if result.Error != nil {
-		return outboundCanonicalReorgCandidate{}, false, fmt.Errorf("load reverted outbound EVM withdrawal: %w", result.Error)
+		return outboundCanonicalReorgCandidate{}, false, fmt.Errorf("load reverted outbound withdrawal: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return outboundCanonicalReorgCandidate{}, false, nil
@@ -184,12 +202,29 @@ func loadOutboundCanonicalReorgCandidate(
 	if candidate.WithdrawalID == uuid.Nil || candidate.ProjectID == uuid.Nil ||
 		candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil ||
 		candidate.ChainTransactionID == uuid.Nil || candidate.SignedTransactionIntentID == uuid.Nil ||
-		candidate.EVMNonceAllocationID == uuid.Nil || candidate.FormerInclusionBlockID == uuid.Nil ||
+		!validOutboundReorgNonceEvidence(candidate) || candidate.FormerInclusionBlockID == uuid.Nil ||
 		candidate.FormerInclusionPosition < 0 || strings.TrimSpace(candidate.FormerInclusionBlockHash) == "" ||
 		strings.TrimSpace(candidate.TxHash) == "" {
-		return outboundCanonicalReorgCandidate{}, false, errors.New("reverted outbound EVM withdrawal evidence is incomplete")
+		return outboundCanonicalReorgCandidate{}, false, errors.New("reverted outbound withdrawal evidence is incomplete")
 	}
 	return candidate, true, nil
+}
+
+// validOutboundReorgNonceEvidence enforces the nonce pairing this lane used to
+// get for free from `intent.protocol = 'evm'`.
+//
+// The plain `== uuid.Nil` test it replaced is what made the lane EVM-only even
+// after the query stopped saying so: off EIP-155 the column is NULL, which scans
+// to the zero UUID, and the old test read that as missing evidence and refused
+// every Tron, Solana, XRPL and Bitcoin withdrawal as "incomplete".
+func validOutboundReorgNonceEvidence(candidate outboundCanonicalReorgCandidate) bool {
+	if candidate.Protocol == outboundEVMProtocol {
+		return candidate.EVMNonceAllocationID != uuid.Nil
+	}
+	// A nonce off EIP-155 is not merely unused, it is evidence of another
+	// withdrawal's allocation having been picked up by the join.
+	return strings.TrimSpace(candidate.Protocol) != "" &&
+		candidate.EVMNonceAllocationID == uuid.Nil
 }
 
 func ensureOutboundReorgVisibility(tx *gorm.DB, candidate outboundCanonicalReorgCandidate, now time.Time) error {

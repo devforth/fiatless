@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -419,10 +420,44 @@ func sweepReappearanceDivergence(
 		return "reappeared_transaction_failed"
 	}
 	if transaction.SenderAddress == nil ||
-		!strings.EqualFold(strings.TrimSpace(*transaction.SenderAddress), reorgCase.SourceAddress) {
+		!sameChainAddress(*transaction.SenderAddress, reorgCase.SourceAddress) {
 		return "reappeared_sender_mismatch"
 	}
 	return ""
+}
+
+// evmAddressShape is the only address form in this deployment that compares
+// case-insensitively. Nothing else can wear it: base58check starts 'T' or a
+// base58 digit, bech32 carries its human-readable prefix, and none of them is
+// 0x-prefixed 20-byte hex.
+var evmAddressShape = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
+// sameChainAddress is address equality for two canonically stored addresses.
+//
+// It replaced strings.EqualFold, which is the right equality for EVM and the
+// wrong one for every other chain this lane carries. Folding is SYMMETRIC, so it
+// always matches — that is exactly what makes it dangerous here: on Tron two
+// base58check addresses differing only in case are two DIFFERENT addresses, and
+// folding them together makes a custody gate report a match on a mismatch. The
+// gate this feeds decides whether a reappeared transaction may re-settle money
+// automatically, so a false match spends against the wrong sender.
+//
+// The EVM fold is kept rather than dropped, gated on the shape above. Canonical
+// ingestion stores an EVM address lowercased, so exact comparison would be
+// enough today; keeping the fold means a checksummed spelling that reaches one
+// side parks nothing for an operator, while a Tron address still compares byte
+// for byte.
+//
+// It is duplicated from evmsweep.ProtocolProfile.sameAddress rather than shared:
+// evmsweep depends on evmoutbound, whose tests depend on this package, so an
+// import in that direction is a cycle. If a third home for chain families ever
+// exists, both belong there.
+func sameChainAddress(left, right string) bool {
+	left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+	if evmAddressShape.MatchString(left) && evmAddressShape.MatchString(right) {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 // parkSweepCanonicalReorg is deliberately absorbing: it leaves every account
