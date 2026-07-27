@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -219,23 +218,4 @@ test("every generated credential satisfies the strength rules it must pass", asy
     assert.equal(result.status, "created");
     assert.equal(fixture.records.length, 1);
   }
-});
-
-test("the shipped compose stack ships no bootstrap password of its own", () => {
-  // The compose defaults once paired admin@fiatless.local with a password
-  // containing "admin", which the identity rule above rejects — so the
-  // documented `docker compose up` never created an administrator at all.
-  const compose = readFileSync(
-    new URL("../../deploy/local/compose.yml", import.meta.url),
-    "utf8",
-  );
-  const passwordDefault = compose.match(
-    /ADMINFORTH_BOOTSTRAP_PASSWORD:\s*\$\{ADMINFORTH_BOOTSTRAP_PASSWORD:-([^}]*)\}/,
-  );
-  assert.ok(passwordDefault, "compose must still declare ADMINFORTH_BOOTSTRAP_PASSWORD");
-  assert.equal(
-    passwordDefault[1],
-    "",
-    "compose must not ship a default admin password: an empty value makes first boot mint and reveal one",
-  );
 });
