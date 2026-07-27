@@ -507,11 +507,28 @@ func markSweepExecutionSettled(
 	return nil
 }
 
+// sweepFeeCeilingMessage is the exact text the fee-ceiling guard raises.
+//
+// It is a constant, and a test asserts the migrations still raise it, because
+// matching on message text is the only option here and it has already broken
+// once. The guard raises ERRCODE 23514, which is plain check_violation and is
+// shared with every other CHECK in the schema — classifying on the code alone
+// would report unrelated constraint failures as a fee overrun, which is worse
+// than missing one.
+//
+// # What went wrong before
+//
+// This matched "requires an exact native-fee debit", the wording migration 28
+// used. Migrations 33 and 36 each REPLACED the whole function and reworded it,
+// and nothing connected the Go string to the SQL one — so against the live
+// schema a genuine fee overrun stopped normalizing to ErrSweepFeeExceedsHold
+// and surfaced as a generic error. The caller could no longer tell a policy
+// refusal needing an operator from a transient fault worth retrying.
+const sweepFeeCeilingMessage = "consumed EVM sweep fee reservation requires " +
+	"its own fee settlements within the reserved maximum"
+
 func isSweepFeeCeilingViolation(err error) bool {
-	return err != nil && strings.Contains(
-		err.Error(),
-		"consumed EVM sweep fee reservation requires an exact native-fee debit",
-	)
+	return err != nil && strings.Contains(err.Error(), sweepFeeCeilingMessage)
 }
 
 func normalizeSweepSettlementError(err error) error {

@@ -63,7 +63,6 @@ END;
 $$;
 
 DROP INDEX public.idx_evm_sweep_broadcast_attempts_started;
-DROP INDEX public.idx_evm_sweep_reconciliation_claim;
 
 ALTER TABLE public.evm_sweep_broadcast_attempts
     DROP CONSTRAINT evm_sweep_broadcast_attempts_status_check,

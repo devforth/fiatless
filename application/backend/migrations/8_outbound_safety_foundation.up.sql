@@ -803,8 +803,6 @@ CREATE TABLE evm_nonce_allocations (
     CHECK (updated_at >= created_at)
 );
 
-CREATE INDEX idx_evm_nonce_allocations_withdrawal
-    ON evm_nonce_allocations (withdrawal_id, generation DESC);
 CREATE INDEX idx_evm_nonce_allocations_reconciliation
     ON evm_nonce_allocations (updated_at, id)
     WHERE status = 'reconciliation_required';
@@ -971,9 +969,6 @@ CREATE TABLE signed_transaction_intents (
     ),
     CHECK (signed_at >= created_at - INTERVAL '10 minutes')
 );
-
-CREATE INDEX idx_signed_transaction_intents_withdrawal
-    ON signed_transaction_intents (withdrawal_id, signing_generation DESC);
 
 CREATE FUNCTION validate_signed_transaction_intent()
 RETURNS trigger

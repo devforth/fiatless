@@ -91,7 +91,6 @@ CREATE TABLE outbound_canonical_reorg_cases (
     CHECK (operator_attention_at IS NULL OR operator_attention_at >= detected_at),
     CHECK (resolved_at IS NULL OR resolved_at >= detected_at),
     CHECK (resolved_at IS NULL OR reappeared_at IS NULL OR resolved_at >= reappeared_at),
-    CHECK (resolved_at IS NULL OR operator_attention_at IS NULL OR resolved_at >= operator_attention_at),
     CHECK (updated_at >= created_at)
 );
 

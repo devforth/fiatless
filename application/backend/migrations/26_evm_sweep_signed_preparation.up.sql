@@ -1154,12 +1154,6 @@ BEFORE INSERT ON public.evm_sweep_reconciliation_cases
 FOR EACH ROW
 EXECUTE FUNCTION public.validate_new_evm_sweep_reconciliation_case();
 
-CREATE INDEX idx_evm_sweep_reconciliation_claim
-    ON public.evm_sweep_reconciliation_cases(
-        status, next_attempt_at, lease_expires_at, created_at, id
-    )
-    WHERE status IN ('pending','running','retry');
-
 CREATE FUNCTION public.protect_evm_sweep_leg_execution()
 RETURNS trigger
 LANGUAGE plpgsql

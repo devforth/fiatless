@@ -35,9 +35,32 @@ BEGIN
        AND pg_get_constraintdef(constraint_row.oid) LIKE '%0x[0-9a-f]{40}%'
        AND pg_get_constraintdef(constraint_row.oid) NOT LIKE '%T[1-9A-HJ-NP-Za-km-z]%';
     IF located IS NULL THEN
-        -- Already widened, or never present. Either way there is nothing to do,
-        -- and failing here would make the migration non-idempotent.
-        RETURN;
+        -- Finding nothing has two very different causes and they must not be
+        -- conflated.
+        --
+        -- Benign: this already ran and the constraint carries the Tron arm, so
+        -- the NOT LIKE above excluded it. Nothing to do.
+        --
+        -- Not benign: migration 8's constraint was renamed, reshaped, or never
+        -- applied. The ADD below is OUTSIDE this block and runs regardless, so
+        -- returning quietly would leave the unrecognised restrictive constraint
+        -- in place with the widened one added beside it. Both are enforced, the
+        -- narrower still refuses every base58check address, and the migration
+        -- reports success — Tron sweeps stay broken with nothing to say why.
+        IF EXISTS (
+            SELECT 1
+              FROM pg_constraint AS constraint_row
+              JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
+             WHERE relation.relname = 'evm_account_nonce_states'
+               AND constraint_row.contype = 'c'
+               AND pg_get_constraintdef(constraint_row.oid)
+                   LIKE '%T[1-9A-HJ-NP-Za-km-z]%'
+        ) THEN
+            RETURN;
+        END IF;
+        RAISE EXCEPTION
+            'no EVM-only address CHECK found on evm_account_nonce_states to widen; migration 8''s ck_evm_account_nonce_states_address is missing or reshaped, and adding the widened constraint beside an unrecognised restrictive one would leave every Tron sweep signature refused'
+            USING ERRCODE = '23514';
     END IF;
     EXECUTE format(
         'ALTER TABLE public.evm_account_nonce_states DROP CONSTRAINT %I', located);
@@ -54,3 +77,33 @@ ALTER TABLE public.evm_account_nonce_states
             address <> 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'
         )
     );
+
+-- The post-condition, asserted rather than assumed.
+--
+-- The whole point of this migration is that evm_account_nonce_states stops
+-- refusing base58check addresses. That is a property of ALL its CHECK
+-- constraints together, not of the one added above — a surviving narrower
+-- constraint would silently veto every Tron address while this file looks like
+-- it did its job. Checking it here costs one catalog scan and turns "we believe
+-- the DROP found the right constraint" into something the migration proves.
+DO $$
+DECLARE
+    restrictive TEXT;
+BEGIN
+    SELECT constraint_row.conname INTO restrictive
+      FROM pg_constraint AS constraint_row
+      JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
+     WHERE relation.relname = 'evm_account_nonce_states'
+       AND constraint_row.contype = 'c'
+       AND pg_get_constraintdef(constraint_row.oid) LIKE '%0x[0-9a-f]{40}%'
+       AND pg_get_constraintdef(constraint_row.oid)
+           NOT LIKE '%T[1-9A-HJ-NP-Za-km-z]%'
+     LIMIT 1;
+    IF restrictive IS NOT NULL THEN
+        RAISE EXCEPTION
+            'constraint % still restricts evm_account_nonce_states.address to EVM hex; Tron sweep signing would fail on its first durable write',
+            restrictive
+            USING ERRCODE = '23514';
+    END IF;
+END;
+$$;

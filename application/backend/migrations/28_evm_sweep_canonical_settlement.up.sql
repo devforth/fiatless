@@ -77,9 +77,6 @@ CREATE TABLE public.evm_sweep_transaction_links (
     CHECK (linked_at >= created_at - INTERVAL '10 minutes')
 );
 
-CREATE INDEX idx_evm_sweep_transaction_links_transaction
-    ON public.evm_sweep_transaction_links(chain_transaction_id);
-
 -- The link is settlement provenance: it is written once and never edited.
 CREATE FUNCTION public.reject_evm_sweep_transaction_link_mutation()
 RETURNS trigger

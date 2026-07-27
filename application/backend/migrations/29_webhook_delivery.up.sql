@@ -152,8 +152,6 @@ CREATE INDEX idx_webhook_deliveries_ready
 CREATE INDEX idx_webhook_deliveries_expired_lease
     ON public.webhook_deliveries(lease_expires_at, id)
     WHERE status = 'delivering';
-CREATE INDEX idx_webhook_deliveries_event
-    ON public.webhook_deliveries(outbox_event_id);
 
 -- Delivery evidence is append-only in spirit: identity never changes, terminal
 -- rows never change again, and a claim must advance both the fence and the

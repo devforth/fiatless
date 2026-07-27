@@ -379,8 +379,6 @@ CREATE TABLE public.bitcoin_sweep_transaction_links (
         UNIQUE (chain_transaction_id, blockchain_id, address)
 );
 
-CREATE INDEX idx_bitcoin_sweep_transaction_links_transaction
-    ON public.bitcoin_sweep_transaction_links (chain_transaction_id, blockchain_id);
 CREATE INDEX idx_bitcoin_sweep_transaction_links_run
     ON public.bitcoin_sweep_transaction_links (run_id);
 

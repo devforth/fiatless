@@ -531,10 +531,4 @@ ALTER TABLE public.evm_sweep_reconciliation_cases
 CREATE INDEX idx_evm_sweep_broadcast_attempts_started
     ON public.evm_sweep_broadcast_attempts(started_at, id);
 
-CREATE INDEX idx_evm_sweep_reconciliation_claim
-    ON public.evm_sweep_reconciliation_cases(
-        status, next_attempt_at, lease_expires_at, created_at, id
-    )
-    WHERE status IN ('pending','running','retry');
-
 COMMIT;
