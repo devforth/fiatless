@@ -1,0 +1,100 @@
+# Halted chain recovery runbook
+
+A canonical scanner halts itself when it observes something it must not guess
+about — heads that fail validation, a reorg deeper than the confirmation
+policy, a repeated ingestion conflict. The halt is deliberate and it is
+terminal: `chain_sync_checkpoints.halted_at` is set, the lease is released, and
+every claim predicate in `internal/chainsync/scan` excludes halted rows. The
+scanner clears `halted_at` only on a successful advance, and it can never
+advance again while halted.
+
+That is by design. The chain stays frozen until a human decides it is safe to
+continue, and this runbook is how that decision is carried out.
+
+## What a halt does and does not stop
+
+- Ingestion for that chain stops. No new deposits are observed.
+- Money admission stops as well, and stays stopped after the halt is cleared:
+  the canonical spend gate (migrations 15 and 31) requires a fresh,
+  non-stale, sufficiently advanced checkpoint. **Clearing `halted_at` alone
+  never reopens spending.** Withdrawals resume only once the scanner has
+  proven a fresh canonical head again.
+- Other chains are unaffected. A halt is per-checkpoint.
+
+## 1. Find the halt
+
+```sql
+SELECT id, blockchain_id, stream, halted_at, halt_reason, last_error,
+       next_position, observed_position, lease_owner, lease_expires_at
+  FROM chain_sync_checkpoints
+ WHERE halted_at IS NOT NULL
+ ORDER BY halted_at;
+```
+
+Record `halt_reason` and `last_error` in the incident before doing anything
+else. Clearing discards them.
+
+## 2. Diagnose before clearing
+
+Clearing a halt without understanding it re-runs the scanner into the same
+wall at best, and past a real inconsistency at worst. Work out which happened:
+
+| `halt_reason` | What to establish before clearing |
+|---|---|
+| head validation failure | The node is healthy and serving the right network — check `chain_runtime_identities` against what the node reports. A node that switched networks must be replaced, not cleared past. |
+| reorg deeper than policy | Which blocks were reorged out, and whether any `chain_transactions` on the orphaned branch were already credited. Reconcile those before clearing. |
+| ingestion conflict | Read `chain_ingest_conflicts` for the disagreeing observations. Two sources disagreeing about one position is a data-integrity question, not a restart question. |
+| lease/ownership error | Confirm no second replica is running with the same owner id. |
+
+If the answer is "I do not know yet", the chain stays halted. That is the
+state working as intended.
+
+## 3. Clear the halt
+
+Run inside the deployment (the command uses the same configuration and
+database role the server does):
+
+```sh
+fiatless clear-halt \
+  -checkpoint <chain_sync_checkpoints.id> \
+  -operator <who you are> \
+  -reason "<what you established in step 2>"
+```
+
+The command refuses, changing nothing, when:
+
+- the checkpoint is not halted — confirm you have the right id;
+- a scanner still holds the lease — wait for `lease_expires_at`, then retry;
+- the operator or reason is blank.
+
+On success it prints the halt it discarded and the `audit_events` id it wrote.
+The clear and its audit row commit in one transaction, so evidence cannot be
+lost while the effect survives.
+
+## 4. Verify recovery
+
+```sql
+SELECT halted_at, scanner_stale, scanner_lag, last_successful_scan_at,
+       next_position, observed_position
+  FROM chain_sync_checkpoints WHERE id = '<id>';
+```
+
+Within a scan interval `last_successful_scan_at` should advance and
+`scanner_stale` should become false. If `halted_at` is set again, the
+underlying cause was not resolved — go back to step 2 and do not clear again
+without a new finding.
+
+Confirm the audit trail:
+
+```sql
+SELECT actor_id, occurred_at, before_state, metadata
+  FROM audit_events
+ WHERE target_type = 'chain_sync_checkpoint' AND target_id = '<id>'
+ ORDER BY occurred_at DESC;
+```
+
+## What is deliberately not offered
+
+There is no API route and no admin-console button for this. Clearing a halt is
+an accountable human decision about ledger integrity; making it reachable from
+a request path would make it reachable by an automation retrying a failed call.
