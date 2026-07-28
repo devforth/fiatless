@@ -40,7 +40,14 @@ type outboundCanonicalReorgCandidate struct {
 	// google/uuid scans a NULL into the zero value without error, so the two are
 	// indistinguishable here on purpose: the database is the referee, and its
 	// insert guard refuses any case whose allocation is not exactly the intent's.
-	EVMNonceAllocationID     uuid.UUID                    `gorm:"column:evm_nonce_allocation_id"`
+	EVMNonceAllocationID uuid.UUID `gorm:"column:evm_nonce_allocation_id"`
+	// SigningGeneration is the matched intent's own attempt number. Every lane
+	// writes it into withdrawal_reservations.generation in the same transaction
+	// that writes the intent, so it is the only key that says which holds paid
+	// for THIS signed transaction. A re-signed withdrawal keeps every earlier
+	// generation's rows forever, and reading across all of them is what made a
+	// second-attempt payment unprojectable.
+	SigningGeneration        int64                        `gorm:"column:signing_generation"`
 	FormerTransactionState   models.ChainTransactionState `gorm:"column:former_transaction_state"`
 	FormerInclusionBlockID   uuid.UUID                    `gorm:"column:former_inclusion_block_id"`
 	FormerInclusionPosition  int64                        `gorm:"column:former_inclusion_position"`
@@ -156,6 +163,7 @@ func loadOutboundCanonicalReorgCandidate(
 		       intent.id AS signed_transaction_intent_id,
 		       intent.protocol,
 		       intent.evm_nonce_allocation_id,
+		       intent.signing_generation,
 		       CASE
 		         WHEN transaction.confirmed_at IS NOT NULL THEN 'confirmed'
 		         ELSE 'detected'
@@ -202,7 +210,8 @@ func loadOutboundCanonicalReorgCandidate(
 	if candidate.WithdrawalID == uuid.Nil || candidate.ProjectID == uuid.Nil ||
 		candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil ||
 		candidate.ChainTransactionID == uuid.Nil || candidate.SignedTransactionIntentID == uuid.Nil ||
-		!validOutboundReorgNonceEvidence(candidate) || candidate.FormerInclusionBlockID == uuid.Nil ||
+		!validOutboundReorgNonceEvidence(candidate) || candidate.SigningGeneration <= 0 ||
+		candidate.FormerInclusionBlockID == uuid.Nil ||
 		candidate.FormerInclusionPosition < 0 || strings.TrimSpace(candidate.FormerInclusionBlockHash) == "" ||
 		strings.TrimSpace(candidate.TxHash) == "" {
 		return outboundCanonicalReorgCandidate{}, false, errors.New("reverted outbound withdrawal evidence is incomplete")
@@ -299,12 +308,11 @@ func loadOutboundCanonicalReorgReservations(
 		 WHERE reservation.withdrawal_id = ?
 		   AND reservation.project_id = ?
 		   AND reservation.blockchain_id = ?
+		   AND reservation.generation = ?
 		 ORDER BY reservation.project_asset_account_id, reservation.purpose
-	`, candidate.WithdrawalID, candidate.ProjectID, candidate.BlockchainID).Scan(&rows).Error; err != nil {
+	`, candidate.WithdrawalID, candidate.ProjectID, candidate.BlockchainID,
+		candidate.SigningGeneration).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load outbound canonical reorg reservations: %w", err)
-	}
-	if len(rows) != 2 {
-		return nil, errors.New("outbound canonical reorg requires exact principal and network-fee reservations")
 	}
 	seen := map[models.WithdrawalReservationPurpose]bool{}
 	for _, row := range rows {
@@ -315,6 +323,9 @@ func loadOutboundCanonicalReorgReservations(
 		}
 		seen[row.Purpose] = true
 	}
+	// Rent is optional because it is spent only when the payment had to open the
+	// destination's token account; the other two are what a transfer always
+	// costs, so their absence means this generation's holds are not all here.
 	if !seen[models.WithdrawalReservationPurposePrincipal] ||
 		!seen[models.WithdrawalReservationPurposeNetworkFee] {
 		return nil, errors.New("outbound canonical reorg reservation purposes are incomplete")
@@ -396,19 +407,8 @@ func reverseOutboundCanonicalSettlementTips(
 		Order("role, id").Find(&roots).Error; err != nil {
 		return fmt.Errorf("load outbound canonical settlement roots: %w", err)
 	}
-	wantRoots := 0
-	switch reorgCase.FormerWithdrawalStatus {
-	case models.WithdrawalStatusBroadcast, models.WithdrawalStatusConfirming:
-		wantRoots = 0
-	case models.WithdrawalStatusConfirmed:
-		wantRoots = 2
-	case models.WithdrawalStatusFailed:
-		wantRoots = 1
-	default:
-		return errors.New("unsupported outbound canonical reorg withdrawal status")
-	}
-	if len(roots) != wantRoots {
-		return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
+	if err := validOutboundCanonicalSettlementRootShape(reorgCase.FormerWithdrawalStatus, roots); err != nil {
+		return err
 	}
 	for _, root := range roots {
 		leaf, err := lockPostingChainLeaf(tx, root)
@@ -437,6 +437,53 @@ func reverseOutboundCanonicalSettlementTips(
 		if err := tx.Omit(clause.Associations).Create(&link).Error; err != nil {
 			return fmt.Errorf("link outbound canonical orphan reversal: %w", err)
 		}
+	}
+	return nil
+}
+
+// validOutboundCanonicalSettlementRootShape states what a settled withdrawal
+// may have debited, by role rather than by a count.
+//
+// The count it replaced was two, which is what a native transfer costs. An SPL
+// payment that had to open the destination's token account debits a third root
+// for the rent, and a hard-coded two turned that ordinary payment into a
+// projection error inside the scanner's rollback transaction — so the chain
+// could not rewind past it at all.
+func validOutboundCanonicalSettlementRootShape(
+	status models.WithdrawalStatus,
+	roots []models.ProjectAssetPosting,
+) error {
+	seen := map[models.ProjectAssetPostingRole]bool{}
+	for _, root := range roots {
+		if seen[root.Role] {
+			return errors.New("outbound canonical settlement roots repeat a role")
+		}
+		seen[root.Role] = true
+	}
+	switch status {
+	case models.WithdrawalStatusBroadcast, models.WithdrawalStatusConfirming:
+		if len(roots) != 0 {
+			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
+		}
+	case models.WithdrawalStatusConfirmed:
+		// Rent is optional; the other two are not. The count then excludes any
+		// other role, because the roles above are already known to be distinct.
+		wanted := 2
+		if seen[models.ProjectAssetPostingRoleRent] {
+			wanted = 3
+		}
+		if !seen[models.ProjectAssetPostingRolePrincipal] ||
+			!seen[models.ProjectAssetPostingRoleNetworkFee] || len(roots) != wanted {
+			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
+		}
+	case models.WithdrawalStatusFailed:
+		// A failed transaction paid its fee and nothing else: the principal was
+		// released, and an account creation in the same transaction failed too.
+		if len(roots) != 1 || !seen[models.ProjectAssetPostingRoleNetworkFee] {
+			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
+		}
+	default:
+		return errors.New("unsupported outbound canonical reorg withdrawal status")
 	}
 	return nil
 }

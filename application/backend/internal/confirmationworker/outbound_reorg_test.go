@@ -4,18 +4,14 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
-	"math/big"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/tronoutbound"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
@@ -211,44 +207,7 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 // the scanner's own transaction, which is where ReverseReorgTx really runs.
 func reverseTronOutbound(t *testing.T, fixture tronReorgFixture, workerID string) {
 	t.Helper()
-	processor, err := NewProcessor(fixture.db, workerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var now time.Time
-	if err := fixture.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
-		t.Fatalf("read the database clock: %v", err)
-	}
-	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Exec(`
-			UPDATE chain_transactions
-			   SET state = 'reverted', inclusion_block_id = NULL,
-			       inclusion_position = NULL, inclusion_block_hash = NULL,
-			       current_confirmation_count = 0,
-			       remaining_confirmation_count = required_confirmation_count,
-			       progress_percent = 0, required_position = NULL,
-			       processed_position = NULL, confirmation_calculated_at = ?,
-			       scanner_stale = true, scanner_lag = NULL, reverted_at = ?,
-			       updated_at = ?
-			 WHERE id = ? AND state <> 'reverted'
-		`, now, now, now, fixture.transactionID)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return fmt.Errorf("revert the transaction: rows=%d", result.RowsAffected)
-		}
-		if err := processor.ReverseReorgTx(t.Context(), tx, fixture.transactionID, now); err != nil {
-			return err
-		}
-		return tx.Exec(`
-			UPDATE chain_events
-			   SET status = 'orphaned', finality = 'provisional', updated_at = ?
-			 WHERE chain_transaction_id = ?
-		`, now, fixture.transactionID).Error
-	}); err != nil {
-		t.Fatalf("project the Tron outbound reorg: %v", err)
-	}
+	projectCanonicalOrphan(t, fixture.db, fixture.transactionID, workerID)
 }
 
 // seedSettledTronWithdrawal drives the real Tron lane end to end — claim, sign,
@@ -256,137 +215,19 @@ func reverseTronOutbound(t *testing.T, fixture tronReorgFixture, workerID string
 // the one the lane actually writes rather than one this test invented.
 func seedSettledTronWithdrawal(t *testing.T) tronReorgFixture {
 	t.Helper()
-	db := testutil.NewPostgresDB(t)
+	fixture := seedTronNetwork(t)
 
-	key, err := crypto.GenerateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := tronaddress.NewTronAddressFromPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer := &tronReorgSigner{key: key, address: parsed.String()}
-
-	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	suffix := blockchainID.String()[:8]
-	const decimals = 6
-	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-	accountID, withdrawalID := uuid.New(), uuid.New()
-
-	mustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, "trx-"+suffix)
-	mustExec(t, db, `
-		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
-	mustExec(t, db, `
-		INSERT INTO blockchains (id, chain_id, name, symbol, network)
-		VALUES (?, ?, 'Tron reorg test', 'TRX', ?)`,
-		blockchainID, chainID, string(models.TronTestnetNile))
-
-	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: "tron", Reference: "0xcd8690dc",
-		NativeDecimals: decimals, RequiredConfirmations: 20,
-		ProvisioningReason: "tron outbound reorg test", VerificationSource: "test",
-	}}, "tron-reorg-test"); err != nil {
-		t.Fatalf("provision the canonical Tron configuration: %v", err)
-	}
-
-	mustExec(t, db, `
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type,
-			main_address, main_derivation_path, activated_at,
-			created_by, change_reason, created_at
-		) VALUES (?, 'tron-local', 'bip44', 195, ?, ?, now(),
-			'tron-reorg-test', 'test binding', now())`,
-		blockchainID, signer.Address(), "m/44'/195'/0'/0/0")
-
-	mustExec(t, db, `
-		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"tron_reorg_test":true}'::jsonb)`,
-		accountID, defaultProjectID, blockchainID, assetID)
-
-	auditID := uuid.New()
-	mustExec(t, db, `
-		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
-			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', 'tron-reorg-test', 'tron.balance.seed',
-			'project_asset_account', ?, '{}'::jsonb, now(), now())`,
-		auditID, defaultProjectID, accountID.String())
-	mustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
-			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
-			'operator_adjustment', ?, 'tron-reorg-test', now(), now())`,
-		uuid.New(), accountID, defaultProjectID, blockchainID, assetID, auditID)
-
-	destination, err := tronaddress.NewTronAddressFromBytes(
-		append(append([]byte{0x41}, make([]byte, 19)...), 0x22))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 2.5 TRX principal against a 0.42 TRX fee: the two settlement amounts must
-	// differ so a reversal posted to the wrong role cannot pass unnoticed.
-	mustExec(t, db, `
-		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
-			'normal', 'queued', now(), 'tron-reorg-test', now(), now())`,
-		withdrawalID, defaultProjectID, blockchainID, assetID, destination.String())
-
-	blockID := uuid.New()
-	mustExec(t, db, `
-		INSERT INTO chain_blocks (
-			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, 'tron-block-1', 'tron-block-0', now(),
-			'canonical', 'finalized', now(), now())`, blockID, blockchainID)
-	mustExec(t, db, `
-		INSERT INTO chain_sync_checkpoints (
-			id, blockchain_id, stream, next_position, last_block_id,
-			last_block_hash, allowlist_revision, version, observed_position,
-			observed_hash, node_heads_observed_at, last_successful_scan_at,
-			scanner_stale, scanner_lag, created_at, updated_at
-		) VALUES (?, ?, 'live:tron:canonical:v1', 2, ?, 'tron-block-1', 1, 1, 1,
-			'tron-block-1', now(), now(), false, 0, now(), now())`,
-		uuid.New(), blockchainID, blockID)
-
-	store, err := tronoutbound.NewStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture := tronReorgFixture{
-		db: db, store: store, signer: signer, blockchainID: blockchainID,
-		assetID: assetID, withdrawalID: withdrawalID, accountID: accountID,
-	}
-
-	execution, err := store.Claim(
-		context.Background(), "tron-worker", []uuid.UUID{blockchainID}, time.Minute)
+	execution, err := fixture.store.Claim(context.Background(), "tron-worker",
+		[]uuid.UUID{fixture.blockchainID}, time.Minute)
 	if err != nil || execution == nil {
 		t.Fatalf("claim the Tron withdrawal: %v", err)
 	}
-	reference := make([]byte, 32)
-	for index := range reference {
-		reference[index] = byte(index + 1)
-	}
-	prepared, err := store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, signer, tronoutbound.SigningRequest{
-			Reference:       tronoutbound.ReferenceBlock{Number: 1, ID: reference},
-			ExpirationAfter: time.Minute,
-			MaximumFeeSun:   big.NewInt(1_100_000),
-			ProviderID:      "tron-node",
-		})
+	prepared, err := fixture.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, fixture.signer, tronSigningRequest(time.Minute))
 	if err != nil {
 		t.Fatalf("sign the Tron withdrawal: %v", err)
 	}
-	if _, err := store.Broadcast(context.Background(), prepared,
+	if _, err := fixture.store.Broadcast(context.Background(), prepared,
 		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
 			return tronoutbound.SendAccepted, "node-1", nil
 		}); err != nil {
@@ -396,17 +237,10 @@ func seedSettledTronWithdrawal(t *testing.T) tronReorgFixture {
 	fixture.txHash = prepared.TxHash
 	fixture.transactionID = observeTronInclusion(t, fixture, prepared.TxHash, 420_000)
 
-	if err := store.SettleNext(context.Background(), "tron-settler"); err != nil {
+	if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
 		t.Fatalf("settle the Tron withdrawal: %v", err)
 	}
-	var status string
-	if err := db.Raw(`SELECT status FROM withdrawals WHERE id = ?`,
-		withdrawalID).Row().Scan(&status); err != nil {
-		t.Fatalf("read the settled withdrawal: %v", err)
-	}
-	if status != "confirmed" {
-		t.Fatalf("the fixture withdrawal is %s, want confirmed", status)
-	}
+	assertWithdrawalConfirmed(t, fixture.db, fixture.withdrawalID)
 	return fixture
 }
 

@@ -26,6 +26,7 @@ func TestOutboundCanonicalReorgModelContract(t *testing.T) {
 	for _, purpose := range []OutboundCanonicalReorgAccountPurpose{
 		OutboundCanonicalReorgAccountPurposePrincipal,
 		OutboundCanonicalReorgAccountPurposeNetworkFee,
+		OutboundCanonicalReorgAccountPurposeAccountRent,
 	} {
 		if !purpose.Valid() {
 			t.Fatalf("purpose %q is invalid", purpose)

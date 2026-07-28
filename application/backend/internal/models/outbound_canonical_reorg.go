@@ -32,11 +32,16 @@ type OutboundCanonicalReorgAccountPurpose string
 const (
 	OutboundCanonicalReorgAccountPurposePrincipal  OutboundCanonicalReorgAccountPurpose = "principal"
 	OutboundCanonicalReorgAccountPurposeNetworkFee OutboundCanonicalReorgAccountPurpose = "network_fee"
+	// The fence purpose is spelled with the RESERVATION's vocabulary, not the
+	// posting's: a rent hold is 'account_rent' and its settlement posting role
+	// is 'rent'. Migration 62 maps between the two where it has to.
+	OutboundCanonicalReorgAccountPurposeAccountRent OutboundCanonicalReorgAccountPurpose = "account_rent"
 )
 
 func (p OutboundCanonicalReorgAccountPurpose) Valid() bool {
 	return p == OutboundCanonicalReorgAccountPurposePrincipal ||
-		p == OutboundCanonicalReorgAccountPurposeNetworkFee
+		p == OutboundCanonicalReorgAccountPurposeNetworkFee ||
+		p == OutboundCanonicalReorgAccountPurposeAccountRent
 }
 
 type OutboundCanonicalReorgPostingRole string

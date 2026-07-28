@@ -53,6 +53,7 @@ func TestOutboundSafetyEnums(t *testing.T) {
 	for _, purpose := range []WithdrawalReservationPurpose{
 		WithdrawalReservationPurposePrincipal,
 		WithdrawalReservationPurposeNetworkFee,
+		WithdrawalReservationPurposeAccountRent,
 	} {
 		if !purpose.Valid() {
 			t.Fatalf("reservation purpose %q reported invalid", purpose)
