@@ -283,6 +283,11 @@ func (e *ActivationEnqueuer) WalletActivated(
 		if len(selected) == 0 {
 			continue
 		}
+		generation, err := nextHistoryGeneration(
+			tx, allocationJob.ProjectID, allocation.WalletID, stream.provider, stream.stream)
+		if err != nil {
+			return err
+		}
 		jobID := uuid.New()
 		depositWalletID := allocationJob.ID
 		job := models.HistoryBackfillJob{
@@ -290,7 +295,7 @@ func (e *ActivationEnqueuer) WalletActivated(
 			BlockchainID:    allocationJob.BlockchainID,
 			JobProtocol:     models.HistoryBackfillJobProtocolCanonical,
 			DepositWalletID: &depositWalletID,
-			Provider:        stream.provider, Stream: stream.stream, Generation: 1,
+			Provider:        stream.provider, Stream: stream.stream, Generation: generation,
 			FrozenUpperBoundary: datatypes.JSON(boundary), BoundaryCapturedAt: &capturedAt,
 			OpaqueCursor: datatypes.JSON([]byte(`{}`)), AllowlistRevision: checkpoint.AllowlistRevision,
 			Status:      models.HistoryBackfillJobStatusPending,
@@ -314,10 +319,10 @@ func (e *ActivationEnqueuer) WalletActivated(
 			ID: jobID, ProjectID: allocationJob.ProjectID,
 			DepositWalletID: allocationJob.ID, WalletID: allocation.WalletID,
 			BlockchainID: allocationJob.BlockchainID, Provider: stream.provider,
-			Stream: stream.stream, Generation: 1, DeliveryCount: 0,
+			Stream: stream.stream, Generation: generation, DeliveryCount: 0,
 		}
 		if err := appendHistoryEvent(tx, historyJob, "wallet.history_sync.queued",
-			"generation:1", "pending", capturedAt,
+			fmt.Sprintf("generation:%d", generation), "pending", capturedAt,
 			map[string]any{"boundary_position": checkpoint.NextPosition - 1}); err != nil {
 			return err
 		}
@@ -336,6 +341,34 @@ func (e *ActivationEnqueuer) WalletActivated(
 		return errors.New("history activation produced no stream jobs")
 	}
 	return nil
+}
+
+// nextHistoryGeneration picks the generation this stream's new job takes.
+//
+// It is derived, not hard-coded at 1, because a terminal history job is
+// immutable by trigger: `terminal history backfill jobs are immutable; create a
+// new generation` is the schema's own instruction for what to do after a stream
+// fails, and it is the ONLY forward path an operator has. A constant 1 made that
+// instruction impossible to follow — the second insert collided with
+// uq_history_backfill_job_generation and the wallet stayed failed forever.
+//
+// Racing writers are settled by that same unique constraint rather than by a
+// lock here: two enqueues that pick the same number cannot both commit.
+func nextHistoryGeneration(
+	tx *gorm.DB, projectID, walletID uuid.UUID, provider, stream string,
+) (int64, error) {
+	var generation int64
+	if err := tx.Raw(`
+		SELECT COALESCE(MAX(generation), 0) + 1
+		FROM history_backfill_jobs
+		WHERE project_id = ? AND wallet_id = ? AND provider = ? AND stream = ?
+	`, projectID, walletID, provider, stream).Scan(&generation).Error; err != nil {
+		return 0, fmt.Errorf("read the next wallet history generation: %w", err)
+	}
+	if generation <= 0 {
+		return 0, errors.New("wallet history generation is not positive")
+	}
+	return generation, nil
 }
 
 func historyCheckpointUnavailable() error {

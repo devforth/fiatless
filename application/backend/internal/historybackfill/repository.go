@@ -329,11 +329,30 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			return err
 		}
 
-		var remaining int64
-		if err := tx.Table("history_backfill_jobs").
-			Where("deposit_wallet_id = ? AND job_protocol = 1 AND status <> 'completed'", job.DepositWalletID).
-			Count(&remaining).Error; err != nil {
-			return fmt.Errorf("count remaining history streams: %w", err)
+		// Serialize the wallet's streams against each other before asking whether
+		// they are all finished. Two streams completing at once would otherwise
+		// each take a snapshot in which the other is still running, both decide
+		// the wallet is unfinished, and leave it at 'running' with no work left to
+		// do and nothing reporting it — the same permanent invisibility a wrong
+		// count produces, arrived at by a race.
+		//
+		// Taken AFTER this job's own row, which is the order every other writer
+		// here uses (Claim, Retry, terminalFailure, FinalizeExhausted all move the
+		// job then the wallet). Locking the wallet first would invert that against
+		// them.
+		var lockedWallet int
+		if err := tx.Raw(`
+			SELECT 1 FROM deposit_wallets WHERE id = ? FOR UPDATE
+		`, job.DepositWalletID).Scan(&lockedWallet).Error; err != nil {
+			return fmt.Errorf("lock deposit wallet for history completion: %w", err)
+		}
+		if lockedWallet != 1 {
+			return errors.New("deposit wallet disappeared during history completion")
+		}
+
+		remaining, err := unsynchronizedStreams(tx, job.DepositWalletID)
+		if err != nil {
+			return err
 		}
 		if remaining != 0 {
 			return nil
@@ -356,6 +375,49 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		return appendHistoryEvent(tx, job, "wallet.history_sync.completed",
 			"terminal", "completed", now, nil)
 	})
+}
+
+// unsynchronizedStreams counts the wallet's streams whose NEWEST generation is
+// not 'completed'. Zero is the only state in which the wallet has actually been
+// read end to end, and it is what Complete requires before it writes the flag
+// six consolidation queries treat as permanent truth.
+//
+// Neither simpler question works, and they fail in opposite directions:
+//
+//   - "no job is unfinished" (status <> 'completed' over every row) counts the
+//     terminal failed generations a resume deliberately leaves behind as
+//     evidence. A wallet whose failure an operator repaired through
+//     `fiatless history-resume` then imports its whole history at generation 2
+//     and STILL never reaches 'completed', because generation 1 is still
+//     'failed' and always will be — terminal jobs are immutable by trigger. The
+//     wallet is silently unsweepable forever, which is the exact shape the
+//     resume path exists to remove.
+//   - "no job can still make progress" (excluding failed/dead/cancelled) marks
+//     the wallet synchronized while one of its streams is sitting in a terminal
+//     failure that nobody repaired. On a two-stream chain that means the token
+//     stream can fail permanently and the wallet is still published as fully
+//     read.
+//
+// The newest generation per (provider, stream) answers both: a repaired stream
+// is judged by its repair, and a stream whose latest word is a failure is not
+// finished. deposit_wallet_id is a canonical (job_protocol = 1) wallet, and
+// uq_history_backfill_job_generation makes (provider, stream, generation)
+// unique per wallet, so DISTINCT ON picks exactly one row per stream.
+func unsynchronizedStreams(tx *gorm.DB, depositWalletID uuid.UUID) (int64, error) {
+	var remaining int64
+	if err := tx.Raw(`
+		SELECT COUNT(*)
+		FROM (
+			SELECT DISTINCT ON (job.provider, job.stream) job.status
+			FROM history_backfill_jobs AS job
+			WHERE job.deposit_wallet_id = ? AND job.job_protocol = 1
+			ORDER BY job.provider, job.stream, job.generation DESC
+		) AS newest
+		WHERE newest.status <> 'completed'
+	`, depositWalletID).Scan(&remaining).Error; err != nil {
+		return 0, fmt.Errorf("count unsynchronized history streams: %w", err)
+	}
+	return remaining, nil
 }
 
 func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay time.Duration) error {

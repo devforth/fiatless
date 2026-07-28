@@ -164,9 +164,15 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
+	// The manifest lists the asset, and it has to: the canonical writer refuses
+	// an effect whose asset is absent from the revision, and a revision is
+	// IMMUTABLE once written, so an empty one cannot be repaired later. A fixture
+	// with an empty manifest quietly limits every test in this package to batches
+	// that move no money.
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: networkID, Revision: 1, Manifest: datatypes.JSON([]byte(`[]`)),
-		AssetCount: 0, ContentHash: "sha256:solana-history-" + networkID.String(),
+		BlockchainID: networkID, Revision: 1,
+		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+		AssetCount: 1, ContentHash: "sha256:solana-history-" + networkID.String(),
 		CreatedBy: "history-reachability-test", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed allowlist revision: %v", err)

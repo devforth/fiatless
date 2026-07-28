@@ -52,6 +52,11 @@ type discoveryCall struct {
 // stubDiscovery serves a scripted page sequence and records the exact range and
 // marker each call was made with. The record is the point: it is how the
 // boundary test proves the ceiling never moved.
+// testFloorLedger is this fixture's completeness contract: the node must prove
+// it searched from here up to the frozen boundary. It is 1 rather than mainnet's
+// 32570 only so these fixtures can use small, readable ledger numbers.
+const testFloorLedger int64 = 1
+
 type stubDiscovery struct {
 	pages []DiscoveryPage
 	calls []discoveryCall
@@ -67,11 +72,21 @@ func (s *stubDiscovery) LedgersForAccount(
 	if s.err != nil {
 		return DiscoveryPage{}, s.err
 	}
-	if len(s.pages) == 0 {
-		return DiscoveryPage{}, nil
+	page := DiscoveryPage{}
+	if len(s.pages) > 0 {
+		page = s.pages[0]
+		s.pages = s.pages[1:]
 	}
-	page := s.pages[0]
-	s.pages = s.pages[1:]
+	// A node holding the whole range answers with the range it was asked for.
+	// Filling that in here rather than in every fixture keeps the completeness
+	// evidence real — the tests that care about a NARROWED range say so
+	// explicitly, and everything else models an archive node.
+	if page.SearchedMin == 0 {
+		page.SearchedMin = minLedger
+	}
+	if page.SearchedMax == 0 {
+		page.SearchedMax = maxLedger
+	}
 	return page, nil
 }
 
@@ -132,7 +147,8 @@ func newTestAdapter(
 	if err != nil {
 		t.Fatalf("build a decoder: %v", err)
 	}
-	adapter, err := NewAdapter(blockchainID, discovery, ledgers, decoder, Config{PageSize: 2})
+	adapter, err := NewAdapter(blockchainID, discovery, ledgers, decoder,
+		Config{PageSize: 2, FloorLedger: testFloorLedger})
 	if err != nil {
 		t.Fatalf("build the adapter: %v", err)
 	}
@@ -206,9 +222,10 @@ func TestTheFrozenBoundaryIsTheOnlyCeilingEverQueried(t *testing.T) {
 			t.Fatalf("call %d queried up to ledger %d, want the frozen boundary 1000; "+
 				"a walk that chases the head never terminates", index, call.maxLedger)
 		}
-		if call.minLedger != earliestLedger {
-			t.Fatalf("call %d started at ledger %d, want the node's earliest (%d)",
-				index, call.minLedger, earliestLedger)
+		if call.minLedger != testFloorLedger {
+			t.Fatalf("call %d started at ledger %d, want the configured floor (%d); "+
+				"an open-ended floor is a range the node cannot be held to",
+				index, call.minLedger, testFloorLedger)
 		}
 	}
 	// The marker advanced, which is what makes the second delivery see the pages
@@ -456,5 +473,108 @@ func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 			t.Fatalf("activation enqueues %s but no adapter is registered for it; "+
 				"every wallet on this network would stay history_sync_status='pending'", key)
 		}
+	}
+}
+
+// TestAPrunedNodeCannotCompleteAWallet is the completeness proof, and it is the
+// difference between reading a wallet's history and believing you did.
+//
+// account_tx does not fail when it cannot serve the range it was given. It
+// narrows the search to what the server holds, reports the narrowed bounds, and
+// returns a page with no marker — which is byte-for-byte what the LAST page of a
+// complete walk looks like. Accepting it marks the wallet
+// history_sync_status='completed' permanently: no job re-runs, and every
+// consolidation query treats that flag as proof the address was fully read.
+func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
+	// The node holds only recent history: it was asked for [1, 1000] and says it
+	// searched [800, 1000]. Everything this wallet did before ledger 800 is
+	// invisible, and there is no marker to suggest otherwise.
+	discovery := &stubDiscovery{pages: []DiscoveryPage{
+		{Ledgers: nil, SearchedMin: 800, SearchedMax: 1000},
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubLedgers{})
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_xrpl_range_incomplete" {
+		t.Fatalf("got page %+v err %v, want a history_xrpl_range_incomplete refusal", page, err)
+	}
+	if page.Done {
+		t.Fatal("a pruned node completed the wallet")
+	}
+	if !strings.Contains(safe.Error(), "800") || !strings.Contains(safe.Error(), "1000") {
+		t.Fatalf("failure %q names neither the range searched nor the range needed", safe.Error())
+	}
+}
+
+// TestASilentNodeCannotCompleteAWallet. A server or proxy that omits the searched
+// range has told us nothing about completeness, and "nothing" must not read as
+// "fine" — that is precisely the proxy-instead-of-proof this check replaces.
+func TestASilentNodeCannotCompleteAWallet(t *testing.T) {
+	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: nil, SearchedMin: -1, SearchedMax: -1}}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubLedgers{})
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_xrpl_range_unproven" {
+		t.Fatalf("got page %+v err %v, want a history_xrpl_range_unproven refusal", page, err)
+	}
+	if safe.Retryable {
+		t.Fatal("an unproven range was scheduled for retry; retrying re-asks a node " +
+			"that has already answered, and the budget expires into a generic exhaustion")
+	}
+}
+
+// TestACompleteNodeStillCompletesTheWallet is the other half of the guard: the
+// refusal above must not be a blanket one. A node that searched at least the
+// required range terminates the walk exactly as before.
+func TestACompleteNodeStillCompletesTheWallet(t *testing.T) {
+	discovery := &stubDiscovery{pages: []DiscoveryPage{
+		{Ledgers: nil, SearchedMin: testFloorLedger, SearchedMax: 1200},
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubLedgers{})
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("a node covering the whole range was refused: %v", err)
+	}
+	if !page.Done {
+		t.Fatal("a fully searched empty range did not terminate the walk")
+	}
+}
+
+// TestAFloorAboveTheBoundaryIsRefused. A floor above H would make the node's
+// range check unsatisfiable in one direction and meaningless in the other; it
+// means the operator's floor and this network's checkpoint disagree.
+func TestAFloorAboveTheBoundaryIsRefused(t *testing.T) {
+	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: uuid.New()})
+	if err != nil {
+		t.Fatalf("build a decoder: %v", err)
+	}
+	blockchainID := uuid.New()
+	adapter, err := NewAdapter(blockchainID, &stubDiscovery{}, &stubLedgers{}, decoder,
+		Config{PageSize: 2, FloorLedger: 5000})
+	if err != nil {
+		t.Fatalf("build the adapter: %v", err)
+	}
+	_, err = adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_xrpl_floor_above_boundary" {
+		t.Fatalf("got %v, want history_xrpl_floor_above_boundary", err)
+	}
+}
+
+// TestAnAdapterWithoutAFloorCannotBeComposed. The floor has no safe default: any
+// value guessed here would be exactly the unproven assumption the check exists
+// to remove, so a deployment that did not choose one must not start the lane.
+func TestAnAdapterWithoutAFloorCannotBeComposed(t *testing.T) {
+	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: uuid.New()})
+	if err != nil {
+		t.Fatalf("build a decoder: %v", err)
+	}
+	if _, err := NewAdapter(uuid.New(), &stubDiscovery{}, &stubLedgers{}, decoder,
+		Config{PageSize: 2}); err == nil {
+		t.Fatal("an adapter composed with no floor ledger; every wallet it completes " +
+			"would be a claim about history no node was ever held to")
 	}
 }

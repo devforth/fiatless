@@ -9,9 +9,15 @@ import (
 )
 
 type recordingIndex struct {
-	entries []*solanarpc.TransactionSignature
-	opts    []*solanarpc.GetSignaturesForAddressOpts
-	err     error
+	entries    []*solanarpc.TransactionSignature
+	opts       []*solanarpc.GetSignaturesForAddressOpts
+	err        error
+	firstBlock uint64
+	firstErr   error
+}
+
+func (r *recordingIndex) GetFirstAvailableBlock(context.Context) (uint64, error) {
+	return r.firstBlock, r.firstErr
 }
 
 func (r *recordingIndex) GetSignaturesForAddressWithOpts(

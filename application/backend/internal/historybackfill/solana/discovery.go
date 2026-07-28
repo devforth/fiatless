@@ -21,6 +21,11 @@ type SignatureIndex interface {
 		account solanago.PublicKey,
 		opts *solanarpc.GetSignaturesForAddressOpts,
 	) ([]*solanarpc.TransactionSignature, error)
+	// GetFirstAvailableBlock is how far back this node's BLOCK STORE goes. It is
+	// the only retention statement the RPC makes about anything; the per-address
+	// signature index below has no equivalent, and nothing here should be read as
+	// evidence about it (see Adapter.verifyLedgerFloor).
+	GetFirstAvailableBlock(ctx context.Context) (uint64, error)
 }
 
 var _ SignatureIndex = (*solanarpc.Client)(nil)
@@ -108,6 +113,23 @@ func (d *NodeDiscovery) SlotsForAddress(
 	// the next call resolves.
 	page.Exhausted = len(entries) < limit
 	return page, nil
+}
+
+// FirstAvailableSlot is the oldest slot whose BLOCK this node still holds. It
+// says nothing about how far back the node indexed transactions by address.
+func (d *NodeDiscovery) FirstAvailableSlot(ctx context.Context) (int64, error) {
+	if d == nil || d.client == nil {
+		return 0, errors.New("Solana history discovery is not composed")
+	}
+	first, err := d.client.GetFirstAvailableBlock(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if first > math.MaxInt64 {
+		return 0, fmt.Errorf(
+			"Solana node reported first available block %d, which exceeds the slot range", first)
+	}
+	return int64(first), nil
 }
 
 // associatedTokenAccount is where one mint's balance lives for one owner. It is

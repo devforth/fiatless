@@ -43,47 +43,57 @@ func NewTronscanDiscovery(client TronscanClient) (*TronscanDiscovery, error) {
 // The boundary is applied on the block number instead, by the caller.
 func (d *TronscanDiscovery) BlocksForAddress(
 	ctx context.Context, address string, offset, limit int,
-) ([]int64, bool, error) {
+) (DiscoveryPage, error) {
 	if d == nil || d.client == nil {
-		return nil, true, errors.New("Tron history discovery is not composed")
+		return DiscoveryPage{}, errors.New("Tron history discovery is not composed")
 	}
 	if strings.TrimSpace(address) == "" {
-		return nil, true, errors.New("Tron history discovery requires an address")
+		return DiscoveryPage{}, errors.New("Tron history discovery requires an address")
 	}
 	page, err := d.client.ListTRXTransfers(ctx, address, 0, 0, offset, limit)
 	if err != nil {
-		return nil, true, err
+		return DiscoveryPage{}, err
 	}
-	positions := make([]int64, 0, len(page.Transfers))
-	for _, transfer := range page.Transfers {
-		if transfer.Block > 0 {
-			positions = append(positions, transfer.Block)
-		}
-	}
-	return positions, exhausted(len(page.Transfers), limit), nil
+	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRXTransfer) int64 { return t.Block }),
+		len(page.Transfers), page.Total, limit), nil
 }
 
 // BlocksForToken is the same walk for one TRC-20 contract.
 func (d *TronscanDiscovery) BlocksForToken(
 	ctx context.Context, address, contract string, offset, limit int,
-) ([]int64, bool, error) {
+) (DiscoveryPage, error) {
 	if d == nil || d.client == nil {
-		return nil, true, errors.New("Tron history discovery is not composed")
+		return DiscoveryPage{}, errors.New("Tron history discovery is not composed")
 	}
 	if strings.TrimSpace(address) == "" || strings.TrimSpace(contract) == "" {
-		return nil, true, errors.New("Tron token discovery requires an address and a contract")
+		return DiscoveryPage{}, errors.New("Tron token discovery requires an address and a contract")
 	}
 	page, err := d.client.ListTRC20Transfers(ctx, address, contract, 0, 0, offset, limit)
 	if err != nil {
-		return nil, true, err
+		return DiscoveryPage{}, err
 	}
-	positions := make([]int64, 0, len(page.Transfers))
-	for _, transfer := range page.Transfers {
-		if transfer.Block > 0 {
-			positions = append(positions, transfer.Block)
+	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRC20Transfer) int64 { return t.Block }),
+		len(page.Transfers), page.Total, limit), nil
+}
+
+func blocksOf[T any](rows []T, block func(T) int64) []int64 {
+	positions := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if height := block(row); height > 0 {
+			positions = append(positions, height)
 		}
 	}
-	return positions, exhausted(len(page.Transfers), limit), nil
+	return positions
+}
+
+// discoveryPage carries the row count and the reported total THROUGH, unjudged.
+// Whether they are consistent is the adapter's decision (verifyWalkCoverage),
+// because only the adapter knows the offset this page started at.
+func discoveryPage(blocks []int64, rows int, total int64, limit int) DiscoveryPage {
+	return DiscoveryPage{
+		Blocks: blocks, Rows: rows, Total: total,
+		Exhausted: exhausted(rows, limit),
+	}
 }
 
 // exhausted reports whether this was the last page.

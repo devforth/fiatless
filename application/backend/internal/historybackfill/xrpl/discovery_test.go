@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -68,7 +69,7 @@ func TestDiscoveryWalksForwardInsideTheGivenRange(t *testing.T) {
 	}
 
 	page, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, earliestLedger, 1000, nil, 50)
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
@@ -86,9 +87,9 @@ func TestDiscoveryWalksForwardInsideTheGivenRange(t *testing.T) {
 		t.Fatalf("ledger_index_max = %v, want the caller's frozen boundary 1000",
 			node.params["ledger_index_max"])
 	}
-	if node.params["ledger_index_min"] != float64(earliestLedger) {
-		t.Fatalf("ledger_index_min = %v, want the node's earliest (%d)",
-			node.params["ledger_index_min"], earliestLedger)
+	if node.params["ledger_index_min"] != float64(testFloorLedger) {
+		t.Fatalf("ledger_index_min = %v, want the configured floor (%d)",
+			node.params["ledger_index_min"], testFloorLedger)
 	}
 	if _, sent := node.params["marker"]; sent {
 		t.Fatal("a first page sent a marker")
@@ -106,7 +107,7 @@ func TestDiscoveryRefusesAnEntryWithNoLedgerIndex(t *testing.T) {
 		t.Fatalf("compose discovery: %v", err)
 	}
 	if _, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, earliestLedger, 1000, nil, 50); err == nil {
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); err == nil {
 		t.Fatal("an entry with no ledger index was accepted")
 	}
 }
@@ -122,7 +123,7 @@ func TestDiscoverySurfacesACommandFailure(t *testing.T) {
 		t.Fatalf("compose discovery: %v", err)
 	}
 	if _, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, earliestLedger, 1000, nil, 50); err == nil {
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); err == nil {
 		t.Fatal("a rejected account_tx read as an empty page, which ends the walk")
 	}
 }
@@ -138,10 +139,39 @@ func TestDiscoveryRefusesAnUnboundedCeiling(t *testing.T) {
 		t.Fatalf("compose discovery: %v", err)
 	}
 	if _, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, earliestLedger, 0, nil, 50); err == nil {
+		context.Background(), walletAddress, testFloorLedger, 0, nil, 50); err == nil {
 		t.Fatal("an unbounded ceiling was accepted")
 	}
 	if _, err := NewNodeDiscovery(server.URL, nil); err == nil {
 		t.Fatal("discovery composed without a rate-limited client")
+	}
+}
+
+// TestDiscoveryBoundsTheResponseBody. A node — or anything proxying for one —
+// can return a body without end. Decoding it straight into memory turns one bad
+// response into an OOM that takes live scanning down with the backfill.
+//
+// The body here is WELL FORMED and merely enormous, which is the only version of
+// this test that proves anything: a truncated body fails to decode whether or
+// not the read is capped, so a malformed fixture would pass against no limit at
+// all.
+func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
+	padding := strings.Repeat("a", maximumResponseBytes)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
+			"transactions": []any{}, "ledger_index_min": 1, "ledger_index_max": 1000,
+			"padding": padding,
+		}})
+	}))
+	defer server.Close()
+
+	discovery, err := NewNodeDiscovery(server.URL, server.Client())
+	if err != nil {
+		t.Fatalf("compose discovery: %v", err)
+	}
+	if _, err := discovery.LedgersForAccount(
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); err == nil {
+		t.Fatal("a body larger than the cap decoded successfully; the read is unbounded")
 	}
 }

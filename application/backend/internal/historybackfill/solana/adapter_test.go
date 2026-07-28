@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,6 +48,13 @@ type stubDiscovery struct {
 	pages map[string][]DiscoveryPage
 	calls []discoveryCall
 	err   error
+	// firstSlot is what the node claims it still retains. The zero value is
+	// genesis, which is what a full archive reports and what the adapter's
+	// default floor demands, so an ordinary fixture proves completeness without
+	// having to say so.
+	firstSlot     int64
+	firstSlotErr  error
+	firstSlotCall int
 }
 
 func (s *stubDiscovery) SlotsForAddress(
@@ -62,6 +70,11 @@ func (s *stubDiscovery) SlotsForAddress(
 	}
 	s.pages[account] = pages[1:]
 	return pages[0], nil
+}
+
+func (s *stubDiscovery) FirstAvailableSlot(context.Context) (int64, error) {
+	s.firstSlotCall++
+	return s.firstSlot, s.firstSlotErr
 }
 
 // stubBlocks records which slots were actually read, which is how the boundary
@@ -521,5 +534,116 @@ func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 			t.Fatalf("activation enqueues %s but no adapter is registered for it; "+
 				"every wallet on this network would stay history_sync_status='pending'", key)
 		}
+	}
+}
+
+// TestAPrunedNodeCannotCompleteAWallet is the completeness proof, and it is the
+// difference between reading a wallet's history and believing you did.
+//
+// getSignaturesForAddress has no searched-range field and no error for exhausted
+// retention. A walk that reaches the bottom of a PRUNED index returns a short
+// page — byte for byte what an address with no older history returns — and the
+// adapter would call that Done. The resulting history_sync_status='completed' is
+// permanent: nothing re-runs a completed job, and every consolidation query
+// treats the flag as proof the address was fully read.
+func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
+	discovery := &stubDiscovery{
+		pages:     map[string][]DiscoveryPage{},
+		firstSlot: 250_000_000,
+	}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_solana_ledger_floor_incomplete" {
+		t.Fatalf("got page %+v err %v, want a history_solana_ledger_floor_incomplete refusal",
+			page, err)
+	}
+	if page.Done {
+		t.Fatal("a pruning RPC completed the wallet")
+	}
+	if safe.Retryable {
+		t.Fatal("retention was scheduled for retry; the same node returns the same " +
+			"answer and the budget expires into a generic exhaustion code")
+	}
+	if !strings.Contains(safe.Error(), "250000000") {
+		t.Fatalf("failure %q does not name the slot the node actually retains from",
+			safe.Error())
+	}
+	// The check reads getFirstAvailableBlock, which is the BLOCK STORE's floor,
+	// and the walk it is vouching for reads the per-address transaction-status
+	// index — a different index with no observable floor. An operator who is told
+	// "retention verified" will provision an archive node's block store and
+	// believe the walk was proven; the message has to say which index was
+	// actually asked, or the refusal misrepresents itself in the one place an
+	// operator reads it.
+	for _, required := range []string{"getSignaturesForAddress", "serves blocks only from slot"} {
+		if !strings.Contains(safe.Error(), required) {
+			t.Fatalf("failure %q does not say %q; it must name the index it read and "+
+				"the one it could not, or it claims a completeness proof it does not have",
+				safe.Error(), required)
+		}
+	}
+}
+
+// TestAnArchiveNodeStillCompletesTheWallet is the other half: the guard must not
+// be a blanket refusal, and it must cost exactly one call rather than one per
+// page.
+func TestAnArchiveNodeStillCompletesTheWallet(t *testing.T) {
+	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("an archive node was refused: %v", err)
+	}
+	if !page.Done {
+		t.Fatal("an exhausted walk on an archive node did not terminate")
+	}
+	if discovery.firstSlotCall != 1 {
+		t.Fatalf("retention was asked %d times, want exactly once per completed job",
+			discovery.firstSlotCall)
+	}
+}
+
+// TestRetentionIsNotAskedBeforeTheWalkEnds. The claim being checked is the JOB's,
+// not the page's, and a bounded backfill must not spend an extra RPC on every
+// delivery re-answering a question about node retention.
+func TestRetentionIsNotAskedBeforeTheWalkEnds(t *testing.T) {
+	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
+		walletAddress: {{Slots: []int64{900}, Next: signature(0x31)}},
+	}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainsolana.Observation]{
+		900: {Position: 900, Hash: blockhash(0x11), BlockTime: time.Now().UTC()},
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, blocks, nil)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if page.Done {
+		t.Fatal("a non-exhausted page terminated the walk")
+	}
+	if discovery.firstSlotCall != 0 {
+		t.Fatalf("retention was asked %d times on a nonterminal page, want none",
+			discovery.firstSlotCall)
+	}
+}
+
+// TestAnUnreachableRetentionAnswerIsRetryable. A node that could not answer at
+// all is a transport failure, not a proven gap: it must come back rather than
+// permanently failing a wallet whose history may be perfectly available.
+func TestAnUnreachableRetentionAnswerIsRetryable(t *testing.T) {
+	discovery := &stubDiscovery{
+		pages:        map[string][]DiscoveryPage{},
+		firstSlotErr: errors.New("connection reset by peer"),
+	}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	_, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || !safe.Retryable {
+		t.Fatalf("got %v, want a retryable provider failure", err)
 	}
 }

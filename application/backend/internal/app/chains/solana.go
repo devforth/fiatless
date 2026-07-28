@@ -64,7 +64,24 @@ type solanaConfig struct {
 	CheckpointMaximumAge   time.Duration `env:"SOLANA_CHECKPOINT_MAXIMUM_AGE, default=10m"`
 	HistoryMaximumAttempts int           `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	HistoryTaskTimeout     time.Duration `env:"SOLANA_HISTORY_TASK_TIMEOUT, default=120s"`
-	History                historybackfill.Config
+	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls, so a large existing address book converges
+	// gradually instead of freezing the lane behind one huge pass.
+	ExistingWalletEnrollmentLimit int `env:"SOLANA_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	// HistoryFloorSlot is the oldest slot whose BLOCKS this deployment's RPC must
+	// still serve before a wallet may be called synchronized. The default of 0
+	// demands a full archive, because a pruning RPC ends a wallet's history walk
+	// with a short page that is indistinguishable from having no history left to
+	// read. An operator running against a pruning endpoint raises it, and that
+	// number is then an explicit statement of how far back this deployment's
+	// imported history reaches.
+	//
+	// It bounds the block store only. getSignaturesForAddress reads a separate
+	// per-address index whose floor no Solana RPC reports, so this setting cannot
+	// prove that index covered the range either — see
+	// historybackfill/solana.Adapter.verifyLedgerFloor.
+	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
+	History          historybackfill.Config
 }
 
 type solanaChain struct {
@@ -78,12 +95,13 @@ type solanaChain struct {
 	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
 	withdrawalWorker *solanaoutbound.Worker
 
-	// The bounded history lane. Both are assigned together in Provision, after
-	// the canonical runtime has provisioned: the boundary a history job freezes
-	// IS that runtime's checkpoint, so there is nothing to enqueue against
-	// before it exists.
-	historyWorker *historybackfill.Worker
-	historyHook   *historybackfill.ActivationEnqueuer
+	// The bounded history lane. All three are assigned together in Provision,
+	// after the canonical runtime has provisioned: the boundary a history job
+	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
+	// against before it exists.
+	historyWorker    *historybackfill.Worker
+	historyHook      *historybackfill.ActivationEnqueuer
+	historyNetworkID uuid.UUID
 }
 
 // Provision composes and provisions the canonical Solana runtime when
@@ -184,7 +202,8 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 		return fmt.Errorf("compose Solana history asset loader: %w", err)
 	}
 	adapter, err := historysolana.NewAdapter(
-		networkID, discovery, source, decoder, assets, historysolana.Config{})
+		networkID, discovery, source, decoder, assets,
+		historysolana.Config{FloorSlot: c.cfg.HistoryFloorSlot})
 	if err != nil {
 		return fmt.Errorf("compose Solana history adapter: %w", err)
 	}
@@ -218,7 +237,7 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 	if err != nil {
 		return fmt.Errorf("compose Solana history activation plan: %w", err)
 	}
-	c.historyWorker, c.historyHook = worker, hook
+	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
 	return nil
 }
 
@@ -233,19 +252,42 @@ func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
 
 // historyTask is the bounded import loop. Nil when no history lane exists, so a
 // deployment without one schedules nothing rather than polling an empty queue.
+//
+// It enrolls pre-cutover wallets as well as draining pages. Without that half,
+// only wallets allocated after this runtime was switched on ever reach
+// history_sync_status = 'completed', and every address that already existed is
+// silently excluded from consolidation for the life of the deployment.
+//
+// The gate is the composed lane rather than the bundle: composeHistory runs only
+// after the bundle provisions, so the two are equivalent in production, and
+// naming the lane lets a test drive this exact closure without inventing a
+// bundle — which would prove nothing about whether the lane is reachable.
 func (c *solanaChain) historyTask() *tasks.Task {
-	if c.bundle == nil || c.historyWorker == nil {
+	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
 		return nil
 	}
 	cycle := c.historyWorker.Config().PollPeriod
+	networks := []uuid.UUID{c.historyNetworkID}
 	return &tasks.Task{
-		Name:       "canonical-solana-history-" + c.bundle.NetworkID().String(),
+		Name:       "canonical-solana-history-" + c.historyNetworkID.String(),
 		Timeout:    c.cfg.HistoryTaskTimeout,
 		CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
-			return c.historyWorker.ProcessNext(ctx)
+			return historybackfill.DrainWithEnrollment(
+				ctx, c.deps.DB, c.historyHook, c.historyWorker,
+				networks, c.enrollmentLimit())
 		},
 	}
+}
+
+// enrollmentLimit keeps the zero value usable: the env default only applies when
+// the process loaded configuration, and a directly constructed chain must not
+// silently enroll nothing.
+func (c *solanaChain) enrollmentLimit() int {
+	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
+		return c.cfg.ExistingWalletEnrollmentLimit
+	}
+	return 100
 }
 
 // buildWithdrawalWorker binds the treasury key and the cluster's send call to

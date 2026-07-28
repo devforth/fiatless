@@ -107,7 +107,7 @@ func newHistoryWorker(t *testing.T, db *gorm.DB, networkID uuid.UUID) *historyba
 	}
 	adapter, err := NewAdapter(networkID, &stubDiscovery{},
 		&stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{}},
-		decoder, Config{})
+		decoder, Config{FloorLedger: testFloorLedger})
 	if err != nil {
 		t.Fatalf("compose the adapter: %v", err)
 	}

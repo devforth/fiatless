@@ -1,0 +1,592 @@
+package chains
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	solanalive "fiatless/internal/chainsync/solana/live"
+	xrpllive "fiatless/internal/chainsync/xrpl/live"
+	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/historybackfill"
+	"fiatless/internal/models"
+	"fiatless/internal/ops"
+	"fiatless/internal/testutil"
+)
+
+// TestExistingWalletsAreEnrolledByTheComposedHistoryTask is the reachability
+// proof for the cutover half of this lane, on the two chains whose history is
+// composed by this package.
+//
+// A deposit address that already existed when a chain's canonical runtime was
+// switched on is enrolled by NOTHING unless the history task does it. New
+// allocations go through the ActivationHook; a pre-cutover wallet has no
+// allocation left to hook. It simply sits at history_sync_status = 'pending'
+// forever, and because every consolidation query requires 'completed', its
+// balance is permanently unsweepable — with no error, no unhealthy task, and no
+// way to tell it apart from a wallet whose history genuinely has not run yet.
+//
+// So this drives the REAL composed task closure. Nothing is injected: the lane
+// is built by the chain module's own composeHistory, the task comes from its own
+// historyTask, and the only stand-in is the node itself, which answers over HTTP.
+func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		// build returns a chain module with its history lane composed for real,
+		// plus the network it was composed for and the pre-cutover wallet.
+		build func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
+	}{
+		{name: "solana", build: composedSolanaHistory},
+		{name: "xrpl", build: composedXRPLHistory},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			task, walletID := testCase.build(t, db)
+
+			ctx := context.Background()
+			// One cycle enrolls the wallet; the next drains its single empty page.
+			// Both go through the same production closure.
+			for cycle := 0; cycle < 4; cycle++ {
+				if err := task(ctx); err != nil {
+					t.Fatalf("history cycle %d: %v", cycle, err)
+				}
+			}
+
+			var deposit models.DepositWallet
+			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+				t.Fatalf("read the deposit wallet: %v", err)
+			}
+			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+				var jobs []models.HistoryBackfillJob
+				_ = db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error
+				t.Fatalf("a pre-cutover wallet is still %q after four history cycles "+
+					"(jobs: %d); every consolidation query requires 'completed', so this "+
+					"address would never be swept and nothing would say so",
+					deposit.HistorySyncStatus, len(jobs))
+			}
+		})
+	}
+}
+
+// TestResumingAFailedWalletReachesTheSameComposedLane closes the operability
+// half. A failed history is otherwise permanent: the wallet's row says 'failed',
+// the worker claims only ('pending','running'), and migration 4's trigger
+// refuses every update to a terminal job. The operator action clears the failure
+// and NOTHING else — this proves the running lane then picks the wallet up on
+// its own, at a new generation, without the operator composing anything.
+//
+// Every state here is reached by the code that reaches it in production. The
+// failure is a real refusal from the adapter (an RPC whose block store starts
+// above the configured floor), written by the worker's own Fail path; the resume
+// is ops.ResumeWalletHistory, the command an operator actually runs. An earlier
+// version of this test hand-wrote history_sync_status='failed' over a wallet
+// whose job had COMPLETED — a pair of rows no writer in this system can produce,
+// and one that happens to be the single arrangement in which the old completion
+// arithmetic worked. It passed while the resume path was broken.
+func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db)
+	ctx := context.Background()
+
+	// A pruning RPC: it serves blocks only from slot 500,000,000, while the lane
+	// is configured (FloorSlot 0) to import from genesis. The adapter refuses the
+	// terminal page, permanently, and the worker writes the failure.
+	ledgerFloor.Store(500_000_000)
+	for cycle := 0; cycle < 4; cycle++ {
+		// The failing cycle returns the failure it persisted; that is the report,
+		// not a broken test.
+		_ = task(ctx)
+	}
+
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
+		t.Fatalf("a wallet whose provider cannot serve its range is %q, want failed",
+			deposit.HistorySyncStatus)
+	}
+	if deposit.HistorySyncFailureCode == nil ||
+		*deposit.HistorySyncFailureCode != "history_solana_ledger_floor_incomplete" {
+		t.Fatalf("failure code = %v, want the adapter's own refusal",
+			deposit.HistorySyncFailureCode)
+	}
+	failedJobs := jobsOf(t, db, walletID)
+	if len(failedJobs) != 1 || failedJobs[0].Status != models.HistoryBackfillJobStatusFailed {
+		t.Fatalf("jobs = %+v, want exactly one genuinely failed generation",
+			jobStatuses(failedJobs))
+	}
+
+	// A failed wallet must NOT be re-enrolled on its own — that would retry a
+	// permanent provider fault forever, unattended.
+	if err := task(ctx); err != nil {
+		t.Fatalf("history cycle over a failed wallet: %v", err)
+	}
+	if jobs := jobsOf(t, db, walletID); len(jobs) != 1 {
+		t.Fatalf("history jobs = %d after a failure, want the lane to leave a failed "+
+			"wallet alone until an operator decides", len(jobs))
+	}
+
+	// The operator provisions an archive node and runs the real command.
+	ledgerFloor.Store(0)
+	if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
+		DepositWalletID: walletID, Operator: "operator",
+		Reason: "archive node provisioned",
+	}); err != nil {
+		t.Fatalf("fiatless history-resume: %v", err)
+	}
+	for cycle := 0; cycle < 4; cycle++ {
+		if err := task(ctx); err != nil {
+			t.Fatalf("history cycle %d after resume: %v", cycle, err)
+		}
+	}
+
+	jobs := jobsOf(t, db, walletID)
+	if len(jobs) != 2 || jobs[1].Generation != 2 {
+		t.Fatalf("jobs = %d, generations %v; a resumed wallet must take a NEW "+
+			"generation because terminal jobs are immutable by trigger",
+			len(jobs), jobGenerations(jobs))
+	}
+	// The failed generation is deliberately still there: it is the evidence of
+	// what went wrong, and it is exactly what the completion arithmetic must not
+	// mistake for unfinished work.
+	if jobs[0].Status != models.HistoryBackfillJobStatusFailed ||
+		jobs[1].Status != models.HistoryBackfillJobStatusCompleted {
+		t.Fatalf("job statuses = %v, want the failed generation preserved and the "+
+			"resumed one completed", jobStatuses(jobs))
+	}
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+		t.Fatalf("a resumed wallet that imported its whole history is %q, want completed; "+
+			"the terminal generation an operator repaired is not unfinished work, and "+
+			"counting it as such leaves the wallet permanently unsweepable with nothing "+
+			"reporting it", deposit.HistorySyncStatus)
+	}
+}
+
+// TestAFailedStreamNeverMarksAWalletSynchronized is the other side of the same
+// arithmetic, and the reason "no job can still make progress" is the wrong
+// question to ask.
+//
+// A wallet with two streams can genuinely reach this state: stream A fails
+// permanently, an operator resumes the wallet, and stream B — still leased from
+// before the failure — finishes afterwards. At that moment the wallet is
+// 'pending' and one of its streams has a terminal failure nobody repaired. If
+// completion asked only whether any job can still make progress, B's success
+// would publish the wallet as fully read while A's history was never imported —
+// and 'completed' is permanent: no job re-runs and every consolidation query
+// treats the flag as proof.
+//
+// Every transition below is a real store call. Two streams on one asset stand in
+// for EVM's native/token pair, which is the shipped shape of a multi-stream
+// chain.
+func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	ctx := context.Background()
+	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	seedHistoryNetwork(t, db, networkID, "solana-streams", "Solana Devnet",
+		models.BlockchainNetwork(models.SolanaDevnet), 9)
+	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
+	seedHistoryCheckpoint(t, db, networkID, solanalive.Stream, solanaTestBlockHash)
+
+	keys := []historybackfill.AdapterKey{
+		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_one"},
+		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_two"},
+	}
+	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+		BlockchainID: networkID, CheckpointStream: solanalive.Stream,
+		CheckpointMaxAge: time.Hour, MaxAttempts: 5,
+		Streams: []historybackfill.StreamPlan{
+			{Provider: keys[0].Provider, Stream: keys[0].Stream,
+				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
+			{Provider: keys[1].Provider, Stream: keys[1].Stream,
+				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("compose a two-stream activation plan: %v", err)
+	}
+	store, err := historybackfill.NewSQLStore(db, refusingPageWriter{})
+	if err != nil {
+		t.Fatalf("compose the history store: %v", err)
+	}
+	if _, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{networkID}, 5); err != nil {
+		t.Fatalf("enroll the wallet: %v", err)
+	}
+	if jobs := jobsOf(t, db, walletID); len(jobs) != 2 {
+		t.Fatalf("enrolled %d streams, want 2", len(jobs))
+	}
+
+	failing, err := store.Claim(ctx, "worker-a", keys, time.Minute)
+	if err != nil {
+		t.Fatalf("claim the first stream: %v", err)
+	}
+	surviving, err := store.Claim(ctx, "worker-b", keys, time.Minute)
+	if err != nil {
+		t.Fatalf("claim the second stream: %v", err)
+	}
+	if err := store.Fail(ctx, *failing, historybackfill.SafeError{
+		Code: "history_test_permanent", PublicMessage: "Provider cannot serve this range.",
+	}); err != nil {
+		t.Fatalf("fail the first stream: %v", err)
+	}
+	if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
+		DepositWalletID: walletID, Operator: "operator", Reason: "investigating",
+	}); err != nil {
+		t.Fatalf("fiatless history-resume: %v", err)
+	}
+	// The stream that was already in flight finishes now, against a wallet the
+	// operator has just put back to 'pending'.
+	if err := store.Complete(ctx, *surviving); err != nil {
+		t.Fatalf("complete the second stream: %v", err)
+	}
+
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
+		t.Fatalf("the wallet is %q while stream %s is terminally failed and was never "+
+			"re-run; every consolidation query would now treat this address as fully "+
+			"read", deposit.HistorySyncStatus, failing.Stream)
+	}
+}
+
+// refusingPageWriter satisfies the store's constructor for tests that drive
+// leasing and completion only. Committing a page through it is a bug, so it says
+// so rather than silently succeeding.
+type refusingPageWriter struct{}
+
+func (refusingPageWriter) WriteHistoryPage(
+	context.Context, *gorm.DB, historybackfill.Job, historybackfill.Page,
+) error {
+	return errors.New("this test must not commit a history page")
+}
+
+func jobsOf(t *testing.T, db *gorm.DB, walletID uuid.UUID) []models.HistoryBackfillJob {
+	t.Helper()
+	var jobs []models.HistoryBackfillJob
+	if err := db.Where("deposit_wallet_id = ?", walletID).
+		Order("generation, stream").Find(&jobs).Error; err != nil {
+		t.Fatalf("read history jobs: %v", err)
+	}
+	return jobs
+}
+
+func jobGenerations(jobs []models.HistoryBackfillJob) []int64 {
+	out := make([]int64, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, job.Generation)
+	}
+	return out
+}
+
+func jobStatuses(jobs []models.HistoryBackfillJob) []string {
+	out := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, string(job.Status))
+	}
+	return out
+}
+
+// composedSolanaHistory composes the Solana history lane through the chain
+// module's own code and returns its real task body, backed by a full archive.
+func composedSolanaHistory(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
+	return task, walletID
+}
+
+// composedSolanaHistoryOnNode also hands back the node's block-store floor, so a
+// test can make the RPC unable to serve the wallet's range and get the adapter's
+// real refusal rather than a hand-written failure row.
+func composedSolanaHistoryOnNode(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
+	t.Helper()
+	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	seedHistoryNetwork(t, db, networkID, "solana-history", "Solana Devnet",
+		models.BlockchainNetwork(models.SolanaDevnet), 9)
+	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
+	seedHistoryCheckpoint(t, db, networkID, solanalive.Stream, solanaTestBlockHash)
+
+	// Slot 0 is a full archive, which is what the default floor demands.
+	ledgerFloor := &atomic.Int64{}
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string `json:"method"`
+			ID     any    `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		result := "[]"
+		if request.Method == "getFirstAvailableBlock" {
+			result = strconv.FormatInt(ledgerFloor.Load(), 10)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`))
+	}))
+	t.Cleanup(node.Close)
+
+	chain := &solanaChain{
+		cfg: solanaConfig{
+			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
+			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
+			History: historybackfill.DefaultConfig(),
+		},
+		deps: Deps{DB: db},
+	}
+	if err := chain.composeHistory(context.Background(), networkID); err != nil {
+		t.Fatalf("compose the Solana history lane: %v", err)
+	}
+	task := chain.historyTask()
+	if task == nil {
+		t.Fatal("the composed Solana history lane produced no task")
+	}
+	return task.Do, walletID, ledgerFloor
+}
+
+// composedXRPLHistory does the same for XRPL.
+func composedXRPLHistory(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	seedHistoryNetwork(t, db, networkID, "xrpl-history", "XRPL Testnet",
+		models.BlockchainNetwork(models.XRPLTestnet), 6)
+	walletID := seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
+	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
+
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string           `json:"method"`
+			Params []map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		// A node holding the whole range answers with the range it was asked for.
+		// Anything narrower is refused by the adapter, which is the point of the
+		// completeness check — see historyxrpl.verifySearchedRange.
+		min, max := float64(1), float64(1000)
+		if len(request.Params) == 1 {
+			if value, ok := request.Params[0]["ledger_index_min"].(float64); ok {
+				min = value
+			}
+			if value, ok := request.Params[0]["ledger_index_max"].(float64); ok {
+				max = value
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
+			"transactions": []any{}, "ledger_index_min": min, "ledger_index_max": max,
+		}})
+	}))
+	t.Cleanup(node.Close)
+
+	chain := &xrplChain{
+		cfg: xrplConfig{
+			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
+			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
+			History: historybackfill.DefaultConfig(),
+		},
+		deps: Deps{DB: db},
+	}
+	if err := chain.composeHistory(context.Background(), networkID); err != nil {
+		t.Fatalf("compose the XRPL history lane: %v", err)
+	}
+	task := chain.historyTask()
+	if task == nil {
+		t.Fatal("the composed XRPL history lane produced no task")
+	}
+	return task.Do, walletID
+}
+
+const (
+	solanaTestAddress   = "6dmNQ5jwLeLk5REvio1JcMshcbvkYMwy26sJ8pbkvStu"
+	solanaTestBlockHash = "3S6nb9RfjNAamP4dNCcVBSGF9M2gGqoHTkQPzGuvSMke"
+	xrplTestAddress     = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+	xrplTestLedgerHash  = "0x1a00000000000000000000000000000000000000000000000000000000000000"
+)
+
+// seedHistoryNetwork writes the durable half a composed history lane reads: the
+// network, an activated allowlist revision, its native asset, and the
+// confirmation policy the canonical writer refuses every batch without.
+func seedHistoryNetwork(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
+	code, name string, network models.BlockchainNetwork, decimals int,
+) {
+	t.Helper()
+	now := time.Now().UTC().Add(-time.Second)
+	coinID, chainID, assetID := uuid.New(), uuid.New(), uuid.New()
+	symbol := strings.ToUpper(code[:3])
+	if err := db.Omit(clause.Associations).Create(&models.Coin{
+		ID: coinID, Code: code + "-" + uuid.NewString(), Name: name,
+		Symbol: symbol, IsActive: true, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed coin: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.Chain{
+		ID: chainID, Code: code + "-" + uuid.NewString(), Name: name,
+		Symbol: symbol, NativeCoinID: &coinID, IsActive: true, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed chain: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
+		ID: networkID, ChainID: chainID, Name: name, Symbol: symbol,
+		Network: network, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed blockchain: %v", err)
+	}
+	// A revision is IMMUTABLE once written, so the asset has to be listed in the
+	// manifest from the start: the canonical writer refuses any effect whose
+	// asset is absent from it, and an empty manifest cannot be repaired later.
+	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
+		BlockchainID: networkID, Revision: 1,
+		Manifest:   datatypes.JSON(nativeManifest(assetID, decimals)),
+		AssetCount: 1, ContentHash: "sha256:history-" + networkID.String(),
+		CreatedBy: "history-enrollment-test", ActivatedAt: now, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed allowlist revision: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
+		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: "native",
+		Standard: models.AssetStandardNative, AmountModel: "atomic_integer",
+		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
+		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed native asset: %v", err)
+	}
+	verified := int64(1)
+	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
+		ChainAssetID: assetID, BlockchainID: networkID,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		AllowlistRevision: 1, VerifiedPosition: &verified,
+		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+	}).Error; err != nil {
+		t.Fatalf("seed asset state: %v", err)
+	}
+	policyID := uuid.New()
+	required := int64(1)
+	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
+		ID: policyID, BlockchainID: networkID, Version: 1,
+		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
+		CreatedBy: "history-enrollment-test", ChangeReason: "history enrollment fixture",
+		ActivatedAt: now, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed confirmation policy: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
+		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
+		ActivatedBy:      "history-enrollment-test",
+		ActivationReason: "history enrollment fixture",
+		ActivatedAt:      now, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed confirmation policy head: %v", err)
+	}
+}
+
+// seedActiveDepositWallet writes a wallet in the state a pre-cutover address is
+// actually in: ACTIVE, with an address, and history never started.
+func seedActiveDepositWallet(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, addressType, address string,
+) uuid.UUID {
+	t.Helper()
+	now := time.Now().UTC()
+	walletID, metaID := uuid.New(), uuid.New()
+	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
+		ID: metaID, MainWallet: address, BlockchainID: networkID,
+	}).Error; err != nil {
+		t.Fatalf("seed wallet meta: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.Wallet{
+		ID: walletID, Address: address, MetaID: metaID, Index: 1,
+		DerivationPath: "m/44'/0'/0'/0/1",
+	}).Error; err != nil {
+		t.Fatalf("seed wallet: %v", err)
+	}
+	attachedWalletID, actualType, actualAddress := walletID, addressType, address
+	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
+		ID: walletID, ProjectID: admissionProjectID, BlockchainID: networkID,
+		ExternalID: "history-" + walletID.String(), RequestedAddressType: addressType,
+		ActualAddressType: &actualType, Address: &actualAddress, WalletID: &attachedWalletID,
+		Status:            models.DepositWalletStatusActive,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		MaxAttempts:       5, CompletedAt: &now,
+		RequestedBy: "history-enrollment-test", CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed deposit wallet: %v", err)
+	}
+	var asset struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+	if err := db.Raw(`
+		SELECT id FROM chain_assets WHERE blockchain_id = ? AND asset_key = 'native'
+	`, networkID).Scan(&asset).Error; err != nil || asset.ID == uuid.Nil {
+		t.Fatalf("read the seeded native asset: %v", err)
+	}
+	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
+		DepositWalletID: walletID, BlockchainID: networkID,
+		ChainAssetID: asset.ID, AllowlistRevision: 1, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("seed requested asset: %v", err)
+	}
+	return walletID
+}
+
+// seedHistoryCheckpoint stands in for the canonical scanner. Enrollment refuses
+// a stale, halted or unversioned checkpoint, so these are the values a healthy
+// scanner would have written.
+func seedHistoryCheckpoint(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, stream, hash string,
+) {
+	t.Helper()
+	now := time.Now().UTC()
+	blockHash := hash
+	position := int64(1000)
+	lag := int64(0)
+	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
+		ID: uuid.New(), BlockchainID: networkID, Stream: stream,
+		NextPosition: position + 1, LastBlockHash: &blockHash, AllowlistRevision: 1,
+		Version: 1, ObservedPosition: &position, ObservedHash: &blockHash,
+		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,
+		ScannerStale: false, ScannerLag: &lag,
+	}).Error; err != nil {
+		t.Fatalf("seed live checkpoint: %v", err)
+	}
+}
+
+// nativeManifest is the runtime allowlist entry for one native asset. It is the
+// full shape rather than a stub: runtimeassets decodes the manifest with
+// DisallowUnknownFields and refuses an entry missing any of these, so a
+// shorthand fixture fails inside the loader with a message about the allowlist
+// rather than anywhere near what a test is asserting.
+func nativeManifest(assetID uuid.UUID, decimals int) []byte {
+	entry := map[string]any{
+		"asset_id":     assetID.String(),
+		"asset_key":    "native",
+		"standard":     string(models.AssetStandardNative),
+		"amount_model": "atomic_integer",
+		"decimals":     decimals,
+		"identity":     map[string]any{"kind": "native"},
+	}
+	encoded, err := json.Marshal([]any{entry})
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}

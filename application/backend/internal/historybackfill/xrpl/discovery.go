@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -39,14 +40,28 @@ func NewNodeDiscovery(nodeURL string, client *http.Client) (*NodeDiscovery, erro
 	return &NodeDiscovery{url: strings.TrimSpace(nodeURL), client: client}, nil
 }
 
+// maximumResponseBytes bounds one account_tx body. It matches the Tronscan
+// client's ceiling and is orders of magnitude above the largest page this
+// adapter can ask for.
+const maximumResponseBytes = 32 << 20
+
 // accountTxResult is the `result` object of an account_tx response.
 type accountTxResult struct {
 	Transactions []accountTxEntry `json:"transactions"`
 	// Marker is absent on the last page of a range.
-	Marker       json.RawMessage `json:"marker"`
-	Status       string          `json:"status"`
-	Error        string          `json:"error"`
-	ErrorMessage string          `json:"error_message"`
+	Marker json.RawMessage `json:"marker"`
+	// LedgerIndexMin/Max are the range the server ACTUALLY searched, which is not
+	// necessarily the range that was asked for: rippled clamps the query to the
+	// ledgers it holds and reports the clamp here rather than failing. They are
+	// the only completeness evidence this command offers, and reading them is the
+	// difference between "the account has no older history" and "this node does
+	// not have the older history" — two answers that are otherwise identical on
+	// the wire and one of which silently marks a funded wallet synchronized.
+	LedgerIndexMin int64  `json:"ledger_index_min"`
+	LedgerIndexMax int64  `json:"ledger_index_max"`
+	Status         string `json:"status"`
+	Error          string `json:"error"`
+	ErrorMessage   string `json:"error_message"`
 }
 
 // accountTxEntry is deliberately the smallest possible view of one transaction.
@@ -121,8 +136,10 @@ func (d *NodeDiscovery) LedgersForAccount(
 			result.Error, result.ErrorMessage)
 	}
 	page := DiscoveryPage{
-		Ledgers: make([]int64, 0, len(result.Transactions)),
-		Marker:  result.Marker,
+		Ledgers:     make([]int64, 0, len(result.Transactions)),
+		Marker:      result.Marker,
+		SearchedMin: result.LedgerIndexMin,
+		SearchedMax: result.LedgerIndexMax,
 	}
 	for index, entry := range result.Transactions {
 		ledger := entry.ledger()
@@ -169,7 +186,14 @@ func (d *NodeDiscovery) call(ctx context.Context, method string, params map[stri
 	envelope := struct {
 		Result json.RawMessage `json:"result"`
 	}{}
-	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+	// Bounded, like every other provider read in this repository: a node or a
+	// proxy in front of it can stream an arbitrarily large body, and decoding it
+	// straight into memory turns one bad response into an OOM that takes the
+	// whole process — live scanning included — down with it. 32 MiB is the same
+	// ceiling the Tronscan client uses, and it is orders of magnitude above the
+	// largest 400-entry account_tx page.
+	if err := json.NewDecoder(io.LimitReader(response.Body, maximumResponseBytes)).
+		Decode(&envelope); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
 	}
 	if len(envelope.Result) == 0 {

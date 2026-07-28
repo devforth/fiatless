@@ -61,19 +61,29 @@ const (
 	defaultPageSize = 100
 	maximumPageSize = 400
 
-	// earliestLedger is account_tx's "as far back as this node has". A history
-	// job asks for the whole available past, which is the entire point of the
-	// lane: an imported address may already carry transactions the forward-only
-	// scanner will never revisit.
-	earliestLedger int64 = -1
+	// MainnetFloorLedger is the oldest ledger version that exists on the XRP
+	// Ledger mainnet at all: ledgers 1-32569 were lost in 2012 and no server can
+	// serve them. It is therefore the strongest floor a mainnet deployment can
+	// demand, and demanding anything lower would fail against a perfect archive.
+	MainnetFloorLedger int64 = 32570
+	// DefaultFloorLedger is the floor for a network whose whole history is
+	// available from its first ledger.
+	DefaultFloorLedger int64 = 1
 )
 
 // DiscoveryPage is one page of the forward walk over an account's transaction
 // index. Marker is rippled's opaque resume token, absent on the last page of a
 // range.
+//
+// SearchedMin/SearchedMax are the range the SERVER reports having searched.
+// They exist because "no more pages" and "this node pruned the rest" arrive on
+// the wire as the same empty answer, and only the server's own account of the
+// range it covered separates them.
 type DiscoveryPage struct {
-	Ledgers []int64
-	Marker  json.RawMessage
+	Ledgers     []int64
+	Marker      json.RawMessage
+	SearchedMin int64
+	SearchedMax int64
 }
 
 // Discovery is the node capability this adapter needs: which ledgers has an
@@ -102,6 +112,18 @@ type LedgerSource interface {
 
 type Config struct {
 	PageSize int
+	// FloorLedger is the oldest ledger this deployment asserts its node can
+	// serve, and it is the completeness contract of the whole lane: the walk is
+	// issued against [FloorLedger, H] and every response must report having
+	// searched at least that range. A pruning node clamps the range instead of
+	// erroring, so without this the lane would drain, find nothing older than the
+	// node's retention window, and mark the wallet 'completed' — a permanent,
+	// silent claim to have read history it never saw.
+	//
+	// Zero is refused rather than defaulted. The right value is a property of the
+	// network and of the node an operator provisioned, and guessing it here would
+	// reintroduce exactly the unproven assumption this field exists to remove.
+	FloorLedger int64
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -111,6 +133,12 @@ func (c Config) withDefaults() (Config, error) {
 	if c.PageSize < 1 || c.PageSize > maximumPageSize {
 		return Config{}, fmt.Errorf(
 			"XRPL history page size must be between 1 and %d", maximumPageSize)
+	}
+	if c.FloorLedger <= 0 {
+		return Config{}, errors.New(
+			"XRPL history requires a positive floor ledger: it is the range the node " +
+				"must prove it searched, and without one a pruned node completes wallets " +
+				"whose older history was never read")
 	}
 	return c, nil
 }
@@ -236,10 +264,18 @@ func (a *Adapter) fetchPage(
 				state.Max, boundary.Position))
 	}
 
+	if a.config.FloorLedger > boundary.Position {
+		return historybackfill.Page{}, permanentFailure("history_xrpl_floor_above_boundary",
+			fmt.Errorf("configured floor ledger %d is above the frozen boundary %d",
+				a.config.FloorLedger, boundary.Position))
+	}
 	discovered, err := a.discovery.LedgersForAccount(
-		ctx, job.Address, earliestLedger, boundary.Position, state.Marker, a.config.PageSize)
+		ctx, job.Address, a.config.FloorLedger, boundary.Position, state.Marker, a.config.PageSize)
 	if err != nil {
 		return historybackfill.Page{}, providerCall(err)
+	}
+	if err := verifySearchedRange(discovered, a.config.FloorLedger, boundary.Position); err != nil {
+		return historybackfill.Page{}, err
 	}
 	// Defence in depth against a node that ignores ledger_index_max. Live
 	// scanning owns everything from H+1, so importing above it would read a
@@ -287,6 +323,35 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, permanentFailure("history_xrpl_cursor_encoding_failed", err)
 	}
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
+}
+
+// verifySearchedRange turns the server's own account of what it read into a
+// refusal, and it is the difference between a proof and a proxy.
+//
+// account_tx does not fail when it cannot serve the range it was given: it
+// silently narrows the search to the ledgers the server holds and reports the
+// narrowed bounds. The page that comes back from a pruned node is therefore
+// indistinguishable from the last page of a complete walk — same shape, no
+// marker, no error — and accepting it marks the wallet 'completed' having never
+// read the history it claims to have imported. That claim is permanent: nothing
+// re-runs a completed job, and every consolidation query trusts the flag.
+//
+// A missing range is refused too, rather than assumed complete. A proxy or a
+// server that omits the fields has told us nothing, and "told us nothing" must
+// not read as "told us it was fine".
+func verifySearchedRange(page DiscoveryPage, floor, boundary int64) error {
+	if page.SearchedMin <= 0 || page.SearchedMax <= 0 {
+		return permanentFailure("history_xrpl_range_unproven",
+			fmt.Errorf("XRPL account_tx reported no searched range for [%d, %d]", floor, boundary))
+	}
+	if page.SearchedMin > floor || page.SearchedMax < boundary {
+		return permanentFailure("history_xrpl_range_incomplete",
+			fmt.Errorf(
+				"XRPL node searched ledgers [%d, %d] but this wallet's history needs [%d, %d]; "+
+					"the node does not hold the whole range",
+				page.SearchedMin, page.SearchedMax, floor, boundary))
+	}
+	return nil
 }
 
 // isAbsentMarker reports the two wire spellings of "this was the last page".

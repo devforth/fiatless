@@ -92,8 +92,17 @@ type DiscoveryPage struct {
 // number, never through a `before` signature — the boundary is a slot and a
 // signature cannot express "at or below slot H" without first reading the very
 // history this walk is trying to bound.
+//
+// FirstAvailableSlot is a PARTIAL completeness statement, and the limit matters:
+// it is the floor of the node's block store (getFirstAvailableBlock), which is a
+// different index from the per-address transaction-status index that
+// SlotsForAddress reads. Solana's JSON-RPC exposes no retention statement for
+// that second index at all, so the strongest honest claim is "this node can
+// serve the blocks in the range", never "this node indexed every transaction in
+// the range by address". See verifyLedgerFloor for what that leaves unproven.
 type Discovery interface {
 	SlotsForAddress(ctx context.Context, address, before string, limit int) (DiscoveryPage, error)
+	FirstAvailableSlot(ctx context.Context) (int64, error)
 }
 
 // BlockSource produces the observations for one slot. *chainsolana.RPCSource
@@ -116,6 +125,21 @@ type AssetLoader interface {
 
 type Config struct {
 	PageSize int
+	// FloorSlot is the oldest slot this deployment asserts its node can serve.
+	// A walk is refused as incomplete unless the node's own first available
+	// BLOCK is at or below it.
+	//
+	// The zero value is genesis, and it is deliberately the strictest setting
+	// rather than an "unset" sentinel: a deployment that has thought about
+	// nothing gets the answer that is safe, which is "prove you kept everything".
+	// An operator running against a pruning RPC raises it, which is a recorded
+	// statement that this deployment's imported history begins there and not
+	// before.
+	//
+	// It bounds the block store only. The address index this adapter walks has no
+	// observable floor — verifyLedgerFloor says exactly what that does and does
+	// not establish.
+	FloorSlot int64
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -125,6 +149,9 @@ func (c Config) withDefaults() (Config, error) {
 	if c.PageSize < 1 || c.PageSize > maximumPageSize {
 		return Config{}, fmt.Errorf(
 			"Solana history page size must be between 1 and %d", maximumPageSize)
+	}
+	if c.FloorSlot < 0 {
+		return Config{}, errors.New("Solana history floor slot cannot be negative")
 	}
 	return c, nil
 }
@@ -298,6 +325,9 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, permanentFailure("history_solana_batch_invalid", err)
 	}
 	if done {
+		if err := a.verifyLedgerFloor(ctx); err != nil {
+			return historybackfill.Page{}, err
+		}
 		// A terminal page must not advance the cursor — the worker compares it
 		// against the previous one and a terminal page is allowed to repeat.
 		return historybackfill.Page{
@@ -306,6 +336,55 @@ func (a *Adapter) fetchPage(
 		}, nil
 	}
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
+}
+
+// verifyLedgerFloor runs at the one moment the completeness claim is made — the
+// terminal page — and refuses to make it on a node whose ledger provably starts
+// too late. It is named for the index it actually reads, because it does not
+// prove what this lane would like proven, and a check called verifyRetention
+// reads as though it did.
+//
+// WHAT IT PROVES: getFirstAvailableBlock is the floor of the node's BLOCK STORE.
+// If that floor is above FloorSlot, this node cannot serve the range the
+// deployment says its history covers, so a walk that just reported "no more
+// history" cannot possibly have read it, and the terminal page is refused.
+//
+// WHAT IT DOES NOT PROVE: that getSignaturesForAddress enumerated the whole
+// range. That call reads the per-address transaction-status index, which is a
+// SEPARATE index with a separate lifetime — an RPC provider can serve blocks
+// from slot N while indexing addresses only from far later, and a node that
+// pruned or never built the address index answers a walk off its end with a
+// SHORT PAGE, byte for byte the same answer an address with no older history
+// gives. Solana's JSON-RPC offers no way to ask that index how far back it goes,
+// so the ambiguity survives this check and there is nothing here that closes it.
+// The residual risk is a wallet marked 'completed' whose oldest deposits were
+// never indexed by the node that answered — which is why the failure message
+// below names the index it could not interrogate rather than implying the walk
+// was verified.
+//
+// It is checked once per job rather than per page because the claim being
+// verified is the job's, not the page's, and a bounded backfill should not spend
+// an extra RPC on every delivery to re-answer a question about node retention.
+func (a *Adapter) verifyLedgerFloor(ctx context.Context) error {
+	first, err := a.discovery.FirstAvailableSlot(ctx)
+	if err != nil {
+		return providerCall(err)
+	}
+	if first < 0 {
+		return permanentFailure("history_solana_ledger_floor_unproven",
+			fmt.Errorf("Solana node reported first available block %d", first))
+	}
+	if first > a.config.FloorSlot {
+		return permanentFailure("history_solana_ledger_floor_incomplete",
+			fmt.Errorf(
+				"Solana node serves blocks only from slot %d but this lane must read "+
+					"from slot %d, so this walk cannot have covered its range; note that "+
+					"even an in-range block store does not establish that "+
+					"getSignaturesForAddress indexed the range, which no Solana RPC "+
+					"can be asked",
+				first, a.config.FloorSlot))
+	}
+	return nil
 }
 
 // discover asks the node's signature index for one page of the current walk.

@@ -64,14 +64,36 @@ const (
 	phaseTRC20 = "trc20"
 )
 
+// DiscoveryPage is one page of the offset walk over one Tronscan endpoint.
+//
+// Rows and Total are the completeness evidence and are why this is a struct
+// rather than the ([]int64, bool) it used to be. Exhausted is a SHORT PAGE,
+// which is Tronscan's own claim to have run out — the identical answer a
+// truncating endpoint gives — and a claim is not a proof. Total is the row
+// count Tronscan independently reports for the same query, so the two can
+// disagree, and that disagreement is the only thing this adapter can hold the
+// provider to. See verifyWalkCoverage.
+type DiscoveryPage struct {
+	Blocks []int64
+	// Rows is how many transfer rows the endpoint returned, which is NOT
+	// len(Blocks): a row carrying no block number is dropped from Blocks but
+	// still occupies a position in the offset walk, and counting the filtered
+	// slice would understate how far the walk has actually reached.
+	Rows int
+	// Total is the number of rows Tronscan says exist for this query.
+	Total int64
+	// Exhausted reports that this was the last page.
+	Exhausted bool
+}
+
 // Discovery is the Tronscan capability this adapter needs: which blocks has an
 // address appeared in. Bounded by nothing but the page offset — the frozen
 // boundary is applied here, on block height, never through Tronscan's
 // timestamp filter, because a millisecond range cannot express "at or below
 // block H".
 type Discovery interface {
-	BlocksForAddress(ctx context.Context, address string, offset, limit int) ([]int64, bool, error)
-	BlocksForToken(ctx context.Context, address, contract string, offset, limit int) ([]int64, bool, error)
+	BlocksForAddress(ctx context.Context, address string, offset, limit int) (DiscoveryPage, error)
+	BlocksForToken(ctx context.Context, address, contract string, offset, limit int) (DiscoveryPage, error)
 }
 
 // BlockSource produces the observations for one block. *chaintron.RPCSource
@@ -228,17 +250,25 @@ func (a *Adapter) fetchPage(
 	contracts := append([]string(nil), snapshot.Contracts...)
 	sort.Strings(contracts)
 
-	positions, exhausted, err := a.discover(ctx, job.Address, contracts, state)
+	discovered, err := a.discover(ctx, job.Address, contracts, state)
 	if err != nil {
 		return historybackfill.Page{}, err
+	}
+	// Checked the moment Tronscan claims this walk is over, and only then: an
+	// unexhausted page makes no completeness claim, and a mid-walk row count is
+	// allowed to move under an offset pager.
+	if discovered.Exhausted {
+		if err := verifyWalkCoverage(state, discovered); err != nil {
+			return historybackfill.Page{}, err
+		}
 	}
 
 	// The boundary is applied HERE, on block height, and it is the only place
 	// it is applied. Anything above it belongs to live scanning, which owns
 	// everything from H+1 — importing it would double-count against the very
 	// scanner this backfill was bounded to hand off to.
-	kept := positions[:0]
-	for _, position := range positions {
+	kept := discovered.Blocks[:0]
+	for _, position := range discovered.Blocks {
 		if position >= 0 && position <= boundary.Position {
 			kept = append(kept, position)
 		}
@@ -249,7 +279,7 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, err
 	}
 
-	next, done := advanceCursor(state, len(contracts), a.config.PageSize, exhausted)
+	next, done := advanceCursor(state, len(contracts), a.config.PageSize, discovered.Exhausted)
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return historybackfill.Page{}, permanentFailure("history_tron_cursor_encoding_failed", err)
@@ -272,25 +302,70 @@ func (a *Adapter) fetchPage(
 // discover asks Tronscan for one page of the current phase.
 func (a *Adapter) discover(
 	ctx context.Context, address string, contracts []string, state cursor,
-) ([]int64, bool, error) {
+) (DiscoveryPage, error) {
 	switch state.Phase {
 	case phaseTRX:
-		positions, exhausted, err := a.discovery.BlocksForAddress(
+		page, err := a.discovery.BlocksForAddress(
 			ctx, address, state.Offset, a.config.PageSize)
-		return positions, exhausted, providerCall(err)
+		return page, providerCall(err)
 	case phaseTRC20:
 		if state.AssetIndex >= len(contracts) {
 			// Nothing left to walk. Not an error: an allowlist with no TRC-20
-			// assets is an ordinary configuration.
-			return nil, true, nil
+			// assets is an ordinary configuration. Nothing was asked, so nothing
+			// is claimed and the coverage check below has nothing to disagree with.
+			return DiscoveryPage{Exhausted: true}, nil
 		}
-		positions, exhausted, err := a.discovery.BlocksForToken(
+		page, err := a.discovery.BlocksForToken(
 			ctx, address, contracts[state.AssetIndex], state.Offset, a.config.PageSize)
-		return positions, exhausted, providerCall(err)
+		return page, providerCall(err)
 	default:
-		return nil, true, permanentFailure("history_tron_cursor_invalid",
+		return DiscoveryPage{Exhausted: true}, permanentFailure("history_tron_cursor_invalid",
 			fmt.Errorf("unknown phase %q", state.Phase))
 	}
+}
+
+// verifyWalkCoverage holds Tronscan to its own row count, and it is the whole
+// difference between this walk being proven and being taken on trust.
+//
+// A finished walk is signalled by a SHORT PAGE, which is the provider saying
+// "that is all there is". It is exactly what a truncating endpoint returns too,
+// and Tronscan truncates for reasons that have nothing to do with the address:
+// its `start` offset is capped, and any proxy or degraded shard in front of it
+// can return fewer rows than it holds. Both spellings of "no more" are
+// byte-identical, and accepting the wrong one marks the wallet
+// history_sync_status='completed' — permanent, since nothing re-runs a completed
+// job and all six consolidation queries treat the flag as proof the address was
+// read to its beginning. The oldest deposits simply never exist.
+//
+// The one thing the endpoint offers that can CONTRADICT that claim is `total`,
+// the row count it reports for the same query. It is still Tronscan's word, as
+// XRPL's searched range is still rippled's word — the proof is that it is a
+// SECOND, independent statement, so a truncated page and an honest count
+// disagree, and the disagreement is visible here.
+//
+// A silent count is refused rather than assumed complete, for the reason a
+// missing XRPL searched range is: an endpoint that reported nothing has told us
+// nothing, and "told us nothing" must not read as "told us it was fine".
+func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
+	// Tronscan's `start` is a ROW offset, so this is the row the walk has
+	// reached — not a count of the blocks kept, which drops rows and would
+	// understate coverage against `total`.
+	consumed := int64(state.Offset) + int64(page.Rows)
+	if page.Total < 0 || (consumed > 0 && page.Total == 0) {
+		return permanentFailure("history_tron_coverage_unproven",
+			fmt.Errorf(
+				"Tronscan ended the %s walk after %d row(s) but reported a total of %d; "+
+					"without a row count this walk cannot be told apart from a truncated one",
+				state.Phase, consumed, page.Total))
+	}
+	if consumed < page.Total {
+		return permanentFailure("history_tron_coverage_incomplete",
+			fmt.Errorf(
+				"Tronscan reports %d row(s) for this %s walk but ended it at row %d; "+
+					"the remaining history was never offered, so this wallet has not been read",
+				page.Total, state.Phase, consumed))
+	}
+	return nil
 }
 
 // advanceCursor moves through TRX, then every token, then terminates.

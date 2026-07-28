@@ -88,3 +88,45 @@ func TestRateLimitErrorIsTyped(t *testing.T) {
 		t.Fatalf("error leaks api key: %q", err)
 	}
 }
+
+// TestBothListersAskForTheirTotal.
+//
+// History proves a Tronscan walk covered its range by holding the endpoint to
+// its own reported total, and Tronscan omits `total` unless `count=true` is
+// sent. The TRC-20 lister always sent it; the TRX one did not, so every native
+// walk would have reported total 0 and been refused as unproven — history dead
+// for TRX, with a message blaming the provider.
+func TestBothListersAskForTheirTotal(t *testing.T) {
+	for _, probe := range []struct {
+		name string
+		call func(*Client) error
+	}{
+		{"trx", func(c *Client) error {
+			_, err := c.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+			return err
+		}},
+		{"trc20", func(c *Client) error {
+			_, err := c.ListTRC20Transfers(context.Background(), "TTest", "TContract", 0, 0, 0, 10)
+			return err
+		}},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			var asked string
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					asked = r.URL.Query().Get("count")
+					_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
+				}))
+			defer server.Close()
+
+			client := NewClient(server.URL, "", 0, nil)
+			if err := probe.call(client); err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			if asked != "true" {
+				t.Fatalf("count=%q, want true; without it Tronscan omits the total the "+
+					"coverage proof reads", asked)
+			}
+		})
+	}
+}

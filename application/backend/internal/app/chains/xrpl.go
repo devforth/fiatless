@@ -61,7 +61,17 @@ type xrplConfig struct {
 	CheckpointMaximumAge   time.Duration `env:"XRPL_CHECKPOINT_MAXIMUM_AGE, default=10m"`
 	HistoryMaximumAttempts int           `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	HistoryTaskTimeout     time.Duration `env:"XRPL_HISTORY_TASK_TIMEOUT, default=120s"`
-	History                historybackfill.Config
+	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls, so a large existing address book converges
+	// gradually instead of freezing the lane behind one huge pass.
+	ExistingWalletEnrollmentLimit int `env:"XRPL_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	// HistoryFloorLedger is the oldest ledger this deployment claims its node can
+	// serve. account_tx answers with the range it ACTUALLY searched, and the
+	// adapter refuses to call a wallet synchronized when that range starts above
+	// this floor — see historyxrpl.Config.FloorLedger for why a short page is not
+	// proof of completeness. Zero takes the network default.
+	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
+	History            historybackfill.Config
 }
 
 type xrplChain struct {
@@ -75,12 +85,13 @@ type xrplChain struct {
 	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
 	withdrawalWorker *xrploutbound.Worker
 
-	// The bounded history lane. Both are assigned together in Provision, after
-	// the canonical runtime has provisioned: the boundary a history job freezes
-	// IS that runtime's checkpoint, so there is nothing to enqueue against
-	// before it exists.
-	historyWorker *historybackfill.Worker
-	historyHook   *historybackfill.ActivationEnqueuer
+	// The bounded history lane. All three are assigned together in Provision,
+	// after the canonical runtime has provisioned: the boundary a history job
+	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
+	// against before it exists.
+	historyWorker    *historybackfill.Worker
+	historyHook      *historybackfill.ActivationEnqueuer
+	historyNetworkID uuid.UUID
 }
 
 // Provision composes and provisions the canonical XRPL runtime when
@@ -185,7 +196,8 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 		return fmt.Errorf("compose XRPL history ledger source: %w", err)
 	}
 	adapter, err := historyxrpl.NewAdapter(
-		networkID, discovery, source, decoder, historyxrpl.Config{})
+		networkID, discovery, source, decoder,
+		historyxrpl.Config{FloorLedger: c.historyFloorLedger()})
 	if err != nil {
 		return fmt.Errorf("compose XRPL history adapter: %w", err)
 	}
@@ -219,7 +231,7 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 	if err != nil {
 		return fmt.Errorf("compose XRPL history activation plan: %w", err)
 	}
-	c.historyWorker, c.historyHook = worker, hook
+	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
 	return nil
 }
 
@@ -234,19 +246,62 @@ func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
 
 // historyTask is the bounded import loop. Nil when no history lane exists, so a
 // deployment without one schedules nothing rather than polling an empty queue.
+//
+// It enrolls pre-cutover wallets as well as draining pages. Without that half,
+// only wallets allocated after this runtime was switched on ever reach
+// history_sync_status = 'completed', and every address that already existed is
+// silently excluded from consolidation for the life of the deployment.
+//
+// The gate is the composed lane rather than the bundle: composeHistory runs only
+// after the bundle provisions, so the two are equivalent in production, and
+// naming the lane lets a test drive this exact closure without inventing a
+// bundle — which would prove nothing about whether the lane is reachable.
 func (c *xrplChain) historyTask() *tasks.Task {
-	if c.bundle == nil || c.historyWorker == nil {
+	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
 		return nil
 	}
 	cycle := c.historyWorker.Config().PollPeriod
+	networks := []uuid.UUID{c.historyNetworkID}
 	return &tasks.Task{
-		Name:       "canonical-xrpl-history-" + c.bundle.NetworkID().String(),
+		Name:       "canonical-xrpl-history-" + c.historyNetworkID.String(),
 		Timeout:    c.cfg.HistoryTaskTimeout,
 		CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
-			return c.historyWorker.ProcessNext(ctx)
+			return historybackfill.DrainWithEnrollment(
+				ctx, c.deps.DB, c.historyHook, c.historyWorker,
+				networks, c.enrollmentLimit())
 		},
 	}
+}
+
+// historyFloorLedger is the oldest ledger this deployment's node must prove it
+// searched before a wallet may be called synchronized.
+//
+// Mainnet's floor is a fact of the network rather than a preference: ledgers
+// 1-32569 were lost in 2012, so 32570 is the oldest ledger any server can hold
+// and an archive node reports exactly it. Other networks are reset periodically
+// and start again at 1; an operator running against a node that was provisioned
+// after a reset raises XRPL_HISTORY_FLOOR_LEDGER to that node's earliest
+// available ledger, which is a deliberate, recorded statement about how far back
+// this deployment's history actually reaches.
+func (c *xrplChain) historyFloorLedger() int64 {
+	if c.cfg.HistoryFloorLedger > 0 {
+		return c.cfg.HistoryFloorLedger
+	}
+	if c.cfg.Mode == config.ModeMainnet {
+		return historyxrpl.MainnetFloorLedger
+	}
+	return historyxrpl.DefaultFloorLedger
+}
+
+// enrollmentLimit keeps the zero value usable: the env default only applies when
+// the process loaded configuration, and a directly constructed chain must not
+// silently enroll nothing.
+func (c *xrplChain) enrollmentLimit() int {
+	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
+		return c.cfg.ExistingWalletEnrollmentLimit
+	}
+	return 100
 }
 
 // buildWithdrawalWorker binds the treasury account and rippled's submit call to

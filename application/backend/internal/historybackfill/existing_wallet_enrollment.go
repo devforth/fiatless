@@ -137,6 +137,7 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			      FROM history_backfill_jobs AS history
 			      WHERE history.deposit_wallet_id = wallet.id
 			        AND history.job_protocol = 1
+			        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 			  )
 			ORDER BY wallet.created_at, wallet.id
 			FOR UPDATE OF wallet SKIP LOCKED
@@ -152,11 +153,19 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 		// Recheck the durable fence while holding the wallet lock. All cutover
 		// replicas use this lock; the stream-generation uniqueness constraints
 		// remain the final defense against any non-cooperating writer.
+		//
+		// TERMINAL jobs are deliberately not a fence. A wallet whose history
+		// failed is put back to 'pending' only by an audited operator action
+		// (internal/ops history-resume), and that action is worthless if the row
+		// it unblocks is then skipped forever because a dead job exists. The
+		// wallet's own history_sync_status is the gate; a terminal job is history,
+		// not work in flight.
 		var canonicalJobExists bool
 		if err := tx.Raw(`
 			SELECT EXISTS (
 				SELECT 1 FROM history_backfill_jobs
 				WHERE deposit_wallet_id = ? AND job_protocol = 1
+				  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 			)
 		`, wallet.ID).Scan(&canonicalJobExists).Error; err != nil {
 			return fmt.Errorf("recheck existing wallet history enrollment: %w", err)
@@ -207,6 +216,7 @@ func countExistingWalletEnrollment(ctx context.Context, db *gorm.DB, blockchainI
 		      FROM history_backfill_jobs AS history
 		      WHERE history.deposit_wallet_id = wallet.id
 		        AND history.job_protocol = 1
+		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 		  )
 	`, blockchainIDs).Scan(&remaining)
 	if result.Error != nil {

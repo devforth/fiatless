@@ -168,12 +168,17 @@ type TRXPage struct {
 // transfers. startTS/endTS bound the window in milliseconds (0 = unbounded).
 func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TRXPage, error) {
 	q := url.Values{
-		"address":    {address},
-		"start":      {strconv.Itoa(start)},
-		"limit":      {strconv.Itoa(limit)},
-		"direction":  {"0"},
-		"reverse":    {"true"},
-		"fee":        {"true"},
+		"address":   {address},
+		"start":     {strconv.Itoa(start)},
+		"limit":     {strconv.Itoa(limit)},
+		"direction": {"0"},
+		"reverse":   {"true"},
+		"fee":       {"true"},
+		// Tronscan omits `total` unless asked, and history holds this endpoint
+		// to its own count to prove a walk covered the range. Without it every
+		// native-TRX walk reports total 0 and is refused as unproven. The TRC-20
+		// lister has always sent it.
+		"count":      {"true"},
 		"db_version": {"1"},
 	}
 	if startTS > 0 {

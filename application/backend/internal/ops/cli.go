@@ -36,6 +36,17 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why this token is being listed
 
+  history      Show wallet history synchronization state per network, and the
+               wallets whose history failed. A wallet that never reaches
+               'completed' is silently skipped by every consolidation query.
+
+  history-resume
+               Return a failed wallet to the history queue. The running chain
+               module re-enqueues it at a fresh boundary and a new generation.
+               -wallet <uuid>       the deposit wallet id printed by history
+               -operator <name>     who is accountable
+               -reason <text>       why the failure is safe to retry
+
   enable-asset Activate an admitted token and grant its capabilities.
                -chain <uuid>        blockchain id
                -asset <uuid>        chain asset id (printed by admit-asset)
@@ -65,6 +76,10 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
+	case "history":
+		return runHistoryStatus(ctx, db, output)
+	case "history-resume":
+		return runHistoryResume(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])

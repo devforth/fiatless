@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,31 +24,56 @@ const (
 )
 
 type stubDiscovery struct {
-	trx      map[int][]int64
-	token    map[string]map[int][]int64
+	trx   map[int][]int64
+	token map[string]map[int][]int64
+	// trxTotal overrides the row count an honest endpoint would report. Nil
+	// means honest: every row the stub holds.
+	trxTotal *int64
 	trxCalls int
 	err      error
 }
 
 func (s *stubDiscovery) BlocksForAddress(
 	_ context.Context, _ string, offset, limit int,
-) ([]int64, bool, error) {
+) (DiscoveryPage, error) {
 	s.trxCalls++
 	if s.err != nil {
-		return nil, true, s.err
+		return DiscoveryPage{}, s.err
 	}
-	rows := s.trx[offset]
-	return rows, len(rows) < limit, nil
+	return stubPage(s.trx[offset], limit, reportedTotal(s.trx, s.trxTotal)), nil
 }
 
 func (s *stubDiscovery) BlocksForToken(
 	_ context.Context, _, contract string, offset, limit int,
-) ([]int64, bool, error) {
+) (DiscoveryPage, error) {
 	if s.err != nil {
-		return nil, true, s.err
+		return DiscoveryPage{}, s.err
 	}
-	rows := s.token[contract][offset]
-	return rows, len(rows) < limit, nil
+	pages := s.token[contract]
+	return stubPage(pages[offset], limit, reportedTotal(pages, nil)), nil
+}
+
+// stubPage copies the rows: the adapter filters the returned slice in place, so
+// handing out the map's own backing array would corrupt the fixture for the
+// next page of the same walk.
+func stubPage(rows []int64, limit int, total int64) DiscoveryPage {
+	return DiscoveryPage{
+		Blocks: append([]int64(nil), rows...), Rows: len(rows),
+		Total: total, Exhausted: len(rows) < limit,
+	}
+}
+
+// reportedTotal is what an endpoint that is telling the truth reports: every row
+// it holds across the whole walk.
+func reportedTotal(pages map[int][]int64, override *int64) int64 {
+	if override != nil {
+		return *override
+	}
+	var total int64
+	for _, rows := range pages {
+		total += int64(len(rows))
+	}
+	return total
 }
 
 // stubBlocks records which positions were actually read, which is how the
@@ -302,6 +328,86 @@ func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	var safe *historybackfill.SafeError
 	if !errors.As(err, &safe) || safe.Retryable {
 		t.Fatalf("got %v, want a permanent allowlist-drift SafeError", err)
+	}
+}
+
+// TestATruncatedTronscanWalkCannotCompleteAWallet is the completeness proof for
+// this chain, and it is what the short-page heuristic alone cannot give.
+//
+// Tronscan ends a walk by returning fewer rows than were asked for. That is also
+// what it returns when it truncates — its `start` offset is capped, and any
+// proxy in front of it can answer with less than it holds — so "the address has
+// no older transfers" and "you were cut off" arrive identically. Believing the
+// wrong one writes history_sync_status='completed' permanently: nothing re-runs
+// a completed job, and every consolidation query reads the flag as proof the
+// address was read to its beginning.
+func TestATruncatedTronscanWalkCannotCompleteAWallet(t *testing.T) {
+	total := int64(500)
+	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}, trxTotal: &total}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_tron_coverage_incomplete" {
+		t.Fatalf("got page %+v err %v, want a history_tron_coverage_incomplete refusal",
+			page, err)
+	}
+	if page.Done {
+		t.Fatal("a truncated Tronscan walk completed the wallet")
+	}
+	if safe.Retryable {
+		t.Fatal("a truncation was scheduled for retry; the same endpoint truncates the " +
+			"same way and the budget expires into a generic exhaustion code")
+	}
+	if !strings.Contains(safe.Error(), "500") {
+		t.Fatalf("failure %q does not name the row count Tronscan itself reported",
+			safe.Error())
+	}
+}
+
+// TestASilentRowCountCannotCompleteAWallet. An endpoint that returned rows but
+// reported no total has told us nothing about how many there were, and "told us
+// nothing" must not read as "told us it was fine" — that is the same fail-open
+// the XRPL lane refuses for a missing searched range.
+func TestASilentRowCountCannotCompleteAWallet(t *testing.T) {
+	silent := int64(0)
+	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}, trxTotal: &silent}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) || safe.Code != "history_tron_coverage_unproven" {
+		t.Fatalf("got page %+v err %v, want a history_tron_coverage_unproven refusal",
+			page, err)
+	}
+	if page.Done {
+		t.Fatal("a walk with no row count completed the wallet")
+	}
+}
+
+// TestAMultiPageWalkIsMeasuredFromItsOffset. The coverage check compares the row
+// the walk REACHED against the reported total, and the walk's position is the
+// cursor offset plus this page's rows — not this page's rows alone, and not the
+// blocks kept after boundary filtering. Getting either wrong turns every healthy
+// multi-page wallet into a permanent failure an operator has to resume by hand.
+func TestAMultiPageWalkIsMeasuredFromItsOffset(t *testing.T) {
+	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 901}, 2: {902}}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+
+	first, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("first page: %v", err)
+	}
+	if first.Done {
+		t.Fatal("a full page ended the walk")
+	}
+	final, err := adapter.FetchPage(
+		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
+	if err != nil {
+		t.Fatalf("a complete three-row walk was refused: %v", err)
+	}
+	if !final.Done {
+		t.Fatal("the walk did not terminate after reading every row Tronscan reported")
 	}
 }
 

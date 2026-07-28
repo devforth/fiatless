@@ -88,7 +88,12 @@ type Config struct {
 	CheckpointMaximumAge   time.Duration `env:"TRON_CHECKPOINT_MAXIMUM_AGE, default=10m"`
 	HistoryMaximumAttempts int           `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	HistoryTaskTimeout     time.Duration `env:"TRON_HISTORY_TASK_TIMEOUT, default=120s"`
-	History                historybackfill.Config
+	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls. It exists so a deployment cutting over with a
+	// large existing address book converges gradually instead of freezing the
+	// lane behind one enormous transaction.
+	ExistingWalletEnrollmentLimit int `env:"TRON_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	History                       historybackfill.Config
 
 	WatchdogPollInterval time.Duration `env:"TRON_WATCHDOG_POLL_INTERVAL, default=30s"`
 	WatchdogTimeout      time.Duration `env:"TRON_WATCHDOG_TIMEOUT, default=30s"`
@@ -393,6 +398,14 @@ func validate(config *Config) error {
 		return errors.New(
 			"TRON_CONFIRMATION_DRAIN_MAX_TRANSACTIONS must be between 1 and 10000")
 	}
+	if config.ExistingWalletEnrollmentLimit == 0 {
+		config.ExistingWalletEnrollmentLimit = 100
+	}
+	if config.ExistingWalletEnrollmentLimit < 1 ||
+		config.ExistingWalletEnrollmentLimit > 10_000 {
+		return errors.New(
+			"TRON_EXISTING_WALLET_ENROLLMENT_LIMIT must be between 1 and 10000")
+	}
 	return nil
 }
 
@@ -469,17 +482,25 @@ func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
 
 // HistoryTask is the bounded import loop. Nil when no history lane exists, so a
 // deployment without one schedules nothing rather than polling an empty queue.
+//
+// It enrolls pre-cutover wallets as well as draining pages. Without that half,
+// only wallets allocated after this runtime was switched on ever reach
+// history_sync_status = 'completed', and every address that already existed is
+// silently excluded from consolidation for the life of the deployment.
 func (b *Bundle) HistoryTask() *tasks.Task {
-	if b == nil || !b.Ready() || b.historyWorker == nil {
+	if b == nil || !b.Ready() || b.historyWorker == nil || b.activation == nil {
 		return nil
 	}
 	cycle := b.historyWorker.Config().PollPeriod
+	networks := []uuid.UUID{b.network.BlockchainID}
 	return &tasks.Task{
 		Name:       "canonical-tron-history-" + b.network.BlockchainID.String(),
 		Timeout:    b.config.HistoryTaskTimeout,
 		CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
-			return b.historyWorker.ProcessNext(ctx)
+			return historybackfill.DrainWithEnrollment(
+				ctx, b.db, b.activation, b.historyWorker,
+				networks, b.config.ExistingWalletEnrollmentLimit)
 		},
 	}
 }
