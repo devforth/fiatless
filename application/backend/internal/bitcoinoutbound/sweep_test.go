@@ -508,6 +508,7 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	first, err := fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
 			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
+			ProviderID: "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
@@ -539,6 +540,7 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	second, err := fixture.store.PrepareSweep(
 		context.Background(), *retry, fixture.sweepSigner(t), 20, SweepPolicy{
 			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
+			ProviderID: "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("re-prepare: %v", err)
@@ -581,6 +583,7 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 	_, err = fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
 			MinimumSweepSat: 1, CoinLeaseDuration: time.Hour,
+			ProviderID: "bitcoin-core",
 		})
 	if !errors.Is(err, ErrInvalidSweepPlan) {
 		t.Fatalf("got %v, want ErrInvalidSweepPlan", err)

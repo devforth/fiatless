@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,6 +42,8 @@ type outboundFixture struct {
 	store        *Store
 	blockID      uuid.UUID
 	chainTxID    uuid.UUID
+	// spends counts observed spends, so each one lands in its own block.
+	spends int
 }
 
 func newOutboundFixture(t *testing.T) *outboundFixture {
@@ -820,15 +823,20 @@ func TestAFailedSigningReleasesTheClaim(t *testing.T) {
 // production never takes.
 func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints []string) {
 	t.Helper()
+	// One block per observed spend, at an ascending position: a deployment settles
+	// many withdrawals, and a fixture that could only ever see one spend is exactly
+	// how a chain-wide join passed for a per-reservation one.
+	f.spends++
+	position := 9 + f.spends
 	// The block hash must differ from the spending txid but stay well-formed.
-	blockHash := "0x" + strings.Repeat("c", 63) + "c"
+	blockHash := fmt.Sprintf("0x%s%02x", strings.Repeat("c", 62), f.spends)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
-		) VALUES (?, ?, 9, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("77", 32))
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("77", 32))
 
 	var policyID uuid.UUID
 	if err := f.db.Raw(`
@@ -856,11 +864,11 @@ func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints
 			confirmation_mode, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 9, ?, 'confirmed', true,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true,
 			(?::numeric / 100000000), ?,
 			?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
-		txID, f.blockchainID, spendHash, blockID, blockHash,
+		txID, f.blockchainID, spendHash, blockID, position, blockHash,
 		feeSat, strconv.FormatInt(feeSat, 10), policyID)
 
 	eventID := uuid.New()
@@ -869,9 +877,9 @@ func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints
 			id, blockchain_id, block_id, block_position, block_hash, event_key,
 			tx_id, event_kind, source, status, finality, allowlist_revision,
 			event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 9, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
 			'finalized', 1, now(), now(), now())`,
-		eventID, f.blockchainID, blockID, blockHash, spendHash, spendHash)
+		eventID, f.blockchainID, blockID, position, blockHash, spendHash, spendHash)
 
 	for index, outpoint := range outpoints {
 		mustExec(t, f.db, `
@@ -1005,6 +1013,234 @@ func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
 	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
 		f.withdrawalID); got != "broadcast" {
 		t.Fatalf("withdrawal is %s, want left alone at broadcast", got)
+	}
+}
+
+// spentOutpoints is the reservation's coin set as the "in:<outpoint>" effect
+// keys the Bitcoin decoder writes.
+//
+// It must be read BEFORE the spend is observed: the pointer it reads is the one
+// the spend clears, which is the whole reason a spent coin has to carry the
+// reservation forward in a column of its own.
+func (f *outboundFixture) spentOutpoints(t *testing.T, reservationID uuid.UUID) []string {
+	t.Helper()
+	held := f.reservedOutpoints(t, reservationID)
+	if held == "" {
+		t.Fatalf("reservation %s holds no coins", reservationID)
+	}
+	return strings.Split(held, ",")
+}
+
+// TestEveryBitcoinWithdrawalSettlesNotJustTheFirst.
+//
+// Three ordinary withdrawals on ONE network: no ambiguity, no fee bump, no
+// foreign spend, each spending its own coin and each landing exactly as signed.
+// Every one of them must settle.
+//
+// This is the shape that was broken, and it broke silently in the worst
+// direction: settlement joined coins to the reservation on the network alone, so
+// its "were these coins spent by one transaction?" guard counted every Bitcoin
+// spend the deployment had ever made. The first withdrawal settled; the second
+// was refused as an unrecognised spend and so was every one after it, each
+// stranded in `broadcast` with its ledger holds live against money that had
+// already left the treasury.
+func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, "0x"+nonPalindromicTxID, 1, 900_000)
+	f.fund(t, "0x"+nonPalindromicTxID, 2, 900_000)
+
+	withdrawalID := f.withdrawalID
+	for round := 1; round <= 3; round++ {
+		if round > 1 {
+			withdrawalID = f.seedWithdrawal(t, "0.005")
+		}
+		execution := f.claim(t)
+		prepared, err := f.store.PrepareSignedTransaction(
+			context.Background(), execution.Lease, f.signer, f.request())
+		if err != nil {
+			t.Fatalf("round %d prepare: %v", round, err)
+		}
+		if prepared.WithdrawalID != withdrawalID {
+			t.Fatalf("round %d signed withdrawal %s, want %s",
+				round, prepared.WithdrawalID, withdrawalID)
+		}
+		outpoints := f.spentOutpoints(t, prepared.CoinReservationID)
+		if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+			func(context.Context, []byte) (SendOutcome, string, error) {
+				return SendAccepted, "node-1", nil
+			}); err != nil {
+			t.Fatalf("round %d broadcast: %v", round, err)
+		}
+		f.observeSpend(t, prepared.TxID, outpoints)
+
+		if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+			t.Fatalf("round %d settle: %v", round, err)
+		}
+		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+			withdrawalID); got != "confirmed" {
+			t.Fatalf("round %d withdrawal is %s, want confirmed", round, got)
+		}
+	}
+	// And nothing is left holding the project's money: three payments, six holds,
+	// all of them converted into postings.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations WHERE status = 'active'
+	`); got != "0" {
+		t.Fatalf("%s ledger holds are still active after three settlements", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE source_type = 'withdrawal_settlement'
+	`); got != "6" {
+		t.Fatalf("settlement postings = %s, want 6", got)
+	}
+}
+
+// TestAReservationSpentByTwoTransactionsIsRefused keeps the guard the fix had to
+// see through, rather than around.
+//
+// One reservation, two coins, and they leave under DIFFERENT transactions: ours
+// takes one, something nobody here signed takes the other. Settling would mean
+// picking one of the two and posting against it, which is a guess about where
+// the money went — so this is neither a settlement nor a failure, it is an
+// operator's problem, and it must still be said out loud now that the query
+// looks at the right coins.
+func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
+	f.fund(t, "0x"+nonPalindromicTxID, 1, 300_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	outpoints := f.spentOutpoints(t, prepared.CoinReservationID)
+	if len(outpoints) != 2 {
+		t.Fatalf("the reservation holds %d coins, want the two this test spends apart",
+			len(outpoints))
+	}
+	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAccepted, "node-1", nil
+		}); err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+
+	// Our transaction takes the first coin...
+	f.observeSpend(t, prepared.TxID, outpoints[:1])
+	// ...and a transaction this system never signed takes the second, which is
+	// what consumes the reservation and makes settlement look.
+	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), outpoints[1:])
+
+	err = f.store.SettleNext(context.Background(), "settler-1")
+	if !errors.Is(err, ErrUnrecognisedSpend) {
+		t.Fatalf("settle returned %v, want ErrUnrecognisedSpend", err)
+	}
+	if !strings.Contains(err.Error(), "coins were spent by 2 different transactions") {
+		t.Fatalf("settle was refused for the wrong reason: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s, want left alone at broadcast", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("active holds = %s, want both kept until an operator has looked", got)
+	}
+}
+
+// migration75Backfill reads the recovery statement out of the file the
+// deployment actually runs, so this test cannot pass against a backfill the
+// migration does not ship.
+func migration75Backfill(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile(
+		"../../migrations/75_bitcoin_records_which_reservation_spent_a_coin.up.sql")
+	if err != nil {
+		t.Fatalf("read migration 75: %v", err)
+	}
+	const marker = "UPDATE public.bitcoin_utxos AS coin"
+	if strings.Count(string(body), marker) != 1 {
+		t.Fatalf("migration 75 no longer holds exactly one %q", marker)
+	}
+	statement := string(body)[strings.Index(string(body), marker):]
+	end := strings.Index(statement, ";")
+	if end < 0 {
+		t.Fatal("migration 75's backfill statement is unterminated")
+	}
+	return statement[:end+1]
+}
+
+// TestAWithdrawalStrandedBeforeTheAttributionExistedIsRecovered.
+//
+// The fix is not enough on its own. A deployment that has already settled its
+// one Bitcoin withdrawal holds spent coins that say nothing about which
+// reservation spent them, and the withdrawals behind them stay in `broadcast`
+// with their holds live — money gone, ledger still holding it — for as long as
+// the rows stay that way. Migration 75's backfill is what lets them finish, and
+// it is only trustworthy if it can be shown to move one.
+func TestAWithdrawalStrandedBeforeTheAttributionExistedIsRecovered(t *testing.T) {
+	f := newOutboundFixture(t)
+	coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendAccepted, "node-1", nil
+		}); err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+
+	// THE PRE-MIGRATION SPEND, written the way the ingester used to write it:
+	// the coin marked spent, the reservation pointer cleared, and nothing at all
+	// recorded about which reservation it was spent under. No UPDATE can produce
+	// this shape any more — the attribution is write-once — so it is spelled out
+	// here rather than reached by running the current ingester.
+	mustExec(t, f.db, `
+		UPDATE bitcoin_utxos
+		   SET status = 'spent', reserved_by_reservation_id = NULL,
+		       spent_by_txid = ?, spent_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'reserved'`, prepared.TxID, coin)
+	mustExec(t, f.db, `
+		UPDATE bitcoin_utxo_reservations
+		   SET status = 'consumed', lease_owner = NULL, lease_acquired_at = NULL,
+		       lease_expires_at = NULL, terminal_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'active'`, prepared.CoinReservationID)
+	// The chain side is ingested normally. The coin is already spent, so the
+	// ingester has nothing left to attribute — exactly the deployment's position.
+	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+
+	if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(
+		err, ErrNothingToSettle) {
+		t.Fatalf("the stranded withdrawal settled as %v, want ErrNothingToSettle", err)
+	}
+
+	mustExec(t, f.db, migration75Backfill(t))
+
+	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle after the backfill: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "confirmed" {
+		t.Fatalf("the recovered withdrawal is %s, want confirmed", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'
+	`, f.withdrawalID); got != "0" {
+		t.Fatalf("%s ledger holds survived the recovered settlement", got)
 	}
 }
 

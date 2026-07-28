@@ -76,23 +76,37 @@ func NewWorker(
 	return &Worker{store: store, node: node, fees: fees, signer: signer, config: config}, nil
 }
 
-// ProcessNext does one unit of outbound work: it finishes a send that a dead
-// worker left in the air, or else claims a withdrawal, signs it and sends it. It
+// ProcessNext does one unit of outbound work: it follows a transaction that
+// reached the chain, finishes a send a dead worker left in the air, fences one
+// that can never finish, or else claims a withdrawal, signs it and sends it. It
 // returns nil when there is nothing to do.
 //
-// Recovery goes first because it is the state with money in it. A withdrawal
-// left in `signing` by a crash has bytes that may already be propagating, and
-// nothing else in this lane can reach that row — the claim below matches
-// `queued` only.
+// The first three go before the claim because they are the states with money in
+// them, and none of them is reachable from the claim: it matches `queued` with
+// attempts remaining and no open case, which is exactly what those rows are not.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	// Recovery runs first, but its failure must never become the lane's
-	// failure. Returning here would let ONE unrecoverable stranded row stop
-	// every other withdrawal from being claimed — a blast radius strictly worse
-	// than the strand this recovery exists to fix. The row stays stranded and
-	// is retried next cycle; the log is how an operator learns it is stuck.
+	// Adoption goes before recovery, and both go before the claim.
+	//
+	// Adoption is a read of evidence already ingested, and it ENDS the case: the
+	// transaction is on chain, so re-sending it would at best be wasted traffic
+	// and at worst a node answering "already in block chain" as an error, which
+	// requeues the row for another lap. Recovery then handles the narrower state
+	// where nothing landed and the bytes may still be in the air.
+	//
+	// Neither failure may become the lane's failure. Returning here would let ONE
+	// unrecoverable stranded row stop every other withdrawal from being claimed —
+	// a blast radius strictly worse than the strand these exist to fix. The row
+	// stays stranded and is retried next cycle; the log is how an operator learns
+	// it is stuck.
+	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNothingLanded) {
+		applog.L().Error("bitcoin landed-transaction adoption failed; continuing",
+			"error", err)
+	}
 	if _, err := w.store.RecoverStrandedSend(
 		ctx, w.config.NetworkIDs, w.config.RetryDelay, w.node.SendRaw,
 	); err == nil {
@@ -100,6 +114,21 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	} else if !errors.Is(err, ErrNoWork) {
 		applog.L().Error("bitcoin stranded-send recovery failed; continuing to claim",
 			"error", err)
+	}
+
+	// Fencing runs BEFORE the claim, and does not short-circuit it.
+	//
+	// Before: a withdrawal whose coins are gone is still `queued` and still
+	// claimable, so every cycle burns an attempt and a signing lease to reach the
+	// same refusal. Fencing it first stops that on the first pass rather than
+	// after max_attempts of it, and Claim skips a fenced row from then on.
+	//
+	// Not short-circuiting: fencing completes no work. Returning here would let
+	// one stuck row idle the whole lane.
+	if _, err := w.store.ParkUnresolvableSigning(
+		ctx, w.config.NetworkIDs, w.config.Owner,
+	); err != nil && !errors.Is(err, ErrNothingToPark) {
+		applog.L().Error("bitcoin operator fencing failed; continuing", "error", err)
 	}
 
 	execution, err := w.store.Claim(

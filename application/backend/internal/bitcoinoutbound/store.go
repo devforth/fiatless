@@ -204,6 +204,15 @@ func (s *Store) Claim(
 			          AND (candidate.next_attempt_at IS NULL OR
 			               candidate.next_attempt_at <= clock_timestamp())
 			          AND candidate.attempt_count < candidate.max_attempts
+			          -- A fenced withdrawal is one automation has already been told
+			          -- it cannot finish. Claiming it again burns an attempt and a
+			          -- signing lease every cycle to reach the same refusal, and
+			          -- would keep doing it after a human had taken the case over.
+			          AND NOT EXISTS (
+			              SELECT 1 FROM outbound_reconciliation_cases AS parked
+			               WHERE parked.withdrawal_id = candidate.id
+			                 AND parked.status NOT IN ('resolved', 'cancelled')
+			          )
 			        ORDER BY candidate.created_at, candidate.id
 			        FOR UPDATE SKIP LOCKED
 			        LIMIT 1

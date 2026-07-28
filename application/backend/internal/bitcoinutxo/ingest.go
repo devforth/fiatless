@@ -394,22 +394,24 @@ func (i *Ingester) spendCoin(
 	tx *gorm.DB, effect effectRow, outpoint spentRef,
 ) (int, *uuid.UUID, error) {
 	var rows []struct {
-		ReservationID *uuid.UUID `gorm:"column:reserved_by_reservation_id"`
+		ReservationID *uuid.UUID `gorm:"column:spent_by_reservation_id"`
 	}
-	// RETURNING the previous pointer: the UPDATE clears it, because migration 41
-	// pins the pointer to the status and a spent coin may not keep one. Reading it
-	// afterwards would find nothing.
+	// The pointer is CARRIED OVER, not merely cleared. Migration 41 pins
+	// reserved_by_reservation_id to the status, so a spent coin may not keep one
+	// — and the fact it held is permanent evidence settlement reads: which
+	// reservation this coin was committed to when the chain took it. Every SET
+	// expression is evaluated against the row as it was, so the copy sees the
+	// pointer the same statement clears, and RETURNING then reads it back.
 	result := tx.Raw(`
 		UPDATE bitcoin_utxos
 		   SET status = 'spent',
+		       spent_by_reservation_id = reserved_by_reservation_id,
 		       reserved_by_reservation_id = NULL,
 		       spent_by_txid = ?,
 		       spent_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND txid = ? AND vout = ? AND status <> 'spent'
-		RETURNING (SELECT reserved_by_reservation_id
-		             FROM bitcoin_utxos AS previous
-		            WHERE previous.id = bitcoin_utxos.id) AS reserved_by_reservation_id
+		RETURNING spent_by_reservation_id
 	`, effect.TxHash, i.blockchainID, outpoint.txID, outpoint.vout).Scan(&rows)
 	if result.Error != nil {
 		return 0, nil, fmt.Errorf("spend bitcoin coin %s:%d: %w",

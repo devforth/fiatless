@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/tasks"
 )
@@ -107,7 +108,8 @@ func (w *Worker) OpenSweep(
 	return err
 }
 
-// SweepNext claims one consolidation, signs it and sends it.
+// SweepNext finishes a send left in the air, or else claims a consolidation,
+// signs it and sends it.
 //
 // # Why a refused send does not requeue here the way a withdrawal does
 //
@@ -116,10 +118,36 @@ func (w *Worker) OpenSweep(
 // confirm. The difference is only that the run stays in `signing` with its coins
 // held, because migration 47 forbids a queued run from naming a reservation.
 // ClaimSweep picks it up again once the lease lapses.
+//
+// # Why adoption and recovery run here rather than in loops of their own
+//
+// Both are one query, and both find nothing on almost every cycle. Paying for a
+// lane, a lease and a poll interval to learn that twice over would cost more
+// than it saves — and the withdrawal lane already folds the same two steps into
+// ProcessNext for the same reason.
 func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	// Adoption first: the transaction is already on chain, so re-sending it is at
+	// best wasted traffic, and a re-signing is not merely wasteful but refused —
+	// the coins are consumed. Neither failure may become the lane's failure; the
+	// run stays where it is and the log is how an operator learns it is stuck.
+	if _, err := w.store.AdoptLandedSweep(ctx, w.config.NetworkIDs); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNoSweepLanded) {
+		applog.L().Error("bitcoin consolidation adoption failed; continuing",
+			"error", err)
+	}
+	if _, err := w.store.RecoverStrandedSweepSend(
+		ctx, w.config.NetworkIDs, w.node.SendRaw,
+	); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNoSweepWork) {
+		applog.L().Error("bitcoin consolidation stranded-send recovery failed; continuing",
+			"error", err)
+	}
+
 	owner := w.sweepOwner(settings)
 	run, err := w.store.ClaimSweep(ctx, owner, w.config.NetworkIDs, settings.LeaseDuration)
 	if errors.Is(err, ErrNoSweepWork) {
@@ -139,6 +167,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, SweepPolicy{
 		MinimumSweepSat:   settings.MinimumSweepSat,
 		CoinLeaseDuration: settings.CoinLeaseDuration,
+		ProviderID:        w.config.ProviderID,
 	})
 	if err != nil {
 		// Nothing to sweep and not worth sweeping are both ordinary waits, and
@@ -150,19 +179,26 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		return errors.Join(err, w.releaseSweep(ctx, *run, settings, "signing_failed"))
 	}
 
-	outcome, _, err := w.node.SendRaw(ctx, prepared.SignedBytes())
-	if err != nil && outcome != SendRejected {
-		outcome = SendAmbiguous
+	// The outcome is written whatever it is. Reporting a refusal without
+	// recording it was the send-before-state gap: nothing durable then
+	// distinguished "signed but never offered to a node" from "offered, and we
+	// never learned the answer", and only the second can be finished by a
+	// re-send.
+	outcome, err := w.store.SendSweep(ctx, prepared, w.node.SendRaw)
+	if err != nil {
+		return err
 	}
 	if outcome != SendAccepted {
-		// The coins stay held and the run stays in `signing`. That is the safe
-		// state: the bytes may still be in someone's mempool, and handing the
-		// coins back would let a withdrawal spend them into a conflict.
-		return fmt.Errorf("Bitcoin consolidation %s was not accepted (%s): %w",
-			prepared.TxID, outcome, err)
+		return fmt.Errorf("%w: Bitcoin consolidation %s was not accepted (%s)",
+			ErrSweepNotSent, prepared.TxID, outcome)
 	}
-	return w.store.MarkSweepBroadcast(ctx, prepared)
+	return nil
 }
+
+// ErrSweepNotSent means a consolidation's bytes were offered to a node that did
+// not accept them. The run keeps its coins and stays in `signing`, which is the
+// safe state: those bytes may still be propagating.
+var ErrSweepNotSent = errors.New("Bitcoin consolidation was not accepted")
 
 // LinkSweeps attributes one broadcast consolidation's addresses.
 func (w *Worker) LinkSweeps(ctx context.Context, settings SweepSettings) error {

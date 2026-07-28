@@ -2,6 +2,7 @@ package bitcoinoutbound
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,11 +58,17 @@ type PreparedSweep struct {
 	RunID         uuid.UUID
 	IntentID      uuid.UUID
 	ReservationID uuid.UUID
-	TxID          string
-	InputSat      int64
-	TreasurySat   int64
-	FeeSat        int64
-	signedBytes   []byte
+	// AttemptID and AttemptToken are the fenced send record, opened BEFORE the
+	// bytes reach a node. The token, not the run's lease, is what makes recording
+	// an outcome exclusive: two workers that both re-send identical bytes push one
+	// transaction, and only one of them can close the attempt.
+	AttemptID    uuid.UUID
+	AttemptToken uuid.UUID
+	TxID         string
+	InputSat     int64
+	TreasurySat  int64
+	FeeSat       int64
+	signedBytes  []byte
 }
 
 // SignedBytes are the exact bytes to broadcast. A rebroadcast must send these
@@ -76,6 +83,9 @@ type SweepPolicy struct {
 	MinimumSweepSat int64
 	// CoinLeaseDuration is how long the coin hold survives without progress.
 	CoinLeaseDuration time.Duration
+	// ProviderID names the node the send is offered to. It is recorded on the
+	// attempt, which is what an operator reads when asking who was asked.
+	ProviderID string
 }
 
 // OpenSweep creates a queued run when there is none in flight.
@@ -281,6 +291,10 @@ func (s *Store) PrepareSweep(
 		return PreparedSweep{}, fmt.Errorf(
 			"%w: a positive fee rate and coin lease are required", ErrInvalidSweepPlan)
 	}
+	if strings.TrimSpace(policy.ProviderID) == "" {
+		return PreparedSweep{}, fmt.Errorf(
+			"%w: a provider is required to open a send attempt", ErrInvalidSweepPlan)
+	}
 	// The signer's treasury and the run's must be the same address. They are
 	// derived independently — one from the key, one from the durable row — and a
 	// divergence would send the whole sweep somewhere this deployment cannot
@@ -324,25 +338,48 @@ func (s *Store) PrepareSweep(
 				ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
 		}
 
+		// THE EXACT BYTES, AND THE ATTEMPT, BEFORE THE SEND.
+		//
+		// The shape alone — coins, outputs, txid — is not enough to recover from a
+		// crash: the run's coins are consumed the moment the transaction confirms,
+		// and validate_new_bitcoin_sweep_intent then refuses to sign anything else
+		// over them, so a re-signing is impossible and only a RE-SEND of these
+		// bytes remains. The digest goes with them and migration 70 constrains it
+		// to be their digest, so a rebroadcast can prove it is sending what was
+		// signed rather than what a row happens to say.
 		intentID := uuid.New()
+		digest := sha256.Sum256(signed.Wire)
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_sweep_intents (
 				id, run_id, project_id, blockchain_id, reservation_id, txid,
 				input_count, input_total_sat, treasury_sat, fee_sat,
-				treasury_script, fee_rate_sat_per_vbyte, estimated_vsize)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
+				signed_transaction_bytes, signed_transaction_sha256)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, intentID, run.ID, run.ProjectID, run.BlockchainID, reservation.ID,
 			signed.TxID, len(reservation.Coins), reservation.ReservedSat,
 			reservation.ReservedSat-reservation.FeeSat, reservation.FeeSat,
-			treasuryScript, feeRateSatPerVByte, signed.VSize).Error; err != nil {
+			treasuryScript, feeRateSatPerVByte, signed.VSize,
+			signed.Wire, digest[:]).Error; err != nil {
 			return fmt.Errorf("record the Bitcoin sweep intent: %w", err)
 		}
 
 		prepared = PreparedSweep{
 			RunID: run.ID, IntentID: intentID, ReservationID: reservation.ID,
+			AttemptID: uuid.New(), AttemptToken: uuid.New(),
 			TxID: signed.TxID, InputSat: reservation.ReservedSat,
 			TreasurySat: reservation.ReservedSat - reservation.FeeSat,
 			FeeSat:      reservation.FeeSat, signedBytes: signed.Wire,
+		}
+		if err := tx.Exec(`
+			INSERT INTO bitcoin_sweep_broadcast_attempts (
+				id, run_id, sweep_intent_id, blockchain_id, attempt_token,
+				run_fencing_token, provider, worker_id, status, started_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', clock_timestamp())
+		`, prepared.AttemptID, run.ID, intentID, run.BlockchainID,
+			prepared.AttemptToken, run.FencingToken, policy.ProviderID,
+			run.Owner).Error; err != nil {
+			return fmt.Errorf("open the Bitcoin sweep send attempt: %w", err)
 		}
 		return nil
 	})

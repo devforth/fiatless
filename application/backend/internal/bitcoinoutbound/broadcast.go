@@ -237,6 +237,137 @@ func (s *Store) RecoverStrandedSend(
 	}, retryDelay, send)
 }
 
+// ErrNothingLanded is the ordinary idle outcome of the adoption lane.
+var ErrNothingLanded = errors.New("no Bitcoin withdrawal has a landed transaction to adopt")
+
+// AdoptedTransaction is one signed Bitcoin transaction found on chain after its
+// withdrawal had already been requeued or left signing.
+type AdoptedTransaction struct {
+	WithdrawalID uuid.UUID
+	TxID         string
+}
+
+// AdoptLandedTransaction moves a withdrawal onto the settlement path when the
+// chain shows one of its own transactions, whatever state the lane left it in.
+//
+// # The state this rescues, and why nothing else could
+//
+// Broadcast requeues on any outcome that is not a clean acceptance, and that is
+// right on its own terms: the retry spends the SAME outpoints, so at most one of
+// the two can ever confirm. What it does not survive is the original confirming
+// afterwards. Canonical ingestion then marks those coins spent and CONSUMES the
+// reservation, and from that moment every route was closed:
+//
+//   - settlement claims `broadcast` and `confirming` only, so it never looked;
+//   - a retry finds no active reservation, and migration 42 refuses a second
+//     intent over different coins — correctly, because the first transaction is
+//     on chain;
+//   - so the withdrawal sat queued with both ledger holds live against a payment
+//     the recipient had already received.
+//
+// Migration 42 kept that from becoming a second payment. Nothing made it
+// finishable, which is what this does.
+//
+// # Why it adopts ANY of the withdrawal's intents, not the newest
+//
+// The reachable sequence is that an EARLIER attempt lands: attempt 1 accepted
+// but its reply lost, attempt 2 fee-bumped and refused as a mempool conflict,
+// attempt 1 confirming. Every intent of one withdrawal is bound to one
+// reservation and therefore to one set of outpoints, so whichever landed is the
+// payment this withdrawal made — and settlement already prices it by the landed
+// txid rather than by the newest intent.
+//
+// A live signing episode is left alone: its worker may be inside Broadcast right
+// now, and that path writes the same transition itself.
+func (s *Store) AdoptLandedTransaction(
+	ctx context.Context, networkIDs []uuid.UUID,
+) (AdoptedTransaction, error) {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
+		return AdoptedTransaction{}, ErrInvalidStore
+	}
+	var adopted AdoptedTransaction
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+			Status       string    `gorm:"column:status"`
+			IntentID     uuid.UUID `gorm:"column:intent_id"`
+			TxID         string    `gorm:"column:txid"`
+		}
+		result := tx.Raw(`
+			SELECT withdrawal.id AS withdrawal_id, withdrawal.status,
+			       intent.signed_transaction_intent_id AS intent_id, intent.txid
+			  FROM withdrawals AS withdrawal
+			  JOIN chain_runtime_identities AS runtime
+			    ON runtime.blockchain_id = withdrawal.blockchain_id
+			   AND runtime.namespace = 'bip122'
+			   AND runtime.activated_at <= clock_timestamp()
+			  JOIN bitcoin_transaction_intents AS intent
+			    ON intent.withdrawal_id = withdrawal.id
+			   AND intent.blockchain_id = withdrawal.blockchain_id
+			  -- The deployment's OWN ingested chain, not a node's assertion. A
+			  -- detected transaction is enough: waiting for confirmation would
+			  -- leave the row claimable for a re-signing in the meantime.
+			  JOIN chain_transactions AS landed
+			    ON landed.blockchain_id = intent.blockchain_id
+			   AND landed.tx_hash = intent.txid
+			   AND landed.state <> 'reverted'
+			 WHERE withdrawal.blockchain_id IN ?
+			   AND withdrawal.status IN ('queued', 'signing')
+			   AND (withdrawal.status = 'queued' OR
+			        withdrawal.lease_expires_at <= clock_timestamp())
+			 ORDER BY withdrawal.created_at, intent.txid
+			 LIMIT 1
+			   FOR UPDATE OF withdrawal SKIP LOCKED
+		`, networkIDs).Scan(&row)
+		if result.Error != nil {
+			return fmt.Errorf("load a landed Bitcoin transaction: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrNothingLanded
+		}
+
+		// The same write an accepted send performs. next_attempt_at and the lease
+		// are cleared because the table's own CHECKs require both to be absent
+		// outside the states that own them.
+		moved := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+			       next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = ?
+		`, row.TxID, row.WithdrawalID, row.Status)
+		if moved.Error != nil {
+			return fmt.Errorf("adopt the landed Bitcoin transaction: %w", moved.Error)
+		}
+		if moved.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+
+		// A crash between send and outcome leaves the attempt open. The chain has
+		// now answered the question that attempt was asking, so it is closed with
+		// the transaction's own id as its reference — leaving it `started` forever
+		// would keep it in the stranded-send index and in every operator read of
+		// sends still in flight.
+		closed := tx.Exec(`
+			UPDATE outbound_broadcast_attempts
+			   SET status = 'accepted', provider_reference = ?,
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE signed_transaction_intent_id = ? AND status = 'started'
+		`, row.TxID, row.IntentID)
+		if closed.Error != nil {
+			return fmt.Errorf("close the adopted Bitcoin send attempt: %w", closed.Error)
+		}
+
+		adopted = AdoptedTransaction{WithdrawalID: row.WithdrawalID, TxID: row.TxID}
+		return nil
+	})
+	if err != nil {
+		return AdoptedTransaction{}, err
+	}
+	return adopted, nil
+}
+
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
 // never produced a transaction.
 //

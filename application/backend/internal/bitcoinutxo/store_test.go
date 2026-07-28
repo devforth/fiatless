@@ -535,3 +535,65 @@ func TestReserveRefusesAMismatchedPurposeAndWithdrawal(t *testing.T) {
 		})
 	}
 }
+
+// TestASpentCoinRecordsTheReservationItWasSpentUnder.
+//
+// Migration 41 forces the spend to clear reserved_by_reservation_id, so this
+// carried copy is the ONLY surviving record of which reservation committed the
+// coin. Settlement reads it to find its own coins; without it that query matched
+// every spent coin on the network and refused every settlement after the first.
+func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
+	f := newFixture(t)
+	store := newStore(t, f.db)
+	coin := f.addCoin(t, "aa", 0, 900_000)
+
+	reservation, err := store.Reserve(
+		context.Background(), f.consolidationRequest(500_000, "worker-1"))
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if err := store.Consume(context.Background(), ConsumeRequest{
+		ReservationID: reservation.ID, Owner: "worker-1",
+		FencingToken: reservation.FencingToken,
+		SpendingTxID: "0x" + strings.Repeat("ee", 32), ObservedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+
+	var spentUnder *uuid.UUID
+	if err := f.db.Raw(`
+		SELECT spent_by_reservation_id FROM bitcoin_utxos WHERE id = ?
+	`, coin).Row().Scan(&spentUnder); err != nil {
+		t.Fatalf("read the spend attribution: %v", err)
+	}
+	if spentUnder == nil || *spentUnder != reservation.ID {
+		t.Fatalf("coin was spent under %v, want reservation %s", spentUnder, reservation.ID)
+	}
+
+	// And it is evidence, not state: a settlement posts money against it, so
+	// re-pointing it at another reservation would move a confirmed payment's
+	// proof onto a different withdrawal.
+	err = f.db.Exec(`
+		UPDATE bitcoin_utxos SET spent_by_reservation_id = NULL WHERE id = ?
+	`, coin).Error
+	if err == nil {
+		t.Fatal("clearing the spend attribution was accepted")
+	}
+	if !strings.Contains(err.Error(),
+		"the reservation a spent bitcoin UTXO was spent under is immutable") {
+		t.Fatalf("clearing it was refused for the wrong reason: %v", err)
+	}
+
+	// Nor may a coin still in the selectable set carry one: that would say a
+	// reservation had already consumed money anyone can still spend.
+	available := f.addCoin(t, "bb", 0, 900_000)
+	err = f.db.Exec(`
+		UPDATE bitcoin_utxos SET spent_by_reservation_id = ? WHERE id = ?
+	`, reservation.ID, available).Error
+	if err == nil {
+		t.Fatal("an available coin was allowed to name a spending reservation")
+	}
+	if !strings.Contains(err.Error(), "ck_bitcoin_utxos_spend_attribution") {
+		t.Fatalf("it was refused for the wrong reason: %v", err)
+	}
+}

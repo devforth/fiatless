@@ -378,9 +378,13 @@ func (s *Store) Consume(ctx context.Context, request ConsumeRequest) error {
 			return fmt.Errorf("%w (held by %q at token %d)",
 				ErrLeaseNotHeld, held.LeaseOwner, held.FencingToken)
 		}
+		// Same carry-over as the ingester's spendCoin: the pointer migration 41
+		// forces this statement to clear is the only record of which reservation
+		// the coin was committed to, and settlement needs it after the spend.
 		result := tx.Exec(`
 			UPDATE bitcoin_utxos
 			   SET status = 'spent',
+			       spent_by_reservation_id = reserved_by_reservation_id,
 			       reserved_by_reservation_id = NULL,
 			       spent_by_txid = ?,
 			       spent_at = ?,

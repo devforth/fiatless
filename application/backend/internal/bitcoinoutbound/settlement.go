@@ -139,8 +139,12 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 //
 // The reservation reaching `consumed` is written by canonical ingestion in the
 // same transaction that spends the coins, so it is the durable signal that the
-// money moved. FOR UPDATE SKIP LOCKED on the reservation keeps two settlement
-// workers off the same one.
+// money moved.
+//
+// It takes no row lock — an aggregate cannot — so two workers may pick the same
+// reservation. The second one loses on the holds: settleHolds locks them FOR
+// UPDATE and finds none still `active`, which is ErrStateConflict and a rollback
+// rather than a second posting.
 func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	var candidate settlementCandidate
 	result := tx.Raw(`
@@ -152,19 +156,17 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		       count(DISTINCT coin.spent_by_txid) AS distinct_txids,
 		       min(spend_tx.id::text)::uuid AS spending_chain_tx_id
 		  FROM bitcoin_utxo_reservations AS reservation
+		  -- THE BINDING, and the whole reason migration 75 exists. A coin carries
+		  -- the reservation it was spent under across the statement that marks it
+		  -- spent — migration 41 forces that statement to clear the reservation
+		  -- pointer, so without the carried copy nothing here could name the coins
+		  -- of THIS reservation. Matching on the network instead gathered every
+		  -- spent coin the deployment had ever made, so the distinct-txid guard
+		  -- below counted chain-wide spends and refused every settlement after the
+		  -- first.
 		  JOIN bitcoin_utxos AS coin
-		    ON coin.blockchain_id = reservation.blockchain_id
-		   AND coin.spent_by_txid IS NOT NULL
-		   AND coin.chain_transaction_id IS NOT NULL
-		   AND EXISTS (
-		       SELECT 1 FROM bitcoin_transaction_intents AS intent
-		        WHERE intent.reservation_id = reservation.id
-		   )
-		   AND coin.id IN (
-		       SELECT spent.id FROM bitcoin_utxos AS spent
-		        WHERE spent.blockchain_id = reservation.blockchain_id
-		          AND spent.status = 'spent'
-		   )
+		    ON coin.spent_by_reservation_id = reservation.id
+		   AND coin.blockchain_id = reservation.blockchain_id
 		  -- The spend must itself be an INGESTED transaction. Settling against a
 		  -- hash with no canonical row would mean trusting the coin's
 		  -- spent_by_txid alone, and the confirmation link exists precisely so a
