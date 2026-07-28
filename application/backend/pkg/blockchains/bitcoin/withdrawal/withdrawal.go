@@ -178,9 +178,15 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	return tx, btcutil.Amount(fee), nil
 }
 
-// signSupportedInputs signs P2PKH, P2WPKH and P2TR keypath inputs using the
-// per-coin private key. The set it handles is what address.Signable declares;
-// nothing may be allocated that does not land in one of these arms.
+// signSupportedInputs signs P2PKH, P2SH-P2WPKH, P2WPKH and P2TR keypath inputs
+// using the per-coin private key. The set it handles is what address.Signable
+// declares; nothing may be allocated that does not land in one of these arms.
+//
+// The P2SH arm is narrower than its type: address.Signable admits P2SH because
+// the wallet's own P2SH addresses are BIP-49 wrapped P2WPKH, and the arm proves
+// that per coin by rebuilding the redeem script and hashing it. Any other P2SH
+// script fails that check and is refused, so the type being signable does not
+// make an arbitrary script spendable.
 func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) error {
 	// ONE fetcher over the WHOLE coin set, not one canned to each input.
 	//
@@ -236,6 +242,45 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 				return fmt.Errorf("failed to create scriptSig for input %d: %w", idx, err)
 			}
 			tx.TxIn[idx].SignatureScript = sigScript
+			continue
+		}
+
+		if txscript.IsPayToScriptHash(c.PkScript) {
+			// BIP-49, and the ONLY P2SH this wallet can spend.
+			//
+			// A P2SH scriptPubKey commits to nothing but a hash, so the redeem
+			// script has to come from somewhere else. This wallet can produce
+			// exactly one — the P2WPKH witness program for the key this coin
+			// carries — and the hash check below is what keeps that from
+			// becoming "any P2SH": a multisig, a timelock or any other script
+			// hashes to something else and is refused here rather than signed
+			// into a transaction no node will accept.
+			redeemScript := address.P2SHWitnessRedeemScript(c.PrivKey.PubKey())
+			// OP_HASH160 OP_PUSHBYTES_20 [20-byte script hash] OP_EQUAL
+			if !bytes.Equal(btcaddress.Hash160(redeemScript), c.PkScript[2:22]) {
+				return fmt.Errorf(
+					"input %d is a P2SH output whose redeem script this wallet cannot "+
+						"reconstruct: only P2SH-P2WPKH for a key it derives is spendable", idx)
+			}
+			// The scriptSig is the redeem script and nothing else. Everything
+			// that would be a scriptSig on a legacy input lives in the witness,
+			// which is why txsize prices this at 91 vB — the P2WPKH cost plus
+			// these 23 undiscounted bytes.
+			sigScript, err := txscript.NewScriptBuilder().AddData(redeemScript).Script()
+			if err != nil {
+				return fmt.Errorf("failed to build redeem scriptSig for input %d: %w", idx, err)
+			}
+			tx.TxIn[idx].SignatureScript = sigScript
+			// BIP143 signs over the scriptCode implied by the WITNESS program,
+			// not by the P2SH scriptPubKey. Passing c.PkScript here would commit
+			// to the wrong preimage — btcd would still return a witness, and only
+			// the network would reject it.
+			witness, err := txscript.WitnessSignature(tx, sigHashes, idx, int64(c.Value),
+				redeemScript, txscript.SigHashAll, c.PrivKey, true)
+			if err != nil {
+				return fmt.Errorf("failed to create witness for input %d: %w", idx, err)
+			}
+			tx.TxIn[idx].Witness = witness
 			continue
 		}
 

@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
 	"github.com/btcsuite/btcd/txscript/v2"
+	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"
 )
 
@@ -242,5 +244,153 @@ func TestSignedInputsOptIntoReplaceByFee(t *testing.T) {
 			t.Fatalf("input %d has sequence %#x, which does not opt into RBF",
 				index, input.Sequence)
 		}
+	}
+}
+
+// wrappedSegwitAddress derives a real BIP-49 P2SH-P2WPKH address and its script
+// through the production constructor, so what is signed here is what allocation
+// would hand a depositor.
+func wrappedSegwitAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) {
+	t.Helper()
+	addr, err := btcaddress.NewBitcoinAddressFromPrivateKey(
+		key, btcaddress.P2SH, kernel.BitcoinSignet)
+	if err != nil {
+		t.Fatalf("derive wrapped segwit address: %v", err)
+	}
+	script, err := addr.GetScriptPubKey()
+	if err != nil {
+		t.Fatalf("script for wrapped segwit address: %v", err)
+	}
+	return addr.String(), script
+}
+
+// verifyEveryInput runs each input through btcd's consensus script engine
+// against ITS OWN previous output.
+//
+// "SignReserved returned no error" is not the property that matters. A witness
+// can be well formed, the right length and made with a real key, and still fail
+// to unlock the output it is offered against — and the network is where that
+// would be discovered, after the coins were reserved and the run recorded.
+func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candidate) {
+	t.Helper()
+	tx, err := deserialize(wireBytes)
+	if err != nil {
+		t.Fatalf("deserialize: %v", err)
+	}
+	byOutpoint := map[wire.OutPoint]*wire.TxOut{}
+	for _, coin := range coins {
+		hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(coin.TxID, "0x"))
+		if err != nil {
+			t.Fatalf("parse %s: %v", coin.TxID, err)
+		}
+		byOutpoint[wire.OutPoint{Hash: *hash, Index: coin.Vout}] = &wire.TxOut{
+			Value: coin.AmountSat, PkScript: coin.ScriptPubKey,
+		}
+	}
+	fetcher := txscript.NewMultiPrevOutFetcher(byOutpoint)
+	hashes := txscript.NewTxSigHashes(tx, fetcher)
+	for idx, in := range tx.TxIn {
+		prevOut, ok := byOutpoint[in.PreviousOutPoint]
+		if !ok {
+			t.Fatalf("input %d spends an outpoint that was never reserved", idx)
+		}
+		engine, err := txscript.NewEngine(prevOut.PkScript, tx, idx,
+			txscript.StandardVerifyFlags, nil, hashes, prevOut.Value, fetcher)
+		if err != nil {
+			t.Fatalf("script engine for input %d: %v", idx, err)
+		}
+		if err := engine.Execute(); err != nil {
+			var scriptErr txscript.Error
+			if errors.As(err, &scriptErr) {
+				t.Fatalf("input %d does not unlock its output: %s %v",
+					idx, scriptErr.ErrorCode, err)
+			}
+			t.Fatalf("input %d does not unlock its output: %v", idx, err)
+		}
+	}
+}
+
+// TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies walks the sweep lane's
+// exact arithmetic and signing path for a BIP-49 deployment.
+//
+// Every coin has a DISTINCT address and a DISTINCT value. That is not decoration:
+// a signer that reused one input's previous output for all of them produces the
+// right BIP143 preimage exactly when the coins are identical, and the wrong one
+// as soon as they are not — which is every real consolidation. A fixture where
+// they matched would pass against that bug.
+func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
+	treasuryKey := testKey(1)
+	treasury, treasuryScript := wrappedSegwitAddress(t, treasuryKey)
+	base, err := NewTreasurySigner(treasuryKey, treasury, kernel.BitcoinSignet,
+		btcaddress.P2SH, &chaincfg.SigNetParams)
+	if err != nil {
+		t.Fatalf("build the treasury signer: %v", err)
+	}
+	keys := map[string]*btcec.PrivateKey{}
+	var coins []bitcoinutxo.Candidate
+	for seed := byte(2); seed <= 4; seed++ {
+		key := testKey(seed)
+		address, script := wrappedSegwitAddress(t, key)
+		keys[address] = key
+		coins = append(coins, bitcoinutxo.Candidate{
+			ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: uint32(seed),
+			Address: address, ScriptPubKey: script,
+			AmountSat: 100_000 * int64(seed),
+		})
+	}
+	signer, err := base.WithDepositKeys(&testKeyResolver{keys: keys})
+	if err != nil {
+		t.Fatalf("build the consolidation signer: %v", err)
+	}
+
+	// The same call the sweep lane makes, at the same shape: everything in, one
+	// output, no change.
+	priced, err := bitcoinutxo.Consolidate(coins, treasuryScript, 10, 0)
+	if err != nil {
+		t.Fatalf("price the consolidation: %v", err)
+	}
+	signed, err := signer.SignReserved(SigningPlan{
+		Coins:           priced.Coins,
+		RecipientScript: treasuryScript,
+		RecipientSat:    priced.InputSat - priced.FeeSat,
+		ChangeScript:    nil, ChangeSat: 0,
+	})
+	if err != nil {
+		t.Fatalf("sign the consolidation: %v", err)
+	}
+	// The sweep lane refuses a run whose signed fee disagrees with the priced
+	// one, so this is the check that would stop a BIP-49 deployment dead.
+	if signed.FeeSat != priced.FeeSat {
+		t.Fatalf("signer measured a %d sat fee, selector priced %d",
+			signed.FeeSat, priced.FeeSat)
+	}
+	if signed.InputSat != 900_000 {
+		t.Fatalf("inputs = %d, want 900000", signed.InputSat)
+	}
+	verifyEveryInput(t, signed.Wire, priced.Coins)
+
+	// The fee estimate must cover the transaction that was actually built.
+	//
+	// txsize prices a wrapped input at 91 vB — the witness-discounted P2WPKH cost
+	// plus 23 undiscounted bytes of redeem script in the scriptSig — and every
+	// figure there is allowed to be high and never low. Too low and the
+	// transaction pays under the relay floor: no node propagates it, and nothing
+	// in this process reports a failure. Measuring the REAL vsize is the only
+	// check that answers whether 91 is right; restating the constant would not.
+	tx, err := deserialize(signed.Wire)
+	if err != nil {
+		t.Fatalf("deserialize: %v", err)
+	}
+	actualVSize := (tx.SerializeSizeStripped()*3 + len(signed.Wire) + 3) / 4
+	if signed.VSize < actualVSize {
+		t.Fatalf("estimated %d vB for a transaction that serialized to %d vB: "+
+			"the fee would fall below the relay floor", signed.VSize, actualVSize)
+	}
+	// And not wildly above, or a BIP-49 deployment silently overpays every sweep.
+	// Three inputs of slack is the signature-length variation btcd's low-S
+	// grinding leaves.
+	if signed.VSize > actualVSize+3*len(coins) {
+		t.Fatalf("estimated %d vB against an actual %d: the estimate is not for "+
+			"this script type", signed.VSize, actualVSize)
 	}
 }

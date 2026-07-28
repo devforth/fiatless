@@ -12,6 +12,7 @@ import (
 // BIP purpose values (hardened) for the supported derivation schemes.
 const (
 	bip44Purpose uint32 = 0x8000002C
+	bip49Purpose uint32 = 0x80000031
 	bip84Purpose uint32 = 0x80000054
 	bip86Purpose uint32 = 0x80000056
 )
@@ -29,6 +30,14 @@ type bipKeyGenerator struct {
 
 func NewBIP44KeyGenerator(mnemonic string, passphrase string) *bipKeyGenerator {
 	return &bipKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip44Purpose, pathNumber: 44}
+}
+
+// NewBIP49KeyGenerator derives the path BIP-49 defines for P2SH-wrapped P2WPKH
+// addresses. It is not interchangeable with BIP-84: the two produce different
+// keys at the same index, so an address derived under the wrong one is not what
+// a standard wallet reconstructs from the same mnemonic.
+func NewBIP49KeyGenerator(mnemonic string, passphrase string) *bipKeyGenerator {
+	return &bipKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip49Purpose, pathNumber: 49}
 }
 
 func NewBIP84KeyGenerator(mnemonic string, passphrase string) *bipKeyGenerator {

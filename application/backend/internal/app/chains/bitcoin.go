@@ -177,6 +177,8 @@ func externalBitcoinAddressType(addressType btc_address.BitcoinAddressType) (str
 	switch addressType {
 	case btc_address.P2PKH:
 		return "p2pkh", nil
+	case btc_address.P2SH:
+		return "p2sh", nil
 	case btc_address.P2WPKH:
 		return "bech32", nil
 	case btc_address.P2TR:
@@ -195,7 +197,7 @@ func (c *bitcoinChain) network() models.BitcoinNetwork {
 
 // bitcoinWalletAddressTypes is the operator-facing spelling of every type this
 // deployment can both allocate and spend.
-const bitcoinWalletAddressTypes = "p2tr, p2wpkh, p2pkh"
+const bitcoinWalletAddressTypes = "p2tr, p2wpkh, p2sh, p2pkh"
 
 // parseBitcoinAddressType resolves BITCOIN_WALLET_ADDRESS_TYPE.
 //
@@ -222,9 +224,9 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 	}
 	if !parsed.Signable() {
 		return 0, fmt.Errorf(
-			"bitcoin address type %s cannot be spent by this deployment: a P2SH output "+
-				"commits to a redeem script the wallet cannot reconstruct from its key, so "+
-				"deposits to it would be credited and never payable. Available types: %s",
+			"bitcoin address type %s cannot be spent by this deployment: the withdrawal "+
+				"signer has no arm that unlocks it, so deposits to it would be credited "+
+				"and never payable. Available types: %s",
 			normalized, bitcoinWalletAddressTypes)
 	}
 	return parsed, nil
@@ -235,16 +237,20 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 //
 // The two are returned as one because the scheme name is what the custody
 // binding records and the generator is what actually derived the treasury. They
-// are not a label and an implementation: BIP-44, BIP-84 and BIP-86 each define
-// the address type at their path, so a P2PKH address sitting at a BIP-84 path is
-// not what any standard wallet reconstructs from the mnemonic — the recovery
-// procedure would look at the right seed and find nothing.
+// are not a label and an implementation: BIP-44, BIP-49, BIP-84 and BIP-86 each
+// define the address type at their path, so a P2PKH address sitting at a BIP-84
+// path is not what any standard wallet reconstructs from the mnemonic — the
+// recovery procedure would look at the right seed and find nothing. That binding
+// row is immutable, so the wrong scheme is a permanently wrong recovery
+// procedure, not a correctable label.
 func bitcoinKeyScheme(
 	addressType btc_address.BitcoinAddressType, mnemonic, passphrase string,
 ) (string, wallet.KeyGenerator) {
 	switch addressType {
 	case btc_address.P2TR:
 		return "bip86", wallet.NewBIP86KeyGenerator(mnemonic, passphrase)
+	case btc_address.P2SH:
+		return "bip49", wallet.NewBIP49KeyGenerator(mnemonic, passphrase)
 	case btc_address.P2PKH:
 		return "bip44", wallet.NewBIP44KeyGenerator(mnemonic, passphrase)
 	default:

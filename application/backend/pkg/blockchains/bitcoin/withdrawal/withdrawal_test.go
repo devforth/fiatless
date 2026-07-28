@@ -10,9 +10,11 @@ import (
 	"fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/blockchains/kernel"
 
+	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/btcutil/v2"
+	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"
 	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
@@ -136,13 +138,22 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 // serialization for one of them and each input still looks signed; only the
 // network rejects it. A consolidation sweeps whatever coins the deposit
 // addresses hold, so a mixed set is the normal case, not an edge one.
+//
+// The P2SH-P2WPKH input is the third shape and belongs to neither group: it
+// carries a scriptSig AND a witness, and its BIP143 preimage commits to the
+// script code of the WRAPPED witness program rather than to the P2SH
+// scriptPubKey the output actually locks with. A signer that passed the outer
+// script would still produce a witness of the right shape.
 func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
 	// Two legacy inputs, not one: the pre-segwit sighash blanks every OTHER
 	// input's scriptSig, so signing the second one after the first was already
-	// filled in is where that blanking either happens or does not.
-	coins := make([]Coin, 0, 4)
+	// filled in is where that blanking either happens or does not. The P2SH
+	// input sits between them and the witness ones because it writes a scriptSig
+	// too — if that write were not blanked out of a legacy neighbour's preimage,
+	// this ordering is what shows it.
+	coins := make([]Coin, 0, 5)
 	for index, addrType := range []address.BitcoinAddressType{
-		address.P2PKH, address.P2PKH, address.P2WPKH, address.P2TR,
+		address.P2PKH, address.P2PKH, address.P2SH, address.P2WPKH, address.P2TR,
 	} {
 		// A distinct key per coin: one key for all three would let a signer that
 		// reused the wrong input's key still verify.
@@ -168,8 +179,92 @@ func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
 	if len(tx.TxIn[0].SignatureScript) == 0 || len(tx.TxIn[1].SignatureScript) == 0 {
 		t.Fatal("a legacy input carries no scriptSig")
 	}
-	if len(tx.TxIn[2].Witness) == 0 || len(tx.TxIn[3].Witness) == 0 {
+	// The wrapped input needs BOTH halves. A scriptSig alone leaves the witness
+	// program unsatisfied; a witness alone never gets the P2SH hash to match.
+	if len(tx.TxIn[2].SignatureScript) == 0 {
+		t.Fatal("the P2SH-P2WPKH input carries no redeem scriptSig")
+	}
+	if len(tx.TxIn[2].Witness) == 0 {
+		t.Fatal("the P2SH-P2WPKH input carries no witness")
+	}
+	if len(tx.TxIn[3].Witness) == 0 || len(tx.TxIn[4].Witness) == 0 {
 		t.Fatal("a witness input was left unsigned")
+	}
+	// A native segwit input must NOT have acquired a scriptSig: BIP141 requires
+	// it to be empty, and a non-empty one makes the transaction non-standard.
+	if len(tx.TxIn[3].SignatureScript) != 0 {
+		t.Fatal("a native P2WPKH input was given a scriptSig")
+	}
+	verifySpend(t, tx, coins)
+}
+
+// TestOnlyTheWalletsOwnRedeemScriptIsSpendable is the fail-closed half of P2SH
+// support.
+//
+// A P2SH scriptPubKey commits to a hash and says nothing about the script behind
+// it. This wallet can reconstruct exactly one — the P2WPKH witness program for a
+// key it derives — so admitting P2SH as a wallet type must not become admitting
+// "any P2SH". Every other script hashes elsewhere, and a signer that skipped the
+// check would emit a transaction with a redeem script that does not match the
+// output: rejected by the network, after the coins were reserved and the intent
+// written.
+func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
+	priv := fixedPriv(1)
+
+	// A bare P2PK redeem script over the SAME key. Nothing about the key is
+	// wrong; only the script is one this wallet cannot produce. Using a foreign
+	// key instead would be refused for the wrong reason and prove nothing.
+	foreignRedeem, err := txscript.NewScriptBuilder().
+		AddData(priv.PubKey().SerializeCompressed()).AddOp(txscript.OP_CHECKSIG).Script()
+	if err != nil {
+		t.Fatalf("build the foreign redeem script: %v", err)
+	}
+	foreignAddr, err := btcaddress.NewAddressScriptHash(foreignRedeem, &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatalf("wrap the foreign redeem script: %v", err)
+	}
+	foreignScript, err := txscript.PayToAddrScript(foreignAddr)
+	if err != nil {
+		t.Fatalf("script for the foreign P2SH address: %v", err)
+	}
+
+	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2SH)
+	recipientScript := p2trScript(t, fixedPriv(9))
+	_, _, err = proc.SignReservedInputs([]Coin{{
+		OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
+		Value:    btcutil.Amount(100_000),
+		PkScript: foreignScript, PrivKey: priv,
+	}}, recipientScript, 90_000, nil, 0)
+	if err == nil {
+		t.Fatal("a P2SH output over an unknown redeem script was signed")
+	}
+	// WHICH refusal fired matters: "unsupported script type" would mean the P2SH
+	// arm was never entered, and this test would keep passing after the arm was
+	// deleted.
+	if !strings.Contains(err.Error(), "redeem script this wallet cannot reconstruct") {
+		t.Fatalf("refused for the wrong reason: %v", err)
+	}
+
+	// The same shape with the wallet's OWN redeem script must sign, or the test
+	// above would pass against a signer that refuses every P2SH.
+	ownScript := scriptFor(t, priv, address.P2SH)
+	// And the output must commit to Hash160(redeem) ONCE. btcaddress's
+	// NewAddressScriptHash hashes what it is given, so handing it an
+	// already-hashed program produces Hash160(Hash160(...)) — an address whose
+	// preimage nobody holds, allocatable and permanently unspendable.
+	wantHash := btcaddress.Hash160(address.P2SHWitnessRedeemScript(priv.PubKey()))
+	if !bytes.Equal(ownScript[2:22], wantHash) {
+		t.Fatalf("the wallet's own P2SH address does not commit to its redeem script:\n"+
+			" script commits to %x\n redeem hashes to  %x", ownScript[2:22], wantHash)
+	}
+	coins := []Coin{{
+		OutPoint: wire.OutPoint{Hash: chainhash.Hash{2}, Index: 0},
+		Value:    btcutil.Amount(100_000),
+		PkScript: ownScript, PrivKey: priv,
+	}}
+	tx, _, err := proc.SignReservedInputs(coins, recipientScript, 90_000, nil, 0)
+	if err != nil {
+		t.Fatalf("the wallet's own P2SH-P2WPKH coin was refused: %v", err)
 	}
 	verifySpend(t, tx, coins)
 }

@@ -27,23 +27,43 @@ const (
 // for outputs of this type. It is the single gate on which types a deployment
 // may derive its OWN addresses as.
 //
-// It says nothing about who may be PAID: a customer's P2SH address decodes and
-// receives normally. The asymmetry is that a P2SH scriptPubKey commits to an
-// opaque script hash, so spending one needs a redeem script this wallet was
-// never told and cannot reconstruct from the key alone. Allocating deposit
-// addresses of a type the signer cannot unlock credits deposits and takes holds
-// against coins no payout can ever move — visible only when the first
-// withdrawal is attempted.
+// It says nothing about who may be PAID: any address decodes and receives
+// normally. It is about what can be SPENT, and allocating deposit addresses of
+// a type the signer cannot unlock credits deposits and takes holds against
+// coins no payout can ever move — visible only when the first withdrawal is
+// attempted.
+//
+// P2SH is the type that needs the qualification. As a WALLET type it means
+// exactly one thing here — the P2SH-P2WPKH of BIP-49, whose redeem script is
+// P2SHWitnessRedeemScript below and is a pure function of the key — so it is
+// signable. It does not mean "any P2SH": an output committing to some other
+// script is one this wallet was never told and cannot reconstruct, and the
+// signer refuses it per coin, by hash, rather than by type. getAddressType
+// classifies both as P2SH, which is why the per-coin check is where the
+// fail-closed answer lives.
 //
 // pkg/blockchains/bitcoin/withdrawal is the other half of this statement, and
 // its tests hold the two together for every type declared here.
 func (t BitcoinAddressType) Signable() bool {
 	switch t {
-	case P2PKH, P2WPKH, P2TR:
+	case P2PKH, P2SH, P2WPKH, P2TR:
 		return true
 	default:
 		return false
 	}
+}
+
+// P2SHWitnessRedeemScript is the ONLY redeem script this wallet can produce: the
+// version-0 P2WPKH witness program for a key it derives, wrapped by BIP-49.
+//
+// Allocation hashes it to build the address and the signer hashes it to decide
+// whether a coin is spendable, so it exists once rather than twice. Two spellings
+// of "the redeem script" that drifted would make an address the wallet allocated
+// unspendable by the wallet that allocated it.
+func P2SHWitnessRedeemScript(publicKey *btcec.PublicKey) []byte {
+	// OP_0 OP_PUSHBYTES_20 [20-byte pubkey hash]
+	return append([]byte{txscript.OP_0, txscript.OP_DATA_20},
+		btcaddress.Hash160(publicKey.SerializeCompressed())...)
 }
 
 type BitcoinAddress struct {
@@ -101,10 +121,16 @@ func NewBitcoinAddressFromPrivateKey(privateKey *btcec.PrivateKey, addressType B
 		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
 		addr, err = btcaddress.NewAddressPubKeyHash(pubKeyHash, btcutilNetwork)
 	case P2SH:
-		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
-		witnessProgram := append([]byte{0x00, 0x14}, pubKeyHash...)
-		scriptHash := btcaddress.Hash160(witnessProgram)
-		addr, err = btcaddress.NewAddressScriptHash(scriptHash, btcutilNetwork)
+		// BIP-49: the script this address commits to is the P2WPKH witness
+		// program, from the shared constructor the signer also reconstructs
+		// through.
+		//
+		// NewAddressScriptHash HASHES what it is given. This previously passed a
+		// Hash160 of the program, producing an address committed to
+		// Hash160(Hash160(program)) — allocatable, receivable, and spendable by
+		// nobody, because no redeem script hashes to it. Pass the script.
+		addr, err = btcaddress.NewAddressScriptHash(
+			P2SHWitnessRedeemScript(publicKey), btcutilNetwork)
 	case P2WPKH:
 		pubKeyHash := btcaddress.Hash160(pubKeyBytes)
 		addr, err = btcaddress.NewAddressWitnessPubKeyHash(pubKeyHash, btcutilNetwork)

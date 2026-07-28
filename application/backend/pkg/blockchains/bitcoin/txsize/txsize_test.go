@@ -69,6 +69,11 @@ func TestInputEstimatesAreNeverUnderTheirRealCost(t *testing.T) {
 		"p2tr": 58,
 		// P2WPKH: 41 base + 108 witness bytes / 4 = 68.
 		"p2wpkh": 68,
+		// P2SH-wrapped P2WPKH: the same witness, plus a 23-byte scriptSig
+		// carrying the redeem script, which takes NO witness discount. A
+		// deployment allocating BIP-49 addresses pays this on every input, and
+		// pricing it as native segwit under-funds every one of them.
+		"p2sh": 91,
 		// Anything unclassifiable must fall back to the largest common input.
 		"p2pkh": 148,
 	} {
