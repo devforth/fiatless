@@ -106,8 +106,11 @@ jobs:
           ./internal/tronoutbound
           ./internal/solanaoutbound
           ./internal/xrploutbound
-          ./internal/withdrawalreaper
           ./internal/webhooks
+          # internal/withdrawalreaper is deliberately absent: it has no test
+          # files of its own, so listing it here would claim coverage that does
+          # not exist. Its tests live in internal/repositories, which the
+          # serialization job already covers.
 
       - name: Race-test non-EVM canonical runtimes
         run: >-
