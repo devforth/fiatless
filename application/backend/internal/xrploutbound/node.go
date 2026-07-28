@@ -18,9 +18,10 @@
 // So this lane needs no reconciliation of account state: migration 44 admits a
 // new intent when it reuses the sequence, or when the previous one is provably
 // dead. What neither half supplies is knowledge of WHICH happened when the node
-// never answered, so a send with no answer parks in `broadcast` and RecoverParked
+// never answered, so a send with no answer parks in `broadcast` and Recover
 // frees it against the ingested chain — the window closing is half that proof,
-// the hash's absence is the other half.
+// the hash's absence is the other half. That same loop owns every other state a
+// crash can leave behind, because they all resolve against the same evidence.
 package xrploutbound
 
 import (
@@ -125,22 +126,66 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	}, nil
 }
 
+// classifyEngineResult maps rippled's engine_result onto what this lane is
+// allowed to do next.
+//
+// # The question each class answers is not "did it work"
+//
+// The engine result is advisory: only a validated ledger settles anything. What
+// this lane needs from it is narrower, and only three answers exist —
+//
+//	accepted   a signed transaction may be, or already is, in a ledger. Park in
+//	           `broadcast` and let settlement claim it by hash.
+//	rejected   this transaction was never applied and never can be, so re-signing
+//	           is safe. This is the ONLY answer that may requeue.
+//	ambiguous  nothing was established. Park, and resolve against the chain.
+//
+// So the classification asks two things of each family: did anything consume the
+// account sequence, and could this transaction still be included later? Anything
+// that cannot answer BOTH with a definite no is ambiguous, because a requeue
+// re-signs — at a new sequence once the old window closes — and two includable
+// transactions for one obligation pay the customer twice.
+//
+//	tesSUCCESS   provisionally applied. Accepted.
+//	terQUEUED    accepted into the node's queue for a later ledger. It is live,
+//	             so it is accepted rather than merely ambiguous.
+//	tec*         IN a validated ledger: the sequence is consumed and the fee is
+//	             burned. Accepted — re-signing at that sequence would be refused
+//	             by the network, and calling it a rejection would hide a fee that
+//	             really was charged. This mapping is load-bearing; see
+//	             TestATecClassXRPLResultDoesNotPay.
+//	ter* (rest)  not applied now, "could apply successfully in a future ledger".
+//	             Ambiguous.
+//	tefALREADY   "the same exact transaction has already been applied" — our own
+//	             hash may be on chain right now. Ambiguous, never rejected.
+//	tefPAST_SEQ  something already consumed this sequence, and that something may
+//	             be an earlier submit of this very transaction. Ambiguous.
+//	tef* (rest)  never applied and can never apply — tefBAD_SIGNATURE and its
+//	             siblings describe a transaction no ledger ever saw. Rejected.
+//	tem*         malformed: "no server anywhere can apply" it, so nothing landed
+//	             and nothing will. Rejected.
+//	tel*         a LOCAL failure of this one server; another server, or a later
+//	             resubmission, may apply the same bytes. Ambiguous — this is the
+//	             family the old default swept into "rejected".
+//	unknown      ambiguous. An unrecognised code proves nothing, and a future
+//	             rippled release naming an accepted state must not requeue.
+func classifyEngineResult(code string) SendOutcome {
+	switch {
+	case code == "tesSUCCESS", code == "terQUEUED":
+		return SendAccepted
+	case strings.HasPrefix(code, "tec"):
+		return SendAccepted
+	case code == "tefALREADY", code == "tefPAST_SEQ":
+		return SendAmbiguous
+	case strings.HasPrefix(code, "tef"), strings.HasPrefix(code, "tem"):
+		return SendRejected
+	default:
+		// ter*, tel*, and everything this deployment has never heard of.
+		return SendAmbiguous
+	}
+}
+
 // Submit broadcasts a signed transaction blob and classifies the answer.
-//
-// # How rippled reports an outcome, and what each class means here
-//
-// The engine result is advisory, not final: only a validated ledger settles
-// anything. But the classes still matter for what this lane does next.
-//
-//	tesSUCCESS   provisionally applied — accepted.
-//	terQUEUED    held for a later ledger — also accepted; it is live.
-//	tef*         malformed or already-applied. The transaction can never succeed
-//	             AS WRITTEN, so it is a rejection.
-//	tem*         malformed. Rejection.
-//	tec*         claimed a fee and failed. It IS in a ledger, so the sequence is
-//	             consumed and the money question is settled — accepted, because
-//	             re-signing at that sequence would be refused by the network.
-//	ter*         retryable — the node could not apply it now. Ambiguous.
 func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string, error) {
 	var reply struct {
 		Result struct {
@@ -157,21 +202,14 @@ func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string,
 	}
 	code := reply.Result.EngineResult
 	hash := NormalizeHash(reply.Result.TxJSON.Hash)
-	switch {
-	case code == "tesSUCCESS", code == "terQUEUED":
-		return SendAccepted, hash, nil
-	case strings.HasPrefix(code, "tec"):
-		// A tec result is IN a ledger: it consumed the sequence and burned the
-		// fee. Calling it a rejection would invite a re-sign the network will
-		// refuse, and would hide a fee that really was charged.
-		return SendAccepted, hash, nil
-	case strings.HasPrefix(code, "ter"):
-		return SendAmbiguous, hash, fmt.Errorf(
-			"XRPL submit was not applied: %s (%s)", code, reply.Result.EngineMessage)
-	default:
-		return SendRejected, hash, fmt.Errorf(
-			"XRPL submit rejected: %s (%s)", code, reply.Result.EngineMessage)
+	outcome := classifyEngineResult(code)
+	if outcome == SendAccepted {
+		return outcome, hash, nil
 	}
+	// The code travels in the error so the attempt row records WHICH result
+	// produced the outcome; the outcome itself is what the lane acts on.
+	return outcome, hash, fmt.Errorf("XRPL submit was %s: %s (%s)",
+		outcome, code, reply.Result.EngineMessage)
 }
 
 func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any, out any) error {

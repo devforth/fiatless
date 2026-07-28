@@ -40,6 +40,13 @@ type TaskConfig struct {
 // when the node never answered — and a re-sign then carries a NEW sequence,
 // which is a second includable transaction. So an ambiguous send parks, and this
 // loop is what frees it, on the absence proof rather than on a timer.
+//
+// The same loop owns every other state no other loop can leave: a claim that
+// died before it signed, a signing that died before it submitted, and a
+// transaction that reached the chain while the process that sent it was gone.
+// One loop, because they share one question — what does the ingested chain say
+// about the hashes this withdrawal signed — and three loops asking it separately
+// would answer it three ways.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
@@ -55,7 +62,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 		},
 		{
 			Name: "canonical-xrpl-withdrawal-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverParked,
+			CycleDelay: &recovery, Do: w.Recover,
 		},
 		{
 			Name: "canonical-xrpl-withdrawal-settlement", Timeout: time.Minute,
@@ -64,12 +71,12 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	}
 }
 
-// RecoverParked absorbs the ordinary idle outcome.
-func (w *Worker) RecoverParked(ctx context.Context) error {
+// Recover absorbs the ordinary idle outcome.
+func (w *Worker) Recover(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	err := w.store.RecoverParked(
+	err := w.store.Recover(
 		ctx, w.config.Owner, w.config.NetworkIDs, w.config.RetryDelay)
 	if errors.Is(err, ErrNothingToRecover) {
 		return nil

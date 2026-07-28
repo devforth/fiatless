@@ -133,7 +133,7 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 	}
 	// Nor does recovery take it: a tec transaction is ON the chain, so the
 	// absence proof can never hold, and `failed` is not `broadcast` either.
-	if err := f.store.RecoverParked(context.Background(), "recovery-1",
+	if err := f.store.Recover(context.Background(), "recovery-1",
 		[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery pass = %v, want ErrNothingToRecover", err)
 	}

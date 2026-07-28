@@ -107,7 +107,7 @@ func newFixture(t *testing.T) *fixture {
 		signer: &fakeSigner{address: treasuryAddress},
 	}
 	f.seedCheckpoint(t)
-	f.seedAccount(t)
+	f.seedAccount(t, defaultProjectID)
 	f.withdrawalID = f.seedWithdrawal(t)
 	store, err := NewStore(db)
 	if err != nil {
@@ -140,14 +140,14 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 		uuid.New(), f.blockchainID, blockID, hash, hash)
 }
 
-func (f *fixture) seedAccount(t *testing.T) {
+func (f *fixture) seedAccount(t *testing.T, projectID uuid.UUID) {
 	t.Helper()
 	accountID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (
 			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, defaultProjectID, f.blockchainID, f.assetID)
+		accountID, projectID, f.blockchainID, f.assetID)
 	auditID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
@@ -156,7 +156,7 @@ func (f *fixture) seedAccount(t *testing.T) {
 		) VALUES (?, ?, 'admin_user', 'operator@example.test',
 			'outbound.balance.adjustment', 'project_asset_account', ?,
 			'{"safe":true}'::jsonb, now())`,
-		auditID, defaultProjectID, uuid.NewString())
+		auditID, projectID, uuid.NewString())
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
@@ -164,10 +164,15 @@ func (f *fixture) seedAccount(t *testing.T) {
 			created_by, effective_at
 		) VALUES (?, ?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, defaultProjectID, f.blockchainID, f.assetID, auditID)
+		uuid.New(), accountID, projectID, f.blockchainID, f.assetID, auditID)
 }
 
 func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
+	t.Helper()
+	return f.seedWithdrawalFor(t, defaultProjectID)
+}
+
+func (f *fixture) seedWithdrawalFor(t *testing.T, projectID uuid.UUID) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
@@ -178,7 +183,7 @@ func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 			requested_by, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-test', now(), now())`,
-		id, defaultProjectID, f.blockchainID, f.assetID, destinationAddress)
+		id, projectID, f.blockchainID, f.assetID, destinationAddress)
 	return id
 }
 
@@ -306,37 +311,6 @@ func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 	}
 }
 
-// TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen is the protection that
-// makes the requeue-immediately design safe.
-//
-// If the first transaction DID land, account_info returns a higher sequence and
-// the retry would carry a different one — two independently includable
-// transactions for one obligation. Migration 44 refuses that until the old
-// window has closed, so the worker never has to reason about it.
-func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
-	f := newFixture(t)
-	execution := f.claim(t)
-	if _, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	mustExec(t, f.db, `
-		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),
-		    lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
-		 WHERE id = ?`, f.withdrawalID)
-
-	retry := f.claim(t)
-	// Ledger 1010 is inside the first intent's window, which closes at 1020.
-	_, err := f.store.PrepareSignedTransaction(
-		context.Background(), retry.Lease, f.signer, f.request(8, 1010))
-	if err == nil {
-		t.Fatal("a second sequence was accepted while the first could still be included")
-	}
-	if !strings.Contains(err.Error(), "still open") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-}
-
 // TestXRPLSettlesWithoutAFeeEffect.
 //
 // XRPL emits no fee EFFECT on a successful payment — the sender's delta is
@@ -426,41 +400,4 @@ func (f *fixture) observeOutcome(
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		uuid.New(), f.blockchainID, txHash, blockID, blockHash, succeeded, treasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
-}
-
-// TestADifferentSequenceIsRefusedUntilThisDeploymentHasRead PAST the window.
-//
-// The window test used to be `previous.last_ledger_sequence >= signed_at_ledger`
-// — a comparison against a ledger index the WORKER read from a node. A
-// load-balanced rippled pool can answer from a node ahead of the one that
-// accepted the first submit, so the worker can believe the window closed while
-// this deployment's own scanner has not read those ledgers yet, and the landed
-// transaction is therefore not in chain_transactions either. Both halves of the
-// old rule pass and a second sequence is admitted: a double pay.
-//
-// The rule now asks the question only this deployment can answer honestly —
-// have WE ingested past it — which is the same proof the recovery loop uses.
-func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *testing.T) {
-	f := newFixture(t)
-	execution := f.claim(t)
-	if _, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	mustExec(t, f.db, `
-		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),
-		    lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
-		 WHERE id = ?`, f.withdrawalID)
-
-	retry := f.claim(t)
-	// The node claims ledger 1030 — past the first intent's window, which closes
-	// at 1020 — while the canonical checkpoint has read nothing near it.
-	_, err := f.store.PrepareSignedTransaction(
-		context.Background(), retry.Lease, f.signer, f.request(8, 1030))
-	if err == nil {
-		t.Fatal("a second sequence was admitted on a node's word alone")
-	}
-	if !strings.Contains(err.Error(), "still open as far as this deployment has ingested") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
 }

@@ -48,6 +48,11 @@ func (s *Store) PrepareSignedTransaction(
 
 	var prepared PreparedTransaction
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// FIRST, before any row lock, so every signing on this account queues in
+		// one order and no pair of them can deadlock against each other.
+		if err := lockSequenceLane(tx, lease.BlockchainID, signer.Address()); err != nil {
+			return err
+		}
 		execution, err := loadExecution(tx, lease)
 		if err != nil {
 			return err
@@ -73,6 +78,10 @@ func (s *Store) PrepareSignedTransaction(
 			return errors.New("active project native fee account is unavailable")
 		}
 
+		sequence, err := allocateAccountSequence(tx, execution, request.Account.Sequence)
+		if err != nil {
+			return err
+		}
 		lastLedger := request.Account.ValidatedLedger + request.LedgerWindow
 		payment := map[string]any{
 			"TransactionType": "Payment",
@@ -83,7 +92,7 @@ func (s *Store) PrepareSignedTransaction(
 			// integer range.
 			"Amount":             strconv.FormatInt(execution.AmountDrops, 10),
 			"Fee":                strconv.FormatInt(request.FeeDrops, 10),
-			"Sequence":           request.Account.Sequence,
+			"Sequence":           sequence,
 			"LastLedgerSequence": lastLedger,
 		}
 		if execution.DestinationTag != nil {
@@ -119,7 +128,7 @@ func (s *Store) PrepareSignedTransaction(
 			SignedTransactionIntentID: uuid.New(),
 			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
 			PrincipalReservationID: uuid.New(), FeeReservationID: uuid.New(),
-			TxHash: txHash, AccountSequence: request.Account.Sequence,
+			TxHash: txHash, AccountSequence: sequence,
 			LastLedgerSequence: lastLedger, FeeDrops: request.FeeDrops,
 			blob: blob,
 		}
@@ -152,6 +161,123 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, err
 	}
 	return prepared, nil
+}
+
+// lockSequenceLane serializes sequence allocation for one treasury account
+// across withdrawals AND replicas.
+//
+// The node cannot do this job. account_info reports the sequence the CHAIN has
+// consumed, and a signed-but-unincluded transaction has consumed nothing — so
+// two withdrawals signed seconds apart both read the same number, both sign it,
+// and the chain includes one. The loser is not merely wasteful: its window is
+// open, so migration 44 refuses it a different sequence, and it burns attempts
+// until that window closes.
+//
+// # Why an advisory lock and not a row lock
+//
+// There is no row that means "this account's next sequence". The intents table
+// holds what was ALLOCATED, and the allocation is a read of its maximum followed
+// by an insert — two statements that READ COMMITTED lets two transactions
+// interleave. The advisory lock is what makes that pair atomic, and it is
+// transaction-scoped so a crashed replica releases it at disconnect.
+//
+// The key is fixed forever. Changing it during a rolling deploy would put old
+// and new replicas on two different mutexes and silently unserialize exactly
+// what this exists to serialize, so the address is in it from the start rather
+// than added later when a second signer appears.
+func sequenceLaneKey(blockchainID uuid.UUID, signerAddress string) string {
+	// Not folded: XRPL classic addresses are base58 and case significant, and a
+	// folded key is a DIFFERENT lock from the one the rest of the lane takes.
+	return "xrpl-outbound-sequence:" + blockchainID.String() + ":" + signerAddress
+}
+
+func lockSequenceLane(tx *gorm.DB, blockchainID uuid.UUID, signerAddress string) error {
+	key := sequenceLaneKey(blockchainID, signerAddress)
+	if err := tx.Exec(
+		"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
+		return fmt.Errorf("lock the XRPL outbound sequence lane: %w", err)
+	}
+	return nil
+}
+
+// allocateAccountSequence chooses the sequence this signing will bear.
+//
+// Three cases, in this order, and the order is the whole design:
+//
+//  1. One of this withdrawal's own transactions is ON CHAIN. Then the node's
+//     sequence is used UNCHANGED — which, after an inclusion, is a different one
+//     — so migration 44's single-send rule sees a second sequence over a landed
+//     transaction and refuses the signing. The referee stays in the database: a
+//     Go-side refusal here would be a second, weaker copy of that rule.
+//
+//  2. This withdrawal has an intent that is not provably absent. It may still be
+//     included, so the new signing REUSES its sequence: the two are mutually
+//     exclusive on chain, which is what makes a retry or a fee bump free, and it
+//     is the only sequence migration 44 will admit while that window is open.
+//
+//  3. Otherwise the account's next free sequence — the node's, or one past the
+//     highest another withdrawal still has in flight, whichever is greater.
+//     Skipping a live neighbour's sequence is what stops the collision; taking
+//     the greater of the two is what stops a gap, because a transaction at a
+//     sequence the account has not reached yet sits in the queue until the hole
+//     ahead of it is filled.
+//
+// "In flight" is the absence proof, not a timer: an intent whose window has
+// closed with nothing on chain never consumed anything, so its sequence is the
+// account's again and the node will say so.
+func allocateAccountSequence(
+	tx *gorm.DB, execution Execution, nodeSequence uint32,
+) (uint32, error) {
+	var row struct {
+		Sequence int64 `gorm:"column:account_sequence"`
+	}
+	result := tx.Raw(`
+		SELECT COALESCE(
+		    (SELECT mine.account_sequence
+		       FROM xrpl_transaction_intents AS mine
+		      WHERE mine.withdrawal_id = @withdrawal
+		        AND mine.blockchain_id = @blockchain
+		        AND NOT EXISTS (
+		            SELECT 1
+		              FROM signed_transaction_intents AS signed
+		              JOIN chain_transactions AS landed
+		                ON landed.blockchain_id = signed.blockchain_id
+		               AND landed.tx_hash = signed.tx_hash
+		               AND landed.state <> 'reverted'
+		             WHERE signed.withdrawal_id = @withdrawal
+		               AND signed.blockchain_id = @blockchain
+		               AND signed.protocol = 'xrpl')
+		        AND NOT xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
+		      ORDER BY mine.account_sequence DESC
+		      LIMIT 1),
+		    GREATEST(
+		        @node,
+		        COALESCE(
+		            (SELECT max(other.account_sequence) + 1
+		               FROM xrpl_transaction_intents AS other
+		              WHERE other.blockchain_id = @blockchain
+		                AND other.source_address = @source
+		                AND other.withdrawal_id <> @withdrawal
+		                AND NOT xrpl_signed_send_is_provably_absent(
+		                        other.withdrawal_id, other.blockchain_id)),
+		            @node))
+		) AS account_sequence
+	`, map[string]any{
+		"withdrawal": execution.Lease.WithdrawalID,
+		"blockchain": execution.Lease.BlockchainID,
+		"source":     execution.SourceAddress,
+		"node":       int64(nodeSequence),
+	}).Scan(&row)
+	if result.Error != nil {
+		return 0, fmt.Errorf("allocate the XRPL account sequence: %w", result.Error)
+	}
+	// Migration 44's CHECK bounds this too; refusing here states which value was
+	// rejected instead of leaving a constraint name three layers down.
+	if row.Sequence <= 0 || row.Sequence > 4294967295 {
+		return 0, fmt.Errorf(
+			"XRPL account sequence %d is outside the protocol's range", row.Sequence)
+	}
+	return uint32(row.Sequence), nil
 }
 
 func lockAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {

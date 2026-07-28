@@ -81,7 +81,7 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
 		t.Fatalf("claim of a parked withdrawal = %v, want ErrNoWork", err)
 	}
-	if err := f.store.RecoverParked(context.Background(), "worker-1",
+	if err := f.store.Recover(context.Background(), "worker-1",
 		[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery of an open window = %v, want ErrNothingToRecover", err)
 	}
@@ -121,7 +121,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f.park(t)
 		// One short of the intent's LastLedgerSequence of 1020.
 		f.ingestThrough(t, 1019)
-		if err := f.store.RecoverParked(context.Background(), "worker-1",
+		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery one ledger short of the window = %v, want ErrNothingToRecover", err)
 		}
@@ -136,7 +136,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		prepared := f.park(t)
 		f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
 		f.ingestThrough(t, 1020)
-		if err := f.store.RecoverParked(context.Background(), "worker-1",
+		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery of a landed transaction = %v, want ErrNothingToRecover", err)
 		}
@@ -152,7 +152,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f.ingestThrough(t, 1020)
 		// No retry delay: the re-sign below is claimed in the same test, and a
 		// deferred next_attempt_at would make the claim look like no work.
-		if err := f.store.RecoverParked(context.Background(), "worker-1",
+		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, 0); err != nil {
 			t.Fatalf("recovery of a provably unsent transaction: %v", err)
 		}
