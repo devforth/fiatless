@@ -207,6 +207,11 @@ func TestEVMSweepMainnetRequiresProvisionedAdmission(t *testing.T) {
 // directly. Writing it directly would prove only that composition reads a
 // boolean; this proves the command the refusal names actually sets the column
 // that composition reads, which is the whole claim.
+//
+// It also proves the admission is exact: the operator admits the one asset the
+// policy set names, and that is what composes. It does NOT claim mainnet runs
+// the lane — refuseMainnetEVMConsolidation refuses a mainnet start before
+// Provision reaches here, and will until U4.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)
@@ -279,6 +284,75 @@ func operatorEnableEVMSweepAsset(
 		t.Fatal("the enable wrote no audit event")
 	}
 	return assetID
+}
+
+// unadmittedEVMSweepAssetKey is a token an operator wrote into
+// EVM_SWEEP_POLICIES_JSON and never admitted. There is no chain_assets row for
+// it at all, which is what an unadmitted token actually looks like.
+const unadmittedEVMSweepAssetKey = "erc20:0x000000000000000000000000000000000000dead"
+
+// TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted pins the per-asset half of the
+// admission gate (U0, docs/V1-DEFINITION-OF-DONE.md).
+//
+// Asking whether SOME asset on the network is sweepable answers a question
+// nobody asked. The lane plans the assets the policy set names, so one unrelated
+// admitted asset is enough to compose a worker, publish the sweep capability and
+// claim sessions for an asset whose selectors can never match — a lane that
+// reports success forever while consolidating nothing.
+func TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted(t *testing.T) {
+	// Mainnet: the operator admitted the native asset through the audited path
+	// and the policy names only the token. The count-based gate saw one sweepable
+	// asset and opened.
+	t.Run("an unrelated admitted asset does not admit the policy asset", func(t *testing.T) {
+		chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
+		chain.cfg.Sweep = validEVMSweepConfig("[" + validEVMSweepPolicyJSON(
+			evmSweepCompositionChainID, unadmittedEVMSweepAssetKey) + "]")
+		operatorEnableEVMSweepAsset(t, db, blockchainID)
+		if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
+			t.Fatalf("the fixture admitted %d assets; it no longer reproduces the "+
+				"unrelated-asset case this test exists for", admitted)
+		}
+
+		worker, err := chain.buildSweepWorker(
+			context.Background(), evmSweepCompositionFeePolicies())
+		if err == nil {
+			t.Fatal("an unadmitted policy asset composed a sweep lane")
+		}
+		if worker != nil {
+			t.Fatal("a refused composition returned a worker")
+		}
+		if !strings.Contains(err.Error(), unadmittedEVMSweepAssetKey) {
+			t.Fatalf("refusal %q does not name the asset that is not sweepable", err)
+		}
+	})
+
+	// Testnet: composition writes the admission itself, and writes it only for
+	// policy assets that exist and are active. The token has no row, so the
+	// UPDATE matches nothing — and the native asset it did admit is exactly what
+	// made the count-based gate pass.
+	t.Run("admitting the other policy assets is not enough", func(t *testing.T) {
+		chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
+		chain.cfg.Sweep = validEVMSweepConfig("[" +
+			validEVMSweepPolicyJSON(evmSweepCompositionChainID, "native") + "," +
+			validEVMSweepPolicyJSON(
+				evmSweepCompositionChainID, unadmittedEVMSweepAssetKey) + "]")
+
+		worker, err := chain.buildSweepWorker(
+			context.Background(), evmSweepCompositionFeePolicies())
+		if err == nil {
+			t.Fatal("an unadmitted policy asset composed a sweep lane")
+		}
+		if worker != nil {
+			t.Fatal("a refused composition returned a worker")
+		}
+		if !strings.Contains(err.Error(), unadmittedEVMSweepAssetKey) {
+			t.Fatalf("refusal %q does not name the asset that is not sweepable", err)
+		}
+		if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
+			t.Fatalf("sweepable assets = %d, want 1: the refusal must come from the "+
+				"missing token, not from an admission that stopped working", admitted)
+		}
+	})
 }
 
 // TestEVMSweepRequiresAFeePolicy proves the lane refuses rather than composing a

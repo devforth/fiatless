@@ -225,9 +225,11 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	// manager exists. The lane itself is composed by Provision, which is the only
 	// point where the canonical runtime, the node clients and the fee policy are
 	// all available.
-	if _, sweepEnabled, err := c.cfg.Sweep.resolve(); err != nil {
+	_, sweepEnabled, err := c.cfg.Sweep.resolve()
+	if err != nil {
 		return false, fmt.Errorf("resolve EVM sweep configuration: %w", err)
-	} else if sweepEnabled && !c.cfg.CanonicalEnabled {
+	}
+	if sweepEnabled && !c.cfg.CanonicalEnabled {
 		// Sweeping reads confirmed balances from canonical ingestion and settles
 		// against canonical transactions. On the legacy indexer path neither
 		// exists, so the lane would start, claim nothing and report success.
@@ -235,6 +237,9 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 			"EVM_SWEEP_ENABLED=true requires EVM_CANONICAL_ENABLED=true: the sweep lane " +
 				"observes confirmed balances and settles against canonical ingestion",
 		)
+	}
+	if err := refuseMainnetEVMConsolidation(sweepEnabled, c.cfg.Mode); err != nil {
+		return false, err
 	}
 	c.deps = d
 	c.registry = registry.NewRegistry()
@@ -282,6 +287,40 @@ func requireCanonicalEVM(mode config.Mode, canonicalEnabled, hasNetworks bool) e
 		return errors.New("mainnet EVM requires EVM_CANONICAL_ENABLED=true; legacy EVMBlocks/WalletSync ingestion is not admitted")
 	}
 	return nil
+}
+
+// refuseMainnetEVMConsolidation keeps the composed consolidation lane off
+// mainnet until U4 makes it meet acceptance.
+//
+// The lane composes and its unit fixtures pass, which is exactly why the
+// refusal is needed: what fails is production behaviour. A settled item never
+// leaves `reserved`, so migration 25's unique active address lane locks that
+// address — and every other asset at it — out of all later sessions; the ERC-20
+// leg reuses a fee quote its own gas top-up outlived; and real dynamic-EVM
+// composition drops the signer and SLIP-44 data buildSweepWorker derives from,
+// so the only mainnet-shaped configuration that has ever composed is one
+// production cannot produce.
+//
+// It refuses in Init, before any wallet manager, custody binding, asset
+// admission or task exists. Mainnet deposit ingestion is untouched: leaving
+// EVM_SWEEP_ENABLED unset composes exactly as before. Mainnet withdrawals keep
+// their own separate gate — refuseMainnetEVMOutboundWithoutSweep — which this
+// refusal does not weaken and does not bypass. That gate's own remedy ("set
+// EVM_SWEEP_ENABLED") lands here while this holds, so the exit below names
+// EVM_OUTBOUND_ENABLED too: without it the two refusals point at each other.
+func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
+	if !sweepEnabled || mode != config.ModeMainnet {
+		return nil
+	}
+	return errors.New(
+		"EVM_SWEEP_ENABLED=true is refused on mainnet: the consolidation lane cannot " +
+			"meet acceptance — a settled item never leaves reserved so an address sweeps " +
+			"only once, the ERC-20 leg reuses a fee quote expired by its own gas top-up, " +
+			"and real dynamic-EVM composition drops the signer data the lane derives " +
+			"from. U4 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
+			"acceptance fixtures pass through real composition; until then run mainnet " +
+			"EVM deposit-only: unset EVM_SWEEP_ENABLED, and EVM_OUTBOUND_ENABLED with " +
+			"it, because mainnet outbound is refused without a consolidation lane")
 }
 
 func (c *evmChain) RegisterRoutes(router *mux.Router) {
@@ -468,6 +507,12 @@ func (c *evmChain) Provision(ctx context.Context) error {
 // network — is checked while building it, so a deployment that sets the flag and
 // fails any of them has no lane, and admitting withdrawals on the strength of
 // the flag would be admitting them against a treasury nothing refills.
+//
+// While refuseMainnetEVMConsolidation holds, no mainnet start can reach this
+// with a composed lane, so mainnet EVM outbound is closed in practice. That is
+// this gate's own conclusion from its own premise, not a second refusal: the
+// treasury has no consolidation refilling it. U4 restores the lane and this
+// opens again on its existing terms.
 func refuseMainnetEVMOutboundWithoutSweep(
 	outboundEnabled, sweepComposed bool, mode config.Mode,
 ) error {
@@ -690,6 +735,11 @@ var errEVMSweepAwaitingOperator = errors.New(
 // `fiatless enable-asset -sweep` writes this exact column with an operator, a
 // reason, a verification source and an audit_events row. So on mainnet this
 // asserts rather than writes, and names that command when it finds nothing.
+//
+// refuseMainnetEVMConsolidation currently stops a mainnet start before this
+// runs. The mainnet arm is kept exercised rather than deleted because it is the
+// admission U4 re-opens, and a gate that stopped being tested while it was
+// unreachable is a gate that comes back wrong.
 func (c *evmChain) admitOrAssertEVMSweepAssets(
 	ctx context.Context, blockchainID uuid.UUID, assetKeys []string,
 ) error {
@@ -698,17 +748,69 @@ func (c *evmChain) admitOrAssertEVMSweepAssets(
 			ctx, c.deps.DB, blockchainID, assetKeys); err != nil {
 			return err
 		}
-		return assertSweepableAssets(
-			c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_ENABLED")
+		return assertEVMPolicyAssetsSweepable(c.deps.DB, blockchainID, assetKeys)
 	}
-	if err := assertSweepableAssets(
-		c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_ENABLED"); err != nil {
+	if err := assertEVMPolicyAssetsSweepable(
+		c.deps.DB, blockchainID, assetKeys); err != nil {
 		return fmt.Errorf(
 			"%w: %s. On mainnet EVM_SWEEP_ENABLED alone never opens a money path — "+
 				"an operator must admit each asset:\n"+
 				"  fiatless enable-asset -chain %s -asset <chain_asset_id> -sweep \\\n"+
 				"    -operator <name> -verified-by <how> -reason <why>",
 			errEVMSweepAwaitingOperator, err, blockchainID)
+	}
+	return nil
+}
+
+// assertEVMPolicyAssetsSweepable requires EVERY asset EVM_SWEEP_POLICIES_JSON
+// names on this network to be active and sweep_enabled, and names the first one
+// that is not.
+//
+// Counting sweep-enabled assets network-wide answers a different question. One
+// unrelated admitted asset satisfies that count, so the lane composes, publishes
+// the sweep capability and claims sessions while the asset the operator actually
+// configured has no admission the selectors can match — the silent no-op this
+// whole guard exists to prevent, moved down one level.
+func assertEVMPolicyAssetsSweepable(
+	db *gorm.DB, blockchainID uuid.UUID, assetKeys []string,
+) error {
+	if len(assetKeys) == 0 {
+		return fmt.Errorf(
+			"EVM sweeping is enabled but EVM_SWEEP_POLICIES_JSON names no asset on %s, "+
+				"so the lane would plan nothing on that network and report success",
+			blockchainID)
+	}
+	var sweepable []struct {
+		AssetKey string `gorm:"column:asset_key"`
+	}
+	if err := db.Raw(`
+		SELECT asset.asset_key
+		  FROM chain_assets AS asset
+		  JOIN chain_asset_states AS asset_state
+		    ON asset_state.chain_asset_id = asset.id
+		   AND asset_state.blockchain_id = asset.blockchain_id
+		 WHERE asset.blockchain_id = ?
+		   AND asset.asset_key IN ?
+		   AND asset_state.state = 'active'
+		   AND asset_state.sweep_enabled
+	`, blockchainID, assetKeys).Scan(&sweepable).Error; err != nil {
+		return fmt.Errorf("count sweepable EVM assets on %s: %w", blockchainID, err)
+	}
+	admitted := make(map[string]struct{}, len(sweepable))
+	for _, row := range sweepable {
+		admitted[row.AssetKey] = struct{}{}
+	}
+	// assetKeys arrives sorted from PolicySet.EIP155AssetKeys, so the asset the
+	// refusal names is the same one on every replica and every restart.
+	for _, assetKey := range assetKeys {
+		if _, ok := admitted[assetKey]; !ok {
+			return fmt.Errorf(
+				"EVM sweep policy asset %q on %s is not an active asset with sweep_enabled, "+
+					"so the lane would never plan it and would report success without "+
+					"consolidating it. Provisioning sets this from EVM_SWEEP_ENABLED; an "+
+					"asset never admitted, or quarantined after provisioning, lands here",
+				assetKey, blockchainID)
+		}
 	}
 	return nil
 }

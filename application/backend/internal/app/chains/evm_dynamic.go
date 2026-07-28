@@ -156,6 +156,10 @@ func (c *evmChain) addDynamic(d Deps) error {
 		// Retain only non-secret provenance needed after initialization. Resolved
 		// mnemonics, passphrases and credential-bearing RPC URLs must not become
 		// long-lived application state.
+		//
+		// sweepKeyMaterial reads signer and slip44 from this record, so no dynamic
+		// network can compose a sweep signer while they are dropped here. U4 owns
+		// that repair; refuseMainnetEVMConsolidation contains the lane until then.
 		c.dynamicRuntime[item.runtime.chainID] = dynamicEVMRuntime{
 			blockchainID:   item.runtime.blockchainID,
 			chainID:        item.runtime.chainID,
