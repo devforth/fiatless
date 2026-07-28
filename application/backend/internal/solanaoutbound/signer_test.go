@@ -107,12 +107,17 @@ func TestSignRefusesAPlanFromAnotherAccount(t *testing.T) {
 	}
 }
 
+// TestSignRefusesUnusableInputs.
+//
+// A negative amount is no longer one of the cases because it is no longer
+// representable: TransferPlan.Amount is a uint64, which is the width the
+// protocol states and the width the instruction carries. The compiler holds
+// that half of the rule now, which is stronger than a runtime check.
 func TestSignRefusesUnusableInputs(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	valid := deterministicSigner(t, 9).Address()
 	for name, plan := range map[string]TransferPlan{
 		"zero amount":     {From: signer.Address(), To: valid, Amount: 0, Blockhash: aBlockhash(t)},
-		"negative amount": {From: signer.Address(), To: valid, Amount: -1, Blockhash: aBlockhash(t)},
 		"bad destination": {From: signer.Address(), To: "not base58 0OIl", Amount: 1, Blockhash: aBlockhash(t)},
 		"empty blockhash": {From: signer.Address(), To: valid, Amount: 1, Blockhash: ""},
 		"short blockhash": {From: signer.Address(), To: valid, Amount: 1, Blockhash: "abc"},

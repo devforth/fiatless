@@ -16,6 +16,9 @@ type fakeNode struct {
 	height     uint64
 	heightAt   map[uint64]uint64
 	askedSlots []uint64
+	// rentErr is what the destination-account preflight answers. Nil keeps the
+	// recovery-only refusal below.
+	rentErr error
 }
 
 func (n *fakeNode) Window(context.Context) (BlockhashWindow, error) {
@@ -38,6 +41,9 @@ func (n *fakeNode) Send(context.Context, string) (SendOutcome, string, error) {
 }
 
 func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
+	if n.rentErr != nil {
+		return 0, n.rentErr
+	}
 	return 0, errors.New("recovery must not price a token account")
 }
 

@@ -48,7 +48,11 @@ type TransferPlan struct {
 	// Amount is in the ASSET'S OWN atomic unit — lamports when Mint is empty,
 	// and the mint's own unit at Decimals otherwise. A token withdrawal of 2.5
 	// USDC is 2500000, not 2500000000.
-	Amount    int64
+	//
+	// UNSIGNED, and the full u64: that is the protocol's own width for both a
+	// lamport amount and a token amount, and an SPL mint's decimals is a u8, so
+	// nothing about a token's scale is bounded by what a lamport happens to need.
+	Amount    uint64
 	Blockhash string
 
 	// Mint empty means native SOL. Everything below is the SPL case.
@@ -103,8 +107,9 @@ type Lease struct {
 type Execution struct {
 	Lease Lease
 	// AmountAtomic is in the withdrawal ASSET's own unit: lamports for native
-	// SOL, the mint's own unit for an SPL token.
-	AmountAtomic  int64
+	// SOL, the mint's own unit for an SPL token. Unsigned and u64-wide, which is
+	// the protocol's own range.
+	AmountAtomic  uint64
 	Amount        string
 	AssetDecimals int
 	// Mint is empty for a native withdrawal and the allowlisted mint otherwise.
@@ -160,6 +165,17 @@ type SigningRequest struct {
 }
 
 // Claim takes the next ready Solana withdrawal under a fenced lease.
+//
+// # Why a load failure does not roll the claim back
+//
+// The claim and the load share one transaction, so returning the load's error
+// would undo the UPDATE that took the row — including its attempt_count
+// increment. The withdrawal would go back to exactly the state it was claimed
+// from, be claimed again on the very next cycle, fail again, and never exhaust:
+// a poison row that errors forever and can starve every other withdrawal behind
+// it. So an unloadable claim is PARKED instead — committed, counted, and put
+// back in the queue behind a delay — which lets max_attempts do its job and the
+// reaper finish the row terminally.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
@@ -167,7 +183,10 @@ func (s *Store) Claim(
 		len(networkIDs) == 0 || leaseDuration <= 0 {
 		return nil, ErrInvalidStore
 	}
-	var execution *Execution
+	var (
+		execution  *Execution
+		unloadable error
+	)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var claimed struct {
 			WithdrawalID uuid.UUID `gorm:"column:id"`
@@ -220,7 +239,12 @@ func (s *Store) Claim(
 		}
 		loaded, err := loadExecution(tx, lease)
 		if err != nil {
-			return err
+			if parkErr := parkUnloadableClaim(tx, lease, leaseDuration); parkErr != nil {
+				return parkErr
+			}
+			unloadable = err
+			// Committed on purpose. See the note on Claim.
+			return nil
 		}
 		execution = &loaded
 		return nil
@@ -228,7 +252,36 @@ func (s *Store) Claim(
 	if err != nil {
 		return nil, err
 	}
+	if unloadable != nil {
+		return nil, unloadable
+	}
 	return execution, nil
+}
+
+// parkUnloadableClaim returns a counted claim to the queue behind a delay.
+//
+// The delay is the lease's own duration rather than a number invented here: the
+// caller already chose it as how long one attempt on this row may occupy the
+// lane, and "do not come back sooner than a whole attempt would have taken" is
+// the same statement. `last_error` records why in a safe, non-secret code so an
+// operator sees a stalled withdrawal for what it is instead of a silent one.
+func parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time.Duration) error {
+	result := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'queued',
+		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = 'withdrawal_not_admitted_for_signing',
+		       last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+	`, leaseDuration.Microseconds(), lease.WithdrawalID, lease.FencingToken)
+	if result.Error != nil {
+		return fmt.Errorf("park the unloadable Solana claim: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // loadExecution re-reads the claimed withdrawal under its lease.
@@ -609,18 +662,23 @@ func insertSolanaIntent(
 	tx *gorm.DB, prepared PreparedTransaction, execution Execution,
 	plan TransferPlan, window BlockhashWindow,
 ) error {
+	// Both amounts travel as DECIMAL TEXT and are cast by Postgres. A u64 above
+	// MaxInt64 has no Go integer parameter type the driver can send as a number,
+	// and the two columns disagree about what fits anyway: amount_lamports is a
+	// BIGINT bounded by migration 46 at 1e18 (well past the supply of SOL) while
+	// token_amount is NUMERIC(78,0) admitting the whole u64. Casting lets each
+	// column be its own referee instead of Go guessing on their behalf.
 	var (
-		lamports    *int64
+		lamports    *string
 		mint        *string
 		tokenAmount *string
 		source      *string
 		destination *string
 	)
+	amount := strconv.FormatUint(execution.AmountAtomic, 10)
 	if plan.Mint == "" {
-		amount := execution.AmountAtomic
 		lamports = &amount
 	} else {
-		amount := strconv.FormatInt(execution.AmountAtomic, 10)
 		mint, tokenAmount = &plan.Mint, &amount
 		source, destination = &plan.SourceTokenAccount, &plan.DestinationTokenAccount
 	}
@@ -631,7 +689,7 @@ func insertSolanaIntent(
 			source_address, destination_address, amount_lamports, fee_lamports,
 			token_mint, token_amount, source_token_account,
 			destination_token_account, rent_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::bigint, ?, ?, ?::numeric, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
 		execution.Lease.ProjectID, execution.Lease.BlockchainID,
 		window.Blockhash, window.LastValidBlockHeight, window.CurrentHeight,
@@ -671,22 +729,31 @@ func insertBroadcastAttempt(
 	return nil
 }
 
-// atomicAmount is the withdrawal in its asset's own smallest unit.
+// atomicAmount is the withdrawal in its asset's own smallest unit, across the
+// whole range the protocol states.
 //
-// Solana states both lamports and token amounts as u64, and this refuses
-// anything that does not fit an int64 — half of that range. No payment
-// approaches it (a u64 of lamports is eighteen times the total supply of SOL),
-// and refusing here is the loud failure; the silent one is an instruction built
-// from a truncated amount.
-func atomicAmount(atomic string) (int64, error) {
+// # Why the int64 ceiling this replaces was wrong
+//
+// It was justified with LAMPORT reasoning — a u64 of lamports is eighteen times
+// the total supply of SOL, so no payment approaches half of it — and that
+// reasoning is true and does not transfer to tokens. An SPL mint's decimals is a
+// u8 and its supply is its own business, so a token's atomic unit is whatever
+// the mint says; migration 59's own CHECK admits `token_amount <= u64max`
+// precisely because that is the protocol's width. Go was therefore the narrower
+// gate, refusing amounts the chain and this schema both accept.
+//
+// What is left refused is genuinely unrepresentable: a Solana instruction
+// carries a u64 and nothing wider can be signed. That refusal is durable rather
+// than a spin — see Claim.
+func atomicAmount(atomic string) (uint64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {
 		return 0, fmt.Errorf("invalid durable Solana atomic amount %q", atomic)
 	}
-	if !value.IsInt64() || value.Sign() <= 0 {
+	if value.Sign() <= 0 || !value.IsUint64() {
 		return 0, fmt.Errorf("Solana withdrawal amount %s is not a usable atomic amount", atomic)
 	}
-	return value.Int64(), nil
+	return value.Uint64(), nil
 }
 
 func databaseTime(tx *gorm.DB) (time.Time, error) {

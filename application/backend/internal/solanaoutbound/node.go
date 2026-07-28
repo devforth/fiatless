@@ -27,7 +27,9 @@ import (
 	"fmt"
 	"strings"
 
+	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/programs/token"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
@@ -178,8 +180,15 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 	return *block.BlockHeight, nil
 }
 
+// ErrDestinationAccountUnusable means the destination's associated token
+// account exists but is not something this lane may transfer into. It is
+// separated from a transport failure on purpose: a transport failure is worth
+// retrying and this is not, because nothing this system does will change it.
+var ErrDestinationAccountUnusable = errors.New("Solana destination token account is unusable")
+
 // DestinationAccountRent is what funding one destination's associated token
-// account will cost this transaction, and ZERO when the account already exists.
+// account will cost this transaction, and ZERO when the account already exists
+// AND IS USABLE.
 //
 // # Why an existing account must read as zero and never as "probably fine"
 //
@@ -191,6 +200,18 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 //
 // So a node error is never flattened into "no rent needed". Not knowing is a
 // third answer, and it stops the withdrawal instead of guessing.
+//
+// # Existing is not the same as usable
+//
+// The address is DERIVED, so finding something there proves only that the
+// address is occupied. What lives at it decides whether the transfer can work,
+// and every one of these is a real way for the derivation to be occupied by
+// something else: an account the Token-2022 program owns (a different program
+// entirely, outside v1's scope, and one this lane's instructions cannot drive),
+// an account holding a DIFFERENT mint, an account whose token owner is not the
+// destination, an allocated-but-uninitialised account, or a FROZEN one. The
+// first three would move real money somewhere nobody asked for; the last two
+// burn a blockhash window and a fee on a transfer the cluster refuses.
 func (n *NodeRPC) DestinationAccountRent(
 	ctx context.Context, owner, mint string,
 ) (int64, error) {
@@ -202,7 +223,11 @@ func (n *NodeRPC) DestinationAccountRent(
 		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
 	switch {
 	case err == nil && info != nil && info.Value != nil:
-		// It exists and is funded. Creating it costs nothing.
+		if err := checkTokenAccount(info.Value, owner, mint); err != nil {
+			return 0, err
+		}
+		// It exists, holds the right mint for the right owner, and is spendable
+		// into. Creating it costs nothing.
 		return 0, nil
 	case err != nil && !errors.Is(err, solanarpc.ErrNotFound):
 		return 0, fmt.Errorf("read the Solana destination token account: %w", err)
@@ -217,6 +242,67 @@ func (n *NodeRPC) DestinationAccountRent(
 			"Solana node reported an unusable rent-exempt minimum of %d lamports", rent)
 	}
 	return int64(rent), nil
+}
+
+// checkTokenAccount reads what is actually at the derived address and refuses
+// anything that is not this owner's account for this mint, ready to receive.
+//
+// The PROGRAM is checked first and separately, because it decides whether the
+// bytes below mean anything at all. A Token-2022 account has the same first 165
+// bytes and then a TLV extension region, so decoding one with this layout
+// succeeds and tells a plausible story about an account whose transfer rules
+// this lane does not implement — a transfer fee, a hook, a permanent delegate.
+// v1 signs original-SPL instructions, so an original-SPL account is the only
+// thing it may sign into.
+func checkTokenAccount(account *solanarpc.Account, owner, mint string) error {
+	if account.Owner != solana.TokenProgramID {
+		return fmt.Errorf("%w: it belongs to program %s, not the SPL Token program",
+			ErrDestinationAccountUnusable, account.Owner)
+	}
+	if account.Data == nil {
+		return fmt.Errorf("%w: the node returned no account data",
+			ErrDestinationAccountUnusable)
+	}
+	raw := account.Data.GetBinary()
+	if len(raw) != tokenAccountSize {
+		return fmt.Errorf("%w: it is %d bytes, not a %d-byte token account",
+			ErrDestinationAccountUnusable, len(raw), tokenAccountSize)
+	}
+	var decoded token.Account
+	if err := bin.NewBinDecoder(raw).Decode(&decoded); err != nil {
+		return fmt.Errorf("%w: its data does not decode as a token account: %v",
+			ErrDestinationAccountUnusable, err)
+	}
+	// Compared as KEYS, not strings: base58 is case significant and a decoded
+	// pubkey has exactly one spelling, so this cannot drift on formatting.
+	expectedMint, err := solana.PublicKeyFromBase58(mint)
+	if err != nil {
+		return fmt.Errorf("%w: unusable mint %q: %v", ErrDestinationAccountUnusable, mint, err)
+	}
+	expectedOwner, err := solana.PublicKeyFromBase58(owner)
+	if err != nil {
+		return fmt.Errorf("%w: unusable owner %q: %v", ErrDestinationAccountUnusable, owner, err)
+	}
+	if decoded.Mint != expectedMint {
+		return fmt.Errorf("%w: it holds mint %s, not %s",
+			ErrDestinationAccountUnusable, decoded.Mint, expectedMint)
+	}
+	if decoded.Owner != expectedOwner {
+		return fmt.Errorf("%w: its token owner is %s, not the destination %s",
+			ErrDestinationAccountUnusable, decoded.Owner, expectedOwner)
+	}
+	switch decoded.State {
+	case token.Initialized:
+		return nil
+	case token.Frozen:
+		// The freeze authority has stopped this account. The cluster refuses the
+		// transfer, so signing one spends a fee and the whole blockhash window to
+		// learn what is already known here.
+		return fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)
+	default:
+		return fmt.Errorf("%w: it is not initialized (state %d)",
+			ErrDestinationAccountUnusable, decoded.State)
+	}
 }
 
 // Send broadcasts a base64 transaction and classifies the answer.

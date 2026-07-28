@@ -1576,12 +1576,17 @@ components:
       properties:
         type:
           type: string
-          enum: [address, wallet_owner, token_account]
+          enum: [address, wallet_owner]
           default: address
           description: |
             Use address for Bitcoin/EVM/TRON/XRPL and ordinary Solana native
-            transfers. Solana token withdrawals must explicitly distinguish a
-            wallet owner from an already derived token account.
+            transfers, and wallet_owner for a Solana token withdrawal.
+
+            V1 destinations are always OWNER addresses. token_account is not
+            accepted: a Solana token transfer names the associated token account
+            derived from (owner, mint), and treating an address that is already a
+            derived token account as an owner seed would derive a different
+            account and send the tokens somewhere nobody asked for.
         address:
           type: string
           minLength: 1
@@ -1592,8 +1597,10 @@ components:
             P2SH, Bech32/P2WPKH and P2TR; strict EIP-55 Ethereum/BSC/dynamic-EVM;
             canonical TRON Base58Check; canonical 32-byte Solana keys; and XRPL
             classic addresses. Known zero/System-Program destinations are
-            rejected. Solana token-account mint/program/owner checks and other
-            ledger-state preflights remain mandatory before signing.
+            rejected. For a Solana token withdrawal this is the wallet OWNER; the
+            associated token account is derived from it, and its program, mint,
+            token owner, initialization and frozen state are checked against the
+            cluster before signing.
         tag:
           type: [integer, 'null']
           minimum: 0
@@ -1614,7 +1621,7 @@ components:
           maxLength: 512
         type:
           type: string
-          enum: [address, wallet_owner, token_account]
+          enum: [address, wallet_owner]
         tag:
           type: [integer, 'null']
           minimum: 0

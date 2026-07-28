@@ -184,6 +184,28 @@ func (f *fixture) seedAccount(t *testing.T, assetID uuid.UUID) {
 			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
 		accountID, defaultProjectID, f.blockchainID, assetID)
+	f.creditAccount(t, accountID, assetID, "100")
+}
+
+// credit tops one asset account up. A reservation is refused unless the
+// project's CONFIRMED balance covers it, so a test about a large amount has to
+// fund a large amount — hardcoding the balance would be testing the fixture.
+func (f *fixture) credit(t *testing.T, assetID uuid.UUID, amount string) {
+	t.Helper()
+	var accountID uuid.UUID
+	if err := f.db.Raw(`
+		SELECT id FROM project_asset_accounts
+		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
+	`, defaultProjectID, f.blockchainID, assetID).Row().Scan(&accountID); err != nil {
+		t.Fatalf("load the project asset account: %v", err)
+	}
+	f.creditAccount(t, accountID, assetID, amount)
+}
+
+func (f *fixture) creditAccount(
+	t *testing.T, accountID, assetID uuid.UUID, amount string,
+) {
+	t.Helper()
 	auditID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
@@ -198,13 +220,33 @@ func (f *fixture) seedAccount(t *testing.T, assetID uuid.UUID) {
 			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
+		) VALUES (?, ?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, defaultProjectID, f.blockchainID, assetID, auditID)
+		uuid.New(), accountID, defaultProjectID, f.blockchainID, assetID,
+		amount, amount, auditID)
 }
 
 func (f *fixture) seedWithdrawal(
 	t *testing.T, assetID uuid.UUID, revision int64, destination string,
+) uuid.UUID {
+	t.Helper()
+	return f.seedWithdrawalOf(t, assetID, revision, destination, "2.5", f.destinationType())
+}
+
+// destinationType is what the API stores for this fixture's asset: `address` for
+// native SOL, `wallet_owner` for a token. Both mean the same thing — an OWNER
+// address — which is the property the SPL derivation depends on and which
+// migration 67 is what actually guarantees.
+func (f *fixture) destinationType() string {
+	if f.mint == "" {
+		return "address"
+	}
+	return "wallet_owner"
+}
+
+func (f *fixture) seedWithdrawalOf(
+	t *testing.T, assetID uuid.UUID, revision int64,
+	destination, amount, destinationType string,
 ) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -214,10 +256,28 @@ func (f *fixture) seedWithdrawal(
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, ?, ?, 'treasury', ?::numeric, ?, ?, ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now())`,
-		id, defaultProjectID, f.blockchainID, assetID, revision, destination)
+		id, defaultProjectID, f.blockchainID, assetID, revision,
+		amount, amount, destinationType, destination)
 	return id
+}
+
+// replaceWithdrawal makes `amount` the fixture's ONLY queued withdrawal.
+//
+// Claim takes the oldest queued row, so seeding a second one alongside the
+// fixture's own would silently exercise the first — a test that then passes
+// against exactly the code it means to break.
+func (f *fixture) replaceWithdrawal(t *testing.T, amount string) {
+	t.Helper()
+	var revision int64
+	if err := f.db.Raw(`
+		DELETE FROM withdrawals WHERE id = ? RETURNING allowlist_revision
+	`, f.withdrawalID).Row().Scan(&revision); err != nil {
+		t.Fatalf("replace the fixture withdrawal: %v", err)
+	}
+	f.withdrawalID = f.seedWithdrawalOf(
+		t, f.assetID, revision, destinationPubkey, amount, f.destinationType())
 }
 
 func (f *fixture) claim(t *testing.T) *Execution {
@@ -586,6 +646,23 @@ func TestSolanaSettlesAnAcceptedSend(t *testing.T) {
 
 func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int64) {
 	t.Helper()
+	f.observeVerdict(t, txHash, feeLamports, true)
+}
+
+// observeFailedInclusion is the same block, the same fee, and the opposite
+// verdict: a Solana transaction that was included and whose instructions were
+// then rolled back. The fee effect is still written because the fee was still
+// burned — that is the entire difference between this and a transaction that
+// never landed.
+func (f *fixture) observeFailedInclusion(t *testing.T, txHash string, feeLamports int64) {
+	t.Helper()
+	f.observeVerdict(t, txHash, feeLamports, false)
+}
+
+func (f *fixture) observeVerdict(
+	t *testing.T, txHash string, feeLamports int64, succeeded bool,
+) {
+	t.Helper()
 	blockHash := "0x" + strings.Repeat("8c", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
@@ -614,9 +691,9 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int6
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, blockID, blockHash, sourcePubkey,
+		txID, f.blockchainID, txHash, blockID, blockHash, succeeded, sourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
 
 	// Solana DOES attribute its fee to the payer, so migration 45 keeps the

@@ -80,9 +80,17 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		rent, err = w.node.DestinationAccountRent(
 			ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
+			// Two different situations, and an operator has to be able to tell
+			// them apart from the withdrawal row alone: the node could not be
+			// asked, which will pass, and the account is not one this lane may
+			// transfer into, which will not.
+			code := "destination_token_account_unknown"
+			if errors.Is(err, ErrDestinationAccountUnusable) {
+				code = "destination_token_account_unusable"
+			}
 			return errors.Join(
 				fmt.Errorf("read the Solana destination token account: %w", err),
-				w.release(ctx, execution.Lease, "destination_token_account_unknown"))
+				w.release(ctx, execution.Lease, code))
 		}
 	}
 

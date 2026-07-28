@@ -2,6 +2,8 @@ package solanaoutbound
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -343,24 +346,44 @@ func (s *Store) RecoverExpired(
 	})
 }
 
+// protocolExecutionFailed is the failure code an included-but-failed withdrawal
+// takes, and it is not a free choice: migration 45's fee-settlement branch admits
+// a `failed` withdrawal only when its failure_code is exactly this string, so any
+// chain-flavoured code makes the fee posting unpostable and the lane cannot
+// finish. What the chain actually said belongs in the message.
+const protocolExecutionFailed = "protocol_execution_failed"
+
+type settlementCandidate struct {
+	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
+	ProjectID     uuid.UUID `gorm:"column:project_id"`
+	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
+	ChainAssetID  uuid.UUID `gorm:"column:chain_asset_id"`
+	TransactionID uuid.UUID `gorm:"column:transaction_id"`
+	TxHash        string    `gorm:"column:tx_hash"`
+	FeeText       string    `gorm:"column:fee"`
+	Succeeded     bool      `gorm:"column:succeeded"`
+}
+
 // SettleNext posts the ledger side of one settled Solana withdrawal.
+//
+// `succeeded IS NOT NULL` asks only that the scanner reached a VERDICT, which is
+// all a claim may ask. Which verdict it reached decides confirmed versus failed,
+// and that is read from candidate.Succeeded below — reading it in the predicate
+// would leave every failed inclusion unclaimable, which is not a safe state but
+// the worst one available: the transaction rolls back, the row stays claimable,
+// the task errors on every cycle, and the holds never resolve.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var candidate struct {
-			WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
-			ProjectID     uuid.UUID `gorm:"column:project_id"`
-			BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
-			TransactionID uuid.UUID `gorm:"column:transaction_id"`
-			TxHash        string    `gorm:"column:tx_hash"`
-			FeeText       string    `gorm:"column:fee"`
-		}
+		var candidate settlementCandidate
 		result := tx.Raw(`
 			SELECT withdrawal.id AS withdrawal_id, withdrawal.project_id,
-			       withdrawal.blockchain_id, transaction.id AS transaction_id,
-			       transaction.tx_hash, transaction.fee::text AS fee
+			       withdrawal.blockchain_id, withdrawal.chain_asset_id,
+			       transaction.id AS transaction_id,
+			       transaction.tx_hash, transaction.fee::text AS fee,
+			       transaction.succeeded
 			  FROM withdrawals AS withdrawal
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.withdrawal_id = withdrawal.id
@@ -450,6 +473,14 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 				// which migration 59 joins to the transaction that landed.
 				role = models.ProjectAssetPostingRoleRent
 			}
+			// A failed inclusion posts the fee and NOTHING else. See
+			// releaseUnspentHold for why each of the other two is released.
+			if !candidate.Succeeded && hold.Purpose != "network_fee" {
+				if err := releaseUnspentHold(tx, hold.ID, hold.Purpose, owner, now); err != nil {
+					return err
+				}
+				continue
+			}
 			amount, err := ledger.ParseExactAmount(amountText)
 			if err != nil || amount.IsZero() {
 				return fmt.Errorf("invalid settled Solana %s amount %q", hold.Purpose, amountText)
@@ -482,17 +513,143 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 			}
 		}
 
-		confirmed := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirmed', completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
-		`, now, now, candidate.WithdrawalID)
-		if confirmed.Error != nil {
-			return fmt.Errorf("confirm the Solana withdrawal: %w", confirmed.Error)
+		if err := finishWithdrawal(tx, candidate, now); err != nil {
+			return err
 		}
-		if confirmed.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		return appendTerminalEvent(tx, candidate, now)
 	})
+}
+
+// releaseUnspentHold gives back money the failed transaction never spent.
+//
+// # The principal
+//
+// It never left the treasury. Debiting the customer for it would charge them in
+// full for a transfer that delivered nothing, and `confirmed` is terminal so
+// nothing downstream could undo it. Migration 45 is the referee rather than a
+// second opinion — its principal branch requires withdrawal_status =
+// 'confirmed', so a principal posting on this path is refused at COMMIT whatever
+// this function intends.
+//
+// # The account rent, which is the part unique to this chain
+//
+// A Solana transaction that fails is charged its fee and then ROLLED BACK in
+// full: every instruction it carried is reverted, including the idempotent
+// create that would have funded the destination's token account. So no account
+// was opened and no rent was paid, and the treasury still holds those lamports.
+// Migration 59 says the same thing independently — its rent branch demands a
+// confirmed, successful withdrawal — so a rent posting here is refused too.
+//
+// The fee is the one hold that is NOT released: a failed Solana transaction
+// still burns its signature fee, the canonical solana_transaction_fee effect
+// proves it on the signer's own address, and that effect is not one canonical
+// ingestion materialises into a project posting — it sits on the treasury signer
+// rather than a deposit wallet or a sweep link — so this settlement is the only
+// posting the fee ever gets.
+func releaseUnspentHold(
+	tx *gorm.DB, holdID uuid.UUID, purpose, owner string, now time.Time,
+) error {
+	released := tx.Exec(`
+		UPDATE withdrawal_reservations
+		   SET status = 'released', release_reason_code = ?, released_by = ?,
+		       terminal_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'active' AND purpose = ?
+	`, protocolExecutionFailed, owner, now, now, holdID, purpose)
+	if released.Error != nil {
+		return fmt.Errorf("release the failed Solana %s hold: %w", purpose, released.Error)
+	}
+	if released.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+// finishWithdrawal takes the withdrawal to the terminal state the RECEIPT says
+// it reached.
+//
+// # Why `succeeded IS NOT NULL` was not enough
+//
+// The claim predicate only asks that the scanner reached a verdict. FALSE is a
+// verdict, and on Solana it means a transaction that was included in a block,
+// charged its fee, and had every one of its instructions rolled back. Migration
+// 59 already refused to call that `confirmed`, so the money was never
+// mis-posted — but the refusal arrived as a constraint violation that rolled the
+// whole settlement back, leaving the withdrawal claimable, its holds active, and
+// the task erroring on every cycle forever.
+//
+// # Why a failure is not retried
+//
+// `failed` is terminal and the lifecycle trigger refuses to move it, which is
+// the point rather than a limitation. A Solana transfer that fails on chain
+// usually cannot succeed on a retry either — a frozen destination account, a
+// balance the treasury does not have, a mint that refuses the transfer — so
+// re-signing would burn a second fee to reach the same result. The principal and
+// the rent are released instead, so the money is spendable again and an operator
+// may raise a fresh withdrawal command knowing why the first did not land.
+func finishWithdrawal(tx *gorm.DB, candidate settlementCandidate, now time.Time) error {
+	statement := `
+		UPDATE withdrawals
+		   SET status = 'confirmed', completed_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'confirming'
+	`
+	arguments := []any{now, now, candidate.WithdrawalID}
+	if !candidate.Succeeded {
+		statement = `
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
+			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			 WHERE id = ? AND status = 'confirming'
+		`
+		arguments = []any{
+			protocolExecutionFailed,
+			"the Solana transaction was included but its execution failed",
+			now, now, candidate.WithdrawalID,
+		}
+	}
+	result := tx.Exec(statement, arguments...)
+	if result.Error != nil {
+		return fmt.Errorf("finish the Solana withdrawal: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+// appendTerminalEvent publishes the outcome in the same transaction that decided
+// it, which is what makes the outbox an outbox: there is no window in which the
+// withdrawal is terminal and nobody has been told.
+//
+// Both outcomes emit. A lane that announced only its successes would leave a
+// failed withdrawal looking exactly like one still in flight, and this failure is
+// terminal — nothing later will produce the event instead.
+func appendTerminalEvent(tx *gorm.DB, candidate settlementCandidate, now time.Time) error {
+	status := "confirmed"
+	if !candidate.Succeeded {
+		status = "failed"
+	}
+	payload, err := json.Marshal(map[string]string{
+		"withdrawal_id":  candidate.WithdrawalID.String(),
+		"network_id":     candidate.BlockchainID.String(),
+		"asset_id":       candidate.ChainAssetID.String(),
+		"transaction_id": candidate.TransactionID.String(),
+		"tx_hash":        candidate.TxHash,
+		"status":         status,
+	})
+	if err != nil {
+		return errors.New("encode the safe Solana withdrawal settlement event")
+	}
+	eventType := "withdrawal." + status
+	event := models.OutboxEvent{
+		ID: uuid.New(), ProjectID: &candidate.ProjectID,
+		DeduplicationKey: "withdrawal:" + candidate.WithdrawalID.String() + ":" + eventType,
+		EventType:        eventType, AggregateType: "withdrawal",
+		AggregateID:   candidate.WithdrawalID.String(),
+		SchemaVersion: 1, Payload: datatypes.JSON(payload),
+		OccurredAt: now, AvailableAt: now, CreatedAt: now,
+	}
+	if err := tx.Omit(clause.Associations).Create(&event).Error; err != nil {
+		return fmt.Errorf("append the Solana withdrawal %s event: %w", status, err)
+	}
+	return nil
 }

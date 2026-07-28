@@ -84,7 +84,7 @@ func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 			"%w: the plan pays from %q but this signer holds %q",
 			ErrInvalidSigner, plan.From, s.address)
 	}
-	if plan.Amount <= 0 {
+	if plan.Amount == 0 {
 		return "", "", fmt.Errorf("%w: a positive amount is required", ErrInvalidSigner)
 	}
 	to, err := solana.PublicKeyFromBase58(plan.To)
@@ -127,7 +127,7 @@ func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
 ) {
 	if plan.Mint == "" {
 		return []solana.Instruction{system.NewTransferInstruction(
-			uint64(plan.Amount), s.key.PublicKey(), to).Build()}, nil
+			plan.Amount, s.key.PublicKey(), to).Build()}, nil
 	}
 	mint, err := solana.PublicKeyFromBase58(plan.Mint)
 	if err != nil {
@@ -157,7 +157,7 @@ func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
 	// with it; this is the chain checking that arithmetic against the mint
 	// itself, and a mismatch aborts instead of moving the wrong amount.
 	instructions = append(instructions, token.NewTransferCheckedInstruction(
-		uint64(plan.Amount), plan.Decimals, source, mint, destination,
+		plan.Amount, plan.Decimals, source, mint, destination,
 		s.key.PublicKey(), nil).Build())
 	return instructions, nil
 }
