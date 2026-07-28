@@ -159,6 +159,39 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM history_backfill_jobs GROUP BY status`,
 	},
 	{
+		// The silent one. A wallet whose history never reaches 'completed' is
+		// skipped by every consolidation query without producing an error
+		// anywhere, so a deployment can run a full sweep schedule, consolidate
+		// nothing, and look entirely healthy.
+		metric: "fiatless_wallet_history_sync",
+		help:   "Active deposit wallets by history sync status; only 'completed' is ever consolidated.",
+		label:  "status",
+		sql: `SELECT history_sync_status, count(*) FROM deposit_wallets
+		       WHERE status = 'active' GROUP BY history_sync_status`,
+	},
+	{
+		// Consolidation, planning half. A session parked in 'queued' or
+		// 'planning' is a treasury that is not being funded, and until this
+		// series existed the only consolidation gauges were the exception
+		// tables — which stay at zero while nothing happens at all.
+		metric: "fiatless_evm_sweep_sessions",
+		help:   "EVM consolidation sessions by status; queued/planning that never drains is a stalled lane.",
+		label:  "status",
+		sql:    `SELECT status, count(*) FROM evm_sweep_sessions GROUP BY status`,
+	},
+	{
+		metric: "fiatless_evm_sweep_items",
+		help:   "EVM consolidation items by status; queued is per-wallet work still owed to the treasury.",
+		label:  "status",
+		sql:    `SELECT status, count(*) FROM evm_sweep_items GROUP BY status`,
+	},
+	{
+		metric: "fiatless_bitcoin_sweep_runs",
+		help:   "Bitcoin consolidation runs by status; withdrawals spend the treasury, so a stalled run blocks payouts.",
+		label:  "status",
+		sql:    `SELECT status, count(*) FROM bitcoin_sweep_runs GROUP BY status`,
+	},
+	{
 		metric: "fiatless_chain_ingest_conflicts",
 		help: "Open canonical ingestion conflicts by source pair; " +
 			"a node and an indexer disagreeing about the same event.",
@@ -210,11 +243,90 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		help: "Age of the oldest unpublished event; 0 when the outbox is drained.",
 	})
 
+	// A halted scanner stops advancing, so its checkpoint age climbs forever
+	// and looks identical to a scanner that is merely behind. This series says
+	// which it is, and it is the one an operator has a runbook for.
+	var halted float64
+	if err := c.db.WithContext(ctx).Raw(
+		`SELECT count(*) FROM chain_sync_checkpoints WHERE halted_at IS NOT NULL`,
+	).Scan(&halted).Error; err != nil {
+		return nil, fmt.Errorf("count halted chain sync checkpoints: %w", err)
+	}
+	samples = append(samples, metricsSample{
+		name: "fiatless_chain_sync_checkpoints_halted", kind: "gauge", value: halted,
+		help: "Scanner streams frozen by a halt; each one needs docs/runbooks/halted-chain-recovery.md.",
+	})
+
 	checkpoints, err := c.collectCheckpointAges(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return append(samples, checkpoints...), nil
+	samples = append(samples, checkpoints...)
+
+	taskHealth, err := c.collectTaskHealth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(samples, taskHealth...), nil
+}
+
+// collectTaskHealth exports the persisted per-task heartbeat. Counts alone
+// cannot see a dead lane: every backlog gauge simply stops moving, which is
+// indistinguishable from a lane with no work. These are the series that tell
+// the difference, and they are the same rows /readyz reads.
+func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSample, error) {
+	type taskRow struct {
+		Task                string  `gorm:"column:task_name"`
+		HeartbeatAge        float64 `gorm:"column:heartbeat_age"`
+		SuccessAge          float64 `gorm:"column:success_age"`
+		RunningSeconds      float64 `gorm:"column:running_seconds"`
+		ConsecutiveFailures float64 `gorm:"column:consecutive_failures"`
+	}
+	var rows []taskRow
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(`
+		SELECT task_name,
+		       extract(epoch FROM (clock_timestamp() - updated_at)) AS heartbeat_age,
+		       -- A lane that has never succeeded reports -1 rather than 0:
+		       -- "just succeeded" and "never succeeded" must not share a value.
+		       coalesce(extract(epoch FROM (clock_timestamp() - last_success_at)), -1)
+		           AS success_age,
+		       CASE WHEN state = 'running'
+		            THEN extract(epoch FROM (clock_timestamp() - last_started_at))
+		            ELSE 0 END AS running_seconds,
+		       consecutive_failures
+		  FROM task_health
+		 ORDER BY task_name
+		 LIMIT %d
+	`, metricsMaxSeries)).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("collect task health: %w", err)
+	}
+	samples := make([]metricsSample, 0, 4*len(rows))
+	for _, row := range rows {
+		labels := map[string]string{"task": row.Task}
+		samples = append(samples,
+			metricsSample{
+				name: "fiatless_task_heartbeat_age_seconds", kind: "gauge",
+				help:   "Seconds since a scheduled task last recorded any outcome.",
+				labels: labels, value: row.HeartbeatAge,
+			},
+			metricsSample{
+				name: "fiatless_task_last_success_age_seconds", kind: "gauge",
+				help:   "Seconds since a scheduled task last completed successfully; -1 when it never has.",
+				labels: labels, value: row.SuccessAge,
+			},
+			metricsSample{
+				name: "fiatless_task_running_seconds", kind: "gauge",
+				help:   "Seconds the current run has been in flight; 0 when the task is idle.",
+				labels: labels, value: row.RunningSeconds,
+			},
+			metricsSample{
+				name: "fiatless_task_consecutive_failures", kind: "gauge",
+				help:   "Failed cycles since the last success; a lane failing every cycle still heart-beats.",
+				labels: labels, value: row.ConsecutiveFailures,
+			},
+		)
+	}
+	return samples, nil
 }
 
 func (c *metricsCollector) collectStateCounts(

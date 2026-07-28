@@ -2,24 +2,32 @@ package server
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
-
 	"github.com/gorilla/mux"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
 )
+
+func decodeReadiness(t *testing.T, response *httptest.ResponseRecorder) readinessReport {
+	t.Helper()
+	var report readinessReport
+	if err := json.Unmarshal(response.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode readiness body %q: %v", response.Body.String(), err)
+	}
+	return report
+}
 
 func TestHealthRoutes(t *testing.T) {
 	var readinessCalls int
 	router := mux.NewRouter()
-	registerHealthRoutes(router, func(context.Context) error {
+	registerHealthRoutes(router, func(context.Context) readinessReport {
 		readinessCalls++
-		return nil
+		return readinessReport{Status: readinessReady, Checks: []readinessCheckResult{
+			{Name: "database", Status: checkOK},
+		}}
 	})
 
 	live := httptest.NewRecorder()
@@ -33,8 +41,11 @@ func TestHealthRoutes(t *testing.T) {
 
 	ready := httptest.NewRecorder()
 	router.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if ready.Code != http.StatusOK || ready.Body.String() != "ok\n" {
+	if ready.Code != http.StatusOK {
 		t.Fatalf("ready response = %d %q", ready.Code, ready.Body.String())
+	}
+	if got := decodeReadiness(t, ready).Status; got != readinessReady {
+		t.Fatalf("readiness status = %q, want %q", got, readinessReady)
 	}
 	if readinessCalls != 1 {
 		t.Fatalf("readiness calls = %d, want 1", readinessCalls)
@@ -49,13 +60,60 @@ func TestHealthRoutes(t *testing.T) {
 	}
 }
 
-func TestReadinessFailsClosed(t *testing.T) {
+// TestReadinessDistinguishesStartingFromDegraded is the contract the operator
+// interface rests on: both answers withhold traffic, and both say which one it
+// is and which check decided. A single "not ready" string cannot be paged on.
+func TestReadinessDistinguishesStartingFromDegraded(t *testing.T) {
 	tests := []struct {
-		name  string
-		check readinessCheck
+		name       string
+		check      readinessCheck
+		wantStatus string
+		wantDetail string
 	}{
-		{name: "missing check"},
-		{name: "failed check", check: func(context.Context) error { return errors.New("database down") }},
+		{
+			name:       "missing probe fails closed",
+			wantStatus: readinessDegraded,
+			wantDetail: "no readiness probe is configured",
+		},
+		{
+			name: "a lane that has never run is starting",
+			check: func(context.Context) readinessReport {
+				report := readinessReport{Checks: []readinessCheckResult{
+					{Name: "database", Status: checkOK},
+					{Name: "tasks", Status: checkStarting, Detail: "BitcoinBlocks has not completed a first cycle"},
+				}}
+				report.Status = report.aggregate()
+				return report
+			},
+			wantStatus: readinessStarting,
+			wantDetail: "has not completed a first cycle",
+		},
+		{
+			name: "a lane that stopped is degraded",
+			check: func(context.Context) readinessReport {
+				report := readinessReport{Checks: []readinessCheckResult{
+					{Name: "database", Status: checkOK},
+					{Name: "tasks", Status: checkFailed, Detail: "BitcoinBlocks last heartbeat 900s ago"},
+				}}
+				report.Status = report.aggregate()
+				return report
+			},
+			wantStatus: readinessDegraded,
+			wantDetail: "last heartbeat 900s ago",
+		},
+		{
+			name: "degraded outranks starting",
+			check: func(context.Context) readinessReport {
+				report := readinessReport{Checks: []readinessCheckResult{
+					{Name: "tasks", Status: checkStarting, Detail: "one lane warming up"},
+					{Name: "schema", Status: checkFailed, Detail: "migration stream is dirty"},
+				}}
+				report.Status = report.aggregate()
+				return report
+			},
+			wantStatus: readinessDegraded,
+			wantDetail: "migration stream is dirty",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,68 +123,17 @@ func TestReadinessFailsClosed(t *testing.T) {
 
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 
-			if response.Code != http.StatusServiceUnavailable || response.Body.String() != "not ready\n" {
-				t.Fatalf("response = %d %q", response.Code, response.Body.String())
+			if response.Code != http.StatusServiceUnavailable {
+				t.Fatalf("response code = %d, want 503; body %q", response.Code, response.Body.String())
+			}
+			report := decodeReadiness(t, response)
+			if report.Status != test.wantStatus {
+				t.Fatalf("status = %q, want %q", report.Status, test.wantStatus)
+			}
+			if !strings.Contains(response.Body.String(), test.wantDetail) {
+				t.Fatalf("body %q does not name the deciding check %q",
+					response.Body.String(), test.wantDetail)
 			}
 		})
 	}
-}
-
-func TestDatabaseReadinessRequiresDatabaseAndSchemaCapability(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
-	t.Run("healthy runtime connection", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		runtimeDB := openRuntimeDatabase(t, db)
-		if err := databaseReadinessCheck(runtimeDB)(context.Background()); err != nil {
-			t.Fatalf("readiness check: %v", err)
-		}
-	})
-
-	t.Run("required migration capability missing", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		if err := db.Exec("DROP VIEW public.active_evm_nonce_lanes").Error; err != nil {
-			t.Fatalf("remove required schema capability: %v", err)
-		}
-		runtimeDB := openRuntimeDatabase(t, db)
-		if err := databaseReadinessCheck(runtimeDB)(context.Background()); err == nil {
-			t.Fatal("readiness accepted a database missing the required schema capability")
-		}
-	})
-
-	t.Run("database down", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		runtimeDB := openRuntimeDatabase(t, db)
-		sqlDB, err := runtimeDB.DB()
-		if err != nil {
-			t.Fatalf("runtime pool: %v", err)
-		}
-		if err := sqlDB.Close(); err != nil {
-			t.Fatalf("close runtime pool: %v", err)
-		}
-		if err := databaseReadinessCheck(runtimeDB)(context.Background()); err == nil {
-			t.Fatal("readiness accepted a closed database")
-		}
-	})
-}
-
-func openRuntimeDatabase(t *testing.T, ownerDB *gorm.DB) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(
-		postgres.Open(testutil.PostgresRoleDSN(t, ownerDB, testutil.PostgresRuntimeRole)),
-		&gorm.Config{},
-	)
-	if err != nil {
-		t.Fatalf("open runtime database: %v", err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	return db
 }

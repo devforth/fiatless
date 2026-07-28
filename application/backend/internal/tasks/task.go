@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"time"
@@ -10,6 +11,15 @@ import (
 
 	"fiatless/internal/applog"
 )
+
+// RecurringLaneTag marks the scheduled jobs that are lanes: a recurring cycle
+// whose silence is an outage. /readyz reads it off the live scheduler to
+// separate them from one-shot per-wallet work, which is scheduled at runtime,
+// unbounded in number, and recovered by the recurring sync when it fails.
+//
+// Without the distinction, creating a wallet would put the replica out of
+// rotation for the duration of its backfill.
+const RecurringLaneTag = "recurring-lane"
 
 type TaskFunc func(ctx context.Context) error
 
@@ -28,6 +38,7 @@ func Schedule(scheduler gocron.Scheduler, task Task) error {
 		options = append(options,
 			gocron.WithStartAt(gocron.WithStartImmediately()),
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
+			gocron.WithTags(RecurringLaneTag),
 		)
 	}
 
@@ -43,23 +54,36 @@ func runTask(ctx context.Context, task Task) {
 	logger := applog.L().With(slog.String("task", task.Name))
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
 	defer cancel()
+	// A panic is an outcome like any other, and the one an operator is least
+	// likely to have a log line for. Recording it here rather than in the body
+	// below means every exit from this function leaves the row terminal; a row
+	// left in 'running' means the process died, which is what /readyz reads it
+	// as.
 	defer func() {
 		if rec := recover(); rec != nil {
 			logger.Error("task panic recovered",
 				slog.Any("panic", rec),
 				slog.String("stack", string(debug.Stack())),
 			)
+			recordTaskFinished(ctx, task, fmt.Errorf("task panic: %v", rec))
 		}
 	}()
 
 	logger.Info("task starting")
+	recordTaskStarted(ctx, task)
 	if err := task.Do(ctx); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
+			// A cycle cut short by its own timeout or by shutdown is still a
+			// cycle that did not complete. Reporting it as success would hide a
+			// lane whose every run times out.
+			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
 			return
 		}
 		logger.Error("task failed", slog.Any("err", err))
+		recordTaskFinished(ctx, task, err)
 		return
 	}
 	logger.Info("task completed")
+	recordTaskFinished(ctx, task, nil)
 }

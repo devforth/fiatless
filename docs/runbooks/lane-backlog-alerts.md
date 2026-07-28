@@ -1,0 +1,301 @@
+# Runbook — money-lane backlogs and stalls
+
+Every alert in `lane-backlog-alerts.yml` links to a section here. The rules
+file is **reference configuration**: this repository defines the metrics, the
+thresholds and the procedures, and does not deploy or claim any monitoring
+platform.
+
+## Before anything else
+
+Two checks answer most of these, and both are read-only.
+
+**1. Ask the process what it thinks.**
+
+```
+GET /readyz
+```
+
+Unauthenticated, `200` when the replica is serving. It returns JSON with one
+entry per check (`database`, `schema`, `tasks`, `money_lanes`) and a status of
+`ready`, `starting` or `degraded`. Both un-ready answers are `503`, and the
+body names the check that decided.
+
+* `starting` — a lane has not completed its first cycle yet. Nothing is wrong;
+  this is a rollout. Do not page.
+* `degraded` — a lane stopped, is failing every cycle, is wedged inside a run,
+  or the schema is behind. Someone is paged.
+
+The endpoint is unauthenticated, so its body deliberately carries only facts
+the process composed itself — check names, counts, lane names. It never echoes
+a database or provider error string, because those contain the node endpoint
+and a node endpoint usually contains an API key. The reason for a failure is in
+`task_health.last_error` (query below) and in the process log.
+
+**2. Ask the database what the lanes did.**
+
+```sql
+SELECT task_name, state, consecutive_failures,
+       clock_timestamp() - updated_at        AS since_heartbeat,
+       clock_timestamp() - last_success_at   AS since_success,
+       runner_id, left(last_error, 200)      AS last_error
+  FROM task_health
+ ORDER BY updated_at;
+```
+
+This survives restarts, so it also answers "was this lane healthy before the
+crash?". Rows exist for recurring lanes only — one-shot per-wallet backfills
+are tracked in `history_backfill_jobs`.
+
+`runner_id` is attribution, not ownership: the row is keyed by task name and
+shared by every replica, because the question that matters is "is anything
+advancing this lane".
+
+## Dashboard
+
+Panel definitions, not a dashboard file. Every panel is one query against the
+scrape, so any tool that reads the exposition format can build it; nothing here
+assumes a particular product. `internal/server/alerts_test.go` checks that every
+metric named on this page is one this build actually exports.
+
+| Panel | Query | Reads as |
+| --- | --- | --- |
+| Lane heartbeat | `max by (task) (fiatless_task_heartbeat_age_seconds)` | Flat lines are healthy lanes; a climbing line is a lane going silent. |
+| Lane failures | `max by (task) (fiatless_task_consecutive_failures)` | Anything above zero is a lane doing no work while heart-beating. |
+| Lane run time | `max by (task) (fiatless_task_running_seconds)` | A sawtooth is normal; a ramp that never resets is a wedged run. |
+| Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Per-network ingestion lag. |
+| Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
+| Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
+| Wallet history | `sum by (status) (fiatless_wallet_history_sync)` | Anything outside `completed` never consolidates. |
+| History jobs | `sum by (status) (fiatless_history_backfill_jobs)` | Per-wallet download backlog. |
+| Withdrawals | `sum by (status) (fiatless_withdrawals)` | Outbound funnel; watch `queued`. |
+| Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
+| Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
+| Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
+| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; nothing retries them. |
+| Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
+| Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
+| Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
+| Wallets | `sum by (status) (fiatless_deposit_wallets)` | Allocation volume, for context under the rest. |
+
+---
+
+### FiatlessScrapeFailing
+
+The scrape stopped answering, so every other alert here is blind and should be
+treated as unknown rather than clear.
+
+`GET /api/v1/metrics` requires the `admin:metrics` scope and fails the whole
+response — `503 # metrics unavailable` — if any single query fails, rather than
+serving a partial one. A missing series would otherwise read as a zero backlog.
+
+1. Confirm the replica is up at all: `GET /livez` (never touches a dependency).
+2. `GET /readyz` — if `database` is failing, this is a database incident.
+3. Check the process logs for `collect <metric>: ...`. A `permission denied for
+   table` here means the runtime role is missing a `SELECT` grant, which takes
+   down the entire scrape; migration 89 fixed one such case
+   (`evm_sweep_reconciliation_cases`).
+
+### ScannerStreamStalled
+
+A scanner stream has not advanced its checkpoint. No deposits are being
+detected on that network, and no count-based metric can see it — they all
+simply stop moving.
+
+```sql
+SELECT blockchain_id, stream, next_position, halted_at, halt_reason,
+       clock_timestamp() - updated_at AS age, last_error
+  FROM chain_sync_checkpoints ORDER BY updated_at;
+```
+
+1. If `halted_at` is set, this is **ScannerHalted** — follow
+   [halted-chain-recovery.md](halted-chain-recovery.md) instead.
+2. If the lane's `task_health` row is failing, `last_error` names the provider
+   or node fault. Treat it as **LaneFailingEveryCycle**.
+3. If the lane is heart-beating and succeeding but the position is frozen, the
+   node is serving a stale head. Compare `next_position` with the node's own
+   head before restarting anything.
+
+Do not "fix" a stalled stream by moving `next_position` by hand. Skipping
+positions loses deposits permanently; the reorg walk follows blocks, not
+positions, for the same reason.
+
+### ChainIngestConflictsOpen
+
+A node and an indexer reported different content for the same canonical event.
+Nothing is credited from a disputed observation, so this is a deposit outage
+scoped to the affected events.
+
+```sql
+SELECT incumbent_source, observed_source, count(*)
+  FROM chain_ingest_conflicts WHERE status = 'open'
+ GROUP BY 1, 2;
+```
+
+Resolve by deciding which source is authoritative for that network, then
+re-scanning the affected range. A conflict that clears on its own was a
+provider lagging; a conflict that persists is a provider serving a different
+chain, which is a provisioning fault.
+
+### LaneHeartbeatMissing
+
+The recurring job stopped recording outcomes entirely — not failing, silent.
+`/readyz` on that replica is already returning `degraded`, so an orchestrator
+should have pulled it from rotation; this alert fires when the whole deployment
+is in that state.
+
+1. Is the process alive? A dead process leaves the row in `running`, which is
+   **LaneRunWedged**.
+2. Is the lane's row absent altogether? Then it never completed a cycle since
+   the last deploy — **LaneNeverSucceeded**.
+3. Check for heartbeat write failures in the log: `task heartbeat not
+   recorded`. A heartbeat that cannot be written makes a healthy lane look
+   dead; the lane keeps working.
+
+### LaneFailingEveryCycle
+
+The lane runs on schedule and fails every time. It heart-beats perfectly, so
+freshness alone reports it healthy — the consecutive-failure count is the only
+signal.
+
+`task_health.last_error` carries the reason. Almost always a provider, node or
+credential fault rather than a backlog. Fix the dependency; the count resets to
+zero on the first success and the alert clears itself.
+
+### LaneRunWedged
+
+A cycle has been open far past its own timeout. Either the process that claimed
+it died without closing the row, or the work itself is blocked.
+
+`runner_id` names the process that opened it. If that process is gone, the row
+is stale evidence — it is cleared by the next successful cycle on any replica.
+If the process is alive, take a goroutine dump before restarting it: a lane
+blocked on a node call that never times out will do this again.
+
+### LaneNeverSucceeded
+
+`fiatless_task_last_success_age_seconds` reports `-1` for a lane that has never
+completed a cycle. "Just succeeded" and "never succeeded" must not share a
+value, which is why it is not zero.
+
+After a deploy this is a broken release, not a backlog: the lane is running and
+has never once finished. Roll back or fix forward; do not wait it out.
+
+### WalletHistoryNeverCompletes
+
+The silent failure. A deposit wallet whose `history_sync_status` is not
+`completed` is skipped by **every** consolidation query, with no error
+anywhere. The deployment runs its full sweep schedule, consolidates nothing,
+and looks entirely healthy.
+
+```sql
+SELECT history_sync_status, count(*)
+  FROM deposit_wallets WHERE status = 'active'
+ GROUP BY 1;
+```
+
+A chain needs four lanes, not three: scanner, outbound, consolidation **and**
+wallet history sync. A chain with no `walletsync` source leaves every wallet at
+the default status forever and therefore sweeps nothing. If a whole network is
+stuck, check that its history lane exists and is scheduled — see
+`fiatless_task_heartbeat_age_seconds{task=~"WalletSync-.*"}`.
+
+### HistoryBackfillJobsDead
+
+Per-wallet history downloads that exhausted their attempts. `dead` is terminal:
+nothing retries them, and those wallets will not consolidate.
+
+```sql
+SELECT blockchain_id, count(*), max(last_error)
+  FROM history_backfill_jobs WHERE status = 'dead' GROUP BY 1;
+```
+
+Fix the underlying provider fault, then re-enroll the affected wallets. The
+recurring sync lane picks up a wallet again once its job is re-armed.
+
+### WithdrawalsNotLeavingTheQueue
+
+Withdrawals are accepted but not claimed. Customer-visible.
+
+1. Is the outbound lane heart-beating? If not, this is a lane alert, not a
+   withdrawal one.
+2. Is the treasury funded? Withdrawals spend the treasury only, so a stalled
+   consolidation lane starves them — see
+   **ConsolidationSessionsNotDraining**.
+3. Are they exhausted rather than queued? A withdrawal that spent every attempt
+   is closed by the chain-neutral exhaustion lane; if that lane is down,
+   nothing owns those rows.
+
+### OutboundReconciliationNeedsAnOperator
+
+The lane could not determine what happened on chain and parked the case rather
+than guessing. Nothing retries a parked case — it stays until a human resolves
+it, and the funds stay uncertain until then.
+
+Resolution is an audited operator action. Read the case, establish the on-chain
+truth from a second source, then resolve it through the audited path rather
+than by updating rows.
+
+### OutboundReorgCasesOpen
+
+A transaction that was already confirmed was orphaned by a chain
+reorganisation. The account is fenced so the lane cannot re-spend the nonce
+underneath the investigation.
+
+Establish whether the transaction was re-included at a different height before
+anything is re-broadcast. Two broadcasts of one withdrawal is a double payout.
+
+### ConsolidationSessionsNotDraining
+
+Consolidation moves deposits into the treasury, and withdrawals spend the
+treasury only. A stalled consolidation lane is a payout outage on a delay, even
+while every withdrawal metric still looks fine.
+
+```sql
+SELECT status, count(*), min(created_at) FROM evm_sweep_sessions GROUP BY 1;
+```
+
+Common causes, cheapest first: wallet history not `completed` (see above), no
+signer binding for the treasury address, the lane disabled by configuration, or
+the source-address mutex held by an item from an earlier session.
+
+### BitcoinConsolidationStalled
+
+As above, for Bitcoin. Runs stuck in `queued` or `signing` never reach a
+broadcast. This is a withdrawal blocker rather than an optimisation: payouts
+spend the treasury, so no consolidation means no payouts once the current
+balance is spent.
+
+### SweepReconciliationNeedsAnOperator
+
+The sweep lane's equivalent of the outbound case: a settlement it could not
+resolve, parked for a human. Nothing retries it.
+
+### SweepReorgCasesOpen
+
+A settled sweep transaction was orphaned. Until it is resolved, the treasury
+credit it produced is not trustworthy — check the ledger effect before
+re-planning that address.
+
+### OutboxNotDraining
+
+Events are durable but not being fanned out, so integrators are not being
+called. Age is the signal, not count: a busy outbox is healthy, an old one is
+not.
+
+```sql
+SELECT count(*), min(occurred_at)
+  FROM outbox_events WHERE published_at IS NULL;
+```
+
+If the webhook delivery lane is not scheduled at all — it is off when no
+signing key is configured, rather than sending unsigned callbacks — this alert
+will never clear on its own.
+
+### WebhookDeliveriesFailing
+
+Deliveries that exhausted their attempts. Usually the receiver, not us. Confirm
+with one endpoint before treating it as an outage; a single broken integrator
+must not be read as a delivery-lane failure.
+
+Replay is supported and is a first-class operation: a replayed delivery is a
+new generation of the same event, not an edit of the old one.

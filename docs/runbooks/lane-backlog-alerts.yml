@@ -1,0 +1,235 @@
+# Fiatless money-lane alert definitions — REFERENCE CONFIGURATION.
+#
+# This file is a definition, not a deployment. Nothing in this repository
+# installs a monitoring platform, and no claim is made that one exists. It is
+# written in the Prometheus alerting-rule format because that is what the
+# scrape at GET /api/v1/metrics already speaks (text exposition, version
+# 0.0.4); any system that ingests that format — Prometheus, Thanos, Mimir,
+# VictoriaMetrics, Grafana Alerting — can load it unchanged. Adapt the
+# thresholds to the deployment's own cycle times before using it.
+#
+# Every rule points at a section of lane-backlog-alerts.md next to this file.
+# internal/server/alerts_test.go refuses a rule whose metric this build does
+# not export, whose label value no CHECK constraint admits, or whose runbook
+# section does not exist — because an alert that can never fire is worse than
+# no alert: it reports that someone is watching.
+#
+# The scrape is authenticated (scope admin:metrics) and cached for 5s server
+# side, so a 15-30s scrape interval costs the database nothing.
+
+groups:
+  - name: fiatless-scrape
+    rules:
+      - alert: FiatlessScrapeFailing
+        # Serving a partial scrape would be worse than none: an absent backlog
+        # gauge reads as "backlog is zero". The collector fails the whole
+        # response instead, so this is the first alert to trust.
+        expr: absent(fiatless_up) == 1
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The Fiatless scrape has stopped answering; every other alert here is now blind."
+          runbook: docs/runbooks/lane-backlog-alerts.md#fiatlessscrapefailing
+
+  - name: fiatless-scanner
+    rules:
+      - alert: ScannerStreamStalled
+        # Counts cannot see this. A scanner that stops advancing leaves every
+        # count-based gauge frozen, which is indistinguishable from a chain
+        # with no activity.
+        expr: fiatless_chain_sync_checkpoint_age_seconds > 900
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Scanner stream {{ $labels.stream }} has not advanced its checkpoint in 15 minutes."
+          runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
+
+      - alert: ScannerHalted
+        # A halt is deliberate and needs a human; it is NOT the same condition
+        # as being behind, and it has its own recovery procedure.
+        expr: fiatless_chain_sync_checkpoints_halted > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "A scanner stream is halted and will not resume on its own."
+          runbook: docs/runbooks/halted-chain-recovery.md
+
+      - alert: ChainIngestConflictsOpen
+        # A node and an indexer disagreeing about the same event. Deposits are
+        # not credited from a disputed observation.
+        expr: fiatless_chain_ingest_conflicts > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Open canonical ingestion conflicts between {{ $labels.sources }}."
+          runbook: docs/runbooks/lane-backlog-alerts.md#chainingestconflictsopen
+
+  - name: fiatless-lanes
+    rules:
+      - alert: LaneHeartbeatMissing
+        # The lane-level version of ScannerStreamStalled: the recurring job
+        # itself stopped reporting. /readyz already refuses traffic on this
+        # condition; the alert exists because a whole deployment can be in it.
+        expr: fiatless_task_heartbeat_age_seconds > 900
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Lane {{ $labels.task }} has not recorded an outcome in 15 minutes."
+          runbook: docs/runbooks/lane-backlog-alerts.md#laneheartbeatmissing
+
+      - alert: LaneFailingEveryCycle
+        # A lane that fails every cycle heart-beats perfectly and does no work
+        # at all. Freshness alone calls that healthy.
+        expr: fiatless_task_consecutive_failures >= 3
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Lane {{ $labels.task }} has failed every cycle since its last success."
+          runbook: docs/runbooks/lane-backlog-alerts.md#lanefailingeverycycle
+
+      - alert: LaneRunWedged
+        # A cycle still open long past its own timeout is what a process that
+        # died mid-run leaves behind.
+        expr: fiatless_task_running_seconds > 1800
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Lane {{ $labels.task }} has been inside one run for over 30 minutes."
+          runbook: docs/runbooks/lane-backlog-alerts.md#lanerunwedged
+
+      - alert: LaneNeverSucceeded
+        # -1 is the never-succeeded sentinel. A lane that has run since the
+        # last deploy and never once completed is a broken deploy, not a
+        # backlog.
+        expr: fiatless_task_last_success_age_seconds == -1
+        for: 30m
+        labels:
+          severity: page
+        annotations:
+          summary: "Lane {{ $labels.task }} has never completed a successful cycle."
+          runbook: docs/runbooks/lane-backlog-alerts.md#laneneversucceeded
+
+  - name: fiatless-history
+    rules:
+      - alert: WalletHistoryNeverCompletes
+        # The silent one. A wallet whose history sync never reaches 'completed'
+        # is skipped by every consolidation query without producing an error
+        # anywhere: the deployment runs a full sweep schedule, consolidates
+        # nothing, and looks entirely healthy.
+        expr: sum(fiatless_wallet_history_sync{status!="completed"}) > 0
+        for: 6h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
+          runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
+
+      - alert: HistoryBackfillJobsDead
+        # 'dead' is terminal: the job exhausted its attempts and nothing will
+        # retry it.
+        expr: fiatless_history_backfill_jobs{status="dead"} > 0
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Wallet history backfill jobs have exhausted their attempts."
+          runbook: docs/runbooks/lane-backlog-alerts.md#historybackfilljobsdead
+
+  - name: fiatless-outbound
+    rules:
+      - alert: WithdrawalsNotLeavingTheQueue
+        expr: fiatless_withdrawals{status="queued"} > 0
+        for: 30m
+        labels:
+          severity: page
+        annotations:
+          summary: "Withdrawals have sat queued for 30 minutes; the outbound lane is not claiming work."
+          runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
+
+      - alert: OutboundReconciliationNeedsAnOperator
+        # The lane could not decide what happened on chain and parked the case.
+        # Nothing retries it.
+        expr: fiatless_outbound_reconciliation_cases{status="operator_attention"} > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Outbound reconciliation cases are parked for human resolution."
+          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreconciliationneedsanoperator
+
+      - alert: OutboundReorgCasesOpen
+        expr: fiatless_outbound_reorg_cases{status="open"} > 0
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "A confirmed outbound transaction was orphaned by a chain reorganisation."
+          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreorgcasesopen
+
+  - name: fiatless-consolidation
+    rules:
+      - alert: ConsolidationSessionsNotDraining
+        # Consolidation funds the treasury, and withdrawals spend the treasury
+        # only. A stalled consolidation lane is a payout outage on a delay.
+        expr: sum(fiatless_evm_sweep_sessions{status=~"queued|planning"}) > 0
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "EVM consolidation sessions have not reached a plan in 2 hours."
+          runbook: docs/runbooks/lane-backlog-alerts.md#consolidationsessionsnotdraining
+
+      - alert: BitcoinConsolidationStalled
+        expr: sum(fiatless_bitcoin_sweep_runs{status=~"queued|signing"}) > 0
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Bitcoin consolidation runs have not been broadcast in 2 hours."
+          runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
+
+      - alert: SweepReconciliationNeedsAnOperator
+        expr: fiatless_evm_sweep_reconciliation_cases{status="operator_attention"} > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "EVM sweep reconciliation cases are parked for human resolution."
+          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationneedsanoperator
+
+      - alert: SweepReorgCasesOpen
+        expr: fiatless_evm_sweep_reorg_cases{status="open"} > 0
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "A settled sweep transaction was orphaned by a chain reorganisation."
+          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreorgcasesopen
+
+  - name: fiatless-webhooks
+    rules:
+      - alert: OutboxNotDraining
+        # Age, not count. A busy outbox is healthy; an old one is not.
+        expr: fiatless_outbox_oldest_unpublished_seconds > 900
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "The oldest unpublished event is over 15 minutes old; integrators are not being called."
+          runbook: docs/runbooks/lane-backlog-alerts.md#outboxnotdraining
+
+      - alert: WebhookDeliveriesFailing
+        expr: fiatless_webhook_deliveries{status="failed"} > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Webhook deliveries have exhausted their attempts."
+          runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesfailing

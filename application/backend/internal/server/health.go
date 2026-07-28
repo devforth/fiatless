@@ -2,67 +2,58 @@ package server
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/gorilla/mux"
-	"gorm.io/gorm"
 )
 
-const readinessTimeout = 2 * time.Second
+// readinessTimeout bounds the probe. It reads four small queries; anything
+// slower than this is itself the answer.
+const readinessTimeout = 3 * time.Second
 
-// requiredSchemaCapabilityQuery proves that the runtime role can resolve the
-// migration-26 nonce-lane contract required by this binary. It deliberately
-// reads no money data.
-const requiredSchemaCapabilityQuery = `
-SELECT count(*)
-  FROM (
-        SELECT nonce_state_id, blockchain_id, address, owner_kind, owner_id
-          FROM public.active_evm_nonce_lanes
-         LIMIT 0
-  ) AS required_schema`
-
-type readinessCheck func(context.Context) error
+// readinessCheck answers with a full report rather than an error, because
+// "not ready" is three different operational situations and an orchestrator,
+// an operator and an alert each need to tell them apart. See readiness.go.
+type readinessCheck func(context.Context) readinessReport
 
 func registerHealthRoutes(router *mux.Router, ready readinessCheck) {
 	router.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) {
+		// Liveness must never consult a dependency. A process that is running
+		// but cannot reach its database needs its traffic removed, not its
+		// container killed and its in-flight withdrawals abandoned.
 		writeHealthResponse(w, http.StatusOK, "ok\n")
 	}).Methods(http.MethodGet)
 
 	router.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 		defer cancel()
-		if ready == nil || ready(ctx) != nil {
-			writeHealthResponse(w, http.StatusServiceUnavailable, "not ready\n")
-			return
+
+		report := readinessReport{Status: readinessDegraded, Checks: []readinessCheckResult{{
+			Name: "readiness", Status: checkFailed, Detail: "no readiness probe is configured",
+		}}}
+		if ready != nil {
+			report = ready(ctx)
 		}
-		writeHealthResponse(w, http.StatusOK, "ok\n")
+		status := http.StatusOK
+		if report.Status != readinessReady {
+			status = http.StatusServiceUnavailable
+		}
+		writeReadinessResponse(w, status, report)
 	}).Methods(http.MethodGet)
 }
 
-func databaseReadinessCheck(db *gorm.DB) readinessCheck {
-	if db == nil {
-		return func(context.Context) error { return errors.New("database is unavailable") }
-	}
-	sqlDB, err := db.DB()
+func writeReadinessResponse(w http.ResponseWriter, status int, report readinessReport) {
+	body, err := json.Marshal(report)
 	if err != nil {
-		return func(context.Context) error {
-			return fmt.Errorf("database pool is unavailable: %w", err)
-		}
+		writeHealthResponse(w, http.StatusServiceUnavailable, "not ready\n")
+		return
 	}
-	return func(ctx context.Context) error {
-		var one int
-		if err := sqlDB.QueryRowContext(ctx, "SELECT 1").Scan(&one); err != nil {
-			return fmt.Errorf("database readiness query: %w", err)
-		}
-		var rows int
-		if err := sqlDB.QueryRowContext(ctx, requiredSchemaCapabilityQuery).Scan(&rows); err != nil {
-			return fmt.Errorf("required schema capability: %w", err)
-		}
-		return nil
-	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func writeHealthResponse(w http.ResponseWriter, status int, body string) {

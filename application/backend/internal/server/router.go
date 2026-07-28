@@ -66,7 +66,7 @@ func NewRouter(a *app.App) *mux.Router {
 	}
 	handler := publicapi.NewHandler(store, a.Config.APICursor, a.Config.Webhooks)
 	router := newRouter(a, handler)
-	registerHealthRoutes(router, databaseReadinessCheck(a.Repositories.DB))
+	registerHealthRoutes(router, newReadinessProbe(a))
 	return router
 }
 

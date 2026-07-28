@@ -98,6 +98,12 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	applog.L().Info("database connection established")
 
 	repos := repositories.NewRepositories(database)
+	// Before anything can be scheduled: every scheduled task records its own
+	// last start, success and failure into task_health, and /readyz refuses
+	// traffic when a money lane stops heart-beating. Wired here rather than
+	// threaded through each chain's task constructor — the write belongs to the
+	// task runner, not to any lane.
+	tasks.UseHeartbeats(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {
 		return nil, err
 	}
