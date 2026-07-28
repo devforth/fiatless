@@ -37,7 +37,7 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
-	contract := "USD:rIssuerFoundation"
+	contract := "USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 	tokenID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Token{
 		ID: tokenID, CoinID: coinID, ContractAddress: &contract, Name: "Issued USD", Symbol: "USD",
@@ -49,6 +49,20 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 }
 
 func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
+	t.Helper()
+	// Migration 92 refuses an issued currency whose issuer this deployment has
+	// not approved: holding a company's paper at all is a decision that precedes
+	// listing any of its currencies.
+	if err := db.Exec(`
+		INSERT INTO xrpl_supported_issuers (
+			blockchain_id, issuer_address, requires_authorization,
+			approved_by, reason, created_at
+		) VALUES (?, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', false,
+			'chain-event-foundation-fixture', 'fixture', now())
+		ON CONFLICT DO NOTHING
+	`, blockchainID).Error; err != nil {
+		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
+	}
 	t.Helper()
 	var tokenIdentity struct {
 		CoinID uuid.UUID
@@ -66,7 +80,7 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 		t.Fatal("resolve canonical asset coin: no compatibility token found")
 	}
 
-	manifest := datatypes.JSON([]byte(`[{"asset_key":"xrpl:USD:rIssuerFoundation","standard":"xrpl_issued"}]`))
+	manifest := datatypes.JSON([]byte(`[{"asset_key":"xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","standard":"xrpl_issued"}]`))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID,
 		Revision:     1,
@@ -85,11 +99,11 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 		LegacyTokenID:      nil,
 		CoinID:             coinID,
 		BlockchainID:       blockchainID,
-		AssetKey:           "xrpl:USD:rIssuerFoundation",
+		AssetKey:           "xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
 		Standard:           models.AssetStandardXRPLIssued,
 		AmountModel:        ledger.AmountModelXRPLDecimal,
 		Decimals:           nil,
-		Identity:           datatypes.JSON([]byte(`{"currency":"USD","issuer":"rIssuerFoundation"}`)),
+		Identity:           datatypes.JSON([]byte(`{"currency":"USD","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}`)),
 		RegisteredRevision: 1,
 	}).Error; err != nil {
 		t.Fatalf("seed chain asset: %v", err)

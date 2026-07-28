@@ -166,14 +166,22 @@ func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 	}
 }
 
+// TestAdmitRefusesAnUnsupportedStandard.
+//
+// This test used to stand xrpl_issued up as the unsupported one. It is supported
+// now, so the guard moved to a standard that genuinely has no admission arm:
+// TRC-10 is a real Tron asset class this deployment cannot decode, and admitting
+// one would publish an immutable revision the runtime refuses to load. Naming a
+// standard that has since been implemented is how a refusal test quietly stops
+// testing a refusal.
 func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
 
 	_, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
-		BlockchainID: blockchainID, Standard: models.AssetStandardXRPLIssued,
-		Contract: "USD", Decimals: 6, Coin: coinCode,
-		Operator: "listing@example.com", Reason: "IOU",
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC10,
+		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Operator: "listing@example.com", Reason: "TRC-10",
 	})
 	if err == nil || !strings.Contains(err.Error(), "unsupported asset standard") {
 		t.Fatalf("an unsupported standard must be refused by name, got %v", err)

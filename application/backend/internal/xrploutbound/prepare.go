@@ -65,6 +65,14 @@ func (s *Store) PrepareSignedTransaction(
 				"%w: signer %q is not the network's bound signer %q",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
 		}
+		// BEFORE the key is touched. Migration 94's insert trigger refuses the
+		// same conditions and is what makes them unskippable, but by then the
+		// signature already exists in this process's memory and the operator gets
+		// a constraint violation instead of "provision a trust line". This is the
+		// same predicate, asked early, for the message.
+		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
+			return err
+		}
 		accounts, err := lockAccounts(tx, execution)
 		if err != nil {
 			return err
@@ -84,13 +92,10 @@ func (s *Store) PrepareSignedTransaction(
 		}
 		lastLedger := request.Account.ValidatedLedger + request.LedgerWindow
 		payment := map[string]any{
-			"TransactionType": "Payment",
-			"Account":         execution.SourceAddress,
-			"Destination":     execution.DestinationAddress,
-			// Drops are a STRING on the wire. A JSON number would be a float in
-			// most decoders, and 100 billion XRP in drops exceeds float64's exact
-			// integer range.
-			"Amount":             strconv.FormatInt(execution.AmountDrops, 10),
+			"TransactionType":    "Payment",
+			"Account":            execution.SourceAddress,
+			"Destination":        execution.DestinationAddress,
+			"Amount":             paymentAmount(execution),
 			"Fee":                strconv.FormatInt(request.FeeDrops, 10),
 			"Sequence":           sequence,
 			"LastLedgerSequence": lastLedger,
@@ -161,6 +166,30 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, err
 	}
 	return prepared, nil
+}
+
+// paymentAmount renders the Payment's Amount field in the shape the asset
+// requires.
+//
+// XRP is a DECIMAL STRING of drops — a JSON number would be a float64 in most
+// decoders, and 100 billion XRP in drops is past float64's exact integer range.
+// An issued currency is an OBJECT, and its value is likewise a string: it
+// carries up to 16 significant digits with its own exponent, so a JSON number
+// would round somebody's payment in its last digits with nothing to notice.
+//
+// There is deliberately no SendMax and no partial-payment flag. Both would let
+// the ledger deliver less than the value here — through a currency conversion or
+// a path that ran short — and this lane's whole accounting says the destination
+// received exactly what was reserved.
+func paymentAmount(execution Execution) any {
+	if !execution.IsIssued() {
+		return strconv.FormatInt(execution.AmountDrops, 10)
+	}
+	return map[string]any{
+		"currency": execution.IssuedCurrency,
+		"issuer":   execution.IssuedIssuer,
+		"value":    execution.Amount,
+	}
 }
 
 // lockSequenceLane serializes sequence allocation for one treasury account
@@ -401,19 +430,29 @@ func insertXRPLIntent(
 	if execution.DestinationTag != nil {
 		tag = *execution.DestinationTag
 	}
+	// Exactly one amount form per row, matching what was actually signed above.
+	// ck_xrpl_transaction_intents_one_amount enforces it and migration 94's
+	// trigger checks the issued triple against the withdrawal's own asset and
+	// amount, so a row that disagreed with the bytes cannot be committed.
+	var drops, currency, issuer, value any
+	if execution.IsIssued() {
+		currency, issuer, value = execution.IssuedCurrency, execution.IssuedIssuer, execution.Amount
+	} else {
+		drops = execution.AmountDrops
+	}
 	result := tx.Exec(`
 		INSERT INTO xrpl_transaction_intents (
 			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
 			account_sequence, last_ledger_sequence, signed_at_ledger,
 			source_address, destination_address, destination_tag,
-			amount_drops, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
 		execution.Lease.ProjectID, execution.Lease.BlockchainID,
 		prepared.AccountSequence, prepared.LastLedgerSequence,
 		request.Account.ValidatedLedger,
 		execution.SourceAddress, execution.DestinationAddress, tag,
-		execution.AmountDrops, prepared.FeeDrops)
+		drops, currency, issuer, value, prepared.FeeDrops)
 	if result.Error != nil {
 		return fmt.Errorf("persist XRPL transaction intent: %w", result.Error)
 	}

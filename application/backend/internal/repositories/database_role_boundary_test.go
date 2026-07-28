@@ -85,6 +85,9 @@ var databaseRoleAdminReads = append(
 	"outbound_canonical_reorg_cases",
 	"outbound_reconciliation_cases",
 	"withdrawals",
+	// migration 89, persistent task health — the console shows an operator which
+	// loops last succeeded, so the grant is deliberate rather than incidental.
+	"task_health",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

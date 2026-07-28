@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/chainsync/runtimeassets"
 	solanaassets "fiatless/internal/chainsync/solana/runtimeassets"
 	tronassets "fiatless/internal/chainsync/tron/runtimeassets"
+	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 )
@@ -35,19 +36,126 @@ var ErrCheckpointUnusable = errors.New("network has no usable canonical checkpoi
 // AdmitAssetRequest describes one token to add to a network's allowlist.
 type AdmitAssetRequest struct {
 	BlockchainID uuid.UUID
-	// Standard is the canonical asset standard: evm_erc20, tron_trc20 or
-	// solana_fungible.
+	// Standard is the canonical asset standard: evm_erc20, tron_trc20,
+	// solana_spl or xrpl_issued.
 	Standard models.AssetStandard
 	// Contract is the token's on-chain identity: the contract address for
-	// ERC-20/TRC-20, or the mint for a Solana fungible.
+	// ERC-20/TRC-20, the mint for a Solana fungible, or the CURRENCY CODE for an
+	// XRPL issued currency.
 	Contract string
 	// TokenProgram is Solana's token program id. Ignored elsewhere.
 	TokenProgram string
-	Decimals     int
+	// Issuer is the XRPL account that issues the currency. It is half of the
+	// asset's identity, not a label: two issuers' "USD" are different money, and
+	// an admission that named only the code would list an asset nobody can say
+	// who owes.
+	Issuer string
+	// Decimals is the token's own scale. It must be omitted for an XRPL issued
+	// currency, which has none.
+	Decimals int
 	// Coin is the ledger coin this asset settles as, by code or uuid.
 	Coin     string
 	Operator string
 	Reason   string
+}
+
+// ApproveXRPLIssuerRequest names one XRPL account whose issued currencies this
+// deployment is willing to hold.
+type ApproveXRPLIssuerRequest struct {
+	BlockchainID uuid.UUID
+	// Issuer is the exact classic address. Case significant, never folded.
+	Issuer string
+	// RequiresAuthorization is whether the issuer sets the RequireAuth account
+	// flag. It is stated rather than observed because it decides whether an UNSET
+	// authorization flag on a trust line is normal or is a refusal, and reading a
+	// missing flag as "fine" on a RequireAuth issuer is a payment that burns its
+	// fee and delivers nothing.
+	RequiresAuthorization bool
+	Operator              string
+	Reason                string
+}
+
+// ApproveXRPLIssuer records the operator policy migration 92 refuses admission
+// against.
+//
+// Without it xrpl_supported_issuers is a table nothing writes, and its INSERT
+// trigger on chain_assets then refuses every issued currency forever: the lane
+// would be schema, decoder and worker with no way to reach any of it. Approving
+// is deliberately a separate act from admitting, because it is a different
+// decision — "we will hold this company's paper at all" comes before "we list
+// their USD".
+//
+// Idempotent by (blockchain, issuer). Re-approving with a DIFFERENT
+// RequireAuth answer is refused rather than updated: migration 92 makes the row
+// immutable, and silently keeping the old flag would leave the operator
+// believing a policy that is not in force.
+func ApproveXRPLIssuer(
+	ctx context.Context, db *gorm.DB, request ApproveXRPLIssuerRequest,
+) error {
+	if db == nil || ctx == nil {
+		return errors.New("approve XRPL issuer requires a database and context")
+	}
+	if request.BlockchainID == uuid.Nil {
+		return errors.New("approve XRPL issuer requires a blockchain id")
+	}
+	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+		return errors.New("approve XRPL issuer requires both an operator and a reason")
+	}
+	// Validated through the SAME constructor that builds an admitted asset's
+	// identity, so an address this accepts is one admission can key. A separate
+	// regex here would eventually disagree with that one, and the approval nobody
+	// could admit against would look like a policy that was applied.
+	probe, err := assets.NewXRPLIssued("USD", request.Issuer)
+	if err != nil {
+		return fmt.Errorf("approve XRPL issuer: %w", err)
+	}
+	var identity struct {
+		Issuer string `json:"issuer"`
+	}
+	if err := json.Unmarshal(probe.IdentityJSON(), &identity); err != nil {
+		return fmt.Errorf("approve XRPL issuer: %w", err)
+	}
+
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing struct {
+			RequiresAuthorization *bool `gorm:"column:requires_authorization"`
+		}
+		if err := tx.Raw(`
+			SELECT requires_authorization FROM xrpl_supported_issuers
+			 WHERE blockchain_id = ? AND issuer_address = ?
+		`, request.BlockchainID, identity.Issuer).Scan(&existing).Error; err != nil {
+			return fmt.Errorf("read the XRPL issuer policy: %w", err)
+		}
+		if existing.RequiresAuthorization != nil {
+			if *existing.RequiresAuthorization != request.RequiresAuthorization {
+				return fmt.Errorf(
+					"XRPL issuer %s is already approved with requires_authorization=%t; "+
+						"the approval is immutable, withdraw it before approving again",
+					identity.Issuer, *existing.RequiresAuthorization)
+			}
+			return nil
+		}
+		if err := tx.Exec(`
+			INSERT INTO xrpl_supported_issuers (
+				blockchain_id, issuer_address, requires_authorization, approved_by, reason
+			) VALUES (?, ?, ?, ?, ?)
+		`, request.BlockchainID, identity.Issuer, request.RequiresAuthorization,
+			request.Operator, request.Reason).Error; err != nil {
+			return fmt.Errorf("approve the XRPL issuer: %w", err)
+		}
+		_, err := recordAuditTx(tx, auditEntry{
+			Operator:   request.Operator,
+			Action:     "chain_asset.xrpl_issuer.approve",
+			TargetType: "blockchain",
+			TargetID:   request.BlockchainID.String(),
+			After: map[string]any{
+				"issuer":                 identity.Issuer,
+				"requires_authorization": request.RequiresAuthorization,
+			},
+			Metadata: map[string]any{"reason": request.Reason},
+		})
+		return err
+	})
 }
 
 // AdmitAsset publishes a superseding allowlist revision containing the asset,
@@ -76,11 +184,19 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		return empty, err
 	}
 
+	// The amount model follows the STANDARD, never the caller. An XRPL issued
+	// currency is a decimal with its own exponent and no fixed scale; admitting
+	// one as atomic_integer would make every consumer scale it by decimals it
+	// does not have, and the revision that said so could never be corrected.
+	amountModel, decimals := ledger.AmountModelAtomicInteger, request.Decimals
+	if request.Standard == models.AssetStandardXRPLIssued {
+		amountModel, decimals = ledger.AmountModelXRPLDecimal, 0
+	}
 	result, err := provisioning.AdmitCanonicalAsset(ctx, db, provisioning.AdmitAsset{
 		BlockchainID: request.BlockchainID,
 		Asset:        asset,
-		AmountModel:  ledger.AmountModelAtomicInteger,
-		Decimals:     request.Decimals,
+		AmountModel:  amountModel,
+		Decimals:     decimals,
 		CoinID:       coinID,
 		Owner:        request.Operator,
 	}, binding)
@@ -310,9 +426,28 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 				request.TokenProgram, asset.Standard())
 		}
 		return asset, solanaassets.Binding(), nil
+	case models.AssetStandardXRPLIssued:
+		if trimmed(request.Issuer) == "" {
+			return empty, binding, errors.New(
+				"an XRPL issued currency requires its issuer: the currency code alone names no asset")
+		}
+		if request.Decimals != 0 {
+			// Not silently ignored. An operator who passed -decimals believes the
+			// asset has a scale, and every amount they reason about afterwards
+			// would be wrong by that many places.
+			return empty, binding, errors.New(
+				"an XRPL issued currency has no decimals: its value is an exact decimal with its own exponent")
+		}
+		// Currency and issuer are validated and canonicalised together here.
+		// NewXRPLIssued refuses XRP itself, refuses a non-canonical classic
+		// address, and preserves the case of a three-character code — whose ASCII
+		// bytes are the protocol identity, so folding it would admit a different
+		// asset from the one the operator named.
+		asset, err := assets.NewXRPLIssued(request.Contract, request.Issuer)
+		return asset, xrplassets.Binding(), err
 	default:
 		return empty, binding, fmt.Errorf(
-			"unsupported asset standard %q: admit supports evm_erc20, tron_trc20 and solana_spl",
+			"unsupported asset standard %q: admit supports evm_erc20, tron_trc20, solana_spl and xrpl_issued",
 			request.Standard)
 	}
 }

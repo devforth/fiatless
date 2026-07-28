@@ -159,7 +159,7 @@ func AdmitCanonicalAsset(
 			AssetKey:    assetKey,
 			Standard:    normalized.Asset.Standard().String(),
 			AmountModel: string(normalized.AmountModel),
-			Decimals:    normalized.Decimals,
+			Decimals:    admittedDecimals(normalized),
 			Identity:    normalized.Asset.IdentityJSON(),
 		})
 		// Ordered by asset_key, matching how migration 3 built revision 1. The
@@ -250,13 +250,18 @@ func AdmitCanonicalAsset(
 // network at startup — this struct and internal/chainsync/runtimeassets must
 // stay in lockstep.
 type manifestEntry struct {
-	AssetID       uuid.UUID       `json:"asset_id"`
-	LegacyTokenID *uuid.UUID      `json:"legacy_token_id,omitempty"`
-	AssetKey      string          `json:"asset_key"`
-	Standard      string          `json:"standard"`
-	AmountModel   string          `json:"amount_model"`
-	Decimals      int             `json:"decimals"`
-	Identity      json.RawMessage `json:"identity"`
+	AssetID       uuid.UUID  `json:"asset_id"`
+	LegacyTokenID *uuid.UUID `json:"legacy_token_id,omitempty"`
+	AssetKey      string     `json:"asset_key"`
+	Standard      string     `json:"standard"`
+	AmountModel   string     `json:"amount_model"`
+	// A POINTER, because a NULL decimals is a real state and not a zero one. An
+	// xrpl_decimal asset has no scale, its chain_assets row stores NULL, and the
+	// runtime loader compares the manifest to that row field by field — so a
+	// manifest spelling it 0 would differ from the immutable row and refuse to
+	// load, permanently, on a revision nobody can edit.
+	Decimals *int            `json:"decimals"`
+	Identity json.RawMessage `json:"identity"`
 }
 
 type allowlistHead struct {
@@ -362,13 +367,12 @@ func insertAdmittedAsset(
 	revision int64,
 	now time.Time,
 ) error {
-	decimals := asset.Decimals
 	assetKey := asset.Asset.Key().String()
 	if err := tx.Create(&models.CanonicalAsset{
 		ID: chainAssetID, CoinID: asset.CoinID, BlockchainID: asset.BlockchainID,
 		AssetKey:    assetKey,
 		Standard:    models.AssetStandard(asset.Asset.Standard().String()),
-		AmountModel: asset.AmountModel, Decimals: &decimals,
+		AmountModel: asset.AmountModel, Decimals: admittedDecimals(asset),
 		Identity: datatypes.JSON(asset.Asset.IdentityJSON()), RegisteredRevision: revision,
 		CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
@@ -387,6 +391,21 @@ func insertAdmittedAsset(
 		return fmt.Errorf("create chain asset state %s: %w", assetKey, err)
 	}
 	return nil
+}
+
+// admittedDecimals is the scale an asset's row and its manifest entry both
+// carry, and it is derived ONCE so the two cannot disagree.
+//
+// nil for xrpl_decimal. The row must store NULL (ck_chain_assets_amount_model),
+// and the runtime loader compares the manifest to the row field by field, so a
+// manifest that spelled the missing scale as 0 would produce a revision that
+// refuses to load — on a table where a revision can never be corrected.
+func admittedDecimals(asset AdmitAsset) *int {
+	if asset.AmountModel == ledger.AmountModelXRPLDecimal {
+		return nil
+	}
+	decimals := asset.Decimals
+	return &decimals
 }
 
 func lockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) error {
@@ -449,14 +468,34 @@ func normalizeAdmission(asset AdmitAsset) (AdmitAsset, error) {
 		return AdmitAsset{}, fmt.Errorf(
 			"%w: the native asset is provisioned, not admitted", ErrInvalidAdmission)
 	}
-	// Atomic-integer amounts are exact only if the scale is known and fixed.
-	if asset.AmountModel != ledger.AmountModelAtomicInteger {
+	// Every amount model this deployment holds, and the scale each one demands.
+	//
+	// atomic_integer is exact only if the scale is known and fixed. xrpl_decimal
+	// has NO scale at all — an XRPL issued value is a decimal with up to 16
+	// significant digits and its own exponent — so it must not carry one, and
+	// ck_chain_assets_amount_model refuses the row if it does. Giving it decimals
+	// would not be harmless metadata: every consumer that scales by them would
+	// truncate the amount to a precision the asset does not have.
+	switch asset.AmountModel {
+	case ledger.AmountModelAtomicInteger:
+		if asset.Decimals < 0 || asset.Decimals > 38 {
+			return AdmitAsset{}, fmt.Errorf(
+				"%w: decimals must be between 0 and 38", ErrInvalidAdmission)
+		}
+	case ledger.AmountModelXRPLDecimal:
+		if asset.Asset.Standard().String() != string(models.AssetStandardXRPLIssued) {
+			return AdmitAsset{}, fmt.Errorf(
+				"%w: only xrpl_issued assets use the xrpl_decimal amount model",
+				ErrInvalidAdmission)
+		}
+		if asset.Decimals != 0 {
+			return AdmitAsset{}, fmt.Errorf(
+				"%w: an xrpl_decimal asset has no fixed scale, so decimals must be omitted",
+				ErrInvalidAdmission)
+		}
+	default:
 		return AdmitAsset{}, fmt.Errorf(
-			"%w: only atomic_integer assets are canonical", ErrInvalidAdmission)
-	}
-	if asset.Decimals < 0 || asset.Decimals > 38 {
-		return AdmitAsset{}, fmt.Errorf(
-			"%w: decimals must be between 0 and 38", ErrInvalidAdmission)
+			"%w: unsupported amount model %q", ErrInvalidAdmission, asset.AmountModel)
 	}
 	identity := asset.Asset.IdentityJSON()
 	if len(identity) == 0 || !json.Valid(identity) {

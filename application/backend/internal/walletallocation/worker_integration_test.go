@@ -90,6 +90,31 @@ func newWorkerFixture(t *testing.T) workerFixture {
 }
 
 func (f workerFixture) seedRequestedAsset(t *testing.T, walletID uuid.UUID, standard models.AssetStandard) uuid.UUID {
+	// An XRPL issued currency is shaped differently from every other standard:
+	// its amounts are decimal rather than integer-scaled, its key spells the
+	// (currency, issuer) pair, and its issuer must be approved first. The schema
+	// enforces all three, so a fixture that ignores them is refused.
+	decimals := 6
+	assetKey := string(standard) + ":" + uuid.NewString()
+	amountModel := ledger.AmountModelAtomicInteger
+	decimalsPtr := &decimals
+	identity := datatypes.JSON([]byte(`{"test":true}`))
+	if standard == models.AssetStandardXRPLIssued {
+		const issuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+		assetKey = "xrpl:USD:" + issuer
+		amountModel = ledger.AmountModelXRPLDecimal
+		decimalsPtr = nil
+		identity = datatypes.JSON([]byte(`{"currency":"USD","issuer":"` + issuer + `"}`))
+		if err := f.db.Exec(`
+			INSERT INTO xrpl_supported_issuers (
+				blockchain_id, issuer_address, requires_authorization,
+				approved_by, reason, created_at
+			) VALUES (?, ?, false, 'wallet-allocation-fixture', 'fixture', now())
+			ON CONFLICT DO NOTHING
+		`, f.networkID, issuer).Error; err != nil {
+			t.Fatalf("approve the fixture's XRPL issuer: %v", err)
+		}
+	}
 	t.Helper()
 	now := databaseTime(time.Now())
 	if err := f.db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
@@ -99,13 +124,12 @@ func (f workerFixture) seedRequestedAsset(t *testing.T, walletID uuid.UUID, stan
 	}).Error; err != nil {
 		t.Fatalf("seed wallet asset allowlist: %v", err)
 	}
-	decimals := 6
 	assetID := uuid.New()
 	asset := models.CanonicalAsset{
 		ID: assetID, CoinID: f.coinID, BlockchainID: f.networkID,
-		AssetKey: string(standard) + ":" + uuid.NewString(), Standard: standard,
-		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
-		Identity: datatypes.JSON([]byte(`{"test":true}`)), RegisteredRevision: 1,
+		AssetKey: assetKey, Standard: standard,
+		AmountModel: amountModel, Decimals: decimalsPtr,
+		Identity: identity, RegisteredRevision: 1,
 	}
 	if err := f.db.Omit(clause.Associations).Create(&asset).Error; err != nil {
 		t.Fatalf("seed requested chain asset: %v", err)

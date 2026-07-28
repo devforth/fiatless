@@ -208,15 +208,26 @@ func seedRuntimeCapabilityStandards(
 		assetID := uuid.New()
 		decimals := durablePtr(6)
 		amountModel := ledger.AmountModelAtomicInteger
+		identity := datatypes.JSON([]byte(`{"fixture":"runtime-capability"}`))
+		assetKey := "runtime-test:" + string(standard)
 		if standard == models.AssetStandardXRPLIssued {
 			decimals = nil
 			amountModel = ledger.AmountModelXRPLDecimal
+			// An issued currency is the PAIR: migration 92 refuses a row that
+			// names only a code, because two issuers' USD are different assets.
+			identity = datatypes.JSON([]byte(
+				`{"currency":"USD","issuer":"` + xrplRuntimeCapabilityIssuer + `"}`))
+			approveXRPLIssuerForFixture(t, db, fixture.NetworkID, xrplRuntimeCapabilityIssuer)
+			// The key spells the pair too: migration 92 refuses a key that does
+			// not, so an asset cannot be found under a name that hides its
+			// issuer.
+			assetKey = "xrpl:USD:" + xrplRuntimeCapabilityIssuer
 		}
 		if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 			ID: assetID, CoinID: fixture.CoinID, BlockchainID: fixture.NetworkID,
-			AssetKey: "runtime-test:" + string(standard), Standard: standard,
+			AssetKey: assetKey, Standard: standard,
 			AmountModel: amountModel, Decimals: decimals,
-			Identity:           datatypes.JSON([]byte(`{"fixture":"runtime-capability"}`)),
+			Identity:           identity,
 			RegisteredRevision: 1,
 		}).Error; err != nil {
 			t.Fatalf("seed %s runtime-capability asset: %v", standard, err)
@@ -274,5 +285,25 @@ func assertCommandArtifactCounts(t *testing.T, db *gorm.DB, want externalCommand
 		if got[table] != count {
 			t.Fatalf("%s artifacts changed from %d to %d", table, count, got[table])
 		}
+	}
+}
+
+// xrplRuntimeCapabilityIssuer is one fixed issuer for this fixture. Migration 92
+// refuses an issued currency whose issuer this deployment has not approved, so
+// the approval is part of seeding one rather than an extra step.
+const xrplRuntimeCapabilityIssuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+
+func approveXRPLIssuerForFixture(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, issuer string,
+) {
+	t.Helper()
+	if err := db.Exec(`
+		INSERT INTO xrpl_supported_issuers (
+			blockchain_id, issuer_address, requires_authorization,
+			approved_by, reason, created_at
+		) VALUES (?, ?, false, 'runtime-capability-fixture', 'fixture', now())
+		ON CONFLICT DO NOTHING
+	`, networkID, issuer).Error; err != nil {
+		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
 	}
 }

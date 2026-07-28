@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -84,14 +85,26 @@ type AccountState struct {
 	// the base for LastLedgerSequence, and it is read in the SAME call as the
 	// sequence so the two cannot describe different moments.
 	ValidatedLedger uint32
+	// BalanceDrops and OwnerCount are what the account's RESERVE is computed
+	// from: an account may only spend its balance down to
+	// base + owner_count * increment, and everything below that is locked as long
+	// as it owns those objects. Read in the same call for the same reason the
+	// sequence is — a balance and an owner count from different moments describe
+	// no account that ever existed.
+	BalanceDrops int64
+	OwnerCount   int64
 }
 
-// AccountState reads the account's next sequence and the validated ledger index.
+// AccountState reads the account's next sequence, its reserve inputs, and the
+// validated ledger index.
 func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountState, error) {
 	var reply struct {
 		Result struct {
 			AccountData struct {
 				Sequence uint32 `json:"Sequence"`
+				// A drops STRING, like every XRP amount on the wire.
+				Balance    string `json:"Balance"`
+				OwnerCount int64  `json:"OwnerCount"`
 			} `json:"account_data"`
 			LedgerCurrentIndex uint32 `json:"ledger_current_index"`
 			LedgerIndex        uint32 `json:"ledger_index"`
@@ -121,9 +134,157 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	if ledger == 0 {
 		return AccountState{}, errors.New("XRPL account_info reported no ledger index")
 	}
+	balance, err := strconv.ParseInt(strings.TrimSpace(reply.Result.AccountData.Balance), 10, 64)
+	if err != nil || balance < 0 {
+		// An unreadable balance must not default to zero: zero would say the
+		// account is entirely reserve and refuse every payment, which looks
+		// exactly like a genuinely empty treasury and would send an operator
+		// hunting for money that is there.
+		return AccountState{}, fmt.Errorf(
+			"XRPL account %s reported an unreadable balance %q",
+			address, reply.Result.AccountData.Balance)
+	}
+	if reply.Result.AccountData.OwnerCount < 0 {
+		return AccountState{}, fmt.Errorf(
+			"XRPL account %s reported a negative owner count", address)
+	}
 	return AccountState{
 		Sequence: reply.Result.AccountData.Sequence, ValidatedLedger: ledger,
+		BalanceDrops: balance, OwnerCount: reply.Result.AccountData.OwnerCount,
 	}, nil
+}
+
+// NetworkReserve is the network's current reserve parameters, in drops.
+//
+// They are AMENDABLE — mainnet has lowered the base reserve twice — so they are
+// read rather than remembered. A hardcoded value that is too high strands XRP
+// the account may now spend; one that is too low lets this lane spend into the
+// reserve and leave the account unable to pay for the objects it owns.
+type NetworkReserve struct {
+	BaseDrops      int64
+	IncrementDrops int64
+}
+
+// NetworkReserve reads the reserve parameters from `server_state`.
+//
+// server_state and not server_info: server_info reports reserve_base_xrp as a
+// JSON NUMBER of XRP, which is a float, and multiplying a float by a million to
+// get drops is how a reserve ends up off by one drop in the direction that
+// matters. server_state reports drops as integers.
+func (n *NodeRPC) NetworkReserve(ctx context.Context) (NetworkReserve, error) {
+	var reply struct {
+		Result struct {
+			State struct {
+				ValidatedLedger struct {
+					ReserveBase      int64 `json:"reserve_base"`
+					ReserveIncrement int64 `json:"reserve_inc"`
+				} `json:"validated_ledger"`
+			} `json:"state"`
+		} `json:"result"`
+	}
+	if err := n.call(ctx, "server_state", map[string]any{}, &reply); err != nil {
+		return NetworkReserve{}, err
+	}
+	ledger := reply.Result.State.ValidatedLedger
+	if ledger.ReserveBase <= 0 || ledger.ReserveIncrement <= 0 {
+		return NetworkReserve{}, errors.New(
+			"XRPL server_state reported no validated-ledger reserve parameters")
+	}
+	return NetworkReserve{
+		BaseDrops: ledger.ReserveBase, IncrementDrops: ledger.ReserveIncrement,
+	}, nil
+}
+
+// TrustLine is one account's trust line for one issued currency, as the node
+// reports it. Absent means the node answered and the line is not there — which
+// is a fact, not an absence of information.
+type TrustLine struct {
+	// Present distinguishes "the node says there is no such line" from the zero
+	// value of everything else. Without it a missing line and a line with a zero
+	// limit would be the same struct, and only one of them can be provisioned by
+	// raising a limit.
+	Present bool
+	// Balance and Limit are exact decimal STRINGS, straight from the wire. They
+	// are never parsed into a float here or anywhere downstream.
+	Balance string
+	Limit   string
+	// Frozen is this account's own freeze on the line; PeerFrozen is the
+	// issuer's, individually or globally. Only the issuer can lift theirs.
+	Frozen     bool
+	PeerFrozen bool
+	// Authorized is whether the ISSUER has authorized this account to hold its
+	// currency. It matters only on an issuer that sets RequireAuth — which is
+	// why the deployment records that flag per issuer rather than inferring it
+	// from an unset authorization here.
+	Authorized bool
+	// ObservedLedger is the validated ledger the answer came from.
+	ObservedLedger uint32
+}
+
+// TrustLine reads one account's line to one issuer for one currency.
+//
+// The `peer` parameter is what scopes it. Without it the node returns every line
+// the account has, and picking one out by currency alone would match a DIFFERENT
+// issuer's currency of the same name — the exact confusion the (currency,
+// issuer) pair exists to prevent.
+func (n *NodeRPC) TrustLine(
+	ctx context.Context, address, currency, issuer string,
+) (TrustLine, error) {
+	var reply struct {
+		Result struct {
+			Lines []struct {
+				Account       string `json:"account"`
+				Currency      string `json:"currency"`
+				Balance       string `json:"balance"`
+				Limit         string `json:"limit"`
+				Freeze        bool   `json:"freeze"`
+				FreezePeer    bool   `json:"freeze_peer"`
+				PeerAuthorize bool   `json:"peer_authorized"`
+			} `json:"lines"`
+			LedgerIndex        uint32          `json:"ledger_index"`
+			LedgerCurrentIndex uint32          `json:"ledger_current_index"`
+			Validated          bool            `json:"validated"`
+			Marker             json.RawMessage `json:"marker"`
+		} `json:"result"`
+	}
+	if err := n.call(ctx, "account_lines", map[string]any{
+		"account": address, "peer": issuer, "ledger_index": "validated",
+	}, &reply); err != nil {
+		return TrustLine{}, err
+	}
+	if !reply.Result.Validated {
+		return TrustLine{}, errors.New(
+			"XRPL account_lines did not answer from a validated ledger")
+	}
+	ledger := reply.Result.LedgerIndex
+	if ledger == 0 {
+		ledger = reply.Result.LedgerCurrentIndex
+	}
+	if ledger == 0 {
+		return TrustLine{}, errors.New("XRPL account_lines reported no ledger index")
+	}
+	if len(reply.Result.Marker) > 0 {
+		// One peer's lines fit in one page in every case this lane produces. A
+		// marker means the answer is partial, and a partial answer that happens
+		// not to contain the line reads exactly like the line not existing.
+		return TrustLine{}, fmt.Errorf(
+			"XRPL account_lines for %s peer %s is paginated; the answer is partial",
+			address, issuer)
+	}
+	for _, line := range reply.Result.Lines {
+		// Both compared EXACTLY. XRPL addresses are case-significant base58 and a
+		// three-character currency's ASCII bytes are its protocol identity, so
+		// folding either would match an asset this is not.
+		if line.Account != issuer || line.Currency != currency {
+			continue
+		}
+		return TrustLine{
+			Present: true, Balance: line.Balance, Limit: line.Limit,
+			Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
+			Authorized: line.PeerAuthorize, ObservedLedger: ledger,
+		}, nil
+	}
+	return TrustLine{Present: false, ObservedLedger: ledger}, nil
 }
 
 // classifyEngineResult maps rippled's engine_result onto what this lane is

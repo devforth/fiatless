@@ -381,6 +381,24 @@ type metaFields struct {
 	// RippleState. Typing it as a string would make every issued-currency
 	// transaction fail to parse and take the whole ledger down with it.
 	Balance json.RawMessage `json:"Balance"`
+	// LowLimit and HighLimit name a trust line's two sides. Their `issuer` field
+	// is the SIDE'S OWN account — the two accounts the line is between — which is
+	// not what the word suggests and is the only place the entry records them.
+	// Balance.issuer on a RippleState is the ACCOUNT_ONE placeholder and names
+	// nobody.
+	LowLimit  *issuedAmountJSON `json:"LowLimit"`
+	HighLimit *issuedAmountJSON `json:"HighLimit"`
+}
+
+// issuedAmountJSON is rippled's {currency, issuer, value} object.
+//
+// Value stays a STRING all the way to the decoder. Decoding it into a float64
+// would round a 16-significant-digit balance in its last digits before anything
+// in this process ever saw the real number.
+type issuedAmountJSON struct {
+	Currency string `json:"currency"`
+	Issuer   string `json:"issuer"`
+	Value    string `json:"value"`
 }
 
 // observationsOf converts one ledger's expanded transactions into observations,
@@ -488,9 +506,19 @@ func affectedNodeOf(node *metaNode, created bool) AffectedNode {
 	if fields != nil {
 		converted.Account = fields.Account
 		converted.Balance = dropsOf(fields.Balance)
+		converted.IssuedBalance = issuedOf(fields.Balance)
+		// A trust line's two sides are on the CURRENT fields only: rippled lists
+		// just the changed fields in PreviousFields, and the sides never change.
+		if fields.LowLimit != nil {
+			converted.LowAccount = fields.LowLimit.Issuer
+		}
+		if fields.HighLimit != nil {
+			converted.HighAccount = fields.HighLimit.Issuer
+		}
 	}
 	if node.PreviousFields != nil {
 		converted.PreviousBalance = dropsOf(node.PreviousFields.Balance)
+		converted.PreviousIssuedBalance = issuedOf(node.PreviousFields.Balance)
 	}
 	return converted
 }
@@ -503,4 +531,26 @@ func dropsOf(raw json.RawMessage) *string {
 		return nil
 	}
 	return &value
+}
+
+// issuedOf returns the issued-currency Balance object, or nil when the field is
+// absent or is a plain drops string.
+//
+// The two functions are exclusive by JSON type, which is what lets one Balance
+// field carry both models: an AccountRoot's quoted integer fails to decode as an
+// object, and a RippleState's object fails to decode as a string.
+func issuedOf(raw json.RawMessage) *IssuedAmount {
+	var value issuedAmountJSON
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil
+	}
+	if value.Currency == "" || value.Value == "" {
+		// A Balance object with neither is not an amount. Returning it anyway
+		// would make the decoder refuse the whole ledger over a field rippled
+		// never wrote.
+		return nil
+	}
+	return &IssuedAmount{
+		Currency: value.Currency, Issuer: value.Issuer, Value: value.Value,
+	}
 }

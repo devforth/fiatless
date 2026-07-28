@@ -123,11 +123,12 @@ type Config struct {
 	WatchdogTimeout      time.Duration `env:"XRPL_WATCHDOG_TIMEOUT, default=30s"`
 }
 
-// Network is the single XRPL network this runtime serves. Issued currencies
-// are not provisioned here and cannot be admitted while the decoder ignores
-// them: the asset admission path would publish a revision this runtime's asset
-// loader refuses, which fails startup loudly instead of ingesting ledgers with
-// one asset's movements missing. See chainsync/xrpl/runtimeassets.
+// Network is the single XRPL network this runtime serves. Issued currencies are
+// not provisioned here — they are ADMITTED, one at a time, against an issuer the
+// operator approved first — and this runtime picks them up from the activated
+// allowlist revision like any other asset. An allowlisted asset the decoder
+// still cannot key fails startup loudly rather than ingesting ledgers with one
+// asset's movements missing. See chainsync/xrpl/runtimeassets.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
@@ -273,8 +274,10 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	}
 
 	// The decoder is pinned to the activated allowlist revision, so the scanner's
-	// cursor is bound to exactly one parsing contract. On XRPL that revision can
-	// only ever hold the native asset; an admitted issued currency fails here
+	// cursor is bound to exactly one parsing contract. It is built from the SAME
+	// loader and the same Decoder() the bounded-history adapter uses, so live
+	// ingestion and backfill parse identically by construction rather than by two
+	// implementations agreeing. An allowlisted asset neither can key fails here
 	// rather than being ignored at ingest time.
 	snapshot, err := runtimeassets.Load(ctx, b.db, b.network.BlockchainID)
 	if err != nil {

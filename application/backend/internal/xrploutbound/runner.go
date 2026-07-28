@@ -13,6 +13,13 @@ import (
 // Node is the network boundary one withdrawal cycle needs.
 type Node interface {
 	AccountState(ctx context.Context, address string) (AccountState, error)
+	// NetworkReserve and TrustLine are what an issued-currency payment needs and
+	// a native one does not. They are on the one interface rather than an
+	// optional second so a node that cannot answer them fails to COMPILE into
+	// this lane, instead of failing at 3am the first time somebody withdraws an
+	// IOU through a node adapter nobody extended.
+	NetworkReserve(ctx context.Context) (NetworkReserve, error)
+	TrustLine(ctx context.Context, address, currency, issuer string) (TrustLine, error)
 	Submit(ctx context.Context, blob string) (SendOutcome, string, error)
 }
 
@@ -79,6 +86,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			w.release(ctx, execution.Lease, "account_state_unavailable"))
 	}
 
+	// Refresh the evidence the refusals are made against, from the chain, in this
+	// cycle. A stale trust line is worse than none: it says "provisioned" about
+	// a line the issuer froze an hour ago, and the payment burns its fee.
+	if err := w.observeIssued(ctx, *execution, account); err != nil {
+		return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_unavailable"))
+	}
+
 	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			Account: account, LedgerWindow: w.config.LedgerWindow,
@@ -89,6 +103,64 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.Submit)
 	return err
+}
+
+// observeIssued refreshes the durable evidence an issued-currency refusal is
+// made against: the source account's reserve position, and both ends' trust
+// lines.
+//
+// It is a no-op for a native withdrawal. XRP needs no line, and observing one
+// would write a row for an asset migration 93 refuses to hold.
+//
+// # Why the reserve is recorded even though the check below is about a trust line
+//
+// The fee is XRP. An account can hold a full, unfrozen, authorized IOU balance
+// and still be unable to move any of it, because everything it has is inside its
+// own reserve. That is a completely different operator fix — send the account
+// XRP — from anything the trust line can tell them.
+func (w *Worker) observeIssued(
+	ctx context.Context, execution Execution, account AccountState,
+) error {
+	if !execution.IsIssued() {
+		return nil
+	}
+	reserve, err := w.node.NetworkReserve(ctx)
+	if err != nil {
+		return fmt.Errorf("read the XRPL network reserve: %w", err)
+	}
+	if err := w.store.RecordReserve(ctx, ReserveObservation{
+		BlockchainID: execution.Lease.BlockchainID, Address: execution.SourceAddress,
+		BalanceDrops: account.BalanceDrops, OwnerCount: account.OwnerCount,
+		BaseDrops: reserve.BaseDrops, IncrementDrops: reserve.IncrementDrops,
+		ObservedLedger: account.ValidatedLedger,
+	}); err != nil {
+		return err
+	}
+	for _, address := range []string{execution.SourceAddress, execution.DestinationAddress} {
+		line, err := w.node.TrustLine(
+			ctx, address, execution.IssuedCurrency, execution.IssuedIssuer)
+		if err != nil {
+			return fmt.Errorf("read the XRPL trust line of %s: %w", address, err)
+		}
+		if !line.Present {
+			// A zero-limit, zero-balance row, NOT a skipped write. "The node says
+			// there is no line" has to overwrite a row that says there is one, or
+			// a line the issuer closed since the last observation would keep
+			// vouching for a payment that will now fail. migration 93 reads that
+			// pair as 'trust_line_is_not_provisioned', the same as no row.
+			line.Limit, line.Balance = "0", "0"
+		}
+		if err := w.store.RecordTrustLine(ctx, TrustLineObservation{
+			BlockchainID: execution.Lease.BlockchainID, Address: address,
+			ChainAssetID: execution.Lease.ChainAssetID,
+			Limit:        line.Limit, Balance: line.Balance,
+			Frozen: line.Frozen, PeerFrozen: line.PeerFrozen,
+			Authorized: line.Authorized, ObservedLedger: line.ObservedLedger,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // release returns a claim to the queue. Claim only matches `queued`, so without

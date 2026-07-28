@@ -47,6 +47,16 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the failure is safe to retry
 
+  approve-xrpl-issuer
+               State that this deployment will hold an XRPL issuer's paper.
+               Required before any of that issuer's currencies can be admitted.
+               -chain <uuid>        blockchain id
+               -issuer <address>    the issuer's exact classic address
+               -requires-authorization
+                                    the issuer sets the RequireAuth flag
+               -operator <name>     who is accountable
+               -reason <text>       why this issuer's paper may be held
+
   enable-asset Activate an admitted token and grant its capabilities.
                -chain <uuid>        blockchain id
                -asset <uuid>        chain asset id (printed by admit-asset)
@@ -76,6 +86,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
+	case "approve-xrpl-issuer":
+		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
 		return runHistoryStatus(ctx, db, output)
 	case "history-resume":
@@ -171,6 +183,40 @@ It is INERT until activated. Grant capabilities with:
   fiatless enable-asset -chain %s -asset %s \
     -deposit -operator <name> -verified-by <how> -reason <why>
 `, result.ChainAssetID, result.Revision, result.AssetCount, blockchainID, result.ChainAssetID)
+	return nil
+}
+
+// runApproveXRPLIssuer is the terminal surface for the policy decision that
+// precedes listing any of an issuer's currencies: whether this deployment will
+// hold that company's paper at all. Without it the approval exists only as
+// callable Go, and an operator cannot state the policy the withdrawal path
+// refuses against.
+func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("approve-xrpl-issuer", flag.ContinueOnError)
+	set.SetOutput(output)
+	chain := set.String("chain", "", "blockchain id")
+	issuer := set.String("issuer", "", "the issuer's exact classic address")
+	requiresAuth := set.Bool("requires-authorization", false,
+		"the issuer sets the RequireAuth account flag")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why this issuer's paper may be held")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	blockchainID, err := uuid.Parse(*chain)
+	if err != nil {
+		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+	}
+	if err := ApproveXRPLIssuer(ctx, db, ApproveXRPLIssuerRequest{
+		BlockchainID:          blockchainID,
+		Issuer:                *issuer,
+		RequiresAuthorization: *requiresAuth,
+		Operator:              *operator,
+		Reason:                *reason,
+	}); err != nil {
+		return err
+	}
+	fmt.Fprintf(output, "approved XRPL issuer %s on %s\n", *issuer, blockchainID)
 	return nil
 }
 

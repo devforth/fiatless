@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"time"
 
+	"fiatless/internal/models"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -64,14 +66,33 @@ type Lease struct {
 // Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
 	Lease Lease
-	// AmountDrops is what must reach the destination.
-	AmountDrops        int64
-	Amount             string
+	// Standard is 'native' or 'xrpl_issued', and it decides the SHAPE of the
+	// Payment's Amount field rather than merely which asset moved: XRP is a
+	// drops string, an issued currency is a {currency, issuer, value} object.
+	Standard models.AssetStandard
+	// AmountDrops is what must reach the destination. Native only — an issued
+	// currency has no drops and no fixed scale, and a zero here is meaningless
+	// rather than free.
+	AmountDrops int64
+	// Amount is the exact decimal the withdrawal is for, in display units. It is
+	// the ONLY amount an issued payment has, and it is carried as text end to
+	// end so nothing rounds it.
+	Amount string
+	// IssuedCurrency and IssuedIssuer are the asset's identity, read from the
+	// immutable chain_assets row. Empty for native. They travel as a pair
+	// everywhere because either alone names no asset.
+	IssuedCurrency     string
+	IssuedIssuer       string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
 	DestinationAddress string
 	DestinationTag     *uint32
 	SourceAddress      string
+}
+
+// IsIssued reports whether this execution pays an issued currency.
+func (e Execution) IsIssued() bool {
+	return e.Standard == models.AssetStandardXRPLIssued
 }
 
 // PreparedTransaction is the durable evidence one signing produced.
@@ -184,14 +205,19 @@ func (s *Store) Claim(
 
 // loadExecution re-reads the claimed withdrawal under its lease.
 //
-// XRPL admits only the native standard here. IOUs are not decoded by the
-// canonical runtime, so an IOU withdrawal could be signed and sent and then never
-// settled — nothing would observe it arriving. Refusing is the honest outcome
-// until the decoder and the allowlist grow IOU support together.
+// Two standards are admitted, and the join pairs each one with the amount model
+// it must carry. That pairing is the point: an issued currency stored as
+// atomic_integer would be scaled by a fixed number of decimals it does not have,
+// silently truncating the amount; a native asset stored as xrpl_decimal would
+// have no decimals to convert drops with. Either mismatch is a wrong payment
+// that looks like a valid one, so neither is claimable at all.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
-		AmountAtomic       string    `gorm:"column:amount_atomic"`
+		AmountAtomic       *string   `gorm:"column:amount_atomic"`
 		Amount             string    `gorm:"column:amount"`
+		Standard           string    `gorm:"column:asset_standard"`
+		IssuedCurrency     *string   `gorm:"column:issued_currency"`
+		IssuedIssuer       *string   `gorm:"column:issued_issuer"`
 		NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
 		NativeDecimals     int       `gorm:"column:native_decimals"`
 		DestinationAddress string    `gorm:"column:destination_address"`
@@ -199,9 +225,13 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		SourceAddress      string    `gorm:"column:source_address"`
 	}
 	result := tx.Raw(`
-		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
-		           AS amount_atomic,
+		SELECT CASE WHEN asset.standard = 'native'
+		            THEN (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
+		       END AS amount_atomic,
 		       withdrawal.amount::text AS amount,
+		       asset.standard AS asset_standard,
+		       asset.identity ->> 'currency' AS issued_currency,
+		       asset.identity ->> 'issuer' AS issued_issuer,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
@@ -213,9 +243,16 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
 		   AND asset.blockchain_id = withdrawal.blockchain_id
-		   AND asset.standard = 'native'
-		   AND asset.amount_model = 'atomic_integer'
-		   AND asset.decimals IS NOT NULL
+		   AND (
+		         (asset.standard = 'native'
+		          AND asset.amount_model = 'atomic_integer'
+		          AND asset.decimals IS NOT NULL)
+		      OR (asset.standard = 'xrpl_issued'
+		          AND asset.amount_model = 'xrpl_decimal'
+		          AND asset.decimals IS NULL
+		          AND asset.identity ->> 'currency' IS NOT NULL
+		          AND asset.identity ->> 'issuer' IS NOT NULL)
+		       )
 		  JOIN chain_asset_states AS asset_state
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.state = 'active'
@@ -244,14 +281,36 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	if result.RowsAffected != 1 {
 		return Execution{}, ErrNotAdmitted
 	}
-	drops, err := dropsFromAtomic(row.AmountAtomic)
-	if err != nil {
-		return Execution{}, err
-	}
 	execution := Execution{
-		Lease: lease, AmountDrops: drops, Amount: row.Amount,
+		Lease: lease, Standard: models.AssetStandard(row.Standard), Amount: row.Amount,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: row.NativeDecimals,
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
+	}
+	switch execution.Standard {
+	case models.AssetStandardNative:
+		if row.AmountAtomic == nil {
+			return Execution{}, errors.New("native XRPL withdrawal produced no drops amount")
+		}
+		drops, err := dropsFromAtomic(*row.AmountAtomic)
+		if err != nil {
+			return Execution{}, err
+		}
+		execution.AmountDrops = drops
+	case models.AssetStandardXRPLIssued:
+		if row.IssuedCurrency == nil || row.IssuedIssuer == nil {
+			return Execution{}, errors.New("XRPL issued asset carries no (currency, issuer) identity")
+		}
+		// Both, never one. A currency without its issuer names no asset, and
+		// signing a Payment with a half-identity would either be malformed or,
+		// worse, resolve to some other issuer's paper.
+		execution.IssuedCurrency, execution.IssuedIssuer = *row.IssuedCurrency, *row.IssuedIssuer
+	default:
+		// The join above admits exactly two standards, so this is unreachable
+		// unless it changes. Refusing beats signing for a standard whose Amount
+		// shape this lane has never decided on.
+		return Execution{}, fmt.Errorf(
+			"%w: XRPL withdrawals do not support asset standard %q",
+			ErrNotAdmitted, row.Standard)
 	}
 	if row.DestinationTag != nil {
 		// A destination tag routes funds inside a hosted wallet. Sending without

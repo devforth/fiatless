@@ -498,20 +498,39 @@ func (c *xrplChain) network() models.XRPLNetwork {
 // XRPL_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so
 // mainnet XRPL advertises deposit-only truthfully.
 //
-// Native is the only standard on any axis: the XRPL decoder emits XRP effects
-// alone and xrploutbound's claim query admits asset.standard = 'native', so an
-// issued currency is invisible to both halves. See
-// chainsync/xrpl/runtimeassets for why that absence is the safety mechanism.
+// Both standards are advertised now. The decoder reads RippleState deltas and
+// xrploutbound's claim query admits asset.standard = 'xrpl_issued', so an issued
+// currency is visible to both halves — and leaving it out here would make the
+// whole lane unreachable however the operator configured it, because admission
+// ANDs this capability with the database flag and CreateQueuedWithdrawal is the
+// only writer of withdrawals rows.
+//
+// This says what this PROCESS composed, not what any particular asset may do.
+// An issued currency is still admitted inert and enabled by a separate audited
+// act, its issuer must be approved first, and every payment is refused unless
+// both ends' trust lines have been observed. Provisioning a deposit wallet's
+// trust line is an operator job out of band; see migration 93.
 func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
 	}
-	return []repositories.RuntimeAssetCapability{{
-		NetworkID:         constants.GetXRPLBlockchainID(c.network()),
-		Standard:          models.AssetStandardNative,
-		DepositEnabled:    true,
-		WithdrawalEnabled: c.withdrawalWorker != nil,
-	}}
+	networkID := constants.GetXRPLBlockchainID(c.network())
+	return []repositories.RuntimeAssetCapability{
+		{
+			NetworkID:         networkID,
+			Standard:          models.AssetStandardNative,
+			DepositEnabled:    true,
+			WithdrawalEnabled: c.withdrawalWorker != nil,
+		},
+		{
+			NetworkID: networkID,
+			Standard:  models.AssetStandardXRPLIssued,
+			// The same decoder and the same worker, so an IOU is decoded and paid
+			// out exactly as XRP is.
+			DepositEnabled:    true,
+			WithdrawalEnabled: c.withdrawalWorker != nil,
+		},
+	}
 }
 
 var (
