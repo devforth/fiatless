@@ -155,6 +155,7 @@ func publishSweepERC20AllowlistRevision(
 func writeSweepCanonicalEVMTransaction(
 	t *testing.T,
 	fixture twoLegSigningFixture,
+	block models.ChainBlock,
 	revision int64,
 	contract string,
 	observation chainevm.Observation,
@@ -176,7 +177,7 @@ func writeSweepCanonicalEVMTransaction(
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
 	transaction, err := chainevm.CanonicalTransaction(
-		decoded, &fixture.block.ID, &eventTime, "node:geth:test")
+		decoded, &block.ID, &eventTime, "node:geth:test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,19 +220,10 @@ func liveSweepNonceObservation(
 	t *testing.T, fixture twoLegSigningFixture, lease evmsweep.PreparationLease,
 ) evmsweep.PendingNonceObservation {
 	t.Helper()
-	observation := signingNonceObservation(t, fixture.db, lease, 0)
-	var current struct {
-		ID      uuid.UUID `gorm:"column:id"`
-		Version int64     `gorm:"column:version"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT id, version FROM chain_sync_checkpoints WHERE id = ?
-	`, fixture.checkpoint.ID).Scan(&current).Error; err != nil {
-		t.Fatal(err)
-	}
-	observation.CheckpointID = current.ID
-	observation.CheckpointVersion = current.Version
-	return observation
+	// Built from the checkpoint's CURRENT confirmed reference, not from the
+	// plan's observation. The two are the same block only until the chain moves,
+	// and it must move between a two-leg plan's legs.
+	return currentReferenceNonceObservation(t, fixture, lease, 0)
 }
 
 // broadcastNextSweepLeg claims, signs and broadcasts one leg and returns the
@@ -301,12 +293,12 @@ func confirmSweepChain(t *testing.T, fixture twoLegSigningFixture, position int6
 // drain posts the treasury side and the fee, and the pass after that consumes
 // the hold against that exact posting.
 func settleSweepLeg(
-	t *testing.T, fixture twoLegSigningFixture, leg string,
+	t *testing.T, fixture twoLegSigningFixture, leg string, position int64,
 ) evmsweep.SweepSettlementResult {
 	t.Helper()
 	var result evmsweep.SweepSettlementResult
 	for range 4 {
-		confirmSweepChain(t, fixture, fixture.block.Position)
+		confirmSweepChain(t, fixture, position)
 		settled, err := fixture.store.SettleNextCanonicalSweep(
 			t.Context(), "erc20-settlement-worker",
 			[]uuid.UUID{fixture.asset.BlockchainID},
@@ -352,14 +344,14 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 	// ── Leg 0: the treasury pays the deposit address's gas ──────────────────
 	topUp := broadcastNextSweepLeg(t, fixture, "gas_top_up")
 	topUpTo := source
-	writeSweepCanonicalEVMTransaction(t, fixture, revision, contract, chainevm.Observation{
+	writeSweepCanonicalEVMTransaction(t, fixture, fixture.block, revision, contract, chainevm.Observation{
 		TxHash: topUp.TxHash, BlockHash: *fixture.block.BlockHash,
 		BlockNumber: uint64(fixture.block.Position), TransactionIndex: 0,
 		From: treasury, To: &topUpTo,
 		ValueAtomic: legs[0].ValueAtomic.Coefficient().String(),
 		FeeAtomic:   erc20SweepTopUpFeeAtomic, Input: "0x", Succeeded: true,
 	})
-	settled := settleSweepLeg(t, fixture, "gas top-up")
+	settled := settleSweepLeg(t, fixture, "gas top-up", fixture.block.Position)
 	if !settled.Linked {
 		t.Fatalf("gas top-up settlement = %+v, want linked", settled)
 	}
@@ -371,13 +363,37 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		t.Fatal("the shared fee hold was closed before the token leg ran")
 	}
 
+	// ── The gap between the legs ────────────────────────────────────────────
+	//
+	// The chain moves on while the top-up confirms — it must, because a
+	// transaction cannot be included in a block that was already the confirmed
+	// reference when it was signed. That gap is what ages the plan's fee quote
+	// and balance observation past every window a sweep policy may set, so the
+	// token leg is prepared against a FRESH reading of the same address instead:
+	// see validateDependentTokenLegEvidence. Without it this leg is unsignable
+	// forever with treasury gas already delivered.
+	tokenBlock := advanceERC20FreshnessReference(t, fixture.erc20ObservationFixture, 1)
+	if _, _, err := fixture.erc20ObservationFixture.store.ObserveERC20Balances(
+		t.Context(), fixture.item.ID,
+		erc20ObservationNetwork(
+			t, fixture.erc20ObservationFixture, "erc20-settlement-rpc",
+			&fakeERC20BalanceNode{
+				chainID:       big.NewInt(8453),
+				tokenBalance:  big.NewInt(2_000_000),
+				nativeBalance: new(big.Int).SetUint64(1_000_000_000_000_000_000),
+			},
+		),
+	); err != nil {
+		t.Fatalf("re-observe the source after its top-up settled: %v", err)
+	}
+
 	// ── Leg 1: the deposit address transfers the tokens to the treasury ─────
 	transfer := broadcastNextSweepLeg(t, fixture, "token_transfer")
 	tokenAmount := erc20SweepTokenAmount(t, fixture)
 	transferTo := contract
-	writeSweepCanonicalEVMTransaction(t, fixture, revision, contract, chainevm.Observation{
-		TxHash: transfer.TxHash, BlockHash: *fixture.block.BlockHash,
-		BlockNumber: uint64(fixture.block.Position), TransactionIndex: 1,
+	writeSweepCanonicalEVMTransaction(t, fixture, tokenBlock, revision, contract, chainevm.Observation{
+		TxHash: transfer.TxHash, BlockHash: *tokenBlock.BlockHash,
+		BlockNumber: uint64(tokenBlock.Position), TransactionIndex: 1,
 		From: source, To: &transferTo, ValueAtomic: "0",
 		FeeAtomic: erc20SweepTokenFeeAtomic, Input: "0x", Succeeded: true,
 		Logs: []chainevm.LogObservation{{
@@ -390,14 +406,14 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 			Data: erc20SweepUint256(tokenAmount),
 		}},
 	})
-	settleSweepLeg(t, fixture, "token transfer")
+	settleSweepLeg(t, fixture, "token transfer", tokenBlock.Position)
 	// One more drain. The treasury owns no deposit wallet, so ingestion can only
 	// post the credit side of a sweep once the link exists — and the link is
 	// written by the settlement that just ran. In the lane these are two
 	// independent loops and the next confirmation tick picks it up; here it has
 	// to be asked for, or the accounting below would assert against a ledger
 	// that is missing the whole point of the transfer.
-	confirmSweepChain(t, fixture, fixture.block.Position)
+	confirmSweepChain(t, fixture, tokenBlock.Position)
 
 	// ── What the pair must leave behind ─────────────────────────────────────
 	if got := sweepScalar(t, fixture.db, `

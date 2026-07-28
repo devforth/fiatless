@@ -98,8 +98,11 @@ func TestEVMSweepReservationTokenCollisionIsGlobalAcrossItems(t *testing.T) {
 	if err != nil || lease == nil || lease.SessionID != secondSession.ID {
 		t.Fatalf("claim distinct ERC-20 session = %+v err:%v", lease, err)
 	}
+	// Both wallets enrol: since migration 71 the active-lane key carries the
+	// asset, so the address the native reservation holds is still available to
+	// the token asset's own round.
 	page, err := edge.fixture.store.AdvancePlanningPage(t.Context(), *lease, 10)
-	if err != nil || !page.Completed || page.Enrolled != 1 {
+	if err != nil || !page.Completed || page.Enrolled != 2 {
 		t.Fatalf("plan distinct ERC-20 item = %+v err:%v", page, err)
 	}
 

@@ -432,7 +432,32 @@ func lockERC20ObservationItem(
 		    ON runtime.blockchain_id = item.blockchain_id
 		 WHERE item.id = ? AND item.session_id = ? AND item.project_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
-		   AND item.status = 'queued'
+		   AND (
+		       item.status = 'queued'
+		       -- The one reserved item that may be observed again: a two-leg
+		       -- plan whose gas top-up has SETTLED. Its plan's quote and balance
+		       -- evidence were taken before the top-up was even sent, and a
+		       -- confirmation takes minutes, so by the time the token leg can be
+		       -- prepared both are older than any freshness window a sweep
+		       -- policy may set (60s for the quote, 10m for the observation).
+		       -- Without a second observation the token leg is unpreparable
+		       -- FOREVER, with treasury gas already delivered into a customer's
+		       -- deposit wallet -- see validateDependentTokenLegEvidence.
+		       OR (item.status = 'reserved' AND EXISTS (
+		           SELECT 1
+		             FROM evm_sweep_fee_reservations AS reservation
+		             JOIN evm_sweep_erc20_plan_legs AS top_up_leg
+		               ON top_up_leg.erc20_plan_id = reservation.erc20_plan_id
+		              AND top_up_leg.blockchain_id = reservation.blockchain_id
+		              AND top_up_leg.kind = 'gas_top_up'
+		             JOIN evm_sweep_leg_executions AS top_up
+		               ON top_up.erc20_plan_leg_id = top_up_leg.id
+		              AND top_up.fee_reservation_id = reservation.id
+		              AND top_up.status = 'settled'
+		            WHERE reservation.evm_sweep_item_id = item.id
+		              AND reservation.status = 'active'
+		       ))
+		   )
 		   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 		   AND deposit.history_sync_completed_at IS NOT NULL
 		   AND token_asset.standard = ?

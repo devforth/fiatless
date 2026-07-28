@@ -579,11 +579,17 @@ func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T
 	}
 }
 
-func TestExternalAPIWalletBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *testing.T) {
+// TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds.
+//
+// The resource is selected by network and every number in it is the project's.
+// The wallet-scoped v1 contract was removed rather than reinterpreted: holds
+// name the project account, never a deposit wallet, so a per-wallet confirmed
+// against a project-wide held would misreport in both directions.
+func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
-	walletID := seedBalanceWallet(
+	seedBalanceWallet(
 		t, db, defaultExternalProjectID, fixture.BlockchainID,
 		fixture.NativeAssetID, fixture.TokenAssetID,
 	)
@@ -626,11 +632,11 @@ func TestExternalAPIWalletBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *tes
 
 	consumeBalanceReservation(t, db, fixture, tokenAccount, "4")
 
-	records, err := store.GetDepositWalletBalances(
-		context.Background(), defaultExternalProjectID, walletID,
+	records, err := store.GetProjectBalances(
+		context.Background(), defaultExternalProjectID, fixture.BlockchainID,
 	)
 	if err != nil {
-		t.Fatalf("read exact wallet balances: %v", err)
+		t.Fatalf("read exact project balances: %v", err)
 	}
 	if len(records) != 2 {
 		t.Fatalf("balance rows = %#v, want requested native zero plus token", records)
@@ -638,7 +644,7 @@ func TestExternalAPIWalletBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *tes
 	if records[0].ChainAssetID.String() > records[1].ChainAssetID.String() {
 		t.Fatalf("balance rows are not ordered by asset UUID: %#v", records)
 	}
-	byAsset := make(map[uuid.UUID]repositories.ExternalWalletBalanceRecord, len(records))
+	byAsset := make(map[uuid.UUID]repositories.ExternalProjectBalanceRecord, len(records))
 	for _, record := range records {
 		if record.NetworkID != fixture.BlockchainID {
 			t.Fatalf("balance network = %s, want %s", record.NetworkID, fixture.BlockchainID)
@@ -656,23 +662,35 @@ func TestExternalAPIWalletBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *tes
 			token.Confirmed.String(), token.Held.String(), token.Available.String())
 	}
 
-	// The path is an ownership and concrete-network gate over the project
-	// custody ledger, not an RPC/address balance. A second project wallet on the
-	// same network therefore observes the same project account projection.
-	secondWalletID := seedBalanceWallet(t, db, defaultExternalProjectID, fixture.BlockchainID)
-	secondRecords, err := store.GetDepositWalletBalances(
-		context.Background(), defaultExternalProjectID, secondWalletID,
+	// A network the project has never touched answers with zeroes for nothing,
+	// not with another network's numbers.
+	otherNetwork := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	emptyRecords, err := store.GetProjectBalances(
+		context.Background(), defaultExternalProjectID, otherNetwork.NetworkID,
 	)
-	if err != nil || len(secondRecords) != 1 || secondRecords[0].ChainAssetID != fixture.TokenAssetID ||
-		secondRecords[0].Available.String() != "61" {
-		t.Fatalf("second wallet project-ledger projection = %#v, err=%v", secondRecords, err)
+	if err != nil || len(emptyRecords) != 0 {
+		t.Fatalf("unused network balances = %#v, err=%v", emptyRecords, err)
+	}
+
+	// An unknown network is a 404, so a typo cannot silently read as "you hold
+	// nothing here".
+	if _, err := store.GetProjectBalances(
+		context.Background(), defaultExternalProjectID, uuid.New(),
+	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
+		t.Fatalf("unknown network balance error = %v", err)
 	}
 
 	otherProject := seedDurableProject(t, db, "external-balance-isolation")
-	if _, err := store.GetDepositWalletBalances(
-		context.Background(), otherProject.ID, walletID,
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project balance error = %v", err)
+	otherRecords, err := store.GetProjectBalances(
+		context.Background(), otherProject.ID, fixture.BlockchainID,
+	)
+	if err != nil {
+		t.Fatalf("read other project balances: %v", err)
+	}
+	for _, record := range otherRecords {
+		if record.Confirmed.String() != "0" || record.Held.String() != "0" {
+			t.Fatalf("another project observed this project's custody: %#v", record)
+		}
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 
 	"fiatless/internal/models"
 
@@ -236,15 +238,24 @@ func openSweepSessions(
 // Drawing at random from the first N eligible items bounds that: a poison item
 // costs roughly one tick in N instead of all of them.
 //
-// ponytail: this bounds a poison item's blast radius, it does not quarantine it.
-// A durable per-item attempt counter is the real fix, and it needs a schema
-// change -- worth doing if the soak shows items failing repeatedly.
+// # Why the exhausted and recently-failed are excluded
+//
+// Randomising the pick bounds how OFTEN a poison item is chosen; it does not
+// bound how LONG it lives, and an item that can never be observed used to live
+// forever. Migration 61 refuses to close a session that still has a queued item
+// and only one session per asset may be open, so a single unobservable wallet
+// stopped that asset being swept at all — for every other wallet too, silently.
+// Migration 72's attempt_count/max_attempts is what ends it: an item that has
+// spent its budget leaves the lane and the round can close. The backoff keeps a
+// three-second loop from spending five attempts in fifteen seconds on what may
+// be a passing node fault.
 func nextReservableSweepItem(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
 	namespace string,
 	standards []models.AssetStandard,
+	retryDelay time.Duration,
 ) (sweepReservationCandidate, bool, error) {
 	var candidate sweepReservationCandidate
 	result := db.WithContext(ctx).Raw(`
@@ -266,6 +277,12 @@ func nextReservableSweepItem(
 		       WHERE item.blockchain_id IN ?
 		         AND item.status = 'queued'
 		         AND item.skip_reason_code IS NULL
+		         AND item.attempt_count < item.max_attempts
+		         AND (
+		             item.last_attempt_at IS NULL OR
+		             item.last_attempt_at <=
+		                 clock_timestamp() - CAST(? AS INTERVAL)
+		         )
 		         AND NOT EXISTS (
 		             SELECT 1
 		               FROM evm_sweep_fee_reservations AS reservation
@@ -276,7 +293,8 @@ func nextReservableSweepItem(
 		  ) AS candidate
 		 ORDER BY random()
 		 LIMIT 1
-	`, standards, namespace, blockchainIDs, sweepReservationCandidateWindow,
+	`, standards, namespace, blockchainIDs, intervalLiteral(retryDelay),
+		sweepReservationCandidateWindow,
 	).Scan(&candidate)
 	if result.Error != nil {
 		return sweepReservationCandidate{}, false, fmt.Errorf(
@@ -409,6 +427,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	}
 	candidate, found, err := nextReservableSweepItem(
 		ctx, w.planning.db, w.networkIDs, EIP155Profile.Namespace, evmSweepStandards,
+		w.retryDelay,
 	)
 	if err != nil || !found {
 		return err
@@ -420,7 +439,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 
 	observationID, err := w.observeForStandard(ctx, network, candidate)
 	if err != nil {
-		return err
+		return w.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
 	}
 
 	planningContext, cancelPlanning := context.WithTimeout(ctx, w.observationTimeout)
@@ -449,12 +468,126 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if errors.Is(err, ErrAddressLaneBusy) {
 		// A withdrawal or an earlier sweep holds this address. Backing off is the
 		// entire point of the lane mutex; the next tick picks another item.
+		//
+		// This is emphatically NOT an attempt: since migration 71 two assets at
+		// one address are both enrolled and take turns through this refusal, so
+		// charging it would spend the second asset's whole budget waiting for
+		// the first — turning a fairness fix back into a starvation bug.
 		return nil
 	}
-	return err
+	if err != nil {
+		return w.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+	}
+	return nil
 }
 
 const evmSweepReservationSalt = "evm-sweep-reservation:1"
+
+// sweepItemMaxAttemptsReason is the exact skip reason an exhausted item leaves
+// behind. Migration 72 explains why exhaustion skips rather than parks.
+const sweepItemMaxAttemptsReason = "reservation_attempts_exhausted"
+
+// chargeSweepItemAttempt records one failed reservation attempt against the
+// item, skips the item if that was its last, and returns the original failure.
+//
+// The failure is returned rather than swallowed: the task runner is what makes a
+// failing lane visible, and a lane that recorded errors durably while reporting
+// success to its supervisor would be the same silent-failure shape this counter
+// exists to remove.
+//
+// ponytail: every failure counts, including a node outage that is nobody's
+// fault. The ceiling is churn, not loss — an exhausted item is skipped, its
+// round closes, and the next round re-enrols the same wallet with a fresh
+// budget, so sweeping resumes by itself when the node does. Splitting
+// item-scoped failures from lane-wide ones would avoid the churn and would
+// mean guessing which is which; do it when a soak shows the churn matters.
+func (w *SweepWorker) chargeSweepItemAttempt(
+	ctx context.Context,
+	itemID uuid.UUID,
+	cause error,
+) error {
+	if recordErr := w.planning.chargeItemAttempt(
+		ctx, itemID, sweepItemFailureCode(cause),
+	); recordErr != nil {
+		return errors.Join(cause, recordErr)
+	}
+	return cause
+}
+
+// sweepItemFailureCode compresses a reservation failure to the short, stable
+// vocabulary the row carries for an operator. It is a diagnosis, never a
+// decision: nothing branches on it.
+func sweepItemFailureCode(err error) string {
+	switch {
+	case err == nil:
+		return "reservation_failed"
+	case errors.Is(err, ErrNativeBalanceProjection),
+		errors.Is(err, ErrERC20BalanceProjection):
+		return "balance_projection_invalid"
+	case errors.Is(err, ErrNoNativeObservationItem),
+		errors.Is(err, ErrNoERC20ObservationItem):
+		return "item_not_observable"
+	case errors.Is(err, ErrNativeObservationNode),
+		errors.Is(err, ErrERC20ObservationNode):
+		return "node_identity_invalid"
+	case errors.Is(err, ErrPolicyDrift):
+		return "policy_drift"
+	case errors.Is(err, ErrPolicyUnavailable),
+		errors.Is(err, ErrCheckpointUnavailable):
+		return "planning_authority_unavailable"
+	default:
+		return "reservation_failed"
+	}
+}
+
+// chargeItemAttempt increments one item's durable attempt counter and, when the
+// budget is spent, takes it out of the lane.
+//
+// Both writes are one transaction because they are one decision, and the
+// `status = 'queued'` predicate on each is the fence: a concurrent worker that
+// reserved this item in the meantime affects zero rows and nothing is charged
+// against a live plan.
+func (s *Store) chargeItemAttempt(
+	ctx context.Context,
+	itemID uuid.UUID,
+	failureCode string,
+) error {
+	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
+		strings.TrimSpace(failureCode) == "" {
+		return errors.New("invalid EVM sweep item attempt charge")
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var charged struct {
+			AttemptCount int `gorm:"column:attempt_count"`
+			MaxAttempts  int `gorm:"column:max_attempts"`
+		}
+		result := tx.Raw(`
+			UPDATE evm_sweep_items
+			   SET attempt_count = attempt_count + 1,
+			       last_attempt_at = clock_timestamp(),
+			       failure_code = ?,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'queued'
+			   AND attempt_count < max_attempts
+			RETURNING attempt_count, max_attempts
+		`, failureCode, itemID).Scan(&charged)
+		if result.Error != nil {
+			return fmt.Errorf("charge EVM sweep item attempt: %w", result.Error)
+		}
+		if result.RowsAffected != 1 || charged.AttemptCount < charged.MaxAttempts {
+			return nil
+		}
+		if err := tx.Exec(`
+			UPDATE evm_sweep_items
+			   SET status = 'skipped', skip_reason_code = ?,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'queued'
+		`, sweepItemMaxAttemptsReason, itemID).Error; err != nil {
+			return fmt.Errorf("exhaust EVM sweep item attempts: %w", err)
+		}
+		return nil
+	})
+}
 
 // observeForStandard reads the balances this item's plan will be built from and
 // returns the observation's id.

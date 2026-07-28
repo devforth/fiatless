@@ -368,11 +368,26 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	reorgSweepTransaction(t, fixture)
 	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
 
+	// Escalation is scoped to the runtimes the caller operates, and this is
+	// checked while the case is still OPEN — after it is parked a zero would be
+	// returned for any network at all. Tron sweeps share this table, so an
+	// unscoped pass lets an EVM worker park another family's case and signs the
+	// audit trail with a worker that does not run that chain.
+	foreign, err := evmsweep.ParkStaleReorgCases(
+		context.Background(), fixture.db, "sweep-reorg-escalation",
+		[]uuid.UUID{uuid.New()}, time.Microsecond, 10)
+	if err != nil || foreign != 0 {
+		t.Fatalf("escalation over an unwired network parked %d cases (err=%v), want 0",
+			foreign, err)
+	}
+	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
+
 	// The case's detected_at is immutable evidence, so the window is narrowed
 	// instead of the case being aged — the guard that blocks the shortcut is the
 	// same one that stops an operator from backdating a fence.
 	parked, err := evmsweep.ParkStaleReorgCases(
-		context.Background(), fixture.db, "sweep-reorg-escalation", time.Microsecond, 10)
+		context.Background(), fixture.db, "sweep-reorg-escalation",
+		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
 	if err != nil {
 		t.Fatalf("park stale reorg cases: %v", err)
 	}
@@ -401,7 +416,8 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	// Escalation is idempotent and absorbing: a second pass finds nothing, and a
 	// later confirmation cannot quietly un-park it.
 	again, err := evmsweep.ParkStaleReorgCases(
-		context.Background(), fixture.db, "sweep-reorg-escalation", time.Microsecond, 10)
+		context.Background(), fixture.db, "sweep-reorg-escalation",
+		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
 	if err != nil || again != 0 {
 		t.Fatalf("second escalation pass = %d, %v", again, err)
 	}

@@ -1,12 +1,13 @@
 package evmsweep
 
 import (
+	"context"
 	"time"
 
 	"fiatless/internal/tasks"
 )
 
-// SweepTaskConfig bounds the seven recurring EVM sweep loops.
+// SweepTaskConfig bounds the eight recurring EVM sweep loops.
 //
 // It carries the deployment-owned values only. The node and broadcast budgets
 // are DERIVED from the lease rather than configured, because every one of them
@@ -45,7 +46,7 @@ func (config SweepTaskConfig) WorkerConfig() SweepWorkerConfig {
 
 // Tasks returns the durable loops that make an EVM sweep lane run.
 //
-// Seven names, one per stage, rather than one loop calling seven functions in
+// Eight names, one per stage, rather than one loop calling eight functions in
 // order. The stages progress at different rates and fail independently: a node
 // that is slow to answer a balance read must not stop settlement from closing
 // legs whose transactions already confirmed, and a wedged reservation must not
@@ -98,7 +99,44 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 			Name: "canonical-evm-sweep-reconciliation", Timeout: broadcastTimeout,
 			CycleDelay: &poll, Do: w.ReconcileNext,
 		},
+		{
+			Name: "canonical-evm-sweep-reorg-escalation", Timeout: time.Minute,
+			CycleDelay: &poll, Do: w.ParkStaleReorgs,
+		},
 	}
+}
+
+// staleReorgReappearanceWindow is how long an orphaned sweep transaction is
+// given to come back before a human is asked to look.
+//
+// Freezing the swept accounts is correct while the transaction's fate is
+// unknown; leaving them frozen forever with nothing raised is not. Thirty
+// minutes is far beyond any reorg depth a supported network produces and far
+// below the point at which a frozen project balance becomes an outage.
+//
+// ponytail: a constant, not a config knob. Make it one when a deployment
+// actually has a network whose reorgs outlast it.
+const (
+	staleReorgReappearanceWindow = 30 * time.Minute
+	staleReorgParkBatch          = 25
+)
+
+// ParkStaleReorgs escalates the orphaned sweeps whose transaction never came
+// back, on this worker's networks only.
+//
+// It exists as a task because ParkStaleReorgCases had no scheduled caller at
+// all: every reorg case that failed to reappear sat 'open' forever with the
+// swept accounts frozen behind it, and the only thing that noticed was a manual
+// query. A safety property with no clock is not a safety property.
+func (w *SweepWorker) ParkStaleReorgs(ctx context.Context) error {
+	if w == nil || ctx == nil || w.planning == nil {
+		return ErrInvalidSweepWorker
+	}
+	_, err := ParkStaleReorgCases(
+		ctx, w.planning.db, w.owner, w.networkIDs,
+		staleReorgReappearanceWindow, staleReorgParkBatch,
+	)
+	return err
 }
 
 // SweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses it so
@@ -113,5 +151,6 @@ func SweepTaskNames() []string {
 		"canonical-evm-sweep-settlement",
 		"canonical-evm-sweep-recovery",
 		"canonical-evm-sweep-reconciliation",
+		"canonical-evm-sweep-reorg-escalation",
 	}
 }

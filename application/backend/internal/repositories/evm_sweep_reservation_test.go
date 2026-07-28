@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -603,7 +604,15 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 	})
 }
 
-func TestEVMSweepReservedSourceLaneBlocksPlanningUntilCancellation(t *testing.T) {
+// TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex is the
+// cross-asset half of the lane rules.
+//
+// It asserted that a reserved source lane BLOCKS another asset's planning, which
+// was the defect migration 71 removes: the enrolment index carried no asset, so
+// the loser of the race was written off terminally for the whole round. What
+// must still hold is the SIGNING mutex — one account, one live hold — and that
+// lives on active_evm_address_lanes, which releases when the hold does.
+func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "2")
 	fundSweepNativeAccount(t, fixture)
 	observation := observeNativePlanningBalance(
@@ -636,15 +645,25 @@ func TestEVMSweepReservedSourceLaneBlocksPlanningUntilCancellation(t *testing.T)
 		t.Fatalf("claim blocked cross-asset session = %+v err:%v", blockedLease, err)
 	}
 	blockedPage, err := fixture.store.AdvancePlanningPage(t.Context(), *blockedLease, 10)
-	if err != nil || !blockedPage.Completed || blockedPage.Enrolled != 0 || blockedPage.Skipped != 1 {
+	if err != nil || !blockedPage.Completed || blockedPage.Enrolled != 1 ||
+		blockedPage.Skipped != 0 {
 		t.Fatalf("plan beside reserved source = %+v err:%v", blockedPage, err)
 	}
 	var busy models.EVMSweepItem
 	if err := fixture.db.Where(
 		"session_id = ? AND deposit_wallet_id = ?", blocked.ID, fixture.item.DepositWalletID,
-	).Take(&busy).Error; err != nil || busy.Status != models.EVMSweepItemStatusSkipped ||
-		busy.SkipReasonCode == nil || *busy.SkipReasonCode != "address_lane_busy" {
-		t.Fatalf("reserved source contention item = %+v err:%v", busy, err)
+	).Take(&busy).Error; err != nil || busy.Status != models.EVMSweepItemStatusQueued ||
+		busy.SkipReasonCode != nil {
+		t.Fatalf("cross-asset item beside a reserved source = %+v err:%v", busy, err)
+	}
+	// The signing mutex is what still separates them, and it names the address
+	// for exactly as long as the native hold is active.
+	source := strings.ToLower(*fixture.wallet.Address)
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM active_evm_address_lanes
+		 WHERE blockchain_id = ? AND address = ? AND owner_kind = 'sweep'
+	`, fixture.asset.BlockchainID, source); got != 1 {
+		t.Fatalf("sweep-owned address lanes = %d while a hold is active, want 1", got)
 	}
 	if _, _, err := fixture.store.CancelBeforeSign(
 		t.Context(), blocked.ID, "reserved-lane-blocked-canceller",
@@ -678,6 +697,12 @@ func TestEVMSweepReservedSourceLaneBlocksPlanningUntilCancellation(t *testing.T)
 	if err != nil || !replacementPage.Completed ||
 		replacementPage.Enrolled != 1 || replacementPage.Skipped != 0 {
 		t.Fatalf("plan after reserved source cancellation = %+v err:%v", replacementPage, err)
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM active_evm_address_lanes
+		 WHERE blockchain_id = ? AND address = ?
+	`, fixture.asset.BlockchainID, source); got != 0 {
+		t.Fatalf("address lanes after cancellation = %d, want 0", got)
 	}
 }
 

@@ -384,6 +384,7 @@ func (w *TronSweepWorker) nextReservableItem(
 ) (sweepReservationCandidate, bool, error) {
 	return nextReservableSweepItem(
 		ctx, w.store.db, w.networkIDs, TronProfile.Namespace, tronSweepStandards,
+		w.nodeTimeout,
 	)
 }
 

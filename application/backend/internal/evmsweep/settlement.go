@@ -32,6 +32,10 @@ type SweepSettlementResult struct {
 	ChainTransactionID uuid.UUID
 	Linked             bool
 	Settled            bool
+	// ItemSettled reports that this was the LAST leg of its plan: the fee hold
+	// closed and the sweep item reached its terminal status, which is what
+	// releases the source address for a later session.
+	ItemSettled bool
 }
 
 // SettleNextCanonicalSweep links one broadcast sweep leg to the canonical
@@ -142,8 +146,20 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if err := markSweepExecutionSettled(tx, state, now); err != nil {
 			return err
 		}
-		if err := consumeSweepFeeHold(tx, state, posting.ID, now); err != nil {
+		consumed, err := consumeSweepFeeHold(tx, state, posting.ID, now)
+		if err != nil {
 			return err
+		}
+		// The hold is consumed exactly when every leg the plan called for has
+		// charged its fee, so that is also the moment this item's sweep ends.
+		// Ending it is what frees the address: until migration 71 the item
+		// stayed 'reserved' forever and uq_evm_sweep_items_active_lane kept the
+		// address out of every later session, so an address swept once, ever.
+		if consumed {
+			if err := markSweepItemSettled(tx, state, now); err != nil {
+				return err
+			}
+			result.ItemSettled = true
 		}
 		result.Settled = true
 		return nil
@@ -456,12 +472,17 @@ func recordSweepFeeSettlement(
 // settled, and does nothing before then. Consuming early would release the
 // money the remaining leg still has to spend; the commit-time barrier enforces
 // the same rule from the other side.
+//
+// It reports whether it actually consumed, because that answer is also the
+// answer to "did this item's sweep finish": migration 71 admits the item's
+// terminal status only against a consumed hold, and only the consuming pass may
+// write it.
 func consumeSweepFeeHold(
 	tx *gorm.DB,
 	state sweepBroadcastState,
 	postingID uuid.UUID,
 	now time.Time,
-) error {
+) (bool, error) {
 	var counts struct {
 		Settled  int64 `gorm:"column:settled_legs"`
 		Expected int64 `gorm:"column:expected_legs"`
@@ -487,10 +508,10 @@ func consumeSweepFeeHold(
 		  FROM evm_sweep_fee_reservations AS reservation
 		 WHERE reservation.id = ?
 	`, state.Evidence.feeReservation.ID).Scan(&counts).Error; err != nil {
-		return fmt.Errorf("count settled EVM sweep legs: %w", err)
+		return false, fmt.Errorf("count settled EVM sweep legs: %w", err)
 	}
 	if counts.Expected <= 0 || counts.Settled < counts.Expected {
-		return nil
+		return false, nil
 	}
 
 	result := tx.Exec(`
@@ -501,9 +522,38 @@ func consumeSweepFeeHold(
 	`, postingID, now, now, state.Evidence.feeReservation.ID)
 	if result.Error != nil {
 		if isSweepFeeCeilingViolation(result.Error) {
-			return ErrSweepFeeExceedsHold
+			return false, ErrSweepFeeExceedsHold
 		}
-		return fmt.Errorf("consume EVM sweep fee hold: %w", result.Error)
+		return false, fmt.Errorf("consume EVM sweep fee hold: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return false, ErrSweepSettlementConflict
+	}
+	return true, nil
+}
+
+// markSweepItemSettled gives a finished item its terminal status, which is what
+// takes its address out of uq_evm_sweep_items_active_lane and lets a later
+// session enrol the same wallet again.
+//
+// The `status = 'reserved'` predicate is the fence: a second pass over an
+// already-settled item affects no row and is reported as a conflict rather than
+// silently succeeding. Migration 71's trigger re-proves the consumed hold, so a
+// writer that reached here on a still-active hold is refused by the database.
+func markSweepItemSettled(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_items
+		   SET status = 'settled', updated_at = ?
+		 WHERE id = ? AND session_id = ? AND project_id = ?
+		   AND blockchain_id = ? AND status = 'reserved'
+	`, now, state.Item.ItemID, state.Session.SessionID,
+		state.Session.ProjectID, state.Session.BlockchainID)
+	if result.Error != nil {
+		return fmt.Errorf("settle EVM sweep item: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrSweepSettlementConflict

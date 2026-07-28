@@ -220,6 +220,14 @@ func TestEVMSweepNativeLegPlanningUsesLowerCeilingAndPersistsEvidence(t *testing
 		t.Fatalf("native transfer released source lane: %+v", item)
 	}
 
+	// A DIFFERENT asset at the same address is enrolled, not written off.
+	//
+	// This asserted the opposite until migration 71, and that was the defect:
+	// uq_evm_sweep_items_active_lane carried no asset, so whichever session
+	// enrolled an address first took it and every other asset's session recorded
+	// a TERMINAL `address_lane_busy` skip for the whole round. The two assets
+	// still may not SIGN concurrently — that exclusion is the fee hold's, and it
+	// releases when the hold does — but they are both in the round now.
 	tokenSession := newQueuedSweepSessionForAsset(
 		t, fixture.db, fixture.asset, fixture.asset.TokenAssetID,
 	)
@@ -231,16 +239,17 @@ func TestEVMSweepNativeLegPlanningUsesLowerCeilingAndPersistsEvidence(t *testing
 		t.Fatal(err)
 	}
 	page, err := fixture.store.AdvancePlanningPage(context.Background(), *lease, 10)
-	if err != nil || !page.Completed || page.Enrolled != 0 || page.Skipped != 1 {
+	if err != nil || !page.Completed || page.Enrolled != 1 || page.Skipped != 0 {
 		t.Fatalf("native leg lane contender page = %+v err:%v", page, err)
 	}
 	var contender models.EVMSweepItem
 	if err := fixture.db.Where("session_id = ?", tokenSession.ID).Take(&contender).Error; err != nil {
 		t.Fatal(err)
 	}
-	if contender.Status != models.EVMSweepItemStatusSkipped || contender.SkipReasonCode == nil ||
-		*contender.SkipReasonCode != "address_lane_busy" {
-		t.Fatalf("native leg lane contender = %+v", contender)
+	if contender.Status != models.EVMSweepItemStatusQueued ||
+		contender.SkipReasonCode != nil {
+		t.Fatalf("native leg lane contender = %+v, want queued with no reason",
+			contender)
 	}
 }
 

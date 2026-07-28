@@ -63,10 +63,10 @@ type EVMSweepSession struct {
 	// session that can see wallets created since. Status stays 'planned' —
 	// migration 61 explains why the completion is a timestamp and not a status.
 	CompletedAt *time.Time
-	CreatedBy         string         `gorm:"not null"`
-	Metadata          datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	CreatedBy   string         `gorm:"not null"`
+	Metadata    datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 func (EVMSweepSession) TableName() string { return "evm_sweep_sessions" }
@@ -74,8 +74,12 @@ func (EVMSweepSession) TableName() string { return "evm_sweep_sessions" }
 type EVMSweepItemStatus string
 
 const (
-	EVMSweepItemStatusQueued    EVMSweepItemStatus = "queued"
-	EVMSweepItemStatusReserved  EVMSweepItemStatus = "reserved"
+	EVMSweepItemStatusQueued   EVMSweepItemStatus = "queued"
+	EVMSweepItemStatusReserved EVMSweepItemStatus = "reserved"
+	// Settled is what makes sweeping repeatable: migration 71 writes it when a
+	// leg's hold is consumed, which is what frees the address lane for the next
+	// round. It is terminal and the trigger makes it immutable.
+	EVMSweepItemStatusSettled   EVMSweepItemStatus = "settled"
 	EVMSweepItemStatusSkipped   EVMSweepItemStatus = "skipped"
 	EVMSweepItemStatusCancelled EVMSweepItemStatus = "cancelled"
 )
@@ -83,14 +87,16 @@ const (
 func (s EVMSweepItemStatus) Valid() bool {
 	switch s {
 	case EVMSweepItemStatusQueued, EVMSweepItemStatusReserved,
-		EVMSweepItemStatusSkipped, EVMSweepItemStatusCancelled:
+		EVMSweepItemStatusSettled, EVMSweepItemStatusSkipped,
+		EVMSweepItemStatusCancelled:
 		return true
 	}
 	return false
 }
 
 func (s EVMSweepItemStatus) Terminal() bool {
-	return s == EVMSweepItemStatusSkipped || s == EVMSweepItemStatusCancelled
+	return s == EVMSweepItemStatusSettled ||
+		s == EVMSweepItemStatusSkipped || s == EVMSweepItemStatusCancelled
 }
 
 type EVMSweepItem struct {

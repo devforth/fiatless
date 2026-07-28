@@ -152,6 +152,19 @@ func TestEVMSweepReservationMigration25DownRefusesEvidence(t *testing.T) {
 	})
 }
 
+// TestEVMSweepReservationMigration25ReservedSourceMutex pins where the
+// source-address mutex actually lives after migration 71.
+//
+// It used to assert that a reserved item locks its address against every OTHER
+// asset through uq_evm_sweep_items_active_lane, and that was the defect: the
+// index carried no asset, so one asset's round wrote every other asset's item
+// off as a terminal address_lane_busy skip, with no fairness rule and no retry.
+//
+// The exclusion that matters — two legs signing from one account at once — was
+// never that index's. It is validate_new_evm_sweep_fee_reservation's, over
+// active_evm_address_lanes, and it releases the moment the hold does. So the
+// contender is now ENROLLED beside the reserved item while the address stays
+// occupied for signing, and the occupation ends with the hold.
 func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
 	fixture := newMigration25NativeFixture(t, "1")
 	if err := reserveMigration25(
@@ -159,13 +172,21 @@ func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
 	); err != nil {
 		t.Fatalf("reserve source mutex owner: %v", err)
 	}
+	source := strings.ToLower(*fixture.wallet.Address)
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM active_evm_address_lanes
+		 WHERE blockchain_id = ? AND address = ? AND owner_kind = 'sweep'
+	`, fixture.asset.BlockchainID, source); got != 1 {
+		t.Fatalf("sweep-owned address lanes while a hold is active = %d, want 1", got)
+	}
 
 	session := newQueuedSweepSessionForAsset(
 		t, fixture.db, fixture.asset, fixture.asset.TokenAssetID,
 	)
 	contender := newSweepItem(session, fixture.wallet)
-	err := fixture.db.Omit(clause.Associations).Create(&contender).Error
-	requireMigration25Code(t, err, "23505", "queued item beside reserved source")
+	if err := fixture.db.Omit(clause.Associations).Create(&contender).Error; err != nil {
+		t.Fatalf("a second asset was refused an address the first has reserved: %v", err)
+	}
 
 	if err := cancelMigration25(
 		fixture.db, fixture.item.SessionID, fixture.item.ID,
@@ -173,8 +194,11 @@ func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
 	); err != nil {
 		t.Fatalf("release reserved source mutex: %v", err)
 	}
-	if err := fixture.db.Omit(clause.Associations).Create(&contender).Error; err != nil {
-		t.Fatalf("queue item after cancellation released source mutex: %v", err)
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM active_evm_address_lanes
+		 WHERE blockchain_id = ? AND address = ?
+	`, fixture.asset.BlockchainID, source); got != 0 {
+		t.Fatalf("address lanes after the hold released = %d, want 0", got)
 	}
 }
 

@@ -409,6 +409,15 @@ func validatePreparationPlanFreshness(
 	); err != nil {
 		return err
 	}
+	// The dependent token leg of a two-leg plan is the one case where the plan's
+	// own evidence CANNOT be fresh, by construction. See
+	// validateDependentTokenLegEvidence for what replaces it.
+	if evidence.erc20Leg.DependsOnLegID != nil {
+		return validateDependentTokenLegEvidence(
+			tx, session, item, plan, *evidence.erc20Leg, reference, referenceBlock,
+			observation, freshness,
+		)
+	}
 	if err := validatePlanningObservationFreshness(
 		freshness,
 		observation.ObservedAt,
@@ -423,6 +432,120 @@ func validatePreparationPlanFreshness(
 		},
 		erc20PlanClaim{Freshness: freshness},
 	); err != nil {
+		return ErrExecutionConflict
+	}
+	return nil
+}
+
+// validateDependentTokenLegEvidence re-proves a two-leg ERC-20 sweep's token
+// transfer against a balance observation taken AFTER its gas top-up settled.
+//
+// # Why the plan's own freshness cannot be used here
+//
+// A two-leg plan exists because the deposit wallet cannot pay for its own token
+// transfer, so the treasury tops it up first. The token leg may only be created
+// once that top-up is SETTLED — confirmed on chain and posted — which takes at
+// minimum a confirmation, in practice minutes. The plan's fee quote is bounded
+// by ProviderQuoteMaxAge (one minute at the absolute maximum, 15s by default)
+// and its balance observation by ObservationMaxAge. Both have therefore expired
+// before the token leg can be claimed at all, so applying them here refuses
+// every two-leg sweep, permanently, with treasury gas already sitting in a
+// customer's deposit wallet and the fee hold pinned active forever. Nothing
+// reports it: the claim simply keeps failing as an ordinary conflict.
+//
+// # Why re-quoting is NOT the answer, and re-observing is
+//
+// The quote's job in the signed bytes is `max_fee_per_gas`, which under EIP-1559
+// is a CEILING, not a price: the chain charges base fee plus tip, so a ceiling
+// quoted ten minutes ago costs exactly the same as one quoted now. And the
+// ceiling is the one number that may not move: the top-up delivered precisely
+// this leg's `maximum_fee_atomic` and the fee hold was sized to the plan's
+// aggregate, so a re-quote is bounded above by the original in both directions —
+// a higher one is unpayable and unheld, a lower one changes nothing that is
+// actually charged. If the base fee has risen through the ceiling the node
+// refuses the send and the leg reaches reconciliation and then the
+// expired-unsent reaper, which releases the hold and skips the item; a later
+// session re-plans the address from scratch. That is the correct outcome and it
+// needs no new fee numbers.
+//
+// What genuinely may have changed is whether the money is still there. So this
+// requires a NEWER observation of the same address, inside the ordinary
+// observation window, and proves from it that:
+//
+//   - the source can pay this leg's maximum fee, i.e. the top-up actually
+//     arrived and nothing has spent it since; and
+//   - the source still holds at least the token amount the plan will move.
+//
+// Balances are read as min(confirmed effects, node) exactly as planning reads
+// them, so a wrong-and-high node answer and a lagging ledger both fail closed.
+func validateDependentTokenLegEvidence(
+	tx *gorm.DB,
+	session reservationSessionRow,
+	item lockedExecutionItem,
+	plan models.EVMSweepERC20Plan,
+	leg models.EVMSweepERC20PlanLeg,
+	reference nativeObservationReference,
+	referenceBlock nativeObservationBlock,
+	planned models.EVMSweepERC20BalanceObservation,
+	freshness planningFreshness,
+) error {
+	var observation models.EVMSweepERC20BalanceObservation
+	result := tx.Raw(`
+		SELECT *
+		  FROM evm_sweep_erc20_balance_observations
+		 WHERE evm_sweep_item_id = ? AND blockchain_id = ?
+		 ORDER BY block_position DESC, observed_at DESC, id DESC
+		 LIMIT 1
+		 FOR SHARE
+	`, item.ItemID, session.BlockchainID).Scan(&observation)
+	if result.Error != nil {
+		return fmt.Errorf(
+			"lock dependent ERC-20 EVM sweep leg observation: %w", result.Error,
+		)
+	}
+	if result.RowsAffected != 1 || observation.ID == uuid.Nil ||
+		// A re-observation, not the one the plan was built from.
+		observation.ID == planned.ID ||
+		observation.BlockPosition < planned.BlockPosition ||
+		observation.TokenChainAssetID != plan.TokenChainAssetID ||
+		observation.NativeChainAssetID != plan.NativeChainAssetID ||
+		observation.TokenContractAddress != plan.TokenContractAddress ||
+		observation.SourceAddress != item.SourceAddress ||
+		observation.CheckpointID != reference.CheckpointID ||
+		observation.CheckpointVersion <= 0 ||
+		observation.CheckpointVersion > reference.CheckpointVersion ||
+		observation.ConfirmationPolicyID != reference.ConfirmationPolicyID ||
+		observation.ConfirmationPolicyVersion != reference.ConfirmationVersion ||
+		observation.BlockPosition > referenceBlock.Position ||
+		!validObservationProvider(observation.Provider) {
+		return ErrExecutionConflict
+	}
+	if err := validateCanonicalPreparationObservation(
+		tx,
+		session.BlockchainID,
+		observation.BlockID,
+		observation.BlockPosition,
+		observation.BlockHash,
+	); err != nil {
+		return err
+	}
+	if err := validatePlanningObservationFreshness(
+		freshness,
+		observation.ObservedAt,
+		observation.BlockPosition,
+	); err != nil {
+		return ErrExecutionConflict
+	}
+	native := lowerAtomic(
+		observation.ConfirmedEffectsNativeBalanceAtomic.Coefficient(),
+		observation.NodeNativeBalanceAtomic.Coefficient(),
+	)
+	token := lowerAtomic(
+		observation.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
+		observation.NodeTokenBalanceAtomic.Coefficient(),
+	)
+	if native.Cmp(leg.MaximumFeeAtomic.Coefficient()) < 0 ||
+		token.Cmp(plan.TokenAmountAtomic.Coefficient()) < 0 {
 		return ErrExecutionConflict
 	}
 	return nil

@@ -516,6 +516,9 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if !ok {
 		return ErrSweepWorkerUnwired
 	}
+	if err := w.reobserveDependentTokenLeg(ctx, network, *lease); err != nil {
+		return err
+	}
 
 	authority, err := w.store.ObservationAuthorityForLease(ctx, *lease)
 	if err != nil {
@@ -571,6 +574,41 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 			return canonicalHash, nil
 		},
 	)
+}
+
+// reobserveDependentTokenLeg reads the source wallet's balances again before the
+// second leg of a two-leg ERC-20 sweep is signed, and does nothing for any other
+// leg.
+//
+// The gas top-up this leg depends on has confirmed, which means minutes have
+// passed since the plan was made and the wallet's native balance has changed on
+// purpose. validateDependentTokenLegEvidence refuses to sign without an
+// observation newer than the plan's, so without this call the token leg is never
+// preparable and the treasury's gas sits in a customer wallet with the fee hold
+// pinned open. That failure is silent — an unpreparable leg reads as an ordinary
+// claim conflict — which is why the re-observation happens here, on the only
+// path that reaches signing, rather than in a separate loop that could be
+// composed out.
+func (w *SweepWorker) reobserveDependentTokenLeg(
+	ctx context.Context,
+	network SweepWorkerNetwork,
+	lease PreparationLease,
+) error {
+	if lease.Kind != "token_transfer" || lease.LegOrdinal == 0 {
+		return nil
+	}
+	observationContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
+	defer cancel()
+	observation, _, err := w.planning.ObserveERC20Balances(
+		observationContext, lease.ItemID, network.views.ERC20Observation,
+	)
+	if err != nil {
+		return err
+	}
+	if observation.ID == uuid.Nil {
+		return ErrERC20ObservationNode
+	}
+	return nil
 }
 
 // RecoverExpired routes one expired crash-after-prepare attempt into durable

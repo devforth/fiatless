@@ -460,7 +460,23 @@ func TestEVMSweepQueueSessionFailsClosedWithoutDeploymentPolicy(t *testing.T) {
 	}
 }
 
-func TestEVMSweepItemActiveLaneAcrossAssets(t *testing.T) {
+// TestEVMSweepItemActiveLaneIsPerAsset pins the key of
+// uq_evm_sweep_items_active_lane after migration 71.
+//
+// It asserted the opposite until then — that an address already enrolled for ONE
+// asset refuses every other asset — and that was the defect, not the contract. A
+// round opens one session per sweepable asset, so under the old key whichever
+// session planned an address first took it and every other asset's session wrote
+// the address off as a terminal `address_lane_busy` skip for the whole round,
+// with no fairness rule and no retry: a wallet holding both ETH and USDC had one
+// of the two swept per round, decided by planning order.
+//
+// Concurrent SIGNING from one address is still forbidden — see
+// TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount and the
+// fee-reservation guard that enforces it — but that exclusion lives on the fee
+// hold, where it releases as soon as the hold does, not on an item row that
+// never released at all.
+func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)
@@ -471,17 +487,41 @@ func TestEVMSweepItemActiveLaneAcrossAssets(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&first).Error; err != nil {
 		t.Fatalf("create first active item: %v", err)
 	}
+	// A DIFFERENT asset at the same address is admitted. This is the whole change.
 	second := newSweepItem(tokenSession, wallet)
-	if err := db.Omit(clause.Associations).Create(&second).Error; err == nil {
-		t.Fatal("expected active source lane to reject a second item across assets")
-	}
-	if err := db.Model(&models.EVMSweepItem{}).Where("id = ?", first.ID).Updates(map[string]any{
-		"status": "skipped", "skip_reason_code": "address_lane_busy",
-	}).Error; err != nil {
-		t.Fatalf("release first source lane: %v", err)
-	}
 	if err := db.Omit(clause.Associations).Create(&second).Error; err != nil {
-		t.Fatalf("source lane not released after terminal item: %v", err)
+		t.Fatalf("the token asset was refused the address the native asset holds: %v", err)
+	}
+
+	// The index must have GAINED the asset, not lost its key. Without this half
+	// the test above passes just as well against an index that was dropped, and a
+	// dropped one would let one asset's session enrol an address twice.
+	var definition string
+	if err := db.Raw(`
+		SELECT indexdef FROM pg_indexes
+		 WHERE schemaname = 'public' AND indexname = 'uq_evm_sweep_items_active_lane'
+	`).Scan(&definition).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"blockchain_id", "chain_asset_id", "source_address"} {
+		if !strings.Contains(definition, column) {
+			t.Fatalf("active lane index = %q, want it keyed on %s", definition, column)
+		}
+	}
+	if !strings.Contains(definition, "UNIQUE") ||
+		!strings.Contains(definition, "queued") ||
+		!strings.Contains(definition, "reserved") {
+		t.Fatalf("active lane index = %q, want a unique index over the live statuses",
+			definition)
+	}
+
+	// 'settled' is deliberately NOT in the predicate: that is what lets a swept
+	// address be enrolled again by a later round. It cannot be reached by a raw
+	// fixture write — migration 71's trigger demands a consumed fee hold —
+	// so the behavioural proof lives in
+	// TestEVMSweepSettledItemFreesItsAddressForTheNextRound.
+	if strings.Contains(definition, "settled") {
+		t.Fatalf("active lane index = %q, want settled excluded", definition)
 	}
 }
 

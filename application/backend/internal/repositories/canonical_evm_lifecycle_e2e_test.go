@@ -604,11 +604,14 @@ func assertLifecyclePublicReadModel(
 		t.Fatalf("lifecycle wallet API document = %#v", walletDocument)
 	}
 
+	// Balances are project scoped and selected by network. The wallet's own
+	// receipts are the transaction list asserted below, which is the v1 answer
+	// to "what did THIS address receive".
 	balanceResponse := httptest.NewRecorder()
 	balanceRequest := lifecyclePublicAPIRequest(
 		t,
 		http.MethodGet,
-		"/api/v1/wallets/"+walletID.String()+"/balances",
+		"/api/v1/balances?network_id="+network.blockchainID.String(),
 	)
 	router.ServeHTTP(balanceResponse, balanceRequest)
 	if balanceResponse.Code != http.StatusOK {
@@ -616,7 +619,7 @@ func assertLifecyclePublicReadModel(
 	}
 	balanceDocument := lifecycleJSONDocument(t, balanceResponse)
 	balances, ok := balanceDocument["balances"].([]any)
-	if balanceDocument["wallet_id"] != walletID.String() || !ok || len(balances) != 1 {
+	if balanceDocument["network_id"] != network.blockchainID.String() || !ok || len(balances) != 1 {
 		t.Fatalf("lifecycle balance API document = %#v", balanceDocument)
 	}
 	balance, ok := balances[0].(map[string]any)

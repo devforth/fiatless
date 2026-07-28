@@ -221,15 +221,25 @@ type DepositWalletRecord struct {
 	UpdatedAt                   time.Time
 }
 
-// ExternalWalletBalanceRecord is the exact balance of ONE deposit wallet for
-// one network asset. Confirmed sums only the canonical effects that wallet
-// received, so two wallets on one network answer differently.
+// ExternalProjectBalanceRecord is one PROJECT's exact custody balance for one
+// network asset. Every field is project scoped, deliberately and consistently.
 //
-// Held stays the project/network/asset account's active holds, because no hold
-// in this system names a deposit wallet: withdrawals and sweep fees reserve the
-// project account. Available therefore subtracts a project number from a wallet
-// number and is a floor, never an over-report.
-type ExternalWalletBalanceRecord struct {
+// A per-wallet split of these numbers cannot be built and must not be
+// attempted. No hold in this system names a deposit wallet — withdrawals and
+// sweep fees reserve the project account — so scoping `confirmed` to a wallet
+// while `held` stays project scoped is wrong in both directions at once: one
+// in-flight withdrawal zeroes the availability of every wallet, and once it
+// settles an unswept wallet reports funds the project no longer has. Holds are
+// a project concept; so, therefore, is availability.
+//
+// Per-wallet reconciliation is answered by `/transactions?wallet_id=...`, which
+// is a receipt list and cannot drift from the ledger the way a derived
+// per-wallet balance would.
+//
+// ponytail: ExternalWalletBalanceRecord below is an alias kept only because
+// internal/evmoutbound and internal/chainsync/scan name the old type in their
+// reorg assertions and are owned elsewhere. Delete it once they are updated.
+type ExternalProjectBalanceRecord struct {
 	NetworkID    uuid.UUID
 	ChainAssetID uuid.UUID
 	Confirmed    ledger.ExactAmount
@@ -238,6 +248,10 @@ type ExternalWalletBalanceRecord struct {
 	Spendable    bool
 }
 
+// ExternalWalletBalanceRecord is the former, misleading name. Nothing in it was
+// ever wallet scoped.
+type ExternalWalletBalanceRecord = ExternalProjectBalanceRecord
+
 type ExternalFailure struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
@@ -245,10 +259,14 @@ type ExternalFailure struct {
 }
 
 // ExternalTransactionAmountRecord is one asset's net movement across the
-// custody THIS project owns. It is summed from the canonical effects the
-// transaction produced for the project's own deposit wallets, never from a raw
-// chain field and never from a counterparty's leg, so the number a merchant
-// reconciles against is the number the ledger will post.
+// custody THIS project owns, never a raw chain field and never a
+// counterparty's leg, so the number a merchant reconciles against is the
+// number the ledger posts.
+//
+// SIGN CONVENTION: positive credits the project, negative debits it. A deposit
+// is positive, an ordinary treasury withdrawal is negative, and a transaction
+// that pays the project's own deposit wallet out of its own treasury nets to
+// zero — because across the project's custody, nothing moved.
 type ExternalTransactionAmountRecord struct {
 	ChainTransactionID uuid.UUID          `gorm:"column:chain_transaction_id"`
 	ChainAssetID       uuid.UUID          `gorm:"column:chain_asset_id"`
@@ -551,25 +569,18 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, projectID, i
 	return &records[0], nil
 }
 
-// GetDepositWalletBalances returns a statement-consistent exact projection and
-// never contacts a chain node or provider. Confirmed sums THIS wallet's own
-// canonical effects; every active durable withdrawal or sweep hold on the
-// project account contributes to held balance. Released and consumed
-// reservations are terminal provenance and therefore do not reduce
-// availability; holds deliberately have no expiry/lease semantics.
-//
-// available and spendable compare a wallet number against a project number, so
-// a project hold larger than one wallet's balance zeroes that wallet's
-// availability even when the project can cover the hold from its other wallets.
-// ponytail: mixed-scope gate, revisit when a hold can name a deposit wallet.
+// GetDepositWalletBalances resolves a wallet to its network and returns that
+// network's PROJECT balances. It is not a per-wallet balance and never was;
+// the public route that claimed otherwise is gone. It survives as the
+// convenience probe several canonical-ingestion and outbound tests use to
+// assert the project ledger after a reorg.
 func (s *SQLExternalAPIStore) GetDepositWalletBalances(
 	ctx context.Context,
 	projectID, walletID uuid.UUID,
-) ([]ExternalWalletBalanceRecord, error) {
+) ([]ExternalProjectBalanceRecord, error) {
 	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
 		return nil, err
 	}
-
 	var wallet struct {
 		NetworkID uuid.UUID `gorm:"column:network_id"`
 	}
@@ -584,8 +595,40 @@ func (s *SQLExternalAPIStore) GetDepositWalletBalances(
 	if result.RowsAffected == 0 {
 		return nil, fmt.Errorf("%w: deposit wallet", ErrExternalAPINotFound)
 	}
+	return s.GetProjectBalances(ctx, projectID, wallet.NetworkID)
+}
 
-	var records []ExternalWalletBalanceRecord
+// GetProjectBalances returns a statement-consistent exact projection of the
+// project's custody on one network, and never contacts a chain node or
+// provider. Confirmed is the project account's append-only credits minus
+// debits; every active durable withdrawal or sweep hold on that account
+// contributes to held. Released and consumed reservations are terminal
+// provenance and therefore do not reduce availability; holds deliberately have
+// no expiry/lease semantics.
+//
+// Every asset the project ever requested on this network is listed, including
+// ones with no activity, so a merchant sees a zero rather than a missing row.
+func (s *SQLExternalAPIStore) GetProjectBalances(
+	ctx context.Context,
+	projectID, networkID uuid.UUID,
+) ([]ExternalProjectBalanceRecord, error) {
+	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
+		return nil, err
+	}
+	if networkID == uuid.Nil {
+		return nil, fmt.Errorf("%w: network_id is required", ErrExternalAPIInvalid)
+	}
+	var known bool
+	if err := s.db.WithContext(ctx).Raw(
+		"SELECT EXISTS (SELECT 1 FROM blockchains WHERE id = ?)", networkID,
+	).Scan(&known).Error; err != nil {
+		return nil, fmt.Errorf("get balance network identity: %w", err)
+	}
+	if !known {
+		return nil, fmt.Errorf("%w: network", ErrExternalAPINotFound)
+	}
+
+	var records []ExternalProjectBalanceRecord
 	if err := s.db.WithContext(ctx).Raw(`
 		WITH canonical_network_health AS (
 			SELECT COALESCE((
@@ -639,7 +682,9 @@ func (s *SQLExternalAPIStore) GetDepositWalletBalances(
 		balance_assets AS (
 			SELECT requested.chain_asset_id
 			  FROM deposit_wallet_requested_assets requested
-			 WHERE requested.deposit_wallet_id = ?
+			  JOIN deposit_wallets wallet
+			    ON wallet.id = requested.deposit_wallet_id
+			 WHERE wallet.project_id = ?
 			   AND requested.blockchain_id = ?
 			UNION
 			SELECT account.chain_asset_id
@@ -710,19 +755,19 @@ func (s *SQLExternalAPIStore) GetDepositWalletBalances(
 		    ON unresolved_reorg_fences.project_asset_account_id = account.id
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
-		wallet.NetworkID,
-		walletID, wallet.NetworkID,
-		projectID, wallet.NetworkID,
-		projectID, wallet.NetworkID,
-		projectID, wallet.NetworkID,
-		projectID, wallet.NetworkID,
-		wallet.NetworkID,
-		projectID, wallet.NetworkID,
+		networkID,
+		projectID, networkID,
+		projectID, networkID,
+		projectID, networkID,
+		projectID, networkID,
+		projectID, networkID,
+		networkID,
+		projectID, networkID,
 	).Scan(&records).Error; err != nil {
-		return nil, fmt.Errorf("get deposit wallet balances: %w", err)
+		return nil, fmt.Errorf("get project balances: %w", err)
 	}
 	if records == nil {
-		records = make([]ExternalWalletBalanceRecord, 0)
+		records = make([]ExternalProjectBalanceRecord, 0)
 	}
 	return records, nil
 }
@@ -851,11 +896,33 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 	return records, nil
 }
 
-// loadTransactionAmounts attributes each transaction's canonical effects to the
-// project that owns the receiving deposit wallet. Ownership is the wallet link,
-// which exists from detection onward, so a pending deposit already reports its
-// amount. Orphaned events are excluded because a reorg unmakes the movement,
-// not just its confirmation.
+// loadTransactionAmounts answers "what did this transaction move for this
+// project", signed: credits positive, debits negative.
+//
+// It has two arms because this project's custody has two halves and only one of
+// them is a deposit wallet:
+//
+//   - deposit-wallet custody, summed from the canonical effects attributed to
+//     the wallet the project owns. Ownership is the wallet link, which exists
+//     from detection onward, so a pending deposit already reports its amount.
+//     Orphaned events are excluded because a reorg unmakes the movement, not
+//     just its confirmation. `chain_effects.amount` is already a signed delta,
+//     so a sweep out of a deposit wallet is negative here without any help.
+//
+//   - the treasury, which is a signer address and never a deposit wallet. An
+//     ordinary withdrawal spends it, so joining deposit wallets alone reported
+//     an EMPTY amount list for every ordinary withdrawal — the merchant was
+//     handed a transaction that moved their money and told nothing moved. The
+//     durable intent is the authority for that leg: it is the exact amount the
+//     project asked to send and the exact principal the ledger debits.
+//
+// Both arms are summed together, so a payout into the project's own deposit
+// wallet nets to zero rather than being double counted as a credit and a debit.
+//
+// Excluded from the treasury arm: `failed`, whose principal is released and
+// never leaves, and any transaction the canonical scanner reverted — the same
+// rule the deposit arm applies to orphaned events. The network fee is not part
+// of this number; it is reported separately as the transaction's `fee`.
 func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -870,23 +937,41 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	}
 	var rows []ExternalTransactionAmountRecord
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT event.chain_transaction_id,
-		       effect.chain_asset_id,
-		       SUM(effect.amount) AS amount
-		  FROM chain_effects effect
-		  JOIN chain_events event
-		    ON event.id = effect.event_id
-		   AND event.blockchain_id = effect.blockchain_id
-		  JOIN deposit_wallets wallet
-		    ON wallet.wallet_id = effect.wallet_id
-		   AND wallet.blockchain_id = effect.blockchain_id
-		 WHERE event.chain_transaction_id IN ?
-		   AND wallet.project_id = ?
-		   AND wallet.status = 'active'
-		   AND event.status <> 'orphaned'
-		 GROUP BY event.chain_transaction_id, effect.chain_asset_id
-		 ORDER BY event.chain_transaction_id, effect.chain_asset_id
-	`, transactionIDs, projectID).Scan(&rows).Error; err != nil {
+		WITH project_movement AS (
+			SELECT event.chain_transaction_id AS chain_transaction_id,
+			       effect.chain_asset_id AS chain_asset_id,
+			       effect.amount AS amount
+			  FROM chain_effects effect
+			  JOIN chain_events event
+			    ON event.id = effect.event_id
+			   AND event.blockchain_id = effect.blockchain_id
+			  JOIN deposit_wallets wallet
+			    ON wallet.wallet_id = effect.wallet_id
+			   AND wallet.blockchain_id = effect.blockchain_id
+			 WHERE event.chain_transaction_id IN ?
+			   AND wallet.project_id = ?
+			   AND wallet.status = 'active'
+			   AND event.status <> 'orphaned'
+			UNION ALL
+			SELECT withdrawal.chain_transaction_id,
+			       withdrawal.chain_asset_id,
+			       -withdrawal.amount
+			  FROM withdrawals withdrawal
+			  JOIN chain_transactions chain_tx
+			    ON chain_tx.id = withdrawal.chain_transaction_id
+			   AND chain_tx.blockchain_id = withdrawal.blockchain_id
+			 WHERE withdrawal.chain_transaction_id IN ?
+			   AND withdrawal.project_id = ?
+			   AND withdrawal.status <> 'failed'
+			   AND chain_tx.state <> 'reverted'
+		)
+		SELECT chain_transaction_id,
+		       chain_asset_id,
+		       SUM(amount) AS amount
+		  FROM project_movement
+		 GROUP BY chain_transaction_id, chain_asset_id
+		 ORDER BY chain_transaction_id, chain_asset_id
+	`, transactionIDs, projectID, transactionIDs, projectID).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
 	}
 	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))

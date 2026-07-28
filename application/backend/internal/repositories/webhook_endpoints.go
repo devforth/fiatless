@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -21,7 +22,16 @@ import (
 // design. (project_id, url) is unique instead, so re-registering the same
 // destination returns the same endpoint rather than creating a second one.
 
+// maxWebhookEndpointsPerProject is only the wording of the error this package
+// returns. Migration 77 owns the quota: it takes a per-project transaction
+// advisory lock and counts inside the INSERT, so two concurrent registrations
+// at the limit can no longer both pass. Counting here first would be a
+// duplicate of that check and would still be raceable, so this package does
+// not count at all.
 const maxWebhookEndpointsPerProject = 20
+
+// pgProgramLimitExceeded is the SQLSTATE migration 77's quota trigger raises.
+const pgProgramLimitExceeded = "54000"
 
 // The stored reason code is a bounded operator vocabulary, never free text: it
 // is persisted and shown back, so it must not become a body-carrying field.
@@ -97,18 +107,6 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 			return nil
 		}
 
-		var registered int64
-		if err := tx.Raw(
-			"SELECT count(*) FROM webhook_endpoints WHERE project_id = ? AND status = 'active'",
-			projectID,
-		).Scan(&registered).Error; err != nil {
-			return fmt.Errorf("count webhook endpoints: %w", err)
-		}
-		if registered >= maxWebhookEndpointsPerProject {
-			return fmt.Errorf("%w: a project may register at most %d active webhook endpoints",
-				ErrExternalAPIConflict, maxWebhookEndpointsPerProject)
-		}
-
 		var descriptionValue *string
 		if description != "" {
 			descriptionValue = &description
@@ -120,6 +118,11 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 				created_by, created_at, updated_at
 			) VALUES (?, ?, ?, ?, 1, 'active', ?, now(), now())
 		`, endpointID, projectID, endpointURL, descriptionValue, registeredBy).Error; err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded {
+				return fmt.Errorf("%w: a project may register at most %d active webhook endpoints: %s",
+					ErrExternalAPIConflict, maxWebhookEndpointsPerProject, pgErr.Message)
+			}
 			return fmt.Errorf("register webhook endpoint: %w", err)
 		}
 		stored, err := loadWebhookEndpoint(tx, projectID, endpointID)

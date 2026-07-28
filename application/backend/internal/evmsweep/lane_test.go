@@ -208,7 +208,8 @@ func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 	}
 
 	item, found, err := nextReservableSweepItem(
-		t.Context(), db, networks, EIP155Profile.Namespace, evmSweepStandards)
+		t.Context(), db, networks, EIP155Profile.Namespace, evmSweepStandards,
+		30*time.Second)
 	if err != nil {
 		t.Fatalf("the reservable-item query does not run: %v", err)
 	}

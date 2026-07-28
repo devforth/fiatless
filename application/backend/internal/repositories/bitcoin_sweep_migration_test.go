@@ -58,8 +58,13 @@ func (f bitcoinUTXOFixture) signSweep(t *testing.T, intent sweepIntent) (uuid.UU
 		INSERT INTO bitcoin_sweep_intents (
 			id, run_id, project_id, blockchain_id, reservation_id, txid,
 			input_count, input_total_sat, treasury_sat, fee_sat,
-			treasury_script, fee_rate_sat_per_vbyte, estimated_vsize
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, 10, ?)
+			treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
+			-- Migration 70 requires the exact wire bytes and their digest before
+			-- a consolidation may exist at all, because a send that is not
+			-- recorded first cannot be recovered.
+			signed_transaction_bytes, signed_transaction_sha256
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, 10, ?,
+			'\x0200000001'::bytea, sha256('\x0200000001'::bytea))
 	`, id, intent.runID, outboundDefaultProjectID, f.blockchainID,
 		intent.reservationID, intent.txid, intent.inputCount, intent.inputTotalSat,
 		intent.treasurySat, intent.feeSat, intent.vsize).Error

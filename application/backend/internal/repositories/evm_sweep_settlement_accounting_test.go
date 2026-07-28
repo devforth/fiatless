@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -30,22 +31,71 @@ func writeSweepCanonicalTransfer(
 	feeAtomic string,
 ) {
 	t.Helper()
+	writeSweepCanonicalTransferAtBlock(
+		t, fixture, fixture.block, txHash, principalAtomic, feeAtomic,
+	)
+}
+
+// writeSweepCanonicalTransferAtBlock is the same evidence at a caller-chosen
+// canonical block. A second sweep of the same wallet lands in a later block than
+// the first, and two transactions written into ONE block would be two rows at
+// transaction index 0 — evidence production never produces.
+func writeSweepCanonicalTransferAtBlock(
+	t *testing.T,
+	fixture preparedFixture,
+	block models.ChainBlock,
+	txHash string,
+	principalAtomic string,
+	feeAtomic string,
+) {
+	t.Helper()
+	writeSweepCanonicalNativeTransfer(t, sweepCanonicalTransfer{
+		db: fixture.db, asset: fixture.asset, block: block, txHash: txHash,
+		sender: strings.ToLower(*fixture.wallet.Address), recipient: sweepTreasuryAddress,
+		principalAtomic: principalAtomic, feeAtomic: feeAtomic,
+	})
+}
+
+// sweepCanonicalTransfer names the one native transfer to write. The direction
+// is a field because a gas top-up runs the OTHER way — treasury pays the deposit
+// wallet — and a helper that could only write the sweep direction is a helper no
+// two-leg fixture can use.
+type sweepCanonicalTransfer struct {
+	db              *gorm.DB
+	asset           outboundAssetFixture
+	block           models.ChainBlock
+	txHash          string
+	sender          string
+	recipient       string
+	principalAtomic string
+	feeAtomic       string
+}
+
+func writeSweepCanonicalNativeTransfer(
+	t *testing.T,
+	transfer sweepCanonicalTransfer,
+) {
+	t.Helper()
 	// The sweep fixture's revision 1 carries an empty manifest, so publish a
 	// superseding revision that actually lists the native asset the writer must
 	// recognise. Sweep state pins revision 1 and is unaffected.
-	revision := publishSweepNativeAllowlistRevision(t, fixture)
+	revision := publishSweepNativeAllowlistRevision(t, transfer.db, transfer.asset)
 	writer, err := canonical.NewWriter(
-		fixture.db,
+		transfer.db,
 		canonical.WithAddressMode(
-			fixture.asset.BlockchainID, canonical.AddressCaseInsensitive,
+			transfer.asset.BlockchainID, canonical.AddressCaseInsensitive,
 		),
 	)
 	if err != nil {
 		t.Fatalf("build canonical writer: %v", err)
 	}
 
-	source := strings.ToLower(*fixture.wallet.Address)
-	treasury := sweepTreasuryAddress
+	block := transfer.block
+	txHash := transfer.txHash
+	source := strings.ToLower(transfer.sender)
+	treasury := strings.ToLower(transfer.recipient)
+	principalAtomic := transfer.principalAtomic
+	feeAtomic := transfer.feeAtomic
 	principal := exactAtomic(t, principalAtomic)
 	fee := exactAtomic(t, feeAtomic)
 	succeeded := true
@@ -53,7 +103,7 @@ func writeSweepCanonicalTransfer(
 	eventKey := "evm:" + txHash + ":native:root"
 
 	batch := canonical.Batch{
-		BlockchainID: fixture.asset.BlockchainID, AllowlistRevision: revision,
+		BlockchainID: transfer.asset.BlockchainID, AllowlistRevision: revision,
 		Source: models.ChainEventSourceNode, Provider: "geth:test",
 		Status:          models.ChainEventStatusCanonical,
 		Finality:        models.ChainFinalityProvisional,
@@ -62,9 +112,9 @@ func writeSweepCanonicalTransfer(
 		Transactions: []canonical.Transaction{{
 			TxHash: txHash,
 			Block: canonical.BlockReference{
-				ID:       &fixture.block.ID,
-				Position: fixture.block.Position,
-				Hash:     *fixture.block.BlockHash,
+				ID:       &block.ID,
+				Position: block.Position,
+				Hash:     *block.BlockHash,
 			},
 			TransactionIndex: 0,
 			SenderAddress:    &source, RecipientAddress: &treasury,
@@ -73,26 +123,26 @@ func writeSweepCanonicalTransfer(
 			Events: []canonical.Event{{
 				EventKey: eventKey, TxID: txHash,
 				EventKind:      "evm_native_transfer",
-				ObservationKey: *fixture.block.BlockHash + ":" + eventKey,
+				ObservationKey: *block.BlockHash + ":" + eventKey,
 				EventTime:      &eventTime, Metadata: []byte(`{"path":"root"}`),
 				Effects: []canonical.Effect{
 					{
 						EffectKey: "from:" + source, EffectIndex: 0,
-						ChainAssetID: fixture.asset.NativeAssetID, Address: source,
+						ChainAssetID: transfer.asset.NativeAssetID, Address: source,
 						Amount: principal.Neg(), RawAmount: "-" + principalAtomic,
 						Kind:     models.ChainEffectKindBalanceDelta,
 						Metadata: []byte(`{"side":"debit"}`),
 					},
 					{
 						EffectKey: "to:" + treasury, EffectIndex: 1,
-						ChainAssetID: fixture.asset.NativeAssetID, Address: treasury,
+						ChainAssetID: transfer.asset.NativeAssetID, Address: treasury,
 						Amount: principal, RawAmount: principalAtomic,
 						Kind:     models.ChainEffectKindBalanceDelta,
 						Metadata: []byte(`{"side":"credit"}`),
 					},
 					{
 						EffectKey: "fee:" + source, EffectIndex: 2,
-						ChainAssetID: fixture.asset.NativeAssetID, Address: source,
+						ChainAssetID: transfer.asset.NativeAssetID, Address: source,
 						Amount: fee.Neg(), RawAmount: "-" + feeAtomic,
 						Kind:     models.ChainEffectKindFee,
 						Metadata: []byte(`{"side":"fee"}`),
@@ -111,18 +161,22 @@ func writeSweepCanonicalTransfer(
 // accept effects for it.
 func publishSweepNativeAllowlistRevision(
 	t *testing.T,
-	fixture preparedFixture,
+	db *gorm.DB,
+	asset outboundAssetFixture,
 ) int64 {
 	t.Helper()
 	const revision = int64(2)
 	manifest := fmt.Sprintf(
 		`[{"asset_id":"%s","asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
-		fixture.asset.NativeAssetID,
+		asset.NativeAssetID,
 	)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := fixture.db.Omit(clause.Associations).Create(
+	// Idempotent: a fixture that sweeps the same wallet twice publishes this
+	// twice, and the revision is the same one both times.
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).
+		Omit(clause.Associations).Create(
 		&models.AssetAllowlistRevision{
-			BlockchainID: fixture.asset.BlockchainID, Revision: revision,
+			BlockchainID: asset.BlockchainID, Revision: revision,
 			Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 1,
 			ContentHash: "sha256:" + uuid.NewString(),
 			CreatedBy:   "sweep-settlement-test",

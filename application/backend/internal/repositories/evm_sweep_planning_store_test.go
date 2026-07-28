@@ -365,7 +365,17 @@ func TestEVMSweepPlanningStoreRejectsInconsistentCustodyIdentity(t *testing.T) {
 	}
 }
 
-func TestEVMSweepPlanningStoreSerializesNativeAndTokenAddressLane(t *testing.T) {
+// TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress is the concurrency
+// half of the per-asset lane key.
+//
+// It asserted the opposite until migration 71 — one enrolled, one skipped
+// `address_lane_busy` — and that was the defect, not the contract: a wallet
+// holding both ETH and USDC had one of the two swept per round, decided by
+// whichever planner won the race, and the loser was written off terminally with
+// nothing reported. Two assets at one address may not SIGN concurrently, but
+// that exclusion belongs to the fee hold, which releases; an item that never
+// left 'queued' did not.
+func TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, fixture)
@@ -413,8 +423,9 @@ func TestEVMSweepPlanningStoreSerializesNativeAndTokenAddressLane(t *testing.T) 
 		enrolled += result.page.Enrolled
 		skippedPages += result.page.Skipped
 	}
-	if enrolled != 1 || skippedPages != 1 {
-		t.Fatalf("concurrent asset planning enrolled/skipped = %d/%d, want 1/1", enrolled, skippedPages)
+	if enrolled != 2 || skippedPages != 0 {
+		t.Fatalf("concurrent asset planning enrolled/skipped = %d/%d, want 2/0",
+			enrolled, skippedPages)
 	}
 
 	var active, skipped int64
@@ -427,7 +438,7 @@ func TestEVMSweepPlanningStoreSerializesNativeAndTokenAddressLane(t *testing.T) 
 		Count(&skipped).Error; err != nil {
 		t.Fatal(err)
 	}
-	if active != 1 || skipped != 1 {
+	if active != 2 || skipped != 0 {
 		t.Fatalf("cross-asset lane rows active/skipped = %d/%d, sessions=%s/%s",
 			active, skipped, nativeSession.ID, tokenSession.ID)
 	}
