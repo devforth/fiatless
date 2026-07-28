@@ -53,9 +53,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !w.config.Enabled {
-		return false, nil
-	}
 	keys := w.registry.Keys()
 	if len(keys) == 0 {
 		return false, nil

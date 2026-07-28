@@ -846,18 +846,44 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 }
 
-func TestDisabledWorkerAndProcessNext(t *testing.T) {
+// TestDisabledWorkerIsRefusedBeforeItExists pins the U0 containment
+// (docs/V1-DEFINITION-OF-DONE.md): a disabled history worker cannot be
+// constructed, so no chain can compose an ActivationEnqueuer beside a drain
+// that no-ops. Asserting on the constructor rather than on RunOnce is the
+// point — a worker that exists and declines work is the silent state this
+// refusal removes.
+func TestDisabledWorkerIsRefusedBeforeItExists(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
-	store := &fakeStore{}
+	registry, err := NewRegistry(&fakeAdapter{key: key})
+	if err != nil {
+		t.Fatalf("new registry: %v", err)
+	}
 	config := testConfig()
 	config.Enabled = false
-	worker := newTestWorker(t, store, config, &fakeAdapter{key: key})
-	if err := worker.ProcessNext(context.Background()); err != nil {
-		t.Fatalf("disabled ProcessNext: %v", err)
+
+	worker, err := NewWorker(&fakeStore{}, registry, config)
+	if worker != nil {
+		t.Fatal("a disabled history worker was composed")
 	}
-	if calls := store.snapshotCalls(); len(calls) != 0 {
-		t.Fatalf("disabled worker store calls = %v", calls)
+	for _, phrase := range []string{
+		"HISTORY_BACKFILL_WORKER_ENABLED=false is refused",
+		"ActivationHook",
+		"history_sync_status='pending'",
+		"HISTORY_BACKFILL_WORKER_ENABLED=true",
+		"docs/V1-DEFINITION-OF-DONE.md",
+	} {
+		if err == nil || !strings.Contains(err.Error(), phrase) {
+			t.Fatalf("refusal must name %q, got %v", phrase, err)
+		}
+	}
+
+	// The same configuration with the worker on still composes and drains, so
+	// the refusal is a gate and not a wall.
+	config.Enabled = true
+	worker = newTestWorker(t, &fakeStore{}, config, &fakeAdapter{key: key})
+	if err := worker.ProcessNext(context.Background()); err != nil {
+		t.Fatalf("enabled ProcessNext: %v", err)
 	}
 }
 

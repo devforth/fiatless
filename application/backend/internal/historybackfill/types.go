@@ -39,6 +39,9 @@ const (
 // Config is environment-loadable at the composition root. Values are safe
 // testnet defaults; production values still require the mainnet ADR gate.
 type Config struct {
+	// Enabled has exactly one admissible value. The field survives so that
+	// setting the variable to false is refused with an explanation rather than
+	// ignored as an unknown name; see Validate for why there is no off state.
 	Enabled           bool          `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
 	WorkerID          string        `env:"HISTORY_BACKFILL_WORKER_ID"`
 	LeaseDuration     time.Duration `env:"HISTORY_BACKFILL_LEASE_DURATION, default=45s"`
@@ -61,9 +64,24 @@ func DefaultConfig() Config {
 	}
 }
 
+// Validate refuses a disabled worker on every mode, not only mainnet.
+//
+// Enqueueing and draining are composed together — every chain builds its
+// ActivationEnqueuer beside the Worker this config configures — so a disabled
+// worker is not a lane that is switched off, it is a lane whose producer runs
+// alone. Refusing here is what makes that pair unrepresentable for a fifth
+// chain that will compose the two the same way.
 func (c Config) Validate() error {
 	if !c.Enabled {
-		return nil
+		return errors.New(
+			"HISTORY_BACKFILL_WORKER_ENABLED=false is refused: wallet activation still " +
+				"enqueues durable history jobs through the ActivationHook composed beside " +
+				"this worker, and with the worker off nothing drains them — every deposit " +
+				"wallet stays at deposit_wallets.history_sync_status='pending', which every " +
+				"consolidation query requires to be 'completed', so the deployment looks " +
+				"healthy and sweeps nothing. Set HISTORY_BACKFILL_WORKER_ENABLED=true, or " +
+				"switch this chain's canonical runtime off so no history is enqueued either " +
+				"(U0 in docs/V1-DEFINITION-OF-DONE.md)")
 	}
 	if c.LeaseDuration <= 0 {
 		return errors.New("history backfill lease duration must be positive")
