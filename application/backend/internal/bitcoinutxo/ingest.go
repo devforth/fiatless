@@ -88,34 +88,42 @@ type IngestResult struct {
 	ToPosition   int64
 	CoinsCreated int
 	CoinsSpent   int
+	// Replay reports that this cycle worked the trailing range — imported
+	// history below the high-water mark — rather than advancing the high-water
+	// mark itself. It is observability, and it is the only way to tell a lane
+	// that is catching up on an enrolled wallet from one that is idle.
+	Replay bool
 }
 
-// RunOnce advances the cursor over one bounded window of confirmed blocks.
+// RunOnce advances the lane by one bounded window.
+//
+// # Why the trailing range is drained FIRST
+//
+// The lane has two positions (migration 100). next_position is the high-water
+// mark and only moves forward; replay_position trails it, is pulled back by the
+// history page writer, and marks the range holding imported history whose
+// outpoints are not materialised yet.
+//
+// Draining that range before the high-water mark moves again is a money
+// correctness requirement, not a scheduling preference. Marking a coin spent is
+// an UPDATE that matches an existing row, so if the high-water lane applied a
+// spend at position 5100 while the trailing lane had not yet CREATED the coin
+// at position 800, the spend would match nothing, the creation would follow,
+// and the set would hold an `available` coin that the chain took years ago —
+// offered to the signer as fundable money that does not exist.
 func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 	var result IngestResult
 	err := i.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		next, err := i.lockCursor(tx)
+		cursor, err := i.lockCursor(tx)
 		if err != nil {
 			return err
 		}
-		upper, err := i.windowEnd(tx, next)
-		if err != nil {
+		if cursor.Replay < cursor.Next {
+			result, err = i.replay(tx, cursor)
 			return err
 		}
-		result.FromPosition, result.ToPosition = next, upper
-		if upper <= next {
-			return i.touchCursor(tx, next, 0, 0)
-		}
-		effects, err := i.loadEffects(tx, next, upper)
-		if err != nil {
-			return err
-		}
-		created, spent, err := i.apply(tx, effects)
-		if err != nil {
-			return err
-		}
-		result.CoinsCreated, result.CoinsSpent = created, spent
-		return i.touchCursor(tx, upper, created, spent)
+		result, err = i.advance(tx, cursor.Next)
+		return err
 	})
 	if err != nil {
 		return IngestResult{}, err
@@ -123,27 +131,178 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 	return result, nil
 }
 
-func (i *Ingester) lockCursor(tx *gorm.DB) (int64, error) {
+// advance is the high-water lane: one bounded window of newly confirmed blocks.
+func (i *Ingester) advance(tx *gorm.DB, next int64) (IngestResult, error) {
+	result := IngestResult{FromPosition: next, ToPosition: next}
+	upper, err := i.windowEnd(tx, next)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	result.ToPosition = upper
+	if upper <= next {
+		// The trailing cursor is moved to the high-water mark even on an empty
+		// cycle. The two are equal whenever nothing is owed, which is what makes
+		// `replay_position < next_position` mean exactly "history is owed".
+		return result, i.touchCursor(tx, next, next, 0, 0)
+	}
+	effects, err := i.loadEffects(tx, next, upper)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	created, spent, err := i.apply(tx, effects)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	result.CoinsCreated, result.CoinsSpent = created, spent
+	return result, i.touchCursor(tx, upper, upper, created, spent)
+}
+
+// replay materialises imported history in [replay_position, next_position).
+//
+// It walks ASCENDING and it skips straight to the positions that actually hold
+// confirmed transactions. The ascent is the correctness property — a coin is
+// always created before the block that spent it is applied, whatever order the
+// newest-first history import discovered them in. The skip is what keeps the
+// cost bounded: a wallet enrolled with a transaction from a hundred thousand
+// blocks ago owes this lane the handful of positions it appears in, not a
+// hundred thousand empty windows.
+func (i *Ingester) replay(tx *gorm.DB, cursor cursorPositions) (IngestResult, error) {
+	result := IngestResult{FromPosition: cursor.Replay, ToPosition: cursor.Replay, Replay: true}
+	// The same barrier the high-water lane uses. A history page lands
+	// `detected` and confirms later, so without it the trailing cursor would
+	// step straight over the imported transaction it was pulled back for and
+	// never return — the exact silent miss this lane exists to close.
+	upper, err := i.replayEnd(tx, cursor.Replay, cursor.Next)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	if upper <= cursor.Replay {
+		result.ToPosition = cursor.Replay
+		return result, i.touchCursor(tx, cursor.Next, cursor.Replay, 0, 0)
+	}
+	positions, err := i.confirmedPositions(tx, cursor.Replay, upper)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	if len(positions) == 0 {
+		// Nothing confirmed anywhere in the window, so the whole window is owed
+		// nothing and the trailing cursor jumps it in one step.
+		result.ToPosition = upper
+		return result, i.touchCursor(tx, cursor.Next, upper, 0, 0)
+	}
+	// The selection is ascending and contiguous in the sense that matters:
+	// every confirmed position between the first and last selected one is in
+	// the slice, so the span below covers exactly them.
+	span := positions[len(positions)-1] + 1
+	effects, err := i.loadEffects(tx, positions[0], span)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	created, spent, err := i.apply(tx, effects)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	result.ToPosition, result.CoinsCreated, result.CoinsSpent = span, created, spent
+	return result, i.touchCursor(tx, cursor.Next, span, created, spent)
+}
+
+// ReplayFrom pulls the trailing cursor back so the lane re-examines position and
+// everything above it.
+//
+// It is called by the Bitcoin history page writer INSIDE the transaction that
+// commits the imported canonical rows, which is what makes the obligation
+// exactly as durable as the rows that created it: a crash cannot leave imported
+// history with no record that its outpoints are still owed.
+//
+// LEAST, never an assignment. Two pages of one wallet's history, or two wallets
+// enrolled at once, each name their own oldest position, and the lane owes the
+// deepest of them.
+func ReplayFrom(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
+	if tx == nil || blockchainID == uuid.Nil || position < 0 {
+		return errors.New(
+			"bitcoin UTXO replay requires a transaction, a blockchain ID and a non-negative position")
+	}
+	// The cursor row may not exist yet: history for a pre-cutover wallet can be
+	// imported before the ingester's first cycle has ever run. Creating it here
+	// starts both positions at 0, which owes nothing and is corrected by the
+	// UPDATE below only if position is genuinely lower than what is recorded.
+	if err := tx.Exec(`
+		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id)
+		VALUES (?) ON CONFLICT (blockchain_id) DO NOTHING
+	`, blockchainID).Error; err != nil {
+		return fmt.Errorf("create bitcoin UTXO cursor: %w", err)
+	}
+	if err := tx.Exec(`
+		UPDATE bitcoin_utxo_ingestion_cursors
+		   SET replay_position = ?, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND replay_position > ?
+	`, position, blockchainID, position).Error; err != nil {
+		return fmt.Errorf("pull back the bitcoin UTXO replay cursor: %w", err)
+	}
+	return nil
+}
+
+// cursorPositions is the lane's two positions, read under the row lock.
+type cursorPositions struct {
+	Next   int64 `gorm:"column:next_position"`
+	Replay int64 `gorm:"column:replay_position"`
+}
+
+func (i *Ingester) lockCursor(tx *gorm.DB) (cursorPositions, error) {
 	if err := tx.Exec(`
 		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id)
 		VALUES (?) ON CONFLICT (blockchain_id) DO NOTHING
 	`, i.blockchainID).Error; err != nil {
-		return 0, fmt.Errorf("create bitcoin UTXO cursor: %w", err)
+		return cursorPositions{}, fmt.Errorf("create bitcoin UTXO cursor: %w", err)
 	}
-	var row struct {
-		NextPosition int64 `gorm:"column:next_position"`
-	}
+	var row cursorPositions
 	result := tx.Raw(`
-		SELECT next_position FROM bitcoin_utxo_ingestion_cursors
+		SELECT next_position, replay_position FROM bitcoin_utxo_ingestion_cursors
 		 WHERE blockchain_id = ? FOR UPDATE
 	`, i.blockchainID).Scan(&row)
 	if result.Error != nil {
-		return 0, fmt.Errorf("lock bitcoin UTXO cursor: %w", result.Error)
+		return cursorPositions{}, fmt.Errorf("lock bitcoin UTXO cursor: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return 0, errors.New("bitcoin UTXO cursor vanished after upsert")
+		return cursorPositions{}, errors.New("bitcoin UTXO cursor vanished after upsert")
 	}
-	return row.NextPosition, nil
+	return row, nil
+}
+
+// replayEnd bounds the trailing window at the shallowest position still holding
+// unconfirmed work, exactly as windowEnd does for the high-water lane, and never
+// past the high-water mark itself.
+func (i *Ingester) replayEnd(tx *gorm.DB, from, ceiling int64) (int64, error) {
+	var bounds struct {
+		Barrier *int64 `gorm:"column:barrier"`
+	}
+	if err := tx.Raw(`
+		SELECT min(inclusion_position) AS barrier FROM chain_transactions
+		 WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
+		   AND inclusion_position >= ?
+	`, i.blockchainID, from).Scan(&bounds).Error; err != nil {
+		return 0, fmt.Errorf("bound the bitcoin UTXO replay window: %w", err)
+	}
+	if bounds.Barrier != nil && *bounds.Barrier < ceiling {
+		return *bounds.Barrier, nil
+	}
+	return ceiling, nil
+}
+
+// confirmedPositions is the skip: the next bounded run of positions in the
+// window that actually hold confirmed transactions, ascending.
+func (i *Ingester) confirmedPositions(tx *gorm.DB, from, to int64) ([]int64, error) {
+	var positions []int64
+	if err := tx.Raw(`
+		SELECT DISTINCT inclusion_position FROM chain_transactions
+		 WHERE blockchain_id = ? AND state = 'confirmed'
+		   AND inclusion_position >= ? AND inclusion_position < ?
+		 ORDER BY inclusion_position
+		 LIMIT ?
+	`, i.blockchainID, from, to, i.config.MaxPositionsPerRun).Scan(&positions).Error; err != nil {
+		return nil, fmt.Errorf("select bitcoin UTXO replay positions: %w", err)
+	}
+	return positions, nil
 }
 
 // windowEnd is the exclusive upper bound of positions safe to process now.
@@ -423,16 +582,21 @@ func (i *Ingester) spendCoin(
 	return len(rows), rows[0].ReservationID, nil
 }
 
-func (i *Ingester) touchCursor(tx *gorm.DB, next int64, created, spent int) error {
+// touchCursor writes both positions. They are written together because the
+// invariant that matters is the RELATION between them — replay < next means
+// history is owed — and a writer that could move one without the other would be
+// able to state that silently.
+func (i *Ingester) touchCursor(tx *gorm.DB, next, replay int64, created, spent int) error {
 	return tx.Exec(`
 		UPDATE bitcoin_utxo_ingestion_cursors
 		   SET next_position = ?,
+		       replay_position = ?,
 		       last_run_at = clock_timestamp(),
 		       coins_created = coins_created + ?,
 		       coins_spent = coins_spent + ?,
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ?
-	`, next, created, spent, i.blockchainID).Error
+	`, next, replay, created, spent, i.blockchainID).Error
 }
 
 // scriptFor derives an output's locking script from its address.

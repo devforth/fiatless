@@ -17,9 +17,13 @@ import (
 	"fiatless/internal/bitcoinutxo"
 	bitcoinsync "fiatless/internal/chainsync/bitcoin"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
+	bitcoinruntimeassets "fiatless/internal/chainsync/bitcoin/runtimeassets"
+	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/historybackfill"
+	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	bitcoin_routes "fiatless/internal/routes/bitcoin"
@@ -71,6 +75,25 @@ type bitcoinConfig struct {
 	// refuseMainnetBitcoinOutbound.
 	Outbound bitcoinoutbound.TaskConfig
 
+	// HistoryIndexURL is the Esplora instance the wallet history backfill lane
+	// discovers block heights from. Empty means Blockstream's public mainnet
+	// endpoint, which is the wrong answer for any deployment that cares about
+	// availability or privacy — point it at this deployment's own Esplora,
+	// indexing the same node the canonical scanner reads.
+	HistoryIndexURL string  `env:"BITCOIN_HISTORY_INDEX_URL"`
+	HistoryIndexRPS float64 `env:"BITCOIN_HISTORY_INDEX_RPS, default=2"`
+
+	// History bounds the wallet backfill lane. The values mirror the other four
+	// chains', whose lane has the same shape.
+	CheckpointMaximumAge   time.Duration `env:"BITCOIN_CHECKPOINT_MAXIMUM_AGE, default=10m"`
+	HistoryMaximumAttempts int           `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	HistoryTaskTimeout     time.Duration `env:"BITCOIN_HISTORY_TASK_TIMEOUT, default=120s"`
+	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls, so a large existing address book converges
+	// gradually instead of freezing the lane behind one huge pass.
+	ExistingWalletEnrollmentLimit int `env:"BITCOIN_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	History                       historybackfill.Config
+
 	// Sweep consolidates deposit-address coins into the treasury. Default OFF,
 	// and refused on mainnet by the same containment as Outbound.
 	//
@@ -96,6 +119,14 @@ type bitcoinChain struct {
 	withdrawalWorker *bitcoinoutbound.Worker
 	sweepWorker      *bitcoinoutbound.Worker
 	sweepNetwork     bitcoinoutbound.SweepNetwork
+
+	// The bounded history lane. All three are assigned together in Provision,
+	// after the canonical runtime has provisioned: the boundary a history job
+	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
+	// against before it exists.
+	historyWorker    *historybackfill.Worker
+	historyHook      *historybackfill.ActivationEnqueuer
+	historyNetworkID uuid.UUID
 }
 
 func (c *bitcoinChain) Name() string { return "Bitcoin" }
@@ -376,7 +407,143 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose Bitcoin consolidation worker: %w", err)
 	}
 	c.sweepWorker, c.sweepNetwork = sweep, network
+
+	if err := c.composeHistory(ctx, bundle.NetworkID(), node); err != nil {
+		return err
+	}
 	return nil
+}
+
+// composeHistory builds the bounded wallet history lane.
+//
+// # Why it is not optional
+//
+// history_sync_status defaults to 'pending' and stays there until a job for the
+// wallet completes. Every consolidation query requires 'completed', so a Bitcoin
+// network with a canonical runtime and no history lane sweeps nothing — and
+// since Bitcoin withdrawals spend the treasury and nothing else, a deployment
+// that never consolidates cannot pay out any deposit at all. There is no
+// operator switch here for that reason: the lane is composed with the runtime or
+// the runtime should not be enabled.
+//
+// # The two trust domains, and which one is allowed to move money
+//
+// Esplora is asked WHICH BLOCKS touched an address, because Bitcoin Core has no
+// address index and building one is a full re-index. The contents of those
+// blocks are read through the same *bitcoinsync.RPCSource and decoded by the
+// same allowlist-derived decoder the live scanner uses — the node client passed
+// in here is the scanner's own. So the index can cost this lane wasted block
+// reads, and it can be held to its own tip and row count, but it cannot describe
+// a satoshi that reaches the ledger.
+func (c *bitcoinChain) composeHistory(
+	ctx context.Context, networkID uuid.UUID, node bitcoinsync.RPC,
+) error {
+	discovery, err := historybitcoin.NewEsploraDiscovery(c.cfg.HistoryIndexURL, c.cfg.HistoryIndexRPS)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history discovery: %w", err)
+	}
+	source, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{})
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history block source: %w", err)
+	}
+	// The decoder comes from the ACTIVATED allowlist revision, exactly as the
+	// scanner's does, and is loaded after Provision seeded it. A decoder built
+	// from anything else would attribute the same block's effects differently in
+	// history than in live.
+	snapshot, err := bitcoinruntimeassets.Load(ctx, c.deps.DB, networkID)
+	if err != nil {
+		return fmt.Errorf("load canonical Bitcoin history assets: %w", err)
+	}
+	decoder, err := snapshot.Decoder()
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history decoder: %w", err)
+	}
+	adapter, err := historybitcoin.NewAdapter(networkID, discovery, source, decoder)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history adapter: %w", err)
+	}
+	registry, err := historybackfill.NewRegistry(adapter)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history registry: %w", err)
+	}
+	// AddressExact must match the runtime writer's mode for this network.
+	// base58check is mixed-case by construction and bech32 checksums over the
+	// lowercase form, so folding either would let history and live credit
+	// different wallets for the same output.
+	writer, err := canonical.NewWriter(
+		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history canonical writer: %w", err)
+	}
+	// Bitcoin's own page writer, not the shared canonical one: it also tells the
+	// UTXO lane it owes outpoints below its monotonic cursor, in the same
+	// transaction. See historybackfill/bitcoin.PageWriter for what the shared
+	// writer alone would leave unspendable.
+	pageWriter, err := historybitcoin.NewPageWriter(writer)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history page writer: %w", err)
+	}
+	store, err := historybackfill.NewSQLStore(c.deps.DB, pageWriter)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history store: %w", err)
+	}
+	worker, err := historybackfill.NewWorker(store, registry, c.cfg.History)
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history worker: %w", err)
+	}
+	hook, err := historybackfill.NewActivationEnqueuer(historybitcoin.ActivationPlan(
+		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+	if err != nil {
+		return fmt.Errorf("compose Bitcoin history activation plan: %w", err)
+	}
+	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
+	return nil
+}
+
+// ActivationHook freezes H and enqueues an H-bounded history job inside the
+// wallet-allocation transaction, satisfying chains.ActivationHookProvider.
+func (c *bitcoinChain) ActivationHook() walletallocation.ActivationHook {
+	if c.bundle == nil || c.historyHook == nil {
+		return nil
+	}
+	return c.historyHook
+}
+
+// historyTask is the bounded import loop. Nil when no history lane exists, so a
+// deployment without one schedules nothing rather than polling an empty queue.
+//
+// It enrolls pre-cutover wallets as well as draining pages. Without that half,
+// only wallets allocated after this runtime was switched on ever reach
+// history_sync_status = 'completed', and every address that already existed is
+// silently excluded from consolidation for the life of the deployment — which on
+// Bitcoin means its coins are never swept into the treasury and therefore never
+// spendable by any withdrawal.
+func (c *bitcoinChain) historyTask() *tasks.Task {
+	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
+		return nil
+	}
+	cycle := c.historyWorker.Config().PollPeriod
+	networks := []uuid.UUID{c.historyNetworkID}
+	return &tasks.Task{
+		Name:       "canonical-bitcoin-history-" + c.historyNetworkID.String(),
+		Timeout:    c.cfg.HistoryTaskTimeout,
+		CycleDelay: &cycle,
+		Do: func(ctx context.Context) error {
+			return historybackfill.DrainWithEnrollment(
+				ctx, c.deps.DB, c.historyHook, c.historyWorker,
+				networks, c.enrollmentLimit())
+		},
+	}
+}
+
+// enrollmentLimit keeps the zero value usable: the env default only applies when
+// the process loaded configuration, and a directly constructed chain must not
+// silently enroll nothing.
+func (c *bitcoinChain) enrollmentLimit() int {
+	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
+		return c.cfg.ExistingWalletEnrollmentLimit
+	}
+	return 100
 }
 
 // buildSweepWorker composes the consolidation lane.
@@ -600,6 +767,9 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 			return err
 		},
 	})
+	if history := c.historyTask(); history != nil {
+		out = append(out, *history)
+	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
@@ -627,6 +797,9 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	expected := canonicalScannerTasks("bitcoin", networkID)
 	if c.ingester != nil {
 		expected = append(expected, "bitcoin-utxo-ingest-"+networkID)
+	}
+	if history := c.historyTask(); history != nil {
+		expected = append(expected, history.Name)
 	}
 	// Read from the lanes, never restated. See canonical_task_coverage.go for
 	// what restating cost the Tron lane.
@@ -666,7 +839,13 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 	}}
 }
 
-var _ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
+var (
+	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
+	// The scheduler and the allocation store discover these by type assertion,
+	// so a method that does not satisfy the interface is not a compile error —
+	// it is a chain whose history jobs are silently never enqueued.
+	_ ActivationHookProvider = (*bitcoinChain)(nil)
+)
 
 // canonicalReference is the CAIP-2 reference for the network this process runs.
 //
