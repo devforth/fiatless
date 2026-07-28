@@ -36,7 +36,15 @@ BEGIN
 END;
 $do$;
 
-LOCK TABLE public.evm_sweep_items,
+-- Sessions first, exactly as migrations 25, 30, 71 and 72 take them. A live
+-- queue writer holds chain policy in RowShare and then reaches into the
+-- execution tables through its insert trigger; a rollback that grabs an
+-- execution table before the session table closes that cycle and deadlocks
+-- instead of refusing. The concatenated rollback happens to be protected by
+-- whichever down runs first, but the production migrate-down job rolls back one
+-- migration at a time, and this body has to hold on its own.
+LOCK TABLE public.evm_sweep_sessions,
+           public.evm_sweep_items,
            public.evm_sweep_fee_reservations,
            public.evm_sweep_leg_executions IN SHARE ROW EXCLUSIVE MODE;
 
