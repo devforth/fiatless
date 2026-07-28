@@ -69,6 +69,21 @@ type ProtocolProfile struct {
 	// its contract have not drifted apart -- but as a hardcoded "evm:erc20:" it
 	// refused every Tron asset, silently, as "no eligible item".
 	TokenAssetKeyPrefix string
+	// FeePayerIsSeparate reports whether this chain's transactions name a fee
+	// payer independently of the accounts they act on.
+	//
+	// It is false on every account-model chain, where the address that signs is
+	// the address that pays, and true on Solana. Two things follow from it and
+	// nothing else in this package may assume either:
+	//
+	//   * a consolidation needs no funding leg, because the treasury can pay for
+	//     a transfer the deposit wallet authorises in one atomic transaction; and
+	//   * the sender canonical ingestion records is the FEE PAYER, so settling a
+	//     leg against its source address compares the wrong two addresses. That
+	//     failure is silent: it arrives as an ordinary settlement conflict, and a
+	//     lane that never settles looks exactly like a lane with nothing to
+	//     settle.
+	FeePayerIsSeparate bool
 }
 
 // validReplayFenceForProfile reports whether a derived chain id is right for
@@ -134,6 +149,39 @@ var TronProfile = ProtocolProfile{
 	TokenAssetKeyPrefix: "tron:trc20:",
 }
 
+// SolanaProfile is Solana: a base58 pubkey compared exactly, with a fee payer
+// named separately from the accounts a transaction acts on.
+//
+// The reference is Solana's CAIP-2 form -- the first 32 characters of the
+// cluster's genesis hash, per CAIP-30 -- and NOT the chain code, exactly as on
+// Tron. Both are base58 and they look interchangeable; a query given the wrong
+// one matches no network and sweeps nothing, silently.
+//
+// THE ADDRESS BAND STARTS AT 35, NOT 32. A 32-byte value base58-encodes to
+// 32..44 characters, so 32 is the mathematical floor, and it is the wrong one
+// here: it overlaps Tron's exactly-34, which would make "a malformed Tron
+// address" and "a Solana address" indistinguishable to every shape check in the
+// schema. Nothing this system stores is shorter than 35 anyway -- that needs a
+// pubkey's top 57 bits to be zero -- and the values that ARE shorter are the
+// '1'-padded system constants this lane must refuse regardless. The same literal
+// is what migration 86 puts in the database.
+//
+// The burn address is the incinerator rather than the all-zero pubkey. Both are
+// refused, but only one of them is refused by something other than the length
+// band, and BurnAddress holds exactly one value.
+var SolanaProfile = ProtocolProfile{
+	Namespace:           "solana",
+	ReferencePattern:    `^[1-9A-HJ-NP-Za-km-z]{32}$`,
+	AddressPattern:      `^[1-9A-HJ-NP-Za-km-z]{35,44}$`,
+	FoldAddressCase:     false,
+	CoinType:            501,
+	BurnAddress:         "1nc1nerator11111111111111111111111111111111",
+	ChainCodePattern:    `^(solana|solana-[a-z0-9-]+)$`,
+	CheckpointStream:    "live:solana:canonical:v1",
+	TokenAssetKeyPrefix: "solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:",
+	FeePayerIsSeparate:  true,
+}
+
 // sweepableStandardNames is every standard any supported family can sweep, for
 // the queries that scan across families and cannot narrow to one. It is a
 // superset check only: the per-family pairing is asserted separately, so a
@@ -151,15 +199,25 @@ func sweepableStandardNames() []models.AssetStandard {
 // non-native sweep plan must carry. A single fixed constant here was safe only
 // while one family existed.
 func tokenStandardFor(profile ProtocolProfile) models.AssetStandard {
-	if profile.Namespace == TronProfile.Namespace {
+	switch profile.Namespace {
+	case TronProfile.Namespace:
 		return models.AssetStandardTronTRC20
+	case SolanaProfile.Namespace:
+		// The ORIGINAL SPL Token Program only. Token-2022 is a different program
+		// with a different asset key, and its transfer hooks and transfer fees
+		// mean a swept amount is not necessarily the amount that arrives -- so it
+		// is deliberately not sweepable rather than swept on an assumption. See
+		// sweepableStandards, which refuses it by name.
+		return models.AssetStandardSolanaSPL
+	default:
+		return models.AssetStandardEVMERC20
 	}
-	return models.AssetStandardEVMERC20
 }
 
 var supportedProfiles = map[string]ProtocolProfile{
 	EIP155Profile.Namespace: EIP155Profile,
 	TronProfile.Namespace:   TronProfile,
+	SolanaProfile.Namespace: SolanaProfile,
 }
 
 // profileFor resolves a namespace to its profile. It fails closed: an unknown

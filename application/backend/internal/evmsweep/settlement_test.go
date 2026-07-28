@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,10 @@ func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
 		tronFolded  = "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t"
 		evmSource   = "0xab5801a7d398351b8be11c439e05c5b3259aec9b"
 		evmChecksum = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+
+		solanaTreasury = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+		solanaDeposit  = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+		solanaOther    = "So11111111111111111111111111111111111111112"
 	)
 
 	for _, test := range []struct {
@@ -29,6 +34,11 @@ func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
 		protocol string
 		sender   string
 		source   string
+		// feePayer is the leg's DESTINATION address. Every family whose signer
+		// pays its own fee ignores it; Solana is the one that does not, and
+		// leaving it blank there is what a caller that had not been updated would
+		// pass -- so the blank case is asserted too.
+		feePayer string
 		want     bool
 	}{
 		{
@@ -74,10 +84,53 @@ func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
 			protocol: "bip122", sender: tronSource, source: tronSource,
 			want: false,
 		},
+		{
+			// THE ONE THAT WOULD HAVE STRANDED EVERY SOLANA SWEEP.
+			//
+			// A Solana transaction names no sender. The decoder records message
+			// account zero -- the FEE PAYER -- and on a consolidation that is the
+			// treasury, not the deposit wallet whose tokens moved. Compared against
+			// the source these are two correct, different addresses, and the leg
+			// fails settlement as an ordinary conflict: hold active forever, item
+			// pinned on the address lane, and a lane that reports no work.
+			name:     "solana sender is the fee payer, which is the treasury",
+			protocol: SolanaProfile.Namespace,
+			sender:   solanaTreasury, source: solanaDeposit, feePayer: solanaTreasury,
+			want: true,
+		},
+		{
+			name:     "solana sender that is the source is not the fee payer",
+			protocol: SolanaProfile.Namespace,
+			sender:   solanaDeposit, source: solanaDeposit, feePayer: solanaTreasury,
+			want: false,
+		},
+		{
+			// A caller that was not updated passes nothing here. It must refuse,
+			// not fall back to comparing against an empty string -- which every
+			// non-empty sender would fail, quietly, in the same way.
+			name:     "solana with no fee payer supplied refuses",
+			protocol: SolanaProfile.Namespace,
+			sender:   solanaTreasury, source: solanaDeposit, feePayer: "",
+			want: false,
+		},
+		{
+			// Case is significant on base58, here as on Tron.
+			name:     "solana fee payer differing only in case is a different account",
+			protocol: SolanaProfile.Namespace,
+			sender:   strings.ToLower(solanaTreasury), source: solanaDeposit,
+			feePayer: solanaTreasury,
+			want:     false,
+		},
+		{
+			name:     "solana sender that is a third account",
+			protocol: SolanaProfile.Namespace,
+			sender:   solanaOther, source: solanaDeposit, feePayer: solanaTreasury,
+			want: false,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := sweepSettlementSenderMatches(
-				test.protocol, test.sender, test.source,
+				test.protocol, test.sender, test.source, test.feePayer,
 			); got != test.want {
 				t.Fatalf("sender match = %v, want %v", got, test.want)
 			}

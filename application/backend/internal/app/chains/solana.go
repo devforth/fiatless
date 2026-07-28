@@ -129,8 +129,29 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
 			Reference:    c.canonicalReference(),
 			Signer:       signer,
-			// No consolidation lane exists for Solana, so the capability stays
-			// false rather than describing one that cannot run.
+			// No consolidation WORKER is composed for Solana, so the capability
+			// stays false rather than describing a lane that cannot run.
+			//
+			// The database half now exists. Migration 86 makes the shared sweep
+			// tables admit a Solana identity — base58 addresses in every shape
+			// CHECK including evm_account_nonce_states, 64-byte signatures, a flat
+			// lamport fee mode, a native plan whose fee is NOT taken out of the
+			// balance it moves, a ten-byte SPL instruction, and, most importantly,
+			// acquire_evm_address_lane_lock: the mutex every reservation takes,
+			// which hard-refused this namespace before. internal/evmsweep carries
+			// a SolanaProfile, and internal/solanaoutbound builds and signs the
+			// two-signature consolidation transaction.
+			//
+			// What does NOT exist is the worker: balance observation, the planner,
+			// the reservation path, PrepareSolanaSignedAttempt, the broadcast and
+			// expiry loops. Nothing writes a Solana sweep row.
+			//
+			// Flipping this to true before that exists would be worse than leaving
+			// it false, and worse than the current absence. sweep_enabled is what
+			// every sweep candidate query keys on, so a true here advertises a
+			// capability with no claimant: sessions would be opened for Solana
+			// assets, items enrolled, and nothing would ever reserve or sign them
+			// — a lane reporting success on every tick and consolidating nothing.
 			SweepEnabled: false,
 		}, config)
 	if err != nil {
@@ -498,9 +519,12 @@ func (c *solanaChain) nodeURL() string {
 // mainnet Solana advertises deposit-only and says so truthfully rather than
 // queueing payouts no lane can claim.
 //
-// SPL is ingested but never withdrawable: solanaoutbound's claim query selects
-// asset.standard = 'native' alone, so an SPL withdrawal admitted here would sit
-// queued forever. Sweeping is absent because no consolidation lane exists.
+// Sweeping is absent because no consolidation WORKER is composed. Migration 86
+// makes the shared sweep schema admit a Solana identity and internal/evmsweep
+// carries a SolanaProfile, but a schema that would accept the rows is not a lane
+// that writes them — see the SweepEnabled note in Provision. Until that lane
+// exists a Solana treasury is never refilled, so the withdrawal capability above
+// is bounded by whatever the treasury was funded with out of band.
 func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil

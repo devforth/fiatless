@@ -42,6 +42,30 @@ func (s *KeySigner) Address() string {
 	return s.address
 }
 
+// SignMessage produces the raw ed25519 signature over a serialised transaction
+// message, which is what the consolidation builder needs and what the cluster
+// verifies.
+//
+// It is separate from Sign because the two lanes need different things from one
+// key. A withdrawal signs a whole transaction this type builds and pays for with
+// the same key. A consolidation is built with TWO signers — a treasury fee payer
+// and a deposit-wallet authority — and neither can build it alone, so the
+// building moves out and only this stays. Both go through the same
+// solana.PrivateKey, so there is one key-handling path and not two.
+func (s *KeySigner) SignMessage(message []byte) ([]byte, error) {
+	if s == nil || len(s.key) == 0 {
+		return nil, ErrInvalidSigner
+	}
+	if len(message) == 0 {
+		return nil, fmt.Errorf("%w: refusing to sign an empty message", ErrInvalidSigner)
+	}
+	signature, err := s.key.Sign(message)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSigner, err)
+	}
+	return append([]byte(nil), signature[:]...), nil
+}
+
 // AssociatedTokenAccount is the account that holds one mint's balance for one
 // owner. It is DERIVED, never chosen: the same (owner, mint) always yields the
 // same address, on the cluster and here.
@@ -177,4 +201,7 @@ func (s *KeySigner) tokenAccount(owner, mint, claimed string) (solana.PublicKey,
 	return solana.MustPublicKeyFromBase58(derived), nil
 }
 
-var _ Signer = (*KeySigner)(nil)
+var (
+	_ Signer      = (*KeySigner)(nil)
+	_ SweepSigner = (*KeySigner)(nil)
+)

@@ -128,6 +128,10 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 				state.Intent.Protocol,
 				candidate.TransactionSender,
 				state.Execution.SourceAddress,
+				// The leg's destination. On every family whose fee payer is the
+				// signer this argument is ignored; on Solana it is the treasury,
+				// which is both the fee payer and where the money is going.
+				state.Execution.DestinationAddress,
 			) {
 			return ErrSweepSettlementConflict
 		}
@@ -213,12 +217,43 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 // here with one means the intent's family and this package's profiles have
 // drifted apart, and guessing the fold at that point is guessing which of two
 // different addresses the money went to.
-func sweepSettlementSenderMatches(protocol, sender, source string) bool {
+//
+// # Which address the sender IS
+//
+// On an account-model chain the address that signs is the address that pays, so
+// the canonical sender is the leg's source and comparing the two is a real
+// custody proof.
+//
+// On Solana it is not. internal/chainsync/solana's decoder records message
+// account zero -- the FEE PAYER -- as sender_address, deliberately, because a
+// Solana transaction names no sender: it has a fee payer and a set of per-account
+// deltas. On a consolidation the fee payer is the TREASURY, so comparing it to
+// the deposit wallet compares two addresses that are correct and different, and
+// every Solana sweep would fail settlement as an ordinary conflict: the hold
+// stays active, the item stays reserved, its address stays off the lane, and the
+// lane reports no work rather than an error.
+//
+// So the family decides which address to expect, and feePayer is the leg's
+// destination, which on a consolidation IS the treasury. It is a separate
+// parameter rather than derived here because this function has no row to read it
+// from, and defaulting it would silently accept whichever address the caller
+// happened to pass.
+func sweepSettlementSenderMatches(protocol, sender, source, feePayer string) bool {
 	profile, err := sweepIntentProfile(protocol)
 	if err != nil {
 		return false
 	}
-	return profile.sameAddress(strings.TrimSpace(sender), source)
+	expected := source
+	if profile.FeePayerIsSeparate {
+		expected = feePayer
+	}
+	// An empty expectation would make the comparison meaningless rather than
+	// strict: chain_transactions only CHECKs that the trimmed sender is
+	// non-empty, so nothing downstream would notice.
+	if strings.TrimSpace(expected) == "" {
+		return false
+	}
+	return profile.sameAddress(strings.TrimSpace(sender), expected)
 }
 
 // sweepIntentProfile resolves an evm_sweep_signed_transaction_intents.protocol

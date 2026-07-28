@@ -169,9 +169,19 @@ var sweepableStandards = map[models.AssetStandard]map[string]bool{
 	models.AssetStandardNative: {
 		EIP155Profile.Namespace: true,
 		TronProfile.Namespace:   true,
+		SolanaProfile.Namespace: true,
 	},
 	models.AssetStandardEVMERC20:  {EIP155Profile.Namespace: true},
 	models.AssetStandardTronTRC20: {TronProfile.Namespace: true},
+	models.AssetStandardSolanaSPL: {SolanaProfile.Namespace: true},
+	// models.AssetStandardSolanaToken2022 is DELIBERATELY absent. Token-2022
+	// supports transfer hooks and a transfer fee, so the amount that arrives is
+	// not necessarily the amount that was sent -- and a consolidation plan is
+	// built from the amount it expects to move. Sweeping it would need the fee
+	// configuration read from the mint and priced into the plan; refusing it by
+	// omission is the honest answer until that exists, and it fails at policy
+	// validation with the standard named rather than at settlement with a
+	// shortfall nobody can attribute.
 }
 
 func (p AssetPolicy) validateAsset(standard models.AssetStandard, decimals *int) error {
