@@ -908,7 +908,15 @@ func (custody executionCustodyRow) identity(
 		DerivationPath:  storedPath,
 		SourceAddress:   signingAddress,
 	}
-	if !validSourceSignerIdentity(identity) {
+	// The family comes from the custody row's own runtime identity, never from
+	// the shape of the values: readExecutionCustody already resolved the profile
+	// to decide whether a replay fence should be present at all, and asking a
+	// second source here is how the two drift apart.
+	profile, err := profileFor(custody.Namespace)
+	if err != nil {
+		return SourceSignerIdentity{}, ErrCustodyIdentity
+	}
+	if !validSourceSignerIdentity(profile, identity) {
 		return SourceSignerIdentity{}, ErrInvalidSourceSignerIdentity
 	}
 	return identity, nil

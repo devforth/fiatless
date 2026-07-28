@@ -42,7 +42,16 @@ func TestMain(m *testing.M) {
 // while returning no rows and writing nothing.
 func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	worker := &TronSweepWorker{store: &Store{db: db}, blockchainID: uuid.New()}
+	// networkIDs, not just blockchainID: the constructor always sets both, and
+	// QueueTronSweepSessions now closes finished sessions first — which is a
+	// third raw query, and one that silently does nothing when handed an empty
+	// network list.
+	network := uuid.New()
+	worker := &TronSweepWorker{
+		store:        &Store{db: db},
+		blockchainID: network,
+		networkIDs:   []uuid.UUID{network},
+	}
 
 	candidate, found, err := worker.nextReservableItem(t.Context())
 	if err != nil {

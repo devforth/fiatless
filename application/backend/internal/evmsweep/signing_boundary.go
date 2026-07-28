@@ -214,7 +214,11 @@ func SignPersistedTransfer(
 	nonce uint64,
 	resolved ResolvedSourceSigner,
 ) (SignedPersistedTransfer, error) {
-	if !validSourceSignerIdentity(identity) {
+	// EIP155Profile by name, not by lookup: this function builds an
+	// evmoutbound.Request and signs it with an EVM key, so it is the EVM family
+	// by construction and a profile parameter would only invite a caller to pass
+	// a different one.
+	if !validSourceSignerIdentity(EIP155Profile, identity) {
 		return SignedPersistedTransfer{}, ErrInvalidSourceSignerIdentity
 	}
 	if !validResolvedSourceSigner(resolved, identity.SourceAddress) {
@@ -239,15 +243,40 @@ func SignPersistedTransfer(
 	}, nil
 }
 
-func validSourceSignerIdentity(identity SourceSignerIdentity) bool {
+// validSourceSignerIdentity checks a frozen custody identity against the family
+// it belongs to.
+//
+// # Why the profile is a parameter
+//
+// It used to demand `EIP155ChainID > 0` and a lowercase 0x address, both of
+// which are false for every Tron identity that exists. Migrations 34-36 made the
+// sweep tables chain-neutral and readExecutionCustody learned the family rule
+// (`(ChainID > 0) == (namespace is eip155)`), but this last gate kept the EVM
+// assumption — so every Tron sweep signing attempt was refused here, as
+// ErrExecutionSigning, after the reservation had already taken a fee hold and a
+// node round trip. The lane ran its full schedule, planned, reserved, and swept
+// nothing, forever.
+//
+// It was invisible for the usual reason: the failure arrives as an ordinary
+// worker error, and a lane that refuses every leg looks exactly like a lane with
+// nothing to sign.
+//
+// Both rules are now asked of the profile. On EIP-155 the answers are identical
+// to the old literals — validReplayFenceForProfile returns `chainID > 0`, and
+// EIP155Profile.canonicalStoredAddress is canonicalLowerSweepAddress plus a burn
+// -address refusal — so nothing about the EVM path moves.
+func validSourceSignerIdentity(
+	profile ProtocolProfile,
+	identity SourceSignerIdentity,
+) bool {
 	if !identity.Role.valid() ||
 		identity.ProjectID == uuid.Nil || identity.BlockchainID == uuid.Nil ||
 		identity.EVMSweepItemID == uuid.Nil || identity.DepositWalletID == uuid.Nil ||
 		identity.WalletID == uuid.Nil || identity.WalletMetaID == uuid.Nil ||
-		identity.EIP155ChainID <= 0 ||
+		!validReplayFenceForProfile(profile, identity.EIP155ChainID) ||
 		identity.CoinType >= firstHardenedSweepBIP32Index ||
 		identity.WalletIndex >= firstHardenedSweepBIP32Index ||
-		!canonicalLowerSweepAddress(identity.SourceAddress) {
+		!profile.canonicalStoredAddress(identity.SourceAddress) {
 		return false
 	}
 	// The treasury is the main wallet, which is index 0 by construction. A

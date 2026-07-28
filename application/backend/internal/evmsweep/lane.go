@@ -363,9 +363,10 @@ func (w *SweepWorker) QueueSessions(ctx context.Context) error {
 // what decides that, and a selector that stopped matching would leave every
 // other sweep test green while the lane silently swept each asset once.
 //
-// Tron keeps its own opener (QueueTronSweepSessions): it shares the selector but
-// has no completion writer yet, so folding the two would change that lane's
-// behaviour silently.
+// Tron keeps its own opener (QueueTronSweepSessions) because the two lanes sweep
+// different asset standards; it now closes finished sessions through the same
+// CompleteFinishedSessions call, so neither lane can sweep an address once and
+// never again.
 func (s *Store) QueueDueEVMSessions(
 	ctx context.Context, owner string, blockchainIDs []uuid.UUID,
 ) error {

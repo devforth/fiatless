@@ -31,11 +31,18 @@ type SweepSettlementResult struct {
 	ExecutionID        uuid.UUID
 	ChainTransactionID uuid.UUID
 	Linked             bool
-	Settled            bool
+	// Settled means this pass reached a terminal ACCOUNTING decision for the
+	// leg: the fee it really burned is charged and the hold is answered for. It
+	// does NOT mean the sweep delivered — read Failed for that.
+	Settled bool
 	// ItemSettled reports that this was the LAST leg of its plan: the fee hold
 	// closed and the sweep item reached its terminal status, which is what
 	// releases the source address for a later session.
 	ItemSettled bool
+	// Failed reports that the chain executed this leg and REFUSED it. The fee
+	// was still burned and is still charged; nothing was swept, the leg is
+	// parked for an operator, and no dependent leg is unlocked.
+	Failed bool
 }
 
 // SettleNextCanonicalSweep links one broadcast sweep leg to the canonical
@@ -143,8 +150,28 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if err := confirmSweepNonceAllocation(tx, state, now); err != nil {
 			return err
 		}
-		if err := markSweepExecutionSettled(tx, state, now); err != nil {
-			return err
+		// THE VERDICT, finally read. `transaction.succeeded IS NOT NULL` in the
+		// claim above says the scanner REACHED a verdict; it says nothing about
+		// what the verdict was, and IS NOT NULL is true for FALSE. A Tron
+		// REVERT/OUT_OF_ENERGY therefore reached exactly this line and was marked
+		// `settled` — which on a two-leg TRC-20 plan is the signal
+		// gasTopUpLegSettled reads to release the token leg. The token transfer
+		// would then be signed against a source address the failed top-up never
+		// funded, spend a second fee out of the same hold, and fail as well.
+		//
+		// The claim predicate is deliberately unchanged. Narrowing it to
+		// `succeeded = TRUE` would make every failed leg unclaimable and therefore
+		// stranded: hold active forever, item pinned on the address lane, session
+		// unable to complete, and the whole asset silently unsweepable.
+		if candidate.TransactionSucceeded {
+			if err := markSweepExecutionSettled(tx, state, now); err != nil {
+				return err
+			}
+		} else {
+			if err := parkFailedSweepExecution(tx, state, now); err != nil {
+				return err
+			}
+			result.Failed = true
 		}
 		consumed, err := consumeSweepFeeHold(tx, state, posting.ID, now)
 		if err != nil {
@@ -554,6 +581,64 @@ func markSweepItemSettled(
 		state.Session.ProjectID, state.Session.BlockchainID)
 	if result.Error != nil {
 		return fmt.Errorf("settle EVM sweep item: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrSweepSettlementConflict
+	}
+	return nil
+}
+
+// sweepExecutionFailedReason is what an operator reads on a parked leg. It is
+// the same code the withdrawal lanes use for the identical chain verdict
+// (tronoutbound, xrploutbound, solanaoutbound), so one search finds every
+// landed-but-failed money path rather than one per lane.
+//
+// ck_evm_sweep_leg_executions_terminal_shape requires a non-blank reason and a
+// request timestamp for `operator_attention`, which is the schema saying a
+// parked row must state why it was parked.
+const sweepExecutionFailedReason = "protocol_execution_failed"
+
+// parkFailedSweepExecution is the terminal for a leg the chain executed and
+// REFUSED: included in a block, charged in full, delivering nothing.
+//
+// `operator_attention` rather than a new status, because the schema already
+// admits exactly this shape and has since migration 36 — the parked arm of
+// assert_evm_sweep_execution_parent_consistency accepts a planned session, an
+// item that is reserved or settled, and a hold that is active or consumed,
+// which is every combination a failed leg can leave behind:
+//
+//   - a single-leg plan charges its only fee, so the hold consumes and the item
+//     settles; the address leaves the lane and a later deposit sweeps again.
+//   - the token leg of a two-leg plan charges the second of two fees, same
+//     ending, with its already-settled top-up beside it.
+//   - the TOP-UP leg of a two-leg plan charges one of two, so the hold stays
+//     active and the item stays reserved. That is the case a human has to own:
+//     the treasury paid for gas that was never delivered, and the token leg is
+//     not unlocked because gasTopUpLegSettled counts `settled` and this is not
+//     it.
+//
+// `failed` is deliberately NOT used. Migration 36 refuses it outright for a
+// nonce-bearing execution ('nonce-bearing EVM sweep execution cannot be failed
+// or cancelled'), and the parent barrier treats `failed` as a leg that never
+// reached the chain — which is the opposite of what happened here.
+func parkFailedSweepExecution(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_leg_executions
+		   SET status = 'operator_attention',
+		       attention_reason_code = '`+sweepExecutionFailedReason+`',
+		       attention_requested_at = ?, updated_at = ?
+		 WHERE id = ? AND evm_sweep_item_id = ? AND session_id = ?
+		   AND project_id = ? AND blockchain_id = ?
+		   AND status = 'broadcast'
+	`, now, now, state.Execution.ExecutionID, state.Item.ItemID,
+		state.Session.SessionID, state.Session.ProjectID,
+		state.Session.BlockchainID)
+	if result.Error != nil {
+		return fmt.Errorf("park the failed EVM sweep leg execution: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrSweepSettlementConflict

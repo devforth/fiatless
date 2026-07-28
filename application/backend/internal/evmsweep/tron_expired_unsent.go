@@ -23,26 +23,39 @@ const tronExpiredUnsentCandidateWindow = 20
 const (
 	tronExpiredUnsentSkipReason    = "expired_unsent"
 	tronExpiredUnsentReleaseReason = "expired_without_inclusion"
+	// tronExpiredUnsentParkReason is what an operator reads on a leg the expiry
+	// lane selected and then could not terminalise. It names the disagreement
+	// rather than the symptom, because the row itself is not necessarily broken:
+	// the SELECT and the trigger simply do not agree about it.
+	tronExpiredUnsentParkReason = "expiry_proof_refused"
 )
 
 // ErrNoExpiredUnsentExecution reports that nothing is eligible for the exit.
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
 
-// TerminaliseExpiredUnsent releases one NATIVE sweep whose signed bytes provably
-// cannot be included.
+// TerminaliseExpiredUnsent releases one sweep whose signed bytes provably cannot
+// be included, TRX or TRC-20.
 //
-// # TRC-20 is deliberately out of scope
+// # How the two-leg TRC-20 flow is accounted
 //
 // A two-leg TRC-20 plan shares ONE fee hold across its gas top-up and its token
-// transfer. If the token leg expires unsent after the top-up settled, part of
-// that hold has really been spent -- the treasury funded the source -- and part
-// has not. Releasing the whole hold, which is what the writes below do, would
-// credit the project for money that already left. Splitting it correctly is an
-// accounting decision with its own schema needs, not something to improvise
-// here, so the candidate query excludes ERC-20-plan executions outright and a
-// TRC-20 sweep that expires unsent currently holds its reservation until an
-// operator intervenes. That is the conservative direction: a stuck hold
-// understates a balance, whereas a wrong release overstates it.
+// transfer, so when the token leg expires unsent after the top-up settled, part
+// of that hold has really been spent and part has not. This used to be the
+// reason ERC-20 plans were excluded outright, and the reasoning was wrong about
+// one thing: the hold is a RESERVATION, not the money. What the top-up really
+// spent is the network_fee posting canonical ingestion wrote, linked to this
+// hold by an immutable evm_sweep_fee_settlements row, and neither is touched by
+// releasing the reservation around them. Releasing credits the project for
+// nothing it did not still have.
+//
+// What the exclusion did cost was real: the hold stayed `active` forever, so
+// migration 61 refused to complete the session, so uq_evm_sweep_sessions_active_
+// asset refused a second session, so the ASSET stopped being swept — for every
+// other wallet too, on one wedged TRC-20 item, silently.
+//
+// The narrowing that remains is per-leg, not per-family: this exit fires only
+// when every OTHER leg on the same hold has already settled, so the expiring leg
+// is the last one and nothing still in flight is being terminalised around.
 //
 // # What this exists to prevent
 //
@@ -83,13 +96,14 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 		return uuid.Nil, errors.New("invalid expired-unsent terminalisation request")
 	}
 
-	var executionID uuid.UUID
+	var executionID, itemID, blockchainID uuid.UUID
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, err := claimExpiredUnsentCandidate(tx, blockchainIDs)
 		if err != nil {
 			return err
 		}
 		executionID = candidate.ExecutionID
+		itemID, blockchainID = candidate.ItemID, candidate.BlockchainID
 
 		// 1. The execution. All three lease columns must go NULL in the same
 		// statement: ck_evm_sweep_leg_executions_lease requires that for any
@@ -167,9 +181,68 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 		return nil
 	})
 	if err != nil {
-		return uuid.Nil, normalizeExecutionError(err)
+		normalized := normalizeExecutionError(err)
+		if errors.Is(normalized, ErrExecutionConflict) && executionID != uuid.Nil {
+			return executionID, s.parkUnterminalisableExpiry(
+				ctx, executionID, itemID, blockchainID, normalized,
+			)
+		}
+		return uuid.Nil, normalized
 	}
 	return executionID, nil
+}
+
+// parkUnterminalisableExpiry is the exit's own exit.
+//
+// claimExpiredUnsentCandidate selects only rows protect_evm_sweep_leg_execution
+// should accept, so a refusal means the selector and the trigger DISAGREE about
+// this row. Retrying cannot resolve that: the selector will pick the same row on
+// the next tick, offer the same writes, and be refused again — and while it
+// spins, every other expired hold on the network waits behind it, understating
+// its project's balance with nothing but a repeating log line to say so. The
+// candidate window bounds how often the poison row is chosen; it does nothing
+// about how long it lives.
+//
+// So one refusal is enough evidence. The row goes to `operator_attention`, which
+// the parked arm of assert_evm_sweep_execution_parent_consistency already admits
+// beside a reserved item and an active hold — no money moves, the hold is not
+// released on a proof that failed, and the lane is free. A concurrent worker is
+// NOT what this catches: the candidate select takes FOR UPDATE ... SKIP LOCKED,
+// so a contended row is skipped rather than conflicted.
+//
+// It runs in its own transaction because the one that failed is already rolled
+// back, and it reports the ORIGINAL conflict: the park is how the lane survives
+// the disagreement, not a reason to call the tick a success.
+func (s *ExecutionStore) parkUnterminalisableExpiry(
+	ctx context.Context,
+	executionID, itemID, blockchainID uuid.UUID,
+	cause error,
+) error {
+	result := s.db.WithContext(ctx).Exec(`
+		UPDATE evm_sweep_leg_executions
+		   SET status = 'operator_attention',
+		       attention_reason_code = ?,
+		       attention_requested_at = clock_timestamp(),
+		       lease_owner = NULL,
+		       lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND evm_sweep_item_id = ? AND blockchain_id = ?
+		   AND status IN ('signing','broadcast','reconciliation_required')
+	`, tronExpiredUnsentParkReason, executionID, itemID, blockchainID)
+	if result.Error != nil {
+		return fmt.Errorf(
+			"park the unterminalisable expired-unsent sweep %s (%w): %w",
+			executionID, cause, result.Error,
+		)
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf(
+			"the unterminalisable expired-unsent sweep %s could not be parked: %w",
+			executionID, cause,
+		)
+	}
+	return cause
 }
 
 type expiredUnsentCandidate struct {
@@ -204,7 +277,50 @@ func claimExpiredUnsentCandidate(
 	// ponytail: bounds the blast radius, does not quarantine the row. A durable
 	// per-execution attempt counter is the real fix and needs a schema change.
 	var candidates []expiredUnsentCandidate
-	result := tx.Raw(`
+	result := tx.Raw(expiredUnsentCandidateSQL(),
+		blockchainIDs, TronProfile.CheckpointStream,
+		tronExpiredUnsentCandidateWindow).Scan(&candidates)
+	if result.Error != nil {
+		return expiredUnsentCandidate{}, fmt.Errorf(
+			"select an expired-unsent sweep execution: %w", result.Error,
+		)
+	}
+	if result.RowsAffected == 0 || len(candidates) == 0 {
+		return expiredUnsentCandidate{}, ErrNoExpiredUnsentExecution
+	}
+	candidate := candidates[0]
+	if len(candidates) > 1 {
+		// Deterministic within a transaction and spread across ticks: the
+		// database clock's nanoseconds are as good a source as any here, and
+		// unlike math/rand it needs no seeding decision.
+		var offset int64
+		if err := tx.Raw(
+			`SELECT (EXTRACT(MICROSECONDS FROM clock_timestamp())::bigint % ?)`,
+			int64(len(candidates)),
+		).Scan(&offset).Error; err == nil && offset >= 0 &&
+			offset < int64(len(candidates)) {
+			candidate = candidates[offset]
+		}
+	}
+	if candidate.ExecutionID == uuid.Nil {
+		return expiredUnsentCandidate{}, ErrNoExpiredUnsentExecution
+	}
+	if candidate.ItemID == uuid.Nil || candidate.FeeReservationID == uuid.Nil ||
+		candidate.BlockchainID == uuid.Nil {
+		return expiredUnsentCandidate{}, ErrExecutionConflict
+	}
+	return candidate, nil
+}
+
+// expiredUnsentCandidateSQL is the selector, hoisted so a test can read the
+// exact predicate the store issues.
+//
+// A parse test cannot tell a correct predicate from one that matches nothing,
+// and "nothing eligible" is this exit's ordinary answer -- so a wrong join here
+// reads as a healthy lane with no expired holds while every wedged hold sits
+// active forever. The text is therefore asserted directly.
+func expiredUnsentCandidateSQL() string {
+	return `
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
 		       execution.blockchain_id,
@@ -228,21 +344,27 @@ func claimExpiredUnsentCandidate(
 		   AND reservation.status = 'active'
 		 WHERE execution.blockchain_id IN ?
 		   AND execution.status IN ('signing','broadcast','reconciliation_required')
-		   -- NATIVE PLANS ONLY, deliberately.
+		   -- THE LAST LEG ON THIS HOLD, whichever family it belongs to.
 		   --
 		   -- The four writes below mark the ITEM skipped and release the WHOLE
-		   -- fee hold. On a two-leg TRC-20 plan that is wrong in a way no code
-		   -- here can paper over: the hold covers both legs, and if the gas
-		   -- top-up already settled then part of it has genuinely been spent
-		   -- while the token leg's part has not. Releasing all of it credits the
-		   -- project for money that left the treasury.
+		   -- fee hold, which ends the plan. That is only true if nothing else on
+		   -- the plan is still live: a sibling leg mid-flight would be
+		   -- terminalised out from under itself, and the parent consistency
+		   -- barrier would refuse the commit anyway, so the worker would retry
+		   -- the same row forever and never reach a hold it could release.
 		   --
-		   -- Selecting such a row would also starve the lane: the parent
-		   -- consistency barrier refuses these writes at COMMIT, so the worker
-		   -- would retry the same row forever and never reach a native hold it
-		   -- could release. Excluding them here is what keeps the exit live.
-		   AND execution.native_plan_id IS NOT NULL
-		   AND execution.erc20_plan_id IS NULL
+		   -- 'settled' is the only accepted sibling state. A settled leg's spend
+		   -- is already immutable in evm_sweep_fee_settlements and its own arm of
+		   -- the parent barrier admits the skipped item beside it (migration 81);
+		   -- anything else -- queued, signing, broadcast, parked -- is either
+		   -- still moving or already a human's problem.
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM evm_sweep_leg_executions AS sibling
+		        WHERE sibling.fee_reservation_id = execution.fee_reservation_id
+		          AND sibling.id <> execution.id
+		          AND sibling.status <> 'settled'
+		   )
 		   -- The expiration has passed: the definitive no-send proof.
 		   AND sidecar.expiration <= clock_timestamp()
 		   -- Nothing in flight whose outcome this transaction does not own.
@@ -290,36 +412,5 @@ func claimExpiredUnsentCandidate(
 		 ORDER BY sidecar.expiration, execution.id
 		 FOR UPDATE OF execution SKIP LOCKED
 		 LIMIT ?
-	`, blockchainIDs, TronProfile.CheckpointStream,
-		tronExpiredUnsentCandidateWindow).Scan(&candidates)
-	if result.Error != nil {
-		return expiredUnsentCandidate{}, fmt.Errorf(
-			"select an expired-unsent sweep execution: %w", result.Error,
-		)
-	}
-	if result.RowsAffected == 0 || len(candidates) == 0 {
-		return expiredUnsentCandidate{}, ErrNoExpiredUnsentExecution
-	}
-	candidate := candidates[0]
-	if len(candidates) > 1 {
-		// Deterministic within a transaction and spread across ticks: the
-		// database clock's nanoseconds are as good a source as any here, and
-		// unlike math/rand it needs no seeding decision.
-		var offset int64
-		if err := tx.Raw(
-			`SELECT (EXTRACT(MICROSECONDS FROM clock_timestamp())::bigint % ?)`,
-			int64(len(candidates)),
-		).Scan(&offset).Error; err == nil && offset >= 0 &&
-			offset < int64(len(candidates)) {
-			candidate = candidates[offset]
-		}
-	}
-	if candidate.ExecutionID == uuid.Nil {
-		return expiredUnsentCandidate{}, ErrNoExpiredUnsentExecution
-	}
-	if candidate.ItemID == uuid.Nil || candidate.FeeReservationID == uuid.Nil ||
-		candidate.BlockchainID == uuid.Nil {
-		return expiredUnsentCandidate{}, ErrExecutionConflict
-	}
-	return candidate, nil
+	`
 }

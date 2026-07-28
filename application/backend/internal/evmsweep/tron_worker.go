@@ -400,12 +400,29 @@ func tronSweepReservationToken(itemID uuid.UUID) uuid.UUID {
 	return sweepReservationToken(itemID, "tron-sweep-reservation:1")
 }
 
-// QueueTronSweepSessions opens one sweep session per project holding swept
-// balances on this network, and is a no-op for a project that already has an
-// open one.
+// QueueTronSweepSessions closes every finished Tron sweep session and then opens
+// one per project/asset holding sweepable balances on this network. It is a
+// no-op for a project/asset that already has an open one.
+//
+// # Why the completion call is here and not optional
+//
+// sweepSessionCandidates requires `completed_at IS NULL`, and migration 61's
+// uq_evm_sweep_sessions_active_asset admits one open session per
+// (project, blockchain, asset). Nothing on the Tron path ever wrote completed_at
+// — CompleteFinishedSessions had exactly one caller, QueueDueEVMSessions — so
+// Tron kept the pre-migration-61 behaviour: the first tick enrolled the wallets
+// that existed at that instant (planning_cutoff_at is frozen at creation) and
+// every wallet and every later deposit was invisible to sweeping forever.
+//
+// Silently, and worse than silently: the lane looked FIXED. The shared selector
+// had grown the completed_at predicate, so a reader checking whether Tron
+// repeats found the right SQL and the wrong lane.
 func (w *TronSweepWorker) QueueTronSweepSessions(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidTronSweepWorker
+	}
+	if _, err := w.store.CompleteFinishedSessions(ctx, w.networkIDs); err != nil {
+		return err
 	}
 	candidates, err := sweepSessionCandidates(
 		ctx, w.store.db, w.networkIDs, tronSweepStandards,

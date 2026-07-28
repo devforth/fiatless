@@ -469,6 +469,11 @@ func broadcastEvidenceFixture(
 			DerivationPath:       identity.DerivationPath,
 			WalletDerivationPath: identity.DerivationPath,
 			TokenContractAddress: tokenContract, ChainID: identity.EIP155ChainID,
+			// The family, which readExecutionCustody reads from
+			// chain_runtime_identities and this hand-built row used to omit. The
+			// signing identity is now validated against its own family's rules,
+			// so a blank namespace is a refusal rather than an implied 'eip155'.
+			Namespace: EIP155Profile.Namespace,
 		},
 		NonceState: sweepBroadcastNonceStateRow{
 			ID: nonceStateID, BlockchainID: identity.BlockchainID,

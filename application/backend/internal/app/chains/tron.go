@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -64,6 +66,10 @@ type tronConfig struct {
 	// lane over the shared machinery in chainsync/scan, and the legacy block
 	// parser must not also run: two writers on one network would double-count.
 	Canonical tronruntime.Config
+	// CanonicalConfirmationsApproved is the operator restating, by value, the
+	// confirmation depth mainnet is allowed to seed. See
+	// requireApprovedTronConfirmations for why a restatement and not a boolean.
+	CanonicalConfirmationsApproved int64 `env:"TRON_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
 
 	// Outbound is the durable Tron withdrawal lane. It requires the canonical
 	// runtime, because an accepted send is settled by the canonical scanner and
@@ -124,6 +130,15 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
+	// Before the dial, never after: NewTronClient attaches the API key to every
+	// call as gRPC metadata, so a client built on an insecure channel has already
+	// decided to put the credential on the wire.
+	if err := tronTransportGate(
+		c.cfg.Mode, c.nodeAddress(), c.cfg.NodeTLS, c.cfg.NodeAPIKey,
+	); err != nil {
+		return false, err
+	}
+
 	grpcClient, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
 	if err != nil {
 		return false, fmt.Errorf("create tron grpc client: %w", err)
@@ -154,6 +169,12 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	if c.node == nil {
 		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
+	}
+	if err := requireApprovedTronConfirmations(
+		c.cfg.Mode, c.cfg.Canonical.RequiredConfirmations,
+		c.cfg.CanonicalConfirmationsApproved,
+	); err != nil {
+		return err
 	}
 	config := c.cfg.Canonical
 	if config.Owner == "" {
@@ -639,6 +660,130 @@ var (
 	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
 )
+
+// tronSolidifiedConfirmations is Tron's own solidification depth: the SR set
+// signs a block solid after 19 confirmations, and below that a block can still
+// be forked away by consensus rather than by an incident.
+//
+// It is the floor an operator may approve, not a default. 19 is also the number
+// the pinned back-office regression renders (5 / 19, 14 remaining) — that value
+// is read from chain_transactions and is untouched by this gate, which refuses
+// at COMPOSITION time and writes nothing.
+const tronSolidifiedConfirmations = 19
+
+// requireApprovedTronConfirmations refuses a mainnet Tron runtime whose
+// confirmation depth nobody approved.
+//
+// TRON_CANONICAL_CONFIRMATIONS carries `default=25`, and provisioning seeds that
+// number into an IMMUTABLE confirmation-policy revision on first run. A default
+// is exactly the wrong shape for that: the one number deciding when Tron money
+// is treated as final would be chosen by whoever wrote the struct tag, on a
+// deployment that never mentioned Tron confirmations at all, and could not be
+// corrected in place afterwards.
+//
+// The approval is a RESTATEMENT of the value rather than a boolean for the same
+// reason. An operator who sets TRON_CANONICAL_CONFIRMATIONS_APPROVED=true and
+// then someone else raises or lowers the depth has approved a number they never
+// saw; requiring the two to agree makes the approval false the moment the policy
+// moves. Testnet is unaffected — a wrong depth there costs a re-provision, not
+// money.
+func requireApprovedTronConfirmations(mode config.Mode, required, approved int64) error {
+	if mode != config.ModeMainnet {
+		return nil
+	}
+	if approved <= 0 {
+		return fmt.Errorf(
+			"mainnet TRON_CANONICAL_ENABLED requires an explicit "+
+				"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d restating "+
+				"TRON_CANONICAL_CONFIRMATIONS; refusing to seed an immutable "+
+				"confirmation policy no operator approved", required)
+	}
+	if approved != required {
+		return fmt.Errorf(
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d does not match "+
+				"TRON_CANONICAL_CONFIRMATIONS=%d: the approval must restate the "+
+				"depth actually seeded, and the policy revision is immutable once "+
+				"written", approved, required)
+	}
+	if required < tronSolidifiedConfirmations {
+		return fmt.Errorf(
+			"TRON_CANONICAL_CONFIRMATIONS=%d is below Tron's solidification depth "+
+				"of %d: a block that shallow can still be forked away by consensus, "+
+				"so mainnet may not treat it as confirmed",
+			required, tronSolidifiedConfirmations)
+	}
+	return nil
+}
+
+// tronTransportGate refuses the two gRPC transports that leak.
+//
+// # The credential, in every mode
+//
+// NewTronClient attaches TRON-PRO-API-KEY to every unary call as gRPC metadata.
+// On an insecure channel that is HTTP/2 cleartext: the key is readable by
+// anything on the path, and a stolen provider key is billable, rate-limitable
+// and attributable to this deployment. There is no mode in which that is
+// acceptable, and there is no deployment that needs it — a self-hosted node on a
+// private link does not issue TronGrid keys. So the answer is a refusal rather
+// than dropping the header silently, which would look like a working deployment
+// until the provider started returning anonymous rate limits.
+//
+// # The channel, on public mainnet
+//
+// The default mainnet endpoint is grpc.trongrid.io:50051, plaintext, with
+// TRON_NODE_TLS defaulting to false. Every signed sweep and withdrawal this
+// process broadcasts would cross the public internet in the clear, where a path
+// observer sees the transaction before the network does and an active one can
+// drop or delay it. TLS is therefore required for a mainnet endpoint that is not
+// on this host or a private network — the same public/private split
+// httpclient.NewRestrictedTransport draws, decided here on the configured host
+// because this runs once at startup rather than per dial.
+//
+// The classification is deliberately literal: a hostname is treated as PUBLIC
+// unless it is loopback by name or a private/loopback IP literal. Resolving it
+// would make startup depend on DNS and would let a rebind answer the question
+// twice; guessing wrong in the safe direction only ever asks for TLS.
+func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey string) error {
+	if strings.TrimSpace(apiKey) != "" && !useTLS {
+		return errors.New(
+			"TRON_API_KEY is set with TRON_NODE_TLS=false: the key is sent as " +
+				"TRON-PRO-API-KEY metadata on every call and an insecure gRPC channel " +
+				"puts it on the wire in cleartext. Set TRON_NODE_TLS=true, or clear " +
+				"TRON_API_KEY if the node needs no credential")
+	}
+	if mode != config.ModeMainnet || useTLS || !publicTronEndpoint(address) {
+		return nil
+	}
+	return fmt.Errorf(
+		"mainnet Tron endpoint %q requires TRON_NODE_TLS=true: signed transactions "+
+			"would otherwise be broadcast over plaintext gRPC to a public host",
+		address)
+}
+
+// publicTronEndpoint reports whether a configured gRPC target is off-host. Only
+// a loopback name or a private/loopback IP literal counts as local; anything
+// else, including an unresolvable name, is treated as public.
+func publicTronEndpoint(address string) bool {
+	host := strings.TrimSpace(address)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") ||
+		strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return false
+	}
+	parsed, err := netip.ParseAddr(host)
+	if err != nil {
+		return true
+	}
+	parsed = parsed.Unmap()
+	return !parsed.IsLoopback() && !parsed.IsPrivate() &&
+		!parsed.IsLinkLocalUnicast() && !parsed.IsUnspecified()
+}
 
 // tronSweepHistoryGate refuses a consolidation lane whose wallets can never
 // become claimable.
