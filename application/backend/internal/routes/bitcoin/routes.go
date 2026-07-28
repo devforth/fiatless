@@ -12,7 +12,6 @@ import (
 	bitcoin_wallet "fiatless/pkg/blockchains/bitcoin/wallet"
 	"fiatless/pkg/utils"
 	"net/http"
-	"strings"
 
 	"github.com/ggicci/httpin"
 	"github.com/gorilla/mux"
@@ -45,7 +44,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/bitcoin").Subrouter()
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
-	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetBitcoinTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -92,41 +90,6 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	response := CreateWalletResponse{
 		Address: *wallet.GetAddress(),
 		TagID:   request.Payload.TagID,
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
-}
-
-func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*WithdrawRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	if err := routes.ValidateAmount(request.Payload.Amount); err != nil {
-		return err
-	}
-
-	// Validate the destination against the handler's configured network (the JSON
-	// body carries the address as a string; it is not pre-parsed against a
-	// hardcoded network).
-	toAddress, err := address.NewBitcoinAddressFromString(request.Payload.Address, h.network)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid bitcoin address", err)
-	}
-
-	result, err := h.wallets.Withdraw(toAddress, request.Payload.Amount)
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-	blockchainID := constants.GetBitcoinBlockchainID(h.network)
-	blockchain, err := h.repos.Blockchain.GetBlockchain(r.Context(), &models.Blockchain{ID: blockchainID})
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-	response := WithdrawResponse{
-		TransactionID: result.TransactionID,
-		ExplorerURL:   strings.Replace(blockchain.ExplorerURL, "{{tx_id}}", result.TransactionID, 1),
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, response)

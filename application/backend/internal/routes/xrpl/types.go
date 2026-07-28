@@ -17,21 +17,6 @@ type CreateWalletResponse struct {
 	TagID   string             `json:"tag_id,omitempty"`
 }
 
-type WithdrawRequestBody struct {
-	Address string `json:"address"`
-	Amount  string `json:"amount"`
-	Token   string `json:"token,omitempty"`
-}
-
-type WithdrawRequest struct {
-	Payload *WithdrawRequestBody `in:"body=json"`
-}
-
-type WithdrawResponse struct {
-	TransactionID string `json:"transaction_id"`
-	ExplorerURL   string `json:"explorer_url"`
-}
-
 type GetBalanceRequest struct {
 	Address string `in:"path=address"`
 }

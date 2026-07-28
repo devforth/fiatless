@@ -11,11 +11,9 @@ import (
 	tron_wallet "fiatless/pkg/blockchains/tron/wallet"
 	"fiatless/pkg/utils"
 	"net/http"
-	"strings"
 
 	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
 	"github.com/shopspring/decimal"
@@ -62,7 +60,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/tron").Subrouter()
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetTronTokens))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -151,90 +148,6 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		response["TRC20"] = trc20Balances
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
-}
-
-func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*WithdrawRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	amount, err := decimal.NewFromString(request.Payload.Amount)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid amount", err)
-	}
-
-	if err := routes.ValidateAmount(amount); err != nil {
-		return err
-	}
-
-	wallet, err := h.wallets.GetMainWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load main wallet", err)
-	}
-
-	tronAddress, err := address.NewTronAddressFromBase58(request.Payload.Address)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid address", err)
-	}
-
-	var transactionID string
-	var tokenID uuid.UUID
-	if request.Payload.ContractAddress != "" {
-		tokenAddress, err := address.NewTronAddressFromBase58(request.Payload.ContractAddress)
-		if err != nil {
-			return apperr.E(apperr.Invalid, "invalid token address", err)
-		}
-		// Load the token first: we need its decimals to skip an on-chain
-		// decimals() lookup, and resolving it up front means an unknown token
-		// fails before we broadcast (and pay fees) rather than after.
-		tIdentifier := request.Payload.ContractAddress
-		token, err := h.repos.Token.GetTokenByBlockchainAndContractAddress(r.Context(), constants.GetTronBlockchainID(h.network), &tIdentifier)
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not load token", err)
-		}
-		tokenID = token.ID
-
-		resp, err := wallet.WithdrawTRC20(tronAddress, tokenAddress, amount, token.Decimals)
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not withdraw token", err)
-		}
-		transactionID = resp.TransactionID
-	} else {
-		resp, err := wallet.Withdraw(tronAddress, amount)
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not withdraw TRX", err)
-		}
-		transactionID = resp.TransactionID
-
-		tID := constants.GetTRXTokenID(h.network)
-		tokenID, err = uuid.Parse(tID)
-		if err != nil {
-			return apperr.E(apperr.Internal, "invalid configured TRX token", err)
-		}
-		if _, err := h.repos.Token.GetToken(r.Context(), &models.Token{ID: tokenID}); err != nil {
-			return apperr.E(apperr.Internal, "could not load token", err)
-		}
-	}
-
-	// Record the outflow as a debit on the main (source) wallet — the balance
-	// ledger is keyed by the wallet whose funds moved, not the external recipient.
-	if _, err := h.repos.Transaction.RecordWithdrawal(r.Context(), tokenID, wallet.GetAddress().String(), amount, decimal.Zero, transactionID); err != nil {
-		return apperr.E(apperr.Internal, "could not record transaction", err)
-	}
-
-	blockchainID := constants.GetTronBlockchainID(h.network)
-	blockchain, err := h.repos.Blockchain.GetBlockchain(r.Context(), &models.Blockchain{ID: blockchainID})
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load blockchain", err)
-	}
-
-	response := WithdrawResponse{
-		TransactionID: transactionID,
-		ExplorerURL:   strings.Replace(blockchain.ExplorerURL, "{{tx_id}}", transactionID, 1),
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, response)

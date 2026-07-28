@@ -13,7 +13,6 @@ import (
 	"fiatless/pkg/registry"
 	"fiatless/pkg/utils"
 	"net/http"
-	"strings"
 
 	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
@@ -53,7 +52,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/ethereum/{chain_id}").Subrouter()
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetEthereumTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -203,90 +201,6 @@ func withdrawERC20(ctx context.Context, manager registry.EVMWalletManager, fromW
 		Amount:    amount,
 		Type:      models.TransactionTypeWithdraw,
 	}, nil
-}
-
-func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*WithdrawRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	manager, err := h.registry.GetEVMManager(request.ChainID)
-	if err != nil {
-		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
-	}
-
-	ethereumAddress, err := address.NewEthereumAddressFromString(request.Payload.Address)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid address", err)
-	}
-
-	amount, err := decimal.NewFromString(request.Payload.Amount)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid amount", err)
-	}
-	if err := routes.ValidateAmount(amount); err != nil {
-		return err
-	}
-
-	mainWallet, err := manager.GetMainWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-
-	if mainWallet.GetAddress().String() == ethereumAddress.String() {
-		return apperr.E(apperr.Invalid, "Cannot withdraw to main wallet", nil)
-	}
-
-	var transaction *models.Transaction
-
-	if request.Payload.TokenID != "" {
-		id, err := uuid.Parse(request.Payload.TokenID)
-		if err != nil {
-			return apperr.E(apperr.Invalid, "invalid token id", err)
-		}
-		token, err := h.repos.Token.GetToken(r.Context(), &models.Token{ID: id})
-		if err != nil {
-			var appErr *apperr.Error
-			if errors.As(err, &appErr) && appErr.Kind == apperr.NotFound {
-				return apperr.E(apperr.NotFound, "token not found", err)
-			}
-			return apperr.E(apperr.Internal, "could not get token", err)
-		}
-
-		transaction, err = withdrawERC20(r.Context(), manager, mainWallet, *ethereumAddress, amount, token)
-		if err != nil {
-			return apperr.E(apperr.Internal, "withdrawal failed", err)
-		}
-	} else {
-		nativeTokens, err := h.repos.Token.GetActiveTokens(r.Context(), &models.Token{BlockchainID: manager.GetBlockchainID(), Type: models.TokenTypeNative})
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not load native token", err)
-		}
-		if len(nativeTokens) == 0 {
-			return apperr.E(apperr.Invalid, "native token not configured", nil)
-		}
-		transaction, err = withdrawETH(r.Context(), manager, mainWallet, *ethereumAddress, amount, &nativeTokens[0])
-		if err != nil {
-			return apperr.E(apperr.Internal, "withdrawal failed", err)
-		}
-	}
-
-	if err := h.repos.Transaction.CreateTransaction(r.Context(), transaction); err != nil {
-		return apperr.E(apperr.Internal, "could not record transaction", err)
-	}
-	blockchainID := manager.GetBlockchainID()
-	blockchain, err := h.repos.Blockchain.GetBlockchain(r.Context(), &models.Blockchain{ID: blockchainID})
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-
-	response := WithdrawResponse{
-		TransactionID: transaction.TxID,
-		ExplorerURL:   strings.Replace(blockchain.ExplorerURL, "{{tx_id}}", transaction.TxID, 1),
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetEthereumTokens(w http.ResponseWriter, r *http.Request) error {

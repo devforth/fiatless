@@ -10,13 +10,10 @@ import (
 	solana_wallet "fiatless/pkg/blockchains/solana/wallet"
 	"fiatless/pkg/utils"
 	"net/http"
-	"strings"
 
 	"github.com/ggicci/httpin"
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
-	"github.com/shopspring/decimal"
 )
 
 // walletManager is the subset of *solana.WalletManager the handlers depend on.
@@ -43,7 +40,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/solana").Subrouter()
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetSolanaTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -87,67 +83,6 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, GetBalanceResponse{Balance: &balance.SOLBalance})
-}
-
-func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*WithdrawRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	amount, err := decimal.NewFromString(request.Payload.Amount)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid amount", err)
-	}
-
-	if err := routes.ValidateAmount(amount); err != nil {
-		return err
-	}
-
-	wallet, err := h.wallets.GetMainWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not get main wallet", err)
-	}
-
-	toAddress, err := address.NewSolanaAddressFromString(request.Payload.Address)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid address", err)
-	}
-
-	tx, err := wallet.Withdraw(toAddress, amount)
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-
-	blockchainID := constants.GetSolanaBlockchainID(h.network)
-	blockchain, err := h.repos.Blockchain.GetBlockchain(r.Context(), &models.Blockchain{ID: blockchainID})
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not get blockchain", err)
-	}
-
-	solanaToken := constants.GetSolanaTokenID(h.network)
-	tokenID, err := uuid.Parse(solanaToken)
-	if err != nil {
-		return apperr.E(apperr.Internal, "invalid configured SOL token", err)
-	}
-	if err := h.repos.Transaction.CreateTransaction(r.Context(), &models.Transaction{
-		ID:        uuid.New(),
-		TxID:      tx.TransactionID,
-		Fee:       decimal.Zero,
-		TokenID:   tokenID,
-		ToAddress: toAddress.String(),
-		Amount:    amount,
-		Type:      models.TransactionTypeWithdraw,
-	}); err != nil {
-		return apperr.E(apperr.Internal, "could not record transaction", err)
-	}
-
-	response := WithdrawResponse{
-		TransactionID: tx.TransactionID,
-		ExplorerURL:   strings.Replace(blockchain.ExplorerURL, "{{tx_id}}", tx.TransactionID, 1),
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {

@@ -26,17 +26,3 @@ type CreateWalletResponse struct {
 	Address address.BitcoinAddress `json:"address"`
 	TagID   string                 `json:"tag_id,omitempty"`
 }
-
-type WithdrawRequestBody struct {
-	Address string          `json:"address"`
-	Amount  decimal.Decimal `json:"amount"`
-}
-
-type WithdrawRequest struct {
-	Payload *WithdrawRequestBody `in:"body=json"`
-}
-
-type WithdrawResponse struct {
-	TransactionID string `json:"transaction_id"`
-	ExplorerURL   string `json:"explorer_url"`
-}

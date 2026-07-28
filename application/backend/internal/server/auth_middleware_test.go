@@ -153,8 +153,8 @@ func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
 		requestPath string
 	}{
 		{name: "reader cannot allocate wallet", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/bitcoin/create-wallet", requestPath: "/api/v1/bitcoin/create-wallet"},
-		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/xrpl/withdraw", requestPath: "/api/v1/xrpl/withdraw"},
-		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/tron/withdraw", requestPath: "/api/v1/tron/withdraw"},
+		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
+		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
 		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/blockchains", requestPath: "/api/v1/blockchains"},
 		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/tron/main-wallet/address", requestPath: "/api/v1/tron/main-wallet/address"},
 	}

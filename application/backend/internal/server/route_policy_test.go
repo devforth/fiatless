@@ -63,8 +63,10 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(apiRoutePolicies) != 56 {
-		t.Fatalf("policy count = %d, want 56", len(apiRoutePolicies))
+	// 51 after the five chain-specific /withdraw routes were removed: the
+	// generic queued-withdrawal API is the only path that moves money.
+	if len(apiRoutePolicies) != 51 {
+		t.Fatalf("policy count = %d, want 51", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {

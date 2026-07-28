@@ -10,14 +10,11 @@ import (
 	xrpl_wallet "fiatless/pkg/blockchains/xrpl/wallet"
 	"fiatless/pkg/utils"
 	"net/http"
-	"strings"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
-	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
 	"github.com/ggicci/httpin"
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
-	"github.com/shopspring/decimal"
 )
 
 // walletManager is the subset of *xrpl.WalletManager the handlers depend on.
@@ -44,7 +41,6 @@ func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/xrpl").Subrouter()
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
-	s.Handle("/withdraw", alice.New(httpin.NewInput(WithdrawRequest{})).ThenFunc(apperr.Wrap(h.Withdraw))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetXRPLTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -82,43 +78,6 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, GetBalanceResponse{Balance: balance.Balance})
-}
-
-func (h *Handler) Withdraw(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*WithdrawRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	if !addresscodec.IsValidClassicAddress(request.Payload.Address) {
-		return apperr.E(apperr.Invalid, "invalid XRPL address", nil)
-	}
-	address := xrpl_types.Address(request.Payload.Address)
-
-	wallet, err := h.wallets.GetMainWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not get main wallet", err)
-	}
-
-	amount, err := decimal.NewFromString(request.Payload.Amount)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid amount", err)
-	}
-	if err := routes.ValidateAmount(amount); err != nil {
-		return err
-	}
-
-	tx, err := wallet.Withdraw(address, amount)
-	if err != nil {
-		return apperr.E(apperr.Internal, "withdrawal failed", err)
-	}
-
-	blockchainID := constants.GetXRPLBlockchainID(h.network)
-	blockchain, err := h.repos.Blockchain.GetBlockchain(r.Context(), &models.Blockchain{ID: blockchainID})
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not get blockchain", err)
-	}
-	return utils.RespondWithJSON(w, http.StatusOK, WithdrawResponse{TransactionID: tx.TransactionID, ExplorerURL: strings.Replace(blockchain.ExplorerURL, "{{tx_id}}", tx.TransactionID, 1)})
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {
