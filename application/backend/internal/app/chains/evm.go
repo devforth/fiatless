@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -590,21 +591,34 @@ func (c *evmChain) buildSweepWorker(
 	managers := c.registry.GetEVMManagers()
 	resolvers := make(map[uuid.UUID]evmsweep.SourceSignerResolver, len(managers))
 	networks := make([]evmsweep.SweepWorkerNetwork, 0, len(managers))
+	// One misconfigured network must not take the others' lane down with it: a
+	// single unready dynamic chain used to make buildSweepWorker refuse, which
+	// suppressed sweeping for Ethereum and BSC too. A skipped chain is logged at
+	// ERROR naming itself and its reason, and if NOTHING composes the worker is
+	// refused outright — a sweep worker with no networks is a lane that reports
+	// success and consolidates nothing.
+	skipped := make(map[int64]error, len(managers))
+	skip := func(chainID int64, reason error) {
+		skipped[chainID] = reason
+		applog.L().Error("EVM sweep lane skipped a network",
+			"chain_id", chainID, "reason", reason.Error())
+	}
 	for chainID, manager := range managers {
 		blockchainID := manager.GetBlockchainID()
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
-			return nil, fmt.Errorf("canonical EVM chain %d has no raw node client", chainID)
+			skip(chainID, fmt.Errorf("no raw node client"))
+			continue
 		}
 		// The sweep planner prices its transfers with the OUTBOUND fee model, so
 		// the same per-chain policy is required. Without it a plan cannot bound
 		// what it is allowed to spend on gas.
 		feePolicy, ok := feePolicies[chainID]
 		if !ok {
-			return nil, fmt.Errorf(
-				"EVM chain %d has no fee policy: sweeping prices its transfers with the "+
-					"outbound fee model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain",
-				chainID)
+			skip(chainID, errors.New(
+				"no fee policy: sweeping prices its transfers with the outbound fee "+
+					"model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain"))
+			continue
 		}
 		// A dynamic network composed its resolver during Init, where its
 		// resolved secret was in scope; a built-in derives one here from the
@@ -614,13 +628,15 @@ func (c *evmChain) buildSweepWorker(
 		if !ok {
 			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
 			if mnemonic == "" {
-				return nil, fmt.Errorf("EVM chain %d has no configured signer mnemonic", chainID)
+				skip(chainID, errors.New("no configured signer mnemonic"))
+				continue
 			}
 			built, err := newRegistryEVMSweepSourceSignerResolver(
 				manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), chainID, coinType,
 			)
 			if err != nil {
-				return nil, fmt.Errorf("compose EVM chain %d sweep signer: %w", chainID, err)
+				skip(chainID, fmt.Errorf("compose sweep signer: %w", err))
+				continue
 			}
 			resolver = built
 		}
@@ -629,12 +645,14 @@ func (c *evmChain) buildSweepWorker(
 		provider := c.canonicalProviderName(chainID)
 		views, err := evmSweepPlanningViews(blockchainID, chainID, provider, node, feePolicy)
 		if err != nil {
-			return nil, fmt.Errorf("compose EVM chain %d sweep views: %w", chainID, err)
+			skip(chainID, fmt.Errorf("compose sweep views: %w", err))
+			continue
 		}
 		network, err := evmsweep.NewSweepWorkerNetwork(
 			blockchainID, chainID, provider, node, views)
 		if err != nil {
-			return nil, fmt.Errorf("compose EVM chain %d sweep network: %w", chainID, err)
+			skip(chainID, fmt.Errorf("compose sweep network: %w", err))
+			continue
 		}
 		networks = append(networks, network)
 
@@ -642,6 +660,24 @@ func (c *evmChain) buildSweepWorker(
 			ctx, blockchainID, policies.EIP155AssetKeys(chainID)); err != nil {
 			return nil, err
 		}
+	}
+
+	if len(networks) == 0 {
+		// Carry every chain's own reason: an operator reading this has to be
+		// able to act on it, and the aggregate alone names no setting.
+		chainIDs := make([]int64, 0, len(skipped))
+		for chainID := range skipped {
+			chainIDs = append(chainIDs, chainID)
+		}
+		sort.Slice(chainIDs, func(i, j int) bool { return chainIDs[i] < chainIDs[j] })
+		reasons := make([]string, 0, len(chainIDs))
+		for _, chainID := range chainIDs {
+			reasons = append(reasons, fmt.Sprintf("chain %d: %s", chainID, skipped[chainID]))
+		}
+		return nil, fmt.Errorf(
+			"EVM sweeping is enabled but no network could compose its lane, so it "+
+				"would consolidate nothing and report success: %s",
+			strings.Join(reasons, "; "))
 	}
 
 	executions, err := evmsweep.NewExecutionStore(

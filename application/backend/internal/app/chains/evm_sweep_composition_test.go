@@ -413,3 +413,41 @@ func dynamicSweepResolverForTest(
 	}
 	return resolver
 }
+
+// TestOneUnreadyNetworkDoesNotSuppressTheOthers.
+//
+// buildSweepWorker used to return an error when any single chain could not
+// compose, which suppressed the sweep worker for EVERY wired EVM network — so
+// one misconfigured dynamic chain took Ethereum and BSC's consolidation down
+// with it, and their treasuries stopped being refilled.
+//
+// The second half matters as much: if NOTHING composes, the worker must be
+// refused rather than returned empty. A sweep worker with no networks runs its
+// full schedule, consolidates nothing, and reports success.
+func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
+	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
+
+	// A second chain the registry knows about and nothing else does: no node
+	// client, no fee policy, no signer.
+	const unreadyChainID int64 = 999
+	unreadyManager := &evmSweepResolverManager{blockchainID: uuid.New()}
+	if err := chain.registry.RegisterEVMManager(unreadyChainID, unreadyManager); err != nil {
+		t.Fatalf("register the unready manager: %v", err)
+	}
+
+	worker, err := chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
+	if err != nil {
+		t.Fatalf("one unready network suppressed the whole sweep lane: %v", err)
+	}
+	if worker == nil {
+		t.Fatal("no sweep worker composed although a ready network existed")
+	}
+
+	// And with the ready network's node removed, nothing can compose — which
+	// must be a refusal, not an empty worker.
+	delete(chain.canonicalRPC, evmSweepCompositionChainID)
+	if _, err := chain.buildSweepWorker(
+		t.Context(), evmSweepCompositionFeePolicies()); err == nil {
+		t.Fatal("a sweep worker with no networks was composed instead of refused")
+	}
+}
