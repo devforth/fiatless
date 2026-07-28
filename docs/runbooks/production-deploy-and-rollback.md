@@ -1,0 +1,155 @@
+# Production deploy and rollback runbook
+
+This runbook covers the repository-owned half of a production-mode deployment:
+what the composition guarantees, what an operator must supply, how a schema
+change is applied and how it is reversed.
+
+It does not describe a deployed system. No cloud, registry, identity provider,
+secret manager, KMS/HSM or ingress controller has been selected for Fiatless,
+so nothing here names one. Every one of those, plus image signature and
+provenance verification, the mainnet canary, the rollback rehearsal and
+two-person approval, is a **section 10 human gate** in
+`docs/V1-DEFINITION-OF-DONE.md`. Following this runbook produces a running
+mainnet-mode deployment; it does not produce an approved one.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `application/deploy/production/compose.yml` | Reference composition: topology, migration/rollback jobs, ordering |
+| `application/deploy/production/production.env.reference` | The operator interface: every value you must supply, and its accepted shape |
+| `application/deploy/production/fixture.env` | Fixture inputs that let the composition render offline in CI. Never deploy it |
+| `scripts/release/verify-production-contract.sh` | Checks all of the above, offline, and fails when the contract is violated |
+
+`compose.yml` is a *reference*. Compose, Kubernetes, Nomad or a systemd unit
+set are all acceptable; what must survive translation is the contract below.
+
+## What the composition guarantees
+
+1. **Migration is a job, not a start-up side effect.** Two API replicas
+   starting at once would otherwise race `migrate up`, and a failed migration
+   would surface as a crash-looping API instead of a failed job with output.
+   `api` and `admin` wait on `service_completed_successfully`.
+2. **No image is built at deploy time.** Images arrive as digest-pinned
+   *inputs*. The repository invents no digest and vouches for none.
+3. **No value has a default.** Every input uses `${VAR:?...}`. A missing input
+   fails `docker compose config` before anything starts. A default is how a
+   test credential reaches production.
+4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so
+   they are unreachable without the operator's TLS terminator in front of the
+   host. That is what makes "mainnet ingress is TLS" a property of this
+   repository rather than a sentence in a document.
+5. **Both images run non-root and carry their own health check**, so a
+   deployment that forgets to declare a probe still gets one.
+
+## What the operator supplies
+
+Read `production.env.reference` top to bottom; it is the authoritative list.
+In summary:
+
+- **Three image digests** — `registry/repo@sha256:...` for the `api-runtime`,
+  `admin-runtime` and migrate images you built and verified.
+- **Two rendered environment files** — sections B and C of the reference,
+  written by your secret manager at deploy time, mode `0400`, owned by the
+  deploy identity. Their contents never enter this repository.
+- **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
+- **Database roles** — provision them first with
+  `docs/runbooks/postgresql-role-cutover.md`. The API connects only as
+  `fiatless_runtime`, AdminForth only as `fiatless_admin`, and migrations only
+  as `fiatless_schema_owner`; the runtime cannot migrate and the migrator does
+  not serve traffic.
+- **A TLS terminator** in front of the two loopback ports.
+- **The approved external signer.** Mainnet custody is a section 10 gate. The
+  wallet mnemonic variables in the reference exist to be left empty.
+
+## Deploy
+
+```sh
+cd application/deploy/production
+
+# 0. The contract must be intact before anything is deployed.
+../../../scripts/release/verify-production-contract.sh
+
+# 1. Render with the real inputs. This fails loudly on any missing value.
+docker compose --env-file /path/to/operator.env -f compose.yml config >/dev/null
+
+# 2. Prove the migration set matches the images you are about to run.
+#    The manifest is the same file CI freezes; a mismatch here means the
+#    migrations directory you mounted is not the one the images were built from.
+( cd "$FIATLESS_MIGRATIONS_DIR" && sha256sum -c CHECKSUMS.txt )
+
+# 3. Capture restore evidence BEFORE the schema changes (see the backup
+#    runbook). This is the only pre-change state you will be able to compare
+#    against if step 4 goes wrong.
+
+# 4. Apply the schema change as a job and read its output.
+docker compose --env-file /path/to/operator.env -f compose.yml up migrate
+
+# 5. Start the applications. They will not start if step 4 did not succeed.
+docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
+```
+
+`/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
+schema currency and lane availability, not merely for a listening socket.
+
+## Rollback
+
+Rollback has two independent halves, and they are reversed in the opposite
+order from the deploy.
+
+### Application rollback — always available
+
+Re-render with the previous image digests and restart. Nothing else changes.
+This is the rollback you want, and it is why digests are inputs.
+
+```sh
+FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
+  docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
+```
+
+Keep the previous digests written down before you deploy. A rollback that
+starts with "which image were we running?" has already lost its window.
+
+### Schema rollback — a decision, never a reflex
+
+```sh
+FIATLESS_ROLLBACK_STEPS=1 \
+  docker compose --env-file /path/to/operator.env --profile rollback \
+  -f compose.yml run --rm migrate-down
+```
+
+Before running it:
+
+- **A down migration is not an undo.** Several migrations in this repository
+  repair state forward (64, 65 and 66 are the worked examples). Reversing them
+  restores the shape of the old schema, not the data a defect destroyed.
+- **Prefer an application rollback.** An older binary against a newer schema is
+  usually safe; a newer binary against an older schema is not. If the previous
+  image works against the current schema, stop there and do not reverse
+  anything.
+- **Never reverse a migration that has already admitted money state under its
+  new constraints** without reading that migration's `.down.sql` in full and
+  deciding what happens to the rows it drops.
+- `FIATLESS_ROLLBACK_STEPS` has no default on purpose. Count the migrations you
+  intend to reverse and pass that number.
+
+After any schema rollback, capture restore evidence again and diff it against
+the pre-deploy capture. That comparison is the only mechanical statement you
+will get about what the rollback did to money state.
+
+### If a migration failed halfway
+
+`golang-migrate` marks the version dirty and refuses to continue. Do not clear
+the dirty flag to "unblock" the deploy: it exists because the database is in a
+state no version describes. Read the job output, decide whether the partial
+change is safe, repair forward with a new migration, and keep the applications
+on their previous digests until it is resolved.
+
+## Verifying the contract
+
+```sh
+scripts/release/verify-production-contract.sh              # check
+scripts/release/verify-production-contract.sh --self-test  # prove it can fail
+```
+
+Both run offline with no credentials. CI runs both.

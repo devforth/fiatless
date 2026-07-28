@@ -53,6 +53,12 @@ COPY --from=backend-builder --chown=fiatless:fiatless /src/migrations ./migratio
 
 USER fiatless
 EXPOSE 8080
+# The image, not the orchestrator, owns the liveness definition: a deployment
+# that forgets to declare a probe still gets one. /readyz is the schema/task
+# readiness endpoint, so an image that starts but cannot serve money paths is
+# reported unhealthy rather than "running".
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/readyz" || exit 1
 ENTRYPOINT ["/app/fiatless"]
 
 # The standalone admin image uses the exact Node release used for bundling.
@@ -66,6 +72,10 @@ RUN chmod 0555 /usr/local/bin/admin-start
 
 USER node
 EXPOSE 3500
+# AdminForth exposes no dedicated health route; the served SPA entry point is
+# the cheapest signal that bundling finished and express is listening.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3500/admin || exit 1
 ENTRYPOINT ["/usr/local/bin/admin-start"]
 
 FROM migrate/migrate:v4.18.3 AS migrate-cli

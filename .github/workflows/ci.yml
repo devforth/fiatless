@@ -68,11 +68,54 @@ jobs:
       - name: Race-test canonical EVM runtime
         run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
 
+      # This regex is the authoritative list of repository serialization cases.
+      # New concurrency cases belong here, not in a second list somewhere else
+      # that nobody updates.
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
           -run '^(TestCanonicalityGenerationDownSerializesConcurrentTransition|TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestEVMSweepReservationAndCancellationRacesRemainSingleOwner)$'
           ./internal/repositories
+
+  # Split from `race` so the non-EVM money paths get their own runner and their
+  # own attributable failure, rather than doubling one job's wall clock.
+  race-non-evm:
+    name: Non-EVM money-path race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Race-test non-EVM outbound, UTXO, reaper and webhook lanes
+        run: >-
+          go test -race -count=1 -p=1
+          ./internal/bitcoinoutbound
+          ./internal/bitcoinutxo
+          ./internal/tronoutbound
+          ./internal/solanaoutbound
+          ./internal/xrploutbound
+          ./internal/withdrawalreaper
+          ./internal/webhooks
+
+      - name: Race-test non-EVM canonical runtimes
+        run: >-
+          go test -race -count=1 -p=1
+          ./internal/chainsync/bitcoin/runtime
+          ./internal/chainsync/tron/runtime
+          ./internal/chainsync/solana/runtime
+          ./internal/chainsync/xrpl/runtime
 
   admin:
     name: Admin and OpenAPI contract
@@ -130,3 +173,166 @@ jobs:
 
       - name: Build admin image
         run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
+
+      # Container scanning. Gating on CRITICAL only: a HIGH that appears in a
+      # base image overnight must be visible, but must not block an unrelated
+      # change at 3am. Both severities are printed.
+      - name: Scan images for vulnerabilities
+        env:
+          TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:latest' }}
+        run: |
+          set -euo pipefail
+          for image in fiatless-api:ci fiatless-admin:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+              image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+              image --scanners vuln --severity CRITICAL --exit-code 1 --quiet "$image"
+          done
+
+      # SBOM generation. Retaining, publishing and verifying these against the
+      # released digests is release evidence, and release evidence is a
+      # section-10 human gate: nothing here signs or publishes anything.
+      - name: Generate SBOMs
+        env:
+          SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:latest' }}
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          for image in fiatless-api fiatless-admin; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$PWD/sbom:/sbom" "$SYFT_IMAGE" \
+              "docker:${image}:ci" -o spdx-json="/sbom/${image}.spdx.json"
+          done
+          {
+            echo "### SBOMs generated"
+            echo
+            echo '```'
+            sha256sum sbom/*.spdx.json
+            echo '```'
+            echo
+            echo "Not signed, not published, not verified against a released digest."
+            echo "Those are section-10 human gates."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  supply-chain:
+    name: Secret and dependency scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      # Scoped to the production surface, where the contract says there are no
+      # credentials at all. The testnet demo stack deliberately ships fixed
+      # credentials; keeping them out of production artifacts is PC3's job in
+      # scripts/release/verify-production-contract.sh, which knows exactly
+      # which literals those are and needs no allowlist to avoid crying wolf.
+      - name: Scan the production surface for secrets
+        env:
+          GITLEAKS_IMAGE: ${{ vars.GITLEAKS_IMAGE || 'ghcr.io/gitleaks/gitleaks:latest' }}
+        run: |
+          set -euo pipefail
+          for surface in application/deploy/production scripts .github docs/runbooks; do
+            docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" \
+              detect --no-git --redact --verbose --source "/repo/$surface"
+          done
+
+      - name: Scan Go dependencies for known vulnerabilities
+        working-directory: application/backend
+        env:
+          GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'latest' }}
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+      # Recorded, not gating, per the owner's explicit deferral in
+      # docs/V1-DEFINITION-OF-DONE.md section 7. The debt does not disappear
+      # from the eventual mainnet risk sign-off.
+      - name: Record admin dependency findings
+        working-directory: application/frontend/admin-app
+        continue-on-error: true
+        run: |
+          npm audit --omit=dev >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+
+  release-contract:
+    name: Production, migration and restore contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Verify the production contract
+        run: ./scripts/release/verify-production-contract.sh
+
+      # A verifier nobody has watched fail is a verifier that passes an empty
+      # repository.
+      - name: Prove every production contract check can fail
+        run: ./scripts/release/verify-production-contract.sh --self-test
+
+      - name: Render the demo composition
+        run: docker compose -f application/deploy/local/compose.yml config >/dev/null
+
+      - name: Render the production composition from fixture inputs
+        working-directory: application/deploy/production
+        run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
+
+      # Fresh-schema versus upgraded-schema equivalence, plus the restore
+      # evidence contract. Both use testcontainers.
+      - name: Migration upgrade and restore contract suites
+        working-directory: application/backend
+        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/release
+
+  provenance:
+    name: Artifact provenance and signing (operator hook)
+    needs: [images, release-contract]
+    # Disabled until an operator selects a registry and an identity provider
+    # and sets RELEASE_SIGNING_ENABLED. While this job is skipped, CI signs
+    # nothing and attests nothing, and no run of this workflow may be cited as
+    # release evidence. Actual artifact signing is a section-10 human gate.
+    if: ${{ vars.RELEASE_SIGNING_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - name: Refuse to run half-configured
+        env:
+          REGISTRY: ${{ vars.RELEASE_REGISTRY }}
+          IMAGE_DIGEST: ${{ vars.RELEASE_IMAGE_DIGEST }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${REGISTRY}" ] || missing="$missing RELEASE_REGISTRY"
+          [ -n "${IMAGE_DIGEST}" ] || missing="$missing RELEASE_IMAGE_DIGEST"
+          if [ -n "$missing" ]; then
+            echo "Signing is enabled but these inputs are unset:$missing" >&2
+            echo "A signing job that silently signs nothing is worse than no signing job." >&2
+            exit 1
+          fi
+
+      - name: Sign and attest the released digest
+        env:
+          COSIGN_IMAGE: ${{ vars.COSIGN_IMAGE || 'ghcr.io/sigstore/cosign/cosign:latest' }}
+          REGISTRY: ${{ vars.RELEASE_REGISTRY }}
+          IMAGE_DIGEST: ${{ vars.RELEASE_IMAGE_DIGEST }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e COSIGN_EXPERIMENTAL=1 "$COSIGN_IMAGE" \
+            sign --yes "${REGISTRY}@${IMAGE_DIGEST}"
