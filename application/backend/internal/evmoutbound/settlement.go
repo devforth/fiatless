@@ -2,7 +2,6 @@ package evmoutbound
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -104,7 +102,10 @@ func (s *Store) processNextCanonicalWithdrawal(
 			if !result.Linked {
 				return ErrCanonicalSettlementConflict
 			}
-			return appendWithdrawalSettlementEvent(tx, candidate, models.WithdrawalStatusConfirming, now)
+			// The lifecycle event is written by the migration-98 trigger on
+			// `withdrawals`, in this same transaction, and carries the amount
+			// and asset this lane's own payload omitted.
+			return nil
 		case models.ChainTransactionStateConfirmed:
 			// Continue below.
 		case models.ChainTransactionStateReverted:
@@ -146,9 +147,6 @@ func (s *Store) processNextCanonicalWithdrawal(
 		status := models.WithdrawalStatusConfirmed
 		if !candidate.TransactionSucceeded {
 			status = models.WithdrawalStatusFailed
-		}
-		if err := appendWithdrawalSettlementEvent(tx, candidate, status, now); err != nil {
-			return err
 		}
 		result.Status = status
 		result.Settled = true
@@ -473,44 +471,6 @@ func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementC
 	}
 	if result.RowsAffected != 1 {
 		return ErrCanonicalSettlementConflict
-	}
-	return nil
-}
-
-type withdrawalSettlementPayload struct {
-	WithdrawalID  string `json:"withdrawal_id"`
-	NetworkID     string `json:"network_id"`
-	AssetID       string `json:"asset_id"`
-	TransactionID string `json:"transaction_id"`
-	TxHash        string `json:"tx_hash"`
-	Status        string `json:"status"`
-}
-
-func appendWithdrawalSettlementEvent(
-	tx *gorm.DB,
-	candidate canonicalSettlementCandidate,
-	status models.WithdrawalStatus,
-	now time.Time,
-) error {
-	payload, err := json.Marshal(withdrawalSettlementPayload{
-		WithdrawalID: candidate.WithdrawalID.String(), NetworkID: candidate.BlockchainID.String(),
-		AssetID: candidate.ChainAssetID.String(), TransactionID: candidate.TransactionID.String(),
-		TxHash: candidate.WithdrawalTxHash, Status: string(status),
-	})
-	if err != nil {
-		return errors.New("encode safe canonical EVM withdrawal settlement event")
-	}
-	eventType := "withdrawal." + string(status)
-	record := models.OutboxEvent{
-		ID:               canonicalSettlementUUID("event:"+string(status), candidate.WithdrawalID),
-		ProjectID:        &candidate.ProjectID,
-		DeduplicationKey: "withdrawal:" + candidate.WithdrawalID.String() + ":" + eventType,
-		EventType:        eventType, AggregateType: "withdrawal", AggregateID: candidate.WithdrawalID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now,
-		AvailableAt: now, CreatedAt: now,
-	}
-	if err := tx.Omit(clause.Associations).Create(&record).Error; err != nil {
-		return fmt.Errorf("append canonical EVM withdrawal settlement event: %w", err)
 	}
 	return nil
 }

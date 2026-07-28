@@ -2350,15 +2350,51 @@ components:
         than assuming arrival order.
 
         Verify before trusting. Read `X-Fiatless-Signature`, which has the form
-        `t=<unix-seconds>,v1=<hex>`. Compute
-        `HMAC_SHA256(secret, "<t>." + raw_request_body)` over the exact bytes
+        `t=<unix-seconds>,w=<window-seconds>,v1=<hex>`. Compute
+        `HMAC_SHA256(secret, "<t>.<w>." + raw_request_body)` over the exact bytes
         received — not a re-serialized copy — and compare in constant time.
-        Reject a `t` outside your freshness window; it is inside the signed
-        material precisely so a captured request cannot be replayed later.
+
+        Then enforce freshness: reject the delivery unless
+        `abs(your_clock_now - t) <= w`. `w` is currently 300 seconds. It travels
+        inside the signature and is covered by the MAC, so you need no
+        configuration to know the window and an attacker holding a captured
+        request cannot widen it — editing `w` invalidates `v1`. The comparison is
+        symmetric so a clock a little ahead of ours does not reject everything.
+
+        Freshness is not deduplication. Delivery is at-least-once: a retry is
+        signed afresh at the moment it is sent, so it is legitimately fresh and
+        must be deduplicated on the envelope `id`, never on the signature.
 
         Respond `2xx` once the event is durably recorded on your side. Any other
         status is retried with exponential backoff up to 12 attempts; `410 Gone`
         stops retries permanently for that delivery.
+
+        ## Withdrawal lifecycle events
+
+        `aggregate_type` is `withdrawal` and `aggregate_id` is the withdrawal id.
+        Every status transition emits exactly one event, written in the same
+        database transaction as the transition itself, on every chain:
+
+        | `type` | Meaning |
+        |---|---|
+        | `withdrawal.queued` | Accepted and waiting for its lane. |
+        | `withdrawal.signing` | A worker holds the signing lease. |
+        | `withdrawal.broadcast` | Signed and accepted by a node. |
+        | `withdrawal.confirming` | Seen on chain, below the confirmation policy. |
+        | `withdrawal.confirmed` | Terminal. The payment settled. |
+        | `withdrawal.failed` | Terminal. See `failure_code`. |
+        | `withdrawal.attempts_exhausted` | Terminal. Every delivery attempt was spent and nothing was sent; no retry will follow. |
+        | `withdrawal.reorg_detected` | The settled inclusion was reorganised out; the outcome is being re-established. |
+        | `withdrawal.reconfirmed`, `withdrawal.refailed`, `withdrawal.reorg_resolved` | The outcome after a reorg. |
+
+        A terminal failure emits `withdrawal.failed` **or**
+        `withdrawal.attempts_exhausted`, never both.
+
+        `data` carries the withdrawal id, `network_id`, the `status`, the
+        `transaction_id`, `tx_hash` and `failure_code` once they exist, and
+        `amounts` — the same array the deposit-side `transaction.confirmed`
+        event uses, with exact decimal strings. The amount and asset appear
+        there and nowhere else in the payload.
       properties:
         id:
           type: string
@@ -2382,6 +2418,22 @@ components:
         data:
           type: object
           description: Event-type-specific payload.
+      examples:
+        - id: 9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607
+          type: withdrawal.confirmed
+          aggregate_type: withdrawal
+          aggregate_id: 3f1b0c6e-2a44-4f0b-9c31-7d2e5a8b1c90
+          schema_version: 1
+          occurred_at: '2026-07-28T11:04:52.118Z'
+          data:
+            withdrawal_id: 3f1b0c6e-2a44-4f0b-9c31-7d2e5a8b1c90
+            network_id: 5c2f9a10-6b3d-4e21-9f88-0a1b2c3d4e5f
+            status: confirmed
+            transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+            tx_hash: '0x9c1f...'
+            amounts:
+              - chain_asset_id: 4ca26265-dd1d-57bd-892d-95cb45bf9a25
+                amount: '12.5'
 
     ErrorEnvelope:
       type: object

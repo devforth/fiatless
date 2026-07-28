@@ -546,6 +546,24 @@ func assertOutboundLifecycleReplay(
 			t.Fatalf("outbound lifecycle %s = %d, want %d", name, got, want)
 		}
 	}
+
+	// The terminal event names what was paid. EVM's own settlement payload
+	// omitted the amount entirely, so a merchant receiving `withdrawal.confirmed`
+	// still had to call back to learn what it was for.
+	var carriesMoney int64
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM outbox_events AS event
+		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
+		 WHERE withdrawal.id = ? AND event.event_type = 'withdrawal.confirmed'
+		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
+		           'chain_asset_id', withdrawal.chain_asset_id::text,
+		           'amount', withdrawal.raw_amount))
+	`, withdrawalID).Scan(&carriesMoney).Error; err != nil {
+		t.Fatalf("load the confirmed lifecycle event: %v", err)
+	}
+	if carriesMoney != 1 {
+		t.Fatal("the confirmed EVM withdrawal event does not carry its amount and asset")
+	}
 }
 
 func outboundLifecycleInt64(value int64) *int64 { return &value }

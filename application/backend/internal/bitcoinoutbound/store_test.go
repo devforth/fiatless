@@ -980,6 +980,22 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings = %s, want 2", got)
 	}
+
+	// And the merchant is told, by the transition itself, what was paid — with
+	// the hash that actually landed, not the one the withdrawal had recorded.
+	// Bitcoin wrote no withdrawal lifecycle event at all before migration 98.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM outbox_events AS event
+		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
+		 WHERE event.aggregate_type = 'withdrawal' AND withdrawal.id = ?
+		   AND event.event_type = 'withdrawal.confirmed'
+		   AND event.payload ->> 'tx_hash' = withdrawal.tx_hash
+		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
+		           'chain_asset_id', withdrawal.chain_asset_id::text,
+		           'amount', withdrawal.raw_amount))
+	`, f.withdrawalID); got != "1" {
+		t.Fatal("the confirmed Bitcoin withdrawal announced nothing, or not what it paid")
+	}
 }
 
 // TestSettlementRefusesASpendItDidNotSign. The coins left the treasury, but

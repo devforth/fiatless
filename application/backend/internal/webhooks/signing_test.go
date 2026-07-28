@@ -2,6 +2,9 @@ package webhooks
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,9 +66,9 @@ func TestEndpointSecretIsDeterministicAndVersioned(t *testing.T) {
 	}
 }
 
-// TestSignatureVerifiesAndRejectsTampering pins the documented scheme: an
-// integrator verifying with their secret accepts our signature, and any change
-// to the body, timestamp, secret or endpoint fails.
+// TestSignatureVerifiesAndRejectsTampering pins the documented scheme from the
+// receiving end: an integrator verifying with their secret, at the moment the
+// request arrives, accepts our signature and rejects everything else.
 func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
@@ -80,28 +83,144 @@ func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !VerifySignature(secret, signature, signedAt, body) {
-		t.Fatal("a correctly signed body failed verification")
+	if err := VerifySignature(secret, signature, signedAt, body); err != nil {
+		t.Fatalf("a correctly signed body failed verification: %v", err)
 	}
 
 	for _, test := range []struct {
-		name      string
-		secret    string
-		signature string
-		signedAt  time.Time
-		body      []byte
+		name       string
+		secret     string
+		signature  string
+		receivedAt time.Time
+		body       []byte
+		want       error
 	}{
-		{"tampered body", secret, signature, signedAt, append(body, ' ')},
-		{"wrong secret", "whsec_deadbeef", signature, signedAt, body},
-		{"replayed timestamp", secret, signature, signedAt.Add(time.Second), body},
-		{"garbage signature", secret, "t=1,v1=zz", signedAt, body},
-		{"missing digest", secret, "t=1700000000", signedAt, body},
+		{"tampered body", secret, signature, signedAt, append(body, ' '), ErrSignatureMismatch},
+		{"wrong secret", "whsec_deadbeef", signature, signedAt, body, ErrSignatureMismatch},
+		{"garbage signature", secret, "t=1,w=300,v1=zz", signedAt, body, ErrSignatureMalformed},
+		{"missing digest", secret, "t=1700000000,w=300", signedAt, body, ErrSignatureMalformed},
+		{"missing window", secret, "t=1700000000,v1=" + strings.Repeat("ab", 32), signedAt, body, ErrSignatureMalformed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if VerifySignature(test.secret, test.signature, test.signedAt, test.body) {
-				t.Fatal("verification accepted invalid evidence")
+			if err := VerifySignature(
+				test.secret, test.signature, test.receivedAt, test.body,
+			); !errors.Is(err, test.want) {
+				t.Fatalf("verification error = %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+// TestAReceiverEnforcesTheFreshnessWindow is the replay contract, checked the
+// only way that matters: from the receiver's side, with nothing but the request
+// and its own clock.
+//
+// The window travels inside the signature and is covered by the MAC. A receiver
+// therefore needs no configuration to enforce it, and an attacker holding a
+// captured delivery cannot widen it — editing `w` invalidates the digest, which
+// the "stretched window" case below proves.
+func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
+	signer := testSigner(t)
+	endpoint := uuid.New()
+	signedAt := time.Unix(1_700_000_000, 0).UTC()
+	body := []byte(`{"id":"evt_1","type":"withdrawal.confirmed"}`)
+
+	secret, err := signer.EndpointSecret(endpoint, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := signer.Sign(endpoint, 1, signedAt, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(signature, "w="+strconv.Itoa(int(FreshnessWindow/time.Second))) {
+		t.Fatalf("signature %q does not carry the freshness window", signature)
+	}
+
+	for _, test := range []struct {
+		name       string
+		receivedAt time.Time
+		want       error
+	}{
+		{"delivered now", signedAt, nil},
+		{"inside the window", signedAt.Add(FreshnessWindow - time.Second), nil},
+		{"receiver clock is ahead", signedAt.Add(-FreshnessWindow + time.Second), nil},
+		{"replayed after the window", signedAt.Add(FreshnessWindow + time.Second), ErrSignatureExpired},
+		{"replayed hours later", signedAt.Add(6 * time.Hour), ErrSignatureExpired},
+		{"predated far ahead", signedAt.Add(-6 * time.Hour), ErrSignatureExpired},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := VerifySignature(secret, signature, test.receivedAt, body); !errors.Is(err, test.want) {
+				t.Fatalf("verification error = %v, want %v", err, test.want)
+			}
+		})
+	}
+
+	t.Run("stretched window", func(t *testing.T) {
+		// The captured delivery, with its window rewritten to a year. The MAC
+		// covers `w`, so this is a forgery rather than a longer-lived delivery.
+		stretched := strings.Replace(signature,
+			"w="+strconv.Itoa(int(FreshnessWindow/time.Second)), "w=31536000", 1)
+		if stretched == signature {
+			t.Fatal("the window was not rewritten; the test proves nothing")
+		}
+		if err := VerifySignature(
+			secret, stretched, signedAt.Add(6*time.Hour), body,
+		); !errors.Is(err, ErrSignatureMismatch) {
+			t.Fatalf("stretched-window error = %v, want ErrSignatureMismatch", err)
+		}
+	})
+}
+
+// TestADuplicateDeliveryIsOneEvent is the other half of at-least-once. Delivery
+// retries are expected — a receiver that recorded the event but failed to answer
+// 2xx will be sent it again, freshly signed, and both copies verify. Identity
+// lives in the envelope `id`, not in the signature, so a receiver deduplicates
+// on the event and never on the request.
+func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
+	signer := testSigner(t)
+	endpoint := uuid.New()
+	secret, err := signer.EndpointSecret(endpoint, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Unix(1_700_000_000, 0).UTC()
+	retry := first.Add(90 * time.Second)
+	body := []byte(`{"id":"3f1b0c6e-0000-4000-8000-000000000001","type":"withdrawal.confirmed"}`)
+
+	recorded := map[string]int{}
+	for _, attempt := range []time.Time{first, retry} {
+		signature, err := signer.Sign(endpoint, 1, attempt, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each attempt is signed at its own time, so each is fresh on arrival:
+		// a retry must not be mistaken for a replay.
+		if err := VerifySignature(secret, signature, attempt, body); err != nil {
+			t.Fatalf("delivery attempt at %s failed verification: %v", attempt, err)
+		}
+		var envelope struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		recorded[envelope.ID]++
+	}
+	if len(recorded) != 1 || recorded["3f1b0c6e-0000-4000-8000-000000000001"] != 2 {
+		t.Fatalf("recorded = %v, want two verified deliveries of one event id", recorded)
+	}
+
+	// And the first attempt's signature, kept and replayed after the window,
+	// is refused — which is what stops a captured retry from being reusable.
+	stale, err := signer.Sign(endpoint, 1, first, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySignature(
+		secret, stale, first.Add(FreshnessWindow+time.Second), body,
+	); !errors.Is(err, ErrSignatureExpired) {
+		t.Fatalf("replayed first attempt error = %v, want ErrSignatureExpired", err)
 	}
 }
 

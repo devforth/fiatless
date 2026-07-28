@@ -16,8 +16,7 @@ const (
 	unsignedClaimExpiredCode   = "unsigned_claim_lease_expired"
 	unsignedClaimExhaustedCode = "withdrawal_attempts_exhausted"
 
-	unsignedClaimRetryEvent  = "withdrawal.retry_scheduled"
-	unsignedClaimFailedEvent = "withdrawal.failed"
+	unsignedClaimRetryEvent = "withdrawal.retry_scheduled"
 )
 
 var (
@@ -94,17 +93,24 @@ func (s *Store) recoverExpiredUnsignedClaim(
 		}
 
 		status := "queued"
-		eventType := unsignedClaimRetryEvent
 		reasonCode := unsignedClaimExpiredCode
 		if candidate.AttemptCount >= candidate.MaxAttempts {
 			status = "failed"
-			eventType = unsignedClaimFailedEvent
 			reasonCode = unsignedClaimExhaustedCode
 		}
 		if err := transitionExpiredUnsignedClaim(tx, candidate, status, reasonCode); err != nil {
 			return err
 		}
-		return appendExpiredUnsignedClaimEvent(tx, candidate, eventType, status, reasonCode)
+		if status == "failed" {
+			// The terminal event belongs to the transition, and the
+			// migration-98 trigger writes it in this same transaction as
+			// `withdrawal.attempts_exhausted` — with the amount and asset this
+			// lane's payload omitted. Emitting a second `withdrawal.failed`
+			// here would tell the merchant twice that one withdrawal ended.
+			return nil
+		}
+		return appendExpiredUnsignedClaimEvent(
+			tx, candidate, unsignedClaimRetryEvent, status, reasonCode)
 	})
 	if err == nil || errors.Is(err, ErrExpiredUnsignedClaimEvidence) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

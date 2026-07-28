@@ -168,11 +168,30 @@ func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
 		withdrawal.CompletedAt.After(after) || withdrawal.LeaseOwner != nil {
 		t.Fatalf("exhausted unsigned claim = %+v", withdrawal)
 	}
-	event := loadUnsignedRecoveryEvent(t, fixture, "failed")
-	if event.EventType != unsignedClaimFailedEvent {
-		t.Fatalf("exhausted event type = %q", event.EventType)
+	// The terminal event is the transition's, written by the migration-98
+	// trigger in the same transaction — as `attempts_exhausted`, because
+	// nothing will retry this withdrawal, and carrying what was not sent.
+	var terminal struct {
+		EventType string `gorm:"column:event_type"`
+		Payload   string `gorm:"column:payload"`
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "failed", 1)
+	if err := fixture.db.Raw(`
+		SELECT event_type, payload::text AS payload
+		  FROM outbox_events
+		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?
+		   AND event_type LIKE 'withdrawal.%'
+		   AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
+	`, fixture.execution.Lease.WithdrawalID.String()).Scan(&terminal).Error; err != nil {
+		t.Fatalf("load the exhausted terminal event: %v", err)
+	}
+	if terminal.EventType != "withdrawal.attempts_exhausted" {
+		t.Fatalf("exhausted event type = %q", terminal.EventType)
+	}
+	if !strings.Contains(terminal.Payload, `"amounts"`) ||
+		!strings.Contains(terminal.Payload, unsignedClaimExhaustedCode) {
+		t.Fatalf("exhausted event payload = %s", terminal.Payload)
+	}
+	assertUnsignedRecoveryStatus(t, fixture, "failed", 0)
 }
 
 func TestRecoverExpiredUnsignedClaimRejectsPartialEvidenceWithoutLeaks(t *testing.T) {
@@ -214,9 +233,13 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 		}
 	}
 	assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
+	// Scoped to this lane's own event. The queued withdrawal announced itself
+	// when it was created — that is the migration-98 trigger, not this recovery
+	// pass, and it is asserted where that contract lives.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_id = ?", fixture.withdrawalIDs[0].String()).Count(&count).Error; err != nil {
+		Where("aggregate_id = ? AND event_type <> 'withdrawal.queued'",
+			fixture.withdrawalIDs[0].String()).Count(&count).Error; err != nil {
 		t.Fatalf("count idle unsigned recovery events: %v", err)
 	}
 	if count != 0 {
@@ -257,7 +280,7 @@ func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing
 		err.Error() != ErrUnsignedClaimRecoveryFailed.Error() {
 		t.Fatalf("outbox conflict recovery error = %v", err)
 	}
-	assertUnsignedRecoveryStatus(t, fixture, "signing", 1)
+	assertUnsignedRecoveryStatus(t, fixture, "signing", 0)
 	var lastError *string
 	if err := fixture.db.Raw("SELECT last_error FROM withdrawals WHERE id = ?", withdrawalID).
 		Scan(&lastError).Error; err != nil {
@@ -308,9 +331,13 @@ func assertUnsignedRecoveryStatus(t *testing.T, fixture unsignedRecoveryFixture,
 	if persistedStatus != status {
 		t.Fatalf("unsigned recovery status = %q, want %q", persistedStatus, status)
 	}
+	// Scoped to the event this lane still writes itself. The status transitions
+	// are announced by the migration-98 trigger and counted where that contract
+	// is tested, not here.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("aggregate_type = 'withdrawal' AND aggregate_id = ?", fixture.execution.Lease.WithdrawalID.String()).
+		Where("aggregate_type = 'withdrawal' AND aggregate_id = ? AND event_type = ?",
+			fixture.execution.Lease.WithdrawalID.String(), unsignedClaimRetryEvent).
 		Count(&count).Error; err != nil {
 		t.Fatalf("count unsigned recovery events: %v", err)
 	}

@@ -168,4 +168,17 @@ func TestASuccessfulXRPLPaymentStillSettlesUnchanged(t *testing.T) {
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("a successful payment did not debit its principal")
 	}
+
+	// And the merchant is told, by the transition itself, what was paid. XRPL
+	// wrote no withdrawal lifecycle event at all before migration 98: a
+	// customer's payout landed and the only record was a status column.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM outbox_events
+		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
+		   AND event_type = 'withdrawal.confirmed'
+		   AND payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
+		           'chain_asset_id', ?::text, 'amount', '12.5'))
+	`, f.withdrawalID, f.assetID); got != "1" {
+		t.Fatal("the confirmed XRPL withdrawal announced nothing, or not what it paid")
+	}
 }

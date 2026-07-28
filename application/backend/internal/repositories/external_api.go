@@ -1445,16 +1445,11 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 			return err
 		}
 		response = newStoredResponse(resourceID, "/api/v1/withdrawals/"+resourceID.String(), body)
-		payload, err := json.Marshal(map[string]any{
-			"withdrawal_id": resourceID, "network_id": asset.NetworkID,
-			"asset_id": params.AssetID, "amount": canonicalAmount,
-		})
-		if err != nil {
-			return err
-		}
-		if err := createOutboxEvent(tx, projectID, "withdrawal.queued", "withdrawal", resourceID, payload, now); err != nil {
-			return err
-		}
+		// `withdrawal.queued` is written by the migration-98 trigger on
+		// `withdrawals`, in this same transaction — the one writer that also
+		// covers every later transition on every chain. Emitting it here as well
+		// would give the queued event a different payload shape from its own
+		// lifecycle siblings.
 		return completeClaim(tx, projectID, claim.Key, "withdrawal", response, now)
 	})
 	return response, err

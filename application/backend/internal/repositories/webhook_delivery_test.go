@@ -2,6 +2,7 @@ package repositories_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -152,12 +153,22 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signedAt, ok := signatureTimestamp(received[0].signature)
-	if !ok {
-		t.Fatalf("unparsable signature %q", received[0].signature)
+	// Verified the way a receiver verifies: against its OWN clock at the moment
+	// the request arrived, with the freshness window read out of the signature.
+	arrived := time.Now().UTC()
+	if err := webhooks.VerifySignature(
+		secret, received[0].signature, arrived, received[0].body,
+	); err != nil {
+		t.Fatalf("integrator verification rejected our signature: %v", err)
 	}
-	if !webhooks.VerifySignature(secret, received[0].signature, signedAt, received[0].body) {
-		t.Fatal("integrator verification rejected our signature")
+	// The same captured request, replayed past the window, is refused — which is
+	// what makes the window enforceable by the receiver rather than asserted by
+	// us. Nothing about the request changes; only the receiver's clock does.
+	if err := webhooks.VerifySignature(
+		secret, received[0].signature,
+		arrived.Add(webhooks.FreshnessWindow+time.Minute), received[0].body,
+	); !errors.Is(err, webhooks.ErrSignatureExpired) {
+		t.Fatalf("replayed delivery error = %v, want ErrSignatureExpired", err)
 	}
 
 	if got := webhookScalar(t, fixture.db, `
@@ -300,22 +311,4 @@ func TestWebhookDeliveryIsolatesProjects(t *testing.T) {
 	if err == nil {
 		t.Fatal("a cross-project webhook delivery was accepted")
 	}
-}
-
-func signatureTimestamp(signature string) (time.Time, bool) {
-	for _, part := range bytes.Split([]byte(signature), []byte(",")) {
-		name, value, found := bytes.Cut(part, []byte("="))
-		if !found || string(name) != "t" {
-			continue
-		}
-		var unix int64
-		for _, digit := range value {
-			if digit < '0' || digit > '9' {
-				return time.Time{}, false
-			}
-			unix = unix*10 + int64(digit-'0')
-		}
-		return time.Unix(unix, 0).UTC(), true
-	}
-	return time.Time{}, false
 }
