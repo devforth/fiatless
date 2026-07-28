@@ -69,15 +69,19 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 					INSERT INTO webhook_deliveries (
 						id, outbox_event_id, webhook_endpoint_id, project_id,
 						status, attempt_count, next_attempt_at,
-						created_at, updated_at
+						replay_generation, created_at, updated_at
 					)
 					SELECT gen_random_uuid(), ?, endpoint.id, endpoint.project_id,
-					       'pending', 0, db_time.now, db_time.now, db_time.now
+					       'pending', 0, db_time.now, 0, db_time.now, db_time.now
 					  FROM webhook_endpoints AS endpoint
 					 CROSS JOIN (SELECT clock_timestamp() AS now) AS db_time
 					 WHERE endpoint.project_id = ?
 					   AND endpoint.status = 'active'
-					ON CONFLICT (outbox_event_id, webhook_endpoint_id) DO NOTHING
+					-- Fan-out always writes generation 0, so this stays the same
+					-- deduplication it was before manual replay existed
+					-- (migration 78 widened the identity).
+					ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
+					DO NOTHING
 				`, event.ID, *event.ProjectID).Error; err != nil {
 					return fmt.Errorf("fan out webhook deliveries: %w", err)
 				}

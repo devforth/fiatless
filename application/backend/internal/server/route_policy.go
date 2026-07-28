@@ -28,7 +28,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeWalletsWrite}},
 	{http.MethodGet, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/wallets/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/wallets/{id}/balances", []apiauth.Scope{apiauth.ScopeLedgerRead}},
+	{http.MethodGet, "/api/v1/balances", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/withdrawals", []apiauth.Scope{apiauth.ScopeWithdrawalsWrite}},
@@ -37,6 +37,10 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
+	// Delivery evidence carries event types and endpoint identity, so it is
+	// gated by the same scope that manages the destinations themselves.
+	{http.MethodGet, "/api/v1/webhook-deliveries", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
+	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	// Operational counts reveal business volume, so the scrape credential is
 	// authenticated like any other and carries only this one read-only scope.
 	{http.MethodGet, "/api/v1/metrics", []apiauth.Scope{apiauth.ScopeAdminMetrics}},
@@ -90,21 +94,23 @@ var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)
 // scope map: legacy routes retain their historical error body during the v1
 // migration, while the chain-neutral contract is structured from day one.
 var publicErrorContractRoutes = map[routePolicyKey]struct{}{
-	{http.MethodGet, "/api/v1/networks"}:              {},
-	{http.MethodGet, "/api/v1/assets"}:                {},
-	{http.MethodPost, "/api/v1/wallets"}:              {},
-	{http.MethodGet, "/api/v1/wallets"}:               {},
-	{http.MethodGet, "/api/v1/wallets/{id}"}:          {},
-	{http.MethodGet, "/api/v1/wallets/{id}/balances"}: {},
-	{http.MethodGet, "/api/v1/transactions"}:          {},
-	{http.MethodGet, "/api/v1/transactions/{id}"}:     {},
-	{http.MethodPost, "/api/v1/withdrawals"}:          {},
-	{http.MethodGet, "/api/v1/withdrawals/{id}"}:      {},
+	{http.MethodGet, "/api/v1/networks"}:          {},
+	{http.MethodGet, "/api/v1/assets"}:            {},
+	{http.MethodPost, "/api/v1/wallets"}:          {},
+	{http.MethodGet, "/api/v1/wallets"}:           {},
+	{http.MethodGet, "/api/v1/wallets/{id}"}:      {},
+	{http.MethodGet, "/api/v1/balances"}:          {},
+	{http.MethodGet, "/api/v1/transactions"}:      {},
+	{http.MethodGet, "/api/v1/transactions/{id}"}: {},
+	{http.MethodPost, "/api/v1/withdrawals"}:      {},
+	{http.MethodGet, "/api/v1/withdrawals/{id}"}:  {},
 
 	{http.MethodPost, "/api/v1/webhook-endpoints"}:                    {},
 	{http.MethodGet, "/api/v1/webhook-endpoints"}:                     {},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable"}:       {},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret"}: {},
+	{http.MethodGet, "/api/v1/webhook-deliveries"}:                    {},
+	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay"}:       {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {

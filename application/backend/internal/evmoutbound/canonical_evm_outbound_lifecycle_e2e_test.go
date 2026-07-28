@@ -83,7 +83,9 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	ctx := context.Background()
 	fixture := seedOutboundLifecycleFixture(t)
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	walletID := seedOutboundLifecycleBalanceWallet(t, fixture)
+	// Seeded for its requested asset: that is what puts the native asset on the
+	// project's balance sheet. The balance itself is project scoped.
+	seedOutboundLifecycleBalanceWallet(t, fixture)
 
 	externalStore, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(fixture.db),
@@ -214,7 +216,9 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	}
 
 	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirmed", 2, 0)
-	assertOutboundLifecycleBalanceAPI(t, router, principal, walletID, fixture.nativeAssetID, "3.99997375")
+	assertOutboundLifecycleBalanceAPI(
+		t, router, principal, fixture.blockchainID, fixture.nativeAssetID, "3.99997375",
+	)
 	assertOutboundLifecycleReplay(t, fixture, scanner, processor, withdrawalID, signed.Hash().Hex())
 }
 
@@ -485,12 +489,13 @@ func assertOutboundLifecycleBalanceAPI(
 	t *testing.T,
 	router http.Handler,
 	principal apiauth.Principal,
-	walletID, assetID uuid.UUID,
+	networkID, assetID uuid.UUID,
 	want string,
 ) {
 	t.Helper()
 	response := outboundLifecycleRequest(
-		t, router, principal, http.MethodGet, "/api/v1/wallets/"+walletID.String()+"/balances", "", "",
+		t, router, principal, http.MethodGet,
+		"/api/v1/balances?network_id="+networkID.String(), "", "",
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("get outbound lifecycle balance status=%d body=%s", response.Code, response.Body.String())

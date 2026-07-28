@@ -2,6 +2,7 @@ package publicapi
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -41,10 +42,9 @@ func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
 
 func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 	projectID := uuid.New()
-	walletID := uuid.New()
 	networkID := uuid.New()
 	assetID := uuid.New()
-	store := &fakePublicAPIStore{balances: []repositories.ExternalWalletBalanceRecord{{
+	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{{
 		NetworkID: networkID, ChainAssetID: assetID,
 		Confirmed: ledger.MustParseExactAmount("123.456"),
 		Held:      ledger.MustParseExactAmount("23.456"),
@@ -52,8 +52,8 @@ func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 		Spendable: false,
 	}}}
 
-	request := pathRequest(http.MethodGet, "/api/v1/wallets/"+walletID.String()+"/balances", walletID)
-	response := execute(t, newTestHandler(store).GetWalletBalances, withPublicAPIPrincipal(t, request, projectID))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
+	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request, projectID))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}

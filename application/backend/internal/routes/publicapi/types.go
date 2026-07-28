@@ -86,7 +86,12 @@ type walletResponse struct {
 	UpdatedAt   time.Time                  `json:"updated_at"`
 }
 
-type walletBalanceResponse struct {
+// projectBalanceResponse is project scoped in every field. There is no
+// per-wallet balance in v1 and no per-wallet available amount can exist:
+// holds name the project account, so a wallet-scoped confirmed against a
+// project-scoped held misreports in both directions. Wallet reconciliation is
+// `/transactions?wallet_id=...`.
+type projectBalanceResponse struct {
 	NetworkID uuid.UUID          `json:"network_id"`
 	AssetID   uuid.UUID          `json:"asset_id"`
 	Confirmed ledger.ExactAmount `json:"confirmed"`
@@ -95,9 +100,9 @@ type walletBalanceResponse struct {
 	Spendable bool               `json:"spendable"`
 }
 
-type walletBalancesResponse struct {
-	WalletID uuid.UUID               `json:"wallet_id"`
-	Balances []walletBalanceResponse `json:"balances"`
+type projectBalancesResponse struct {
+	NetworkID uuid.UUID                `json:"network_id"`
+	Balances  []projectBalanceResponse `json:"balances"`
 }
 
 type transactionInclusionResponse struct {
@@ -127,6 +132,10 @@ type transactionConfirmationResponse struct {
 // own custody, one row per asset. A transaction can touch more than one asset,
 // so a single scalar would have to pick one and would silently misreport the
 // rest.
+//
+// The amount is SIGNED: positive credits the project, negative debits it. A
+// deposit reads positive and an ordinary withdrawal reads negative, so a
+// merchant summing this column reconciles instead of double counting.
 type transactionAmountResponse struct {
 	AssetID uuid.UUID          `json:"asset_id"`
 	Amount  ledger.ExactAmount `json:"amount"`
@@ -279,8 +288,8 @@ func toWalletResponse(record repositories.DepositWalletRecord) walletResponse {
 	}
 }
 
-func toWalletBalanceResponse(record repositories.ExternalWalletBalanceRecord) walletBalanceResponse {
-	return walletBalanceResponse{
+func toProjectBalanceResponse(record repositories.ExternalProjectBalanceRecord) projectBalanceResponse {
+	return projectBalanceResponse{
 		NetworkID: record.NetworkID,
 		AssetID:   record.ChainAssetID,
 		Confirmed: record.Confirmed,

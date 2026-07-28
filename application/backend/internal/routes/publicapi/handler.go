@@ -42,7 +42,7 @@ type Store interface {
 	ListAssets(context.Context, uuid.UUID, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
 	CreateQueuedDepositWallet(context.Context, uuid.UUID, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
 	GetDepositWallet(context.Context, uuid.UUID, uuid.UUID) (*repositories.DepositWalletRecord, error)
-	GetDepositWalletBalances(context.Context, uuid.UUID, uuid.UUID) ([]repositories.ExternalWalletBalanceRecord, error)
+	GetProjectBalances(context.Context, uuid.UUID, uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error)
 	ListDepositWallets(context.Context, uuid.UUID, repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error)
 	ListTransactions(context.Context, uuid.UUID, repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error)
 	GetTransaction(context.Context, uuid.UUID, uuid.UUID) (*repositories.ExternalTransactionRecord, error)
@@ -53,6 +53,8 @@ type Store interface {
 	ListWebhookEndpoints(context.Context, uuid.UUID, repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error)
 	DisableWebhookEndpoint(context.Context, uuid.UUID, uuid.UUID, string) (repositories.WebhookEndpointRecord, error)
 	RotateWebhookEndpointSecret(context.Context, uuid.UUID, uuid.UUID) (repositories.WebhookEndpointRecord, error)
+	ListWebhookDeliveries(context.Context, uuid.UUID, repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error)
+	ReplayWebhookDelivery(context.Context, uuid.UUID, uuid.UUID, string) (repositories.WebhookDeliveryRecord, bool, error)
 }
 
 var _ Store = (*repositories.SQLExternalAPIStore)(nil)
@@ -106,7 +108,10 @@ func (h *Handler) Register(router *mux.Router) {
 	router.Handle("/api/v1/wallets", adaptError(h.CreateWallet)).Methods(http.MethodPost)
 	router.Handle("/api/v1/wallets", adaptError(h.ListWallets)).Methods(http.MethodGet)
 	router.Handle("/api/v1/wallets/{id}", adaptError(h.GetWallet)).Methods(http.MethodGet)
-	router.Handle("/api/v1/wallets/{id}/balances", adaptError(h.GetWalletBalances)).Methods(http.MethodGet)
+	// Balances are project scoped, and the resource says so. The removed
+	// /wallets/{id}/balances read the same project numbers behind a wallet
+	// path, which promised a per-wallet balance the ledger cannot produce.
+	router.Handle("/api/v1/balances", adaptError(h.ListBalances)).Methods(http.MethodGet)
 	router.Handle("/api/v1/transactions", adaptError(h.ListTransactions)).Methods(http.MethodGet)
 	router.Handle("/api/v1/transactions/{id}", adaptError(h.GetTransaction)).Methods(http.MethodGet)
 	router.Handle("/api/v1/withdrawals", adaptError(h.CreateWithdrawal)).Methods(http.MethodPost)
@@ -115,6 +120,8 @@ func (h *Handler) Register(router *mux.Router) {
 	router.Handle("/api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints)).Methods(http.MethodGet)
 	router.Handle("/api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint)).Methods(http.MethodPost)
 	router.Handle("/api/v1/webhook-endpoints/{id}/rotate-secret", adaptError(h.RotateWebhookEndpointSecret)).Methods(http.MethodPost)
+	router.Handle("/api/v1/webhook-deliveries", adaptError(h.ListWebhookDeliveries)).Methods(http.MethodGet)
+	router.Handle("/api/v1/webhook-deliveries/{id}/replay", adaptError(h.ReplayWebhookDelivery)).Methods(http.MethodPost)
 }
 
 func (h *Handler) ListNetworks(w http.ResponseWriter, r *http.Request) error {
@@ -301,29 +308,37 @@ func (h *Handler) GetWallet(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, toWalletResponse(*record))
 }
 
-func (h *Handler) GetWalletBalances(w http.ResponseWriter, r *http.Request) error {
+// ListBalances answers the project's custody on one network. It is not
+// paginated: the row count is the number of assets the project holds on that
+// network, which is bounded by the operator's allowlist.
+func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(r.URL.Query()); err != nil {
+	values := r.URL.Query()
+	if err := validateQuery(values, "network_id"); err != nil {
 		return err
 	}
-	walletID, err := pathID(r)
+	raw, ok := singleQueryValue(values, "network_id")
+	if !ok {
+		return invalidField("network_id", errors.New("is required"))
+	}
+	networkID, err := parseNonzeroUUID(raw)
+	if err != nil {
+		return invalidField("network_id", err)
+	}
+	records, err := h.store.GetProjectBalances(r.Context(), principal.ProjectID(), networkID)
 	if err != nil {
 		return err
 	}
-	records, err := h.store.GetDepositWalletBalances(r.Context(), principal.ProjectID(), walletID)
-	if err != nil {
-		return err
-	}
-	balances := make([]walletBalanceResponse, 0, len(records))
+	balances := make([]projectBalanceResponse, 0, len(records))
 	for _, record := range records {
-		balances = append(balances, toWalletBalanceResponse(record))
+		balances = append(balances, toProjectBalanceResponse(record))
 	}
-	return writeJSON(w, http.StatusOK, walletBalancesResponse{
-		WalletID: walletID,
-		Balances: balances,
+	return writeJSON(w, http.StatusOK, projectBalancesResponse{
+		NetworkID: networkID,
+		Balances:  balances,
 	})
 }
 

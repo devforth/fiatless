@@ -264,9 +264,10 @@ type ExternalFailure struct {
 // number the ledger posts.
 //
 // SIGN CONVENTION: positive credits the project, negative debits it. A deposit
-// is positive, an ordinary treasury withdrawal is negative, and a transaction
-// that pays the project's own deposit wallet out of its own treasury nets to
-// zero — because across the project's custody, nothing moved.
+// is positive, an ordinary treasury withdrawal is negative, and an INTERNAL
+// transfer nets to zero — a sweep of a deposit wallet into the project's own
+// treasury as much as a payout of that treasury into its own deposit wallet —
+// because across the project's custody, nothing moved.
 type ExternalTransactionAmountRecord struct {
 	ChainTransactionID uuid.UUID          `gorm:"column:chain_transaction_id"`
 	ChainAssetID       uuid.UUID          `gorm:"column:chain_asset_id"`
@@ -899,30 +900,55 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 // loadTransactionAmounts answers "what did this transaction move for this
 // project", signed: credits positive, debits negative.
 //
-// It has two arms because this project's custody has two halves and only one of
-// them is a deposit wallet:
+// The chain arms are deliberately the same ownership union
+// confirmationworker.ownedConfirmedEffectsQuery materialises the ledger from,
+// because these two numbers are compared by merchants: what /transactions says
+// moved must be what /balances says it holds. Any effect one of them attributes
+// and the other does not is a reconciliation the merchant cannot close.
 //
-//   - deposit-wallet custody, summed from the canonical effects attributed to
-//     the wallet the project owns. Ownership is the wallet link, which exists
-//     from detection onward, so a pending deposit already reports its amount.
+// It differs from that query in exactly two documented ways, and no others.
+// This one reports from detection onward rather than only from confirmation,
+// which is a timing difference the ledger closes on its own; and it drops fee
+// effects, which the ledger posts and this column reports as `fee` instead.
+//
+//   - deposit-wallet custody. Ownership is the wallet link, which exists from
+//     detection onward, so a pending deposit already reports its amount.
 //     Orphaned events are excluded because a reorg unmakes the movement, not
 //     just its confirmation. `chain_effects.amount` is already a signed delta,
-//     so a sweep out of a deposit wallet is negative here without any help.
+//     so a spend out of a deposit wallet is negative here without any help.
 //
-//   - the treasury, which is a signer address and never a deposit wallet. An
-//     ordinary withdrawal spends it, so joining deposit wallets alone reported
-//     an EMPTY amount list for every ordinary withdrawal — the merchant was
-//     handed a transaction that moved their money and told nothing moved. The
-//     durable intent is the authority for that leg: it is the exact amount the
-//     project asked to send and the exact principal the ledger debits.
+//   - the sweep counterparty, EVM-shaped and Bitcoin-shaped. A sweep moves the
+//     project's own money from its own deposit wallet into its own treasury,
+//     and the treasury is a signer address that owns no deposit wallet — so the
+//     first arm sees the debit and nothing sees the credit. Summing the arm
+//     alone reported a sweep as a LOSS of its whole principal, which /balances
+//     (correctly) did not agree with. The settlement links are the authority for
+//     the credit, exactly as they are for the ledger.
 //
-// Both arms are summed together, so a payout into the project's own deposit
-// wallet nets to zero rather than being double counted as a credit and a debit.
+//   - the treasury as a withdrawal payer. An ordinary withdrawal spends it, so
+//     joining deposit wallets alone reported an EMPTY amount list for every
+//     ordinary withdrawal — the merchant was handed a transaction that moved
+//     their money and told nothing moved. The durable intent is the authority
+//     for that leg: it is the exact amount the project asked to send and the
+//     exact principal the ledger debits.
 //
-// Excluded from the treasury arm: `failed`, whose principal is released and
+// All arms are summed together, so an internal transfer nets to zero rather
+// than being double counted as a credit and a debit — a sweep, and equally a
+// payout from the project's own treasury into its own deposit wallet. On a UTXO
+// chain it nets to MINUS the miner fee, not to zero: Bitcoin's decoder emits no
+// 'fee' effect because the fee is inputs minus outputs, already implicit in the
+// balance_delta effects this sums. That is the ledger-accurate answer — the
+// ledger sums the same rows — so the two still agree.
+//
+// `effect.kind <> 'fee'` and not `= 'balance_delta'`: an allowlist would
+// silently drop the kinds only some chains emit. The network fee is reported
+// separately as the transaction's `fee`, and it is the ONE thing the ledger
+// counts that this column does not — the ledger posts a fee effect under its
+// own posting role.
+//
+// Excluded from the withdrawal arm: `failed`, whose principal is released and
 // never leaves, and any transaction the canonical scanner reverted — the same
-// rule the deposit arm applies to orphaned events. The network fee is not part
-// of this number; it is reported separately as the transaction's `fee`.
+// rule the chain arms apply to orphaned events.
 func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -952,6 +978,52 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			   AND wallet.project_id = ?
 			   AND wallet.status = 'active'
 			   AND event.status <> 'orphaned'
+			   AND effect.kind <> 'fee'
+			UNION ALL
+			SELECT event.chain_transaction_id,
+			       effect.chain_asset_id,
+			       effect.amount
+			  FROM chain_effects effect
+			  JOIN chain_events event
+			    ON event.id = effect.event_id
+			   AND event.blockchain_id = effect.blockchain_id
+			  JOIN evm_sweep_transaction_links link
+			    ON link.chain_transaction_id = event.chain_transaction_id
+			   AND link.blockchain_id = event.blockchain_id
+			 WHERE event.chain_transaction_id IN ?
+			   AND link.project_id = ?
+			   AND event.status <> 'orphaned'
+			   AND effect.kind <> 'fee'
+			   -- The swept wallet's own leg is already the first arm's; taking
+			   -- it here too would post its debit twice.
+			   AND effect.wallet_id IS NULL
+			   -- No lower(): the link columns are CHECK-pinned lowercase hex and
+			   -- EVM ingests case-insensitively, so folding buys nothing here
+			   -- and would silently drop the credit on a case-significant chain.
+			   AND btrim(effect.address) IN (
+			       link.source_address, link.destination_address
+			   )
+			UNION ALL
+			SELECT event.chain_transaction_id,
+			       effect.chain_asset_id,
+			       effect.amount
+			  FROM chain_effects effect
+			  JOIN chain_events event
+			    ON event.id = effect.event_id
+			   AND event.blockchain_id = effect.blockchain_id
+			  JOIN bitcoin_sweep_transaction_links bitcoin_link
+			    ON bitcoin_link.chain_transaction_id = event.chain_transaction_id
+			   AND bitcoin_link.blockchain_id = effect.blockchain_id
+			   -- A consolidation links one row per address it controls; only the
+			   -- treasury row is the credit. The source rows are deposit wallets
+			   -- and are the first arm's already.
+			   AND bitcoin_link.is_treasury
+			 WHERE event.chain_transaction_id IN ?
+			   AND bitcoin_link.project_id = ?
+			   AND event.status <> 'orphaned'
+			   AND effect.kind <> 'fee'
+			   AND effect.wallet_id IS NULL
+			   AND btrim(effect.address) = bitcoin_link.address
 			UNION ALL
 			SELECT withdrawal.chain_transaction_id,
 			       withdrawal.chain_asset_id,
@@ -971,7 +1043,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		  FROM project_movement
 		 GROUP BY chain_transaction_id, chain_asset_id
 		 ORDER BY chain_transaction_id, chain_asset_id
-	`, transactionIDs, projectID, transactionIDs, projectID).Scan(&rows).Error; err != nil {
+	`, transactionIDs, projectID, transactionIDs, projectID,
+		transactionIDs, projectID, transactionIDs, projectID).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
 	}
 	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))

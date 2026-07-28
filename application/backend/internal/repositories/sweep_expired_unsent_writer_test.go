@@ -165,11 +165,33 @@ func TestTheNoSendProofRequiresACurrentScanner(t *testing.T) {
 // is designed, such rows must not be claimed at all -- selecting one would also
 // starve the lane, since the parent-consistency barrier refuses the writes at
 // COMMIT and the worker would retry the same row forever.
-func TestTheExpiryExitExcludesTwoLegPlans(t *testing.T) {
+// TestTheExpiryExitWaitsForEverySiblingLeg.
+//
+// This used to assert the opposite — that the expiry exit excluded ERC-20
+// plans entirely (`erc20_plan_id IS NULL`). That exclusion was the defect: a
+// two-leg hold whose token leg expired unsent had NO exit at all, so the hold
+// stayed active forever, migration 61 then refused to complete the session,
+// and the unique active-asset index refused a second one. The asset stopped
+// being swept for every wallet on the network, silently.
+//
+// The rule is now per-leg rather than per-plan: a leg may take the expiry exit
+// only when every OTHER leg sharing its fee reservation has already settled,
+// so releasing the hold cannot strand a sibling that is still mid-flight.
+func TestTheExpiryExitWaitsForEverySiblingLeg(t *testing.T) {
 	source := expiredUnsentWriterSource(t)
-	if !strings.Contains(source, "execution.native_plan_id IS NOT NULL") ||
-		!strings.Contains(source, "execution.erc20_plan_id IS NULL") {
-		t.Fatalf("the expiry candidate query does not exclude ERC-20 plans:\n%s", source)
+	if strings.Contains(source, "execution.erc20_plan_id IS NULL") {
+		t.Fatal("the expiry exit still excludes two-leg plans wholesale, which leaves " +
+			"a token leg that expired unsent with no way to release its hold")
+	}
+	for _, required := range []string{
+		"FROM evm_sweep_leg_executions AS sibling",
+		"sibling.fee_reservation_id = execution.fee_reservation_id",
+		"sibling.status <> 'settled'",
+	} {
+		if !strings.Contains(source, required) {
+			t.Fatalf("the expiry candidate query does not hold every sibling leg to "+
+				"settled (%q missing):\n%s", required, source)
+		}
 	}
 }
 

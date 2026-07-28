@@ -218,7 +218,29 @@ func seedAmountsEffect(
 	amount string,
 ) {
 	t.Helper()
+	seedAmountsEffectOfKind(t, db, blockchainID, transactionID, walletID, assetID,
+		key, amount, models.ChainEffectKindBalanceDelta)
+}
+
+// seedAmountsEffectOfKind is the same seeding at a caller-chosen effect kind. A
+// deposit wallet that pays gas carries a 'fee' effect attributed to it exactly
+// like a transfer, and a helper that could only write balance_delta cannot show
+// what the projection does with it.
+func seedAmountsEffectOfKind(
+	t *testing.T,
+	db *gorm.DB,
+	blockchainID, transactionID, walletID, assetID uuid.UUID,
+	key string,
+	amount string,
+	kind models.ChainEffectKind,
+) {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	var address string
+	if err := db.Raw(`SELECT address FROM wallets WHERE id = ?`, walletID).
+		Scan(&address).Error; err != nil || address == "" {
+		t.Fatalf("resolve seeded wallet address: %q err=%v", address, err)
+	}
 	eventID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.ChainEvent{
 		ID: eventID, BlockchainID: blockchainID, ChainTransactionID: &transactionID,
@@ -235,9 +257,9 @@ func seedAmountsEffect(
 		ID: uuid.New(), BlockchainID: blockchainID, EventID: eventID,
 		EffectKey: "amounts:" + key + ":0", EffectIndex: 0,
 		ChainAssetID: assetID, WalletID: &walletID,
-		Address: "0x1111111111111111111111111111111111111111",
+		Address: address,
 		Amount:  exact, RawAmount: exact.String(),
-		Kind: "balance_delta", Metadata: datatypes.JSON([]byte(`{}`)),
+		Kind: kind, Metadata: datatypes.JSON([]byte(`{}`)),
 		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed chain effect: %v", err)

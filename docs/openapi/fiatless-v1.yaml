@@ -29,6 +29,8 @@ tags:
     description: Network and asset discovery.
   - name: Wallets
     description: Asynchronous project wallet allocation and wallet ledger reads.
+  - name: Balances
+    description: Project-scoped custody balances. Wallet-scoped balances do not exist in v1.
   - name: Transactions
     description: Canonical historical and live ledger transaction projections.
   - name: Withdrawals
@@ -281,34 +283,56 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /wallets/{id}/balances:
+  /balances:
     get:
-      operationId: getWalletBalances
-      tags: [Wallets]
-      summary: Get exact project custody balances for a wallet's network.
+      operationId: listBalances
+      tags: [Balances]
+      summary: Get the project's exact custody balances on one network.
       description: |
-        The wallet UUID is a project-ownership and concrete-network selector.
-        Values are the authenticated project's canonical custody-ledger
-        balances on that network; they are not node/RPC lookups and are not an
-        assertion about the current on-chain balance of the wallet address.
+        Every value here is scoped to the authenticated PROJECT on the selected
+        network. There is no per-wallet balance in v1, and one was deliberately
+        removed: `GET /wallets/{id}/balances` used a wallet UUID as a network
+        selector while returning these same project numbers, so it promised a
+        per-address balance it never computed.
+
+        A per-wallet balance also cannot be built correctly. No hold in this
+        system names a deposit wallet — withdrawals and sweep fees reserve the
+        project account — so a wallet-scoped `confirmed` against a
+        project-scoped `held` is wrong in both directions at once: a single
+        in-flight withdrawal would zero the availability of every wallet, and
+        once that withdrawal settled an unswept wallet would report funds the
+        project no longer has. Holds are a project concept, so availability is
+        one too.
+
+        To reconcile a single wallet, list its receipts with
+        `GET /transactions?wallet_id=...`. Those are canonical per-transaction
+        records and cannot drift from the ledger the way a derived per-wallet
+        balance would.
 
         Each asset row is derived in one PostgreSQL statement. Confirmed is
         append-only credits minus debits, held is the sum of active durable
         withdrawal reservations, and available is exactly confirmed minus
         held. Released and consumed reservations are excluded. Reservations
         are durable holds, not leases, so there is no expired status. Negative
-        confirmed or available values are returned without clamping. Requested
-        assets with no account activity are returned as zeroes, established
-        project accounts for the network are also included, and rows sort by
-        asset UUID ascending.
+        confirmed or available values are returned without clamping. Assets
+        the project requested but never used are returned as zeroes, its
+        established accounts for the network are also included, and rows sort
+        by asset UUID ascending.
 
-        A valid wallet UUID owned by another project returns the same 404 as a
-        missing wallet. No chain node, public indexer, signer, or floating-point
-        conversion participates in this read.
+        The response is complete, not paginated: the row count is the number of
+        assets admitted on that network. An unknown `network_id` returns 404. No
+        chain node, public indexer, signer, or floating-point conversion
+        participates in this read.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
+        - name: network_id
+          in: query
+          required: true
+          description: Concrete network UUID returned by `GET /networks`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
           description: Exact project custody balance projection for the selected network.
@@ -318,7 +342,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WalletBalances'
+                $ref: '#/components/schemas/ProjectBalances'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -590,6 +614,10 @@ paths:
 
         The URL must be `https` with no embedded credentials and no fragment.
         A deployment that configures no signing key answers `503`.
+
+        A project may hold at most 20 active endpoints; exceeding it answers
+        `409`. The quota is enforced by the database under a per-project lock,
+        so two concurrent registrations at the limit cannot both succeed.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -729,6 +757,115 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/WebhooksUnavailable'
+
+  /webhook-deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      tags: [Webhooks]
+      summary: Inspect delivery attempts and the dead-letter queue.
+      description: |
+        One row per event per endpoint, newest first. Without this an integrator
+        that missed an event cannot tell "never dispatched" from "dispatched and
+        the endpoint refused it until the attempts ran out".
+
+        `status=failed` is the dead-letter queue: those deliveries exhausted
+        their bounded attempts and will never be retried on their own. Replay
+        them with `POST /webhook-deliveries/{id}/replay`.
+
+        This is delivery evidence, not payload storage. The endpoint's response
+        body is never recorded — `last_status_code` and `last_error_code` are
+        the whole of what the receiver told us — and no signing material appears
+        here.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: endpoint_id
+          in: query
+          required: false
+          description: Restrict to one destination.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/WebhookDeliveryStatus'
+      responses:
+        '200':
+          description: One page of deliveries, newest first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /webhook-deliveries/{id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      tags: [Webhooks]
+      summary: Re-dispatch one dead-lettered delivery.
+      description: |
+        Queues the same event to the same endpoint again, as a NEW delivery at
+        the next `replay_generation`. The failed delivery it came from is left
+        exactly as it was, so the evidence of what went wrong survives the
+        retry.
+
+        Safe to invoke twice. The replay's identity is
+        (event, endpoint, source generation + 1), so a second call — a retried
+        request, two operators, two replicas — resolves to the delivery the
+        first call created, queues nothing further, and answers `200` with that
+        same delivery.
+
+        A delivery that already succeeded is refused with `409`, and so is a
+        chain whose replay already succeeded: replaying generation 0 after
+        generation 1 was delivered resolves to generation 1 and dispatches
+        nothing. Only a `failed` delivery can be replayed; `pending` and
+        `delivering` are still in flight and return `409`. A disabled endpoint
+        returns `409` as well — re-enable is not part of v1, register a new
+        destination instead.
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: >-
+            The replay delivery, whether this call created it or a previous
+            identical call did.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1356,7 +1493,7 @@ components:
         page:
           $ref: '#/components/schemas/CursorPage'
 
-    WalletBalance:
+    ProjectBalance:
       type: object
       additionalProperties: false
       required: [network_id, asset_id, confirmed, held, available, spendable]
@@ -1364,7 +1501,7 @@ components:
         network_id:
           type: string
           format: uuid
-          description: Concrete network the wallet belongs to.
+          description: Concrete network these balances are held on.
         asset_id:
           type: string
           format: uuid
@@ -1372,14 +1509,17 @@ components:
         confirmed:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
-          description: This wallet's own confirmed position, not the project total.
+          description: >-
+            The project account's confirmed position on this network: every
+            credit minus every debit across all of the project's custody. It is
+            not any single wallet's position.
         held:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
           description: >-
             Sum of the project account's active durable reservations only;
             always non-negative. No hold in this system names a single deposit
-            wallet, so this stays project scoped.
+            wallet, which is why balances are project scoped.
         available:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
@@ -1392,20 +1532,22 @@ components:
           type: boolean
           description: False whenever the project asset account is not active or has an unresolved canonical-reorg fence.
 
-    WalletBalances:
+    ProjectBalances:
       type: object
       additionalProperties: false
-      required: [wallet_id, balances]
+      required: [network_id, balances]
       properties:
-        wallet_id:
+        network_id:
           type: string
           format: uuid
-          description: Project-owned wallet used as the network and ownership gate.
+          description: The network the balances were requested for.
         balances:
           type: array
-          description: Deterministically ordered by asset_id ascending.
+          description: >-
+            Complete for the network, not a page. Deterministically ordered by
+            asset_id ascending.
           items:
-            $ref: '#/components/schemas/WalletBalance'
+            $ref: '#/components/schemas/ProjectBalance'
 
     TransactionAmount:
       type: object
@@ -1420,8 +1562,29 @@ components:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
           description: >-
-            Signed net delta for this asset. Negative when the project's own
-            wallets paid out more of the asset than they received.
+            Signed net delta for this asset across the project's custody.
+            POSITIVE CREDITS THE PROJECT, NEGATIVE DEBITS IT: a deposit reads
+            positive and an ordinary withdrawal reads negative.
+
+            An INTERNAL TRANSFER — a sweep of a deposit wallet into the
+            project's own treasury, or a payout from that treasury into the
+            project's own deposit wallet — is counted once rather than once as a
+            debit and once as a credit, because nothing left the project. On an
+            account-model chain it reads exactly `0`. On a UTXO chain the miner
+            fee is implicit in the movement itself rather than a separate fee
+            record, so it reads the negative of that fee.
+
+            Summing this column over a page never double counts, and it moves
+            `/balances` by the same amount — with one deliberate exclusion. A
+            network fee recorded as its own effect is not movement here; it is
+            reported per transaction as `fee`. So the change in a project's
+            confirmed balance is the summed amounts MINUS the network fees the
+            project itself paid, and a sweep whose gas came out of the swept
+            wallet still reads `0` in this column. `fee` is the whole
+            transaction's chain fee and does not name its payer, so a page
+            mixing deposits (whose fee a stranger paid) with sweeps and
+            withdrawals (whose fee the project paid) cannot be closed against
+            `/balances` from this field alone.
 
     TransactionSource:
       type: string
@@ -1465,12 +1628,28 @@ components:
         amounts:
           type: array
           description: >-
-            Net movement across the authenticated project's own deposit-wallet
-            custody, one row per asset, ordered by asset_id ascending. Summed
-            from the canonical effects this transaction produced for that
-            project only: a counterparty's leg and another project's leg on the
-            same transaction are never included. Present from detection onward
-            and empty when the transaction moved nothing the project owns.
+            What this transaction moved for the authenticated project, one
+            signed row per asset, ordered by asset_id ascending.
+
+            It sums every part of that project's custody the transaction
+            touched, using the same ownership rule the ledger behind `/balances`
+            posts from. Deposit-wallet movement comes from the canonical effects
+            attributed to wallets the project owns, and is present from detection
+            onward, so a pending deposit already reports its amount. The
+            counterparty side of a sweep comes from that sweep's own settlement
+            provenance — the treasury is a signer address and never a deposit
+            wallet, so without it a sweep would report the debit out of the
+            deposit wallet and nothing to match it. Treasury movement on a
+            withdrawal comes from the durable intent this transaction executed,
+            for the same reason: an ordinary withdrawal has no deposit-wallet
+            effect at all and would otherwise report nothing.
+
+            Never a counterparty's leg and never another project's leg on the
+            same transaction. The network fee is not included here; it is
+            reported separately as `fee`. Reverted transactions, orphaned
+            events, and failed withdrawals whose principal was released
+            contribute nothing. Empty when the transaction moved nothing the
+            project owns.
           items:
             $ref: '#/components/schemas/TransactionAmount'
         sources:
@@ -1996,6 +2175,128 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WebhookEndpoint'
+        page:
+          $ref: '#/components/schemas/CursorPage'
+
+    WebhookDeliveryStatus:
+      type: string
+      enum: [pending, delivering, delivered, failed]
+      description: >-
+        `failed` is terminal and is the dead-letter queue; every other value is
+        still in flight.
+
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - endpoint_id
+        - event_id
+        - event_type
+        - status
+        - attempt_count
+        - max_attempts
+        - last_status_code
+        - last_error_code
+        - last_attempt_at
+        - next_attempt_at
+        - delivered_at
+        - terminal_at
+        - replay_generation
+        - replayed_from_delivery_id
+        - occurred_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+          description: >-
+            The outbox event delivered. One event has one delivery per endpoint
+            per replay generation.
+        event_type:
+          type: string
+        status:
+          $ref: '#/components/schemas/WebhookDeliveryStatus'
+        attempt_count:
+          type: integer
+          minimum: 0
+        max_attempts:
+          type: integer
+          minimum: 1
+          description: Bounded; reaching it dead-letters the delivery.
+        last_status_code:
+          oneOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: 'null'
+          description: The receiver's last HTTP status. Its body is never stored.
+        last_error_code:
+          oneOf:
+            - type: string
+              pattern: '^[a-z][a-z0-9_]{0,99}$'
+            - type: 'null'
+          description: Bounded safe code, never free text derived from a response body.
+        last_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        next_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+          description: Set only while pending; retries use capped exponential backoff.
+        delivered_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        terminal_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        replay_generation:
+          type: integer
+          minimum: 0
+          description: >-
+            `0` for the delivery fan-out created; `N` for the Nth manual replay
+            of the same event to the same endpoint.
+        replayed_from_delivery_id:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+          description: The delivery this replay was requested from; that row is never modified.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the event happened, not when it was delivered.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    WebhookDeliveryPage:
+      type: object
+      additionalProperties: false
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookDelivery'
         page:
           $ref: '#/components/schemas/CursorPage'
 
