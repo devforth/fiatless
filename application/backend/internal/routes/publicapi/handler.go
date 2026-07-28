@@ -598,7 +598,13 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		request.Destination.Type = "address"
 	}
 	switch request.Destination.Type {
-	case "address", "wallet_owner", "token_account":
+	// `token_account` is deliberately absent. v1 destinations are owner
+	// addresses: outbound derives the associated token account itself and
+	// validates its program, mint, owner and frozen state, so an address that
+	// is already a token account would be taken as an owner seed and the
+	// transfer would leave for an account nobody named. Refused here, in
+	// withdrawaldestination, and by the database (migration 67).
+	case "address", "wallet_owner":
 	default:
 		return ledger.ExactAmount{}, invalidField("destination.type", nil)
 	}

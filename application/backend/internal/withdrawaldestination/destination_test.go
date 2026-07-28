@@ -234,7 +234,7 @@ func TestValidateSolanaBase58PublicKeyGolden(t *testing.T) {
 	tests := []Config{
 		baseConfig("solana", models.SolanaMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, solanaUSDC),
 		baseConfig("solana", models.SolanaDevnet, models.AssetStandardSolanaSPL, models.WithdrawalDestinationWalletOwner, solanaUSDC),
-		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaToken2022, models.WithdrawalDestinationTokenAccount, solanaUSDC),
+		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaToken2022, models.WithdrawalDestinationWalletOwner, solanaUSDC),
 	}
 	for _, config := range tests {
 		got, err := Validate(config)
@@ -423,5 +423,35 @@ func TestValidateRejectsUnknownOrMismatchedChainConfiguration(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want errors.Is(%v)", err, test.wantErr)
 			}
 		})
+	}
+}
+
+// TestSolanaTokenAccountDestinationsAreRefused.
+//
+// The API used to accept an explicit token-account destination while outbound
+// discarded destination_type and always derived an associated token account
+// from whatever address was supplied. An address that was already a derived
+// token account was therefore taken as an OWNER seed, and the transfer went to
+// a different account than the one the caller named.
+//
+// v1 destinations are owner addresses. The database refuses the row as well,
+// so this refusal is what turns that into an error the caller can act on
+// rather than a failed insert.
+func TestSolanaTokenAccountDestinationsAreRefused(t *testing.T) {
+	for _, standard := range []models.AssetStandard{
+		models.AssetStandardSolanaSPL,
+		models.AssetStandardSolanaToken2022,
+	} {
+		config := baseConfig("solana", models.SolanaMainnet, standard,
+			models.WithdrawalDestinationTokenAccount, solanaUSDC)
+		if _, err := Validate(config); !errors.Is(err, ErrDestinationType) {
+			t.Fatalf("%s token_account destination = %v, want ErrDestinationType", standard, err)
+		}
+		// The owner form of the same request is still accepted, so this is a
+		// refusal of one destination type and not of the asset.
+		config.DestinationType = models.WithdrawalDestinationWalletOwner
+		if _, err := Validate(config); err != nil {
+			t.Fatalf("%s owner destination was refused: %v", standard, err)
+		}
 	}
 }

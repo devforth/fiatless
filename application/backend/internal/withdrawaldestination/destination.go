@@ -275,8 +275,14 @@ func validateDestinationType(chainFamily family, standard models.AssetStandard, 
 			allowedType = destinationType == models.WithdrawalDestinationAddress
 		case models.AssetStandardSolanaSPL, models.AssetStandardSolanaToken2022:
 			allowedStandard = true
-			allowedType = destinationType == models.WithdrawalDestinationWalletOwner ||
-				destinationType == models.WithdrawalDestinationTokenAccount
+			// v1 Solana destinations are OWNER addresses only. Outbound derives
+			// the associated token account itself and validates its program,
+			// mint, owner and frozen state before signing; an address that is
+			// already a token account would be taken as an owner seed and the
+			// money would leave for an account nobody named. The database
+			// refuses such a row (migration 67); refusing it here is what makes
+			// that a 4xx the caller can act on rather than a failed insert.
+			allowedType = destinationType == models.WithdrawalDestinationWalletOwner
 		}
 	case familyXRPL:
 		allowedStandard = standard == models.AssetStandardNative || standard == models.AssetStandardXRPLIssued
