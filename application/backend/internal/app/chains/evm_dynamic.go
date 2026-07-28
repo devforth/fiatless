@@ -61,6 +61,7 @@ type preparedDynamicEVM struct {
 	manager            *evm_wallet.WalletManager
 	mainAddress        string
 	mainDerivationPath string
+	sweepResolver      *registryEVMSweepSourceSignerResolver
 }
 
 func (c *evmChain) addDynamic(d Deps) error {
@@ -133,6 +134,18 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		item.mainAddress = mainWallet.GetAddress().String()
 		item.mainDerivationPath = generator.GetDerivationPath(item.runtime.slip44, 0, 0, 0)
+		// Compose the sweep signer HERE, while the resolved secret is still in
+		// scope. The publish loop below deliberately drops the mnemonic, so a
+		// resolver built later could never derive; keeping the resolver instead
+		// of the secret preserves both properties.
+		sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(
+			item.manager, generator, item.runtime.chainID, item.runtime.slip44)
+		if err != nil {
+			closePrepared()
+			return fmt.Errorf(
+				"compose dynamic EVM sweep signer for %s: %w", item.runtime.blockchainID, err)
+		}
+		item.sweepResolver = sweepResolver
 	}
 	if err := admitDynamicSignerBindings(ctx, d.DB, c.cfg.Mode, prepared); err != nil {
 		closePrepared()
@@ -157,15 +170,17 @@ func (c *evmChain) addDynamic(d Deps) error {
 		// mnemonics, passphrases and credential-bearing RPC URLs must not become
 		// long-lived application state.
 		//
-		// sweepKeyMaterial reads signer and slip44 from this record, so no dynamic
-		// network can compose a sweep signer while they are dropped here. U4 owns
-		// that repair; refuseMainnetEVMConsolidation contains the lane until then.
+		// slip44 is provenance, not a secret, and the composed sweep resolver
+		// travels beside it — so the mnemonic and passphrase stay dropped while
+		// a dynamic network can still sweep.
 		c.dynamicRuntime[item.runtime.chainID] = dynamicEVMRuntime{
 			blockchainID:   item.runtime.blockchainID,
 			chainID:        item.runtime.chainID,
 			provider:       item.runtime.provider,
 			nativeDecimals: item.runtime.nativeDecimals,
+			slip44:         item.runtime.slip44,
 		}
+		c.dynamicSweepResolver[item.runtime.chainID] = item.sweepResolver
 	}
 	return nil
 }

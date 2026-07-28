@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"fiatless/pkg/wallet"
 	"math/big"
 	"strings"
 	"testing"
@@ -66,12 +67,19 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 		},
 		deps:     Deps{DB: db},
 		registry: chainRegistry,
+		// Exactly the shape addDynamic leaves behind: provenance without the
+		// resolved secret, plus the sweep resolver it composed while that secret
+		// was in scope. Handing the composition a mnemonic instead would be a
+		// state production cannot produce, and the lane would pass here while
+		// failing on a real dynamic network.
 		dynamicRuntime: map[int64]dynamicEVMRuntime{
 			evmSweepCompositionChainID: {
 				blockchainID: blockchainID, chainID: evmSweepCompositionChainID,
 				provider: "evm-sweep-composition", nativeDecimals: 18, slip44: 60,
-				signer: resolvedDynamicSigner{id: "test", mnemonic: dynamicTestMnemonic},
 			},
+		},
+		dynamicSweepResolver: map[int64]*registryEVMSweepSourceSignerResolver{
+			evmSweepCompositionChainID: dynamicSweepResolverForTest(t, manager),
 		},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{
 			evmSweepCompositionChainID: node,
@@ -388,4 +396,20 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 0 {
 		t.Fatalf("disabled sweeping admitted %d assets", admitted)
 	}
+}
+
+// dynamicSweepResolverForTest composes the resolver the same way addDynamic
+// does, from the same manager and generator, so the fixture holds what
+// production holds rather than what would be convenient.
+func dynamicSweepResolverForTest(
+	t *testing.T, manager registry.EVMWalletManager,
+) *registryEVMSweepSourceSignerResolver {
+	t.Helper()
+	resolver, err := newRegistryEVMSweepSourceSignerResolver(
+		manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""),
+		evmSweepCompositionChainID, 60)
+	if err != nil {
+		t.Fatalf("compose the dynamic sweep resolver: %v", err)
+	}
+	return resolver
 }

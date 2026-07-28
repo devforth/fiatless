@@ -131,6 +131,11 @@ type evmChain struct {
 	// opted into sync, keyed by numeric EVM chain id.
 	dynamicIndexer map[int64]evmIndexerMeta
 	dynamicRuntime map[int64]dynamicEVMRuntime
+	// dynamicSweepResolver holds the sweep signer a dynamic network composed
+	// while its resolved secret was still in scope. Keeping the RESOLVER rather
+	// than the mnemonic is what lets a dynamic chain sweep without the resolved
+	// signer profile becoming long-lived application state.
+	dynamicSweepResolver map[int64]*registryEVMSweepSourceSignerResolver
 
 	engine  *walletsync.Engine
 	sources map[int64]walletsync.Source
@@ -245,6 +250,7 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.registry = registry.NewRegistry()
 	c.builtinChainIDs = make(map[int64]bool)
 	c.dynamicIndexer = make(map[int64]evmIndexerMeta)
+	c.dynamicSweepResolver = make(map[int64]*registryEVMSweepSourceSignerResolver)
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
 
@@ -600,15 +606,23 @@ func (c *evmChain) buildSweepWorker(
 					"outbound fee model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain",
 				chainID)
 		}
-		mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
-		if mnemonic == "" {
-			return nil, fmt.Errorf("EVM chain %d has no configured signer mnemonic", chainID)
-		}
-		resolver, err := newRegistryEVMSweepSourceSignerResolver(
-			manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), chainID, coinType,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("compose EVM chain %d sweep signer: %w", chainID, err)
+		// A dynamic network composed its resolver during Init, where its
+		// resolved secret was in scope; a built-in derives one here from the
+		// process config. Either way the mnemonic is never read back out of
+		// retained state.
+		resolver, ok := c.dynamicSweepResolver[chainID]
+		if !ok {
+			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
+			if mnemonic == "" {
+				return nil, fmt.Errorf("EVM chain %d has no configured signer mnemonic", chainID)
+			}
+			built, err := newRegistryEVMSweepSourceSignerResolver(
+				manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), chainID, coinType,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("compose EVM chain %d sweep signer: %w", chainID, err)
+			}
+			resolver = built
 		}
 		resolvers[blockchainID] = resolver
 
@@ -655,12 +669,10 @@ func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
 }
 
 // sweepKeyMaterial returns the mnemonic, passphrase and BIP-44 coin type the
-// sweep signer for this chain must derive from. Built-ins take theirs from the
-// process config; a dynamic network carries its own resolved signer profile.
+// sweep signer for a BUILT-IN chain must derive from. A dynamic network is not
+// answered here: its resolved signer profile is deliberately not retained, so
+// it composes its resolver during Init instead and buildSweepWorker reads that.
 func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
-	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
-		return dynamic.signer.mnemonic, dynamic.signer.passphrase, dynamic.slip44
-	}
 	switch chainID {
 	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
 		return c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase, utils.EthereumCoinType
