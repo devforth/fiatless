@@ -66,14 +66,18 @@ type bitcoinConfig struct {
 	// canonical runtime and its UTXO ingester: the lane spends coins those two
 	// materialise, and without them every withdrawal reports insufficient funds
 	// — indistinguishable from an empty wallet.
+	//
+	// Refused outright on mainnet while U3 is open; see
+	// refuseMainnetBitcoinOutbound.
 	Outbound bitcoinoutbound.TaskConfig
 
-	// Sweep consolidates deposit-address coins into the treasury. Default OFF.
+	// Sweep consolidates deposit-address coins into the treasury. Default OFF,
+	// and refused on mainnet by the same containment as Outbound.
 	//
-	// Unlike withdrawals this is NOT refused on mainnet, but the consequence of
-	// leaving it off is not cosmetic the way it is on an account chain: Bitcoin
-	// withdrawals spend the treasury and nothing else, so a deployment that never
-	// consolidates cannot pay out its deposits at all.
+	// Off-mainnet the consequence of leaving it off is not cosmetic the way it is
+	// on an account chain: Bitcoin withdrawals spend the treasury and nothing
+	// else, so a deployment that never consolidates cannot pay out its deposits
+	// at all.
 	Sweep bitcoinoutbound.SweepSettings
 }
 
@@ -248,6 +252,47 @@ func bitcoinKeyScheme(
 	}
 }
 
+// refuseMainnetBitcoinOutbound contains the two Bitcoin money-state defects that
+// have no recovery path yet (P0.6 and P0.7; docs/V1-DEFINITION-OF-DONE.md U3).
+// Neither is a demonstrated double-pay — migration 42 refuses a second intent
+// over different coins — but both strand real money with no safe forward move,
+// so mainnet must not reach either lane until U3 lands the recovery.
+//
+// It runs BEFORE the runtime is composed rather than inside the lane builders
+// the way Tron, Solana and XRPL do it: Bitcoin's provisioning writes the network
+// identity, the custody binding and the native asset's sweep_enabled flag, so a
+// refusal that fired after it would leave the database advertising a
+// consolidation lane this process refused to run.
+//
+// Deposit ingestion is deliberately untouched. Leaving coins where they landed
+// is the operator's cost decision, which is the rule the other chains' mainnet
+// refusals already follow.
+func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
+	if cfg.Mode != config.ModeMainnet {
+		return nil
+	}
+	if cfg.Outbound.Enabled {
+		return errors.New(
+			"BITCOIN_OUTBOUND_ENABLED=true is refused on mainnet: an ambiguous send that " +
+				"later confirms strands the withdrawal — UTXO ingestion consumes its " +
+				"reservation while settlement claims only broadcast/confirming, so the " +
+				"recipient is paid, the holds stay taken, and no retry can rebuild the " +
+				"consumed coins; mainnet Bitcoin runs deposit-only until the U3 items in " +
+				"docs/V1-DEFINITION-OF-DONE.md land")
+	}
+	if cfg.Sweep.Enabled {
+		return errors.New(
+			"BITCOIN_SWEEP_ENABLED=true is refused on mainnet: consolidation broadcasts " +
+				"before it marks the run broadcast, and persists neither the exact wire " +
+				"bytes nor a fenced attempt, so a crash or ambiguous send that confirms " +
+				"leaves the run in signing with its coins consumed and no treasury " +
+				"ownership link — deposit debits post with no compensating treasury " +
+				"credit; mainnet Bitcoin runs deposit-only until the U3 items in " +
+				"docs/V1-DEFINITION-OF-DONE.md land")
+	}
+	return nil
+}
+
 // Provision composes and provisions the canonical Bitcoin runtime when
 // BITCOIN_CANONICAL_ENABLED is set. It runs after Init and before any worker
 // starts, satisfying chains.Provisioner, and is idempotent.
@@ -259,6 +304,9 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
 		return requireCanonicalOnMainnet(
 			"Bitcoin", c.cfg.Mode, c.cfg.Canonical.Enabled, "BITCOIN_CANONICAL_ENABLED")
+	}
+	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
+		return err
 	}
 	node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
 		Endpoint: c.cfg.NodeUrl,
@@ -352,6 +400,10 @@ func (c *bitcoinChain) buildSweepWorker(
 		// Gated on the withdrawal lane rather than on mainnet alone: a
 		// deposit-only deployment never needs to spend, and leaving its coins
 		// where they landed is a cost decision that belongs to the operator.
+		//
+		// While U3 is open refuseMainnetBitcoinOutbound subsumes this arm — it
+		// refuses the withdrawal lane on mainnet outright — but the rule it
+		// states outlives that containment and must survive its removal.
 		if c.cfg.Mode == config.ModeMainnet && c.cfg.Outbound.Enabled {
 			return nil, network, errors.New(
 				"mainnet Bitcoin withdrawals require BITCOIN_SWEEP_ENABLED=true: " +
@@ -462,19 +514,13 @@ func (r *managerKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
 
 // buildWithdrawalWorker binds the treasury key, the node's broadcast call and
 // the fee policy to the durable outbound state machine. It returns (nil, nil)
-// when Bitcoin withdrawals are switched off, which is the default.
-//
-// Mainnet is the exception: a canonical Bitcoin deployment that accepts
-// withdrawal requests but cannot execute them would queue real customer money
-// forever, so the omission is refused at startup rather than discovered later.
+// when Bitcoin withdrawals are switched off, which is the default and — while
+// U3 is open — the only shape mainnet reaches: refuseMainnetBitcoinOutbound has
+// already refused startup by here if the lane was asked for.
 func (c *bitcoinChain) buildWithdrawalWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
 ) (*bitcoinoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
-		if c.cfg.Mode == config.ModeMainnet {
-			return nil, errors.New(
-				"mainnet Bitcoin requires BITCOIN_OUTBOUND_ENABLED=true alongside the canonical runtime")
-		}
 		return nil, nil
 	}
 	if c.manager == nil {
@@ -590,9 +636,9 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 // PublicAssetCapabilities reports what THIS process composed for Bitcoin, which
 // is the only thing the public API may admit money for.
 //
-// It reads composed values, never configuration. Bitcoin has no mainnet
-// containment refusal, but the same rule applies: an operator switch that was
-// refused, or a lane whose dependency is missing, must not be advertised.
+// It reads composed values, never configuration: an operator switch that was
+// refused — on mainnet both money lanes are, see refuseMainnetBitcoinOutbound —
+// or a lane whose dependency is missing, must not be advertised.
 //
 // Both money lanes are additionally gated on the UTXO ingester because Tasks()
 // is: without it neither lane is scheduled, and neither could do anything if it
