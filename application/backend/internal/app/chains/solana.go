@@ -2,9 +2,13 @@ package chains
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +23,7 @@ import (
 	solanaruntimeassets "fiatless/internal/chainsync/solana/runtimeassets"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/historybackfill"
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
@@ -58,6 +63,20 @@ type solanaConfig struct {
 	// no withdrawal could ever be retried.
 	Outbound solanaoutbound.TaskConfig
 
+	// Sweep is the durable Solana consolidation lane (internal/evmsweep, the
+	// solana_* files). Deposit wallets are consolidated into the treasury, which
+	// is what refills the balance the withdrawal lane spends from — without it a
+	// Solana treasury is never topped up and payouts are bounded by whatever it
+	// was funded with out of band. Default OFF, like every money path.
+	Sweep evmsweep.SolanaSweepTaskConfig
+	// SweepPoliciesJSON is the per-asset consolidation policy, in the same JSON
+	// shape the EVM and Tron lanes use. It carries no namespace or reference
+	// field: both are facts about this deployment's own mode, and an operator
+	// who typed the wrong cluster reference would produce a policy that matches
+	// nothing — and a lane that matches no policy does not fail, it just never
+	// claims a session.
+	SweepPoliciesJSON string `env:"SOLANA_SWEEP_POLICIES_JSON"`
+
 	// History bounds the wallet backfill lane. It lives here rather than in
 	// solanaruntime.Config because the adapter is composed by this module; the
 	// values mirror Tron's, whose lane has the same shape and the same node.
@@ -94,6 +113,8 @@ type solanaChain struct {
 	bundle *solanaruntime.Bundle
 	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
 	withdrawalWorker *solanaoutbound.Worker
+	// sweepWorker is the consolidation lane, non-nil only when it is switched on.
+	sweepWorker *evmsweep.SolanaSweepWorker
 
 	// The bounded history lane. All three are assigned together in Provision,
 	// after the canonical runtime has provisioned: the boundary a history job
@@ -129,30 +150,14 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
 			Reference:    c.canonicalReference(),
 			Signer:       signer,
-			// No consolidation WORKER is composed for Solana, so the capability
-			// stays false rather than describing a lane that cannot run.
-			//
-			// The database half now exists. Migration 86 makes the shared sweep
-			// tables admit a Solana identity — base58 addresses in every shape
-			// CHECK including evm_account_nonce_states, 64-byte signatures, a flat
-			// lamport fee mode, a native plan whose fee is NOT taken out of the
-			// balance it moves, a ten-byte SPL instruction, and, most importantly,
-			// acquire_evm_address_lane_lock: the mutex every reservation takes,
-			// which hard-refused this namespace before. internal/evmsweep carries
-			// a SolanaProfile, and internal/solanaoutbound builds and signs the
-			// two-signature consolidation transaction.
-			//
-			// What does NOT exist is the worker: balance observation, the planner,
-			// the reservation path, PrepareSolanaSignedAttempt, the broadcast and
-			// expiry loops. Nothing writes a Solana sweep row.
-			//
-			// Flipping this to true before that exists would be worse than leaving
-			// it false, and worse than the current absence. sweep_enabled is what
-			// every sweep candidate query keys on, so a true here advertises a
-			// capability with no claimant: sessions would be opened for Solana
-			// assets, items enrolled, and nothing would ever reserve or sign them
-			// — a lane reporting success on every tick and consolidating nothing.
-			SweepEnabled: false,
+			// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
+			// and nothing else in this system writes that column. Deriving it from
+			// the operator's own switch is what stops SOLANA_SWEEP_ENABLED=true
+			// from starting a lane that consolidates nothing — and, in the other
+			// direction, what stops a true here from advertising a capability with
+			// no claimant: sessions opened for Solana assets, items enrolled, and
+			// nothing ever reserving or signing them.
+			SweepEnabled: c.cfg.Sweep.Enabled,
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
@@ -172,8 +177,137 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
 	}
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose Solana consolidation worker: %w", err)
+	}
 	c.withdrawalWorker = worker
+	c.sweepWorker = sweeper
 	return nil
+}
+
+// buildSweepWorker composes the durable Solana consolidation lane. It returns
+// (nil, nil) when SOLANA_SWEEP_ENABLED is unset, which is the default.
+//
+// # Mainnet is refused, and for a reason of its own
+//
+// Not the withdrawal lane's reason. This lane cannot double-pay: a Solana
+// consolidation moves a deposit wallet's whole balance to the treasury, so a
+// second one after an ambiguous send moves nothing the first did not. What it
+// cannot yet do is RELEASE a fee hold for a consolidation that never lands.
+// protect_evm_sweep_leg_execution's no-send proof reads
+// tron_sweep_transaction_intents by name, so a Solana leg cannot reach
+// `expired_unsent` at all — its hold stays active, which understates the
+// project's available balance and shrinks what it may withdraw, permanently and
+// silently. On a testnet that is an annoyance; on mainnet it is customer-visible
+// accounting drift, so the lane stays off there until that trigger learns this
+// family's proof. See docs/V1-DEFINITION-OF-DONE.md, U6.
+//
+// It is composed AFTER composeHistory deliberately. nextReservableSweepItem
+// requires deposit.history_sync_status = 'completed', and the Solana history
+// lane is the only writer of that value — a consolidation lane composed without
+// it would claim nothing, forever, while reporting success on every tick.
+func (c *solanaChain) buildSweepWorker(
+	networkID uuid.UUID,
+) (*evmsweep.SolanaSweepWorker, error) {
+	reference := c.canonicalReference()
+	policies, enabled, err := resolveSolanaSweepPolicies(
+		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
+	}
+	if !enabled {
+		return nil, nil
+	}
+	if c.cfg.Mode == config.ModeMainnet {
+		return nil, errors.New(
+			"SOLANA_SWEEP_ENABLED=true is refused on mainnet: a consolidation that " +
+				"never lands cannot release its fee hold, because " +
+				"protect_evm_sweep_leg_execution's no-send proof still reads only the " +
+				"Tron sidecar, so the hold stays active and permanently understates " +
+				"the project's available balance; mainnet Solana consolidates once " +
+				"the U6 expired-unsent item in docs/V1-DEFINITION-OF-DONE.md lands")
+	}
+	if c.manager == nil {
+		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
+	}
+	// The lane's own claim query requires an active asset with sweep_enabled.
+	// Provisioning sets that from SOLANA_SWEEP_ENABLED, so this normally passes —
+	// it catches the asset being quarantined afterwards, which would otherwise
+	// turn the lane silent rather than stopping it.
+	if err := assertSweepableAssets(
+		c.deps.DB, networkID, "Solana", "SOLANA_SWEEP_ENABLED"); err != nil {
+		return nil, err
+	}
+	// The history lane is the second precondition, and it is checked on the
+	// composed lane rather than on a config flag: composeHistory has already run
+	// by the time this is called, and a nil worker here means no wallet will ever
+	// leave history_sync_status = 'pending'.
+	if c.historyWorker == nil || c.historyHook == nil {
+		return nil, errors.New(
+			"Solana consolidation requires the wallet-history lane: every deposit " +
+				"wallet stays at history_sync_status = 'pending' without it, and the " +
+				"sweep claim query requires 'completed', so the lane would claim " +
+				"nothing and report success")
+	}
+
+	sweepConfig := c.cfg.Sweep
+	if sweepConfig.Owner == "" {
+		sweepConfig.Owner = "fiatless-solana-sweep"
+	}
+	// Its own client, not the scanner's: a balance read queued behind a backlog
+	// of slot reads is a plan quoted against a stale observation, and this lane's
+	// freshness window is minutes.
+	rpcClient := solana_rpc.New(c.nodeURL())
+	outbound, err := solanaoutbound.NewNodeRPC(rpcClient, "")
+	if err != nil {
+		return nil, err
+	}
+	node, err := evmsweep.NewSolanaSweepNode(rpcClient, outbound, "")
+	if err != nil {
+		return nil, err
+	}
+	observation, err := evmsweep.NewSolanaObservationNetwork(
+		networkID, reference, solanaSweepProviderID, node,
+	)
+	if err != nil {
+		return nil, err
+	}
+	// The fee policy digest is DERIVED from the base fee inside
+	// NewSolanaPlanningNetwork, never configured beside it. A configured digest
+	// would stay constant while the price it claims to describe changed, and
+	// plans quoted under both would claim to share a policy.
+	planning, err := evmsweep.NewSolanaPlanningNetwork(
+		networkID, reference, solanaSweepProviderID, node,
+		sweepConfig.LamportsPerSignature,
+	)
+	if err != nil {
+		return nil, err
+	}
+	store, err := evmsweep.NewStore(c.deps.DB, policies)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := newSolanaSweepSourceSignerResolver(
+		networkID, wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase),
+	)
+	if err != nil {
+		return nil, err
+	}
+	executions, err := evmsweep.NewSolanaExecutionStore(c.deps.DB, policies, resolver)
+	if err != nil {
+		return nil, err
+	}
+	// The broadcaster is a SEPARATE argument from the node above, and
+	// deliberately so: SolanaSweepNode cannot broadcast by construction, which is
+	// what stops an observation or fee-quote path from moving money by mistake.
+	// Both happen to be backed by the same client here; the split is at the call
+	// site, where it can be checked.
+	return evmsweep.NewSolanaSweepWorker(
+		store, executions, observation, planning, outbound,
+		sweepConfig.WorkerConfig(),
+	)
 }
 
 // composeHistory builds the bounded wallet-history lane.
@@ -460,6 +594,9 @@ func (c *solanaChain) Tasks() []tasks.Task {
 		if c.withdrawalWorker != nil {
 			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 		}
+		if c.sweepWorker != nil {
+			out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
+		}
 		if history := c.historyTask(); history != nil {
 			out = append(out, *history)
 		}
@@ -488,6 +625,9 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 	}
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
+	}
+	if c.sweepWorker != nil {
+		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)
 	}
 	return validateCanonicalTaskCoverage("Solana", provided, expected)
 }
@@ -519,12 +659,15 @@ func (c *solanaChain) nodeURL() string {
 // mainnet Solana advertises deposit-only and says so truthfully rather than
 // queueing payouts no lane can claim.
 //
-// Sweeping is absent because no consolidation WORKER is composed. Migration 86
-// makes the shared sweep schema admit a Solana identity and internal/evmsweep
-// carries a SolanaProfile, but a schema that would accept the rows is not a lane
-// that writes them — see the SweepEnabled note in Provision. Until that lane
-// exists a Solana treasury is never refilled, so the withdrawal capability above
-// is bounded by whatever the treasury was funded with out of band.
+// Sweeping reports the COMPOSED worker, not SOLANA_SWEEP_ENABLED. The two can
+// disagree — mainnet refuses the lane outright, and so does a deployment whose
+// assets are quarantined or whose history lane is absent — and the flag would
+// then advertise a treasury that nothing refills.
+//
+// Token-2022 appears in neither entry. It is deliberately not consolidatable:
+// its transfer hooks and transfer fee mean the amount that arrives is not the
+// amount sent, and a consolidation plan is built from the amount it expects to
+// move.
 func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
@@ -536,10 +679,12 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			Standard:          models.AssetStandardNative,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
+			SweepEnabled:      c.sweepWorker != nil,
 		},
 		{
-			NetworkID: networkID,
-			Standard:  models.AssetStandardSolanaSPL,
+			NetworkID:    networkID,
+			Standard:     models.AssetStandardSolanaSPL,
+			SweepEnabled: c.sweepWorker != nil,
 			// The same worker signs both standards, so a composed lane can pay
 			// out an SPL token exactly as it pays out SOL. Leaving this at its
 			// zero value made the whole SPL withdrawal path unreachable:
@@ -578,4 +723,415 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 		Mainnet:            c.cfg.Mode == config.ModeMainnet,
 		ChangeReason:       "initial Solana custody binding",
 	}, nil
+}
+
+// ── The consolidation lane's configuration and custody boundary ────────────
+//
+// Both live in this file rather than in siblings of tron_sweep_config.go and
+// tron_sweep_source_signer.go, and the shape is deliberately the same as
+// Tron's — the differences below are the ones the chain forces, not stylistic
+// ones.
+
+const (
+	maximumSolanaSweepLeaseDuration    = 5 * time.Minute
+	maximumSolanaSweepScheduleDuration = 24 * time.Hour
+	maximumSolanaSweepPageSize         = 1000
+
+	// solanaSweepProviderID labels every observation, quote and broadcast this
+	// lane records. It is distinct from the withdrawal lane's "solana-jsonrpc"
+	// so an audit can tell which lane produced a row even though both talk to
+	// the same cluster through the same client.
+	solanaSweepProviderID = "solana-sweep-jsonrpc"
+
+	// solanaSweepSignerKeyReferenceLabel and solanaSweepTreasuryKeyReferenceLabel
+	// distinguish the deposit-wallet AUTHORITY from the treasury FEE PAYER in
+	// the recorded reference. Both keys sign every Solana consolidation, so a
+	// single label would leave an audit unable to say which one a row describes.
+	solanaSweepSignerKeyReferenceLabel   = "solana-sweep-source"
+	solanaSweepTreasuryKeyReferenceLabel = "solana-sweep-treasury"
+	// solanaSweepSignerKeyVersion names the derivation contract, not the key. It
+	// changes only if the way an address is derived from a key changes.
+	solanaSweepSignerKeyVersion = "solana-address-v1"
+)
+
+// solanaSweepPolicyConfig is the per-asset policy entry for
+// SOLANA_SWEEP_POLICIES_JSON. It carries no namespace or reference: see the
+// SweepPoliciesJSON field comment for why those are the deployment's to supply.
+type solanaSweepPolicyConfig struct {
+	AssetKey             string                   `json:"asset_key"`
+	MinimumSweepAmount   string                   `json:"minimum_sweep_amount"`
+	RetainAmount         string                   `json:"retain_amount"`
+	ObservationMaxAge    evmSweepDurationOverride `json:"observation_max_age"`
+	ReferenceMaxBlockGap *int64                   `json:"reference_max_block_gap"`
+	ProviderQuoteMaxAge  evmSweepDurationOverride `json:"provider_quote_max_age"`
+}
+
+// resolveSolanaSweepPolicies validates the consolidation configuration and
+// returns the policy set, plus whether consolidation is actually on.
+func resolveSolanaSweepPolicies(
+	config evmsweep.SolanaSweepTaskConfig,
+	policiesJSON string,
+	reference string,
+) (evmsweep.PolicySet, bool, error) {
+	entries, err := parseSolanaSweepPolicies(policiesJSON)
+	if err != nil {
+		return evmsweep.PolicySet{}, false, err
+	}
+	if !config.Enabled {
+		// A policy present with the switch off is a configuration mistake worth
+		// naming: the operator believes consolidation is configured and it is not.
+		if len(entries) != 0 {
+			return evmsweep.PolicySet{}, false, errors.New(
+				"Solana sweep policies require SOLANA_SWEEP_ENABLED=true",
+			)
+		}
+		set, err := evmsweep.NewPolicySet(nil)
+		return set, false, err
+	}
+	if config.LeaseDuration.Microseconds() <= 0 ||
+		config.LeaseDuration > maximumSolanaSweepLeaseDuration {
+		return evmsweep.PolicySet{}, false, fmt.Errorf(
+			"Solana sweep lease duration must be positive and no greater than %s",
+			maximumSolanaSweepLeaseDuration,
+		)
+	}
+	if config.PlanningPageSize <= 0 || config.PlanningPageSize > maximumSolanaSweepPageSize {
+		return evmsweep.PolicySet{}, false, fmt.Errorf(
+			"Solana sweep planning page size must be between 1 and %d",
+			maximumSolanaSweepPageSize,
+		)
+	}
+	if config.NodeTimeout.Microseconds() <= 0 ||
+		config.BroadcastTimeout.Microseconds() <= 0 {
+		return evmsweep.PolicySet{}, false, errors.New(
+			"Solana sweep node and broadcast timeouts must both be positive",
+		)
+	}
+	if config.NodeTimeout >= config.LeaseDuration ||
+		config.BroadcastTimeout >= config.LeaseDuration {
+		return evmsweep.PolicySet{}, false, errors.New(
+			"Solana sweep node and broadcast timeouts must each be shorter than the lease",
+		)
+	}
+	// The broadcast holds the sweep session row FOR UPDATE while it sends, and a
+	// concurrent reservation for a different item of the same session waits on
+	// that row inside its own node budget. Requiring the broadcast budget to fit
+	// inside the reservation budget makes that wait survivable; it does not make
+	// the two concurrent. The same coupling is documented at length in
+	// tron_sweep_config.go, and the fix (narrowing that lock) is shared work.
+	if config.BroadcastTimeout >= config.NodeTimeout {
+		return evmsweep.PolicySet{}, false, fmt.Errorf(
+			"Solana sweep broadcast timeout (%s) must be shorter than the node timeout "+
+				"(%s): a broadcast holds the sweep session row while it sends, and a "+
+				"concurrent reservation waits on that row within its own node budget",
+			config.BroadcastTimeout, config.NodeTimeout,
+		)
+	}
+	// The base fee, validated here as well as in NewSolanaPlanningNetwork. This
+	// is the reading an operator can act on: a startup failure naming the
+	// setting, rather than one naming a fee ceiling.
+	if config.LamportsPerSignature <= 0 {
+		return evmsweep.PolicySet{}, false, errors.New(
+			"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE must be positive: a zero base fee " +
+				"would quote a consolidation as costing nothing",
+		)
+	}
+	if err := validateSolanaSweepIntervals(config); err != nil {
+		return evmsweep.PolicySet{}, false, err
+	}
+	if err := validateSolanaSweepFreshness(
+		config.ObservationMaxAge, config.ReferenceMaxBlockGap, config.ProviderQuoteMaxAge,
+	); err != nil {
+		return evmsweep.PolicySet{}, false, err
+	}
+	if len(entries) == 0 {
+		return evmsweep.PolicySet{}, false, errors.New(
+			"enabled Solana sweep requires at least one asset policy",
+		)
+	}
+
+	policies := make([]evmsweep.AssetPolicy, 0, len(entries))
+	for _, entry := range entries {
+		if err := entry.validateExplicitFreshness(); err != nil {
+			return evmsweep.PolicySet{}, false, err
+		}
+		policy := evmsweep.AssetPolicy{
+			// Namespace and Reference identify the cluster; ChainID stays zero,
+			// which is what the schema's chain-identity pairing requires off
+			// EIP-155. Setting it to anything would make the policy unmatchable and
+			// the lane silently idle.
+			Namespace:            "solana",
+			Reference:            reference,
+			AssetKey:             entry.AssetKey,
+			MinimumSweepAmount:   entry.MinimumSweepAmount,
+			RetainAmount:         entry.RetainAmount,
+			ObservationMaxAge:    config.ObservationMaxAge,
+			ReferenceMaxBlockGap: config.ReferenceMaxBlockGap,
+			ProviderQuoteMaxAge:  config.ProviderQuoteMaxAge,
+		}
+		if entry.ObservationMaxAge.set {
+			policy.ObservationMaxAge = entry.ObservationMaxAge.value
+		}
+		if entry.ReferenceMaxBlockGap != nil {
+			policy.ReferenceMaxBlockGap = *entry.ReferenceMaxBlockGap
+		}
+		if entry.ProviderQuoteMaxAge.set {
+			policy.ProviderQuoteMaxAge = entry.ProviderQuoteMaxAge.value
+		}
+		policies = append(policies, policy)
+	}
+	set, err := evmsweep.NewPolicySet(policies)
+	if err != nil {
+		return evmsweep.PolicySet{}, false, err
+	}
+	return set, true, nil
+}
+
+func validateSolanaSweepIntervals(config evmsweep.SolanaSweepTaskConfig) error {
+	for _, interval := range []struct {
+		name  string
+		value time.Duration
+	}{
+		{"SOLANA_SWEEP_SESSION_POLL_INTERVAL", config.SessionPollInterval},
+		{"SOLANA_SWEEP_PLANNING_POLL_INTERVAL", config.PlanningPollInterval},
+		{"SOLANA_SWEEP_RESERVE_POLL_INTERVAL", config.ReservePollInterval},
+		{"SOLANA_SWEEP_BROADCAST_POLL_INTERVAL", config.BroadcastPollInterval},
+		{"SOLANA_SWEEP_SETTLEMENT_POLL_INTERVAL", config.SettlementPollInterval},
+		{"SOLANA_SWEEP_RECOVERY_POLL_INTERVAL", config.RecoveryPollInterval},
+	} {
+		if interval.value.Microseconds() <= 0 ||
+			interval.value > maximumSolanaSweepScheduleDuration {
+			return fmt.Errorf(
+				"%s must be positive and no greater than %s",
+				interval.name, maximumSolanaSweepScheduleDuration,
+			)
+		}
+	}
+	return nil
+}
+
+func validateSolanaSweepFreshness(
+	observationMaxAge time.Duration,
+	referenceMaxBlockGap int64,
+	providerQuoteMaxAge time.Duration,
+) error {
+	if observationMaxAge < evmsweep.MinimumObservationMaxAge ||
+		observationMaxAge > evmsweep.MaximumObservationMaxAge {
+		return fmt.Errorf(
+			"Solana sweep observation maximum age must be between %s and %s",
+			evmsweep.MinimumObservationMaxAge, evmsweep.MaximumObservationMaxAge,
+		)
+	}
+	// The gap is counted in the canonical scanner's own POSITION, which on this
+	// chain is a SLOT rather than a block height — slots advance on a skipped
+	// leader and block heights do not — so the usable range here sits at the
+	// upper end of the shared bounds.
+	if referenceMaxBlockGap < evmsweep.MinimumReferenceMaxBlockGap ||
+		referenceMaxBlockGap > evmsweep.MaximumReferenceMaxBlockGap {
+		return fmt.Errorf(
+			"Solana sweep reference maximum block gap must be between %d and %d",
+			evmsweep.MinimumReferenceMaxBlockGap, evmsweep.MaximumReferenceMaxBlockGap,
+		)
+	}
+	if providerQuoteMaxAge < evmsweep.MinimumProviderQuoteMaxAge ||
+		providerQuoteMaxAge > evmsweep.MaximumProviderQuoteMaxAge {
+		return fmt.Errorf(
+			"Solana sweep provider quote maximum age must be between %s and %s",
+			evmsweep.MinimumProviderQuoteMaxAge, evmsweep.MaximumProviderQuoteMaxAge,
+		)
+	}
+	// A quote may not outlive the observation it was taken against, or a plan
+	// would pin a fee ceiling derived from a block the observation itself already
+	// considers too old to trust.
+	if providerQuoteMaxAge > observationMaxAge {
+		return errors.New(
+			"Solana sweep provider quote maximum age must not exceed observation maximum age",
+		)
+	}
+	return nil
+}
+
+func (entry solanaSweepPolicyConfig) validateExplicitFreshness() error {
+	if entry.ObservationMaxAge.set && entry.ObservationMaxAge.value == 0 {
+		return errors.New("Solana sweep observation maximum age override must not be zero")
+	}
+	if entry.ReferenceMaxBlockGap != nil && *entry.ReferenceMaxBlockGap == 0 {
+		return errors.New("Solana sweep reference maximum block gap override must not be zero")
+	}
+	if entry.ProviderQuoteMaxAge.set && entry.ProviderQuoteMaxAge.value == 0 {
+		return errors.New("Solana sweep provider quote maximum age override must not be zero")
+	}
+	return nil
+}
+
+// parseSolanaSweepPolicies decodes strictly: unknown fields, duplicate members
+// and trailing data are all refused.
+//
+// Strictness is what makes a typo a startup failure instead of a silent default.
+// A misspelled "retain_amount" that decoded to the zero value would consolidate
+// an address to nothing, and nothing about the resulting plan would look wrong.
+func parseSolanaSweepPolicies(raw string) ([]solanaSweepPolicyConfig, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	if err := rejectDuplicateEVMOutboundJSONMembers(raw); err != nil {
+		return nil, errors.New(strings.ReplaceAll(err.Error(), "EVM_OUTBOUND", "SOLANA_SWEEP"))
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var entries []solanaSweepPolicyConfig
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, fmt.Errorf("decode SOLANA_SWEEP_POLICIES_JSON: %w", err)
+	}
+	if entries == nil {
+		return nil, errors.New("SOLANA_SWEEP_POLICIES_JSON must be an array")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return nil, errors.New("SOLANA_SWEEP_POLICIES_JSON has trailing data")
+		}
+		return nil, fmt.Errorf("decode trailing SOLANA_SWEEP_POLICIES_JSON data: %w", err)
+	}
+	return entries, nil
+}
+
+// solanaEd25519KeyGenerator is the slice of the wallet package this resolver
+// needs. It is an interface so a test can drive the resolver without a mnemonic,
+// and narrow so nothing else about key generation leaks into this boundary.
+type solanaEd25519KeyGenerator interface {
+	CreateEd25519PrivateKey(
+		coinType uint32, account uint32, chain uint32, addressIndex uint32,
+	) (ed25519.PrivateKey, error)
+}
+
+// registrySolanaSweepSourceSignerResolver derives the key for one Solana
+// consolidation identity and returns it wrapped, never raw.
+//
+// It serves BOTH roles. A Solana consolidation is signed twice — the treasury as
+// fee payer and the deposit wallet as authority — and both identities come
+// through here, distinguished by SourceSignerIdentity.Role. What makes that safe
+// is the check every call makes regardless of role: the DERIVED address must
+// equal the address the identity carries, and the identity's address was written
+// by the sweep item and the wallet row respectively.
+type registrySolanaSweepSourceSignerResolver struct {
+	blockchainID uuid.UUID
+	keyGenerator solanaEd25519KeyGenerator
+}
+
+func newSolanaSweepSourceSignerResolver(
+	blockchainID uuid.UUID,
+	keyGenerator solanaEd25519KeyGenerator,
+) (evmsweep.SolanaSourceSignerResolver, error) {
+	if blockchainID == uuid.Nil {
+		return nil, errors.New("Solana sweep source signer requires a blockchain ID")
+	}
+	if nilEVMSweepResolverDependency(keyGenerator) {
+		return nil, errors.New("Solana sweep source signer requires a key generator")
+	}
+	return &registrySolanaSweepSourceSignerResolver{
+		blockchainID: blockchainID, keyGenerator: keyGenerator,
+	}, nil
+}
+
+// ResolveSolanaSourceSigner derives the key and proves it owns the recorded
+// address before returning it.
+//
+// The order matters. The identity is validated first, then the key derived, then
+// the DERIVED address compared against the one the identity recorded. Deriving
+// first and trusting the result would mean a wallet index that had been
+// re-pointed produced a valid signer for the wrong address — and because the
+// consolidation builder takes both accounts from the SIGNERS rather than from
+// the request, nothing downstream would notice.
+func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSigner(
+	ctx context.Context,
+	identity evmsweep.SourceSignerIdentity,
+) (evmsweep.ResolvedSolanaSourceSigner, error) {
+	if ctx == nil {
+		return evmsweep.ResolvedSolanaSourceSigner{}, errors.New("context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return evmsweep.ResolvedSolanaSourceSigner{}, err
+	}
+	if !resolver.validIdentity(identity) {
+		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
+	}
+
+	privateKey, derivationErr := resolver.keyGenerator.CreateEd25519PrivateKey(
+		utils.SolanaCoinType, 0, 0, identity.WalletIndex,
+	)
+	if err := ctx.Err(); err != nil {
+		return evmsweep.ResolvedSolanaSourceSigner{}, err
+	}
+	if derivationErr != nil || len(privateKey) != ed25519.PrivateKeySize {
+		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
+	}
+	// NewKeySigner derives the address from the key and fails if it cannot, which
+	// is why Address() below has no error channel to check.
+	signer, err := solanaoutbound.NewKeySigner(&privateKey)
+	if err != nil {
+		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
+	}
+	// Compared EXACTLY. Base58 is case-significant, so a folded comparison here
+	// would accept an address that is not this key's.
+	if signer.Address() != identity.SourceAddress {
+		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
+	}
+
+	label := solanaSweepSignerKeyReferenceLabel
+	if identity.Role == evmsweep.SignerRoleTreasury {
+		label = solanaSweepTreasuryKeyReferenceLabel
+	}
+	// The reference records WHICH key without revealing it, and must be lowercase
+	// throughout. Every component is a UUID or a number, so no base58 address
+	// (and therefore no significant case) enters it.
+	//
+	// There is no chain-id component, unlike the EVM reference: Solana has none,
+	// and writing a zero would read as "chain zero" rather than "not applicable".
+	reference := fmt.Sprintf(
+		"local://%s/%s/%s/%s/%s/%s/%d/%d",
+		label,
+		identity.BlockchainID,
+		identity.ProjectID,
+		identity.DepositWalletID,
+		identity.WalletMetaID,
+		identity.WalletID,
+		utils.SolanaCoinType,
+		identity.WalletIndex,
+	)
+	resolved, err := evmsweep.NewResolvedSolanaSourceSigner(
+		signer, reference, solanaSweepSignerKeyVersion,
+	)
+	if err != nil {
+		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
+	}
+	return resolved, nil
+}
+
+// validIdentity re-checks every field the resolver is entitled to check.
+//
+// The EIP-155 chain id must be ZERO. A non-zero value would mean the identity
+// was built for an account-model chain, and returning a Solana key for it would
+// sign bytes no EVM node accepts — or worse, pass an ed25519 key into a signing
+// path where the chain id is a real replay fence.
+func (resolver *registrySolanaSweepSourceSignerResolver) validIdentity(
+	identity evmsweep.SourceSignerIdentity,
+) bool {
+	return resolver != nil &&
+		!nilEVMSweepResolverDependency(resolver.keyGenerator) &&
+		validEVMSweepSignerRole(identity.Role) &&
+		// The treasury is the main wallet, which is index 0 by construction.
+		(identity.Role != evmsweep.SignerRoleTreasury || identity.WalletIndex == 0) &&
+		identity.ProjectID != uuid.Nil &&
+		identity.BlockchainID != uuid.Nil &&
+		identity.BlockchainID == resolver.blockchainID &&
+		identity.EVMSweepItemID != uuid.Nil &&
+		identity.DepositWalletID != uuid.Nil &&
+		identity.WalletID != uuid.Nil &&
+		identity.WalletMetaID != uuid.Nil &&
+		identity.EIP155ChainID == 0 &&
+		identity.CoinType == utils.SolanaCoinType &&
+		identity.WalletIndex < firstHardenedBIP32Index &&
+		identity.SourceAddress != "" &&
+		identity.DerivationPath != ""
 }

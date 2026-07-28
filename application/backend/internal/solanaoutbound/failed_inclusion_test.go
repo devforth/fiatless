@@ -90,7 +90,9 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	// `failed` is terminal.
 	if got := f.scalar(t, `
 		SELECT COALESCE((SELECT event_type FROM outbox_events
-		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text), '<none>')
+		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
+		    AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed',
+		                       'withdrawal.attempts_exhausted')), '<none>')
 	`, f.withdrawalID); got != "withdrawal.failed" {
 		t.Fatalf("terminal event = %s, want withdrawal.failed", got)
 	}
@@ -149,7 +151,9 @@ func TestASucceededSolanaInclusionStillConfirms(t *testing.T) {
 	}
 	if got := f.scalar(t, `
 		SELECT COALESCE((SELECT event_type FROM outbox_events
-		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text), '<none>')
+		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
+		    AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed',
+		                       'withdrawal.attempts_exhausted')), '<none>')
 	`, f.withdrawalID); got != "withdrawal.confirmed" {
 		t.Fatalf("terminal event = %s, want withdrawal.confirmed", got)
 	}

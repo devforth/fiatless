@@ -1,6 +1,7 @@
 package solanaoutbound
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -28,6 +29,40 @@ var ErrInvalidSweep = errors.New("invalid Solana consolidation")
 // would make every Solana token plan fail its INSERT, one row at a time, with a
 // constraint name and no explanation.
 const SPLTransferInstructionDataLength = 10
+
+// SPLTransferCheckedData is the exact instruction payload an SPL consolidation
+// carries: the bytes a plan prices, pins a digest for, and later signs.
+//
+// It is exported and shared rather than encoded twice. The consolidation plan
+// stores these bytes in evm_sweep_erc20_plan_legs.calldata and pins their
+// digest; the builder below re-encodes them from the plan's own amount and
+// decimals and refuses to sign when the two differ. Both sides calling ONE
+// encoder is what makes that comparison a real cross-check instead of two
+// implementations of a wire format agreeing by luck — which is how a
+// calldata_digest ends up describing something that was never sent.
+//
+// The amount is a u64 because that is what the instruction holds. A caller with
+// a wider value must refuse the plan rather than truncate: a truncated amount is
+// a transfer of the wrong number that every check on the ADDRESSES still passes.
+func SPLTransferCheckedData(amount uint64, decimals uint8) ([]byte, error) {
+	// Encoded through the same program bindings the instruction itself uses, so
+	// a discriminator change in solana-go moves both sides together.
+	instruction := token.NewTransferCheckedInstruction(
+		amount, decimals,
+		solana.PublicKey{}, solana.PublicKey{}, solana.PublicKey{},
+		solana.PublicKey{}, nil,
+	).Build()
+	data, err := instruction.Data()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSweep, err)
+	}
+	if len(data) != SPLTransferInstructionDataLength {
+		return nil, fmt.Errorf(
+			"%w: an SPL transfer instruction is %d bytes, and the sweep schema admits %d",
+			ErrInvalidSweep, len(data), SPLTransferInstructionDataLength)
+	}
+	return data, nil
+}
 
 // SweepSigner is the one capability a consolidation needs from a key: a raw
 // ed25519 signature over a serialised message.
@@ -293,13 +328,21 @@ func sweepInstructions(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidSweep, err)
 	}
-	// The length the sweep schema pins. Asserted here, where the instruction is
-	// produced, so a change of encoding fails at the builder rather than at every
-	// plan INSERT.
-	if len(data) != SPLTransferInstructionDataLength {
+	// The EXACT bytes the plan priced, not merely their length.
+	//
+	// A length check alone admits any ten-byte payload, so a different amount or
+	// a different scale would pass it — and the amount is the whole money value
+	// of this transaction. Comparing against the shared encoder means the bytes
+	// the plan pinned a digest for and the bytes being signed are the same bytes
+	// or the signing fails.
+	expected, err := SPLTransferCheckedData(plan.Amount, plan.Decimals)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(data, expected) {
 		return nil, fmt.Errorf(
-			"%w: an SPL transfer instruction is %d bytes, and the sweep schema admits %d",
-			ErrInvalidSweep, len(data), SPLTransferInstructionDataLength)
+			"%w: the SPL transfer instruction does not encode the plan's amount and scale",
+			ErrInvalidSweep)
 	}
 
 	return []solana.Instruction{

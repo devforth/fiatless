@@ -503,9 +503,18 @@ type sweepBroadcastIntentRow struct {
 	// is here because Tron's signed body carries only the low two bytes of the
 	// height, so the verifier cannot re-derive the number and must be handed it.
 	TronRefBlockNumber *int64 `gorm:"column:tron_ref_block_number"`
-	// TronIdentity is the identity document as a map, for the protocol whose
-	// document does not fit evmoutbound.ProtocolIdentity.
-	TronIdentity map[string]any `gorm:"-"`
+	// NonEVMIdentity is the identity document as a map, for the protocols whose
+	// document does not fit evmoutbound.ProtocolIdentity. Tron and Solana share
+	// this field rather than each owning one: two fields for one fact is how the
+	// two decoders end up disagreeing about which is populated.
+	NonEVMIdentity map[string]any `gorm:"-"`
+	// The Solana sidecar's replay fence. The blockhash is in the signed bytes and
+	// is read back from them; the HORIZON is not — a Solana message says nothing
+	// about when its blockhash stops being accepted — so the typed column is the
+	// only place that number exists, exactly as ref_block_number is for Tron.
+	SolanaBlockhash *string `gorm:"column:solana_recent_blockhash"`
+	SolanaHorizon   *int64  `gorm:"column:solana_last_valid_block_height"`
+	SolanaFeePayer  *string `gorm:"column:solana_fee_payer_address"`
 }
 
 type sweepBroadcastAttemptRow struct {
@@ -830,12 +839,19 @@ func lockSweepBroadcastIntent(
 		       intent.signer_key_reference AS key_reference,
 		       intent.signer_key_version AS key_version,
 		       intent.signed_by, intent.signed_at, intent.created_at,
-		       sidecar.ref_block_number AS tron_ref_block_number
+		       sidecar.ref_block_number AS tron_ref_block_number,
+		       solana_sidecar.recent_blockhash AS solana_recent_blockhash,
+		       solana_sidecar.last_valid_block_height AS solana_last_valid_block_height,
+		       solana_sidecar.fee_payer_address AS solana_fee_payer_address
 		  FROM evm_sweep_signed_transaction_intents AS intent
 		  LEFT JOIN tron_sweep_transaction_intents AS sidecar
 		    ON sidecar.signed_transaction_intent_id = intent.id
 		   AND sidecar.evm_sweep_leg_execution_id = intent.evm_sweep_leg_execution_id
 		   AND sidecar.blockchain_id = intent.blockchain_id
+		  LEFT JOIN solana_sweep_transaction_intents AS solana_sidecar
+		    ON solana_sidecar.signed_transaction_intent_id = intent.id
+		   AND solana_sidecar.evm_sweep_leg_execution_id = intent.evm_sweep_leg_execution_id
+		   AND solana_sidecar.blockchain_id = intent.blockchain_id
 		 WHERE intent.id = ? AND intent.evm_sweep_leg_execution_id = ?
 		   AND intent.evm_sweep_nonce_allocation_id = ?
 		   AND intent.evm_sweep_item_id = ? AND intent.blockchain_id = ?
@@ -858,20 +874,33 @@ func lockSweepBroadcastIntent(
 	// protocol mismatch.
 	switch row.Protocol {
 	case TronProfile.Namespace:
-		if row.TronRefBlockNumber == nil {
-			// No sidecar. The verifier cannot check the reference block, and the
-			// expired_unsent exit cannot read an expiration, so this intent has no
-			// usable protocol record at all.
+		if row.TronRefBlockNumber == nil || row.SolanaHorizon != nil {
+			// No sidecar, or a foreign one. The verifier cannot check the reference
+			// block, and the expired_unsent exit cannot read an expiration, so this
+			// intent has no usable protocol record at all.
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 		if err := json.Unmarshal(
-			[]byte(row.ProtocolJSON), &row.TronIdentity,
+			[]byte(row.ProtocolJSON), &row.NonEVMIdentity,
+		); err != nil {
+			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
+		}
+	case SolanaProfile.Namespace:
+		// Both sidecar facts, or none. A Solana intent whose horizon is missing
+		// pins no expiry at all, and one carrying a TRON sidecar is two protocols
+		// claiming one row.
+		if row.SolanaHorizon == nil || row.SolanaBlockhash == nil ||
+			row.SolanaFeePayer == nil || row.TronRefBlockNumber != nil {
+			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
+		}
+		if err := json.Unmarshal(
+			[]byte(row.ProtocolJSON), &row.NonEVMIdentity,
 		); err != nil {
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 	default:
-		if row.TronRefBlockNumber != nil {
-			// An EVM intent with a Tron sidecar is two protocols claiming one row.
+		if row.TronRefBlockNumber != nil || row.SolanaHorizon != nil {
+			// An EVM intent with a non-EVM sidecar is two protocols claiming one row.
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 		decoder := json.NewDecoder(strings.NewReader(row.ProtocolJSON))
@@ -987,8 +1016,11 @@ func verifySweepBroadcastEvidence(state sweepBroadcastState) error {
 	if err != nil {
 		return ErrInitialBroadcastConflict
 	}
-	if state.Intent.Protocol == TronProfile.Namespace {
+	switch state.Intent.Protocol {
+	case TronProfile.Namespace:
 		return verifyTronSweepBroadcastEvidence(state, identity)
+	case SolanaProfile.Namespace:
+		return verifySolanaSweepBroadcastEvidence(state, identity)
 	}
 	input, ok := executionTransferInput(
 		state.Session, state.Item, state.Custody, state.Evidence,
@@ -1651,7 +1683,7 @@ func verifyTronSweepBroadcastEvidence(
 ) error {
 	if state.Intent.Serializer != tronSweepSerializer ||
 		state.Intent.TronRefBlockNumber == nil ||
-		len(state.Intent.TronIdentity) == 0 ||
+		len(state.Intent.NonEVMIdentity) == 0 ||
 		len(state.Intent.WireBytes) == 0 ||
 		len(state.Intent.WireBytes) > 1<<20 ||
 		len(state.Intent.Digest) != sha256.Size ||
@@ -1671,7 +1703,7 @@ func verifyTronSweepBroadcastEvidence(
 			WireBytes:        bytes.Clone(state.Intent.WireBytes),
 			TxHash:           state.Intent.TxHash,
 			SHA256:           digest,
-			ProtocolIdentity: state.Intent.TronIdentity,
+			ProtocolIdentity: state.Intent.NonEVMIdentity,
 		},
 		identity.SourceAddress,
 		*state.Intent.TronRefBlockNumber,
@@ -1701,8 +1733,64 @@ func sameSweepBroadcastNonce(
 	state sweepBroadcastState,
 	prepared PreparedSweepAttempt,
 ) bool {
-	if state.Intent.Protocol == TronProfile.Namespace {
+	// The EVM family is the exception, not the rule, and this is written that way
+	// round on purpose. Listing the nonce-LESS families instead means every later
+	// chain has to be remembered here, and forgetting one reads "" against "0"
+	// and rejects every broadcast on it — silently, as an ordinary conflict.
+	if state.Intent.Protocol != "evm" {
 		return state.Allocation.Nonce == "" && prepared.Nonce == 0
 	}
 	return state.Allocation.Nonce == strconv.FormatUint(prepared.Nonce, 10)
+}
+
+// verifySolanaSweepBroadcastEvidence re-derives a consolidation from its stored
+// bytes and refuses any disagreement with the rows that stored it.
+//
+// It is the same shape as the Tron verifier and checks one more thing: a Solana
+// transaction's FEE PAYER is a separate account from its authority, so the
+// treasury's participation has to be proved as well as the deposit wallet's. The
+// destination check is the fee payer check here — on a consolidation the
+// treasury is both.
+func verifySolanaSweepBroadcastEvidence(
+	state sweepBroadcastState,
+	identity SourceSignerIdentity,
+) error {
+	if state.Intent.Serializer != solanaSweepSerializer ||
+		state.Intent.SolanaHorizon == nil || *state.Intent.SolanaHorizon <= 0 ||
+		state.Intent.SolanaBlockhash == nil ||
+		state.Intent.SolanaFeePayer == nil ||
+		len(state.Intent.NonEVMIdentity) == 0 ||
+		len(state.Intent.WireBytes) == 0 ||
+		len(state.Intent.WireBytes) > 1<<20 ||
+		len(state.Intent.Digest) != sha256.Size ||
+		!validSignerKeyReference(state.Intent.KeyReference) ||
+		!validSignerKeyVersion(state.Intent.KeyVersion) {
+		return ErrInitialBroadcastConflict
+	}
+	// A Solana allocation burns no replay slot. A nonce here would mean the lane
+	// committed one that these bytes cannot honour.
+	if state.Allocation.Nonce != "" {
+		return ErrInitialBroadcastConflict
+	}
+	// The fee payer must be where this leg's money is going. On a consolidation
+	// those are one account by definition, and a sidecar naming a different one
+	// would settle against a sender that is not the treasury.
+	if *state.Intent.SolanaFeePayer != state.Evidence.destinationAddress() {
+		return ErrInitialBroadcastConflict
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], state.Intent.Digest)
+	if err := verifyPersistedSolanaSweep(
+		bytes.Clone(state.Intent.WireBytes),
+		state.Intent.TxHash,
+		digest,
+		state.Intent.NonEVMIdentity,
+		identity.SourceAddress,
+		*state.Intent.SolanaFeePayer,
+		*state.Intent.SolanaBlockhash,
+		uint64(*state.Intent.SolanaHorizon),
+	); err != nil {
+		return ErrInitialBroadcastConflict
+	}
+	return nil
 }

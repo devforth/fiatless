@@ -109,9 +109,32 @@ func (p AssetPolicy) validate() error {
 	if err := p.validateProtocol(); err != nil {
 		return err
 	}
+	// THE CASE RULE IS THE CHAIN'S, NOT THIS FUNCTION'S.
+	//
+	// It read `AssetKey != strings.ToLower(AssetKey)` — correct on EVM, where an
+	// asset key is `evm:erc20:` plus a case-insensitively-compared contract
+	// address, and false on every other family this package supports. A TRC-20
+	// key is `tron:trc20:T…` and an SPL key is
+	// `solana:Tokenkeg…:<mint>`; both embed a base58 value where case is
+	// SIGNIFICANT, and the Solana prefix is mixed-case in its own right.
+	//
+	// So no token policy off EIP-155 could ever be constructed. The failure was
+	// at PolicySet construction, i.e. at process start, naming "asset key" and
+	// not the chain — and the consequence is not a wrong sweep but NO sweep: a
+	// deployment configured for TRC-20 or SPL consolidation refuses to start, or,
+	// if the operator lowercases the key to get past it, starts with a policy
+	// whose key matches no chain_asset and a lane that claims nothing forever.
+	//
+	// Folding is now asked of the profile, which is the same source
+	// addressExpression and comparableAddress use, so a policy key and the
+	// ingestion key it must equal cannot disagree about case.
 	if p.AssetKey == "" || p.AssetKey != strings.TrimSpace(p.AssetKey) ||
-		p.AssetKey != strings.ToLower(p.AssetKey) || len(p.AssetKey) > 255 {
-		return errors.New("asset key must be canonical lowercase text")
+		len(p.AssetKey) > 255 {
+		return errors.New("asset key must be canonical non-empty text")
+	}
+	profile, profileErr := profileFor(p.namespaceOrDefault())
+	if profileErr != nil || !profile.canonicalAssetKey(p.AssetKey) {
+		return errors.New("asset key must be canonical for its chain family")
 	}
 	minimum, err := canonicalPolicyAmount(p.MinimumSweepAmount)
 	if err != nil || minimum.IsZero() || minimum.Cmp(ledger.ExactAmount{}) < 0 {

@@ -52,12 +52,13 @@ var (
 type ExecutionStore struct {
 	db       *gorm.DB
 	policies PolicySet
-	// resolver and tronResolver are per-family, and exactly one is set. A store
-	// serves one chain family, so a lease that reached the wrong Prepare path
-	// finds a nil resolver and refuses rather than being handed a signer that
-	// cannot sign for it.
-	resolver     SourceSignerResolver
-	tronResolver TronSourceSignerResolver
+	// resolver, tronResolver and solanaResolver are per-family, and exactly one
+	// is set. A store serves one chain family, so a lease that reached the wrong
+	// Prepare path finds a nil resolver and refuses rather than being handed a
+	// signer that cannot sign for it.
+	resolver       SourceSignerResolver
+	tronResolver   TronSourceSignerResolver
+	solanaResolver SolanaSourceSignerResolver
 }
 
 func (ExecutionStore) String() string {
@@ -104,6 +105,25 @@ func NewTronExecutionStore(
 		return nil, errors.New("Tron sweep execution store requires a source signer resolver")
 	}
 	return &ExecutionStore{db: db, policies: policies, tronResolver: resolver}, nil
+}
+
+// NewSolanaExecutionStore builds a store for the Solana consolidation lane.
+//
+// One resolver, called twice per consolidation — once for the treasury fee payer
+// and once for the deposit-wallet authority. See SolanaSourceSignerResolver for
+// why the role travels inside the identity rather than in a second interface.
+func NewSolanaExecutionStore(
+	db *gorm.DB,
+	policies PolicySet,
+	resolver SolanaSourceSignerResolver,
+) (*ExecutionStore, error) {
+	if db == nil {
+		return nil, errors.New("Solana sweep execution store requires a database")
+	}
+	if nilInterface(resolver) {
+		return nil, errors.New("Solana sweep execution store requires a source signer resolver")
+	}
+	return &ExecutionStore{db: db, policies: policies, solanaResolver: resolver}, nil
 }
 
 // nilInterface reports whether an interface value is nil, including the case

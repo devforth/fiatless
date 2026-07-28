@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"fiatless/internal/models"
@@ -111,6 +112,39 @@ func validReplayFenceForProfile(profile ProtocolProfile, chainID int64) bool {
 // comparableAddress already owns.
 func (profile ProtocolProfile) tokenAssetKey(contractAddress string) string {
 	return profile.TokenAssetKeyPrefix + profile.comparableAddress(contractAddress)
+}
+
+// canonicalAssetKey reports whether a deployment policy's asset key is a
+// well-formed key for this family.
+//
+// # Why this is not "is it lowercase"
+//
+// It was. `AssetKey != strings.ToLower(AssetKey)` is correct for `native`, for
+// `trx`, and for an EVM key — `evm:erc20:` plus a case-insensitively-compared
+// contract address — and it is FALSE for every token key off EIP-155. A TRC-20
+// key is `tron:trc20:T…` and an SPL key is `solana:Tokenkeg…:<mint>`; both embed
+// base58, where case is significant, and the Solana prefix is mixed-case in its
+// own right. So no token policy off EIP-155 could ever be constructed: the
+// failure landed at PolicySet construction, i.e. at process start, naming "asset
+// key" rather than the chain.
+//
+// The consequence is not a wrong sweep, it is NO sweep — the deployment refuses
+// to start, or the operator lowercases the key to get past it and the lane then
+// matches no chain_asset and claims nothing forever.
+//
+// # It is STRICTER than the rule it replaces, not looser
+//
+// A key carrying this family's token prefix must carry a canonical address for
+// this family after it, which the lowercase rule never checked. Everything else
+// keeps the historic requirement, so `TRX` is still refused on Tron and an
+// EIP-55 contract key is still refused on EVM.
+func (profile ProtocolProfile) canonicalAssetKey(assetKey string) bool {
+	if remainder, isToken := strings.CutPrefix(
+		assetKey, profile.TokenAssetKeyPrefix,
+	); isToken {
+		return profile.canonicalStoredAddress(remainder)
+	}
+	return assetKey == lowerASCII(assetKey)
 }
 
 // EIP155Profile is the EVM family: a positive decimal chain id, a 20-byte hex
