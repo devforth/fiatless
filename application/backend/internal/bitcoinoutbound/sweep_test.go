@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -609,5 +610,80 @@ func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	})
 	if !errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
 		t.Fatalf("got %v, want ErrNothingToConsolidate — the treasury coin must be invisible", err)
+	}
+}
+
+// TestWaitingForMoreCoinsNeverExhaustsTheSweepLane is the other half of
+// TestASweepWaitsWhenTheCoinsAreNotWorthMoving, and the half that decides
+// whether Bitcoin can pay out at all.
+//
+// The lane is designed to wait: SweepSettings.MinimumSweepSat exists so a run
+// declines dust until more arrives or the fee rate falls, and the code says so
+// — "nothing to sweep and not worth sweeping are both ordinary waits". But
+// ClaimSweep increments attempt_count on every claim and ReleaseSweepClaim did
+// not give it back, so each ordinary wait spent one of twenty attempts. After
+// twenty (about twenty minutes at the default retry delay) ClaimSweep's
+// `attempt_count < max_attempts` predicate excluded the run forever.
+//
+// Nothing rescues it. The run sits in `queued`, which is inside
+// uq_bitcoin_sweep_runs_in_flight, so OpenSweep's INSERT ... ON CONFLICT DO
+// NOTHING can never create a replacement; AdoptLandedSweep and
+// RecoverStrandedSweepSend both require `signing`. Every sweep task then
+// returns nil forever with no error and no operator-attention case, while
+// deposits pile up on deposit addresses — and because a Bitcoin withdrawal
+// spends the treasury and nothing else, every payout fails for insufficient
+// funds. Waiting for a deposit to be worth moving would have disabled the
+// chain's ability to pay.
+func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
+
+	settings := fixture.sweepSettings()
+	settings.MinimumSweepSat = 5_000_000
+	settings.RetryDelay = 0
+	node := &stubNode{outcome: SendAccepted}
+	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
+	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
+		t.Fatalf("open a sweep: %v", err)
+	}
+
+	maxAttempts := fixture.scalar(t, `
+		SELECT max_attempts::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
+	`, fixture.blockchainID)
+	cycles, err := strconv.Atoi(maxAttempts)
+	if err != nil {
+		t.Fatalf("read max_attempts: %v", err)
+	}
+	// One more than the budget: if waiting consumes attempts at all, the last
+	// cycle is the one that can no longer claim.
+	for cycle := 0; cycle <= cycles; cycle++ {
+		if err := worker.SweepNext(context.Background(), settings); err != nil {
+			t.Fatalf("wait cycle %d reported an error instead of waiting: %v", cycle, err)
+		}
+	}
+
+	if node.calls != 0 {
+		t.Fatalf("the node was called %d times while the lane was only waiting", node.calls)
+	}
+	if got := fixture.scalar(t, `
+		SELECT attempt_count::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
+	`, fixture.blockchainID); got != "0" {
+		t.Fatalf("after %d ordinary waits the run has spent %s attempts; waiting must "+
+			"be free, or the lane retires itself while deposits accumulate", cycles+1, got)
+	}
+
+	// The real proof: more coins arrive, and the lane must still be able to act.
+	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 9_000_000)
+	if err := worker.SweepNext(context.Background(), settings); err != nil {
+		t.Fatalf("the lane could not act once the coins were worth moving: %v", err)
+	}
+	if node.calls != 1 {
+		t.Fatalf("the node was called %d times, want the one consolidation that is "+
+			"now worth making", node.calls)
+	}
+	if got := fixture.scalar(t, `
+		SELECT status FROM bitcoin_sweep_runs WHERE blockchain_id = ?
+	`, fixture.blockchainID); got != "broadcast" {
+		t.Fatalf("run status = %q after a consolidation that should have been sent", got)
 	}
 }

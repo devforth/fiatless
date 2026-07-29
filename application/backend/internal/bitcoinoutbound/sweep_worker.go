@@ -161,7 +161,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("price the Bitcoin consolidation: %w", err),
-			w.releaseSweep(ctx, *run, settings, "fee_rate_unavailable"))
+			w.releaseSweep(ctx, *run, settings, "fee_rate_unavailable", SweepWaited))
 	}
 
 	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, SweepPolicy{
@@ -174,9 +174,9 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		// neither has taken a reservation — so the claim goes straight back.
 		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
 			errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
-			return w.releaseSweep(ctx, *run, settings, "nothing_worth_sweeping")
+			return w.releaseSweep(ctx, *run, settings, "nothing_worth_sweeping", SweepWaited)
 		}
-		return errors.Join(err, w.releaseSweep(ctx, *run, settings, "signing_failed"))
+		return errors.Join(err, w.releaseSweep(ctx, *run, settings, "signing_failed", SweepAttempted))
 	}
 
 	// The outcome is written whatever it is. Reporting a refusal without
@@ -226,9 +226,10 @@ func (w *Worker) SettleSweeps(ctx context.Context, settings SweepSettings) error
 }
 
 func (w *Worker) releaseSweep(
-	ctx context.Context, run SweepRun, settings SweepSettings, code string,
+	ctx context.Context, run SweepRun, settings SweepSettings,
+	code string, release SweepRelease,
 ) error {
-	err := w.store.ReleaseSweepClaim(ctx, run, settings.RetryDelay, code)
+	err := w.store.ReleaseSweepClaim(ctx, run, settings.RetryDelay, code, release)
 	// A run that already holds coins cannot return to the queue — the schema
 	// forbids it, because queued means "has not selected yet". It waits out its
 	// lease instead, still bound to the same outpoints.

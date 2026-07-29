@@ -445,8 +445,38 @@ func (s *Store) sweepReservation(
 	return reservation, nil
 }
 
+// SweepRelease says whether the cycle being released spent one of the run's
+// attempts. It is a type rather than a bool at the call site because the two
+// mean opposite things for whether this lane can still act tomorrow.
+type SweepRelease bool
+
+const (
+	// SweepAttempted is a cycle that tried and failed — a signer that would not
+	// load, a selection that raised. It spends an attempt, and twenty of them
+	// retire the run.
+	SweepAttempted SweepRelease = true
+	// SweepWaited is a cycle that DECLINED to act: nothing to sweep, nothing
+	// worth sweeping, no fee quote to price with. It spends nothing.
+	SweepWaited SweepRelease = false
+)
+
 // ReleaseSweepClaim returns a run to the queue after a cycle that never reserved
 // anything.
+//
+// # Why waiting gives the attempt back
+//
+// ClaimSweep increments attempt_count before the cycle can know what kind of
+// cycle it is, and the lane is DESIGNED to decline: MinimumSweepSat exists so a
+// run leaves dust alone until more arrives or the fee rate falls, and a
+// resyncing node with no fee estimate is ordinary. Charging those cycles spent
+// all twenty attempts in about twenty minutes, after which ClaimSweep's
+// `attempt_count < max_attempts` predicate excluded the run forever — in
+// `queued`, which is inside uq_bitcoin_sweep_runs_in_flight, so OpenSweep could
+// never create a replacement and neither recovery path could reach it. Every
+// sweep task then returned nil forever while deposits accumulated, and since a
+// Bitcoin withdrawal spends the treasury and nothing else, every payout failed
+// for insufficient funds. Waiting for a deposit to be worth moving disabled the
+// chain's ability to pay.
 //
 // # Why it deliberately does not cover a run that already holds coins
 //
@@ -459,7 +489,8 @@ func (s *Store) sweepReservation(
 // would not load. Without it those runs would sit out their full lease for
 // nothing.
 func (s *Store) ReleaseSweepClaim(
-	ctx context.Context, run SweepRun, retryDelay time.Duration, code string,
+	ctx context.Context, run SweepRun, retryDelay time.Duration,
+	code string, release SweepRelease,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || run.ID == uuid.Nil {
 		return ErrInvalidStore
@@ -467,11 +498,19 @@ func (s *Store) ReleaseSweepClaim(
 	if strings.TrimSpace(code) == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
+	// GREATEST guards the column's own `attempt_count >= 0`; the `> 0` arm of
+	// ck_bitcoin_sweep_runs_lease binds only while status = 'signing', which
+	// this row is leaving.
+	attempts := "attempt_count"
+	if release == SweepWaited {
+		attempts = "GREATEST(attempt_count - 1, 0)"
+	}
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE bitcoin_sweep_runs
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       attempt_count = `+attempts+`,
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
 		   AND reservation_id IS NULL
