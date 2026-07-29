@@ -109,6 +109,28 @@ func (c Config) Validate() error {
 	if c.ShutdownBudget <= 0 || c.ShutdownBudget >= c.LeaseDuration {
 		return errors.New("history backfill shutdown budget must be positive and shorter than the lease")
 	}
+	// The lease has to outlast a whole heartbeat gap PLUS the budget an attempt
+	// spends recording its outcome. Checking each against the lease separately
+	// misses the sum, and the sum is what the worker actually consumes: the last
+	// successful heartbeat can be one HeartbeatPeriod old when the attempt ends,
+	// and the failure and deadline paths then write on a detached context
+	// bounded by ShutdownBudget.
+	//
+	// If the lease expires inside that write, Claim re-takes the row on
+	// `status = 'running' AND lease_expires_at <= now` for another replica while
+	// this one is still writing, and the outcome write is itself lease-fenced —
+	// so it matches no row, the attempt is never recorded, and the job retries
+	// without limit. That is the same shape as the heartbeat defect, reached
+	// through configuration rather than through code.
+	if c.HeartbeatPeriod+c.ShutdownBudget >= c.LeaseDuration {
+		return fmt.Errorf(
+			"history backfill lease must outlast a heartbeat period plus the "+
+				"shutdown budget: %s + %s is not shorter than %s. Raise "+
+				"HISTORY_BACKFILL_LEASE_DURATION, or lower "+
+				"HISTORY_BACKFILL_HEARTBEAT_PERIOD or "+
+				"HISTORY_BACKFILL_SHUTDOWN_BUDGET",
+			c.HeartbeatPeriod, c.ShutdownBudget, c.LeaseDuration)
+	}
 	if len(strings.TrimSpace(c.WorkerID)) > 255 {
 		return errors.New("history backfill worker id exceeds 255 characters")
 	}

@@ -244,6 +244,36 @@ func TestConfigValidationAndRetryDelay(t *testing.T) {
 		t.Fatal("heartbeat equal to lease was accepted")
 	}
 
+	// The lease must outlast a whole heartbeat gap PLUS the budget an attempt
+	// spends recording its outcome, and neither existing check sees that sum.
+	//
+	// The window is real: the worker's last successful heartbeat can be one
+	// HeartbeatPeriod old when the attempt ends, and the failure and deadline
+	// paths then write on a detached context bounded by ShutdownBudget. If the
+	// lease expires inside that write, Claim re-takes the row on
+	// `status = 'running' AND lease_expires_at <= now` for another replica while
+	// this one is still writing — and the outcome write is itself lease-fenced,
+	// so it silently matches no row and the attempt is never recorded. That is
+	// the same unbounded-retry shape ebf92c8 fixed on the heartbeat path,
+	// reached through configuration instead.
+	//
+	// Each value below is individually legal against the shipped defaults —
+	// 40s < 45s lease, 5s < 45s lease — which is exactly why the sum needs its
+	// own check.
+	margin := DefaultConfig()
+	margin.HeartbeatPeriod = margin.LeaseDuration - margin.ShutdownBudget
+	if err := margin.Validate(); err == nil {
+		t.Fatalf("heartbeat %s + shutdown %s = lease %s was accepted, so the lease "+
+			"can expire while an attempt is still recording its outcome",
+			margin.HeartbeatPeriod, margin.ShutdownBudget, margin.LeaseDuration)
+	}
+	// One nanosecond of margin is enough to be well-formed. The guard must bound
+	// the sum, not impose a taste in ratios.
+	margin.HeartbeatPeriod -= time.Nanosecond
+	if err := margin.Validate(); err != nil {
+		t.Fatalf("a lease that outlasts heartbeat + shutdown by 1ns was refused: %v", err)
+	}
+
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
 	worker := newTestWorker(t, &fakeStore{}, testConfig(), &fakeAdapter{key: key})
 	if got := worker.RetryDelay(1); got != DefaultRetryBaseDelay {
