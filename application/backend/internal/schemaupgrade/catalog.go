@@ -49,6 +49,24 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p')
    AND a.attnum > 0 AND NOT a.attisdropped`},
 
+	// A view's BODY, which "relations" and "columns" do not compare: they see the
+	// name and the output columns, and a view whose WHERE clause changed has both
+	// of those unchanged. This schema replaces two of its views with CREATE OR
+	// REPLACE across three migrations, which is exactly the shape that hides an
+	// in-place edit — the upgraded database keeps whichever body it last ran,
+	// and nothing on either side says which one that was.
+	//
+	// pg_get_viewdef renders the parse tree rather than the submitted text, so
+	// two views that MEAN the same thing print identically however they were
+	// spelled. The whitespace collapse only removes the pretty-printer's line
+	// wrapping from the failure message; it cannot make two different bodies
+	// equal.
+	{"view definitions", `
+SELECT 'VIEWDEF|' || c.relname || '|' ||
+       btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g'))
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind IN ('v','m')`},
+
 	// pg_get_constraintdef prints the normalized CHECK body, so this compares
 	// what the constraint MEANS, not how the migration spelled it.
 	{"constraints", `
