@@ -122,9 +122,19 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 		}
 	}
 
-	// Without this the test would pass trivially if the boundary had excluded
-	// block 900: no re-import, nothing to converge, green. The whole argument
-	// depends on history having actually re-read the block live already wrote.
+	// Two separate things have to be true before the count comparison means
+	// anything, and the first one is NOT sufficient on its own.
+	//
+	// A FETCH is not an IMPORT. adapter.go calls blocks.Block — which is what
+	// appends to blocks.requested — BEFORE the per-observation address filter,
+	// so `requested` is satisfied by a block that was read and then discarded.
+	// A history lane that imported zero transactions passes the re-read check,
+	// completes the job, and leaves the counts untouched, so all three of the
+	// original guards went green while the dedupe seam was never reached. The
+	// test then proved "at most once" and could not distinguish that from
+	// NEVER — the silent-import failure adapter.go's own comment warns about,
+	// and a wallet that completes with an empty import reads as synchronized to
+	// every sweep query.
 	var refetched bool
 	for _, position := range blocks.requested {
 		if position == blockPosition {
@@ -134,6 +144,37 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	if !refetched {
 		t.Fatalf("history never re-read block %d (requested %v), so this proves "+
 			"nothing about convergence", blockPosition, blocks.requested)
+	}
+	// The load-bearing proof, and NOT a count of indexer events: when dedupe
+	// works, history's batch is RECOGNISED as the same event and inserts no new
+	// chain_events row, so "an indexer event exists" would fail exactly when
+	// convergence succeeds.
+	//
+	// chain_event_observations is where each SOURCE's sighting is recorded
+	// against the one event. Two observations with DIFFERENT sources on a single
+	// event is simultaneously proof that history actually presented the
+	// transaction and proof that the two lanes collapsed onto one event — which
+	// is the whole property. This is the assertion
+	// internal/repositories/canonical_evm_convergence_test.go already uses.
+	var observations []models.ChainEventObservation
+	if err := db.Where("blockchain_id = ?", networkID).
+		Order("source").Find(&observations).Error; err != nil {
+		t.Fatalf("read chain event observations: %v", err)
+	}
+	sources := map[models.ChainEventSource]int{}
+	events := map[string]struct{}{}
+	for _, observation := range observations {
+		sources[observation.Source]++
+		events[observation.ChainEventID.String()] = struct{}{}
+	}
+	if sources[models.ChainEventSourceIndexer] == 0 {
+		t.Fatalf("history recorded no indexer observation (sources=%v), so it "+
+			"imported nothing and the unchanged counts below prove nothing about "+
+			"importing the overlap exactly once", sources)
+	}
+	if sources[models.ChainEventSourceNode] == 0 {
+		t.Fatalf("no node observation survived (sources=%v), so the live half is "+
+			"not what history converged onto", sources)
 	}
 
 	var deposit models.DepositWallet

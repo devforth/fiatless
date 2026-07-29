@@ -90,10 +90,16 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("write the live batch: %v", err)
 	}
 
+	// The EXACT amount, not merely non-zero: the payment fixture moves 1 XRP
+	// (a 1,000,000 drop delta on the recipient's account root). A baseline that
+	// only rejects zero would accept a decoded amount that is wrong in every way
+	// except being non-zero, and then "the counts did not change" would be
+	// comparing two wrong numbers.
 	live := countXRPLCanonicalRows(t, db, networkID)
-	if live.transactions != 1 || live.effects == 0 || live.credited == 0 {
-		t.Fatalf("the live write produced %+v; the fixture is not a real credited "+
-			"Payment, so any convergence conclusion from it would be vacuous", live)
+	if live.transactions != 1 || live.effects == 0 || live.credited != 1.0 {
+		t.Fatalf("the live write produced %+v; the fixture is not a real 1 XRP "+
+			"credited Payment, so any convergence conclusion from it would be "+
+			"vacuous", live)
 	}
 
 	// ── History walks the SAME ledger, through the real adapter and store ───
@@ -111,8 +117,12 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		}
 	}
 
-	// Without this the test would pass trivially if the boundary had excluded
-	// ledger 900: no re-import, nothing to converge, green.
+	// A FETCH is not an IMPORT. adapter.go reads the ledger — which is what
+	// appends to ledgers.requested — BEFORE the per-observation address filter,
+	// so this check is satisfied by a ledger that was read and discarded. A
+	// history lane that imported nothing would pass it, complete the job, and
+	// leave the counts untouched, making the comparison below vacuous: the test
+	// would prove "at most once" and be unable to distinguish that from NEVER.
 	var refetched bool
 	for _, position := range ledgers.requested {
 		if position == ledgerIndex {
@@ -122,6 +132,37 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 	if !refetched {
 		t.Fatalf("history never re-read ledger %d (requested %v), so this proves "+
 			"nothing about convergence", ledgerIndex, ledgers.requested)
+	}
+	// The load-bearing proof, and NOT a count of indexer events: when dedupe
+	// works, history's batch is RECOGNISED as the same event and inserts no new
+	// chain_events row, so "an indexer event exists" would fail exactly when
+	// convergence succeeds.
+	//
+	// chain_event_observations is where each SOURCE's sighting is recorded
+	// against the one event. Two observations with DIFFERENT sources on a single
+	// event is simultaneously proof that history actually presented the
+	// transaction and proof that the two lanes collapsed onto one event — which
+	// is the whole property. This is the assertion
+	// internal/repositories/canonical_evm_convergence_test.go already uses.
+	var observations []models.ChainEventObservation
+	if err := db.Where("blockchain_id = ?", networkID).
+		Order("source").Find(&observations).Error; err != nil {
+		t.Fatalf("read chain event observations: %v", err)
+	}
+	sources := map[models.ChainEventSource]int{}
+	events := map[string]struct{}{}
+	for _, observation := range observations {
+		sources[observation.Source]++
+		events[observation.ChainEventID.String()] = struct{}{}
+	}
+	if sources[models.ChainEventSourceIndexer] == 0 {
+		t.Fatalf("history recorded no indexer observation (sources=%v), so it "+
+			"imported nothing and the unchanged counts below prove nothing about "+
+			"importing the overlap exactly once", sources)
+	}
+	if sources[models.ChainEventSourceNode] == 0 {
+		t.Fatalf("no node observation survived (sources=%v), so the live half is "+
+			"not what history converged onto", sources)
 	}
 
 	var deposit models.DepositWallet
