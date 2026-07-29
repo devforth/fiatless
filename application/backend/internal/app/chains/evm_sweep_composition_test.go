@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"errors"
 	"fiatless/pkg/wallet"
 	"math/big"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
@@ -366,6 +368,123 @@ func TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted(t *testing.T) {
 				"missing token, not from an admission that stopped working", admitted)
 		}
 	})
+}
+
+// operatorEnableUnpolicedEVMToken lists an ERC-20 through the audited operator
+// path and turns its sweep gate on, which is the whole point: nothing here
+// writes a column directly. It returns the asset key the admission derived.
+//
+// Call it AFTER operatorEnableEVMSweepAsset — that helper seeds the checkpoint
+// EnableAsset verifies against, and there may be only one per stream.
+func operatorEnableUnpolicedEVMToken(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, contract string,
+) string {
+	t.Helper()
+	var native struct {
+		CoinID uuid.UUID `gorm:"column:coin_id"`
+	}
+	if err := db.Raw(`
+		SELECT coin_id FROM chain_assets
+		 WHERE blockchain_id = ? AND standard = 'native'
+	`, blockchainID).Scan(&native).Error; err != nil {
+		t.Fatalf("read the network's ledger coin: %v", err)
+	}
+	admitted, err := ops.AdmitAsset(context.Background(), db, ops.AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardEVMERC20,
+		Contract: contract, Decimals: 6, Coin: native.CoinID.String(),
+		Operator: "listing@example.com", Reason: "merchant requested this token",
+	})
+	if err != nil {
+		t.Fatalf("fiatless admit-asset failed: %v", err)
+	}
+	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
+		Deposit: true, Sweep: true,
+		Operator: "composition-test-operator", Reason: "operator believed it sweeps",
+		VerificationSource: "test",
+	}); err != nil {
+		t.Fatalf("fiatless enable-asset -sweep failed: %v", err)
+	}
+	var admittedKey struct {
+		AssetKey string `gorm:"column:asset_key"`
+	}
+	if err := db.Raw(`SELECT asset_key FROM chain_assets WHERE id = ?`,
+		admitted.ChainAssetID).Scan(&admittedKey).Error; err != nil {
+		t.Fatalf("read the admitted asset key: %v", err)
+	}
+	if admittedKey.AssetKey == "" {
+		t.Fatal("the admission derived no asset key")
+	}
+	return admittedKey.AssetKey
+}
+
+// TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames pins the CONVERSE of
+// TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted, and the two together are
+// what makes the published capability true (R0).
+//
+// That test proves policy ⊆ admitted. Nothing proved admitted ⊆ policy, and the
+// missing half is the one an operator reaches by hand: `enable-asset -sweep` on
+// an ERC-20 that EVM_SWEEP_POLICIES_JSON does not name. The write succeeds, the
+// lane composes because the policy's own assets are all admitted, and
+// PublicAssetCapabilities reports sweeping for the ERC-20 standard on that
+// network. The merchant API then intersects a true persisted flag with a true
+// runtime capability and publishes `sweep: true` for a token whose selectors —
+// keyed on the policy set — can never match it.
+//
+// evmsweep/policy.go names this exact outcome as the thing to avoid: "the
+// database would advertise a capability the lane does not have".
+// Both modes are exercised because they are separate call sites. Removing the
+// check from either one leaves the other's test green, which is exactly how a
+// guard ends up half-installed.
+func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
+	const unpolicedContract = "0x00000000000000000000000000000000000000BE"
+
+	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+		t.Run(string(mode), func(t *testing.T) {
+			chain, db, blockchainID := evmSweepCompositionFixture(t, mode)
+			chain.cfg.Sweep = validEVMSweepConfig("[" + validEVMSweepPolicyJSON(
+				evmSweepCompositionChainID, "native") + "]")
+
+			// The policy's own asset, admitted through the audited path. Without it
+			// the composition refuses for the OTHER reason and proves nothing. On
+			// testnet the composition would write this admission itself; doing it
+			// here keeps both subtests in the same starting state and seeds the
+			// checkpoint EnableAsset verifies against.
+			operatorEnableEVMSweepAsset(t, db, blockchainID)
+			assetKey := operatorEnableUnpolicedEVMToken(
+				t, db, blockchainID, unpolicedContract)
+
+			if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 2 {
+				t.Fatalf("sweep-enabled assets = %d, want 2 (the policy's native plus "+
+					"the unpoliced token); the fixture no longer reproduces the case",
+					admitted)
+			}
+
+			worker, _, err := chain.buildSweepWorker(
+				context.Background(), evmSweepCompositionFeePolicies())
+			if err == nil {
+				t.Fatal("a sweep-enabled asset that no policy names composed a lane, " +
+					"so the API would advertise consolidation the planner cannot perform")
+			}
+			if worker != nil {
+				t.Fatal("a refused composition returned a worker")
+			}
+			if !strings.Contains(err.Error(), assetKey) {
+				t.Fatalf("refusal %q does not name the asset an operator has to act on",
+					err)
+			}
+			if !strings.Contains(err.Error(), "EVM_SWEEP_POLICIES_JSON") {
+				t.Fatalf("refusal %q does not name the setting that decides this", err)
+			}
+			// The awaiting-operator sentinel downgrades to "no lane, loud log". This
+			// state is the opposite — a gate opened wider than the policy — and must
+			// stop the composition rather than quietly disable sweeping.
+			if errors.Is(err, errEVMSweepAwaitingOperator) {
+				t.Fatal("an over-wide sweep gate was reported as an unopened one, so " +
+					"Provision would continue with the lane silently dropped")
+			}
+		})
+	}
 }
 
 // TestEVMSweepRequiresAFeePolicy proves the lane refuses rather than composing a
