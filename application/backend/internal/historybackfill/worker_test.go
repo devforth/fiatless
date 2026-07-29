@@ -1162,3 +1162,60 @@ func assertNoTerminalMutation(t *testing.T, store *fakeStore) {
 		}
 	}
 }
+
+// TestTimedOutAttemptRecordsItsOutcomeThroughShutdown covers the deadline half
+// of the same contract the cancelled branch proves.
+//
+// A timed-out attempt is when the parent is CLOSEST to expiring — the attempt
+// deadline is the task deadline minus the shutdown budget whenever the task
+// bounded it — so writing the outcome on the parent means a stop signal landing
+// mid-write loses the only evidence the attempt happened. attempt_count stays
+// where it was, the lease expires, the next replica repeats the same timeout,
+// and the job is retried without limit while never reaching a terminal state.
+func TestTimedOutAttemptRecordsItsOutcomeThroughShutdown(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
+		<-ctx.Done()
+		return Page{}, ctx.Err()
+	}}
+	config := testConfig()
+	config.HeartbeatPeriod = 2 * time.Millisecond
+	config.AttemptTimeout = 12 * time.Millisecond
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writing := make(chan struct{})
+	var retries atomic.Int64
+	var writeErr error
+	store.retryFn = func(retryCtx context.Context, _ Job, failure SafeError, _ time.Duration) error {
+		// The process is asked to stop in the middle of recording the outcome.
+		close(writing)
+		cancel()
+		<-ctx.Done()
+		writeErr = retryCtx.Err()
+		retries.Add(1)
+		if failure.Code != "history_backfill_timeout" {
+			t.Errorf("timeout failure = %#v", failure)
+		}
+		return nil
+	}
+
+	handled, err := worker.RunOnce(ctx)
+	<-writing
+	if !handled || err == nil {
+		t.Fatalf("timed-out RunOnce = (%v, %v)", handled, err)
+	}
+	if writeErr != nil {
+		t.Fatalf("the timeout outcome was written on a context that a stop signal "+
+			"killed: %v — the attempt leaves no evidence and the job is retried forever",
+			writeErr)
+	}
+	if retries.Load() != 1 {
+		t.Fatalf("the timed-out attempt consumed %d attempts, want exactly 1", retries.Load())
+	}
+}

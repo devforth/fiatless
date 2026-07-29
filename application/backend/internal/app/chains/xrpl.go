@@ -76,7 +76,7 @@ type xrplConfig struct {
 	// values mirror Tron's, whose lane has the same shape.
 	CheckpointMaximumAge   time.Duration `env:"XRPL_CHECKPOINT_MAXIMUM_AGE, default=10m"`
 	HistoryMaximumAttempts int           `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"XRPL_HISTORY_TASK_TIMEOUT, default=120s"`
+	HistoryTaskTimeout     time.Duration `env:"XRPL_HISTORY_TASK_TIMEOUT"`
 	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
 	// one history cycle enrolls, so a large existing address book converges
 	// gradually instead of freezing the lane behind one huge pass.
@@ -107,9 +107,10 @@ type xrplChain struct {
 	// after the canonical runtime has provisioned: the boundary a history job
 	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
 	// against before it exists.
-	historyWorker    *historybackfill.Worker
-	historyHook      *historybackfill.ActivationEnqueuer
-	historyNetworkID uuid.UUID
+	historyWorker      *historybackfill.Worker
+	historyHook        *historybackfill.ActivationEnqueuer
+	historyNetworkID   uuid.UUID
+	historyTaskTimeout time.Duration
 
 	// assetRevision is the immutable allowlist revision every decoder this
 	// process composed for XRPL is pinned to. Published with the capability; see
@@ -281,7 +282,15 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 	if err != nil {
 		return fmt.Errorf("compose XRPL history activation plan: %w", err)
 	}
+	// One rule for all five families: a task deadline that cannot outlast an
+	// attempt plus the budget for recording its outcome is refused here, at
+	// Provision, rather than clamped every cycle at runtime.
+	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(c.cfg.HistoryTaskTimeout)
+	if err != nil {
+		return fmt.Errorf("compose XRPL history task timeout: %w", err)
+	}
 	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
+	c.historyTaskTimeout = taskTimeout
 	return nil
 }
 
@@ -314,7 +323,7 @@ func (c *xrplChain) historyTask() *tasks.Task {
 	networks := []uuid.UUID{c.historyNetworkID}
 	return &tasks.Task{
 		Name:       "canonical-xrpl-history-" + c.historyNetworkID.String(),
-		Timeout:    c.cfg.HistoryTaskTimeout,
+		Timeout:    c.historyTaskTimeout,
 		CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
 			return historybackfill.DrainWithEnrollment(

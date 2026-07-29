@@ -44,6 +44,20 @@ func provisionedXRPLChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) *xrplChain {
 	t.Helper()
+	chain := &xrplChain{}
+	loadXRPLChain(t, chain, db, nodeURL, overrides)
+	if err := chain.Provision(context.Background()); err != nil {
+		t.Fatalf("provision testnet XRPL: %v", err)
+	}
+	return chain
+}
+
+// loadXRPLChain stops one step short of Provision, so a caller that expects a
+// refusal can assert which one it got rather than failing the fixture.
+func loadXRPLChain(
+	t *testing.T, chain *xrplChain, db *gorm.DB, nodeURL string, overrides map[string]string,
+) {
+	t.Helper()
 	environment := map[string]string{
 		"XRPL_WALLET_MNEMONIC":        xrplSweepProvisionMnemonic,
 		"XRPL_NODE_URL":               nodeURL,
@@ -55,7 +69,6 @@ func provisionedXRPLChain(
 	for name, value := range overrides {
 		environment[name] = value
 	}
-	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
 	}); err != nil {
@@ -68,10 +81,6 @@ func provisionedXRPLChain(
 	if err != nil || !enabled {
 		t.Fatalf("initialize the XRPL chain: enabled=%v err=%v", enabled, err)
 	}
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("provision testnet XRPL: %v", err)
-	}
-	return chain
 }
 
 // storeFor builds the public API store exactly as NewRouter does, from the

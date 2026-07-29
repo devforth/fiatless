@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,6 @@ func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 	config := testConfig("tron-history-enrollment-test")
 	config.CheckpointMaximumAge = time.Hour
 	config.HistoryMaximumAttempts = 5
-	config.HistoryTaskTimeout = time.Minute
 	config.History = historybackfill.DefaultConfig()
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{
 		BlockchainID: blockchainID, Reference: tronruntime.NileReference,
@@ -119,7 +119,6 @@ func TestEnrollmentIsIdempotentAcrossRestarts(t *testing.T) {
 	config := testConfig("tron-history-restart-test")
 	config.CheckpointMaximumAge = time.Hour
 	config.HistoryMaximumAttempts = 5
-	config.HistoryTaskTimeout = time.Minute
 	config.History = historybackfill.DefaultConfig()
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{
 		BlockchainID: blockchainID, Reference: tronruntime.NileReference,
@@ -220,4 +219,72 @@ func seedTronHistoryCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 	`, hash, hash, now, now, blockchainID, tronlive.Stream).Error; err != nil {
 		t.Fatalf("make the Tron checkpoint healthy: %v", err)
 	}
+}
+
+// TestTronHistoryTaskTimeoutMustOutlastAnAttempt is R1's ordering rule at the
+// composition that owns Tron's number.
+//
+// The task Timeout cancels the context an attempt runs on. Tron shipped a 120s
+// task deadline against the 10m default attempt timeout, so the deadline always
+// won and killed the attempt in the one state that recorded nothing: the row
+// kept its attempt_count, the lease expired, and the next replica repeated the
+// same 120s forever while the wallet stayed at history_sync_status='pending' —
+// which every consolidation query requires to be 'completed'.
+func TestTronHistoryTaskTimeoutMustOutlastAnAttempt(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	compose := func(t *testing.T, taskTimeout time.Duration) (*tronruntime.Bundle, error) {
+		t.Helper()
+		config := testConfig("tron-history-timeout-test")
+		config.CheckpointMaximumAge = time.Hour
+		config.HistoryMaximumAttempts = 5
+		config.History = historybackfill.DefaultConfig()
+		config.History.WorkerID = "tron-history-timeout-" + uuid.NewString()
+		config.HistoryTaskTimeout = taskTimeout
+		bundle, err := tronruntime.New(db, &fakeNode{
+			head:   1,
+			blocks: nileChain(t),
+			infos:  map[int64][]*core.TransactionInfo{0: {}, 1: {}},
+		}, tronruntime.Network{
+			BlockchainID: blockchainID, Reference: tronruntime.NileReference,
+			HistoryDiscovery: emptyDiscovery{},
+		}, config)
+		if err != nil {
+			t.Fatalf("compose Tron runtime: %v", err)
+		}
+		return bundle, bundle.Provision(context.Background())
+	}
+
+	defaults := historybackfill.DefaultConfig()
+	floor := defaults.AttemptTimeout + defaults.ShutdownBudget
+	for _, refused := range []time.Duration{
+		// The shipped default, the exact boundary, and one nanosecond short of it.
+		120 * time.Second, floor, floor - time.Nanosecond,
+	} {
+		t.Run("refuses "+refused.String(), func(t *testing.T) {
+			bundle, err := compose(t, refused)
+			if err == nil || !strings.Contains(err.Error(), "history task timeout must exceed") {
+				t.Fatalf("provisioning with a %s task timeout = %v, want the ordering refusal",
+					refused, err)
+			}
+			if bundle.HistoryTask() != nil {
+				t.Fatal("the refused configuration still registered a history task")
+			}
+		})
+	}
+
+	t.Run("derives one when unset", func(t *testing.T) {
+		bundle, err := compose(t, 0)
+		if err != nil {
+			t.Fatalf("provision Tron runtime: %v", err)
+		}
+		task := bundle.HistoryTask()
+		if task == nil {
+			t.Fatal("the provisioned runtime registered no history task")
+		}
+		if task.Timeout <= floor {
+			t.Fatalf("derived history task timeout %s does not outlast an attempt plus its "+
+				"%s shutdown budget", task.Timeout, defaults.ShutdownBudget)
+		}
+	})
 }

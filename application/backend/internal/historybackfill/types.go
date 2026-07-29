@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strings"
@@ -112,6 +113,46 @@ func (c Config) Validate() error {
 		return errors.New("history backfill worker id exceeds 255 characters")
 	}
 	return nil
+}
+
+// MaximumTaskOverhead caps what a derived task timeout adds on top of the
+// attempt timeout. A family that reserves an hour of heartbeat and shutdown
+// budget should not silently register an hour-longer task deadline; past this
+// cap the operator states the task timeout themselves.
+const MaximumTaskOverhead = 5 * time.Minute
+
+// ResolveTaskTimeout returns the timeout a family must register on its history
+// task, deriving one when the operator set none and refusing one that cannot
+// outlast a whole attempt plus the budget reserved for recording its outcome.
+//
+// The two numbers are set in different files — the attempt timeout here, the
+// task timeout in each chain's own config — and until this was shared, four
+// families shipped a 120s task deadline against a 10m attempt timeout. The task
+// deadline always won, so the attempt was killed before its own timeout could
+// fire, and a killed attempt is the one case that persists nothing: the row
+// keeps its attempt_count, the lease expires, the next replica repeats the same
+// 120s, and the job is retried without limit while never reaching a terminal
+// state. The worker clamps the attempt to survive that at runtime; this refuses
+// the configuration that makes clamping the normal path.
+func (c Config) ResolveTaskTimeout(configured time.Duration) (time.Duration, error) {
+	if configured == 0 {
+		overhead := c.HeartbeatPeriod + c.ShutdownBudget
+		if overhead > MaximumTaskOverhead {
+			overhead = MaximumTaskOverhead
+		}
+		if c.AttemptTimeout > math.MaxInt64-overhead {
+			return 0, errors.New("history backfill task timeout overflows")
+		}
+		configured = c.AttemptTimeout + overhead
+	}
+	if c.AttemptTimeout > math.MaxInt64-c.ShutdownBudget ||
+		configured <= c.AttemptTimeout+c.ShutdownBudget {
+		return 0, fmt.Errorf(
+			"history task timeout must exceed the adapter attempt timeout plus the "+
+				"shutdown budget: %s is not greater than %s + %s",
+			configured, c.AttemptTimeout, c.ShutdownBudget)
+	}
+	return configured, nil
 }
 
 // AdapterKey is an exact, case-sensitive capability key. Provider and Stream

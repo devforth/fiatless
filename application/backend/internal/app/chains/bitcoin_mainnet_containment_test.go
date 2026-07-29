@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 )
 
@@ -217,7 +218,9 @@ func TestTestnetBitcoinComposesBothMoneyLanes(t *testing.T) {
 	}
 }
 
-func taskNames(chain *bitcoinChain) []string {
+// taskNames reads the schedule any chain module publishes, so a family's
+// composition test asserts against the same list the task runner is handed.
+func taskNames(chain interface{ Tasks() []tasks.Task }) []string {
 	var names []string
 	for _, task := range chain.Tasks() {
 		names = append(names, task.Name)

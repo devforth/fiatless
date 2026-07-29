@@ -87,7 +87,7 @@ type Config struct {
 	// bounded import competes with the live scanner for the same node.
 	CheckpointMaximumAge   time.Duration `env:"TRON_CHECKPOINT_MAXIMUM_AGE, default=10m"`
 	HistoryMaximumAttempts int           `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"TRON_HISTORY_TASK_TIMEOUT, default=120s"`
+	HistoryTaskTimeout     time.Duration `env:"TRON_HISTORY_TASK_TIMEOUT"`
 	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
 	// one history cycle enrolls. It exists so a deployment cutting over with a
 	// large existing address book converges gradually instead of freezing the
@@ -151,6 +151,8 @@ type Bundle struct {
 	// until Provision seeds it.
 	historyWorker *historybackfill.Worker
 	activation    *historybackfill.ActivationEnqueuer
+	// historyTaskTimeout is the resolved, validated task deadline.
+	historyTaskTimeout time.Duration
 }
 
 var ErrDisabled = errors.New("canonical Tron runtime is disabled")
@@ -453,7 +455,14 @@ func (b *Bundle) composeHistory(decoder *tron.Decoder) error {
 	if err != nil {
 		return fmt.Errorf("compose Tron history activation plan: %w", err)
 	}
-	b.historyWorker, b.activation = worker, activation
+	// One rule for all five families: a task deadline that cannot outlast an
+	// attempt plus the budget for recording its outcome is refused here, at
+	// Provision, rather than clamped every cycle at runtime.
+	taskTimeout, err := b.config.History.ResolveTaskTimeout(b.config.HistoryTaskTimeout)
+	if err != nil {
+		return fmt.Errorf("TRON_HISTORY_TASK_TIMEOUT: %w", err)
+	}
+	b.historyWorker, b.activation, b.historyTaskTimeout = worker, activation, taskTimeout
 	return nil
 }
 
@@ -495,7 +504,7 @@ func (b *Bundle) HistoryTask() *tasks.Task {
 	networks := []uuid.UUID{b.network.BlockchainID}
 	return &tasks.Task{
 		Name:       "canonical-tron-history-" + b.network.BlockchainID.String(),
-		Timeout:    b.config.HistoryTaskTimeout,
+		Timeout:    b.historyTaskTimeout,
 		CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
 			return historybackfill.DrainWithEnrollment(

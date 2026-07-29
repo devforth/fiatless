@@ -270,7 +270,17 @@ func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, ada
 	cancelled := parentCtx.Err() != nil
 	switch {
 	case errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && !cancelled:
-		return w.handleFailure(parentCtx, job, &SafeError{
+		// On the shutdown budget, detached, for the same reason the cancelled
+		// branch is: the parent is alive at this instant but nothing keeps it
+		// alive, and a timed-out attempt is precisely when the parent is closest
+		// to expiring — the attempt deadline is the task deadline minus this
+		// budget whenever the task bounded it. Writing on the parent means a
+		// SIGTERM arriving mid-write loses the only evidence the attempt
+		// happened, and the row goes back to being retried without limit.
+		writeCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(parentCtx), w.config.ShutdownBudget)
+		defer cancel()
+		return w.handleFailure(writeCtx, job, &SafeError{
 			Code:          "history_backfill_timeout",
 			PublicMessage: "Wallet history synchronization timed out and will be retried.",
 			Retryable:     true,

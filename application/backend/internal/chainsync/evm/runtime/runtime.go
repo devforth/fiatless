@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"os"
 	"reflect"
@@ -31,12 +30,11 @@ import (
 )
 
 const (
-	defaultMaxReorgDepth       = 128
-	defaultHistoryMaxAttempts  = 10
-	defaultEnrollmentLimit     = 100
-	maximumEnrollmentLimit     = 10_000
-	maximumCanonicalNetworks   = 128
-	maximumHistoryTaskOverhead = 5 * time.Minute
+	defaultMaxReorgDepth      = 128
+	defaultHistoryMaxAttempts = 10
+	defaultEnrollmentLimit    = 100
+	maximumEnrollmentLimit    = 10_000
+	maximumCanonicalNetworks  = 128
 )
 
 var ErrInvalidConfiguration = errors.New("invalid canonical EVM runtime configuration")
@@ -512,25 +510,13 @@ func resolveConfig(config Config) (Config, error) {
 	config.Schedule = resolvedSchedule
 	// The task timeout must outlast a whole attempt AND the budget reserved for
 	// writing that attempt's outcome, or the task deadline kills the attempt
-	// before its own timeout can record anything.
-	safetyBudget := config.History.HeartbeatPeriod + config.History.ShutdownBudget
-	if config.HistoryTaskTimeout == 0 {
-		overhead := safetyBudget
-		if overhead > maximumHistoryTaskOverhead {
-			overhead = maximumHistoryTaskOverhead
-		}
-		if config.History.AttemptTimeout > time.Duration(math.MaxInt64)-overhead {
-			return Config{}, fmt.Errorf("%w: history task timeout overflows", ErrInvalidConfiguration)
-		}
-		config.HistoryTaskTimeout = config.History.AttemptTimeout + overhead
+	// before its own timeout can record anything. Shared with the other four
+	// families so one rule governs all five rather than one file each.
+	taskTimeout, err := config.History.ResolveTaskTimeout(config.HistoryTaskTimeout)
+	if err != nil {
+		return Config{}, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
 	}
-	if config.History.AttemptTimeout > time.Duration(math.MaxInt64)-config.History.ShutdownBudget ||
-		config.HistoryTaskTimeout <= config.History.AttemptTimeout+config.History.ShutdownBudget {
-		return Config{}, fmt.Errorf(
-			"%w: history task timeout must exceed the adapter attempt timeout plus the %s shutdown budget",
-			ErrInvalidConfiguration, config.History.ShutdownBudget,
-		)
-	}
+	config.HistoryTaskTimeout = taskTimeout
 	return config, nil
 }
 
