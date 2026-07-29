@@ -13,9 +13,18 @@ import (
 	"gorm.io/gorm"
 )
 
+// DefaultEnrollmentMaxAttempts bounds how many times a transient enrollment
+// failure may defer one wallet before it is failed and handed to an operator.
+const DefaultEnrollmentMaxAttempts = 10
+
 // ExistingWalletEnrollmentResult reports durable wallet enrollments and the
 // number still eligible after this bounded pass. Remaining can include rows
 // currently locked by another replica; a later pass will re-evaluate them.
+//
+// A wallet this pass could not enroll is deliberately not counted here. The
+// count would be the third place that failure is reported and the least useful
+// one: the durable record is on the wallet row, and the reason is in the
+// returned error.
 type ExistingWalletEnrollmentResult struct {
 	Processed int
 	Remaining int64
@@ -51,15 +60,39 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 		return ExistingWalletEnrollmentResult{}, err
 	}
 
+	// A wallet this pass already failed is excluded from its own remaining
+	// selections. Without it the pass re-selects the same row immediately —
+	// the durable ORDER BY only takes effect on the NEXT pass, because the
+	// attempt counter it sorts by was written by the failure that just
+	// happened.
+	skip := make([]uuid.UUID, 0, limit)
 	result := ExistingWalletEnrollmentResult{}
-	for result.Processed < limit {
-		enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, networks)
+	var failures []error
+	failed := 0
+	for result.Processed+failed < limit {
+		selected, enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, networks, skip)
 		if enqueueErr != nil {
-			result.Remaining, err = countExistingWalletEnrollment(ctx, db, networks)
-			if err != nil {
-				return result, errors.Join(enqueueErr, err)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				failures = append(failures, enqueueErr)
+				break
 			}
-			return result, enqueueErr
+			if selected == uuid.Nil {
+				// The failure is not attributable to a wallet — the selection
+				// itself failed — so there is nothing to record and nothing to
+				// skip. Stopping is correct: the next row would fail the same way.
+				failures = append(failures, enqueueErr)
+				break
+			}
+			failed++
+			skip = append(skip, selected)
+			failures = append(failures, enqueueErr)
+			if recordErr := recordEnrollmentFailure(
+				ctx, db, selected, enqueueErr, DefaultEnrollmentMaxAttempts,
+			); recordErr != nil {
+				failures = append(failures, recordErr)
+				break
+			}
+			continue
 		}
 		if !enrolled {
 			break
@@ -67,11 +100,95 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 		result.Processed++
 	}
 
-	result.Remaining, err = countExistingWalletEnrollment(ctx, db, networks)
-	if err != nil {
-		return result, err
+	var countErr error
+	result.Remaining, countErr = countExistingWalletEnrollment(ctx, db, networks)
+	if countErr != nil {
+		failures = append(failures, countErr)
 	}
-	return result, nil
+	return result, errors.Join(failures...)
+}
+
+// recordEnrollmentFailure writes why one wallet could not be enrolled.
+//
+// It runs in its own transaction because the enrollment transaction has already
+// rolled back — that rollback is what removes the half-created jobs, and it is
+// also what used to remove every trace that the attempt happened.
+//
+// A deterministic failure does not spend the budget one attempt at a time.
+// "This network has no history plan" and "a requested asset no stream covers"
+// answer the same way on every retry, so retrying is a slower way to reach the
+// same terminal state with the reason buried in a log line.
+func recordEnrollmentFailure(
+	ctx context.Context,
+	db *gorm.DB,
+	walletID uuid.UUID,
+	cause error,
+	maxAttempts int,
+) error {
+	code, retryable := enrollmentFailureCode(cause)
+	detail := cause.Error()
+	if len(detail) > 500 {
+		detail = detail[:500]
+	}
+	result := db.WithContext(ctx).Exec(`
+		UPDATE deposit_wallets
+		SET history_enrollment_attempts =
+			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 0
+			         ELSE history_enrollment_attempts + 1 END,
+		    history_enrollment_error = ?,
+		    history_enrollment_error_at = clock_timestamp(),
+		    history_sync_status =
+			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 'failed'
+			         ELSE history_sync_status END,
+		    history_sync_failure_code =
+			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
+			         ELSE history_sync_failure_code END,
+		    history_sync_failure_message =
+			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
+			         ELSE history_sync_failure_message END,
+		    history_sync_failure_retryable =
+			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
+			         ELSE history_sync_failure_retryable END,
+		    updated_at = clock_timestamp()
+		WHERE id = ? AND status = 'active' AND history_sync_status = 'pending'
+	`,
+		!retryable, maxAttempts,
+		detail,
+		!retryable, maxAttempts,
+		!retryable, maxAttempts, code,
+		!retryable, maxAttempts, enrollmentFailureMessage,
+		!retryable, maxAttempts, retryable,
+		walletID,
+	)
+	if result.Error != nil {
+		return fmt.Errorf("record history enrollment failure for wallet %s: %w", walletID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		// Another replica moved the row while this attempt was failing. Its
+		// state is that replica's to own; nothing here is lost.
+		return nil
+	}
+	return nil
+}
+
+const enrollmentFailureMessage = "Wallet history synchronization could not be started for this wallet."
+
+// enrollmentFailureCode maps an enrollment failure to a bounded operator code
+// and says whether retrying it can produce a different answer.
+func enrollmentFailureCode(cause error) (string, bool) {
+	var safe *walletallocation.SafeError
+	if errors.As(cause, &safe) && safe != nil {
+		code := strings.TrimSpace(safe.Code)
+		if code != "" && len(code) <= 100 {
+			return code, safe.Retryable
+		}
+		return "history_enrollment_failed", safe.Retryable
+	}
+	// An unrecognized failure is treated as retryable: it is far more likely to
+	// be a database or transport fault than a permanent property of the wallet,
+	// and the attempt bound turns a wrong guess into a bounded delay rather than
+	// a permanent one.
+	return "history_enrollment_failed", true
 }
 
 func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
@@ -114,12 +231,21 @@ func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
 	return networks, nil
 }
 
+// enqueueNextExistingWallet enrolls one wallet. It returns which wallet it
+// selected so a failure can be recorded against that exact row: without the id,
+// a failed attempt is anonymous and the only thing the caller can do with it is
+// stop.
 func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
-) (bool, error) {
+	skip []uuid.UUID,
+) (uuid.UUID, bool, error) {
+	if skip == nil {
+		skip = []uuid.UUID{}
+	}
 	var enrolled bool
+	var selectedID uuid.UUID
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var wallet existingActiveWallet
 		selected := tx.Raw(`
@@ -132,6 +258,7 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			WHERE wallet.blockchain_id IN ?
 			  AND wallet.status = 'active'
 			  AND wallet.history_sync_status = 'pending'
+			  AND NOT (wallet.id = ANY(?::uuid[]))
 			  AND NOT EXISTS (
 			      SELECT 1
 			      FROM history_backfill_jobs AS history
@@ -139,16 +266,21 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			        AND history.job_protocol = 1
 			        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
 			  )
-			ORDER BY wallet.created_at, wallet.id
+			-- Least-failed first. A wallet that cannot be enrolled sinks below
+			-- every wallet that has failed fewer times, so a permanently
+			-- poisoned row is retried only after the healthy queue has drained
+			-- rather than ahead of it on every pass.
+			ORDER BY wallet.history_enrollment_attempts, wallet.created_at, wallet.id
 			FOR UPDATE OF wallet SKIP LOCKED
 			LIMIT 1
-		`, blockchainIDs).Scan(&wallet)
+		`, blockchainIDs, uuidArray(skip)).Scan(&wallet)
 		if selected.Error != nil {
 			return fmt.Errorf("lock existing deposit wallet for history enrollment: %w", selected.Error)
 		}
 		if selected.RowsAffected == 0 || wallet.ID == uuid.Nil {
 			return nil
 		}
+		selectedID = wallet.ID
 
 		// Recheck the durable fence while holding the wallet lock. All cutover
 		// replicas use this lock; the stream-generation uniqueness constraints
@@ -194,13 +326,44 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 		if err := e.WalletActivated(ctx, tx, job, allocation, time.Time{}); err != nil {
 			return fmt.Errorf("enroll existing deposit wallet %s in history: %w", wallet.ID, err)
 		}
+		// A successful enrollment ends the failure streak this counter measures,
+		// in the same transaction that created the jobs.
+		//
+		// It used to fall only on the failed transition, so the attempts a wallet
+		// spent before succeeding stayed on the row forever. They were then
+		// charged against the NEXT enrollment cycle — after a job failed and
+		// `fiatless history-resume` returned the row to 'pending' — which starts
+		// mid-budget and can fail a healthy wallet on its first transient
+		// reason. The stale error is cleared with it: a row that is enrolled and
+		// running must not still read as one whose enrollment failed.
+		if err := tx.Exec(`
+			UPDATE deposit_wallets
+			SET history_enrollment_attempts = 0,
+			    history_enrollment_error = NULL,
+			    history_enrollment_error_at = NULL,
+			    updated_at = clock_timestamp()
+			WHERE id = ?
+			  AND (history_enrollment_attempts <> 0 OR history_enrollment_error IS NOT NULL)
+		`, wallet.ID).Error; err != nil {
+			return fmt.Errorf("reset history enrollment budget for wallet %s: %w", wallet.ID, err)
+		}
 		enrolled = true
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return selectedID, false, err
 	}
-	return enrolled, nil
+	return selectedID, enrolled, nil
+}
+
+// uuidArray renders ids for `= ANY(?)`. GORM expands a Go slice into an IN list,
+// which is empty-unsafe; a real array parameter is not.
+func uuidArray(ids []uuid.UUID) string {
+	rendered := make([]string, 0, len(ids))
+	for _, id := range ids {
+		rendered = append(rendered, id.String())
+	}
+	return "{" + strings.Join(rendered, ",") + "}"
 }
 
 func countExistingWalletEnrollment(ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID) (int64, error) {

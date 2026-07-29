@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/services/esplora"
 )
 
 // Real signet addresses. They must be real: the UTXO lane downstream derives a
@@ -56,6 +57,13 @@ type stubDiscovery struct {
 	walkErr  error
 	countErr error
 	tipErr   error
+	// indexHash is what the address index says is at the boundary height. It
+	// defaults to the same block the test boundary froze, which is the only
+	// arrangement in which this index is usable at all.
+	indexHash    string
+	indexHashSet bool
+	indexHashErr error
+	identities   int
 }
 
 func (s *stubDiscovery) Transactions(
@@ -79,6 +87,18 @@ func (s *stubDiscovery) ConfirmedCount(context.Context, string) (int64, error) {
 		return 0, s.countErr
 	}
 	return s.claimed, nil
+}
+
+func (s *stubDiscovery) BlockHashAt(_ context.Context, height int64) (string, error) {
+	s.identities++
+	if s.indexHashErr != nil {
+		return "", s.indexHashErr
+	}
+	if s.indexHashSet {
+		return s.indexHash, nil
+	}
+	_ = height
+	return testHash(9), nil
 }
 
 func (s *stubDiscovery) TipHeight(context.Context) (int64, error) {
@@ -626,5 +646,105 @@ func assertPermanent(t *testing.T, err error, code string) {
 	if safe.Retryable {
 		t.Fatalf("failure %q is retryable; a provider contradiction does not fix itself "+
 			"and retrying hides it until the attempt budget is gone", code)
+	}
+}
+
+// TestTheAddressIndexMustBeOnThisDeploymentsNetwork covers the R1 clause that
+// names Signet explicitly.
+//
+// NewEsploraDiscovery("") falls back to the public MAINNET endpoint, so a signet
+// deployment that never set BITCOIN_ESPLORA_URL asks mainnet about a signet
+// address. Mainnet answers honestly: no such history. The walk is short, the
+// confirmed count is zero, the completeness check passes, and the wallet is
+// marked history_sync_status='completed' with every coin it holds invisible —
+// no error, no retry, nothing to notice. Every other call this adapter makes
+// gives the same answer on both networks; the block hash is the one that does
+// not.
+func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
+	tests := []struct {
+		name      string
+		arrange   func(*stubDiscovery)
+		code      string
+		retryable bool
+	}{
+		{
+			name: "another network's index",
+			arrange: func(d *stubDiscovery) {
+				// A real mainnet block hash at the same height as the signet
+				// block this deployment's node froze.
+				d.indexHash, d.indexHashSet = testHash(7), true
+			},
+			code: "history_bitcoin_index_network_mismatch",
+		},
+		{
+			name: "index proves nothing",
+			arrange: func(d *stubDiscovery) {
+				d.indexHash, d.indexHashSet = "   ", true
+			},
+			code: "history_bitcoin_index_network_unproven",
+		},
+		{
+			name: "index cannot be reached",
+			arrange: func(d *stubDiscovery) {
+				d.indexHashErr = esplora.ErrRateLimited
+			},
+			code: "history_bitcoin_provider_unavailable", retryable: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			discovery := &stubDiscovery{claimed: 0, tip: 2000, pages: []DiscoveryPage{{Exhausted: true}}}
+			test.arrange(discovery)
+			blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{}}
+			adapter, blockchainID := newTestAdapter(t, discovery, blocks)
+
+			page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+			if err == nil {
+				t.Fatalf("a wallet was synchronized against an unproven index: %+v", page)
+			}
+			var safe *historybackfill.SafeError
+			if !errors.As(err, &safe) {
+				t.Fatalf("error %T %v is not a SafeError", err, err)
+			}
+			if safe.Code != test.code || safe.Retryable != test.retryable {
+				t.Fatalf("failure = %+v, want %s retryable=%v", safe, test.code, test.retryable)
+			}
+			if page.Done || page.Payload != nil || page.OpaqueCursor != nil {
+				t.Fatalf("a refused page carried state: %+v", page)
+			}
+			// Refused BEFORE the walk: a walk against the wrong index is what
+			// produces the short page that marks the wallet complete.
+			if discovery.counts != 0 || len(discovery.calls) != 0 {
+				t.Fatalf("the walk ran against an unproven index: counts=%d walks=%d",
+					discovery.counts, len(discovery.calls))
+			}
+		})
+	}
+}
+
+// TestTheIndexIdentityIsProvedOncePerJob keeps the check off the per-page path:
+// it is captured with the confirmed count, on the first page only.
+func TestTheIndexIdentityIsProvedOncePerJob(t *testing.T) {
+	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{
+		{Transactions: []DiscoveredTransaction{{TxID: testHash(1), Height: 900, Confirmed: true}}},
+		{Transactions: []DiscoveredTransaction{{TxID: testHash(2), Height: 800, Confirmed: true}}, Exhausted: true},
+	}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		800: blockWith(800, deposit(800, 2, 500_000)),
+		900: blockWith(900, deposit(900, 1, 700_000)),
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, blocks)
+
+	job := testJob(t, blockchainID, 1000, nil)
+	first, err := adapter.FetchPage(context.Background(), job)
+	if err != nil {
+		t.Fatalf("first page: %v", err)
+	}
+	job.OpaqueCursor = first.OpaqueCursor
+	if _, err := adapter.FetchPage(context.Background(), job); err != nil {
+		t.Fatalf("second page: %v", err)
+	}
+	if discovery.identities != 1 {
+		t.Fatalf("index identity proved %d times, want once per job", discovery.identities)
 	}
 }

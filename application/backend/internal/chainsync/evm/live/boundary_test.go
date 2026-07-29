@@ -44,12 +44,12 @@ func (unusedHistoryClient) ListERC20TransferLogs(context.Context, int64, string,
 	return nil, errors.New("unexpected history client call")
 }
 
-func (unusedHistoryClient) GetTransactionByHash(context.Context, int64, string) (etherscan.ProxyTransaction, error) {
-	return etherscan.ProxyTransaction{}, errors.New("unexpected history client call")
-}
+// unusedCanonicalSource must never be reached: the boundary is validated, and
+// then the asset snapshot is loaded, before any candidate is read from a node.
+type unusedCanonicalSource struct{}
 
-func (unusedHistoryClient) GetTransactionReceipt(context.Context, int64, string) (etherscan.TransactionReceipt, error) {
-	return etherscan.TransactionReceipt{}, errors.New("unexpected history client call")
+func (unusedCanonicalSource) TransactionByHash(context.Context, string) (evm.CanonicalTransactionEvidence, error) {
+	return evm.CanonicalTransactionEvidence{}, errors.New("unexpected canonical node call")
 }
 
 type boundaryProbeAssetLoader struct{}
@@ -171,7 +171,8 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 		t.Fatal(err)
 	}
 	adapters, err := historyevm.NewAdapters(
-		blockchainID, 1, unusedHistoryClient{}, boundaryProbeAssetLoader{}, historyevm.Config{},
+		blockchainID, 1, unusedHistoryClient{}, unusedCanonicalSource{},
+		boundaryProbeAssetLoader{}, historyevm.Config{},
 	)
 	if err != nil {
 		t.Fatal(err)

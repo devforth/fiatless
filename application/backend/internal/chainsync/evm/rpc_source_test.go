@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,15 @@ import (
 )
 
 type fakeRPC struct {
-	blockNumber uint64
-	headers     map[string]*types.Header
-	headerErrs  map[string]error
-	blocks      map[uint64]*types.Block
-	receipts    map[common.Hash]*types.Receipt
-	receiptErrs map[common.Hash]error
+	blockNumber     uint64
+	headers         map[string]*types.Header
+	headerErrs      map[string]error
+	blocks          map[uint64]*types.Block
+	receipts        map[common.Hash]*types.Receipt
+	receiptErrs     map[common.Hash]error
+	transactions    map[common.Hash]*types.Transaction
+	transactionErrs map[common.Hash]error
+	pending         map[common.Hash]bool
 }
 
 func (f *fakeRPC) BlockNumber(context.Context) (uint64, error) {
@@ -51,6 +55,37 @@ func (f *fakeRPC) TransactionReceipt(_ context.Context, hash common.Hash) (*type
 		return nil, err
 	}
 	return f.receipts[hash], nil
+}
+
+func (f *fakeRPC) TransactionByHash(_ context.Context, hash common.Hash) (*types.Transaction, bool, error) {
+	if err := f.transactionErrs[hash]; err != nil {
+		return nil, false, err
+	}
+	transaction, known := f.transactions[hash]
+	if !known {
+		return nil, false, nil
+	}
+	return transaction, f.pending[hash], nil
+}
+
+// blockOnlyRPC is a node that can walk blocks but cannot answer by hash. It
+// exists to prove the by-hash path refuses rather than degrades.
+type blockOnlyRPC struct{ inner *fakeRPC }
+
+func (r blockOnlyRPC) BlockNumber(ctx context.Context) (uint64, error) {
+	return r.inner.BlockNumber(ctx)
+}
+
+func (r blockOnlyRPC) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	return r.inner.HeaderByNumber(ctx, number)
+}
+
+func (r blockOnlyRPC) BlockByNumber(ctx context.Context, number *big.Int) (*types.Block, error) {
+	return r.inner.BlockByNumber(ctx, number)
+}
+
+func (r blockOnlyRPC) TransactionReceipt(ctx context.Context, hash common.Hash) (*types.Receipt, error) {
+	return r.inner.TransactionReceipt(ctx, hash)
 }
 
 type rpcSourceFixture struct {
@@ -124,10 +159,13 @@ func newRPCSourceFixture(t *testing.T) rpcSourceFixture {
 			"-4": {ParentHash: common.HexToHash("0x22"), Number: big.NewInt(49), GasLimit: 30_000_000, Time: header.Time - 1},
 			"-3": {ParentHash: common.HexToHash("0x33"), Number: big.NewInt(48), GasLimit: 30_000_000, Time: header.Time - 2},
 		},
-		headerErrs:  make(map[string]error),
-		blocks:      map[uint64]*types.Block{50: block},
-		receipts:    map[common.Hash]*types.Receipt{tx.Hash(): receipt},
-		receiptErrs: make(map[common.Hash]error),
+		headerErrs:      make(map[string]error),
+		blocks:          map[uint64]*types.Block{50: block},
+		receipts:        map[common.Hash]*types.Receipt{tx.Hash(): receipt},
+		receiptErrs:     make(map[common.Hash]error),
+		transactions:    map[common.Hash]*types.Transaction{tx.Hash(): tx},
+		transactionErrs: make(map[common.Hash]error),
+		pending:         make(map[common.Hash]bool),
 	}
 	return rpcSourceFixture{
 		chainID: chainID, key: key, from: from, to: to, contract: contract,
@@ -294,5 +332,133 @@ func TestCompleteFeeAtomicIncludesBlobFee(t *testing.T) {
 	}
 	if fee.String() != "98" {
 		t.Fatalf("fee = %s, want 98", fee)
+	}
+}
+
+// TestTransactionByHashEqualsTheBlockWalkObservation is the convergence proof
+// the historical importer depends on.
+//
+// History reads one transaction by hash; the live scanner reads the same
+// transaction while walking its block. If those two paths could produce
+// different observations, the same transfer would land twice with two amounts
+// and only a reconciliation would notice. They are the same struct here, field
+// for field, because both go through one builder.
+func TestTransactionByHashEqualsTheBlockWalkObservation(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	source := fixture.source(t)
+
+	envelope, err := source.Block(context.Background(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := source.TransactionByHash(context.Background(), strings.ToLower(fixture.tx.Hash().Hex()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(envelope.Observations[0], evidence.Observation) {
+		t.Fatalf("by-hash observation differs from the block walk:\n by hash: %#v\n by block: %#v",
+			evidence.Observation, envelope.Observations[0])
+	}
+	if !evidence.BlockTime.Equal(envelope.BlockTime) {
+		t.Fatalf("by-hash block time %s differs from block walk %s", evidence.BlockTime, envelope.BlockTime)
+	}
+	if evidence.Observation.ValueAtomic != fixture.tx.Value().String() {
+		t.Fatalf("native value %q is not the node's %q", evidence.Observation.ValueAtomic, fixture.tx.Value())
+	}
+}
+
+func TestTransactionByHashRefusesEvidenceItCannotProve(t *testing.T) {
+	tests := []struct {
+		name    string
+		arrange func(*testing.T, rpcSourceFixture)
+		want    string
+	}{
+		{
+			name: "node has no such transaction",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				delete(f.rpc.transactions, f.tx.Hash())
+			},
+			want: "node has no such transaction",
+		},
+		{
+			name: "transaction is still pending",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				f.rpc.pending[f.tx.Hash()] = true
+			},
+			want: "still pending",
+		},
+		{
+			name: "node has no receipt",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				delete(f.rpc.receipts, f.tx.Hash())
+			},
+			want: "node has no receipt",
+		},
+		{
+			name: "receipt block is not canonical at that height",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				orphan := *f.receipt
+				orphan.BlockHash = common.HexToHash("0xdead")
+				f.rpc.receipts[f.tx.Hash()] = &orphan
+			},
+			want: "not canonical at height",
+		},
+		{
+			name: "receipt names another transaction",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				wrong := *f.receipt
+				wrong.TxHash = common.HexToHash("0xbeef")
+				f.rpc.receipts[f.tx.Hash()] = &wrong
+			},
+			want: "receipt transaction hash differs",
+		},
+		{
+			name: "node call fails",
+			arrange: func(_ *testing.T, f rpcSourceFixture) {
+				f.rpc.transactionErrs[f.tx.Hash()] = errors.New("node is unreachable")
+			},
+			want: "node is unreachable",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newRPCSourceFixture(t)
+			// The hash is read BEFORE the fixture is broken: each fixture signs
+			// with a fresh key, so a hash borrowed from another one would make
+			// every case fail for the same uninteresting reason.
+			hash := strings.ToLower(fixture.tx.Hash().Hex())
+			test.arrange(t, fixture)
+			evidence, err := fixture.source(t).TransactionByHash(context.Background(), hash)
+			if err == nil {
+				t.Fatalf("refused nothing, returned %#v", evidence)
+			}
+			if !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error %q does not name %q", err, test.want)
+			}
+			if !reflect.DeepEqual(evidence, CanonicalTransactionEvidence{}) {
+				t.Fatalf("refused evidence is not empty: %#v", evidence)
+			}
+		})
+	}
+}
+
+// TestTransactionByHashRefusesANodeThatCannotAnswerIt keeps the capability
+// honest: a node without eth_getTransactionByHash returns an error, never a
+// zero-valued observation that would decode into no effects at all.
+func TestTransactionByHashRefusesANodeThatCannotAnswerIt(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	source, err := NewRPCSource(blockOnlyRPC{inner: fixture.rpc}, RPCSourceConfig{ChainID: fixture.chainID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.TransactionByHash(
+		context.Background(), strings.ToLower(fixture.tx.Hash().Hex()),
+	); !errors.Is(err, ErrTransactionByHashUnsupported) {
+		t.Fatalf("block-only node error = %v, want ErrTransactionByHashUnsupported", err)
+	}
+	// The same node still scans blocks, so this is a missing capability and not
+	// a broken node.
+	if _, err := source.Block(context.Background(), 50); err != nil {
+		t.Fatalf("block walk on a block-only node: %v", err)
 	}
 }

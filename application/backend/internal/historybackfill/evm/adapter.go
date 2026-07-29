@@ -35,14 +35,40 @@ const (
 
 var emptyMetadata = json.RawMessage(`{}`)
 
-// Client is the historical Etherscan capability used by the adapter. Proxy
-// enrichment is part of the same bounded job and cannot advance live state.
+// Client is the historical Etherscan capability used by the adapter. It
+// enumerates candidate transactions and nothing else: the proxy endpoints are
+// deliberately absent, because a provider confirming its own account rows
+// through its own proxy module proves nothing about the chain.
 type Client interface {
 	ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
 	ListInternalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
 	ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error)
-	GetTransactionByHash(context.Context, int64, string) (etherscan.ProxyTransaction, error)
-	GetTransactionReceipt(context.Context, int64, string) (etherscan.TransactionReceipt, error)
+}
+
+// CanonicalSource is the node capability every written value comes from.
+// *chainevm.RPCSource satisfies it, which is the point: the live scanner reads
+// the same transactions through the same type.
+type CanonicalSource interface {
+	TransactionByHash(context.Context, string) (chainevm.CanonicalTransactionEvidence, error)
+}
+
+// NativeTrace is one non-root native value transfer as a trace-capable node
+// reports it. Path is the canonical underscore-separated call path.
+type NativeTrace struct {
+	Path        string
+	From        string
+	To          string
+	ValueAtomic string
+	Succeeded   bool
+}
+
+// TraceSource is the trace-capable canonical node capability. It has no default
+// implementation on purpose: without one the internal-transfer stream is not
+// registered, which is the honest state for a node that cannot answer
+// debug_traceTransaction. The alternative — decoding the indexer's own trace
+// rows — writes a native credit that nothing on chain can confirm.
+type TraceSource interface {
+	NativeTraces(context.Context, string) ([]NativeTrace, error)
 }
 
 // AssetSnapshot is loaded from history_backfill_job_assets for every
@@ -59,10 +85,12 @@ type AssetLoader interface {
 }
 
 type Config struct {
-	PageSize                int
-	StartBlock              int64
-	TerminalVerifier        TerminalVerifier
-	EnableInternalTransfers bool
+	PageSize         int
+	StartBlock       int64
+	TerminalVerifier TerminalVerifier
+	// TraceSource enables the internal-transfer stream. A nil source leaves it
+	// unregistered rather than importing indexer-claimed traces.
+	TraceSource TraceSource
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -88,6 +116,8 @@ type Adapter struct {
 	key      historybackfill.AdapterKey
 	chainID  int64
 	client   Client
+	node     CanonicalSource
+	traces   TraceSource
 	assets   AssetLoader
 	config   Config
 	verifier TerminalVerifier
@@ -95,25 +125,27 @@ type Adapter struct {
 }
 
 // NewAdapters returns the exact registry capabilities for one network. The
-// default capability set deliberately excludes indexer-only internal traces:
-// EnableInternalTransfers may be set only when the live node scanner has a
-// proven trace-equivalent stream, so history cannot create a permanent gap.
+// canonical node is not optional: an adapter without one has no way to prove
+// anything the indexer said, so there is no constructor that omits it.
 func NewAdapters(
 	blockchainID uuid.UUID,
 	chainID int64,
 	client Client,
+	node CanonicalSource,
 	assets AssetLoader,
 	config Config,
 ) ([]historybackfill.Adapter, error) {
-	if blockchainID == uuid.Nil || chainID <= 0 || interfaceNil(client) || interfaceNil(assets) {
-		return nil, errors.New("EVM history adapters require network identity, client, and asset loader")
+	if blockchainID == uuid.Nil || chainID <= 0 || interfaceNil(client) ||
+		interfaceNil(node) || interfaceNil(assets) {
+		return nil, errors.New(
+			"EVM history adapters require network identity, indexer client, canonical node source, and asset loader")
 	}
 	validated, err := config.withDefaults()
 	if err != nil {
 		return nil, err
 	}
 	streams := []string{StreamTxList}
-	if validated.EnableInternalTransfers {
+	if !interfaceNil(validated.TraceSource) {
 		streams = append(streams, StreamTxListInternal)
 	}
 	streams = append(streams, StreamTokenTx)
@@ -123,7 +155,8 @@ func NewAdapters(
 			key: historybackfill.AdapterKey{
 				BlockchainID: blockchainID, Provider: ProviderEtherscanV2, Stream: stream,
 			},
-			chainID: chainID, client: client, assets: assets, config: validated,
+			chainID: chainID, client: client, node: node, traces: validated.TraceSource,
+			assets: assets, config: validated,
 			verifier: validated.TerminalVerifier, now: time.Now,
 		})
 	}

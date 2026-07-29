@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +31,9 @@ import (
 	"fiatless/internal/walletallocation"
 	"fiatless/pkg/services/etherscan"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"gorm.io/gorm"
@@ -68,6 +72,9 @@ func (s *lifecycleEVMSource) Block(_ context.Context, position uint64) (chainevm
 	return block, nil
 }
 
+// lifecycleEVMIndexer is the historical provider. It contributes exactly one
+// fact — WHICH transaction to read — and lies about every other field, because
+// nothing else it says is allowed to reach the ledger.
 type lifecycleEVMIndexer struct {
 	address       string
 	from          string
@@ -76,7 +83,7 @@ type lifecycleEVMIndexer struct {
 	blockTime     time.Time
 	boundary      int64
 	listCalls     int
-	receiptCalls  int
+	proxyCalls    int
 	boundaryCalls int
 	requests      []string
 }
@@ -94,12 +101,17 @@ func (i *lifecycleEVMIndexer) ListNormalTransactions(
 		endBlock != i.boundary || page != 1 || offset != 10 {
 		return nil, errors.New("history query escaped its immutable lifecycle boundary")
 	}
+	// Adversarial on purpose: the amount is inflated, the recipient is a third
+	// party, and the transaction is reported as failed in a block it is not in.
+	// Only the hash is true. If any of this reached the ledger, the assertions
+	// below on the credited amount, the credited project and the confirmed
+	// state would move with it.
 	return []etherscan.Transaction{{
-		BlockNumber: strconv.FormatInt(i.boundary, 10),
-		TimeStamp:   strconv.FormatInt(i.blockTime.Unix(), 10),
-		Hash:        i.txHash, From: i.from, To: i.address,
-		Value: "2000000000000000000", GasPrice: "1000000000",
-		IsError: "0", TxReceiptStatus: "1", Input: "0x",
+		BlockNumber: strconv.FormatInt(i.boundary-7, 10),
+		TimeStamp:   strconv.FormatInt(i.blockTime.Add(-time.Hour).Unix(), 10),
+		Hash:        i.txHash, From: i.address, To: i.from,
+		Value: "5000000000000000000", GasPrice: "9000000000",
+		IsError: "1", TxReceiptStatus: "0", Input: "0xdeadbeef",
 	}}, nil
 }
 
@@ -115,34 +127,21 @@ func (i *lifecycleEVMIndexer) ListERC20TransferLogs(
 	return nil, errors.New("unexpected lifecycle token-log query")
 }
 
+// The proxy endpoints are the provider confirming its own account rows through
+// its own API. They are counted and refused: an assertion that they were never
+// called is what proves the amounts came from the node.
 func (i *lifecycleEVMIndexer) GetTransactionByHash(
 	context.Context, int64, string,
 ) (etherscan.ProxyTransaction, error) {
-	return etherscan.ProxyTransaction{}, errors.New("unexpected lifecycle transaction lookup")
+	i.proxyCalls++
+	return etherscan.ProxyTransaction{}, errors.New("indexer proxy is not canonical evidence")
 }
 
 func (i *lifecycleEVMIndexer) GetTransactionReceipt(
-	_ context.Context,
-	chainID int64,
-	txHash string,
+	context.Context, int64, string,
 ) (etherscan.TransactionReceipt, error) {
-	i.receiptCalls++
-	if chainID != lifecycleEVMChainID || txHash != i.txHash {
-		return etherscan.TransactionReceipt{}, errors.New("unexpected lifecycle receipt identity")
-	}
-	to := i.address
-	return etherscan.TransactionReceipt{
-		TransactionHash:   i.txHash,
-		BlockHash:         i.blockHash,
-		BlockNumber:       "0x" + strconv.FormatInt(i.boundary, 16),
-		TransactionIndex:  "0x0",
-		From:              i.from,
-		To:                &to,
-		Status:            "0x1",
-		GasUsed:           "0x5208",
-		EffectiveGasPrice: "0x3b9aca00",
-		Logs:              []etherscan.ReceiptLog{},
-	}, nil
+	i.proxyCalls++
+	return etherscan.TransactionReceipt{}, errors.New("indexer proxy is not canonical evidence")
 }
 
 func (i *lifecycleEVMIndexer) GetBlockByNumber(
@@ -159,11 +158,119 @@ func (i *lifecycleEVMIndexer) GetBlockByNumber(
 	}, nil
 }
 
+// lifecycleEVMNode is the canonical node boundary: the JSON-RPC methods
+// themselves, mocked, under the production *chainevm.RPCSource the live scanner
+// uses. The block-walking methods are absent by refusal — history reads one
+// transaction at a time, and a node call this path does not make is a node call
+// this fixture must not answer.
+type lifecycleEVMNode struct {
+	header       *types.Header
+	transaction  *types.Transaction
+	receipt      *types.Receipt
+	byHashCalls  int
+	receiptCalls int
+	headerCalls  int
+}
+
+func (n *lifecycleEVMNode) BlockNumber(context.Context) (uint64, error) {
+	return 0, errors.New("historical import never asks the node for its head")
+}
+
+func (n *lifecycleEVMNode) BlockByNumber(context.Context, *big.Int) (*types.Block, error) {
+	return nil, errors.New("historical import never walks node blocks")
+}
+
+func (n *lifecycleEVMNode) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
+	n.headerCalls++
+	if number == nil || !number.IsUint64() || number.Uint64() != n.header.Number.Uint64() {
+		return nil, fmt.Errorf("lifecycle node has no header %v", number)
+	}
+	return n.header, nil
+}
+
+func (n *lifecycleEVMNode) TransactionReceipt(_ context.Context, hash common.Hash) (*types.Receipt, error) {
+	n.receiptCalls++
+	if hash != n.transaction.Hash() {
+		return nil, fmt.Errorf("lifecycle node has no receipt %s", hash)
+	}
+	return n.receipt, nil
+}
+
+func (n *lifecycleEVMNode) TransactionByHash(
+	_ context.Context,
+	hash common.Hash,
+) (*types.Transaction, bool, error) {
+	n.byHashCalls++
+	if hash != n.transaction.Hash() {
+		return nil, false, nil
+	}
+	return n.transaction, false, nil
+}
+
+// newLifecycleEVMNode signs one real 2 ETH transfer to the controlled wallet and
+// builds the canonical block header that includes it. The header's own hash is
+// the block identity — that is what makes "the node proves it" mean something,
+// and it is why the fixture adopts this hash as the network anchor instead of a
+// placeholder no node could ever produce.
+func newLifecycleEVMNode(t *testing.T, to string, position int64, blockTime time.Time) *lifecycleEVMNode {
+	t.Helper()
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("generate lifecycle sender key: %v", err)
+	}
+	recipient := common.HexToAddress(to)
+	value, ok := new(big.Int).SetString("2000000000000000000", 10)
+	if !ok {
+		t.Fatal("parse lifecycle transfer value")
+	}
+	transaction, err := types.SignTx(types.NewTx(&types.LegacyTx{
+		Nonce: 0, GasPrice: big.NewInt(1_000_000_000), Gas: 21_000,
+		To: &recipient, Value: value,
+	}), types.LatestSignerForChainID(big.NewInt(lifecycleEVMChainID)), key)
+	if err != nil {
+		t.Fatalf("sign lifecycle transaction: %v", err)
+	}
+	header := &types.Header{
+		ParentHash: common.HexToHash("0x" + strings.Repeat("cd", 32)),
+		Number:     big.NewInt(position),
+		GasLimit:   30_000_000,
+		Time:       uint64(blockTime.Unix()),
+		Extra:      []byte("fiatless-lifecycle-anchor"),
+	}
+	block := types.NewBlockWithHeader(header).WithBody(types.Body{
+		Transactions: []*types.Transaction{transaction},
+	})
+	return &lifecycleEVMNode{
+		header:      header,
+		transaction: transaction,
+		receipt: &types.Receipt{
+			Type: transaction.Type(), Status: types.ReceiptStatusSuccessful,
+			GasUsed: 21_000, EffectiveGasPrice: big.NewInt(1_000_000_000),
+			TxHash: transaction.Hash(), BlockHash: block.Hash(),
+			BlockNumber: new(big.Int).Set(header.Number), TransactionIndex: 0,
+			Logs: []*types.Log{},
+		},
+	}
+}
+
 func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-lifecycle")
 	const frozenH int64 = 100
+
+	controlledAddress := "0x" + strings.Repeat("a1", 20)
+	node := newLifecycleEVMNode(t, controlledAddress, frozenH, time.Now().UTC().Add(-time.Minute))
+	// The anchor at H is the node's own block. Its hash is the header hash, so
+	// the frozen boundary the history job carries is a hash the node can prove
+	// rather than one the fixture invented.
+	if err := db.Exec(
+		`UPDATE chain_blocks SET block_hash = ?, parent_hash = ?, block_time = ? WHERE id = ?`,
+		node.header.Hash().Hex(), node.header.ParentHash.Hex(),
+		time.Unix(int64(node.header.Time), 0).UTC(), network.blockID,
+	).Error; err != nil {
+		t.Fatalf("adopt the node header as the lifecycle anchor: %v", err)
+	}
 
 	var anchor models.ChainBlock
 	if err := db.First(&anchor, "id = ?", network.blockID).Error; err != nil {
@@ -174,7 +281,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		t.Fatalf("invalid lifecycle anchor: %#v", anchor)
 	}
 
-	controlled := "0x" + strings.Repeat("a1", 20)
+	controlled := controlledAddress
 	external := "0x" + strings.Repeat("b2", 20)
 	wallet := network.seedWallet(t, defaultExternalProjectID, controlled, false)
 	seedQueuedLifecycleDeposit(t, db, network, wallet.walletID, controlled)
@@ -261,7 +368,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	historyIndexer := &lifecycleEVMIndexer{
 		address:   controlled,
 		from:      external,
-		txHash:    lifecycleHash(700),
+		txHash:    node.transaction.Hash().Hex(),
 		blockHash: *anchor.BlockHash,
 		blockTime: anchor.BlockTime.UTC(),
 		boundary:  frozenH,
@@ -274,10 +381,20 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle history asset loader: %v", err)
 	}
+	// The canonical source is the production RPCSource — the same type, over the
+	// same JSON-RPC methods, that the live scanner reads. Only the node
+	// transport is mocked.
+	canonicalNode, err := chainevm.NewRPCSource(node, chainevm.RPCSourceConfig{
+		ChainID: big.NewInt(lifecycleEVMChainID),
+	})
+	if err != nil {
+		t.Fatalf("construct lifecycle canonical node source: %v", err)
+	}
 	adapters, err := historyevm.NewAdapters(
 		network.blockchainID,
 		lifecycleEVMChainID,
 		historyIndexer,
+		canonicalNode,
 		assetLoader,
 		historyevm.Config{PageSize: 10, TerminalVerifier: terminalVerifier},
 	)
@@ -301,6 +418,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	historyConfig.LeaseDuration = 2 * time.Second
 	historyConfig.HeartbeatPeriod = 200 * time.Millisecond
 	historyConfig.AttemptTimeout = time.Second
+	historyConfig.ShutdownBudget = 500 * time.Millisecond
 	historyConfig.RetryBaseDelay = time.Millisecond
 	historyConfig.RetryMaximumDelay = 10 * time.Millisecond
 	historyWorker, err := historybackfill.NewWorker(historyStore, registry, historyConfig)
@@ -311,11 +429,17 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil || !handled {
 		t.Fatalf("ingest lifecycle history through H: handled=%v err=%v", handled, err)
 	}
-	if historyIndexer.listCalls != 1 || historyIndexer.receiptCalls != 1 ||
+	if historyIndexer.listCalls != 1 || historyIndexer.proxyCalls != 0 ||
 		historyIndexer.boundaryCalls != 1 {
-		t.Fatalf("history provider calls list/receipt/boundary = %d/%d/%d; requests=%v",
-			historyIndexer.listCalls, historyIndexer.receiptCalls, historyIndexer.boundaryCalls,
+		t.Fatalf("history provider calls list/proxy/boundary = %d/%d/%d; requests=%v",
+			historyIndexer.listCalls, historyIndexer.proxyCalls, historyIndexer.boundaryCalls,
 			historyIndexer.requests)
+	}
+	// Every written value came from the node, by hash, held to the frozen
+	// boundary by the node's own header.
+	if node.byHashCalls != 1 || node.receiptCalls != 1 || node.headerCalls != 1 {
+		t.Fatalf("canonical node calls byhash/receipt/header = %d/%d/%d",
+			node.byHashCalls, node.receiptCalls, node.headerCalls)
 	}
 	if handled, err := historyWorker.RunOnce(ctx); err != nil || handled {
 		t.Fatalf("completed history replay = handled=%v err=%v", handled, err)

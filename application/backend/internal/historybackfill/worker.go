@@ -58,6 +58,17 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
+	// Before any store call. A deadline too short to record an outcome used to
+	// be discovered AFTER Claim had taken the lease: the job was held by a
+	// worker that then returned without writing anything, so the row kept its
+	// attempt_count and waited out the lease for a replica that would do the
+	// same. Nothing is claimed until there is room to account for it.
+	attemptCtx, cancel, err := w.attemptContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer cancel()
+
 	finalized, err := w.store.FinalizeExhausted(ctx, keys)
 	if err != nil || finalized {
 		return finalized, err
@@ -84,9 +95,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("%w: %s", ErrAdapterUnavailable, job.Key())
 	}
 
-	attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
-	defer cancel()
-
 	var page Page
 	adapterErr, heartbeatErr := w.withHeartbeat(attemptCtx, *job, func(callCtx context.Context) error {
 		var fetchErr error
@@ -99,22 +107,32 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if failureErr := w.callFailure(ctx, attemptCtx, *job, adapterErr); failureErr != nil {
 		return true, failureErr
 	}
+	// The adapter has already read this page from the provider. If the process
+	// was cancelled while it did, committing on the cancelled context throws
+	// that work away and charges the attempt for nothing — the shutdown budget
+	// exists to persist exactly one outcome, and a successful page is one.
+	writeCtx := ctx
+	if ctx.Err() != nil {
+		var release context.CancelFunc
+		writeCtx, release = context.WithTimeout(context.WithoutCancel(ctx), w.config.ShutdownBudget)
+		defer release()
+	}
 	if err := page.validate(job.OpaqueCursor); err != nil {
-		return true, w.handleFailure(ctx, *job, &SafeError{
+		return true, w.handleFailure(writeCtx, *job, &SafeError{
 			Code:          "history_adapter_invalid_page",
 			PublicMessage: "Wallet history synchronization is unavailable for this provider.",
 			Retryable:     false,
 			Cause:         err,
 		})
 	}
-	if err := w.store.CommitPage(ctx, *job, page); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
+	if err := w.store.CommitPage(writeCtx, *job, page); err != nil {
+		if ctxErr := writeCtx.Err(); ctxErr != nil {
 			return true, ctxErr
 		}
 		if errors.Is(err, ErrLeaseLost) {
 			return true, err
 		}
-		return true, w.handleFailure(ctx, *job, commitPageFailure(err))
+		return true, w.handleFailure(writeCtx, *job, commitPageFailure(err))
 	}
 
 	// Store.CommitPage has reset the durable consecutive failure count. Keep
@@ -122,9 +140,9 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	job.AttemptCount = 0
 	job.OpaqueCursor = append(job.OpaqueCursor[:0:0], page.OpaqueCursor...)
 	if page.Done {
-		return true, w.store.Complete(ctx, *job)
+		return true, w.store.Complete(writeCtx, *job)
 	}
-	return true, w.store.Yield(ctx, *job)
+	return true, w.store.Yield(writeCtx, *job)
 }
 
 func commitPageFailure(err error) *SafeError {
@@ -162,6 +180,44 @@ func commitPageFailure(err error) *SafeError {
 	}
 }
 
+// attemptContext keeps one attempt strictly inside whatever deadline the task
+// runner imposed, with the shutdown budget left over to record its outcome.
+//
+// Without this the two deadlines are unrelated numbers set in different files:
+// four chains ship a 120s history task timeout against a 10m attempt timeout,
+// so the task deadline always wins, the attempt is killed before its own
+// timeout can fire, and the killed attempt is the one case that used to persist
+// nothing. The row keeps its old attempt_count, the lease expires, another
+// replica claims it, and the same 120s produces the same nothing — a job
+// retried without limit that never reaches a terminal state.
+//
+// Clamping is deliberately not a refusal. A short task timeout is a legitimate
+// way to run a lane in small slices; what must not happen is an attempt that
+// cannot outlive its own failure record.
+func (w *Worker) attemptContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	deadline, bounded := ctx.Deadline()
+	if !bounded {
+		attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
+		return attemptCtx, cancel, nil
+	}
+	// An absolute deadline, not a duration: a duration is measured from the
+	// moment it is computed, so it would leave the budget short by however long
+	// this function itself took.
+	latest := deadline.Add(-w.config.ShutdownBudget)
+	if !latest.After(time.Now()) {
+		return nil, nil, fmt.Errorf(
+			"history backfill task deadline is %s away, which leaves nothing for the %s shutdown budget",
+			time.Until(deadline), w.config.ShutdownBudget,
+		)
+	}
+	if own := time.Now().Add(w.config.AttemptTimeout); own.Before(latest) {
+		attemptCtx, cancel := context.WithDeadline(ctx, own)
+		return attemptCtx, cancel, nil
+	}
+	attemptCtx, cancel := context.WithDeadline(ctx, latest)
+	return attemptCtx, cancel, nil
+}
+
 // ProcessNext adapts RunOnce to the background-task signature. An empty queue
 // is success; persisted retry/failure errors remain visible to process logs.
 func (w *Worker) ProcessNext(ctx context.Context) error {
@@ -188,22 +244,56 @@ func (w *Worker) RetryDelay(failureCount int) time.Duration {
 	return delay
 }
 
+// callFailure persists the outcome of one adapter attempt.
+//
+// The interesting case is the cancelled one. The task timeout and process
+// shutdown cancel the PARENT context, and this used to return that error
+// immediately — abandoning the attempt with nothing written. The row keeps its
+// old attempt_count, the lease expires, another replica claims it, and if the
+// attempt is slower than the task timeout the loop repeats forever: a job that
+// is retried without limit, makes no progress, and never reaches a terminal
+// state, because the only evidence of the failure was a returned error.
+//
+// So a cancelled attempt is recorded like any other failed attempt, on a
+// context detached from the cancellation, bounded by the shutdown budget. The
+// attempt is consumed exactly once — the same single Retry/Exhaust/Fail
+// transition every other failure takes.
 func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, adapterErr error) error {
-	if err := parentCtx.Err(); err != nil {
-		return err
+	// An attempt that produced a page has no failure to record, whichever
+	// deadline elapsed while the page was being handed back. Recording one
+	// discards work the provider has already been paid for AND charges the
+	// attempt for it, so the next replica re-reads the same page from scratch.
+	// RunOnce commits it on the shutdown budget instead.
+	if adapterErr == nil {
+		return nil
 	}
-	if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
+	cancelled := parentCtx.Err() != nil
+	switch {
+	case errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && !cancelled:
 		return w.handleFailure(parentCtx, job, &SafeError{
 			Code:          "history_backfill_timeout",
 			PublicMessage: "Wallet history synchronization timed out and will be retried.",
 			Retryable:     true,
 			Cause:         context.DeadlineExceeded,
 		})
-	}
-	if adapterErr != nil {
+	case cancelled:
+		// The adapter's own failure is recorded as itself; only a failure that
+		// IS the cancellation is relabelled.
+		failure := adapterErr
+		if errors.Is(adapterErr, context.Canceled) || errors.Is(adapterErr, context.DeadlineExceeded) {
+			failure = &SafeError{
+				Code:          "history_backfill_cancelled",
+				PublicMessage: "Wallet history synchronization was interrupted and will be retried.",
+				Retryable:     true,
+				Cause:         parentCtx.Err(),
+			}
+		}
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), w.config.ShutdownBudget)
+		defer cancel()
+		return errors.Join(parentCtx.Err(), w.handleFailure(writeCtx, job, failure))
+	default:
 		return w.handleFailure(parentCtx, job, adapterErr)
 	}
-	return nil
 }
 
 func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) error {

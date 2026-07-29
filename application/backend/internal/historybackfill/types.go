@@ -34,6 +34,7 @@ const (
 	DefaultRetryBaseDelay    = 5 * time.Second
 	DefaultRetryMaximumDelay = 5 * time.Minute
 	DefaultAttemptTimeout    = 10 * time.Minute
+	DefaultShutdownBudget    = 5 * time.Second
 )
 
 // Config is environment-loadable at the composition root. Values are safe
@@ -50,6 +51,11 @@ type Config struct {
 	RetryBaseDelay    time.Duration `env:"HISTORY_BACKFILL_RETRY_BASE_DELAY, default=5s"`
 	RetryMaximumDelay time.Duration `env:"HISTORY_BACKFILL_RETRY_MAX_DELAY, default=5m"`
 	AttemptTimeout    time.Duration `env:"HISTORY_BACKFILL_ATTEMPT_TIMEOUT, default=10m"`
+	// ShutdownBudget is the time reserved, inside whatever deadline the task
+	// runner imposes, for persisting the outcome of an attempt. It is what
+	// separates "the attempt failed and the row says so" from "the attempt was
+	// killed and the row still looks untouched".
+	ShutdownBudget time.Duration `env:"HISTORY_BACKFILL_SHUTDOWN_BUDGET, default=5s"`
 }
 
 func DefaultConfig() Config {
@@ -61,6 +67,7 @@ func DefaultConfig() Config {
 		RetryBaseDelay:    DefaultRetryBaseDelay,
 		RetryMaximumDelay: DefaultRetryMaximumDelay,
 		AttemptTimeout:    DefaultAttemptTimeout,
+		ShutdownBudget:    DefaultShutdownBudget,
 	}
 }
 
@@ -97,6 +104,9 @@ func (c Config) Validate() error {
 	}
 	if c.AttemptTimeout <= c.HeartbeatPeriod {
 		return errors.New("history backfill attempt timeout must exceed the heartbeat period")
+	}
+	if c.ShutdownBudget <= 0 || c.ShutdownBudget >= c.LeaseDuration {
+		return errors.New("history backfill shutdown budget must be positive and shorter than the lease")
 	}
 	if len(strings.TrimSpace(c.WorkerID)) > 255 {
 		return errors.New("history backfill worker id exceeds 255 characters")

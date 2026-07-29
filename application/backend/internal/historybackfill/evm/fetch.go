@@ -8,15 +8,26 @@ import (
 	"math/big"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/etherscan"
 )
+
+// An indexer contributes exactly one thing to this adapter: WHICH transactions
+// to read. Nothing else it returns is written.
+//
+// It used to write amounts, recipients, success flags and ERC-20 log contents
+// straight from the account and log endpoints, cross-checked against the same
+// provider's proxy module — which is the provider checking its own homework.
+// Every value below now comes from the node the live scanner reads, through the
+// same RPCSource and the same Decoder, so an indexer that reports a different
+// amount, asset, recipient, log set or outcome changes nothing about what lands
+// in the ledger. It can only make this adapter read a transaction it would
+// otherwise have skipped, or fail to mention one — and the second is what the
+// terminal coverage verifier exists to catch.
 
 func (a *Adapter) fetchNormal(
 	ctx context.Context,
@@ -34,187 +45,12 @@ func (a *Adapter) fetchNormal(
 	if len(rows) > a.config.PageSize {
 		return nil, 0, errors.New("provider returned more normal transactions than requested")
 	}
-	transactions := make([]canonical.Transaction, 0, len(rows))
-	for _, row := range rows {
-		transaction, include, err := a.decodeNormal(ctx, row, boundary, *snapshot.Native)
-		if err != nil {
-			return nil, 0, err
-		}
-		if include {
-			transactions = append(transactions, transaction)
-		}
-	}
-	return transactions, len(rows), nil
-}
-
-func (a *Adapter) decodeNormal(
-	ctx context.Context,
-	row etherscan.Transaction,
-	boundary frozenBoundary,
-	asset chainevm.Asset,
-) (canonical.Transaction, bool, error) {
-	block, err := parseDecimalPosition("normal transaction block number", row.BlockNumber)
+	hashes, err := transactionCandidates("normal transaction hash", rows)
 	if err != nil {
-		return canonical.Transaction{}, false, err
+		return nil, 0, err
 	}
-	if err := withinBoundary(block, "", boundary); err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	txHash, err := fixedHex("normal transaction hash", row.Hash, 32)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	receipt, err := a.client.GetTransactionReceipt(ctx, a.chainID, txHash)
-	if err != nil {
-		return canonical.Transaction{}, false, providerCall(err)
-	}
-	proved, err := proveReceipt(receipt, txHash, block, boundary)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	succeeded, err := reconcileSuccess(row.IsError, row.TxReceiptStatus, proved.Succeeded)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	from, err := fixedHex("normal transaction sender", row.From, 20)
-	if err != nil || isZeroHex(from) {
-		return canonical.Transaction{}, false, errors.New("normal transaction sender is invalid")
-	}
-	to, err := optionalAddress(row.To)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	if err := compareReceiptParties(receipt, from, to); err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	fee, err := receiptFee(receipt, row.GasPrice)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	input := row.Input
-	if input == "" {
-		input = "0x"
-	}
-	decoder, err := chainevm.NewDecoder(asset, nil)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	decoded, err := decoder.Decode(chainevm.Observation{
-		TxHash: txHash, BlockHash: proved.BlockHash, BlockNumber: uint64(block),
-		TransactionIndex: uint64(proved.TransactionIndex), From: from, To: to,
-		ValueAtomic: row.Value, FeeAtomic: fee, Input: input, Succeeded: succeeded,
-	})
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	if len(decoded.Events) == 0 {
-		return canonical.Transaction{}, false, nil
-	}
-	eventTime, err := parseDecimalTimestamp(row.TimeStamp)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	transaction, err := chainevm.CanonicalTransaction(decoded, nil, &eventTime, StreamTxList)
-	return transaction, err == nil, err
-}
-
-func (a *Adapter) fetchInternal(
-	ctx context.Context,
-	job historybackfill.Job,
-	boundary frozenBoundary,
-	state cursor,
-	snapshot AssetSnapshot,
-) ([]canonical.Transaction, int, error) {
-	rows, err := a.client.ListInternalTransactions(
-		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
-	)
-	if err != nil {
-		return nil, 0, providerCall(err)
-	}
-	if len(rows) > a.config.PageSize {
-		return nil, 0, errors.New("provider returned more internal transactions than requested")
-	}
-	transactions := make([]canonical.Transaction, 0, len(rows))
-	for _, row := range rows {
-		transaction, include, err := a.decodeInternal(ctx, row, boundary, *snapshot.Native)
-		if err != nil {
-			return nil, 0, err
-		}
-		if include {
-			transactions = append(transactions, transaction)
-		}
-	}
-	return transactions, len(rows), nil
-}
-
-func (a *Adapter) decodeInternal(
-	ctx context.Context,
-	row etherscan.Transaction,
-	boundary frozenBoundary,
-	asset chainevm.Asset,
-) (canonical.Transaction, bool, error) {
-	block, err := parseDecimalPosition("internal transaction block number", row.BlockNumber)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	if err := withinBoundary(block, "", boundary); err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	txHash, err := fixedHex("internal transaction hash", row.Hash, 32)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	value, err := canonicalDecimalInteger("internal transaction value", row.Value, 256)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	traceSucceeded, err := parseInternalSuccess(row.IsError)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	parentRow, err := a.client.GetTransactionByHash(ctx, a.chainID, txHash)
-	if err != nil {
-		return canonical.Transaction{}, false, providerCall(err)
-	}
-	receipt, err := a.client.GetTransactionReceipt(ctx, a.chainID, txHash)
-	if err != nil {
-		return canonical.Transaction{}, false, providerCall(err)
-	}
-	parent, err := proveParent(parentRow, receipt, txHash, block, boundary)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	if traceSucceeded && !parent.Succeeded {
-		return canonical.Transaction{}, false, errors.New("successful internal trace belongs to a reverted parent")
-	}
-	traceFrom, err := fixedHex("internal transaction sender", row.From, 20)
-	if err != nil || isZeroHex(traceFrom) {
-		return canonical.Transaction{}, false, errors.New("internal transaction sender is invalid")
-	}
-	traceToValue := row.To
-	if traceToValue == "" && strings.EqualFold(row.Type, "create") {
-		traceToValue = row.ContractAddress
-	}
-	traceTo, err := fixedHex("internal transaction recipient", traceToValue, 20)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	decoded, err := chainevm.DecodeTraceTransfer(asset, chainevm.TraceObservation{
-		Parent: parent, TracePath: row.TraceID, From: traceFrom, To: traceTo,
-		ValueAtomic: value, Succeeded: traceSucceeded && parent.Succeeded,
-	})
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	if len(decoded.Events) == 0 {
-		return canonical.Transaction{}, false, nil
-	}
-	eventTime, err := parseDecimalTimestamp(row.TimeStamp)
-	if err != nil {
-		return canonical.Transaction{}, false, err
-	}
-	transaction, err := chainevm.CanonicalTransaction(decoded, nil, &eventTime, StreamTxListInternal)
-	return transaction, err == nil, err
+	transactions, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTxList)
+	return transactions, len(rows), err
 }
 
 func (a *Adapter) fetchTokenLogs(
@@ -240,102 +76,241 @@ func (a *Adapter) fetchTokenLogs(
 	if len(logs) > a.config.PageSize {
 		return nil, 0, errors.New("provider returned more token logs than requested")
 	}
-	transactions := make([]canonical.Transaction, 0, len(logs))
+	hashes := make([]string, 0, len(logs))
 	for _, log := range logs {
-		transaction, err := a.decodeTokenLog(
-			ctx, log, job.Address, outgoing, boundary, contract,
-			snapshot.Tokens[contract], *snapshot.Native,
+		hash, hashErr := fixedHex("token log transaction hash", log.TransactionHash, 32)
+		if hashErr != nil {
+			return nil, 0, hashErr
+		}
+		hashes = append(hashes, hash)
+	}
+	transactions, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTokenTx)
+	return transactions, len(logs), err
+}
+
+// fetchInternal imports non-root native value transfers.
+//
+// The indexer's own trace rows are NOT decoded: an internal transfer has no
+// receipt and no log, so nothing about an indexer-claimed trace can be checked
+// against the chain, and a fabricated one would credit a deposit wallet that
+// never received anything. The rows name candidate transactions; the configured
+// trace-capable node then says what actually happened inside them, and the
+// stream is not registered at all when no such node is configured.
+func (a *Adapter) fetchInternal(
+	ctx context.Context,
+	job historybackfill.Job,
+	boundary frozenBoundary,
+	state cursor,
+	snapshot AssetSnapshot,
+) ([]canonical.Transaction, int, error) {
+	if interfaceNil(a.traces) {
+		return nil, 0, permanentFailure(
+			"history_evm_trace_source_unconfigured",
+			errors.New("internal transfer history requires a canonical trace-capable node"),
 		)
+	}
+	rows, err := a.client.ListInternalTransactions(
+		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
+	)
+	if err != nil {
+		return nil, 0, providerCall(err)
+	}
+	if len(rows) > a.config.PageSize {
+		return nil, 0, errors.New("provider returned more internal transactions than requested")
+	}
+	hashes, err := transactionCandidates("internal transaction hash", rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	wallet, err := fixedHex("history wallet", job.Address, 20)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var transactions []canonical.Transaction
+	for _, hash := range dedupeHashes(hashes) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
+		evidence, parent, evidenceErr := a.canonicalParent(ctx, hash, boundary)
+		if evidenceErr != nil {
+			return nil, 0, evidenceErr
+		}
+		traces, traceErr := a.traces.NativeTraces(ctx, hash)
+		if traceErr != nil {
+			return nil, 0, providerCall(traceErr)
+		}
+		for _, trace := range traces {
+			decoded, decodeErr := chainevm.DecodeTraceTransfer(*snapshot.Native, chainevm.TraceObservation{
+				Parent: parent, TracePath: trace.Path, From: trace.From, To: trace.To,
+				ValueAtomic: trace.ValueAtomic, Succeeded: trace.Succeeded && parent.Succeeded,
+			})
+			if decodeErr != nil {
+				return nil, 0, decodeErr
+			}
+			if len(decoded.Events) == 0 || !touchesAddress(decoded, wallet) {
+				continue
+			}
+			eventTime := evidence.BlockTime
+			transaction, canonicalErr := chainevm.CanonicalTransaction(
+				decoded, nil, &eventTime, StreamTxListInternal,
+			)
+			if canonicalErr != nil {
+				return nil, 0, canonicalErr
+			}
+			transactions = append(transactions, transaction)
+		}
+	}
+	return transactions, len(rows), nil
+}
+
+// importCandidates reads each candidate transaction from the node and keeps the
+// ones that touch this wallet.
+//
+// The decoder is the live scanner's, built from the job's immutable asset
+// snapshot, so the events and effects produced here are the same events and
+// effects the live scanner would have produced for the same transaction — same
+// keys, same amounts, same fee. That is what makes history and live import one
+// transaction once instead of twice with two opinions.
+func (a *Adapter) importCandidates(
+	ctx context.Context,
+	job historybackfill.Job,
+	boundary frozenBoundary,
+	snapshot AssetSnapshot,
+	hashes []string,
+	stream string,
+) ([]canonical.Transaction, error) {
+	if len(hashes) == 0 {
+		return nil, nil
+	}
+	decoder, err := chainevm.NewDecoder(*snapshot.Native, snapshot.Tokens)
+	if err != nil {
+		return nil, err
+	}
+	wallet, err := fixedHex("history wallet", job.Address, 20)
+	if err != nil {
+		return nil, err
+	}
+
+	var transactions []canonical.Transaction
+	for _, hash := range dedupeHashes(hashes) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		evidence, err := a.canonicalEvidence(ctx, hash, boundary)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
+		}
+		decoded, err := decoder.Decode(evidence.Observation)
+		if err != nil {
+			return nil, err
+		}
+		if len(decoded.Events) == 0 || !touchesAddress(decoded, wallet) {
+			continue
+		}
+		eventTime := evidence.BlockTime
+		transaction, err := chainevm.CanonicalTransaction(decoded, nil, &eventTime, stream)
+		if err != nil {
+			return nil, err
 		}
 		transactions = append(transactions, transaction)
 	}
-	return transactions, len(logs), nil
+	return transactions, nil
 }
 
-func (a *Adapter) decodeTokenLog(
+// canonicalEvidence reads one transaction from the node and holds it to the
+// frozen boundary. A node call that fails, or evidence that cannot be proven
+// canonical, returns an error — never a partial or an indexer-shaped fallback,
+// so the page commits nothing and the cursor does not move.
+func (a *Adapter) canonicalEvidence(
 	ctx context.Context,
-	log etherscan.TransferLog,
-	wallet string,
-	outgoing bool,
+	hash string,
 	boundary frozenBoundary,
-	contract string,
-	asset chainevm.Asset,
-	native chainevm.Asset,
-) (canonical.Transaction, error) {
-	logContract, err := fixedHex("token log contract", log.Address, 20)
-	if err != nil || logContract != contract {
-		return canonical.Transaction{}, errors.New("token log contract does not match immutable asset")
-	}
-	block, err := parseHexPosition("token log block number", log.BlockNumber)
+) (chainevm.CanonicalTransactionEvidence, error) {
+	evidence, err := a.node.TransactionByHash(ctx, hash)
 	if err != nil {
-		return canonical.Transaction{}, err
+		return chainevm.CanonicalTransactionEvidence{}, providerCall(err)
 	}
-	blockHash, err := fixedHex("token log block hash", log.BlockHash, 32)
-	if err != nil {
-		return canonical.Transaction{}, err
+	observation := evidence.Observation
+	if observation.TxHash != hash {
+		return chainevm.CanonicalTransactionEvidence{}, fmt.Errorf(
+			"canonical node returned transaction %s for requested %s", observation.TxHash, hash,
+		)
 	}
-	if err := withinBoundary(block, blockHash, boundary); err != nil {
-		return canonical.Transaction{}, err
+	if observation.BlockNumber > uint64(boundary.Position) {
+		return chainevm.CanonicalTransactionEvidence{}, fmt.Errorf(
+			"provider returned block %d outside frozen boundary %d", observation.BlockNumber, boundary.Position,
+		)
 	}
-	txHash, err := fixedHex("token log transaction hash", log.TransactionHash, 32)
-	if err != nil {
-		return canonical.Transaction{}, err
+	if err := withinBoundary(int64(observation.BlockNumber), observation.BlockHash, boundary); err != nil {
+		return chainevm.CanonicalTransactionEvidence{}, err
 	}
-	txIndex, err := parseHexPosition("token log transaction index", log.TransactionIndex)
-	if err != nil {
-		return canonical.Transaction{}, err
+	if evidence.BlockTime.IsZero() {
+		return chainevm.CanonicalTransactionEvidence{}, errors.New("canonical transaction evidence has no block time")
 	}
-	logIndex, err := parseHexPosition("token log index", log.LogIndex)
-	if err != nil {
-		return canonical.Transaction{}, err
-	}
-	from, to, value, err := decodeTransferLog(log.Topics, log.Data)
-	if err != nil {
-		return canonical.Transaction{}, err
-	}
-	canonicalWallet, err := fixedHex("history wallet", wallet, 20)
-	if err != nil {
-		return canonical.Transaction{}, err
-	}
-	if outgoing && from != canonicalWallet {
-		return canonical.Transaction{}, errors.New("outgoing token log does not debit history wallet")
-	}
-	if !outgoing && to != canonicalWallet {
-		return canonical.Transaction{}, errors.New("incoming token log does not credit history wallet")
-	}
+	return evidence, nil
+}
 
-	parentRow, err := a.client.GetTransactionByHash(ctx, a.chainID, txHash)
+func (a *Adapter) canonicalParent(
+	ctx context.Context,
+	hash string,
+	boundary frozenBoundary,
+) (chainevm.CanonicalTransactionEvidence, chainevm.ParentTransaction, error) {
+	evidence, err := a.canonicalEvidence(ctx, hash, boundary)
 	if err != nil {
-		return canonical.Transaction{}, providerCall(err)
+		return chainevm.CanonicalTransactionEvidence{}, chainevm.ParentTransaction{}, err
 	}
-	receipt, err := a.client.GetTransactionReceipt(ctx, a.chainID, txHash)
-	if err != nil {
-		return canonical.Transaction{}, providerCall(err)
+	observation := evidence.Observation
+	return evidence, chainevm.ParentTransaction{
+		TxHash: observation.TxHash, BlockHash: observation.BlockHash,
+		BlockNumber: observation.BlockNumber, TransactionIndex: observation.TransactionIndex,
+		From: observation.From, To: observation.To, Input: observation.Input,
+		FeeAtomic: observation.FeeAtomic, Succeeded: observation.Succeeded,
+	}, nil
+}
+
+// transactionCandidates keeps the transaction hash of every indexer row and
+// discards the rest of the row unread.
+func transactionCandidates(field string, rows []etherscan.Transaction) ([]string, error) {
+	hashes := make([]string, 0, len(rows))
+	for _, row := range rows {
+		hash, err := fixedHex(field, row.Hash, 32)
+		if err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, hash)
 	}
-	parent, err := proveParent(parentRow, receipt, txHash, block, boundary)
-	if err != nil {
-		return canonical.Transaction{}, err
+	return hashes, nil
+}
+
+// dedupeHashes preserves order. One transaction can appear on several indexer
+// rows — several traces, several token logs — and reading it once per row is
+// pointless, not wrong.
+func dedupeHashes(hashes []string) []string {
+	seen := make(map[string]struct{}, len(hashes))
+	unique := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if _, duplicate := seen[hash]; duplicate {
+			continue
+		}
+		seen[hash] = struct{}{}
+		unique = append(unique, hash)
 	}
-	if parent.TransactionIndex != uint64(txIndex) || parent.BlockHash != blockHash {
-		return canonical.Transaction{}, errors.New("token log position does not match parent transaction")
+	return unique
+}
+
+// touchesAddress reports whether any decoded effect names this wallet. It is
+// what stops a candidate transaction that happens to share a block or a
+// contract with the wallet from importing someone else's money.
+func touchesAddress(decoded chainevm.DecodedTransaction, wallet string) bool {
+	for _, event := range decoded.Events {
+		for _, effect := range event.Effects {
+			if strings.EqualFold(effect.Address, wallet) {
+				return true
+			}
+		}
 	}
-	if err := proveReceiptLog(receipt.Logs, logContract, txHash, blockHash, txIndex, logIndex, log.Topics, log.Data); err != nil {
-		return canonical.Transaction{}, err
-	}
-	decoded, err := chainevm.DecodeERC20Transfer(asset, native, chainevm.ERC20TransferObservation{
-		Parent: parent, ContractAddress: contract, LogIndex: uint64(logIndex),
-		From: from, To: to, ValueAtomic: value,
-	})
-	if err != nil {
-		return canonical.Transaction{}, err
-	}
-	eventTime, err := parseHexTimestamp(log.TimeStamp)
-	if err != nil {
-		return canonical.Transaction{}, err
-	}
-	return chainevm.CanonicalTransaction(decoded, nil, &eventTime, StreamTokenTx)
+	return false
 }
 
 func normalizeTransactions(input []canonical.Transaction) ([]canonical.Transaction, error) {
@@ -398,171 +373,6 @@ func normalizeEvents(events []canonical.Event) ([]canonical.Event, error) {
 	return result, nil
 }
 
-func proveReceipt(
-	receipt etherscan.TransactionReceipt,
-	txHash string,
-	block int64,
-	boundary frozenBoundary,
-) (provedReceipt, error) {
-	receiptHash, err := fixedHex("receipt transaction hash", receipt.TransactionHash, 32)
-	if err != nil || receiptHash != txHash {
-		return provedReceipt{}, errors.New("receipt transaction hash does not match observation")
-	}
-	receiptBlock, err := parseHexPosition("receipt block number", receipt.BlockNumber)
-	if err != nil || receiptBlock != block {
-		return provedReceipt{}, errors.New("receipt block number does not match observation")
-	}
-	blockHash, err := fixedHex("receipt block hash", receipt.BlockHash, 32)
-	if err != nil {
-		return provedReceipt{}, err
-	}
-	if err := withinBoundary(receiptBlock, blockHash, boundary); err != nil {
-		return provedReceipt{}, err
-	}
-	transactionIndex, err := parseHexPosition("receipt transaction index", receipt.TransactionIndex)
-	if err != nil {
-		return provedReceipt{}, err
-	}
-	succeeded, err := parseReceiptSuccess(receipt.Status)
-	if err != nil {
-		return provedReceipt{}, err
-	}
-	return provedReceipt{BlockHash: blockHash, TransactionIndex: transactionIndex, Succeeded: succeeded}, nil
-}
-
-type provedReceipt struct {
-	BlockHash        string
-	TransactionIndex int64
-	Succeeded        bool
-}
-
-func proveParent(
-	transaction etherscan.ProxyTransaction,
-	receipt etherscan.TransactionReceipt,
-	txHash string,
-	block int64,
-	boundary frozenBoundary,
-) (chainevm.ParentTransaction, error) {
-	proved, err := proveReceipt(receipt, txHash, block, boundary)
-	if err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	parentHash, err := fixedHex("parent transaction hash", transaction.Hash, 32)
-	if err != nil || parentHash != txHash {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction hash does not match observation")
-	}
-	parentBlock, err := parseHexPosition("parent transaction block number", transaction.BlockNumber)
-	if err != nil || parentBlock != block {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction block number does not match observation")
-	}
-	parentBlockHash, err := fixedHex("parent transaction block hash", transaction.BlockHash, 32)
-	if err != nil || parentBlockHash != proved.BlockHash {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction block hash does not match receipt")
-	}
-	parentIndex, err := parseHexPosition("parent transaction index", transaction.TransactionIndex)
-	if err != nil || parentIndex != proved.TransactionIndex {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction index does not match receipt")
-	}
-	from, err := fixedHex("parent transaction sender", transaction.From, 20)
-	if err != nil || isZeroHex(from) {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction sender is invalid")
-	}
-	to, err := optionalAddressPointer(transaction.To)
-	if err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	if err := compareReceiptParties(receipt, from, to); err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	if _, err := hexQuantityToDecimal("parent transaction value", transaction.Value, 256); err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	if err := canonicalHexBytes("parent transaction input", transaction.Input); err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	fallbackGasPrice := ""
-	if transaction.GasPrice != "" {
-		fallbackGasPrice, err = hexQuantityToDecimal("parent transaction gas price", transaction.GasPrice, 256)
-		if err != nil {
-			return chainevm.ParentTransaction{}, err
-		}
-	}
-	if receipt.EffectiveGasPrice == "" && fallbackGasPrice == "" {
-		return chainevm.ParentTransaction{}, errors.New("parent transaction has no receipt or transaction gas price")
-	}
-	fee, err := receiptFee(receipt, fallbackGasPrice)
-	if err != nil {
-		return chainevm.ParentTransaction{}, err
-	}
-	return chainevm.ParentTransaction{
-		TxHash: parentHash, BlockHash: parentBlockHash, BlockNumber: uint64(parentBlock),
-		TransactionIndex: uint64(parentIndex), From: from, To: to,
-		Input: strings.ToLower(transaction.Input), FeeAtomic: fee, Succeeded: proved.Succeeded,
-	}, nil
-}
-
-func proveReceiptLog(
-	receiptLogs []etherscan.ReceiptLog,
-	contract, txHash, blockHash string,
-	txIndex, logIndex int64,
-	topics []string,
-	data string,
-) error {
-	for _, candidate := range receiptLogs {
-		candidateIndex, err := parseHexPosition("receipt log index", candidate.LogIndex)
-		if err != nil || candidateIndex != logIndex {
-			continue
-		}
-		candidateContract, contractErr := fixedHex("receipt log contract", candidate.Address, 20)
-		candidateTxHash, hashErr := fixedHex("receipt log transaction hash", candidate.TransactionHash, 32)
-		candidateBlockHash, blockHashErr := fixedHex("receipt log block hash", candidate.BlockHash, 32)
-		candidateTxIndex, indexErr := parseHexPosition("receipt log transaction index", candidate.TransactionIndex)
-		if contractErr != nil || hashErr != nil || blockHashErr != nil || indexErr != nil || candidate.Removed ||
-			candidateContract != contract || candidateTxHash != txHash || candidateBlockHash != blockHash ||
-			candidateTxIndex != txIndex || !equalFoldStrings(candidate.Topics, topics) ||
-			!strings.EqualFold(candidate.Data, data) {
-			return errors.New("receipt log conflicts with indexed token log")
-		}
-		return nil
-	}
-	return errors.New("indexed token log is absent from transaction receipt")
-}
-
-func decodeTransferLog(topics []string, data string) (string, string, string, error) {
-	if len(topics) != 3 || !strings.EqualFold(topics[0], chainevm.ERC20TransferTopic) {
-		return "", "", "", errors.New("token log is not a canonical ERC-20 Transfer")
-	}
-	from, err := indexedTopicAddress("token log sender", topics[1])
-	if err != nil {
-		return "", "", "", err
-	}
-	to, err := indexedTopicAddress("token log recipient", topics[2])
-	if err != nil {
-		return "", "", "", err
-	}
-	value, err := fixedHex("token log data", data, 32)
-	if err != nil {
-		return "", "", "", err
-	}
-	atomic := new(big.Int)
-	atomic.SetString(value[2:], 16)
-	return from, to, atomic.String(), nil
-}
-
-func indexedTopicAddress(field, topic string) (string, error) {
-	canonical, err := fixedHex(field, topic, 32)
-	if err != nil {
-		return "", err
-	}
-	decoded, _ := hex.DecodeString(canonical[2:])
-	for _, prefix := range decoded[:12] {
-		if prefix != 0 {
-			return "", fmt.Errorf("%s is not canonically left-padded", field)
-		}
-	}
-	return "0x" + hex.EncodeToString(decoded[12:]), nil
-}
-
 func sortedContracts(tokens map[string]chainevm.Asset) []string {
 	contracts := make([]string, 0, len(tokens))
 	for contract := range tokens {
@@ -582,67 +392,20 @@ func withinBoundary(block int64, blockHash string, boundary frozenBoundary) erro
 	return nil
 }
 
-func parseDecimalPosition(field, value string) (int64, error) {
-	canonical, err := canonicalDecimalInteger(field, value, 63)
-	if err != nil {
-		return 0, err
-	}
-	parsed, err := strconv.ParseInt(canonical, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%s exceeds persistence range", field)
-	}
-	return parsed, nil
-}
-
 func parseHexPosition(field, value string) (int64, error) {
-	parsed, err := parseHexQuantity(field, value, 63)
-	if err != nil {
-		return 0, err
-	}
-	return parsed.Int64(), nil
-}
-
-func canonicalDecimalInteger(field, value string, bits int) (string, error) {
-	if value == "0" {
-		return value, nil
-	}
-	if value == "" || value[0] < '1' || value[0] > '9' {
-		return "", fmt.Errorf("%s must be a canonical unsigned decimal integer", field)
-	}
-	for _, character := range value[1:] {
-		if character < '0' || character > '9' {
-			return "", fmt.Errorf("%s must be a canonical unsigned decimal integer", field)
-		}
-	}
-	parsed, ok := new(big.Int).SetString(value, 10)
-	if !ok || parsed.BitLen() > bits {
-		return "", fmt.Errorf("%s exceeds supported range", field)
-	}
-	return value, nil
-}
-
-func parseHexQuantity(field, value string, bits int) (*big.Int, error) {
 	if len(value) < 3 || !strings.HasPrefix(value, "0x") || (len(value) > 3 && value[2] == '0') {
-		return nil, fmt.Errorf("%s must be a canonical hex quantity", field)
+		return 0, fmt.Errorf("%s must be a canonical hex quantity", field)
 	}
 	for _, character := range value[2:] {
 		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
-			return nil, fmt.Errorf("%s must be a canonical lowercase hex quantity", field)
+			return 0, fmt.Errorf("%s must be a canonical lowercase hex quantity", field)
 		}
 	}
 	parsed, ok := new(big.Int).SetString(value[2:], 16)
-	if !ok || parsed.BitLen() > bits {
-		return nil, fmt.Errorf("%s exceeds supported range", field)
+	if !ok || parsed.BitLen() > 63 {
+		return 0, fmt.Errorf("%s exceeds supported range", field)
 	}
-	return parsed, nil
-}
-
-func hexQuantityToDecimal(field, value string, bits int) (string, error) {
-	parsed, err := parseHexQuantity(field, value, bits)
-	if err != nil {
-		return "", err
-	}
-	return parsed.String(), nil
+	return parsed.Int64(), nil
 }
 
 func fixedHex(field, value string, bytes int) (string, error) {
@@ -654,170 +417,4 @@ func fixedHex(field, value string, bytes int) (string, error) {
 		return "", fmt.Errorf("%s must be 0x-prefixed %d-byte hex", field, bytes)
 	}
 	return "0x" + hex.EncodeToString(decoded), nil
-}
-
-func canonicalHexBytes(field, value string) error {
-	if !strings.HasPrefix(value, "0x") || len(value)%2 != 0 || strings.ToLower(value) != value {
-		return fmt.Errorf("%s must be canonical lowercase even-length hex", field)
-	}
-	if _, err := hex.DecodeString(value[2:]); err != nil {
-		return fmt.Errorf("%s must be canonical lowercase even-length hex", field)
-	}
-	return nil
-}
-
-func isZeroHex(value string) bool {
-	for _, character := range value[2:] {
-		if character != '0' {
-			return false
-		}
-	}
-	return true
-}
-
-func optionalAddress(value string) (*string, error) {
-	if value == "" {
-		return nil, nil
-	}
-	canonical, err := fixedHex("transaction recipient", value, 20)
-	if err != nil {
-		return nil, err
-	}
-	return &canonical, nil
-}
-
-func optionalAddressPointer(value *string) (*string, error) {
-	if value == nil {
-		return nil, nil
-	}
-	return optionalAddress(*value)
-}
-
-func parseReceiptSuccess(status string) (bool, error) {
-	switch status {
-	case "0x0":
-		return false, nil
-	case "0x1":
-		return true, nil
-	default:
-		return false, errors.New("receipt status is not a canonical success quantity")
-	}
-}
-
-func reconcileSuccess(isError, receiptStatus string, proved bool) (bool, error) {
-	if isError != "0" && isError != "1" {
-		return false, errors.New("normal transaction isError is invalid")
-	}
-	rowSucceeded := isError == "0"
-	if receiptStatus != "" && receiptStatus != "0" && receiptStatus != "1" {
-		return false, errors.New("normal transaction receipt status is invalid")
-	}
-	if receiptStatus != "" && (receiptStatus == "1") != proved {
-		return false, errors.New("normal transaction status conflicts with receipt")
-	}
-	if rowSucceeded != proved {
-		return false, errors.New("normal transaction error flag conflicts with receipt")
-	}
-	return proved, nil
-}
-
-func parseInternalSuccess(isError string) (bool, error) {
-	switch isError {
-	case "0":
-		return true, nil
-	case "1":
-		return false, nil
-	default:
-		return false, errors.New("internal transaction isError is invalid")
-	}
-}
-
-func compareReceiptParties(receipt etherscan.TransactionReceipt, from string, to *string) error {
-	receiptFrom, err := fixedHex("receipt sender", receipt.From, 20)
-	if err != nil || receiptFrom != from {
-		return errors.New("receipt sender does not match parent transaction")
-	}
-	receiptTo, err := optionalAddressPointer(receipt.To)
-	if err != nil || !equalOptionalString(receiptTo, to) {
-		return errors.New("receipt recipient does not match parent transaction")
-	}
-	return nil
-}
-
-func receiptFee(receipt etherscan.TransactionReceipt, fallbackGasPrice string) (string, error) {
-	gasUsed, err := parseHexQuantity("receipt gas used", receipt.GasUsed, 256)
-	if err != nil {
-		return "", err
-	}
-	var gasPrice *big.Int
-	if receipt.EffectiveGasPrice != "" {
-		gasPrice, err = parseHexQuantity("receipt effective gas price", receipt.EffectiveGasPrice, 256)
-	} else {
-		decimalPrice, decimalErr := canonicalDecimalInteger("transaction gas price", fallbackGasPrice, 256)
-		if decimalErr != nil {
-			return "", decimalErr
-		}
-		gasPrice, _ = new(big.Int).SetString(decimalPrice, 10)
-	}
-	fee := new(big.Int).Mul(gasUsed, gasPrice)
-	if (receipt.BlobGasUsed == "") != (receipt.BlobGasPrice == "") {
-		return "", errors.New("receipt blob fee components are incomplete")
-	}
-	if receipt.BlobGasUsed != "" {
-		blobGas, blobErr := parseHexQuantity("receipt blob gas used", receipt.BlobGasUsed, 256)
-		if blobErr != nil {
-			return "", blobErr
-		}
-		blobPrice, blobErr := parseHexQuantity("receipt blob gas price", receipt.BlobGasPrice, 256)
-		if blobErr != nil {
-			return "", blobErr
-		}
-		fee.Add(fee, new(big.Int).Mul(blobGas, blobPrice))
-	}
-	if receipt.L1Fee != "" {
-		l1Fee, l1Err := parseHexQuantity("receipt L1 fee", receipt.L1Fee, 256)
-		if l1Err != nil {
-			return "", l1Err
-		}
-		fee.Add(fee, l1Fee)
-	}
-	if fee.BitLen() > 256 {
-		return "", errors.New("complete transaction fee exceeds uint256")
-	}
-	return fee.String(), nil
-}
-
-func parseDecimalTimestamp(value string) (time.Time, error) {
-	seconds, err := parseDecimalPosition("transaction timestamp", value)
-	if err != nil || seconds <= 0 {
-		return time.Time{}, errors.New("transaction timestamp is invalid")
-	}
-	return time.Unix(seconds, 0).UTC(), nil
-}
-
-func parseHexTimestamp(value string) (time.Time, error) {
-	seconds, err := parseHexPosition("log timestamp", value)
-	if err != nil || seconds <= 0 {
-		return time.Time{}, errors.New("log timestamp is invalid")
-	}
-	return time.Unix(seconds, 0).UTC(), nil
-}
-
-func equalOptionalString(left, right *string) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return *left == *right
-}
-
-func equalFoldStrings(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if !strings.EqualFold(left[index], right[index]) {
-			return false
-		}
-	}
-	return true
 }

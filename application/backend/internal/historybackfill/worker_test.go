@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,6 +148,7 @@ func testConfig() Config {
 	config.LeaseDuration = 200 * time.Millisecond
 	config.HeartbeatPeriod = 20 * time.Millisecond
 	config.AttemptTimeout = time.Second
+	config.ShutdownBudget = 20 * time.Millisecond
 	return config
 }
 
@@ -821,6 +823,10 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 
 	t.Run("during adapter", func(t *testing.T) {
+		// A cancelled attempt IS an attempt. It used to return without writing
+		// anything, so the row kept its old attempt_count, the lease expired,
+		// another replica claimed it and the same cancellation produced the same
+		// nothing — a job retried without limit that reaches no terminal state.
 		store := &fakeStore{}
 		started := make(chan struct{})
 		adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
@@ -831,6 +837,16 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 		worker := newTestWorker(t, store, testConfig(), adapter)
 		job := claimedJob(worker.Owner(), key)
 		store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+		var retries atomic.Int64
+		var recorded SafeError
+		store.retryFn = func(retryCtx context.Context, _ Job, failure SafeError, _ time.Duration) error {
+			if err := retryCtx.Err(); err != nil {
+				t.Errorf("failure evidence was written on a dead context: %v", err)
+			}
+			retries.Add(1)
+			recorded = failure
+			return nil
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		result := make(chan error, 1)
 		go func() {
@@ -842,8 +858,258 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 		if err := <-result; !errors.Is(err, context.Canceled) {
 			t.Fatalf("during-adapter cancellation error = %v", err)
 		}
-		assertNoTerminalMutation(t, store)
+		if retries.Load() != 1 {
+			t.Fatalf("cancellation consumed %d attempts, want exactly 1", retries.Load())
+		}
+		if recorded.Code != "history_backfill_cancelled" || !recorded.Retryable {
+			t.Fatalf("cancellation evidence = %#v", recorded)
+		}
+		for _, call := range store.snapshotCalls() {
+			switch call {
+			case "commit", "yield", "complete", "fail", "exhaust":
+				t.Fatalf("cancellation took the %q transition", call)
+			}
+		}
 	})
+
+	t.Run("after adapter failed", func(t *testing.T) {
+		// Cancellation immediately AFTER the attempt boundary must record the
+		// adapter's own failure, not relabel it as a cancellation, and still
+		// consume exactly one attempt.
+		store := &fakeStore{}
+		adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+			return Page{}, &SafeError{
+				Code: "history_provider_rejected", PublicMessage: "provider rejected", Retryable: false,
+			}
+		}}
+		worker := newTestWorker(t, store, testConfig(), adapter)
+		job := claimedJob(worker.Owner(), key)
+		ctx, cancel := context.WithCancel(context.Background())
+		store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) {
+			return &job, nil
+		}
+		var failures atomic.Int64
+		var recorded SafeError
+		store.failFn = func(_ context.Context, _ Job, failure SafeError) error {
+			failures.Add(1)
+			recorded = failure
+			return nil
+		}
+		// Cancel between the adapter returning and the outcome being recorded.
+		adapter.fetchFn = func(context.Context, Job) (Page, error) {
+			cancel()
+			return Page{}, &SafeError{
+				Code: "history_provider_rejected", PublicMessage: "provider rejected", Retryable: false,
+			}
+		}
+		if _, err := worker.RunOnce(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("post-attempt cancellation error = %v", err)
+		}
+		if failures.Load() != 1 || recorded.Code != "history_provider_rejected" {
+			t.Fatalf("post-attempt evidence = %d x %#v", failures.Load(), recorded)
+		}
+	})
+}
+
+// TestAttemptCannotOutliveItsTaskDeadline is the ordering rule R1 requires:
+// history task timeout > attempt timeout + shutdown/lease safety budget.
+//
+// Four chains ship a 120s history task timeout against the 10m default attempt
+// timeout, so the task deadline always won and killed the attempt in the one
+// state that recorded nothing. The attempt is now clamped inside the deadline
+// with the shutdown budget left over, so it always outlives its own failure
+// record.
+func TestAttemptCannotOutliveItsTaskDeadline(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	var attemptDeadline time.Time
+	adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
+		attemptDeadline, _ = ctx.Deadline()
+		<-ctx.Done()
+		return Page{}, ctx.Err()
+	}}
+	config := testConfig()
+	config.HeartbeatPeriod = 2 * time.Millisecond
+	config.AttemptTimeout = time.Hour
+	config.ShutdownBudget = 30 * time.Millisecond
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var retries atomic.Int64
+	var recorded SafeError
+	store.retryFn = func(_ context.Context, _ Job, failure SafeError, _ time.Duration) error {
+		retries.Add(1)
+		recorded = failure
+		return nil
+	}
+
+	taskCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	taskDeadline, _ := taskCtx.Deadline()
+	handled, err := worker.RunOnce(taskCtx)
+
+	if !handled || err == nil {
+		t.Fatalf("clamped RunOnce = (%v, %v)", handled, err)
+	}
+	if retries.Load() != 1 || recorded.Code != "history_backfill_timeout" || !recorded.Retryable {
+		t.Fatalf("clamped attempt evidence = %d x %#v", retries.Load(), recorded)
+	}
+	if attemptDeadline.IsZero() || !attemptDeadline.Before(taskDeadline) {
+		t.Fatalf("attempt deadline %s is not inside task deadline %s", attemptDeadline, taskDeadline)
+	}
+	if remaining := taskDeadline.Sub(attemptDeadline); remaining < config.ShutdownBudget {
+		t.Fatalf("attempt left %s for the %s shutdown budget", remaining, config.ShutdownBudget)
+	}
+	if ctxErr := taskCtx.Err(); ctxErr != nil {
+		t.Fatalf("task deadline expired before the outcome was recorded: %v", ctxErr)
+	}
+}
+
+// TestTaskDeadlineTooShortForTheBudgetRefusesBeforeAnyAttempt keeps the other
+// end honest: a deadline with no room to record an outcome must not start an
+// attempt it cannot account for — and must not take a lease on the row either.
+//
+// The refusal used to run AFTER Claim. The job was then held by a worker that
+// returned without writing anything: attempt_count unchanged, lease held until
+// it expired, and the next replica repeated it. That is the same "retried
+// without limit, never terminal" state the clamp exists to remove, reached
+// through the guard instead of around it.
+func TestTaskDeadlineTooShortForTheBudgetRefusesBeforeAnyAttempt(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	var fetches atomic.Int64
+	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+		fetches.Add(1)
+		return Page{}, nil
+	}}
+	config := testConfig()
+	config.ShutdownBudget = 150 * time.Millisecond
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+
+	taskCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	handled, err := worker.RunOnce(taskCtx)
+	if err == nil || !strings.Contains(err.Error(), "shutdown budget") {
+		t.Fatalf("short-deadline RunOnce error = %v", err)
+	}
+	if handled {
+		t.Fatal("refusing to start an attempt reported that a job was handled")
+	}
+	if fetches.Load() != 0 {
+		t.Fatalf("an unaccountable attempt was started %d times", fetches.Load())
+	}
+	if calls := store.snapshotCalls(); len(calls) != 0 {
+		t.Fatalf("the refusal touched the store: %v", calls)
+	}
+	assertNoTerminalMutation(t, store)
+}
+
+// TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget is the other
+// half of the cancellation contract.
+//
+// Cancellation arriving a moment after the adapter returned a complete page is
+// not an attempt failure. Recording one threw away work the provider had
+// already been paid for, charged the attempt for it, and left the cursor where
+// it was, so the next replica re-read the same page — for as long as the
+// process kept being asked to stop.
+func TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+		// The page is complete; the process is asked to stop immediately after.
+		page := Page{OpaqueCursor: json.RawMessage(`{"page":1}`), Payload: canonical.Batch{}, Done: false}
+		cancel()
+		return page, nil
+	}}
+	worker := newTestWorker(t, store, testConfig(), adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var committed json.RawMessage
+	store.commitFn = func(commitCtx context.Context, _ Job, page Page) error {
+		if err := commitCtx.Err(); err != nil {
+			t.Errorf("imported page was committed on a dead context: %v", err)
+		}
+		committed = append(json.RawMessage(nil), page.OpaqueCursor...)
+		return nil
+	}
+	store.yieldFn = func(yieldCtx context.Context, _ Job) error {
+		return yieldCtx.Err()
+	}
+
+	handled, err := worker.RunOnce(ctx)
+	if !handled || err != nil {
+		t.Fatalf("cancelled-after-success RunOnce = (%v, %v)", handled, err)
+	}
+	if string(committed) != `{"page":1}` {
+		t.Fatalf("committed cursor = %q, want the page the adapter imported", committed)
+	}
+	for _, call := range store.snapshotCalls() {
+		switch call {
+		case "retry", "fail", "exhaust":
+			t.Fatalf("a successful page took the %q transition", call)
+		}
+	}
+	if calls := store.snapshotCalls(); calls[len(calls)-1] != "yield" {
+		t.Fatalf("store calls = %v, want the page to end at yield", calls)
+	}
+}
+
+// TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported is the
+// same contract on the other deadline.
+//
+// The parent cancellation and the attempt timeout are different clocks, and the
+// cancelled path was the only one taught that a returned page is not a failure.
+// A page handed back as the ATTEMPT deadline elapsed was still recorded as
+// history_backfill_timeout: the import was thrown away, the attempt was charged
+// for it, and the cursor stayed put. The clamp in attemptContext makes this the
+// common case rather than a rare one — four chains now run every attempt right
+// up against a task deadline five seconds away, instead of under a ten-minute
+// timeout that essentially never fired.
+func TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+		// The provider answered; the attempt deadline passes while the page is
+		// being handed back.
+		time.Sleep(60 * time.Millisecond)
+		return Page{OpaqueCursor: json.RawMessage(`{"page":1}`), Payload: canonical.Batch{}, Done: false}, nil
+	}}
+	config := testConfig()
+	config.HeartbeatPeriod = 5 * time.Millisecond
+	config.AttemptTimeout = 20 * time.Millisecond
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var committed json.RawMessage
+	store.commitFn = func(commitCtx context.Context, _ Job, page Page) error {
+		if err := commitCtx.Err(); err != nil {
+			t.Errorf("imported page was committed on a dead context: %v", err)
+		}
+		committed = append(json.RawMessage(nil), page.OpaqueCursor...)
+		return nil
+	}
+
+	handled, err := worker.RunOnce(context.Background())
+	if !handled || err != nil {
+		t.Fatalf("expired-attempt RunOnce = (%v, %v); calls = %v", handled, err, store.snapshotCalls())
+	}
+	if string(committed) != `{"page":1}` {
+		t.Fatalf("committed cursor = %q, want the page the adapter imported", committed)
+	}
+	for _, call := range store.snapshotCalls() {
+		switch call {
+		case "retry", "fail", "exhaust":
+			t.Fatalf("an imported page took the %q transition", call)
+		}
+	}
 }
 
 // TestDisabledWorkerIsRefusedBeforeItExists pins the U0 containment

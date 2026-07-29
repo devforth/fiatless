@@ -166,3 +166,55 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 	}
 	return *stats.ChainStats.TxCount, nil
 }
+
+// BlockHashAt returns the block hash the INDEX has at one height.
+//
+// It is how this deployment finds out whether the address index it is asking
+// about a signet address is a signet index. The failure it exists to catch is
+// not exotic: NewEsploraDiscovery("") falls back to the public MAINNET
+// endpoint, so a signet deployment that forgets to set the Esplora URL asks
+// mainnet about a signet address, is told — correctly — that the address has no
+// history, and marks the wallet history_sync_status='completed'. Every coin the
+// address holds is then invisible, permanently, with no error anywhere and a
+// green status page.
+//
+// A bare 404 is not distinguished from any other missing block here: at a
+// height the node has already produced, an index that does not have it is not
+// an index this lane can use either way.
+func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (string, error) {
+	if d == nil || d.http == nil {
+		return "", errors.New("Bitcoin history discovery is not composed")
+	}
+	if height < 0 {
+		return "", fmt.Errorf("esplora block height %d is negative", height)
+	}
+	endpoint := fmt.Sprintf("%s/block-height/%d", d.baseURL, height)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", fmt.Errorf("esplora block hash: build request: %w", err)
+	}
+	response, err := d.http.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("esplora block hash: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch {
+	case response.StatusCode == http.StatusTooManyRequests:
+		return "", esplora.ErrRateLimited
+	case response.StatusCode == http.StatusNotFound:
+		return "", esplora.ErrNotFound
+	case response.StatusCode < 200 || response.StatusCode >= 300:
+		return "", &statusError{
+			Code: response.StatusCode,
+			Err:  fmt.Errorf("esplora block hash: http %d", response.StatusCode),
+		}
+	}
+	// The endpoint answers with the bare hash as text. The bound is generous
+	// against a 64-character answer and is here so a proxy returning an HTML
+	// error page with a 200 cannot be read into memory.
+	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+	if err != nil {
+		return "", fmt.Errorf("esplora block hash: read response: %w", err)
+	}
+	return strings.TrimSpace(string(body)), nil
+}

@@ -56,6 +56,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -121,6 +122,12 @@ type Discovery interface {
 	Transactions(ctx context.Context, address, lastSeenTxID string) (DiscoveryPage, error)
 	ConfirmedCount(ctx context.Context, address string) (int64, error)
 	TipHeight(ctx context.Context) (int64, error)
+	// BlockHashAt is the index's identity. Every other call here is a question
+	// about an address, and every answer to a question about an address is
+	// indistinguishable from the answer a DIFFERENT NETWORK'S index gives: an
+	// unused address, no history, walk complete. This is the one call whose
+	// answer differs, because two networks cannot share a block hash.
+	BlockHashAt(ctx context.Context, height int64) (string, error)
 }
 
 // BlockSource produces the observations for one block. *chainbitcoin.RPCSource
@@ -264,6 +271,9 @@ func (a *Adapter) fetchPage(
 	// as many rows as the index claimed when it began has been served everything
 	// the index then held, and later arrivals only make the comparison safer.
 	if state.Claimed == nil {
+		if identityErr := a.verifyIndexNetwork(ctx, boundary); identityErr != nil {
+			return historybackfill.Page{}, identityErr
+		}
 		claimed, countErr := a.discovery.ConfirmedCount(ctx, job.Address)
 		if countErr != nil {
 			return historybackfill.Page{}, providerCall(countErr)
@@ -528,4 +538,45 @@ func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
 		}
 	}
 	return false
+}
+
+// verifyIndexNetwork holds the address index to the chain this deployment's
+// node is actually on.
+//
+// The frozen boundary is the comparison point because it is already trusted:
+// its hash was written by the live scanner from the node, at a height the node
+// has produced, and it is on this job. So one call answers the question with no
+// new configuration to set, no genesis constant to keep per network, and
+// nothing that can be set to the wrong value.
+//
+// It runs once per job, on the first page, beside the confirmed count — before
+// any walk, because a walk against the wrong index returns a short page
+// immediately and that short page is what marks the wallet complete.
+func (a *Adapter) verifyIndexNetwork(ctx context.Context, boundary frozenBoundary) error {
+	indexed, err := a.discovery.BlockHashAt(ctx, boundary.Position)
+	if err != nil {
+		return providerCall(err)
+	}
+	if bareHash(indexed) == "" {
+		return permanentFailure("history_bitcoin_index_network_unproven",
+			fmt.Errorf(
+				"address index returned no block hash for height %d, so it cannot be shown "+
+					"to index the same chain as this deployment's node; a walk against another "+
+					"network's index returns an empty history and marks the wallet synchronized",
+				boundary.Position))
+	}
+	if bareHash(indexed) != bareHash(boundary.BlockHash) {
+		return permanentFailure("history_bitcoin_index_network_mismatch",
+			fmt.Errorf(
+				"address index has block %s at height %d but this deployment's node froze %s "+
+					"there; the index is serving a different Bitcoin network",
+				bareHash(indexed), boundary.Position, bareHash(boundary.BlockHash)))
+	}
+	return nil
+}
+
+// bareHash normalizes the two spellings of one block hash. The canonical
+// scanner stores 0x-prefixed hashes on every chain; Esplora returns bare hex.
+func bareHash(hash string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(hash)), "0x")
 }

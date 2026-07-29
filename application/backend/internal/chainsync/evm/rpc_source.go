@@ -25,6 +25,29 @@ type RPC interface {
 	TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error)
 }
 
+// TransactionRPC is the by-hash node capability the historical importer needs.
+//
+// It is deliberately NOT part of RPC. Live scanning walks whole blocks and has
+// no use for it, and folding it into RPC would force every existing node
+// implementation to grow a method for a caller it does not have.
+type TransactionRPC interface {
+	TransactionByHash(context.Context, common.Hash) (*types.Transaction, bool, error)
+}
+
+// ErrTransactionByHashUnsupported is returned when a node cannot answer
+// eth_getTransactionByHash. History that cannot read the node has no canonical
+// evidence and must not fall back to what an indexer claims.
+var ErrTransactionByHashUnsupported = errors.New("EVM node does not expose eth_getTransactionByHash")
+
+// CanonicalTransactionEvidence is one included transaction read only from the
+// node. Observation is byte-identical to what the live scanner builds for the
+// same transaction, which is what makes the historical and live imports of one
+// transaction the same canonical events rather than two agreeing guesses.
+type CanonicalTransactionEvidence struct {
+	Observation Observation
+	BlockTime   time.Time
+}
+
 type RPCSourceConfig struct {
 	ChainID             *big.Int
 	RequireSafeTag      bool
@@ -207,13 +230,6 @@ func (s *RPCSource) transactionObservation(ctx context.Context, block *types.Blo
 	if transaction == nil {
 		return Observation{}, errors.New("nil transaction")
 	}
-	if transaction.Protected() && transaction.ChainId().Cmp(s.chainID) != 0 {
-		return Observation{}, fmt.Errorf("transaction chain ID %s differs from configured %s", transaction.ChainId(), s.chainID)
-	}
-	sender, err := types.Sender(types.LatestSignerForChainID(s.chainID), transaction)
-	if err != nil {
-		return Observation{}, fmt.Errorf("recover sender: %w", err)
-	}
 	receipt, err := s.rpc.TransactionReceipt(ctx, transaction.Hash())
 	if err != nil {
 		return Observation{}, fmt.Errorf("read receipt: %w", err)
@@ -221,7 +237,109 @@ func (s *RPCSource) transactionObservation(ctx context.Context, block *types.Blo
 	if receipt == nil {
 		return Observation{}, errors.New("missing receipt")
 	}
-	if err := validateReceipt(block, index, transaction, receipt); err != nil {
+	return s.observation(block.Hash(), block.NumberU64(), index, transaction, receipt)
+}
+
+// TransactionByHash reads one transaction straight from the node.
+//
+// The historical importer uses an indexer only to learn WHICH transaction to
+// read; every value it then writes comes from here. Native value is the node's
+// eth_getTransactionByHash value, ERC-20 effects come from the node receipt's
+// own logs, and success is the receipt status — so an indexer that reports a
+// different amount, asset, recipient, log set or outcome changes nothing about
+// what is written.
+//
+// The header read is not redundant with the receipt: it is what proves the
+// receipt's block is the canonical block at that height, and therefore that
+// this transaction is on the chain the scanner is following rather than in an
+// orphaned one the node still serves by hash.
+func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (CanonicalTransactionEvidence, error) {
+	byHash, supported := s.rpc.(TransactionRPC)
+	if !supported {
+		return CanonicalTransactionEvidence{}, ErrTransactionByHashUnsupported
+	}
+	raw, err := decodeFixedHex(hash, 32)
+	if err != nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("canonical transaction hash: %w", err)
+	}
+	requested := common.BytesToHash(raw)
+
+	transaction, pending, err := byHash.TransactionByHash(ctx, requested)
+	if err != nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM transaction %s: %w", hash, err)
+	}
+	if transaction == nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM transaction %s: node has no such transaction", hash)
+	}
+	if pending {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM transaction %s: transaction is still pending", hash)
+	}
+	if transaction.Hash() != requested {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM transaction %s: node returned transaction %s", hash, transaction.Hash().Hex())
+	}
+
+	receipt, err := s.rpc.TransactionReceipt(ctx, requested)
+	if err != nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM receipt %s: %w", hash, err)
+	}
+	if receipt == nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM receipt %s: node has no receipt", hash)
+	}
+	if receipt.BlockNumber == nil || !receipt.BlockNumber.IsUint64() {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM receipt %s: invalid inclusion block number", hash)
+	}
+	if receipt.BlockHash == (common.Hash{}) {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM receipt %s: zero inclusion block hash", hash)
+	}
+
+	header, err := s.rpc.HeaderByNumber(ctx, new(big.Int).Set(receipt.BlockNumber))
+	if err != nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM block header %d: %w", receipt.BlockNumber, err)
+	}
+	if header == nil || header.Number == nil || !header.Number.IsUint64() ||
+		header.Number.Uint64() != receipt.BlockNumber.Uint64() {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM block header %d: invalid header", receipt.BlockNumber)
+	}
+	if header.Hash() != receipt.BlockHash {
+		return CanonicalTransactionEvidence{}, fmt.Errorf(
+			"EVM transaction %s is in block %s, which is not canonical at height %d",
+			hash, receipt.BlockHash.Hex(), receipt.BlockNumber,
+		)
+	}
+	if header.Time > math.MaxInt64 {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM block header %d: timestamp exceeds persistence range", receipt.BlockNumber)
+	}
+
+	observation, err := s.observation(
+		receipt.BlockHash, receipt.BlockNumber.Uint64(), uint64(receipt.TransactionIndex), transaction, receipt,
+	)
+	if err != nil {
+		return CanonicalTransactionEvidence{}, fmt.Errorf("EVM transaction %s: %w", hash, err)
+	}
+	return CanonicalTransactionEvidence{
+		Observation: observation,
+		BlockTime:   time.Unix(int64(header.Time), 0).UTC(),
+	}, nil
+}
+
+// observation is the single place a node transaction plus its receipt becomes
+// a canonical Observation. Both the block walk and the by-hash read go through
+// it, so history and live cannot drift apart by editing one of them.
+func (s *RPCSource) observation(
+	blockHash common.Hash,
+	blockNumber uint64,
+	index uint64,
+	transaction *types.Transaction,
+	receipt *types.Receipt,
+) (Observation, error) {
+	if transaction.Protected() && transaction.ChainId().Cmp(s.chainID) != 0 {
+		return Observation{}, fmt.Errorf("transaction chain ID %s differs from configured %s", transaction.ChainId(), s.chainID)
+	}
+	sender, err := types.Sender(types.LatestSignerForChainID(s.chainID), transaction)
+	if err != nil {
+		return Observation{}, fmt.Errorf("recover sender: %w", err)
+	}
+	if err := validateReceipt(blockHash, blockNumber, index, transaction, receipt); err != nil {
 		return Observation{}, err
 	}
 
@@ -246,7 +364,7 @@ func (s *RPCSource) transactionObservation(ctx context.Context, block *types.Blo
 		if entry == nil {
 			return Observation{}, fmt.Errorf("receipt log %d is nil", logPosition)
 		}
-		if entry.TxHash != transaction.Hash() || entry.BlockHash != block.Hash() || entry.BlockNumber != block.NumberU64() || uint64(entry.TxIndex) != index {
+		if entry.TxHash != transaction.Hash() || entry.BlockHash != blockHash || entry.BlockNumber != blockNumber || uint64(entry.TxIndex) != index {
 			return Observation{}, fmt.Errorf("receipt log %d identity differs from parent transaction/block", logPosition)
 		}
 		topics := make([]string, len(entry.Topics))
@@ -264,8 +382,8 @@ func (s *RPCSource) transactionObservation(ctx context.Context, block *types.Blo
 
 	return Observation{
 		TxHash:           canonicalHash(transaction.Hash()),
-		BlockHash:        canonicalHash(block.Hash()),
-		BlockNumber:      block.NumberU64(),
+		BlockHash:        canonicalHash(blockHash),
+		BlockNumber:      blockNumber,
 		TransactionIndex: index,
 		From:             canonicalAddress(sender),
 		To:               recipient,
@@ -277,14 +395,15 @@ func (s *RPCSource) transactionObservation(ctx context.Context, block *types.Blo
 	}, nil
 }
 
-func validateReceipt(block *types.Block, index uint64, transaction *types.Transaction, receipt *types.Receipt) error {
+func validateReceipt(blockHash common.Hash, blockNumber uint64, index uint64, transaction *types.Transaction, receipt *types.Receipt) error {
 	if receipt.Status != types.ReceiptStatusFailed && receipt.Status != types.ReceiptStatusSuccessful {
 		return fmt.Errorf("unsupported receipt status %d", receipt.Status)
 	}
 	if receipt.TxHash != transaction.Hash() {
 		return errors.New("receipt transaction hash differs from requested transaction")
 	}
-	if receipt.BlockHash != block.Hash() || receipt.BlockNumber == nil || receipt.BlockNumber.Cmp(block.Number()) != 0 {
+	if receipt.BlockHash != blockHash || receipt.BlockNumber == nil || !receipt.BlockNumber.IsUint64() ||
+		receipt.BlockNumber.Uint64() != blockNumber {
 		return errors.New("receipt inclusion block differs from requested block")
 	}
 	if uint64(receipt.TransactionIndex) != index {

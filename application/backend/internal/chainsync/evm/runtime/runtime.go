@@ -241,6 +241,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			network.configured.BlockchainID,
 			network.configured.ChainID,
 			network.configured.History,
+			network.source,
 			assetLoader,
 			historyevm.Config{TerminalVerifier: network.configured.TerminalVerifier},
 		)
@@ -447,10 +448,15 @@ func (b *Bundle) Tasks() []tasks.Task {
 	out = append(out, tasks.Task{
 		Name: "canonical-evm-history-backfill", Timeout: b.historyTimeout,
 		CycleDelay: &historyCycle, Do: func(ctx context.Context) error {
-			if _, err := b.activation.EnqueueExistingWallets(ctx, b.db, b.networkIDs, b.enrollmentLimit); err != nil {
-				return err
-			}
-			return b.historyWorker.ProcessNext(ctx)
+			// DrainWithEnrollment rather than the two calls in sequence: this
+			// task used to return the enrollment error before draining, so one
+			// wallet that could never be enrolled — a stranded allowlist
+			// revision, say — starved every already-created job on every EVM
+			// network of its pages, indefinitely and silently. The four other
+			// chains already share this body.
+			return historybackfill.DrainWithEnrollment(
+				ctx, b.db, b.activation, b.historyWorker, b.networkIDs, b.enrollmentLimit,
+			)
 		},
 	})
 	return out
@@ -504,8 +510,12 @@ func resolveConfig(config Config) (Config, error) {
 		return Config{}, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
 	}
 	config.Schedule = resolvedSchedule
+	// The task timeout must outlast a whole attempt AND the budget reserved for
+	// writing that attempt's outcome, or the task deadline kills the attempt
+	// before its own timeout can record anything.
+	safetyBudget := config.History.HeartbeatPeriod + config.History.ShutdownBudget
 	if config.HistoryTaskTimeout == 0 {
-		overhead := config.History.HeartbeatPeriod
+		overhead := safetyBudget
 		if overhead > maximumHistoryTaskOverhead {
 			overhead = maximumHistoryTaskOverhead
 		}
@@ -514,8 +524,12 @@ func resolveConfig(config Config) (Config, error) {
 		}
 		config.HistoryTaskTimeout = config.History.AttemptTimeout + overhead
 	}
-	if config.HistoryTaskTimeout <= config.History.AttemptTimeout {
-		return Config{}, fmt.Errorf("%w: history task timeout must exceed adapter attempt timeout", ErrInvalidConfiguration)
+	if config.History.AttemptTimeout > time.Duration(math.MaxInt64)-config.History.ShutdownBudget ||
+		config.HistoryTaskTimeout <= config.History.AttemptTimeout+config.History.ShutdownBudget {
+		return Config{}, fmt.Errorf(
+			"%w: history task timeout must exceed the adapter attempt timeout plus the %s shutdown budget",
+			ErrInvalidConfiguration, config.History.ShutdownBudget,
+		)
 	}
 	return config, nil
 }
@@ -529,6 +543,16 @@ func validateNetwork(network Network) error {
 	}
 	if network.TerminalVerifier.Name() == "" {
 		return fmt.Errorf("%w: network %s terminal verifier has no name", ErrInvalidConfiguration, network.BlockchainID)
+	}
+	// History reads every value it writes from the node by hash. A node that
+	// cannot answer eth_getTransactionByHash would fail every history page at
+	// run time instead of at startup, and a lane that fails forever looks
+	// exactly like a lane with nothing to do.
+	if _, byHash := network.Node.(chainevm.TransactionRPC); !byHash {
+		return fmt.Errorf(
+			"%w: network %s node cannot answer eth_getTransactionByHash, which historical import requires",
+			ErrInvalidConfiguration, network.BlockchainID,
+		)
 	}
 	return nil
 }

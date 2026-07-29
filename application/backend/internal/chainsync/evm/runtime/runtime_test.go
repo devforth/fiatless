@@ -21,6 +21,7 @@ import (
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 	"fiatless/internal/walletallocation"
 	"fiatless/pkg/services/etherscan"
@@ -160,6 +161,17 @@ func (n *fakeNode) TransactionReceipt(ctx context.Context, _ common.Hash) (*type
 	defer n.mu.Unlock()
 	n.receiptCalls++
 	return nil, errors.New("receipt path must not be used during runtime provisioning")
+}
+
+// TransactionByHash is the by-hash capability historical import requires. The
+// runtime refuses to compose a network whose node lacks it, so this fake must
+// have it — and must still refuse to answer, because nothing in provisioning
+// reads a transaction.
+func (n *fakeNode) TransactionByHash(ctx context.Context, _ common.Hash) (*types.Transaction, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return nil, false, errors.New("by-hash path must not be used during runtime provisioning")
 }
 
 type nodeCallSnapshot struct {
@@ -377,9 +389,13 @@ func testRuntimeConfig() evmruntime.Config {
 	history.RetryBaseDelay = 10 * time.Millisecond
 	history.RetryMaximumDelay = 100 * time.Millisecond
 	history.AttemptTimeout = 5 * time.Second
+	history.ShutdownBudget = time.Second
 	return evmruntime.Config{
 		Owner: "runtime-test", MaxReorgDepth: testMaxReorgDepth,
-		History: history, HistoryTaskTimeout: 6 * time.Second,
+		// Strictly greater than AttemptTimeout + ShutdownBudget: the task
+		// deadline must outlast a whole attempt AND the budget that records its
+		// outcome, or the task timeout kills the attempt before it can.
+		History: history, HistoryTaskTimeout: 7 * time.Second,
 	}
 }
 
@@ -935,8 +951,317 @@ func assertRuntimeHasNoStartupWrites(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// blockOnlyNode is a node that can walk blocks and name its chain but cannot
+// read a transaction by hash — the shape of every EVM node without
+// eth_getTransactionByHash exposed.
+//
+// It forwards to *fakeNode explicitly instead of embedding it: embedding would
+// promote TransactionByHash, and the refusal under test would be unobservable.
+type blockOnlyNode struct{ inner *fakeNode }
+
+func (n blockOnlyNode) ChainID(ctx context.Context) (*big.Int, error) {
+	return n.inner.ChainID(ctx)
+}
+
+func (n blockOnlyNode) BlockNumber(ctx context.Context) (uint64, error) {
+	return n.inner.BlockNumber(ctx)
+}
+
+func (n blockOnlyNode) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	return n.inner.HeaderByNumber(ctx, number)
+}
+
+func (n blockOnlyNode) BlockByNumber(ctx context.Context, number *big.Int) (*types.Block, error) {
+	return n.inner.BlockByNumber(ctx, number)
+}
+
+func (n blockOnlyNode) TransactionReceipt(ctx context.Context, hash common.Hash) (*types.Receipt, error) {
+	return n.inner.TransactionReceipt(ctx, hash)
+}
+
+// TestNewBundleRefusesANodeThatCannotReadTransactionsByHash proves the refusal
+// fires rather than proving the fake has the method.
+//
+// Historical import reads every value it writes through
+// eth_getTransactionByHash. A node without it fails every history page at run
+// time instead of at startup, and a lane that fails forever is indistinguishable
+// from a lane with nothing to do.
+func TestNewBundleRefusesANodeThatCannotReadTransactionsByHash(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	blockOnly := blockOnlyNode{inner: fixture.node}
+	if _, byHash := any(blockOnly).(chainevm.TransactionRPC); byHash {
+		t.Fatal("the block-only node answers by hash, so the refusal cannot be observed")
+	}
+	fixture.network.Node = blockOnly
+
+	bundle, err := evmruntime.NewBundle(
+		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
+	)
+	if err == nil || bundle != nil || !errors.Is(err, evmruntime.ErrInvalidConfiguration) ||
+		!strings.Contains(err.Error(), "eth_getTransactionByHash") {
+		t.Fatalf("block-only node result = bundle:%v err:%v", bundle, err)
+	}
+	if calls := fixture.node.calls(); calls != (nodeCallSnapshot{}) {
+		t.Fatalf("the refusal reached the RPC endpoint: %+v", calls)
+	}
+	assertRuntimeHasNoStartupWrites(t, db)
+
+	// Gate, not wall: the identical network composes once its node can answer.
+	fixture.network.Node = fixture.node
+	bundle, err = evmruntime.NewBundle(
+		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
+	)
+	if err != nil || bundle == nil {
+		t.Fatalf("by-hash capable node result = bundle:%v err:%v", bundle, err)
+	}
+}
+
+// TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget is R1's
+// ordering rule at the composition that owns the number.
+//
+// The task Timeout cancels the context the attempt runs on. If it is not
+// strictly greater than the attempt timeout plus the budget reserved for
+// writing that attempt's outcome, the task deadline always wins and kills the
+// attempt in the one state that records nothing.
+func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.T) {
+	base := testRuntimeConfig()
+	sum := base.History.AttemptTimeout + base.History.ShutdownBudget
+
+	// Config is resolved before any database or RPC call, so the refusals need
+	// neither. Both boundary values and the shipped-default shape are refused.
+	refused := []struct {
+		name   string
+		mutate func(*evmruntime.Config)
+	}{
+		{"exactly the sum", func(c *evmruntime.Config) { c.HistoryTaskTimeout = sum }},
+		{"one nanosecond short", func(c *evmruntime.Config) { c.HistoryTaskTimeout = sum - time.Nanosecond }},
+		{"a slice far shorter than an attempt", func(c *evmruntime.Config) { c.HistoryTaskTimeout = time.Millisecond }},
+		{
+			// The exact shape the other four chains ship: a 120s task timeout
+			// against the 10m default attempt timeout.
+			"the shipped 120s task timeout against the default attempt timeout",
+			func(c *evmruntime.Config) {
+				c.History = historybackfill.DefaultConfig()
+				c.History.WorkerID = "runtime-test-" + uuid.NewString()
+				c.HistoryTaskTimeout = 120 * time.Second
+			},
+		},
+	}
+	for _, test := range refused {
+		t.Run(test.name, func(t *testing.T) {
+			config := testRuntimeConfig()
+			test.mutate(&config)
+			bundle, err := evmruntime.NewBundle(
+				context.Background(), new(gorm.DB), []evmruntime.Network{{}}, config,
+			)
+			if err == nil || bundle != nil || !errors.Is(err, evmruntime.ErrInvalidConfiguration) ||
+				!strings.Contains(err.Error(), "history task timeout must exceed") {
+				t.Fatalf("history task timeout result = bundle:%v err:%v", bundle, err)
+			}
+		})
+	}
+
+	// Gate-open, at the smallest admissible value and at the derived default.
+	for _, timeout := range []time.Duration{sum + time.Nanosecond, 0} {
+		t.Run(fmt.Sprintf("admits %s", timeout), func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+			config := testRuntimeConfig()
+			config.HistoryTaskTimeout = timeout
+			bundle, err := evmruntime.NewBundle(
+				context.Background(), db, []evmruntime.Network{fixture.network}, config,
+			)
+			if err != nil || bundle == nil {
+				t.Fatalf("admissible task timeout %s result = bundle:%v err:%v", timeout, bundle, err)
+			}
+			if err := bundle.Provision(context.Background()); err != nil {
+				t.Fatalf("provision with task timeout %s: %v", timeout, err)
+			}
+			var historyTask *tasks.Task
+			for index, task := range bundle.Tasks() {
+				if task.Name == "canonical-evm-history-backfill" {
+					historyTask = &bundle.Tasks()[index]
+				}
+			}
+			if historyTask == nil {
+				t.Fatal("provisioned runtime emitted no history task")
+			}
+			if historyTask.Timeout <= config.History.AttemptTimeout+config.History.ShutdownBudget {
+				t.Fatalf("history task timeout %s does not outlast an attempt plus its budget",
+					historyTask.Timeout)
+			}
+		})
+	}
+}
+
+// seedRuntimeDepositWallet creates one ACTIVE pre-cutover deposit wallet, the
+// state the canonical cutover enrollment pass walks. assetRevision <= 0 means
+// the wallet requested no assets at all, which is a deterministic enrollment
+// failure no retry can change.
+func seedRuntimeDepositWallet(
+	t *testing.T,
+	db *gorm.DB,
+	blockchainID, assetID uuid.UUID,
+	label string,
+	index uint32,
+	createdAt time.Time,
+	assetRevision int64,
+) uuid.UUID {
+	t.Helper()
+	var existingMeta *string
+	if err := db.Raw(
+		`SELECT id::text FROM wallet_meta WHERE blockchain_id = ?`, blockchainID,
+	).Scan(&existingMeta).Error; err != nil {
+		t.Fatalf("read wallet meta: %v", err)
+	}
+	metaID := uuid.Nil
+	if existingMeta != nil {
+		metaID = uuid.MustParse(*existingMeta)
+	}
+	if metaID == uuid.Nil {
+		metaID = uuid.New()
+		if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
+			ID: metaID, MainWallet: fmt.Sprintf("0x%040x", index+0x1000), BlockchainID: blockchainID,
+		}).Error; err != nil {
+			t.Fatalf("seed wallet meta: %v", err)
+		}
+	}
+	walletID := uuid.New()
+	address := fmt.Sprintf("0x%040x", index)
+	if err := db.Omit(clause.Associations).Create(&models.Wallet{
+		ID: walletID, Address: address, MetaID: metaID, Index: index,
+		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", index),
+	}).Error; err != nil {
+		t.Fatalf("seed wallet: %v", err)
+	}
+	addressCopy, typeCopy := address, "evm_hex"
+	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
+		ID: walletID, ProjectID: runtimeProjectID, BlockchainID: blockchainID,
+		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
+		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
+		Status:            models.DepositWalletStatusActive,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		MaxAttempts:       5, RequestedBy: "runtime-test",
+		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
+	}).Error; err != nil {
+		t.Fatalf("seed deposit wallet: %v", err)
+	}
+	if assetRevision > 0 {
+		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
+			DepositWalletID: walletID, BlockchainID: blockchainID, ChainAssetID: assetID,
+			AllowlistRevision: assetRevision, CreatedAt: createdAt,
+		}).Error; err != nil {
+			t.Fatalf("seed requested asset: %v", err)
+		}
+	}
+	return walletID
+}
+
+// TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails is R1
+// bullet 4 at the EVM composition, driven through the task the bundle emits.
+//
+// The composed task used to return the enrollment error before reaching the
+// worker, so one wallet that could never be enrolled stopped every
+// already-created job on every EVM network from being delivered a page — on
+// every cycle, for as long as that wallet existed, with nothing anywhere
+// reporting it.
+func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewPostgresDB(t)
+	blockchainID := uuid.New()
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig())
+	if err != nil {
+		t.Fatalf("compose canonical EVM runtime: %v", err)
+	}
+	if err := bundle.Provision(ctx); err != nil {
+		t.Fatalf("provision canonical EVM runtime: %v", err)
+	}
+
+	// A deposit wallet may only request an asset that is admitted for deposits;
+	// the schema enforces it, so the cutover fixture must be a real one.
+	verified := int64(1)
+	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
+		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		VerifiedPosition: &verified, Verification: datatypes.JSON([]byte(`{"test":true}`)),
+	}).Error; err != nil {
+		t.Fatalf("admit the native asset for deposits: %v", err)
+	}
+
+	// The job exists BEFORE the failing enrollment: this is work already in the
+	// queue, not work the same pass created.
+	base := time.Now().UTC().Add(-time.Hour)
+	healthy := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "healthy", 1, base.Add(time.Second), 1)
+	enrolled, err := bundle.EnqueueExistingWallets(ctx, 5)
+	if err != nil || enrolled.Processed != 1 {
+		t.Fatalf("pre-cutover enrollment = %#v, %v", enrolled, err)
+	}
+	var pending int64
+	if err := db.Raw(`
+		SELECT COUNT(*) FROM history_backfill_jobs
+		WHERE deposit_wallet_id = ? AND status = 'pending'
+	`, healthy).Scan(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pending != 1 {
+		t.Fatalf("already-created pending jobs = %d, want 1", pending)
+	}
+
+	// The poisoned wallet is OLDER, so the enrollment scan selects it first and
+	// fails before it would ever reach another wallet.
+	poisoned := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "poisoned", 2, base, 0)
+
+	var historyTask *tasks.Task
+	emitted := bundle.Tasks()
+	for index := range emitted {
+		if emitted[index].Name == "canonical-evm-history-backfill" {
+			historyTask = &emitted[index]
+		}
+	}
+	if historyTask == nil {
+		t.Fatal("provisioned runtime emitted no history task")
+	}
+
+	taskErr := historyTask.Do(ctx)
+	if taskErr == nil || !strings.Contains(taskErr.Error(), "history_assets_unavailable") {
+		t.Fatalf("history task error = %v, want the enrollment failure to stay visible", taskErr)
+	}
+
+	var job models.HistoryBackfillJob
+	if err := db.First(&job, "deposit_wallet_id = ?", healthy).Error; err != nil {
+		t.Fatalf("load the already-created job: %v", err)
+	}
+	if job.DeliveryCount != 1 || job.Status != models.HistoryBackfillJobStatusCompleted {
+		t.Fatalf("already-created job = status:%s deliveries:%d; the enrollment failure starved the drain",
+			job.Status, job.DeliveryCount)
+	}
+	var healthyStatus, poisonedStatus string
+	if err := db.Raw(
+		`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`, healthy,
+	).Scan(&healthyStatus).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Raw(
+		`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`, poisoned,
+	).Scan(&poisonedStatus).Error; err != nil {
+		t.Fatal(err)
+	}
+	if healthyStatus != "completed" {
+		t.Fatalf("drained wallet history status = %q, want completed", healthyStatus)
+	}
+	if poisonedStatus != "failed" {
+		t.Fatalf("poisoned wallet history status = %q, want a truthful terminal state", poisonedStatus)
+	}
+}
+
+var runtimeProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
+
 var (
 	_ evmruntime.Node             = (*fakeNode)(nil)
+	_ evmruntime.Node             = blockOnlyNode{}
 	_ evmruntime.HistoryClient    = (*fakeHistoryClient)(nil)
 	_ historyevm.TerminalVerifier = (*fakeTerminalVerifier)(nil)
 	_ chainevm.RPC                = (*fakeNode)(nil)
