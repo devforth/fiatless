@@ -193,10 +193,22 @@ var sweepableStandards = map[models.AssetStandard]map[string]bool{
 		EIP155Profile.Namespace: true,
 		TronProfile.Namespace:   true,
 		SolanaProfile.Namespace: true,
+		XRPLProfile.Namespace:   true,
 	},
 	models.AssetStandardEVMERC20:  {EIP155Profile.Namespace: true},
 	models.AssetStandardTronTRC20: {TronProfile.Namespace: true},
 	models.AssetStandardSolanaSPL: {SolanaProfile.Namespace: true},
+	// models.AssetStandardXRPLIssued is DELIBERATELY absent, and it is a SCALE
+	// problem before it is a policy one. Migration 92 requires every XRPL issued
+	// asset to be amount_model 'xrpl_decimal' with decimals NULL -- an issued
+	// balance carries up to 16 significant digits with its own exponent and has
+	// no fixed scale -- while every selector in this package requires
+	// amount_model 'atomic_integer' with decimals BETWEEN 0 AND 255, and
+	// policyAmountAtomic converts through a scale that does not exist. So an
+	// issued currency cannot become a sweep item at all, and admitting the
+	// standard here would only move the refusal later, to a lane that claims
+	// nothing while reporting success. See docs/V1-DEFINITION-OF-DONE.md, U7.
+	//
 	// models.AssetStandardSolanaToken2022 is DELIBERATELY absent. Token-2022
 	// supports transfer hooks and a transfer fee, so the amount that arrives is
 	// not necessarily the amount that was sent -- and a consolidation plan is

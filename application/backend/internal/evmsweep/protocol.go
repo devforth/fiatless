@@ -248,10 +248,66 @@ func tokenStandardFor(profile ProtocolProfile) models.AssetStandard {
 	}
 }
 
+// XRPLProfile is the XRP Ledger: a base58check AccountID compared exactly, on a
+// network identified by an ORDINAL.
+//
+// # The reference is a small integer, and that is not a mistake
+//
+// Tron's CAIP-2 reference is a genesis-hash prefix and Solana's is a truncated
+// genesis hash, so a numeric reference here looks like an EIP-155 chain id that
+// escaped into the wrong namespace. It is not: XRPL's CAIP-2 references are 0,
+// 1 and 2 for Mainnet, Testnet and Devnet, which is what
+// internal/chainsync/xrpl/runtime stores and what server_info's network_id
+// reports. The value must still be zero in eip155_chain_id -- ChainID and
+// Reference are different facts, and chainIDFrom keeps them apart by namespace
+// rather than by shape.
+//
+// # THE LENGTH BAND OVERLAPS SOLANA'S AT 35, DELIBERATELY
+//
+// An XRPL classic address is 'r' plus 24 to 34 base58 characters, so 25 to 35
+// in total, and 33 to 35 is the common case. Solana's band starts at 35
+// precisely to avoid overlapping Tron's exactly-34; it cannot also avoid XRPL,
+// and narrowing this band to dodge it would refuse real accounts. The overlap is
+// harmless because nothing decides a family by matching an address: the network's
+// runtime identity does, and every predicate is built from ONE resolved profile.
+// Migration 102 says the same thing from the schema's side.
+//
+// Ripple's base58 alphabet is a PERMUTATION of Bitcoin's, not a different
+// character set, so the class here is identical to Tron's and Solana's -- which
+// is why migration 93's withdrawal-side tables already use it.
+//
+// The burn address is ACCOUNT_ZERO, the encoding of twenty zero bytes: what an
+// uninitialised AccountID serialises to, and what the protocol itself means by
+// "no account". Unlike Solana's all-zero pubkey it is INSIDE the length band at
+// 27 characters, so naming it is the only thing that keeps it off a money path.
+// ACCOUNT_ONE is excluded by migration 102's CHECKs, where an address has to
+// survive being written down; BurnAddress holds exactly one value.
+//
+// TokenAssetKeyPrefix is 'xrpl:' so that canonicalAssetKey routes an issued
+// currency's key -- 'xrpl:<currency>:<issuer>' -- into the address branch and
+// refuses it. That is the truthful answer today: sweepableStandards admits only
+// 'native' here, because an XRPL issued currency is amount_model 'xrpl_decimal'
+// with NULL decimals (migration 92 enforces exactly that) while every sweep
+// selector in this package requires 'atomic_integer' with bounded decimals. An
+// issued currency cannot be enrolled as a sweep item at all, so a policy naming
+// one must fail at construction rather than start a lane that claims nothing.
+var XRPLProfile = ProtocolProfile{
+	Namespace:           "xrpl",
+	ReferencePattern:    `^(0|[1-9][0-9]*)$`,
+	AddressPattern:      `^r[1-9A-HJ-NP-Za-km-z]{24,34}$`,
+	FoldAddressCase:     false,
+	CoinType:            144,
+	BurnAddress:         "rrrrrrrrrrrrrrrrrrrrrhoLvTp",
+	ChainCodePattern:    `^(xrpl|xrpl-[a-z0-9-]+)$`,
+	CheckpointStream:    "live:xrpl:canonical:v1",
+	TokenAssetKeyPrefix: "xrpl:",
+}
+
 var supportedProfiles = map[string]ProtocolProfile{
 	EIP155Profile.Namespace: EIP155Profile,
 	TronProfile.Namespace:   TronProfile,
 	SolanaProfile.Namespace: SolanaProfile,
+	XRPLProfile.Namespace:   XRPLProfile,
 }
 
 // profileFor resolves a namespace to its profile. It fails closed: an unknown

@@ -52,13 +52,14 @@ var (
 type ExecutionStore struct {
 	db       *gorm.DB
 	policies PolicySet
-	// resolver, tronResolver and solanaResolver are per-family, and exactly one
-	// is set. A store serves one chain family, so a lease that reached the wrong
-	// Prepare path finds a nil resolver and refuses rather than being handed a
-	// signer that cannot sign for it.
+	// resolver, tronResolver, solanaResolver and xrplResolver are per-family, and
+	// exactly one is set. A store serves one chain family, so a lease that
+	// reached the wrong Prepare path finds a nil resolver and refuses rather than
+	// being handed a signer that cannot sign for it.
 	resolver       SourceSignerResolver
 	tronResolver   TronSourceSignerResolver
 	solanaResolver SolanaSourceSignerResolver
+	xrplResolver   XRPLSourceSignerResolver
 }
 
 func (ExecutionStore) String() string {
@@ -124,6 +125,25 @@ func NewSolanaExecutionStore(
 		return nil, errors.New("Solana sweep execution store requires a source signer resolver")
 	}
 	return &ExecutionStore{db: db, policies: policies, solanaResolver: resolver}, nil
+}
+
+// NewXRPLExecutionStore builds a store for the XRPL consolidation lane.
+//
+// One resolver, called once per consolidation. An XRPL Payment names one
+// account, which signs it and burns its fee; the treasury is only the
+// destination, so unlike Solana there is no second key to resolve.
+func NewXRPLExecutionStore(
+	db *gorm.DB,
+	policies PolicySet,
+	resolver XRPLSourceSignerResolver,
+) (*ExecutionStore, error) {
+	if db == nil {
+		return nil, errors.New("XRPL sweep execution store requires a database")
+	}
+	if nilInterface(resolver) {
+		return nil, errors.New("XRPL sweep execution store requires a source signer resolver")
+	}
+	return &ExecutionStore{db: db, policies: policies, xrplResolver: resolver}, nil
 }
 
 // nilInterface reports whether an interface value is nil, including the case

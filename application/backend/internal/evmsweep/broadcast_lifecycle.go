@@ -515,6 +515,14 @@ type sweepBroadcastIntentRow struct {
 	SolanaBlockhash *string `gorm:"column:solana_recent_blockhash"`
 	SolanaHorizon   *int64  `gorm:"column:solana_last_valid_block_height"`
 	SolanaFeePayer  *string `gorm:"column:solana_fee_payer_address"`
+	// The XRPL sidecar's replay fence. NEITHER value is recoverable from the
+	// signed bytes without an XRPL binary decoder this deployment does not have,
+	// so the typed columns are the only place they exist as integers — and the
+	// account sequence is what makes two signings mutually exclusive while the
+	// last ledger sequence is what makes a non-inclusion provable.
+	XRPLSource     *string `gorm:"column:xrpl_source_address"`
+	XRPLSequence   *int64  `gorm:"column:xrpl_account_sequence"`
+	XRPLLastLedger *int64  `gorm:"column:xrpl_last_ledger_sequence"`
 }
 
 type sweepBroadcastAttemptRow struct {
@@ -842,7 +850,10 @@ func lockSweepBroadcastIntent(
 		       sidecar.ref_block_number AS tron_ref_block_number,
 		       solana_sidecar.recent_blockhash AS solana_recent_blockhash,
 		       solana_sidecar.last_valid_block_height AS solana_last_valid_block_height,
-		       solana_sidecar.fee_payer_address AS solana_fee_payer_address
+		       solana_sidecar.fee_payer_address AS solana_fee_payer_address,
+		       xrpl_sidecar.source_address AS xrpl_source_address,
+		       xrpl_sidecar.account_sequence AS xrpl_account_sequence,
+		       xrpl_sidecar.last_ledger_sequence AS xrpl_last_ledger_sequence
 		  FROM evm_sweep_signed_transaction_intents AS intent
 		  LEFT JOIN tron_sweep_transaction_intents AS sidecar
 		    ON sidecar.signed_transaction_intent_id = intent.id
@@ -852,6 +863,10 @@ func lockSweepBroadcastIntent(
 		    ON solana_sidecar.signed_transaction_intent_id = intent.id
 		   AND solana_sidecar.evm_sweep_leg_execution_id = intent.evm_sweep_leg_execution_id
 		   AND solana_sidecar.blockchain_id = intent.blockchain_id
+		  LEFT JOIN xrpl_sweep_transaction_intents AS xrpl_sidecar
+		    ON xrpl_sidecar.signed_transaction_intent_id = intent.id
+		   AND xrpl_sidecar.evm_sweep_leg_execution_id = intent.evm_sweep_leg_execution_id
+		   AND xrpl_sidecar.blockchain_id = intent.blockchain_id
 		 WHERE intent.id = ? AND intent.evm_sweep_leg_execution_id = ?
 		   AND intent.evm_sweep_nonce_allocation_id = ?
 		   AND intent.evm_sweep_item_id = ? AND intent.blockchain_id = ?
@@ -874,7 +889,8 @@ func lockSweepBroadcastIntent(
 	// protocol mismatch.
 	switch row.Protocol {
 	case TronProfile.Namespace:
-		if row.TronRefBlockNumber == nil || row.SolanaHorizon != nil {
+		if row.TronRefBlockNumber == nil ||
+			row.SolanaHorizon != nil || row.XRPLSequence != nil {
 			// No sidecar, or a foreign one. The verifier cannot check the reference
 			// block, and the expired_unsent exit cannot read an expiration, so this
 			// intent has no usable protocol record at all.
@@ -890,7 +906,23 @@ func lockSweepBroadcastIntent(
 		// pins no expiry at all, and one carrying a TRON sidecar is two protocols
 		// claiming one row.
 		if row.SolanaHorizon == nil || row.SolanaBlockhash == nil ||
-			row.SolanaFeePayer == nil || row.TronRefBlockNumber != nil {
+			row.SolanaFeePayer == nil ||
+			row.TronRefBlockNumber != nil || row.XRPLSequence != nil {
+			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
+		}
+		if err := json.Unmarshal(
+			[]byte(row.ProtocolJSON), &row.NonEVMIdentity,
+		); err != nil {
+			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
+		}
+	case XRPLProfile.Namespace:
+		// All three sidecar facts, or none. An XRPL intent missing its sequence
+		// pins nothing that makes two signings mutually exclusive, and one missing
+		// its last ledger sequence can never be proved absent; one carrying a Tron
+		// or Solana sidecar is two protocols claiming one row.
+		if row.XRPLSequence == nil || row.XRPLLastLedger == nil ||
+			row.XRPLSource == nil ||
+			row.TronRefBlockNumber != nil || row.SolanaHorizon != nil {
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 		if err := json.Unmarshal(
@@ -899,7 +931,8 @@ func lockSweepBroadcastIntent(
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 	default:
-		if row.TronRefBlockNumber != nil || row.SolanaHorizon != nil {
+		if row.TronRefBlockNumber != nil || row.SolanaHorizon != nil ||
+			row.XRPLSequence != nil {
 			// An EVM intent with a non-EVM sidecar is two protocols claiming one row.
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
@@ -1021,6 +1054,8 @@ func verifySweepBroadcastEvidence(state sweepBroadcastState) error {
 		return verifyTronSweepBroadcastEvidence(state, identity)
 	case SolanaProfile.Namespace:
 		return verifySolanaSweepBroadcastEvidence(state, identity)
+	case XRPLProfile.Namespace:
+		return verifyXRPLSweepBroadcastEvidence(state, identity)
 	}
 	input, ok := executionTransferInput(
 		state.Session, state.Item, state.Custody, state.Evidence,
@@ -1793,4 +1828,60 @@ func verifySolanaSweepBroadcastEvidence(
 		return ErrInitialBroadcastConflict
 	}
 	return nil
+}
+
+// verifyXRPLSweepBroadcastEvidence re-derives a consolidation's identity from
+// its stored bytes and refuses any disagreement with the rows that stored it.
+//
+// It is the same shape as the Tron and Solana verifiers with one difference in
+// what it CAN prove. Those two parse the serialization and read the destination
+// out of it; this one hashes the bytes under XRPL's own transaction-id prefix
+// and proves the id column covers them. See verifyPersistedXRPLSweep for why —
+// this deployment has no XRPL binary decoder, and the honest consequence is
+// recorded there rather than papered over here.
+//
+// The destination is therefore checked against the LEG rather than against the
+// bytes: the execution row's destination must be the plan's treasury, which is
+// what lockPreparationAuthority already pinned before the signature existed.
+func verifyXRPLSweepBroadcastEvidence(
+	state sweepBroadcastState,
+	identity SourceSignerIdentity,
+) error {
+	if state.Intent.Serializer != xrplSweepSerializer ||
+		state.Intent.XRPLSequence == nil || *state.Intent.XRPLSequence <= 0 ||
+		state.Intent.XRPLLastLedger == nil || *state.Intent.XRPLLastLedger <= 0 ||
+		state.Intent.XRPLSource == nil ||
+		len(state.Intent.NonEVMIdentity) == 0 ||
+		len(state.Intent.WireBytes) == 0 ||
+		len(state.Intent.WireBytes) > 1<<20 ||
+		len(state.Intent.Digest) != sha256.Size ||
+		!validSignerKeyReference(state.Intent.KeyReference) ||
+		!validSignerKeyVersion(state.Intent.KeyVersion) {
+		return ErrInitialBroadcastConflict
+	}
+	// An XRPL allocation burns no replay slot: the sequence lives in the sidecar.
+	// A nonce here would mean the lane committed one that these bytes cannot
+	// honour.
+	if state.Allocation.Nonce != "" {
+		return ErrInitialBroadcastConflict
+	}
+	// On XRPL the account that signs is the account that pays and the account the
+	// money leaves, so one identity covers all three — unlike Solana, where the
+	// fee payer is a separate account and has to be proved separately.
+	if *state.Intent.XRPLSource != identity.SourceAddress ||
+		state.Evidence.destinationAddress() == identity.SourceAddress {
+		return ErrInitialBroadcastConflict
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], state.Intent.Digest)
+	return verifyPersistedXRPLSweep(
+		bytes.Clone(state.Intent.WireBytes),
+		state.Intent.TxHash,
+		digest,
+		state.Intent.NonEVMIdentity,
+		identity.SourceAddress,
+		*state.Intent.XRPLSource,
+		uint32(*state.Intent.XRPLSequence),
+		uint32(*state.Intent.XRPLLastLedger),
+	)
 }

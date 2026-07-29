@@ -372,18 +372,25 @@ func TestFamilyAddressExpressionMatchesTheProfiles(t *testing.T) {
 // rather than an unscoped query. An empty namespace reaching SQL would select
 // every chain's rows at once.
 //
-// "solana" used to be one of the exemplars here and is now supported, which is
-// exactly why the negative list is paired with a positive one: a list of
-// refusals alone cannot tell "this family was deliberately admitted" from "this
-// test stopped covering anything".
+// "solana" used to be one of the exemplars here and is now supported, and
+// "xrpl" has just followed it — which is exactly why the negative list is paired
+// with a positive one: a list of refusals alone cannot tell "this family was
+// deliberately admitted" from "this test stopped covering anything".
+//
+// The CASE variants stay refused on purpose. A namespace is compared exactly
+// against chain_runtime_identities, so admitting "XRPL" would resolve a profile
+// for a value no row can ever hold.
 func TestUnsupportedNamespaceFailsClosed(t *testing.T) {
-	for _, namespace := range []string{"", "bip122", "xrpl", "EIP155", "SOLANA"} {
+	for _, namespace := range []string{
+		"", "bip122", "cosmos", "EIP155", "SOLANA", "XRPL",
+	} {
 		if _, err := profileFor(namespace); err == nil {
 			t.Fatalf("namespace %q resolved to a profile", namespace)
 		}
 	}
 	for _, namespace := range []string{
 		EIP155Profile.Namespace, TronProfile.Namespace, SolanaProfile.Namespace,
+		XRPLProfile.Namespace,
 	} {
 		profile, err := profileFor(namespace)
 		if err != nil {
