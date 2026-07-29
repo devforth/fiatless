@@ -1,15 +1,7 @@
 import { AdminForthDataTypes, Filters } from "adminforth";
-import type { AdminForthResourceInput, AdminUser } from "adminforth";
+import type { AdminForthResourceInput } from "adminforth";
 import { randomUUID } from "crypto";
 import { admin } from "../index.js";
-
-async function allowedForSuperAdmin({
-  adminUser,
-}: {
-  adminUser: AdminUser;
-}): Promise<boolean> {
-  return adminUser.dbUser.role === "superadmin";
-}
 
 // Monetary values stay strings end to end. Converting through Number or
 // parseFloat would round large atomic values and high-precision token amounts.

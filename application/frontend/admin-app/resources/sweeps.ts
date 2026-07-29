@@ -1,13 +1,5 @@
 import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput, AdminUser } from "adminforth";
-
-async function allowedForSuperAdmin({
-  adminUser,
-}: {
-  adminUser: AdminUser;
-}): Promise<boolean> {
-  return adminUser.dbUser.role === "superadmin";
-}
+import type { AdminForthResourceInput } from "adminforth";
 
 export default {
   dataSource: "maindb",
@@ -16,7 +8,12 @@ export default {
   label: "Sweeps",
   recordLabel: (r) => `${r.id}`,
   options: {
+    // `create` was left unset, which in AdminForth means allowed. The database
+    // grants fiatless_admin SELECT and nothing else here, so the attempt would
+    // have failed — but the button was there, and the matrix test now refuses
+    // any console mutation that is not in roles.ts.
     allowedActions: {
+      create: false,
       edit: false,
       delete: false,
     },

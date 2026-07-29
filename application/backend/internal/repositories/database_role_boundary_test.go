@@ -466,19 +466,23 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	if !databaseRoleEqualStrings(got, want) {
 		t.Fatalf("AdminForth readable relations = %v, want %v", got, want)
 	}
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_users"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_users]", got)
+	// admin_users is the console's CRUD authority; audit_events is INSERT-only
+	// (migration 107) so a console mutation can name the human who made it.
+	// Nothing else may be written from the console, at all — see
+	// admin_console_boundary_test.go for what each of those two actually admits.
+	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_users", "audit_events"}) {
+		t.Fatalf("AdminForth mutable relations = %v, want [admin_users audit_events]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
 		id := uuid.New()
 		if err := admin.Exec(`
 			INSERT INTO admin_users (id, email, password_hash, role)
-			VALUES (?, ?, 'role-boundary-hash', 'user')
+			VALUES (?, ?, 'role-boundary-hash', 'observer')
 		`, id, "role-boundary-"+id.String()+"@example.test").Error; err != nil {
 			t.Fatalf("AdminForth create user: %v", err)
 		}
-		if result := admin.Exec("UPDATE admin_users SET role = 'superadmin' WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {
+		if result := admin.Exec("UPDATE admin_users SET role = 'security_admin' WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("AdminForth update user: rows=%d err=%v", result.RowsAffected, result.Error)
 		}
 		if result := admin.Exec("DELETE FROM admin_users WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {

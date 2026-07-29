@@ -1,3 +1,5 @@
+import type { AdminRole } from "./roles.js";
+
 const BOOTSTRAP_EMAIL_ENV = "ADMINFORTH_BOOTSTRAP_EMAIL";
 const BOOTSTRAP_PASSWORD_ENV = "ADMINFORTH_BOOTSTRAP_PASSWORD";
 
@@ -46,7 +48,7 @@ export interface AdminBootstrapEnvironment {
 export interface AdminBootstrapRecord {
   email: string;
   password_hash: string;
-  role: "superadmin";
+  role: AdminRole;
 }
 
 export interface AdminBootstrapUsers {
@@ -112,7 +114,7 @@ function requireBootstrapCredentials(
   // admin — an operator who cannot log in has no way to fix anything. Mainnet
   // stays fail-closed: an auto-generated production credential would have to be
   // revealed through the logs, which is not a channel a real deployment should
-  // be handed its superadmin password over.
+  // be handed its first administrator password over.
   const mayGenerate =
     mode === "testnet" &&
     generatePassword !== undefined &&
@@ -188,11 +190,14 @@ export async function bootstrapAdminUser({
   const creation = await users.create({
     email,
     password_hash: passwordHash,
-    role: "superadmin",
+    // The first account administers identities: it has to be able to create
+    // the operator and observer accounts. It is deliberately NOT allowed to
+    // configure a network — see roles.ts.
+    role: "security_admin",
   });
   if (!creation?.ok) {
     throw new Error(
-      `Failed to create the bootstrap AdminForth superadmin${creation?.error ? `: ${creation.error}` : "."}`,
+      `Failed to create the bootstrap AdminForth security admin${creation?.error ? `: ${creation.error}` : "."}`,
     );
   }
 
@@ -212,7 +217,7 @@ export function describeGeneratedCredential(result: BootstrapAdminResult): strin
   return [
     "",
     "═".repeat(72),
-    "  FIATLESS — first boot: a superadmin was created with a generated password.",
+    "  FIATLESS — first boot: a security admin was created with a generated password.",
     "  This is shown ONCE. Store it now; it is not recoverable from the database.",
     "",
     `    email:    ${result.email}`,

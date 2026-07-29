@@ -49,7 +49,11 @@ export const admin = new AdminForth({
     usersResourceId: "admin_users",
     usernameField: "email",
     passwordHashField: "password_hash",
-    rememberMeDuration: "30d",
+    // 30 days for the console that administers a money system meant a stolen
+    // laptop stayed signed in for a month. 12 hours is one shift: long enough
+    // that an operator working an incident is not logged out mid-repair, short
+    // enough that a session does not outlive the person's access to it.
+    rememberMeDuration: "12h",
     loginBackgroundImage: "@@/assets/login-background.png",
   },
   customization: {

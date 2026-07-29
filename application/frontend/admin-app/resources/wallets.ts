@@ -1,14 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput, AdminUser } from "adminforth";
+import type { AdminForthResourceInput } from "adminforth";
 import { randomUUID } from "crypto";
-
-async function allowedForSuperAdmin({
-  adminUser,
-}: {
-  adminUser: AdminUser;
-}): Promise<boolean> {
-  return adminUser.dbUser.role === "superadmin";
-}
 
 export default {
   dataSource: "maindb",

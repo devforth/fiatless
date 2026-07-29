@@ -12,7 +12,7 @@
     "prod": "tsx index.ts",
     "start": "npm run dev",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test api/exactDecimal.test.ts api/sweeping.test.ts bootstrapAdmin.test.ts runtimeAdmission.test.ts custom/confirmationProgress.test.ts",
+    "test": "tsx --test api/exactDecimal.test.ts api/sweeping.test.ts bootstrapAdmin.test.ts runtimeAdmission.test.ts roles.test.ts consoleAudit.test.ts custom/confirmationProgress.test.ts",
     "bundle": "adminforth bundle",
     "build": "npm run typecheck && npm test && npm run bundle",
     "makemigration": "npm run _env:dev -- npx --yes prisma migrate dev --create-only",

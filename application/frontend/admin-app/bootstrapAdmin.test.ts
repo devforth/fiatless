@@ -103,7 +103,7 @@ test("known credentials and mainnet passwords shorter than 16 characters fail cl
   }
 });
 
-test("explicit strong values create exactly one superadmin with the injected hash", async () => {
+test("explicit strong values create exactly one security admin with the injected hash", async () => {
   const fixture = usersFixture(0);
   const password = "7v!Kx9#Qp2@Lm8$Zr5";
   const seenPasswords: string[] = [];
@@ -127,7 +127,7 @@ test("explicit strong values create exactly one superadmin with the injected has
     {
       email: "security@example.com",
       password_hash: "injected-password-hash",
-      role: "superadmin",
+      role: "security_admin",
     },
   ]);
 });
@@ -148,7 +148,7 @@ test("an unconfigured testnet stack mints a credential and reveals it exactly on
   assert.equal(result.status, "created");
   assert.equal(fixture.records.length, 1);
   assert.equal(fixture.records[0].email, DEFAULT_TESTNET_BOOTSTRAP_EMAIL);
-  assert.equal(fixture.records[0].role, "superadmin");
+  assert.equal(fixture.records[0].role, "security_admin");
   if (result.status !== "created" || !result.generatedPassword) {
     throw new Error("a generated credential must be returned for the one-time reveal");
   }
@@ -161,7 +161,7 @@ test("an unconfigured testnet stack mints a credential and reveals it exactly on
   assert.ok(reveal.includes(DEFAULT_TESTNET_BOOTSTRAP_EMAIL));
 });
 
-test("mainnet never mints its own superadmin credential", async () => {
+test("mainnet never mints its own administrator credential", async () => {
   const fixture = usersFixture(0);
 
   await assert.rejects(
