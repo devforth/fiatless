@@ -31,9 +31,15 @@ type openAPIDocument struct {
 		URL string `yaml:"url"`
 	} `yaml:"servers"`
 	Paths map[string]map[string]struct {
-		OperationID string   `yaml:"operationId"`
-		Scopes      []string `yaml:"x-required-scopes"`
+		OperationID string              `yaml:"operationId"`
+		Scopes      []string            `yaml:"x-required-scopes"`
+		Responses   map[string]struct{} `yaml:"responses"`
 	} `yaml:"paths"`
+	Components struct {
+		Responses map[string]struct {
+			Headers map[string]struct{} `yaml:"headers"`
+		} `yaml:"responses"`
+	} `yaml:"components"`
 }
 
 // TestRuntimeAndOpenAPIAgree.
@@ -96,6 +102,42 @@ func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 	}
 }
 
+// TestOpenAPIDocumentsTheRateLimitContractEverywhere.
+//
+// The limiter runs in authorizeAPI, which is middleware: it can refuse ANY
+// mounted operation, not the handful someone remembered to annotate. A client
+// generated from a document where only some operations admit a 429 treats the
+// rest as an unexpected error, which is exactly the failure the header contract
+// exists to prevent.
+//
+// The headers are asserted by name, not merely counted, because a client acts
+// on Retry-After specifically: a 429 that documents no wait interval tells a
+// caller to back off without saying how far.
+func TestOpenAPIDocumentsTheRateLimitContractEverywhere(t *testing.T) {
+	document := openAPIDocumentFor(t)
+
+	for path, methods := range document.Paths {
+		for method, operation := range methods {
+			if _, ok := operation.Responses["429"]; !ok {
+				t.Errorf("%s %s documents no 429; the limiter can refuse every mounted operation",
+					strings.ToUpper(method), path)
+			}
+		}
+	}
+
+	response, ok := document.Components.Responses["TooManyRequests"]
+	if !ok {
+		t.Fatal("the document defines no TooManyRequests response")
+	}
+	for _, header := range []string{
+		headerRetryAfter, headerRateLimit, headerRateLimitRemaining, headerRateLimitReset,
+	} {
+		if _, ok := response.Headers[header]; !ok {
+			t.Errorf("the documented 429 omits %s, which the runtime sends", header)
+		}
+	}
+}
+
 // mainnetRuntimeOperations maps "METHOD /api/v1/..." to its comma-joined
 // required scopes, taken from the real router and the real policy table.
 func mainnetRuntimeOperations(t *testing.T) map[string]string {
@@ -146,7 +188,7 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 
 // openAPIOperations maps the same key shape, with the server prefix applied so
 // the document's `/wallets` becomes the runtime's `/api/v1/wallets`.
-func openAPIOperations(t *testing.T) map[string]string {
+func openAPIDocumentFor(t *testing.T) openAPIDocument {
 	t.Helper()
 	raw, err := os.ReadFile(openAPIPath)
 	if err != nil {
@@ -156,6 +198,15 @@ func openAPIOperations(t *testing.T) map[string]string {
 	if err := yaml.Unmarshal(raw, &document); err != nil {
 		t.Fatalf("parse %s: %v", openAPIPath, err)
 	}
+	if len(document.Paths) == 0 {
+		t.Fatalf("%s documents no operations", openAPIPath)
+	}
+	return document
+}
+
+func openAPIOperations(t *testing.T) map[string]string {
+	t.Helper()
+	document := openAPIDocumentFor(t)
 	if len(document.Servers) != 1 {
 		t.Fatalf("expected exactly one server prefix, got %d", len(document.Servers))
 	}

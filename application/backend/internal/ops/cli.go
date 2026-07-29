@@ -25,6 +25,15 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable for this change
                -reason <text>       why the halt is safe to clear
 
+  resolve-case Close an outbound reconciliation case that automation escalated
+               to a human. Only a case in operator_attention can be closed, and
+               only with an audit row — the database refuses otherwise.
+               -case <uuid>         the outbound_reconciliation_cases row
+               -outcome <name>      resolved | cancelled
+               -code <text>         the conclusion, e.g. confirmed_on_chain
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
+
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet.
                -chain <uuid>        blockchain id
@@ -65,7 +74,55 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why it is safe to activate
 
+  create-api-key
+               Issue a durable API credential, or adopt an existing digest from
+               API_AUTH_KEYS_JSON so that it becomes revocable. The plaintext
+               secret is printed once and never stored.
+               -project <uuid>      tenant the credential is bound to
+               -project-name <text> create the tenant if it does not exist yet
+               -name <text>         what this credential is for
+               -scopes <a,b,c>      granted scopes, comma separated
+               -expires-in <dur>    optional lifetime, e.g. 720h
+               -rate-limit <n>      requests per minute (default 600)
+               -sha256 <digest>     adopt this digest instead of issuing a secret
+               -operator <name>     who is accountable
+               -reason <text>       why this credential exists
+
+  list-api-keys
+               Show every durable credential with its id, status and ceiling.
+               -project <uuid>      optional: only this tenant's credentials
+
+  revoke-api-key
+               Stop a credential. It stops working on the very next request,
+               without a restart, even if its digest is still in the
+               environment variable.
+               -key <uuid>          the credential id printed by list-api-keys
+               -operator <name>     who is accountable
+               -reason <text>       why it is being withdrawn
+
+  rotate-api-key
+               Issue a replacement and revoke the original in one transaction.
+               The replacement inherits project, scopes, ceiling and remaining
+               lifetime. The new secret is printed once.
+               -key <uuid>          the credential being replaced
+               -operator <name>     who is accountable
+               -reason <text>       why it is being rotated
+
+  set-rate-limit
+               Change a durable inbound ceiling. Takes effect on the next
+               request, including inside the minute already in progress.
+               -key <uuid>          per-credential ceiling, or
+               -project <uuid>      per-tenant ceiling shared by its credentials
+               -per-minute <n>      requests per minute
+               -operator <name>     who is accountable
+               -reason <text>       why the ceiling is changing
+
 With no command, fiatless runs the server.
+
+A deployment that upgrades with only API_AUTH_KEYS_JSON set keeps working
+unchanged: those keys still authenticate, they cannot be revoked until their
+digest is adopted with create-api-key -sha256, and they are rate limited at
+600 requests/minute per key and 1200 per project.
 `
 
 // Run dispatches an operator subcommand. It returns flag.ErrHelp when the
@@ -82,6 +139,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return flag.ErrHelp
 	case "clear-halt":
 		return runClearHalt(ctx, db, output, args[1:])
+	case "resolve-case":
+		return runResolveCase(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
@@ -92,6 +151,16 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runHistoryStatus(ctx, db, output)
 	case "history-resume":
 		return runHistoryResume(ctx, db, output, args[1:])
+	case "create-api-key":
+		return runCreateAPIKey(ctx, db, output, args[1:])
+	case "list-api-keys":
+		return runListAPIKeys(ctx, db, output, args[1:])
+	case "revoke-api-key":
+		return runRevokeAPIKey(ctx, db, output, args[1:])
+	case "rotate-api-key":
+		return runRotateAPIKey(ctx, db, output, args[1:])
+	case "set-rate-limit":
+		return runSetRateLimit(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -138,6 +207,56 @@ closed until it has proven a fresh canonical head — clearing the halt alone
 never reopens spending.
 `, result.CheckpointID, result.BlockchainID, result.HaltedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		result.HaltReason, result.LastError, result.AuditEventID)
+	return nil
+}
+
+func runResolveCase(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("resolve-case", flag.ContinueOnError)
+	set.SetOutput(output)
+	caseID := set.String("case", "", "outbound_reconciliation_cases id")
+	outcome := set.String("outcome", "", "resolved | cancelled")
+	code := set.String("code", "", "the conclusion, e.g. confirmed_on_chain")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and what it showed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*caseID)
+	if err != nil {
+		return fmt.Errorf("-case must be a reconciliation case uuid: %w", err)
+	}
+
+	result, err := ResolveCase(ctx, db, ResolveCaseRequest{
+		CaseID: id, Outcome: *outcome, Code: *code,
+		Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrCaseNotAwaitingOperator):
+			return fmt.Errorf("%w — nothing was changed; only a case in operator_attention can be closed", err)
+		case errors.Is(err, ErrCaseResolvedDifferently):
+			return fmt.Errorf("%w — the first resolution stands; audit_events records who made it", err)
+		}
+		return err
+	}
+	if result.AlreadyResolved {
+		fmt.Fprintf(output, "case %s was already %s as %q; nothing changed (audit event %s)\n",
+			result.CaseID, result.Status, result.ResolutionCode, result.AuditEventID)
+		return nil
+	}
+
+	fmt.Fprintf(output, `%s reconciliation case %s (chain %s)
+  withdrawal:       %s
+  attention reason: %s
+  attention since:  %s
+  resolution:       %s
+  audit event:      %s
+
+The withdrawal itself is untouched. Its status, reservation and postings stay
+owned by the outbound lane, which settles them from canonical evidence.
+`, result.Status, result.CaseID, result.BlockchainID, result.WithdrawalID,
+		result.AttentionReason, result.AttentionSince.UTC().Format("2006-01-02T15:04:05Z"),
+		result.ResolutionCode, result.AuditEventID)
 	return nil
 }
 

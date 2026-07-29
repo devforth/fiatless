@@ -200,7 +200,7 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing.T) {
 	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
 	router := mux.NewRouter()
-	router.Use(requestID, authorizeAPI(verifier))
+	router.Use(requestID, authorizeAPI(verifier, nil))
 	router.HandleFunc("/static/example.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }).Methods(http.MethodGet)
 
 	public := httptest.NewRecorder()
@@ -218,7 +218,7 @@ func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing
 
 func protectedTestRouter(verifier *apiauth.Verifier, method, path string, handler http.HandlerFunc) *mux.Router {
 	router := mux.NewRouter()
-	router.Use(requestID, authorizeAPI(verifier))
+	router.Use(requestID, authorizeAPI(verifier, nil))
 	router.HandleFunc(path, handler).Methods(method)
 	return router
 }

@@ -16,11 +16,17 @@ import (
 func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	for _, command := range []string{
 		"clear-halt",
+		"resolve-case",
 		"admit-asset",
 		"enable-asset",
 		"approve-xrpl-issuer",
 		"history",
 		"history-resume",
+		"create-api-key",
+		"list-api-keys",
+		"revoke-api-key",
+		"rotate-api-key",
+		"set-rate-limit",
 	} {
 		if !strings.Contains(Usage, command) {
 			t.Errorf("%q is not in the usage text, so an operator cannot discover it", command)

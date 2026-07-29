@@ -70,6 +70,18 @@ type Principal struct {
 	keyID     string
 	projectID uuid.UUID
 	scopes    map[Scope]struct{}
+	// Inbound ceilings carried with the identity so the limiter has one code
+	// path: a durable key supplies its own, a bootstrap key the package
+	// defaults. Zero means "unlimited" and is only produced by the zero
+	// Principal, which never authenticates.
+	keyLimit     int
+	projectLimit int
+}
+
+// RateLimits returns the per-key and per-project inbound request ceilings that
+// apply to this credential, in requests per minute.
+func (p Principal) RateLimits() (perKey, perProject int) {
+	return p.keyLimit, p.projectLimit
 }
 
 // KeyID returns the configured, non-secret identifier for the credential.

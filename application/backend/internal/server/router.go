@@ -105,7 +105,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *mux.Router {
 	// every handler) can read it; recoverPanic turns a panic into a logged 500;
 	// limitBody caps request body size; authorizeAPI runs before any httpin body
 	// decoder or handler and fails closed for an unclassified API route.
-	router.Use(requestID, recoverPanic, limitBody, authorizeAPI(verifier))
+	router.Use(requestID, recoverPanic, limitBody, authorizeAPI(verifier, appDatabase(a)))
 
 	staticFileDirectory := http.Dir("./static/")
 	staticFileHandler := http.StripPrefix("/static/", http.FileServer(staticFileDirectory))
