@@ -158,9 +158,19 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
+	// The manifest MUST list the asset. The canonical writer refuses an effect
+	// whose asset is absent from the revision, and a revision is immutable once
+	// written, so an empty one cannot be repaired later — it quietly limits every
+	// test in this package to batches that move no money.
+	//
+	// It was empty until the convergence test tried to credit a Payment and was
+	// refused. Nothing noticed before that, because the only test here asserts a
+	// wallet with NO history reaching 'completed', which needs no credited
+	// effect at all.
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: networkID, Revision: 1, Manifest: datatypes.JSON([]byte(`[]`)),
-		AssetCount: 0, ContentHash: "sha256:xrpl-history-" + networkID.String(),
+		BlockchainID: networkID, Revision: 1,
+		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+		AssetCount: 1, ContentHash: "sha256:xrpl-history-" + networkID.String(),
 		CreatedBy: "history-reachability-test", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed allowlist revision: %v", err)
