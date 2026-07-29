@@ -653,6 +653,30 @@ func composedBitcoinHistoryClaiming(
 	t *testing.T, db *gorm.DB, claimed int,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
+	chain := provisionedBitcoinChainWithIndex(t, db, claimed)
+	task := chain.historyTask()
+	if task == nil {
+		t.Fatal("the composed Bitcoin lane produced no history task")
+	}
+	// After Provision, so the wallet's asset is the one provisioning created.
+	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	walletID := seedActiveDepositWallet(
+		t, db, networkID, "bitcoin_p2wpkh", bitcoinHistoryTestAddress)
+	return task.Do, walletID
+}
+
+// provisionedBitcoinChainWithIndex runs Bitcoin's real startup against a node
+// and an Esplora stub, and returns the provisioned chain module itself so a
+// caller can read whichever composed piece it needs.
+//
+// `claimed` is what the index says the address's confirmed transaction count is
+// — the number the completeness proof holds the walk to. Zero is an address with
+// no history; anything higher than what the index serves is an incomplete
+// provider.
+func provisionedBitcoinChainWithIndex(
+	t *testing.T, db *gorm.DB, claimed int,
+) *bitcoinChain {
+	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
 	genesis := bitcoinruntime.SignetReference +
@@ -695,15 +719,7 @@ func composedBitcoinHistoryClaiming(
 	if err := chain.Provision(context.Background()); err != nil {
 		t.Fatalf("provision testnet Bitcoin: %v", err)
 	}
-	task := chain.historyTask()
-	if task == nil {
-		t.Fatal("the composed Bitcoin lane produced no history task")
-	}
-	// After Provision, so the wallet's asset is the one provisioning created.
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
-	walletID := seedActiveDepositWallet(
-		t, db, networkID, "bitcoin_p2wpkh", bitcoinHistoryTestAddress)
-	return task.Do, walletID
+	return chain
 }
 
 // TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized is R1's provider
