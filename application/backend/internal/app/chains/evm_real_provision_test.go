@@ -127,12 +127,22 @@ func evmRequestedHeight(params []any, head int64) int64 {
 func evmCompositionIndexer(t *testing.T) string {
 	t.Helper()
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tag := r.URL.Query().Get("tag")
+		query := r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		if query.Get("module") != "proxy" {
+			// An address with no history. "No transactions found" is Etherscan's
+			// empty answer, and it is the case worth composing against: the lane
+			// finding nothing and the lane never running look identical outside.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "0", "message": "No transactions found", "result": []any{},
+			})
+			return
+		}
+		tag := query.Get("tag")
 		height, err := strconv.ParseInt(strings.TrimPrefix(tag, "0x"), 16, 64)
 		if err != nil {
 			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
 		}
-		w.Header().Set("Content-Type", "application/json")
 		// The block the node froze, not one of the indexer's own invention: the
 		// verifier exists to prove the indexer holds the SAME block.
 		_ = json.NewEncoder(w).Encode(map[string]any{

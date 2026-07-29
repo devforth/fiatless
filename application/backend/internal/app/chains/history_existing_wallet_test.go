@@ -17,7 +17,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	solanalive "fiatless/internal/chainsync/solana/live"
+	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	xrpllive "fiatless/internal/chainsync/xrpl/live"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -49,7 +51,10 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 		// plus the network it was composed for and the pre-cutover wallet.
 		build func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
 	}{
+		{name: "bitcoin", build: composedBitcoinHistory},
+		{name: "evm", build: composedEVMHistory},
 		{name: "solana", build: composedSolanaHistory},
+		{name: "tron", build: composedTronHistory},
 		{name: "xrpl", build: composedXRPLHistory},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -76,6 +81,26 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 					"(jobs: %d); every consolidation query requires 'completed', so this "+
 					"address would never be swept and nothing would say so",
 					deposit.HistorySyncStatus, len(jobs))
+			}
+
+			// Restart. The enrollment pass holds no in-memory memo — it asks the
+			// database which wallets still need history — so running the composed
+			// closure again IS what a restarted replica does. A pass that enrolled
+			// the wallet a second time would give it a second job at a second
+			// frozen boundary, and the two would import the same transactions into
+			// the same ledger.
+			for cycle := 0; cycle < 2; cycle++ {
+				if err := task(ctx); err != nil {
+					t.Fatalf("post-restart history cycle %d: %v", cycle, err)
+				}
+			}
+			var jobs []models.HistoryBackfillJob
+			if err := db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error; err != nil {
+				t.Fatalf("read the wallet's history jobs: %v", err)
+			}
+			if len(jobs) != 1 {
+				t.Fatalf("the wallet carries %d history jobs after a restart, want exactly 1: "+
+					"a second enrollment imports the same transactions twice", len(jobs))
 			}
 		})
 	}
@@ -508,10 +533,21 @@ func seedActiveDepositWallet(
 	t.Helper()
 	now := time.Now().UTC()
 	walletID, metaID := uuid.New(), uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: address, BlockchainID: networkID,
-	}).Error; err != nil {
-		t.Fatalf("seed wallet meta: %v", err)
+	// One wallet_meta per network is a schema constraint, and a chain whose Init
+	// built a real wallet manager already owns that row. Reusing it is what makes
+	// this seeder usable behind a real Provision rather than only beside one.
+	var existing models.WalletMeta
+	switch err := db.Where("blockchain_id = ?", networkID).First(&existing).Error; {
+	case err == nil:
+		metaID = existing.ID
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
+			ID: metaID, MainWallet: address, BlockchainID: networkID,
+		}).Error; err != nil {
+			t.Fatalf("seed wallet meta: %v", err)
+		}
+	default:
+		t.Fatalf("read wallet meta: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address, MetaID: metaID, Index: 1,
@@ -589,4 +625,186 @@ func nativeManifest(assetID uuid.UUID, decimals int) []byte {
 		panic(err)
 	}
 	return encoded
+}
+
+// bitcoinHistoryTestAddress is a signet-shaped P2WPKH address. It never holds
+// funds; the index answers about it and the wallet row carries it.
+const bitcoinHistoryTestAddress = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+
+// composedBitcoinHistory composes Bitcoin's history lane through the real
+// startup — env, Init, Provision — and returns its own task closure.
+//
+// Bitcoin differs from the other two builders here in that Provision seeds the
+// network and establishes the checkpoint itself, so nothing about the network
+// is hand-written: the frozen boundary the index is held to is the one the
+// canonical scanner actually anchored.
+func composedBitcoinHistory(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	return composedBitcoinHistoryClaiming(t, db, 0)
+}
+
+// composedBitcoinHistoryClaiming lets a caller choose what the index says the
+// address's confirmed transaction count is, which is the number the walk is
+// held to. Anything above what the index actually serves is an incomplete
+// provider.
+func composedBitcoinHistoryClaiming(
+	t *testing.T, db *gorm.DB, claimed int,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	seedBuiltinBindingNetworks(t, db)
+	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
+	genesis := bitcoinruntime.SignetReference +
+		strings.Repeat("a", 64-len(bitcoinruntime.SignetReference))
+
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(path, "/txs/chain") || strings.Contains(path, "/txs/chain/"):
+			// An address with no confirmed history: the case where "the lane ran
+			// and found nothing" and "the lane never ran" look identical from
+			// outside, which is why this is the one worth composing against.
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasPrefix(path, "/blocks/tip/height"):
+			_, _ = w.Write([]byte(strconv.Itoa(bitcoinNodeTip)))
+		case strings.HasPrefix(path, "/block-height/"):
+			height, err := strconv.ParseUint(strings.TrimPrefix(path, "/block-height/"), 10, 64)
+			if err != nil {
+				http.Error(w, "bad height", http.StatusBadRequest)
+				return
+			}
+			// The NODE's hash for that height. An index on another network would
+			// answer with its own, which is the whole point of the check: an
+			// Esplora URL left at its mainnet default answers truthfully that a
+			// signet address has no history.
+			_, _ = w.Write([]byte(bitcoinNodeHash(genesis, height)))
+		case strings.HasPrefix(path, "/address/"):
+			_, _ = w.Write([]byte(`{"chain_stats":{"tx_count":` + strconv.Itoa(claimed) + `}}`))
+		default:
+			http.Error(w, "unexpected index path "+path, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(index.Close)
+
+	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
+		"BITCOIN_HISTORY_INDEX_URL":      index.URL,
+		"BITCOIN_CHECKPOINT_MAXIMUM_AGE": "1h",
+	})
+	if err := chain.Provision(context.Background()); err != nil {
+		t.Fatalf("provision testnet Bitcoin: %v", err)
+	}
+	task := chain.historyTask()
+	if task == nil {
+		t.Fatal("the composed Bitcoin lane produced no history task")
+	}
+	// After Provision, so the wallet's asset is the one provisioning created.
+	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	walletID := seedActiveDepositWallet(
+		t, db, networkID, "bitcoin_p2wpkh", bitcoinHistoryTestAddress)
+	return task.Do, walletID
+}
+
+// TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized is R1's provider
+// incompleteness case, and it is also what makes the positive Bitcoin case
+// above mean something: it uses the same composed lane and the same assertion,
+// and shows the assertion can fail.
+//
+// The index claims the address has a confirmed transaction and then serves
+// none. That is byte for byte what a truncated, throttled or half-reindexed
+// response looks like, and accepting it would mark the wallet
+// history_sync_status='completed' with its oldest — usually largest — deposits
+// never imported. Every consolidation and balance afterwards is computed from
+// that, and nothing anywhere reports a problem.
+func TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	task, walletID := composedBitcoinHistoryClaiming(t, db, 1)
+
+	ctx := context.Background()
+	for cycle := 0; cycle < 4; cycle++ {
+		// The refusal is the point; a cycle that fails is the lane working.
+		_ = task(ctx)
+	}
+
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
+		t.Fatal("a wallet was marked synchronized against an index that served fewer " +
+			"transactions than it claims the address has; its oldest deposits would " +
+			"never be imported and nothing would say so")
+	}
+}
+
+// composedEVMHistory composes EVM's history lane through the real startup and
+// returns the task closure the schedule would run.
+//
+// EVM's task lives on the canonical bundle rather than the chain module, so the
+// closure is found by name in the schedule the chain publishes — which is also
+// the only way a test can be sure the task it drives is the one that runs.
+func composedEVMHistory(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
+	if err != nil {
+		t.Fatalf("provision testnet EVM: %v", err)
+	}
+	var task func(context.Context) error
+	for _, scheduled := range chain.Tasks() {
+		if scheduled.Name == "canonical-evm-history-backfill" {
+			task = scheduled.Do
+		}
+	}
+	if task == nil {
+		t.Fatal("the composed EVM schedule carries no history task")
+	}
+	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	walletID := seedActiveDepositWallet(
+		t, db, networkID, "evm_hex", "0x000000000000000000000000000000000000dEaD")
+	return task, walletID
+}
+
+// tronHistoryTestAddress is a base58 Tron address. It never holds funds; the
+// discovery answers about it and the wallet row carries it.
+const tronHistoryTestAddress = "TQ5NMqJjW8yqvLGCzHqFKZfPjmvSbfLDCF"
+
+// composedTronHistory composes Tron's history lane through the real startup.
+//
+// Tronscan is the only source that can answer "which blocks has this address
+// appeared in" — a Tron node cannot — so a deployment without it composes no
+// history lane at all and every wallet stays unsweepable. That makes the stub
+// here part of the composition rather than an optional extra.
+func composedTronHistory(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	seedBuiltinBindingNetworks(t, db)
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// An address with no transfers, and a total that says so. Tronscan omits
+		// `total` unless asked; a walk held to a total of zero with zero rows is
+		// the one honest "nothing here" answer the coverage check accepts.
+		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
+	}))
+	t.Cleanup(index.Close)
+
+	chain, err := provisionTronChain(t, db,
+		startTronCompositionNode(t, tronruntime.NileReference), map[string]string{
+			"TRONSCAN_BASE_URL": index.URL,
+		})
+	if err != nil {
+		t.Fatalf("provision testnet Tron: %v", err)
+	}
+	task := chain.bundle.HistoryTask()
+	if task == nil {
+		t.Fatal("the composed Tron lane produced no history task")
+	}
+	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	walletID := seedActiveDepositWallet(
+		t, db, networkID, "tron_base58", tronHistoryTestAddress)
+	return task.Do, walletID
 }
