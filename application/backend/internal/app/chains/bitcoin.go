@@ -127,6 +127,11 @@ type bitcoinChain struct {
 	historyWorker    *historybackfill.Worker
 	historyHook      *historybackfill.ActivationEnqueuer
 	historyNetworkID uuid.UUID
+
+	// assetRevision is the immutable allowlist revision every decoder this
+	// process composed for Bitcoin is pinned to. Published with the capability;
+	// see pinAssetRevision.
+	assetRevision int64
 }
 
 func (c *bitcoinChain) Name() string { return "Bitcoin" }
@@ -361,6 +366,14 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Read before the first loader composes. Everything below — the live
+	// runtime, the UTXO ingester, both money lanes and the history decoder —
+	// selects its assets between this read and the one at the end of Provision.
+	revisionBefore, err := newestActivatedAllowlistRevision(
+		ctx, c.deps.DB, constants.GetBitcoinBlockchainID(c.network()))
+	if err != nil {
+		return err
+	}
 	bundle, err := bitcoinruntime.New(c.deps.DB, node, bitcoinruntime.Network{
 		BlockchainID: constants.GetBitcoinBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
@@ -411,6 +424,16 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err := c.composeHistory(ctx, bundle.NetworkID(), node); err != nil {
 		return err
 	}
+
+	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
+	if err != nil {
+		return err
+	}
+	pinned, err := pinAssetRevision("Bitcoin", revisionBefore, revisionAfter)
+	if err != nil {
+		return err
+	}
+	c.assetRevision = pinned
 	return nil
 }
 
@@ -833,6 +856,7 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 	return []repositories.RuntimeAssetCapability{{
 		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
 		Standard:          models.AssetStandardNative,
+		AllowlistRevision: c.assetRevision,
 		DepositEnabled:    true,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,

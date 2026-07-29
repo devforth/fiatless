@@ -123,6 +123,11 @@ type solanaChain struct {
 	historyWorker    *historybackfill.Worker
 	historyHook      *historybackfill.ActivationEnqueuer
 	historyNetworkID uuid.UUID
+
+	// assetRevision is the immutable allowlist revision every decoder this
+	// process composed for Solana is pinned to. Published with the capability;
+	// see pinAssetRevision.
+	assetRevision int64
 }
 
 // Provision composes and provisions the canonical Solana runtime when
@@ -142,6 +147,14 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		config.Owner = "fiatless-solana"
 	}
 	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
+	// Read before the first loader composes. The live runtime, the history
+	// decoder, the withdrawal lane and the consolidation lane all select their
+	// assets between this read and the one at the end of Provision.
+	revisionBefore, err := newestActivatedAllowlistRevision(
+		ctx, c.deps.DB, constants.GetSolanaBlockchainID(c.network()))
 	if err != nil {
 		return err
 	}
@@ -183,6 +196,16 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
+
+	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
+	if err != nil {
+		return err
+	}
+	pinned, err := pinAssetRevision("Solana", revisionBefore, revisionAfter)
+	if err != nil {
+		return err
+	}
+	c.assetRevision = pinned
 	return nil
 }
 
@@ -677,14 +700,28 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 		{
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
+			AllowlistRevision: c.assetRevision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
 		},
 		{
-			NetworkID:    networkID,
-			Standard:     models.AssetStandardSolanaSPL,
-			SweepEnabled: c.sweepWorker != nil,
+			NetworkID:         networkID,
+			Standard:          models.AssetStandardSolanaSPL,
+			AllowlistRevision: c.assetRevision,
+			SweepEnabled:      c.sweepWorker != nil,
+			// # Why an SPL DEPOSIT is not advertised
+			//
+			// An SPL balance lives in an associated token account, which must
+			// exist and be rent-funded before the mint's tokens can be
+			// transferred to it. Nothing in this process creates one for a
+			// deposit wallet: allocation derives the owner address and stops. A
+			// transfer to a wallet with no ATA for the mint fails at the
+			// cluster, so advertising the deposit promises an address that is
+			// guaranteed to reject the payment. The activation path is R6's work
+			// in docs/V1-DEFINITION-OF-DONE.md; until it exists the honest
+			// answer is that this replica takes no SPL deposits.
+			DepositEnabled: false,
 			// The same worker signs both standards, so a composed lane can pay
 			// out an SPL token exactly as it pays out SOL. Leaving this at its
 			// zero value made the whole SPL withdrawal path unreachable:
@@ -692,7 +729,6 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			// CreateQueuedWithdrawal is the only writer of withdrawals rows, so
 			// no SPL withdrawal could ever be created however the operator
 			// configured the chain.
-			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}

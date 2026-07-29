@@ -110,6 +110,11 @@ type xrplChain struct {
 	historyWorker    *historybackfill.Worker
 	historyHook      *historybackfill.ActivationEnqueuer
 	historyNetworkID uuid.UUID
+
+	// assetRevision is the immutable allowlist revision every decoder this
+	// process composed for XRPL is pinned to. Published with the capability; see
+	// pinAssetRevision.
+	assetRevision int64
 }
 
 // Provision composes and provisions the canonical XRPL runtime when
@@ -132,6 +137,14 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	// It refuses a nil client rather than defaulting: an unlimited scanner
 	// against a shared public node gets the deployment banned, silently.
 	signer, err := c.signerBinding()
+	if err != nil {
+		return err
+	}
+	// Read before the first loader composes. The live runtime, the history
+	// decoder, the withdrawal lane and the consolidation lane all select their
+	// assets between this read and the one at the end of Provision.
+	revisionBefore, err := newestActivatedAllowlistRevision(
+		ctx, c.deps.DB, constants.GetXRPLBlockchainID(c.network()))
 	if err != nil {
 		return err
 	}
@@ -176,6 +189,16 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
 	}
 	c.sweepWorker = sweeper
+
+	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
+	if err != nil {
+		return err
+	}
+	pinned, err := pinAssetRevision("XRPL", revisionBefore, revisionAfter)
+	if err != nil {
+		return err
+	}
+	c.assetRevision = pinned
 	return nil
 }
 
@@ -678,18 +701,29 @@ func (c *xrplChain) network() models.XRPLNetwork {
 // XRPL_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so
 // mainnet XRPL advertises deposit-only truthfully.
 //
-// Both standards are advertised now. The decoder reads RippleState deltas and
-// xrploutbound's claim query admits asset.standard = 'xrpl_issued', so an issued
-// currency is visible to both halves — and leaving it out here would make the
-// whole lane unreachable however the operator configured it, because admission
-// ANDs this capability with the database flag and CreateQueuedWithdrawal is the
-// only writer of withdrawals rows.
+// Both standards are advertised for WITHDRAWAL. The decoder reads RippleState
+// deltas and xrploutbound's claim query admits asset.standard = 'xrpl_issued',
+// so an issued currency is visible to both halves — and leaving it out here
+// would make the whole lane unreachable however the operator configured it,
+// because admission ANDs this capability with the database flag and
+// CreateQueuedWithdrawal is the only writer of withdrawals rows.
+//
+// # Why an issued DEPOSIT is not advertised
+//
+// An XRPL account cannot receive an IOU until it holds a trust line to that
+// (currency, issuer), and nothing in this process creates one for a deposit
+// wallet: allocation derives an address and stops. Advertising the deposit
+// promises an address that is guaranteed to reject the payment — the money
+// never moves, so it is not lost, but the merchant is told a working address
+// exists when none does. The trust line is R7's work in
+// docs/V1-DEFINITION-OF-DONE.md; until a deposit wallet's activation path
+// creates and verifies one, the honest answer is that this replica takes no
+// issued deposits.
 //
 // This says what this PROCESS composed, not what any particular asset may do.
 // An issued currency is still admitted inert and enabled by a separate audited
 // act, its issuer must be approved first, and every payment is refused unless
-// both ends' trust lines have been observed. Provisioning a deposit wallet's
-// trust line is an operator job out of band; see migration 93.
+// both ends' trust lines have been observed.
 func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
@@ -699,6 +733,7 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 		{
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
+			AllowlistRevision: c.assetRevision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			// The COMPOSED worker, not XRPL_SWEEP_ENABLED. The two can disagree —
@@ -707,11 +742,14 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			SweepEnabled: c.sweepWorker != nil,
 		},
 		{
-			NetworkID: networkID,
-			Standard:  models.AssetStandardXRPLIssued,
-			// The same decoder and the same worker, so an IOU is decoded and paid
-			// out exactly as XRP is.
-			DepositEnabled:    true,
+			NetworkID:         networkID,
+			Standard:          models.AssetStandardXRPLIssued,
+			AllowlistRevision: c.assetRevision,
+			// No trust line, no deposit. See the comment above.
+			DepositEnabled: false,
+			// The same decoder and the same worker, so an IOU is paid OUT exactly
+			// as XRP is: the destination's own trust line is the merchant's, and
+			// xrploutbound refuses the payment unless it has been observed.
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}

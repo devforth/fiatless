@@ -107,6 +107,11 @@ type tronChain struct {
 	grpcClient       *tron_grpc.TronClient
 	withdrawalWorker *tronoutbound.Worker
 	sweepWorker      *evmsweep.TronSweepWorker
+
+	// assetRevision is the immutable allowlist revision every decoder this
+	// process composed for Tron is pinned to. Published with the capability; see
+	// pinAssetRevision.
+	assetRevision int64
 }
 
 func (c *tronChain) Name() string { return "Tron" }
@@ -184,6 +189,14 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Read before the first loader composes. The live runtime, the bounded
+	// history discovery, the withdrawal lane and the consolidation lane all
+	// select their assets between this read and the one at the end of Provision.
+	revisionBefore, err := newestActivatedAllowlistRevision(
+		ctx, c.deps.DB, constants.GetTronBlockchainID(c.network()))
+	if err != nil {
+		return err
+	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
 		BlockchainID:     constants.GetTronBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
@@ -216,6 +229,16 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	c.bundle = bundle
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
+
+	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
+	if err != nil {
+		return err
+	}
+	pinned, err := pinAssetRevision("Tron", revisionBefore, revisionAfter)
+	if err != nil {
+		return err
+	}
+	c.assetRevision = pinned
 	return nil
 }
 
@@ -648,6 +671,7 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 			NetworkID:         networkID,
 			Standard:          standard,
+			AllowlistRevision: c.assetRevision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,

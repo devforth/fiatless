@@ -156,6 +156,16 @@ type evmChain struct {
 	// sweepWorker drives the durable consolidation lane that refills the
 	// treasury. Built during Provision; nil unless EVM_SWEEP_ENABLED is set.
 	sweepWorker *evmsweep.SweepWorker
+	// sweepNetworkIDs is the set of networks the composed sweep worker actually
+	// took. It is NOT the bundle's network set: buildSweepWorker skips a network
+	// it cannot compose a lane for so one misconfigured chain does not suppress
+	// the others, and a capability published per chain family would then
+	// advertise consolidation for exactly the networks that were skipped.
+	sweepNetworkIDs map[uuid.UUID]struct{}
+	// assetRevisions is the immutable allowlist revision every decoder this
+	// process composed for each network is pinned to. Published with that
+	// network's capability; see pinAssetRevision.
+	assetRevisions map[uuid.UUID]int64
 }
 
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
@@ -448,6 +458,16 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Read before the first loader composes. The live runtime, the bounded
+	// history lane, the withdrawal lane and the consolidation lane all select
+	// their assets between this read and the one at the end of Provision. The
+	// canonical seeder below is not a loader and never supersedes a revision —
+	// it creates revision 1 only when a network has none — so it sits inside the
+	// window without moving it.
+	revisionsBefore, err := evmAllowlistRevisions(ctx, c.deps.DB, networks)
+	if err != nil {
+		return err
+	}
 	// Testnet auto-seeds the per-network canonical config (identity, allowlist
 	// revision, native asset, confirmation policy). Mainnet is deliberately left
 	// to an explicit, audited operator provisioning step — those rows are the
@@ -476,7 +496,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
 	}
-	sweepWorker, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
+	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
 	if err != nil {
 		return err
 	}
@@ -497,12 +517,44 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		}
 		withdrawalWorker = worker
 	}
+	revisionsAfter, err := evmAllowlistRevisions(ctx, c.deps.DB, networks)
+	if err != nil {
+		return err
+	}
+	pinned := make(map[uuid.UUID]int64, len(revisionsAfter))
+	for networkID, after := range revisionsAfter {
+		revision, err := pinAssetRevision(
+			"EVM network "+networkID.String(), revisionsBefore[networkID], after)
+		if err != nil {
+			return err
+		}
+		pinned[networkID] = revision
+	}
+
 	c.bundle = bundle
 	c.withdrawalWorker = withdrawalWorker
 	c.sweepWorker = sweepWorker
+	c.sweepNetworkIDs = sweepNetworkIDs
+	c.assetRevisions = pinned
 
 	applog.L().Info("canonical EVM runtime provisioned", "networks", len(networks))
 	return nil
+}
+
+// evmAllowlistRevisions reads the activated allowlist revision of every
+// canonical network this process is composing.
+func evmAllowlistRevisions(
+	ctx context.Context, db *gorm.DB, networks []evmruntime.Network,
+) (map[uuid.UUID]int64, error) {
+	revisions := make(map[uuid.UUID]int64, len(networks))
+	for _, network := range networks {
+		revision, err := newestActivatedAllowlistRevision(ctx, db, network.BlockchainID)
+		if err != nil {
+			return nil, err
+		}
+		revisions[network.BlockchainID] = revision
+	}
+	return revisions, nil
 }
 
 // refuseMainnetEVMOutboundWithoutSweep keeps mainnet withdrawals closed unless a
@@ -564,7 +616,13 @@ func (router evmSweepSignerRouter) ResolveSourceSigner(
 }
 
 // buildSweepWorker composes the durable EVM consolidation lane. It returns
-// (nil, nil) when EVM_SWEEP_ENABLED is unset, which is the default.
+// (nil, nil, nil) when EVM_SWEEP_ENABLED is unset, which is the default.
+//
+// The second return value is the set of networks the worker actually took. It
+// is returned rather than inferred because it is NOT the configured set and not
+// the bundle's: a network whose lane cannot compose is skipped so it does not
+// suppress the others, and the public sweep capability must name the survivors
+// exactly.
 //
 // Unlike the withdrawal worker it has no mainnet requirement of its own: a
 // deployment that never sweeps leaves balances sitting on deposit addresses,
@@ -575,22 +633,23 @@ func (router evmSweepSignerRouter) ResolveSourceSigner(
 func (c *evmChain) buildSweepWorker(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
-) (*evmsweep.SweepWorker, error) {
+) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
 	policies, enabled, err := c.cfg.Sweep.resolve()
 	if err != nil {
-		return nil, fmt.Errorf("resolve EVM sweep configuration: %w", err)
+		return nil, nil, fmt.Errorf("resolve EVM sweep configuration: %w", err)
 	}
 	if !enabled {
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, err := evmsweep.NewStore(c.deps.DB, policies)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	managers := c.registry.GetEVMManagers()
 	resolvers := make(map[uuid.UUID]evmsweep.SourceSignerResolver, len(managers))
 	networks := make([]evmsweep.SweepWorkerNetwork, 0, len(managers))
+	composed := make(map[uuid.UUID]struct{}, len(managers))
 	// One misconfigured network must not take the others' lane down with it: a
 	// single unready dynamic chain used to make buildSweepWorker refuse, which
 	// suppressed sweeping for Ethereum and BSC too. A skipped chain is logged at
@@ -655,10 +714,11 @@ func (c *evmChain) buildSweepWorker(
 			continue
 		}
 		networks = append(networks, network)
+		composed[blockchainID] = struct{}{}
 
 		if err := c.admitOrAssertEVMSweepAssets(
 			ctx, blockchainID, policies.EIP155AssetKeys(chainID)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -674,7 +734,7 @@ func (c *evmChain) buildSweepWorker(
 		for _, chainID := range chainIDs {
 			reasons = append(reasons, fmt.Sprintf("chain %d: %s", chainID, skipped[chainID]))
 		}
-		return nil, fmt.Errorf(
+		return nil, nil, fmt.Errorf(
 			"EVM sweeping is enabled but no network could compose its lane, so it "+
 				"would consolidate nothing and report success: %s",
 			strings.Join(reasons, "; "))
@@ -683,10 +743,14 @@ func (c *evmChain) buildSweepWorker(
 	executions, err := evmsweep.NewExecutionStore(
 		c.deps.DB, policies, evmSweepSignerRouter{resolvers: resolvers})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return evmsweep.NewSweepWorker(
+	worker, err := evmsweep.NewSweepWorker(
 		executions, store, c.sweepTaskConfig().WorkerConfig(), networks)
+	if err != nil {
+		return nil, nil, err
+	}
+	return worker, composed, nil
 }
 
 // sweepTaskConfig is the one place the lane's schedule is derived, so Tasks and
@@ -877,16 +941,16 @@ func assertEVMPolicyAssetsSweepable(
 // withdrawals are also enabled, refuseMainnetEVMOutboundWithoutSweep still
 // refuses the start, because THAT combination strands customer payouts.
 func resolveEVMSweepWorker(
-	worker *evmsweep.SweepWorker, err error,
-) (*evmsweep.SweepWorker, error) {
+	worker *evmsweep.SweepWorker, networkIDs map[uuid.UUID]struct{}, err error,
+) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
 	if errors.Is(err, errEVMSweepAwaitingOperator) {
 		applog.L().Error("EVM sweep lane not composed", "error", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("compose canonical EVM sweep worker: %w", err)
+		return nil, nil, fmt.Errorf("compose canonical EVM sweep worker: %w", err)
 	}
-	return worker, nil
+	return worker, networkIDs, nil
 }
 
 // admitEVMSweepAssets turns EVM_SWEEP_ENABLED into the database admission the
@@ -983,7 +1047,20 @@ func (c *evmChain) ActivationHook() walletallocation.ActivationHook {
 }
 
 // PublicAssetCapabilities exposes only the asset workflows backed by the
-// provisioned canonical runtime.
+// provisioned canonical runtime, per NETWORK.
+//
+// Sweeping is the reason this is not one answer for the whole chain family. One
+// evmChain composes many networks and buildSweepWorker deliberately skips a
+// network whose lane cannot compose — a missing fee policy, an unwired node, a
+// signer it cannot derive — so that one misconfigured dynamic chain does not
+// stop Ethereum and BSC consolidating. A capability that reported
+// `c.sweepWorker != nil` for every network in the bundle therefore advertised
+// consolidation for exactly the networks that were skipped: the lane's own
+// selectors never see them, so their deposits accumulate unswept while the API
+// says otherwise.
+//
+// The allowlist revision is per network for the same reason: each has its own
+// revision sequence, and an admission on one network must not close another.
 func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil || !c.bundle.Ready() {
 		return nil
@@ -991,6 +1068,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 	networkIDs := c.bundle.NetworkIDs()
 	capabilities := make([]repositories.RuntimeAssetCapability, 0, len(networkIDs)*2)
 	for _, networkID := range networkIDs {
+		_, sweeping := c.sweepNetworkIDs[networkID]
 		for _, standard := range []models.AssetStandard{
 			models.AssetStandardNative,
 			models.AssetStandardEVMERC20,
@@ -998,9 +1076,10 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 			capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 				NetworkID:         networkID,
 				Standard:          standard,
+				AllowlistRevision: c.assetRevisions[networkID],
 				DepositEnabled:    true,
 				WithdrawalEnabled: c.withdrawalWorker != nil,
-				SweepEnabled:      c.sweepWorker != nil,
+				SweepEnabled:      c.sweepWorker != nil && sweeping,
 			})
 		}
 	}

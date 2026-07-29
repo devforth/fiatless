@@ -34,9 +34,31 @@ import (
 // command is project-scoped.
 var admissionProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
+// admissionRevision is the allowlist revision seedAdmissionNetwork writes on
+// both the revision row and the asset state. The capability must name the same
+// one: a process pinned to any other revision cannot decode the asset, and the
+// store refuses it — which is what asset_revision_pin_test.go proves against a
+// real Provision.
+const admissionRevision = int64(1)
+
 // admissionChain is one chain module observed in the three states a replica can
 // actually be in: before Provision, provisioned deposit-only (which is what the
 // A0 mainnet containment refusals leave behind), and fully composed.
+//
+// # SCOPE, stated because the goal document is strict about it
+//
+// The composed and deposit-only chains here are STRUCT LITERALS with injected
+// pointers and an injected pinned revision. What this file proves is the
+// intersection the public store performs — runtime capability AND persisted
+// chain_asset_states, across four address families and both money commands. It
+// proves nothing about whether a startup ever produces those pointers.
+//
+// Reachability for XRPL is proved through real envconfig -> Init -> Provision in
+// xrpl_issued_capability_test.go and asset_revision_pin_test.go, and for Bitcoin
+// in bitcoin_capability_test.go. Tron and Solana have no equivalent here yet:
+// this package has no fake for Tron's gRPC node or for the Solana RPC surface
+// canonical provisioning reads, so their rows remain literals. That is a known
+// gap in R0's item 5, not a claim that these rows are reachability evidence.
 type admissionChain struct {
 	name        string
 	chainCode   string
@@ -62,10 +84,14 @@ func admissionChains() []admissionChain {
 			decimals:  6, addressType: "tron_base58check",
 			destination: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 			bare:        &tronChain{cfg: tronConfig{Mode: testnet}},
-			depositOnly: &tronChain{cfg: tronConfig{Mode: testnet}, bundle: &tronruntime.Bundle{}},
+			depositOnly: &tronChain{
+				cfg: tronConfig{Mode: testnet}, bundle: &tronruntime.Bundle{},
+				assetRevision: admissionRevision,
+			},
 			composed: &tronChain{
 				cfg: tronConfig{Mode: testnet}, bundle: &tronruntime.Bundle{},
 				withdrawalWorker: &tronoutbound.Worker{},
+				assetRevision:    admissionRevision,
 			},
 		},
 		{
@@ -75,10 +101,14 @@ func admissionChains() []admissionChain {
 			decimals:  9, addressType: "solana_base58",
 			destination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 			bare:        &solanaChain{cfg: solanaConfig{Mode: testnet}},
-			depositOnly: &solanaChain{cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{}},
+			depositOnly: &solanaChain{
+				cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{},
+				assetRevision: admissionRevision,
+			},
 			composed: &solanaChain{
 				cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{},
 				withdrawalWorker: &solanaoutbound.Worker{},
+				assetRevision:    admissionRevision,
 			},
 		},
 		{
@@ -88,10 +118,14 @@ func admissionChains() []admissionChain {
 			decimals:  6, addressType: "xrpl_classic",
 			destination: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
 			bare:        &xrplChain{cfg: xrplConfig{Mode: testnet}},
-			depositOnly: &xrplChain{cfg: xrplConfig{Mode: testnet}, bundle: &xrplruntime.Bundle{}},
+			depositOnly: &xrplChain{
+				cfg: xrplConfig{Mode: testnet}, bundle: &xrplruntime.Bundle{},
+				assetRevision: admissionRevision,
+			},
 			composed: &xrplChain{
 				cfg: xrplConfig{Mode: testnet}, bundle: &xrplruntime.Bundle{},
 				withdrawalWorker: &xrploutbound.Worker{},
+				assetRevision:    admissionRevision,
 			},
 		},
 		{
@@ -103,11 +137,12 @@ func admissionChains() []admissionChain {
 			bare:        &bitcoinChain{cfg: bitcoinConfig{Mode: testnet}},
 			depositOnly: &bitcoinChain{
 				cfg: bitcoinConfig{Mode: testnet}, bundle: &bitcoinruntime.Bundle{},
-				ingester: &bitcoinutxo.Ingester{},
+				ingester: &bitcoinutxo.Ingester{}, assetRevision: admissionRevision,
 			},
 			composed: &bitcoinChain{
 				cfg: bitcoinConfig{Mode: testnet}, bundle: &bitcoinruntime.Bundle{},
 				ingester: &bitcoinutxo.Ingester{}, withdrawalWorker: &bitcoinoutbound.Worker{},
+				assetRevision: admissionRevision,
 			},
 		},
 	}
@@ -196,32 +231,49 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 
 // TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches.
 //
-// This test used to assert deposit-only, because solanaoutbound's claim query
-// selected asset.standard = 'native' alone and advertising SPL withdrawals
-// would have admitted money no lane could claim. That query now reads
-// `standard IN ('native','solana_spl')` and the signer builds TransferChecked,
-// so the capability follows the lane: withdrawals are advertised exactly when
-// this replica composed a worker that can execute them.
+// SPL sits on both sides of the line, and the two halves are decided by
+// different facts.
 //
-// The direction that matters has not changed — the capability must never
-// promise more than the lane delivers — only which side of it SPL sits on.
+// WITHDRAWAL is advertised: solanaoutbound's claim query reads
+// `standard IN ('native','solana_spl')` and the signer builds TransferChecked,
+// so a composed worker pays an SPL token out exactly as it pays SOL. Leaving it
+// off would make the whole path unreachable — admission ANDs this capability
+// with the database flag, and CreateQueuedWithdrawal is the only writer of
+// withdrawals rows.
+//
+// DEPOSIT is not. An SPL balance lives in an associated token account that must
+// exist and be rent-funded before a transfer can land, and nothing in this
+// process creates one for a deposit wallet: allocation derives the owner address
+// and stops. Advertising the deposit hands the merchant an address the cluster
+// will reject every payment to. R6 builds that activation path; until it exists,
+// this is the honest answer, and Token-2022 stays unadvertised entirely.
+//
+// SCOPE: this injects a bundle and a worker, so it checks the MAPPING from
+// composed state to published capability. See the file comment above.
 func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	chain := &solanaChain{
 		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
-		withdrawalWorker: &solanaoutbound.Worker{},
+		withdrawalWorker: &solanaoutbound.Worker{}, assetRevision: admissionRevision,
 	}
 	found := false
 	for _, capability := range chain.PublicAssetCapabilities() {
+		if capability.Standard == models.AssetStandardSolanaToken2022 {
+			t.Fatal("Solana advertised Token-2022 before R6 completed its profile")
+		}
 		if capability.Standard != models.AssetStandardSolanaSPL {
 			continue
 		}
 		found = true
-		if !capability.DepositEnabled || !capability.WithdrawalEnabled {
-			t.Fatalf("SPL capability = %#v, want deposit and withdrawal with a composed worker", capability)
+		if capability.DepositEnabled {
+			t.Fatal("Solana advertised an SPL deposit with no associated-token-account " +
+				"activation path; every payment to that address would be rejected")
+		}
+		if !capability.WithdrawalEnabled {
+			t.Fatalf("SPL capability = %#v, want withdrawal with a composed worker", capability)
 		}
 	}
 	if !found {
-		t.Fatal("Solana advertised no SPL capability; every SPL deposit wallet would be refused")
+		t.Fatal("Solana advertised no SPL capability; every SPL withdrawal would be refused")
 	}
 }
 

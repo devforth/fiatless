@@ -92,8 +92,13 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		[]uuid.UUID{fixture.blockchainID},
 		map[uuid.UUID]string{fixture.blockchainID: "evm_hex"},
 		[]repositories.RuntimeAssetCapability{{
-			NetworkID:         fixture.blockchainID,
-			Standard:          models.AssetStandardNative,
+			NetworkID: fixture.blockchainID,
+			Standard:  models.AssetStandardNative,
+			// The revision this "process" is pinned to. A capability without one
+			// is refused at construction, because a store that does not know
+			// which revision its loaders read cannot tell an asset admitted
+			// after startup from one it is actually serving.
+			AllowlistRevision: 1,
 			WithdrawalEnabled: true,
 		}},
 	)

@@ -131,7 +131,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 			"longer proves this composition is what opens the gate", admitted)
 	}
 
-	worker, err := chain.buildSweepWorker(
+	worker, _, err := chain.buildSweepWorker(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("a fresh testnet deployment could not compose the sweep lane: %v", err)
@@ -173,7 +173,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 func TestEVMSweepMainnetRequiresProvisionedAdmission(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 
-	worker, err := chain.buildSweepWorker(
+	worker, _, err := chain.buildSweepWorker(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err == nil {
 		t.Fatal("mainnet composed a sweep lane over unadmitted assets")
@@ -197,13 +197,18 @@ func TestEVMSweepMainnetRequiresProvisionedAdmission(t *testing.T) {
 	// And it costs the chain nothing else: deposits, ingestion and confirmation
 	// keep running, because the operator can open this gate in one command
 	// without a redeploy.
-	resolved, err := resolveEVMSweepWorker(
+	resolved, resolvedNetworks, err := resolveEVMSweepWorker(
 		chain.buildSweepWorker(context.Background(), evmSweepCompositionFeePolicies()))
 	if err != nil {
 		t.Fatalf("an unadmitted mainnet asset aborted the whole chain: %v", err)
 	}
 	if resolved != nil {
 		t.Fatal("the downgraded composition still produced a sweep worker")
+	}
+	// And it advertises no network either: a surviving network set with no worker
+	// would publish sweep capabilities for a lane that does not exist.
+	if len(resolvedNetworks) != 0 {
+		t.Fatalf("the downgraded composition kept %d sweep networks", len(resolvedNetworks))
 	}
 }
 
@@ -227,7 +232,7 @@ func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	if admitted := evmSweepAdmittedAssets(t, db, blockchainID); admitted != 1 {
 		t.Fatalf("the operator command admitted %d sweepable assets, want 1", admitted)
 	}
-	worker, err := chain.buildSweepWorker(
+	worker, _, err := chain.buildSweepWorker(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("mainnet refused a lane over an operator-admitted asset: %v", err)
@@ -321,7 +326,7 @@ func TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted(t *testing.T) {
 				"unrelated-asset case this test exists for", admitted)
 		}
 
-		worker, err := chain.buildSweepWorker(
+		worker, _, err := chain.buildSweepWorker(
 			context.Background(), evmSweepCompositionFeePolicies())
 		if err == nil {
 			t.Fatal("an unadmitted policy asset composed a sweep lane")
@@ -345,7 +350,7 @@ func TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted(t *testing.T) {
 			validEVMSweepPolicyJSON(
 				evmSweepCompositionChainID, unadmittedEVMSweepAssetKey) + "]")
 
-		worker, err := chain.buildSweepWorker(
+		worker, _, err := chain.buildSweepWorker(
 			context.Background(), evmSweepCompositionFeePolicies())
 		if err == nil {
 			t.Fatal("an unadmitted policy asset composed a sweep lane")
@@ -369,7 +374,7 @@ func TestEVMSweepRefusesAPolicyAssetThatIsNotAdmitted(t *testing.T) {
 func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 
-	_, err := chain.buildSweepWorker(context.Background(), nil)
+	_, _, err := chain.buildSweepWorker(context.Background(), nil)
 	if err == nil {
 		t.Fatal("a sweep lane composed with no fee policy")
 	}
@@ -385,7 +390,7 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 	chain.cfg.Sweep = evmSweepConfig{PollInterval: 30 * time.Second}
 
-	worker, err := chain.buildSweepWorker(
+	worker, _, err := chain.buildSweepWorker(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("disabled sweeping must compose cleanly, got %v", err)
@@ -425,7 +430,7 @@ func dynamicSweepResolverForTest(
 // refused rather than returned empty. A sweep worker with no networks runs its
 // full schedule, consolidates nothing, and reports success.
 func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
-	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
+	chain, _, readyID := evmSweepCompositionFixture(t, config.ModeTestnet)
 
 	// A second chain the registry knows about and nothing else does: no node
 	// client, no fee policy, no signer.
@@ -435,7 +440,7 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 		t.Fatalf("register the unready manager: %v", err)
 	}
 
-	worker, err := chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
+	worker, sweeping, err := chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("one unready network suppressed the whole sweep lane: %v", err)
 	}
@@ -443,10 +448,27 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 		t.Fatal("no sweep worker composed although a ready network existed")
 	}
 
+	// The surviving set is what the public capability is published from. Before
+	// it existed the capability read `c.sweepWorker != nil` for every network in
+	// the bundle, so the skipped chain — the one whose lane does not exist —
+	// advertised consolidation while its deposits accumulated unswept. The
+	// asymmetry was invisible: the lane's own selectors never name that network,
+	// so nothing failed and nothing logged.
+	if _, ok := sweeping[readyID]; !ok {
+		t.Fatalf("the network that composed a lane is missing from the sweep set %v", sweeping)
+	}
+	if _, ok := sweeping[unreadyManager.blockchainID]; ok {
+		t.Fatal("a skipped network is advertised as sweeping; its deposits would " +
+			"accumulate while the API says they are being consolidated")
+	}
+	if len(sweeping) != 1 {
+		t.Fatalf("sweep networks = %d, want exactly the one that composed", len(sweeping))
+	}
+
 	// And with the ready network's node removed, nothing can compose — which
 	// must be a refusal, not an empty worker.
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)
-	if _, err := chain.buildSweepWorker(
+	if _, _, err := chain.buildSweepWorker(
 		t.Context(), evmSweepCompositionFeePolicies()); err == nil {
 		t.Fatal("a sweep worker with no networks was composed instead of refused")
 	}

@@ -13,6 +13,7 @@ package chains
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -172,6 +173,79 @@ type ActivationHookProvider interface {
 // persisted chain_asset_states so either side can disable money admission.
 type PublicAssetCapabilityProvider interface {
 	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
+}
+
+// newestActivatedAllowlistRevision reads the revision every runtime asset
+// loader in this process would select for one network right now.
+//
+// The predicate is not this function's own: it is the one
+// chainsync/runtimeassets.Load selects a snapshot with and
+// chainsync/provisioning.AdoptAllowlistRevision re-points live state to — the
+// newest revision already activated by the DATABASE clock. Reading it here with
+// the app clock would let startup pin a revision no loader can see.
+//
+// Zero means the network has no activated revision at all, which is the state a
+// fresh deployment provisions from rather than an error.
+func newestActivatedAllowlistRevision(
+	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID,
+) (int64, error) {
+	if db == nil || blockchainID == uuid.Nil {
+		return 0, errors.New("reading an allowlist revision requires a database and network")
+	}
+	var revision int64
+	if err := db.WithContext(ctx).Raw(`
+		SELECT COALESCE(max(revision), 0)
+		  FROM asset_allowlist_revisions
+		 WHERE blockchain_id = ? AND activated_at <= CURRENT_TIMESTAMP
+	`, blockchainID).Scan(&revision).Error; err != nil {
+		return 0, fmt.Errorf("read the activated allowlist revision for %s: %w", blockchainID, err)
+	}
+	return revision, nil
+}
+
+// pinAssetRevision reports the one immutable allowlist revision a chain may
+// publish to the public API for a network, from the revision read before and
+// after that chain composed its loaders.
+//
+// # Why a process publishes a revision at all
+//
+// Admitting an asset publishes a superseding revision and adopts it: every
+// chain_asset_states row on the network moves to N+1 in the same transaction.
+// A process that composed its decoders from N cannot see the new asset — not in
+// live parsing, not in bounded history, and not in the outbound or consolidation
+// selectors, which require an item's revision to equal the newest activated one.
+// Enabling that asset while this process runs would therefore advertise a
+// deposit address nothing here decodes and queue payouts nothing here claims.
+// Publishing the pinned revision, and refusing any asset whose state has moved
+// past it, is what makes enablement wait for a controlled restart instead.
+//
+// # Why two reads
+//
+// Every loader a chain composes — live, history, withdrawal, consolidation —
+// selects between these two, so an unchanged pair proves they all pinned the
+// revision returned. A changed pair means an admission activated mid-startup and
+// this process is split across two revisions; there is no safe half to continue
+// from, so composition refuses and the operator restarts into one of them.
+//
+// The single exception is a network that had NO activated revision when
+// composition began: its own runtime seeds the first one, and an asset cannot be
+// admitted onto a network that has no revision to supersede, so 0 -> N is this
+// process's own seeding rather than a concurrent publisher.
+func pinAssetRevision(chainName string, before, after int64) (int64, error) {
+	if after <= 0 {
+		return 0, fmt.Errorf(
+			"%s composed a canonical runtime with no activated allowlist revision, so "+
+				"it can publish no asset capability", chainName)
+	}
+	if before != 0 && before != after {
+		return 0, fmt.Errorf(
+			"%s composed its loaders across allowlist revisions %d and %d: an asset "+
+				"admission activated during startup, so some of this process's decoders "+
+				"are pinned to %d and some to %d and the public API would advertise a "+
+				"revision no single worker is on. Restart this process",
+			chainName, before, after, before, after)
+	}
+	return after, nil
 }
 
 // CollectPublicAssetCapabilities validates ownership and overlap once while

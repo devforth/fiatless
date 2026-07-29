@@ -183,12 +183,34 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 		capabilities = append(capabilities, repositories.RuntimeAssetCapability{
 			NetworkID:         asset.NetworkID,
 			Standard:          asset.Standard,
+			AllowlistRevision: testPinnedAllowlistRevision(t, db, asset.NetworkID),
 			DepositEnabled:    true,
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
 		})
 	}
 	return capabilities
+}
+
+// testPinnedAllowlistRevision stands in for the revision a chain module pins at
+// Provision: the one its assets are actually at. A store built with any other
+// number refuses every command on the network, which is the gate working — see
+// TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision.
+func testPinnedAllowlistRevision(t *testing.T, db *gorm.DB, networkID uuid.UUID) int64 {
+	t.Helper()
+	var revision int64
+	if err := db.Raw(`
+		SELECT COALESCE(max(allowlist_revision), 0)
+		  FROM chain_asset_states WHERE blockchain_id = ?
+	`, networkID).Scan(&revision).Error; err != nil {
+		t.Fatalf("read the pinned allowlist revision: %v", err)
+	}
+	if revision <= 0 {
+		// A fixture with no asset state has no asset to admit either, so any
+		// positive revision serves; 1 is what canonical provisioning seeds.
+		return 1
+	}
+	return revision
 }
 
 func externalClaim(label string) repositories.IdempotencyClaim {

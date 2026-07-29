@@ -28,11 +28,11 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		[]repositories.RuntimeAssetCapability{
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-				DepositEnabled: true, WithdrawalEnabled: true,
+				AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
 			},
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
-				DepositEnabled: true, WithdrawalEnabled: true,
+				AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
 			},
 		},
 	)
@@ -124,7 +124,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	runtime := []repositories.RuntimeAssetCapability{{
 		NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
-		DepositEnabled: true, WithdrawalEnabled: true,
+		AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
 	}}
 	enabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
@@ -185,6 +185,119 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		t.Fatalf("withdrawal replay after runtime disable = %#v, %v", withdrawalReplay, err)
 	}
 	assertCommandArtifactCounts(t, db, before)
+}
+
+// TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision is the store half
+// of R0's revision-exactness rule.
+//
+// Admitting an asset publishes a superseding allowlist revision and adopts it
+// onto every chain_asset_states row on the network in the same transaction. A
+// process that started before it has all four of its loaders — live, history,
+// withdrawal, consolidation — pinned to the old one, and every downstream
+// selector requires an item's revision to equal the newest activated one. So a
+// deposit wallet handed out here is an address nothing in this process decodes,
+// and a withdrawal created here is one no worker of this process can ever claim:
+// it sits queued holding a reservation forever. Both are silent.
+//
+// The capability therefore carries the pinned revision and the store compares
+// it, per asset, on both money commands.
+func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+
+	// A second revision is published and adopted, exactly as admitting an asset
+	// does: the revision row first (chain_asset_states carries a foreign key
+	// into it), then every asset state on the network moves onto it.
+	if err := db.Exec(`
+		INSERT INTO asset_allowlist_revisions (
+			blockchain_id, revision, manifest, asset_count, content_hash,
+			created_by, activated_at, created_at
+		) VALUES (?, 2, '[]'::jsonb, 0, 'sha256:revision-gate', 'revision-gate-test',
+			clock_timestamp(), clock_timestamp())
+	`, fixture.NetworkID).Error; err != nil {
+		t.Fatalf("publish the superseding revision: %v", err)
+	}
+	if err := db.Exec(`
+		UPDATE chain_asset_states SET allowlist_revision = 2, updated_at = clock_timestamp()
+		 WHERE chain_asset_id = ?`, fixture.AssetID).Error; err != nil {
+		t.Fatalf("adopt the superseding revision: %v", err)
+	}
+	store, err := repositories.NewExternalAPIStore(
+		repositories.NewSQLBlockchainRepository(db),
+		[]uuid.UUID{fixture.NetworkID},
+		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		[]repositories.RuntimeAssetCapability{{
+			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
+			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+		}},
+	)
+	if err != nil {
+		t.Fatalf("construct the pinned external API store: %v", err)
+	}
+
+	before := commandArtifactCounts(t, db)
+	_, err = store.CreateQueuedDepositWallet(
+		context.Background(), defaultExternalProjectID,
+		externalClaim("stale-revision-wallet-"+uuid.NewString()),
+		repositories.CreateDepositWalletParams{
+			NetworkID: fixture.NetworkID, ExternalID: "stale-revision",
+			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
+		})
+	if !errors.Is(err, repositories.ErrAssetUnavailable) {
+		t.Fatalf("deposit at a superseded revision = %v, want ErrAssetUnavailable", err)
+	}
+	_, err = store.CreateQueuedWithdrawal(
+		context.Background(), defaultExternalProjectID,
+		externalClaim("stale-revision-withdrawal-"+uuid.NewString()),
+		repositories.CreateWithdrawalParams{
+			AssetID: fixture.AssetID, Amount: ledger.MustParseExactAmount("1"),
+			DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
+			DestinationType:    "address", FeePolicy: "normal",
+			RequestedBy: "revision-gate-test",
+		})
+	if !errors.Is(err, repositories.ErrAssetUnavailable) {
+		t.Fatalf("withdrawal at a superseded revision = %v, want ErrAssetUnavailable", err)
+	}
+	assertCommandArtifactCounts(t, db, before)
+
+	// The same store, pinned to the revision the asset is actually at, admits
+	// both. Without this half the gate would be indistinguishable from a
+	// capability that can never open.
+	pinned, err := repositories.NewExternalAPIStore(
+		repositories.NewSQLBlockchainRepository(db),
+		[]uuid.UUID{fixture.NetworkID},
+		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		[]repositories.RuntimeAssetCapability{{
+			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
+			AllowlistRevision: 2, DepositEnabled: true, WithdrawalEnabled: true,
+		}},
+	)
+	if err != nil {
+		t.Fatalf("construct the restarted external API store: %v", err)
+	}
+	if _, err := pinned.CreateQueuedDepositWallet(
+		context.Background(), defaultExternalProjectID,
+		externalClaim("current-revision-wallet-"+uuid.NewString()),
+		repositories.CreateDepositWalletParams{
+			NetworkID: fixture.NetworkID, ExternalID: "current-revision",
+			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
+		}); err != nil {
+		t.Fatalf("a store pinned to the asset's own revision refused it: %v", err)
+	}
+
+	// And a capability that names no revision is refused where it is built,
+	// rather than silently closing the network at request time.
+	if _, err := repositories.NewExternalAPIStore(
+		repositories.NewSQLBlockchainRepository(db),
+		[]uuid.UUID{fixture.NetworkID},
+		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		[]repositories.RuntimeAssetCapability{{
+			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
+			DepositEnabled: true,
+		}},
+	); err == nil {
+		t.Fatal("a runtime capability with no pinned allowlist revision was accepted")
+	}
 }
 
 func seedRuntimeCapabilityStandards(

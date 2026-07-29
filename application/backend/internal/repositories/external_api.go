@@ -47,8 +47,18 @@ type SQLExternalAPIStore struct {
 // exact network and asset standard. Persisted chain_asset_states remain
 // necessary, but cannot advertise a workflow that this process did not compose.
 type RuntimeAssetCapability struct {
-	NetworkID         uuid.UUID
-	Standard          models.AssetStandard
+	NetworkID uuid.UUID
+	Standard  models.AssetStandard
+	// AllowlistRevision is the immutable revision the composing process pinned
+	// every one of this network's decoders to. It makes the capability
+	// ASSET-exact rather than merely standard-exact: an asset admitted after
+	// this process started carries a newer revision on its chain_asset_states
+	// row — adoption moves every row on the network in the admitting
+	// transaction — and no worker here can decode, settle, pay out or
+	// consolidate it. Enabling such an asset therefore stays unavailable until a
+	// controlled restart pins the new revision, instead of promising a deposit
+	// address nothing here reads.
+	AllowlistRevision int64
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
@@ -102,6 +112,16 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		}
 		if _, ok := enabledSet[capability.NetworkID]; !ok {
 			return nil, fmt.Errorf("runtime asset capability references disabled network %s", capability.NetworkID)
+		}
+		// No revision, no money. A zero here would compare unequal to every
+		// asset's own revision and close the network — fail-closed, but as an
+		// accident rather than a decision, and unreadable when it happened. The
+		// composing chain module knows the revision it pinned; refusing to
+		// construct the store without it keeps the answer where it is known.
+		if capability.AllowlistRevision <= 0 {
+			return nil, fmt.Errorf(
+				"runtime asset capability for network %s standard %s names no pinned "+
+					"allowlist revision", capability.NetworkID, capability.Standard)
 		}
 		key := runtimeAssetCapabilityKey{networkID: capability.NetworkID, standard: capability.Standard}
 		if _, duplicate := assetCapabilities[key]; duplicate {
@@ -491,6 +511,24 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, projectID uuid.UUI
 			networkID: records[i].NetworkID,
 			standard:  records[i].Standard,
 		}]
+		// This listing is where the API ADVERTISES a capability, and the two
+		// commands that act on one — CreateQueuedDepositWallet and
+		// CreateQueuedWithdrawal — refuse any asset whose state has moved past
+		// the revision this process pinned. Publishing the persisted flags for
+		// such an asset would advertise a deposit address and a payout that
+		// every command then refuses: adoption moves EVERY row on the network in
+		// the admitting transaction, so between an operator's enable and the
+		// controlled restart that is the whole network, native included.
+		//
+		// A missing capability leaves the zero value here, whose revision is 0
+		// and equals no asset's, so an unknown standard fails closed on this
+		// branch rather than on the intersection below.
+		if records[i].AllowlistRevision != capability.AllowlistRevision {
+			records[i].DepositEnabled = false
+			records[i].WithdrawEnabled = false
+			records[i].SweepEnabled = false
+			continue
+		}
 		records[i].DepositEnabled = records[i].DepositEnabled && capability.DepositEnabled
 		records[i].WithdrawEnabled = records[i].WithdrawEnabled && capability.WithdrawalEnabled
 		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled
@@ -1618,11 +1656,22 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 		return nil, fmt.Errorf("%w: one or more deposit assets", ErrAssetUnavailable)
 	}
 	for _, row := range rows {
-		if !runtimeCapabilities[runtimeAssetCapabilityKey{
+		capability := runtimeCapabilities[runtimeAssetCapabilityKey{
 			networkID: networkID,
 			standard:  row.Standard,
-		}].DepositEnabled {
+		}]
+		if !capability.DepositEnabled {
 			return nil, fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
+		}
+		// Asset-exact, not standard-exact. An asset admitted since this process
+		// composed carries the superseding revision, and none of this process's
+		// decoders can see it — the deposit address would be handed out and
+		// every payment to it ignored. Enablement waits for the restart that
+		// pins the new revision.
+		if row.AllowlistRevision != capability.AllowlistRevision {
+			return nil, fmt.Errorf(
+				"%w: deposit asset runtime is pinned to allowlist revision %d, asset is at %d",
+				ErrAssetUnavailable, capability.AllowlistRevision, row.AllowlistRevision)
 		}
 		revisions[row.ID] = row.AllowlistRevision
 	}
@@ -1659,11 +1708,21 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	if result.RowsAffected == 0 {
 		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset", ErrAssetUnavailable)
 	}
-	if !runtimeCapabilities[runtimeAssetCapabilityKey{
+	capability := runtimeCapabilities[runtimeAssetCapabilityKey{
 		networkID: asset.NetworkID,
 		standard:  asset.Standard,
-	}].WithdrawalEnabled {
+	}]
+	if !capability.WithdrawalEnabled {
 		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrAssetUnavailable)
+	}
+	// The outbound selectors require a withdrawal's revision to equal the newest
+	// activated one AND the network checkpoint's. A withdrawal created at a
+	// revision this process is not pinned to is one no worker of this process can
+	// ever claim: it would sit queued, holding a reservation, indefinitely.
+	if asset.AllowlistRevision != capability.AllowlistRevision {
+		return withdrawalAsset{}, fmt.Errorf(
+			"%w: withdrawal asset runtime is pinned to allowlist revision %d, asset is at %d",
+			ErrAssetUnavailable, capability.AllowlistRevision, asset.AllowlistRevision)
 	}
 	return asset, nil
 }
