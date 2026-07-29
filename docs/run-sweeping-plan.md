@@ -1,3 +1,21 @@
+> **SUPERSEDED — this describes endpoints that no longer exist, and a feature
+> deliberately out of v1.**
+>
+> `POST /api/v1/tron/start-sweeping` and
+> `POST /api/v1/ethereum/{chain_id}/start-sweeping` were removed: they were
+> merchant-facing sweep controls, and ADR 0003 keeps sweep control out of the
+> v1 public API on purpose. There is a test asserting the Tron route is neither
+> mounted nor classified, and the runtime/OpenAPI parity test asserts neither
+> side carries a sweep route, so parity cannot quietly restore one.
+>
+> Sweeping today is an internal lane driven by scheduled workers, per chain,
+> enabled per asset by the audited `fiatless enable-asset -sweep` command.
+> Operator visibility lives in the console's read-only resources and in the
+> lane-backlog alerts; there is no button that starts a sweep.
+>
+> Kept because the UX intent may return after v1. Read it as an idea, not as a
+> description of this system.
+
 # Plan: "Run Sweeping" button on the AdminForth Sweeping Sessions page
 
 ## 1. Goal & desired UX
