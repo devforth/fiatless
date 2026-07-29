@@ -19,6 +19,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 )
@@ -34,13 +35,24 @@ const evmSepoliaChainID = 11155111
 // invented hash would be ignored and the frozen boundary would never match what
 // the indexer is asked to confirm.
 func evmCompositionHeader(number int64) *types.Header {
+	return evmCompositionHeaderFor(evmSepoliaChainID, number)
+}
+
+// evmCompositionHeaderFor gives every chain its own block hashes by mixing the
+// chain id into the state root.
+//
+// Two networks serving byte-identical headers would make a cross-chain mix-up
+// invisible: the boundary Provision froze on one chain would verify against the
+// other chain's indexer answer, and the fixture would agree with a composition
+// that had confused them.
+func evmCompositionHeaderFor(chainID, number int64) *types.Header {
 	parent := common.Hash{}
 	if number > 0 {
-		parent = evmCompositionHeader(number - 1).Hash()
+		parent = evmCompositionHeaderFor(chainID, number-1).Hash()
 	}
 	return &types.Header{
 		ParentHash: parent, UncleHash: types.EmptyUncleHash,
-		Root: common.HexToHash("0x01"), TxHash: types.EmptyTxsHash,
+		Root: common.BigToHash(big.NewInt(chainID)), TxHash: types.EmptyTxsHash,
 		ReceiptHash: types.EmptyReceiptsHash,
 		Difficulty:  big.NewInt(0), Number: big.NewInt(number),
 		GasLimit: 30_000_000, GasUsed: 0,
@@ -54,10 +66,17 @@ func evmCompositionHeader(number int64) *types.Header {
 // chain-ID admission probe and the finality-tag preflight the source performs
 // before any checkpoint is written.
 func evmCompositionNode(t *testing.T) string {
+	return evmCompositionNodeFor(t, evmSepoliaChainID)
+}
+
+// evmCompositionNodeFor is the same stub bound to one exact chain id. Admission
+// refuses a node whose eth_chainId does not match the network being composed,
+// so a second network needs its own node rather than a second URL for this one.
+func evmCompositionNodeFor(t *testing.T, chainID int64) string {
 	t.Helper()
 	const head = int64(100)
 	block := func(number int64) map[string]any {
-		encoded, err := json.Marshal(evmCompositionHeader(number))
+		encoded, err := json.Marshal(evmCompositionHeaderFor(chainID, number))
 		if err != nil {
 			t.Errorf("marshal header %d: %v", number, err)
 		}
@@ -79,7 +98,7 @@ func evmCompositionNode(t *testing.T) string {
 		var result any
 		switch request.Method {
 		case "eth_chainId":
-			result = "0x" + strconv.FormatInt(evmSepoliaChainID, 16)
+			result = "0x" + strconv.FormatInt(chainID, 16)
 		case "eth_blockNumber":
 			result = "0x" + strconv.FormatInt(head, 16)
 		case "eth_getBlockByNumber":
@@ -143,12 +162,22 @@ func evmCompositionIndexer(t *testing.T) string {
 		if err != nil {
 			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
 		}
+		// Etherscan V2 is one endpoint for every chain, keyed by `chainid`. The
+		// stub honours it for the same reason the real one must: answering from
+		// the wrong chain's history is precisely the confusion the boundary
+		// verifier exists to catch, and a stub that ignored the parameter would
+		// confirm any boundary any network asked about.
+		chainID, err := strconv.ParseInt(query.Get("chainid"), 10, 64)
+		if err != nil {
+			t.Errorf("the indexer was asked without a chain id: %q", r.URL.RawQuery)
+		}
 		// The block the node froze, not one of the indexer's own invention: the
 		// verifier exists to prove the indexer holds the SAME block.
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0", "id": 1,
 			"result": map[string]any{
-				"number": tag, "hash": evmCompositionHeader(height).Hash().Hex(),
+				"number": tag,
+				"hash":   evmCompositionHeaderFor(chainID, height).Hash().Hex(),
 			},
 		})
 	}))
@@ -227,6 +256,75 @@ func TestEVMProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	requireTask(t, taskNames(chain), "canonical-evm-history-backfill")
 	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
 		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
+	}
+}
+
+// evmBSCTestnetChainID is BSC's testnet chain id. Its stub node must claim it
+// for the same reason Ethereum's must claim Sepolia's.
+const evmBSCTestnetChainID = 97
+
+// TestEVMProvisionComposesEveryConfiguredNetwork is the clause the single-network
+// test cannot reach: "each" (R0).
+//
+// One evmChain composes MANY networks, and every capability, seed and admission
+// it performs loops over the manager registry. A test that configures one
+// network exercises those loops at length 1, where a first-element bug and a
+// whole-set bug are the same program. Replacing
+// canonicalSeedNetworks() with canonicalSeedNetworks()[:1] compiled and left the
+// entire chains package green before this test existed — a deployment running
+// Ethereum and BSC would have had one network silently unprovisioned, and since
+// NewBundle reads the CAIP-2 identity row that seed writes, that network's whole
+// runtime is absent while the process reports healthy.
+//
+// The registry is a MAP, so [:1] keeps a different network each run. Asserting
+// both identities is what makes the failure deterministic.
+func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+
+	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
+		"BSC_WALLET_MNEMONIC": dynamicTestMnemonic,
+		"BSC_NODE_URL":        evmCompositionNodeFor(t, evmBSCTestnetChainID),
+		"BSC_RPS":             "50",
+	})
+	if err != nil {
+		t.Fatalf("provision Ethereum and BSC together: %v", err)
+	}
+
+	networks := map[uuid.UUID]int64{
+		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): evmSepoliaChainID,
+		constants.GetBSCBlockchainID(models.BSCTestnet):                  evmBSCTestnetChainID,
+	}
+	for networkID, chainID := range networks {
+		var identity models.ChainRuntimeIdentity
+		if err := db.First(&identity, "blockchain_id = ?", networkID).Error; err != nil {
+			t.Fatalf("network %s (chain %d) was never provisioned: %v",
+				networkID, chainID, err)
+		}
+		if identity.Namespace != "eip155" ||
+			identity.Reference != strconv.FormatInt(chainID, 10) {
+			t.Fatalf("network %s identity = %s:%s, want eip155:%d",
+				networkID, identity.Namespace, identity.Reference, chainID)
+		}
+	}
+
+	// The published capability is the other half. A network can be seeded and
+	// still never appear to a merchant, and the capability loop is keyed on the
+	// bundle's network set rather than on what was seeded.
+	published := make(map[uuid.UUID]int)
+	for _, capability := range chain.PublicAssetCapabilities() {
+		published[capability.NetworkID]++
+	}
+	for networkID, chainID := range networks {
+		// Native and ERC-20, per network.
+		if published[networkID] != 2 {
+			t.Fatalf("network %s (chain %d) published %d capabilities, want 2; a "+
+				"provisioned network no merchant can see is not composed",
+				networkID, chainID, published[networkID])
+		}
+	}
+	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
+		t.Fatalf("the two-network schedule failed its own coverage check: %v", err)
 	}
 }
 
