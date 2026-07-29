@@ -537,7 +537,7 @@ func TestTokenEffectsComeFromTheNodeReceiptLogs(t *testing.T) {
 	hash := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 99, index: 2, recipient: contract,
 		value: big.NewInt(0), succeeded: true,
-		logs:  transferLog(contract, chain.other, chain.wallet, big.NewInt(1_250_000), 5),
+		logs: transferLog(contract, chain.other, chain.wallet, big.NewInt(1_250_000), 5),
 	})
 	adapter, _ := testAdapter(t, chain, StreamTokenTx, 10, tokenSnapshot(),
 		func(w http.ResponseWriter, r *http.Request) {

@@ -307,7 +307,7 @@ func requireCanonicalEVM(mode config.Mode, canonicalEnabled, hasNetworks bool) e
 }
 
 // refuseMainnetEVMConsolidation keeps the composed consolidation lane off
-// mainnet until U4 makes it meet acceptance.
+// mainnet until R4 makes it meet acceptance.
 //
 // The lane composes and its unit fixtures pass, which is exactly why the
 // refusal is needed: what fails is production behaviour. A settled item never
@@ -334,7 +334,7 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 			"meet acceptance — a settled item never leaves reserved so an address sweeps " +
 			"only once, the ERC-20 leg reuses a fee quote expired by its own gas top-up, " +
 			"and real dynamic-EVM composition drops the signer data the lane derives " +
-			"from. U4 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
+			"from. R4 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
 			"acceptance fixtures pass through real composition; until then run mainnet " +
 			"EVM deposit-only: unset EVM_SWEEP_ENABLED, and EVM_OUTBOUND_ENABLED with " +
 			"it, because mainnet outbound is refused without a consolidation lane")

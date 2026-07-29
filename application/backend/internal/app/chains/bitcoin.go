@@ -298,7 +298,7 @@ func bitcoinKeyScheme(
 // have no recovery path yet (P0.6 and P0.7; docs/V1-DEFINITION-OF-DONE.md U3).
 // Neither is a demonstrated double-pay — migration 42 refuses a second intent
 // over different coins — but both strand real money with no safe forward move,
-// so mainnet must not reach either lane until U3 lands the recovery.
+// so mainnet must not reach either lane until R3 lands the recovery.
 //
 // It runs BEFORE the runtime is composed rather than inside the lane builders
 // the way Tron, Solana and XRPL do it: Bitcoin's provisioning writes the network
@@ -319,7 +319,7 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 				"later confirms strands the withdrawal — UTXO ingestion consumes its " +
 				"reservation while settlement claims only broadcast/confirming, so the " +
 				"recipient is paid, the holds stay taken, and no retry can rebuild the " +
-				"consumed coins; mainnet Bitcoin runs deposit-only until the U3 items in " +
+				"consumed coins; mainnet Bitcoin runs deposit-only until the R3 items in " +
 				"docs/V1-DEFINITION-OF-DONE.md land")
 	}
 	if cfg.Sweep.Enabled {
@@ -329,7 +329,7 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 				"bytes nor a fenced attempt, so a crash or ambiguous send that confirms " +
 				"leaves the run in signing with its coins consumed and no treasury " +
 				"ownership link — deposit debits post with no compensating treasury " +
-				"credit; mainnet Bitcoin runs deposit-only until the U3 items in " +
+				"credit; mainnet Bitcoin runs deposit-only until the R3 items in " +
 				"docs/V1-DEFINITION-OF-DONE.md land")
 	}
 	return nil

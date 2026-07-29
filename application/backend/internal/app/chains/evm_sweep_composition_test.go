@@ -224,7 +224,7 @@ func TestEVMSweepMainnetRequiresProvisionedAdmission(t *testing.T) {
 // It also proves the admission is exact: the operator admits the one asset the
 // policy set names, and that is what composes. It does NOT claim mainnet runs
 // the lane — refuseMainnetEVMConsolidation refuses a mainnet start before
-// Provision reaches here, and will until U4.
+// Provision reaches here, and will until R4.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)
