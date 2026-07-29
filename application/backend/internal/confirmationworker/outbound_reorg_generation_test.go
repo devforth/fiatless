@@ -32,6 +32,84 @@ import (
 	"gorm.io/gorm"
 )
 
+// reorgLane is one settled-withdrawal shape the reorg projection must handle.
+// The five here are every lane that re-signs rather than rebroadcasts, plus the
+// two SPL variants that differ only in whether the payment opened the
+// destination's token account.
+type reorgLane struct {
+	name  string
+	seed  func(*testing.T, bool) laneOrphan
+	shape orphanShape
+}
+
+// reorgAttempt distinguishes a withdrawal that landed on its first signature
+// from one that landed on a re-signature. They are different shapes in the
+// database, not the same shape twice: every earlier attempt's reservations stay
+// in the table forever, so a projection that reads holds across generations sees
+// twice what the payment cost.
+type reorgAttempt struct {
+	name       string
+	resign     bool
+	generation int64
+}
+
+var reorgAttempts = []reorgAttempt{
+	{name: "first attempt", resign: false, generation: 1},
+	{name: "second attempt", resign: true, generation: 2},
+}
+
+var reorgLanes = []reorgLane{
+	{
+		name: "tron native",
+		seed: seedSettledTronLane,
+		shape: orphanShape{
+			fencePurposes:   "network_fee,principal",
+			settlementRoles: "network_fee,principal",
+		},
+	},
+	{
+		name: "solana native",
+		seed: func(t *testing.T, resign bool) laneOrphan {
+			return seedSettledSolanaLane(t, false, solanaRents(resign, 0)...)
+		},
+		shape: orphanShape{
+			fencePurposes:   "network_fee,principal",
+			settlementRoles: "network_fee,principal",
+		},
+	},
+	{
+		// The destination already holds the mint, so nothing is created and
+		// the shape is the ordinary two. Kept next to the rent-bearing case
+		// so a repair that made rent MANDATORY would be caught here.
+		name: "solana spl without rent",
+		seed: func(t *testing.T, resign bool) laneOrphan {
+			return seedSettledSolanaLane(t, true, solanaRents(resign, 0)...)
+		},
+		shape: orphanShape{
+			fencePurposes:   "network_fee,principal",
+			settlementRoles: "network_fee,principal",
+		},
+	},
+	{
+		name: "solana spl with account rent",
+		seed: func(t *testing.T, resign bool) laneOrphan {
+			return seedSettledSolanaLane(t, true, solanaRents(resign, destinationRentLamports)...)
+		},
+		shape: orphanShape{
+			fencePurposes:   "account_rent,network_fee,principal",
+			settlementRoles: "network_fee,principal,rent",
+		},
+	},
+	{
+		name: "xrpl native",
+		seed: seedSettledXRPLLane,
+		shape: orphanShape{
+			fencePurposes:   "network_fee,principal",
+			settlementRoles: "network_fee,principal",
+		},
+	},
+}
+
 // TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane is the regression for
 // two defects that shared one cause: the projection read a withdrawal's holds
 // and settlement roots as if a withdrawal were signed once and cost exactly two
@@ -53,69 +131,8 @@ import (
 // observe, settle — and for the second attempt, through that lane's own recovery
 // path, so the several generations exist because the lane made them.
 func TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane(t *testing.T) {
-	for _, lane := range []struct {
-		name  string
-		seed  func(*testing.T, bool) laneOrphan
-		shape orphanShape
-	}{
-		{
-			name: "tron native",
-			seed: seedSettledTronLane,
-			shape: orphanShape{
-				fencePurposes:   "network_fee,principal",
-				settlementRoles: "network_fee,principal",
-			},
-		},
-		{
-			name: "solana native",
-			seed: func(t *testing.T, resign bool) laneOrphan {
-				return seedSettledSolanaLane(t, false, solanaRents(resign, 0)...)
-			},
-			shape: orphanShape{
-				fencePurposes:   "network_fee,principal",
-				settlementRoles: "network_fee,principal",
-			},
-		},
-		{
-			// The destination already holds the mint, so nothing is created and
-			// the shape is the ordinary two. Kept next to the rent-bearing case
-			// so a repair that made rent MANDATORY would be caught here.
-			name: "solana spl without rent",
-			seed: func(t *testing.T, resign bool) laneOrphan {
-				return seedSettledSolanaLane(t, true, solanaRents(resign, 0)...)
-			},
-			shape: orphanShape{
-				fencePurposes:   "network_fee,principal",
-				settlementRoles: "network_fee,principal",
-			},
-		},
-		{
-			name: "solana spl with account rent",
-			seed: func(t *testing.T, resign bool) laneOrphan {
-				return seedSettledSolanaLane(t, true, solanaRents(resign, destinationRentLamports)...)
-			},
-			shape: orphanShape{
-				fencePurposes:   "account_rent,network_fee,principal",
-				settlementRoles: "network_fee,principal,rent",
-			},
-		},
-		{
-			name: "xrpl native",
-			seed: seedSettledXRPLLane,
-			shape: orphanShape{
-				fencePurposes:   "network_fee,principal",
-				settlementRoles: "network_fee,principal",
-			},
-		},
-	} {
-		for _, attempt := range []struct {
-			name       string
-			resign     bool
-			generation int64
-		}{
-			{name: "first attempt", resign: false, generation: 1},
-			{name: "second attempt", resign: true, generation: 2},
-		} {
+	for _, lane := range reorgLanes {
+		for _, attempt := range reorgAttempts {
 			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
 				orphan := lane.seed(t, attempt.resign)
 				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
@@ -1202,29 +1219,54 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	}
 }
 
-// TestOutboundReorgResolvesARentBearingSPLReappearance closes the other half of
-// the rent problem.
+// TestOutboundReorgResolvesAReappearanceOnEveryLane closes the other half of the
+// projection, on the same five lanes and both attempts the orphan matrix covers.
 //
 // Opening the case is not the whole lane: when the very same signed transaction
-// becomes canonical again the case must resolve, and resolution is guarded by a
+// becomes canonical again the case must RESOLVE, and resolution is guarded by a
 // count of compensating postings. That count was the literal 2, so a rent-bearing
 // withdrawal — three debits reversed, three re-debited — could open a case it
-// could never close, and its accounts would stay frozen forever with no operator
-// action able to release them.
-func TestOutboundReorgResolvesARentBearingSPLReappearance(t *testing.T) {
-	orphan := seedSettledSolanaLane(t, true, destinationRentLamports)
-	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+// could never close, and its accounts stayed frozen forever with no operator
+// action able to release them. A withdrawal whose accounts are frozen cannot be
+// paid and cannot be refunded; it is money that has stopped moving in both
+// directions.
+//
+// The count is the visible symptom of the same mistake the orphan direction had:
+// treating "what this withdrawal cost" as a constant rather than as the roots of
+// the generation that actually landed. So the reappearance is proved over every
+// lane and both attempts, not only over the shape that first broke.
+func TestOutboundReorgResolvesAReappearanceOnEveryLane(t *testing.T) {
+	for _, lane := range reorgLanes {
+		for _, attempt := range reorgAttempts {
+			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
+				orphan := lane.seed(t, attempt.resign)
+				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+				resolveCanonicalReappearance(t, orphan)
+				assertCanonicalReappearance(
+					t, orphan.db, orphan.withdrawalID,
+					len(strings.Split(lane.shape.settlementRoles, ",")))
+			})
+		}
+	}
+}
 
+// resolveCanonicalReappearance makes the orphaned transaction canonical again —
+// the same transaction, in the same block — and runs the production resolution
+// inside one transaction, exactly as the canonical scanner does.
+func resolveCanonicalReappearance(t *testing.T, orphan laneOrphan) {
+	t.Helper()
 	processor, err := NewProcessor(orphan.db, "reorg-projector")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Read from the database, never stamped here: the resolution compares this
+	// instant against clock_timestamp() in its own guards, and an application
+	// clock a few milliseconds off fails intermittently.
 	var now time.Time
 	if err := orphan.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
 		t.Fatalf("read the database clock: %v", err)
 	}
 	if err := orphan.db.Transaction(func(tx *gorm.DB) error {
-		// The exact same transaction, in the exact same block, canonical again.
 		if err := tx.Exec(`
 			UPDATE chain_events
 			   SET status = 'canonical', finality = 'finalized', updated_at = ?
@@ -1262,9 +1304,18 @@ func TestOutboundReorgResolvesARentBearingSPLReappearance(t *testing.T) {
 		}
 		return processor.resolveOutboundCanonicalReorg(t.Context(), tx, &transaction, now)
 	}); err != nil {
-		t.Fatalf("resolve the reappeared rent-bearing SPL withdrawal: %v", err)
+		t.Fatalf("resolve the reappeared withdrawal: %v", err)
 	}
+}
 
+// assertCanonicalReappearance requires the four things a resolution owes: every
+// reversal paired with its own re-debit, no account left frozen, exactly one
+// event, and a closed case. `compensations` is how many settlement roots the
+// landing generation had — the number the old literal 2 got wrong.
+func assertCanonicalReappearance(
+	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, compensations int,
+) {
+	t.Helper()
 	var resolution struct {
 		Status      string `gorm:"column:status"`
 		Reversals   int64  `gorm:"column:reversals"`
@@ -1273,7 +1324,7 @@ func TestOutboundReorgResolvesARentBearingSPLReappearance(t *testing.T) {
 		StillFrozen int64  `gorm:"column:still_frozen"`
 		Reconfirmed int64  `gorm:"column:reconfirmed"`
 	}
-	if err := orphan.db.Raw(`
+	if err := db.Raw(`
 		SELECT reorg.status,
 		       (SELECT count(*) FROM outbound_canonical_reorg_posting_links link
 		         WHERE link.case_id = reorg.id AND link.role = 'orphan_reversal') AS reversals,
@@ -1303,15 +1354,17 @@ func TestOutboundReorgResolvesARentBearingSPLReappearance(t *testing.T) {
 		           AND event.event_type = 'withdrawal.reconfirmed') AS reconfirmed
 		  FROM outbound_canonical_reorg_cases reorg
 		 WHERE reorg.withdrawal_id = ?
-	`, orphan.withdrawalID).Scan(&resolution).Error; err != nil {
+	`, withdrawalID).Scan(&resolution).Error; err != nil {
 		t.Fatalf("read the resolution: %v", err)
 	}
-	if resolution.Status != "resolved" || resolution.Reversals != 3 ||
-		resolution.Redebits != 3 || resolution.Unpaired != 0 ||
-		resolution.StillFrozen != 0 || resolution.Reconfirmed != 1 {
-		t.Fatalf("rent-bearing SPL resolution = %+v, want a resolved case with "+
-			"three paired compensations, released accounts and one reconfirmed event",
-			resolution)
+	if resolution.Status != "resolved" ||
+		resolution.Reversals != int64(compensations) ||
+		resolution.Redebits != int64(compensations) ||
+		resolution.Unpaired != 0 || resolution.StillFrozen != 0 ||
+		resolution.Reconfirmed != 1 {
+		t.Fatalf("resolution = %+v, want a resolved case with %d paired "+
+			"compensations, released accounts and exactly one reconfirmed event",
+			resolution, compensations)
 	}
 }
 
