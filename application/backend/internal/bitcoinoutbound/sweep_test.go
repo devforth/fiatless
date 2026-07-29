@@ -85,6 +85,17 @@ func (f *outboundFixture) sweepWorker(t *testing.T, node Node, fees FeeSource) *
 // swept into anyone's treasury.
 func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 	t.Helper()
+	f.registerDepositWalletFor(t, address, defaultProjectID)
+}
+
+// registerDepositWalletFor attributes the wallet to a named project. Which
+// project owns a coin is the whole question a consolidation has to answer
+// before it spends one, so a fixture that can only make coins for one project
+// cannot ask it.
+func (f *outboundFixture) registerDepositWalletFor(
+	t *testing.T, address string, projectID uuid.UUID,
+) {
+	t.Helper()
 	if f.walletMetaID == uuid.Nil {
 		f.walletMetaID = uuid.New()
 		mustExec(t, f.db, `
@@ -107,7 +118,7 @@ func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 			next_attempt_at, requested_by, completed_at, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, 'p2tr', 'p2tr', ?, 'active', 'completed',
 			now(), 10, NULL, 'sweep-test', now(), now(), now())`,
-		uuid.New(), defaultProjectID, f.blockchainID, walletID,
+		uuid.New(), projectID, f.blockchainID, walletID,
 		fmt.Sprintf("sweep-%s-%d", f.blockchainID.String()[:8], index), address)
 }
 
@@ -685,5 +696,104 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 		SELECT status FROM bitcoin_sweep_runs WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != "broadcast" {
 		t.Fatalf("run status = %q after a consolidation that should have been sent", got)
+	}
+}
+
+// secondProjectID is a project other than the one the fixture's deposits belong
+// to. Migration 6 seeds only the default project, so this row is created by the
+// test that needs it.
+var secondProjectID = uuid.MustParse("00000000-0000-0000-0000-0000000000b2")
+
+func (f *outboundFixture) seedSecondProject(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		INSERT INTO projects (id, slug, name, status, metadata)
+		VALUES (?, 'second', 'Second project', 'active', '{}'::jsonb)
+		ON CONFLICT DO NOTHING`, secondProjectID)
+}
+
+// fundDepositFor is fundDeposit for a named project.
+func (f *outboundFixture) fundDepositFor(
+	t *testing.T, keySeed byte, txid string, vout int, sats int64, projectID uuid.UUID,
+) string {
+	t.Helper()
+	key := testKey(keySeed)
+	address, script := taprootAddress(t, key)
+	if f.depositKeys == nil {
+		f.depositKeys = map[string]*btcec.PrivateKey{}
+	}
+	f.depositKeys[address] = key
+	f.registerDepositWalletFor(t, address, projectID)
+	mustExec(t, f.db, `
+		INSERT INTO bitcoin_utxos (
+			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
+			observed_block_id, observed_position, chain_transaction_id, status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 5, ?, 'available')`,
+		uuid.New(), f.blockchainID, txid, vout, address, script, sats,
+		f.blockID, f.chainTxID)
+	return address
+}
+
+// TestAConsolidationNeverSpendsAnotherProjectsCoins is the invariant
+// ErrSweepSpansProjects exists to protect, enforced where the coins are
+// actually chosen.
+//
+// A Bitcoin consolidation has ONE treasury output, and that output is credited
+// to ONE project — the one frozen on the run when it opened. sweepProject
+// derives it and refuses a set spanning several, but it runs at OpenSweep,
+// while the coins are selected later, in a different transaction, by
+// ReserveConsolidationTx. The selection asked only for coins on this network
+// that are available and not the treasury's: no project, and no restriction to
+// deposit wallets at all.
+//
+// The two are minutes apart by design — the open loop ticks every 15 minutes
+// and the execute loop every 30 seconds — and the whole point of waiting is
+// that "more coins arrive" in between. Because the in-flight uniqueness index
+// is keyed on blockchain_id alone, a second project cannot open its own run, so
+// its newly confirmed deposits were simply absorbed into the first one's.
+//
+// Nothing errors. Materialisation splits cleanly and wrongly: each input's
+// debit posts to its own deposit wallet's project, while the single treasury
+// credit posts to the run's project. Project B's balance drops by its whole
+// deposit and never returns; project A's rises by the same amount; every
+// invariant holds and no reconciliation reports it.
+func TestAConsolidationNeverSpendsAnotherProjectsCoins(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	fixture.seedSecondProject(t)
+	_, ownAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+
+	settings := fixture.sweepSettings()
+	node := &stubNode{outcome: SendAccepted}
+	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
+	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
+		t.Fatalf("open a sweep: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT project_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
+	`, fixture.blockchainID); got != defaultProjectID.String() {
+		t.Fatalf("the run opened for project %s, want the depositor %s", got, defaultProjectID)
+	}
+
+	// The window the lane is designed to leave open: another project's deposit
+	// confirms after the run opened and before it selects.
+	otherAddress := fixture.fundDepositFor(
+		t, 22, "0x"+strings.Repeat("b2", 32), 0, 900_000, secondProjectID)
+
+	if err := worker.SweepNext(context.Background(), settings); err != nil {
+		t.Fatalf("run the consolidation: %v", err)
+	}
+
+	if got := fixture.scalar(t, `
+		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ?
+	`, fixture.blockchainID, otherAddress); got != "available" {
+		t.Fatalf("another project's coin is %q; a consolidation credits ONE project's "+
+			"treasury, so spending %s's coin credits %s for it and the loss is permanent",
+			got, secondProjectID, defaultProjectID)
+	}
+	if got := fixture.scalar(t, `
+		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ?
+	`, fixture.blockchainID, ownAddress); got == "available" {
+		t.Fatal("the run's own project's coin was not swept; the fixture proves " +
+			"nothing if the consolidation simply did not run")
 	}
 }

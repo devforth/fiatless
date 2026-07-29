@@ -179,7 +179,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 
 	err := func() error {
 		candidates, err := lockAvailableCoins(
-			tx, request.BlockchainID, request.SourceAddresses, nil)
+			tx, request.BlockchainID, request.SourceAddresses, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -220,8 +220,28 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	return reservation, nil
 }
 
+// lockAvailableCoins locks the coins a reservation may draw on.
+//
+// depositWalletsOf, when set, restricts the result to coins sitting at an ACTIVE
+// deposit wallet of that project. A consolidation must pass it, because it pays
+// ONE treasury output credited to ONE project: a coin belonging to anyone else
+// is money this run may not move. Without the restriction the only predicates
+// were "on this network, available, and not the treasury's", which admitted
+//
+//   - another project's deposits, confirmed in the minutes between the run
+//     opening and selecting — the window the lane's own waiting creates — and
+//     absorbed silently, because the in-flight index is keyed on blockchain_id
+//     alone so the other project cannot open a run of its own; and
+//   - addresses that are not deposit wallets at all. The ingester also records
+//     coins at wallet_meta.main_wallet and chain_signer_bindings.main_address,
+//     and those produce no debit when the consolidation materialises — so the
+//     run's project would be credited for money nothing was debited for.
+//
+// The withdrawal path passes nil deliberately: it spends the treasury, which is
+// not a deposit wallet.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
+	depositWalletsOf *uuid.UUID,
 ) ([]Candidate, error) {
 	var rows []struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -240,6 +260,23 @@ func lockAvailableCoins(
 		  FROM bitcoin_utxos
 		 WHERE blockchain_id = ? AND status = 'available'`
 	arguments := []any{blockchainID}
+	if depositWalletsOf != nil {
+		// EXISTS rather than an address list: a deployment has as many deposit
+		// wallets as it has ever handed out, and an IN list of those would be
+		// unbounded. The join is the same one that derives a run's project.
+		query += `
+		   AND EXISTS (
+		       SELECT 1
+		         FROM wallets AS wallet
+		         JOIN deposit_wallets AS deposit
+		           ON deposit.wallet_id = wallet.id
+		          AND deposit.blockchain_id = bitcoin_utxos.blockchain_id
+		          AND deposit.status = 'active'
+		        WHERE wallet.address = bitcoin_utxos.address
+		          AND deposit.project_id = ?
+		   )`
+		arguments = append(arguments, *depositWalletsOf)
+	}
 	if len(sourceAddresses) > 0 {
 		query += ` AND address IN ?`
 		arguments = append(arguments, sourceAddresses)
@@ -825,7 +862,8 @@ func ReserveConsolidationTx(
 	}
 
 	candidates, err := lockAvailableCoins(
-		tx, request.BlockchainID, nil, []string{request.TreasuryAddress})
+		tx, request.BlockchainID, nil, []string{request.TreasuryAddress},
+		&request.ProjectID)
 	if err != nil {
 		return nil, err
 	}
