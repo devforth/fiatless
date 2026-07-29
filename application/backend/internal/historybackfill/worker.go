@@ -102,7 +102,33 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return fetchErr
 	})
 	if heartbeatErr != nil {
-		return true, heartbeatErr
+		// A LOST lease is the one heartbeat failure that must write nothing: the
+		// row belongs to another replica now, and two workers recording outcomes
+		// for one job is worse than neither doing it.
+		if errors.Is(heartbeatErr, ErrLeaseLost) {
+			return true, heartbeatErr
+		}
+		// Every other heartbeat failure happened while the lease was still ours,
+		// so the attempt is real and has to be paid for. Without this the cycle
+		// ends having moved nothing: the claim query re-takes the row on
+		// `status = 'running' AND lease_expires_at <= now`, bumps delivery_count
+		// and leaves attempt_count alone while gating on it — so the job is
+		// retried without limit, and the wallet stays at
+		// history_sync_status = 'pending', which every consolidation query
+		// requires to be 'completed'.
+		//
+		// Detached and budgeted for the same reason the cancelled branch is: the
+		// heartbeat cancels the attempt context when it fails, so the context
+		// this would otherwise write on is already dead.
+		writeCtx, release := context.WithTimeout(
+			context.WithoutCancel(ctx), w.config.ShutdownBudget)
+		defer release()
+		return true, errors.Join(heartbeatErr, w.handleFailure(writeCtx, *job, &SafeError{
+			Code:          "history_backfill_heartbeat_failed",
+			PublicMessage: "Wallet history synchronization was interrupted and will be retried.",
+			Retryable:     true,
+			Cause:         heartbeatErr,
+		}))
 	}
 	if failureErr := w.callFailure(ctx, attemptCtx, *job, adapterErr); failureErr != nil {
 		return true, failureErr

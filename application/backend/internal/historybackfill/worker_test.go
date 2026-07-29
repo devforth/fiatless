@@ -1219,3 +1219,62 @@ func TestTimedOutAttemptRecordsItsOutcomeThroughShutdown(t *testing.T) {
 		t.Fatalf("the timed-out attempt consumed %d attempts, want exactly 1", retries.Load())
 	}
 }
+
+// TestAHeartbeatFailureStillConsumesItsAttempt closes the third way a cycle
+// could end without paying for itself.
+//
+// callFailure records an outcome for a cancelled attempt and for a timed-out
+// one. It is never reached when the HEARTBEAT fails: RunOnce returns the
+// heartbeat error before it, so attempt_count does not move. The claim query
+// then re-takes the row on `status='running' AND lease_expires_at <= now`,
+// bumping delivery_count and leaving attempt_count alone, while gating on
+// `attempt_count < max_attempts`. The job is therefore retried without limit
+// and the wallet stays at history_sync_status='pending' — which every
+// consolidation query requires to be 'completed', so the chain sweeps nothing
+// and reports itself healthy. That is the exact state R1 exists to remove.
+//
+// A LOST lease is the one heartbeat failure that must still write nothing:
+// another replica owns the row, and two workers recording outcomes for one job
+// is worse than none. TestHeartbeatLeaseLossCancelsAdapterWithoutMutation pins
+// that half, and this test must not weaken it.
+func TestAHeartbeatFailureStillConsumesItsAttempt(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	// Not a lease loss: the database was briefly unreachable while the lease was
+	// still ours. The attempt happened and must be paid for.
+	transportFailure := errors.New("heartbeat transport failure")
+	store.heartbeatFn = func(context.Context, Job, time.Duration) error {
+		return transportFailure
+	}
+	adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
+		<-ctx.Done()
+		return Page{}, ctx.Err()
+	}}
+	config := testConfig()
+	config.HeartbeatPeriod = 2 * time.Millisecond
+	config.AttemptTimeout = time.Minute
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var retries atomic.Int64
+	var recorded SafeError
+	store.retryFn = func(_ context.Context, _ Job, failure SafeError, _ time.Duration) error {
+		retries.Add(1)
+		recorded = failure
+		return nil
+	}
+
+	handled, err := worker.RunOnce(context.Background())
+	if !handled || err == nil {
+		t.Fatalf("heartbeat-failure RunOnce = (%v, %v)", handled, err)
+	}
+	if retries.Load() != 1 {
+		t.Fatalf("a failed heartbeat consumed %d attempts, want exactly 1: the claim "+
+			"query bumps delivery_count and gates on attempt_count, so a cycle that "+
+			"moves neither is retried forever", retries.Load())
+	}
+	if !recorded.Retryable {
+		t.Fatalf("heartbeat failure recorded %#v, want a retryable outcome", recorded)
+	}
+}
