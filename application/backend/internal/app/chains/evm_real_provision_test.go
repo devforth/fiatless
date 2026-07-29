@@ -328,6 +328,47 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 	}
 }
 
+// TestEVMProvisionPublishesItsERC20CapabilityHonestly is the last of the three
+// token standards that had no assertion on a published capability (R0).
+//
+// TestEVMProvisionComposesEveryConfiguredNetwork counts two capabilities per
+// network, which proves the ERC-20 row exists. It says nothing about what the
+// row claims, and the flags are what the merchant API intersects with the
+// database before it will create a deposit wallet or a withdrawal.
+func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
+	if err != nil {
+		t.Fatalf("provision testnet EVM: %v", err)
+	}
+
+	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	native := capabilityFor(t, chain, models.AssetStandardNative)
+	erc20 := capabilityFor(t, chain, models.AssetStandardEVMERC20)
+	requireCapabilityNetwork(t, networkID, native, erc20)
+
+	// A canonical EVM runtime ingests ERC-20 transfers to a deposit wallet with
+	// no per-asset setup, so the deposit is honest for both standards — unlike
+	// Solana's SPL, which needs an associated token account first.
+	if !native.DepositEnabled || !erc20.DepositEnabled {
+		t.Fatalf("a composed EVM runtime advertised no deposit: native=%v erc20=%v",
+			native.DepositEnabled, erc20.DepositEnabled)
+	}
+	if native.WithdrawalEnabled || erc20.WithdrawalEnabled {
+		t.Fatalf("no outbound policy was configured but withdrawal was advertised: "+
+			"native=%v erc20=%v", native.WithdrawalEnabled, erc20.WithdrawalEnabled)
+	}
+	// EVM_SWEEP_ENABLED is unset, so no lane exists for either standard. The
+	// asset-granular half of this — an ERC-20 the sweep policy does not name —
+	// is held by refuseUnpolicedEVMSweepAssets, which refuses the composition
+	// outright rather than letting the capability disagree with the planner.
+	if native.SweepEnabled || erc20.SweepEnabled {
+		t.Fatalf("no sweep lane was composed but consolidation was advertised: "+
+			"native=%v erc20=%v", native.SweepEnabled, erc20.SweepEnabled)
+	}
+}
+
 // TestEVMRefusesAnIndexerThatHoldsAnotherBlock is the negative half, at the one
 // gate that decides whether imported history may ever be called terminal.
 //
