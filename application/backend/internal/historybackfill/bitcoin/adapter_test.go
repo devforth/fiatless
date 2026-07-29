@@ -64,11 +64,17 @@ type stubDiscovery struct {
 	indexHashSet bool
 	indexHashErr error
 	identities   int
+	// order records every provider call by name, in the order it arrived. What
+	// the index is asked FIRST is a safety property, not a detail: a walk that
+	// reads an address before proving which network the index serves has already
+	// read it from the wrong one.
+	order []string
 }
 
 func (s *stubDiscovery) Transactions(
 	_ context.Context, address, lastSeenTxID string,
 ) (DiscoveryPage, error) {
+	s.order = append(s.order, "transactions")
 	s.calls = append(s.calls, discoveryCall{address: address, lastSeen: lastSeenTxID})
 	if s.walkErr != nil {
 		return DiscoveryPage{}, s.walkErr
@@ -82,6 +88,7 @@ func (s *stubDiscovery) Transactions(
 }
 
 func (s *stubDiscovery) ConfirmedCount(context.Context, string) (int64, error) {
+	s.order = append(s.order, "count")
 	s.counts++
 	if s.countErr != nil {
 		return 0, s.countErr
@@ -90,6 +97,7 @@ func (s *stubDiscovery) ConfirmedCount(context.Context, string) (int64, error) {
 }
 
 func (s *stubDiscovery) BlockHashAt(_ context.Context, height int64) (string, error) {
+	s.order = append(s.order, "identity")
 	s.identities++
 	if s.indexHashErr != nil {
 		return "", s.indexHashErr
@@ -820,4 +828,57 @@ func TestAWalkThatAscendsIsRefused(t *testing.T) {
 	_, err = adapter.FetchPage(
 		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
 	assertPermanent(t, err, "history_bitcoin_walk_ascended")
+}
+
+// TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt is R3's ordering rule.
+//
+// NewEsploraDiscovery("") falls back to the public MAINNET endpoint, so a signet
+// deployment that forgets to set the URL asks mainnet about a signet address and
+// is told — correctly — that the address has no history. The walk then completes,
+// the wallet is marked history_sync_status='completed', and every coin it holds
+// is invisible forever, with no error anywhere and a green status page.
+//
+// The identity probe is what closes that, and only if it comes FIRST. An index
+// asked for an address's history before it has proved which network it serves
+// has already answered from the wrong one; proving it afterwards would refuse
+// the job while leaving the answer that was already read.
+func TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt(t *testing.T) {
+	discovery := &stubDiscovery{claimed: 0, tip: 2000, pages: []DiscoveryPage{{
+		Exhausted: true,
+	}}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{})
+
+	if _, err := adapter.FetchPage(
+		context.Background(), testJob(t, blockchainID, 1000, nil)); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if len(discovery.order) == 0 || discovery.order[0] != "identity" {
+		t.Fatalf("the index was asked %v; the network identity must be proved before "+
+			"anything is read from it, or a wrong-network answer has already arrived",
+			discovery.order)
+	}
+}
+
+// TestAWrongNetworkIndexIsRefusedBeforeTheAddressIsRead is the same rule from
+// the other side: when the identity does not match, the walk must stop without
+// having asked the index anything about the address at all.
+func TestAWrongNetworkIndexIsRefusedBeforeTheAddressIsRead(t *testing.T) {
+	discovery := &stubDiscovery{
+		claimed: 0, tip: 2000,
+		// A real block hash, from another network's chain at the same height.
+		indexHash: testHash(0xbe), indexHashSet: true,
+		pages: []DiscoveryPage{{Exhausted: true}},
+	}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{})
+
+	if _, err := adapter.FetchPage(
+		context.Background(), testJob(t, blockchainID, 1000, nil)); err == nil {
+		t.Fatal("an index on another network served a history walk")
+	}
+	for _, call := range discovery.order {
+		if call == "transactions" || call == "count" {
+			t.Fatalf("the index was asked %v after failing its identity check; the "+
+				"answer to that question came from another network", discovery.order)
+		}
+	}
 }

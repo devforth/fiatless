@@ -241,3 +241,137 @@ func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 		t.Fatalf("withdrawal is %s; a foreign spend was adopted as its own", got)
 	}
 }
+
+// awaitLapsedSigningLease waits for a signing lease to expire on its own.
+//
+// It cannot be backdated: migration 8 fences a running withdrawal's lease so
+// nobody — including a repair — can shorten one out from under the worker that
+// holds it. That fence is the reason the state is safe, so a fixture that
+// worked around it would be testing a database this deployment does not have.
+// The wait therefore asks the DATABASE whether the lease has lapsed, never the
+// test's own clock, which the comparison does not use.
+func (f *outboundFixture) awaitLapsedSigningLease(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if f.scalar(t, `
+			SELECT (lease_expires_at <= clock_timestamp())::text
+			  FROM withdrawals WHERE id = ?`, f.withdrawalID) == "true" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the signing lease did not lapse; adoption claims only an expired one")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce is R3's
+// positive expiry case, and the counterpart to TestAdoptionLeavesALiveSigningAlone.
+//
+// The worker signed, and then died — before broadcasting, or after broadcasting
+// but before it could record the outcome. Either way the row says `signing`
+// with a lease nobody holds, and the exact transaction it signed is on chain
+// spending the coins that withdrawal reserved. Bitcoin makes this permanent
+// rather than transient: a signed transaction never expires, so the coins can
+// never be re-signed over, and migration 42 refuses a second intent across
+// different coins. Without adoption the recipient is paid, the project's holds
+// stay live against that payment, and the withdrawal stays `signing` forever.
+//
+// The refusal that protects a LIVE lease is what makes this the interesting
+// case: the two differ only by whose lease it is, so a guard written slightly
+// too wide strands every payment a crashed worker signed.
+func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+
+	// A short lease, because it has to lapse for real: long enough to sign under,
+	// short enough that the test is not waiting on it.
+	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
+		[]uuid.UUID{f.blockchainID}, time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	sent, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	// The worker is gone. Its lease lapses, and the transaction it signed lands
+	// and spends the reserved coin.
+	f.awaitLapsedSigningLease(t)
+	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+
+	// The STORE call, not the worker loop: the worker also reclaims an expired
+	// lease back to `queued`, and a withdrawal adopted after that reclaim proves
+	// only the queued branch. Adoption's own expired-`signing` predicate is what
+	// stands between a crashed worker's payment and a row stuck forever, and the
+	// only way to see it is to ask adoption directly — the same call the
+	// live-lease refusal above makes.
+	adopted, err := f.store.AdoptLandedTransaction(
+		context.Background(), []uuid.UUID{f.blockchainID})
+	if err != nil {
+		t.Fatalf("adopt the landed transaction from an expired signing: %v", err)
+	}
+	if adopted.WithdrawalID != f.withdrawalID || adopted.TxID != sent.TxID {
+		t.Fatalf("adoption took %+v, want withdrawal %s over the transaction it signed %s",
+			adopted, f.withdrawalID, sent.TxID)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast" {
+		t.Fatalf("withdrawal is %s after adoption, want broadcast", got)
+	}
+	if got := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != sent.TxID {
+		t.Fatalf("withdrawal carries %s, want the transaction that landed %s", got, sent.TxID)
+	}
+
+	if err := f.store.SettleNext(context.Background(), "settler-expired"); err != nil {
+		t.Fatalf("settle the adopted withdrawal: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "confirmed" {
+		t.Fatalf("withdrawal is %s, want confirmed", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("settlement postings = %s, want principal and network fee", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'`, f.withdrawalID); got != "0" {
+		t.Fatalf("%s holds are still live after settlement", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'consumed'`, f.withdrawalID); got != "2" {
+		t.Fatalf("consumed holds = %s, want the principal and fee this payment spent", got)
+	}
+
+	// Settling twice must not pay twice. SettleNext is a worker loop, so it runs
+	// again as a matter of course.
+	if err := f.store.SettleNext(context.Background(), "settler-expired"); err != nil &&
+		!errors.Is(err, ErrNothingToSettle) {
+		t.Fatalf("second settlement pass: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
+	`, f.withdrawalID); got != "2" {
+		t.Fatalf("settlement postings after a second pass = %s, want the same 2", got)
+	}
+
+	// Exactly one payment left the treasury, over exactly one coin.
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
+	`, f.withdrawalID); got != "1" {
+		t.Fatalf("%s signed Bitcoin transactions for one withdrawal", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_utxos
+		 WHERE blockchain_id = ? AND status = 'spent'`, f.blockchainID); got != "1" {
+		t.Fatalf("%s coins were spent, want the single reserved one", got)
+	}
+}

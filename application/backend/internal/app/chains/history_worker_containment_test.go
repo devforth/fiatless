@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	bitcoinsync "fiatless/internal/chainsync/bitcoin"
+	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -38,8 +40,11 @@ func historyContainmentNetwork(
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	network := models.BlockchainNetwork(models.SolanaDevnet)
-	if namespace == xrplruntime.Namespace {
+	switch namespace {
+	case xrplruntime.Namespace:
 		network = models.BlockchainNetwork(models.XRPLTestnet)
+	case bitcoinruntime.Namespace:
+		network = models.BlockchainNetwork(models.BitcoinSignet)
 	}
 	rows := []any{
 		&models.Coin{
@@ -128,6 +133,31 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				return err, chain.historyWorker, chain.historyHook
 			},
 		},
+		{
+			name:      "bitcoin",
+			namespace: bitcoinruntime.Namespace,
+			reference: bitcoinruntime.SignetReference,
+			decimals:  bitcoinruntime.NativeDecimals,
+			compose: func(t *testing.T, db *gorm.DB, networkID uuid.UUID, history historybackfill.Config) (
+				error, *historybackfill.Worker, *historybackfill.ActivationEnqueuer) {
+				node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
+					Endpoint: "http://127.0.0.1:1", Username: "test", Password: "test",
+				})
+				if err != nil {
+					t.Fatalf("compose the Bitcoin node client: %v", err)
+				}
+				chain := &bitcoinChain{
+					cfg: bitcoinConfig{
+						Mode: config.ModeTestnet, HistoryIndexURL: "http://127.0.0.1:1",
+						HistoryIndexRPS: 2, CheckpointMaximumAge: 10 * time.Minute,
+						HistoryMaximumAttempts: 10, History: history,
+					},
+					deps: Deps{DB: db},
+				}
+				err = chain.composeHistory(context.Background(), networkID, node)
+				return err, chain.historyWorker, chain.historyHook
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,14 +205,16 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 	t.Setenv("HISTORY_BACKFILL_WORKER_ENABLED", "false")
 	var (
-		solana solanaConfig
-		xrpl   xrplConfig
-		tron   tronConfig
-		evm    evmConfig
+		solana  solanaConfig
+		xrpl    xrplConfig
+		tron    tronConfig
+		evm     evmConfig
+		bitcoin bitcoinConfig
 	)
 	loaded := map[string]*bool{}
 	for name, target := range map[string]any{
 		"solana": &solana, "xrpl": &xrpl, "tron": &tron, "evm": &evm,
+		"bitcoin": &bitcoin,
 	} {
 		if err := envconfig.Process(context.Background(), target); err != nil {
 			t.Fatalf("process %s config: %v", name, err)
@@ -192,6 +224,7 @@ func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 	loaded["xrpl"] = &xrpl.History.Enabled
 	loaded["tron"] = &tron.Canonical.History.Enabled
 	loaded["evm"] = &evm.CanonicalRuntime.History.Enabled
+	loaded["bitcoin"] = &bitcoin.History.Enabled
 	for name, enabled := range loaded {
 		if *enabled {
 			t.Fatalf("%s ignored HISTORY_BACKFILL_WORKER_ENABLED=false", name)
