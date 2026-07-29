@@ -37,6 +37,7 @@ var enrollmentProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 type enrollmentFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
+	coinID       uuid.UUID
 	assetID      uuid.UUID
 	metaID       uuid.UUID
 	index        uint32
@@ -102,7 +103,10 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	mustCreate(t, db, &models.WalletMeta{
 		ID: metaID, MainWallet: "0x" + strings.Repeat("33", 20), BlockchainID: blockchainID,
 	})
-	return &enrollmentFixture{db: db, blockchainID: blockchainID, assetID: assetID, metaID: metaID}
+	return &enrollmentFixture{
+		db: db, blockchainID: blockchainID, coinID: coinID,
+		assetID: assetID, metaID: metaID,
+	}
 }
 
 // seedWallet creates one active deposit wallet at history_sync_status='pending'.

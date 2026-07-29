@@ -350,12 +350,38 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			return errors.New("deposit wallet disappeared during history completion")
 		}
 
-		remaining, err := unsynchronizedStreams(tx, job.DepositWalletID)
+		remaining, live, err := unsynchronizedStreams(tx, job.DepositWalletID)
 		if err != nil {
 			return err
 		}
 		if remaining != 0 {
-			return nil
+			if live != 0 {
+				// Ordinary: a sibling stream is still working. It will ask this
+				// same question when it finishes.
+				return nil
+			}
+			// Every unfinished stream's newest generation is terminal, so no
+			// completion can ever fire and no job is claimable. Left at 'running'
+			// the wallet is unreachable by every path: the enrollment task only
+			// selects 'pending' wallets, so the failed stream never gets its next
+			// generation, and ResumeWalletHistory refuses anything but 'failed'.
+			// Six consolidation queries require 'completed', so the wallet's
+			// deposits would be permanently unsweepable with nothing reporting it.
+			//
+			// The reachable sequence is ordinary rather than adversarial: a stream
+			// fails, an operator resumes, and a SIBLING job queued since the
+			// original enrollment is claimed before the enrollment task next runs
+			// — which moves the wallet out of 'pending' and closes the window the
+			// repair depends on.
+			//
+			// 'failed' is the truthful answer: a stream's latest word IS a
+			// failure. It is also the operable one, because it is the only status
+			// the resume command accepts.
+			return markDepositHistoryFailed(tx, job, SafeError{
+				Code: "history_backfill_stream_unrepaired",
+				PublicMessage: "Wallet history synchronization is incomplete and " +
+					"needs to be retried.",
+			}, now)
 		}
 		result = tx.Exec(`
 			UPDATE deposit_wallets
@@ -403,21 +429,34 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 // finished. deposit_wallet_id is a canonical (job_protocol = 1) wallet, and
 // uq_history_backfill_job_generation makes (provider, stream, generation)
 // unique per wallet, so DISTINCT ON picks exactly one row per stream.
-func unsynchronizedStreams(tx *gorm.DB, depositWalletID uuid.UUID) (int64, error) {
-	var remaining int64
+// It returns both how many streams are unfinished and how many of those can
+// still make progress. The second number is what separates "wait for the
+// sibling" from "nothing will ever move this wallet again", and the terminal
+// set is migration-owned: ck_history_backfill_jobs_terminal names exactly
+// completed, failed, dead and cancelled.
+func unsynchronizedStreams(
+	tx *gorm.DB, depositWalletID uuid.UUID,
+) (remaining, live int64, err error) {
+	var counts struct {
+		Remaining int64 `gorm:"column:remaining"`
+		Live      int64 `gorm:"column:live"`
+	}
 	if err := tx.Raw(`
-		SELECT COUNT(*)
+		SELECT COUNT(*) FILTER (WHERE newest.status <> 'completed') AS remaining,
+		       COUNT(*) FILTER (
+		           WHERE newest.status NOT IN
+		                 ('completed', 'failed', 'dead', 'cancelled')
+		       ) AS live
 		FROM (
 			SELECT DISTINCT ON (job.provider, job.stream) job.status
 			FROM history_backfill_jobs AS job
 			WHERE job.deposit_wallet_id = ? AND job.job_protocol = 1
 			ORDER BY job.provider, job.stream, job.generation DESC
 		) AS newest
-		WHERE newest.status <> 'completed'
-	`, depositWalletID).Scan(&remaining).Error; err != nil {
-		return 0, fmt.Errorf("count unsynchronized history streams: %w", err)
+	`, depositWalletID).Scan(&counts).Error; err != nil {
+		return 0, 0, fmt.Errorf("count unsynchronized history streams: %w", err)
 	}
-	return remaining, nil
+	return counts.Remaining, counts.Live, nil
 }
 
 func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay time.Duration) error {
