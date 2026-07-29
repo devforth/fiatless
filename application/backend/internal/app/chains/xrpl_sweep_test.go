@@ -303,6 +303,26 @@ func markXRPLSweepEnabled(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 // while its node is briefly unreachable.
 func xrplSweepTestNode(t *testing.T) string {
 	t.Helper()
+	// network_id is the ONLY signal that names the network on XRPL, and it is
+	// reported from rippled 1.11. The value is derived from the CAIP-2 reference
+	// the runtime serves, because on this chain they are the same number — a
+	// fixture holding two copies could drift, and a node on another network is
+	// one Provision is right to refuse.
+	id, err := strconv.ParseUint(xrplruntime.TestnetReference, 10, 32)
+	if err != nil {
+		t.Errorf("parse the XRPL testnet reference: %v", err)
+	}
+	return xrplTestNodeReporting(t, map[string]any{
+		"build_version": "2.2.0", "network_id": id,
+	})
+}
+
+// xrplTestNodeReporting is the same node with its server_info `info` block under
+// the caller's control, so a test can serve the two answers a real deployment
+// can actually receive from the wrong node: another network's id, and — from a
+// rippled older than 1.11 — no network_id at all.
+func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
+	t.Helper()
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string           `json:"method"`
@@ -312,18 +332,8 @@ func xrplSweepTestNode(t *testing.T) string {
 		w.Header().Set("Content-Type", "application/json")
 		switch request.Method {
 		case "server_info":
-			// network_id is the ONLY signal that names the network on XRPL, and it
-			// is reported from rippled 1.11. The value is derived from the CAIP-2
-			// reference the runtime serves, because on this chain they are the same
-			// number — a fixture holding two copies could drift, and a node on
-			// another network is one Provision is right to refuse.
-			id, err := strconv.ParseUint(xrplruntime.TestnetReference, 10, 32)
-			if err != nil {
-				t.Errorf("parse the XRPL testnet reference: %v", err)
-			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
-				"info":   map[string]any{"build_version": "2.2.0", "network_id": id},
-				"status": "success",
+				"info": info, "status": "success",
 			}})
 		case "ledger":
 			hash := "0x" + strings.Repeat("1a", 32)
