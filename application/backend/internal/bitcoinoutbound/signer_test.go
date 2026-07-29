@@ -394,3 +394,126 @@ func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 			"this script type", signed.VSize, actualVSize)
 	}
 }
+
+// ownedAddress derives an address of any of the four owned forms, through the
+// same wallet code a deployment derives its deposit addresses with.
+func ownedAddress(
+	t *testing.T, key *btcec.PrivateKey, form btcaddress.BitcoinAddressType,
+) (string, []byte) {
+	t.Helper()
+	addr, err := btcaddress.NewBitcoinAddressFromPrivateKey(key, form, kernel.BitcoinSignet)
+	if err != nil {
+		t.Fatalf("derive a %v address: %v", form, err)
+	}
+	script, err := addr.GetScriptPubKey()
+	if err != nil {
+		t.Fatalf("script for a %v address: %v", form, err)
+	}
+	return addr.String(), script
+}
+
+// TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm is R3's fee row of the
+// script matrix, which had exactly one cell filled.
+//
+// txsize prices each input form with a constant, and every one of those
+// constants is allowed to be high and never low. Too low and the transaction
+// pays under the relay floor: no node propagates it, nothing in this process
+// reports a failure, and the consolidation simply never confirms — on Bitcoin
+// that means the treasury is never topped up and every withdrawal fails for
+// insufficient funds. Measuring the REAL vsize of the transaction that was
+// actually built is the only check that answers whether a constant is right;
+// restating it in a test would not.
+//
+// Only P2SH-P2WPKH had that check. The other three constants — 58 vB for a
+// taproot key-path input, the discounted P2WPKH figure, and the undiscounted
+// legacy one — were unmeasured.
+//
+// The MIXED case is the one that cannot be inferred from the others: a signer
+// or a sizer that quietly assumes one script type per transaction is correct on
+// every single-form fixture and wrong on the first real consolidation, because a
+// deployment that has changed its address form over time holds coins of several.
+func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
+	for _, form := range []struct {
+		name  string
+		forms []btcaddress.BitcoinAddressType
+	}{
+		{"bip44 p2pkh", []btcaddress.BitcoinAddressType{btcaddress.P2PKH}},
+		{"bip49 p2sh-p2wpkh", []btcaddress.BitcoinAddressType{btcaddress.P2SH}},
+		{"bip84 p2wpkh", []btcaddress.BitcoinAddressType{btcaddress.P2WPKH}},
+		{"bip86 p2tr", []btcaddress.BitcoinAddressType{btcaddress.P2TR}},
+		{"mixed inputs", []btcaddress.BitcoinAddressType{
+			btcaddress.P2PKH, btcaddress.P2SH, btcaddress.P2WPKH, btcaddress.P2TR,
+		}},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			treasuryKey := testKey(1)
+			// The treasury is taproot throughout, so what varies between cases is
+			// the INPUT forms and nothing else.
+			treasury, treasuryScript := taprootAddress(t, treasuryKey)
+			base, err := NewTreasurySigner(treasuryKey, treasury, kernel.BitcoinSignet,
+				btcaddress.P2TR, &chaincfg.SigNetParams)
+			if err != nil {
+				t.Fatalf("build the treasury signer: %v", err)
+			}
+
+			keys := map[string]*btcec.PrivateKey{}
+			var coins []bitcoinutxo.Candidate
+			for index, inputForm := range form.forms {
+				// A distinct key and a distinct value per coin: identical coins are
+				// the one arrangement in which a signer that reuses one input's
+				// previous output produces the right preimage anyway.
+				key := testKey(byte(2 + index))
+				address, script := ownedAddress(t, key, inputForm)
+				keys[address] = key
+				coins = append(coins, bitcoinutxo.Candidate{
+					ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: uint32(index),
+					Address: address, ScriptPubKey: script,
+					AmountSat: 100_000 * int64(index+2),
+				})
+			}
+			signer, err := base.WithDepositKeys(&testKeyResolver{keys: keys})
+			if err != nil {
+				t.Fatalf("build the consolidation signer: %v", err)
+			}
+
+			priced, err := bitcoinutxo.Consolidate(coins, treasuryScript, 10, 0)
+			if err != nil {
+				t.Fatalf("price the consolidation: %v", err)
+			}
+			signed, err := signer.SignReserved(SigningPlan{
+				Coins:           priced.Coins,
+				RecipientScript: treasuryScript,
+				RecipientSat:    priced.InputSat - priced.FeeSat,
+				ChangeScript:    nil, ChangeSat: 0,
+			})
+			if err != nil {
+				t.Fatalf("sign the consolidation: %v", err)
+			}
+			if signed.FeeSat != priced.FeeSat {
+				t.Fatalf("signer measured a %d sat fee, selector priced %d",
+					signed.FeeSat, priced.FeeSat)
+			}
+			// Every input unlocks its OWN previous output, through btcd's
+			// consensus script engine.
+			verifyEveryInput(t, signed.Wire, priced.Coins)
+
+			tx, err := deserialize(signed.Wire)
+			if err != nil {
+				t.Fatalf("deserialize: %v", err)
+			}
+			actualVSize := (tx.SerializeSizeStripped()*3 + len(signed.Wire) + 3) / 4
+			if signed.VSize < actualVSize {
+				t.Fatalf("estimated %d vB for a transaction that serialized to %d vB: "+
+					"the fee falls below the relay floor and the consolidation never "+
+					"confirms", signed.VSize, actualVSize)
+			}
+			// And not wildly above, or the deployment overpays every consolidation.
+			// Three vB of slack per input is the signature-length variation btcd's
+			// low-S grinding leaves.
+			if signed.VSize > actualVSize+3*len(coins) {
+				t.Fatalf("estimated %d vB against an actual %d: the estimate is not "+
+					"for these script types", signed.VSize, actualVSize)
+			}
+		})
+	}
+}
