@@ -16,6 +16,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// maxRPCResponseBytes bounds one bitcoind response. A full block with witness
+// data is the largest legitimate answer, so the ceiling matches the canonical
+// node client's.
+const maxRPCResponseBytes = 512 << 20
+
 type BitcoinRPCRequest struct {
 	JSONRPC string      `json:"jsonrpc"`
 	Method  string      `json:"method"`
@@ -98,7 +103,9 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 		return nil, fmt.Errorf("HTTP error: %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	// Bounded: an endless body from a compromised or misrouted endpoint is
+	// otherwise buffered until the process dies.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}

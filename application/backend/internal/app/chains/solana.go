@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-
-	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
@@ -160,7 +157,7 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		return err
 	}
 	bundle, err := solanaruntime.New(
-		c.deps.DB, solana_rpc.New(c.nodeURL()), solanaruntime.Network{
+		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
 			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
 			Reference:    c.canonicalReference(),
 			Signer:       signer,
@@ -283,7 +280,7 @@ func (c *solanaChain) buildSweepWorker(
 	// Its own client, not the scanner's: a balance read queued behind a backlog
 	// of slot reads is a plan quoted against a stale observation, and this lane's
 	// freshness window is minutes.
-	rpcClient := solana_rpc.New(c.nodeURL())
+	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	outbound, err := solanaoutbound.NewNodeRPC(rpcClient, "")
 	if err != nil {
 		return nil, err
@@ -360,11 +357,7 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 	// Its own client, not the scanner's: a bounded backfill sharing a rate
 	// limiter with a live scanner lets either starve the other, and the scanner
 	// falling behind is what makes deposits late.
-	rpcClient := solana_rpc.New(c.nodeURL())
-	if c.cfg.RPS > 0 {
-		rpcClient = solana_rpc.NewWithCustomRPCClient(
-			solana_rpc.NewWithRateLimit(c.nodeURL(), int(math.Ceil(c.cfg.RPS))))
-	}
+	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	discovery, err := historysolana.NewNodeDiscovery(rpcClient)
 	if err != nil {
 		return fmt.Errorf("compose Solana history discovery: %w", err)
@@ -526,7 +519,7 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	// Its own client, not the scanner's: a send queued behind a backlog of slot
 	// reads is a transaction whose blockhash expires in the queue, and this
 	// chain's window is about a minute.
-	node, err := solanaoutbound.NewNodeRPC(solana_rpc.New(c.nodeURL()), "")
+	node, err := solanaoutbound.NewNodeRPC(solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), "")
 	if err != nil {
 		return nil, err
 	}
@@ -577,10 +570,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 
 	nodeURL := c.nodeURL()
 	keyGen := wallet.NewSLIP10Ed25519KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)
-	rpcClient := solana_rpc.New(nodeURL)
-	if c.cfg.RPS > 0 {
-		rpcClient = solana_rpc.NewWithCustomRPCClient(solana_rpc.NewWithRateLimit(nodeURL, int(math.Ceil(c.cfg.RPS))))
-	}
+	rpcClient := solana_client.NewRPC(nodeURL, c.cfg.RPS)
 	client := solana_client.NewSolana(rpcClient)
 
 	c.manager = solana.NewWalletManager(keyGen, client, d.Repos, c.network())

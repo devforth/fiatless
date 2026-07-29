@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -44,6 +45,10 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/walletsync"
 )
+
+// maxXRPLResponseBytes bounds one rippled response, matching the canonical
+// scanner's ceiling.
+const maxXRPLResponseBytes = 32 << 20
 
 // ProviderRippled names this history provider in the durable cursor. It names
 // the node's wire protocol rather than a vendor because the cursor encodes
@@ -695,7 +700,8 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 	envelope := struct {
 		Result json.RawMessage `json:"result"`
 	}{}
-	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxXRPLResponseBytes)).
+		Decode(&envelope); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
 	}
 	if len(envelope.Result) == 0 {

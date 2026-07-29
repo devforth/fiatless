@@ -748,3 +748,76 @@ func TestTheIndexIdentityIsProvedOncePerJob(t *testing.T) {
 		t.Fatalf("index identity proved %d times, want once per job", discovery.identities)
 	}
 }
+
+// TestADuplicatedRowCannotSatisfyTheIndexOwnCount is R1's uniqueness half.
+//
+// The completeness proof is a COUNT: the walk is complete when it has been
+// handed as many transactions as the index says the address has. A page that
+// overlaps the one before it — a reorg between requests, a provider that
+// resumes inclusively, a retried page — hands back rows already counted. If
+// those are counted again the walk reaches the index's own total while having
+// seen fewer transactions than the index claims, so the wallet is marked
+// 'completed' with real history missing, and every later balance, sweep and
+// withdrawal is computed from it. Nothing logs, because from the outside a
+// wallet with three transactions and a wallet with two look identical.
+func TestADuplicatedRowCannotSatisfyTheIndexOwnCount(t *testing.T) {
+	discovery := &stubDiscovery{claimed: 3, tip: 2000, pages: []DiscoveryPage{
+		{
+			Transactions: []DiscoveredTransaction{
+				{TxID: testHash(3), Height: 1500, Confirmed: true},
+				{TxID: testHash(2), Height: 900, Confirmed: true},
+			},
+		},
+		{
+			// The provider re-serves the row the cursor was supposed to start
+			// below, then ends. Two unique transactions, three rows.
+			Transactions: []DiscoveredTransaction{
+				{TxID: testHash(2), Height: 900, Confirmed: true},
+			},
+			Exhausted: true,
+		},
+	}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		900: blockWith(900, deposit(900, 1, 700_000)),
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, blocks)
+
+	first, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("fetch the first page: %v", err)
+	}
+	_, err = adapter.FetchPage(
+		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
+	assertPermanent(t, err, "history_bitcoin_incomplete_enumeration")
+	if !strings.Contains(err.Error(), "3") {
+		t.Fatalf("failure %v does not name the count the index claimed", err)
+	}
+}
+
+// TestAWalkThatAscendsIsRefused closes the other overlap shape. A newest-first
+// walk descends; a page that returns to a height already passed is the index
+// re-serving an earlier window, and every row of it would be counted again at a
+// height the deduplication set no longer holds.
+func TestAWalkThatAscendsIsRefused(t *testing.T) {
+	discovery := &stubDiscovery{claimed: 4, tip: 2000, pages: []DiscoveryPage{
+		{Transactions: []DiscoveredTransaction{
+			{TxID: testHash(4), Height: 1500, Confirmed: true},
+			{TxID: testHash(3), Height: 900, Confirmed: true},
+		}},
+		{Transactions: []DiscoveredTransaction{
+			{TxID: testHash(2), Height: 1400, Confirmed: true},
+		}, Exhausted: true},
+	}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		900: blockWith(900, deposit(900, 1, 700_000)),
+	}}
+	adapter, blockchainID := newTestAdapter(t, discovery, blocks)
+
+	first, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	if err != nil {
+		t.Fatalf("fetch the first page: %v", err)
+	}
+	_, err = adapter.FetchPage(
+		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
+	assertPermanent(t, err, "history_bitcoin_walk_ascended")
+}

@@ -212,10 +212,32 @@ type cursor struct {
 	// not tell "the index said zero" from "nobody asked yet" would accept an
 	// unproven walk as complete.
 	Claimed *int64 `json:"claimed,omitempty"`
-	// Enumerated is how many rows the walk has actually been handed. The
+	// Enumerated is how many UNIQUE transactions the walk has been handed. The
 	// terminal page compares it to Claimed; see verifyCompleteness.
 	Enumerated int64 `json:"seen,omitempty"`
+	// FloorHeight is the lowest height the walk has reached, and FloorTxIDs are
+	// the ids already counted at exactly that height.
+	//
+	// They exist because the completeness proof is a COUNT. The walk descends
+	// newest-first through a paginated index, and a page that overlaps the one
+	// before it — a reorg between requests, a provider that resumes inclusively,
+	// a retried page — hands back transactions already counted. Counting them
+	// twice reaches the index's own total while having seen fewer transactions
+	// than it claims, so the wallet is declared fully imported with real history
+	// missing, and every later credit and consolidation is computed from it.
+	//
+	// Only the floor height needs remembering: the walk never ascends, so a
+	// duplicate can only appear at the height it is still working through.
+	FloorHeight int64    `json:"floor_height,omitempty"`
+	FloorTxIDs  []string `json:"floor_txids,omitempty"`
 }
+
+// maximumFloorTxIDs bounds what one height's deduplication set may grow to. An
+// address with more confirmed transactions than this in a single block is
+// beyond what this walk can prove unique, and saying so is the only honest
+// answer — silently stopping the deduplication would put the count back where
+// it started.
+const maximumFloorTxIDs = 1024
 
 func parseCursor(raw json.RawMessage) (cursor, error) {
 	var object map[string]json.RawMessage
@@ -362,10 +384,44 @@ func (a *Adapter) consume(
 				fmt.Errorf("address index reported height %d for transaction %s",
 					transaction.Height, transaction.TxID))
 		}
-		next.Enumerated++
+		if next.FloorHeight > 0 && transaction.Height > next.FloorHeight {
+			// A newest-first walk descends. An ascent means the index re-served an
+			// earlier window, and every row of it would be counted a second time.
+			return nil, cursor{}, permanentFailure("history_bitcoin_walk_ascended",
+				fmt.Errorf("address index returned height %d after descending to %d",
+					transaction.Height, next.FloorHeight))
+		}
+		duplicate := false
+		switch {
+		case next.FloorHeight == 0 || transaction.Height < next.FloorHeight:
+			next.FloorHeight = transaction.Height
+			next.FloorTxIDs = []string{transaction.TxID}
+		default:
+			for _, seen := range next.FloorTxIDs {
+				if seen == transaction.TxID {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				if len(next.FloorTxIDs) >= maximumFloorTxIDs {
+					return nil, cursor{}, permanentFailure("history_bitcoin_height_too_wide",
+						fmt.Errorf("address has more than %d confirmed transactions at height %d, "+
+							"which is more than this walk can prove unique",
+							maximumFloorTxIDs, transaction.Height))
+				}
+				next.FloorTxIDs = append(next.FloorTxIDs, transaction.TxID)
+			}
+		}
 		// Newest first, so every row moves the resume point down and the LAST
-		// row of the page is where the next one starts.
+		// row of the page is where the next one starts. A duplicate still moves
+		// it: the resume point is where the index continues from, not what the
+		// walk has counted.
 		next.LastSeen = transaction.TxID
+		if duplicate {
+			continue
+		}
+		next.Enumerated++
 		if transaction.Height <= boundary.Position {
 			heights = append(heights, transaction.Height)
 		}

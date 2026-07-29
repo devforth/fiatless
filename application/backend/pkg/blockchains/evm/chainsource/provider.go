@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// maxCatalogResponseBytes bounds one chain-catalog response.
+const maxCatalogResponseBytes = 32 << 20
+
 type EVMRPC struct {
 	URL       string   `json:"url"`
 	Variables []string `json:"variables"`
@@ -76,7 +79,9 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	// Bounded: this is a third-party chain catalog, so an endless body is a
+	// remote party's decision rather than this deployment's.
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogResponseBytes))
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -14,6 +15,11 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 )
+
+// maxLedgerResponseBytes bounds one rippled response. A full ledger with
+// transactions is a few megabytes; past this the node is not answering a
+// question this scanner asked.
+const maxLedgerResponseBytes = 32 << 20
 
 // rippleEpochOffset converts the Ripple epoch (2000-01-01T00:00:00Z) to Unix
 // seconds. rippled reports close_time in its own epoch and nothing warns you.
@@ -218,7 +224,11 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 	var envelope struct {
 		Result json.RawMessage `json:"result"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+	// Bounded, like every other node client here: an endless body from a
+	// compromised or misrouted endpoint is otherwise buffered until the process
+	// dies, and this client is the scanner every deposit depends on.
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxLedgerResponseBytes)).
+		Decode(&envelope); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
 	}
 	// rippled reports command failures inside a 200 response, so the status code
