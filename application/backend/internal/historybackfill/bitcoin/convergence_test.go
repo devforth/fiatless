@@ -131,6 +131,30 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 		t.Fatalf("the transaction is anchored to %s, want the live block %s",
 			anchored, liveBlockID)
 	}
+
+	// And the MONEY. Everything above is about which block row owns the height;
+	// none of it would notice a second credit for the same output, which is the
+	// failure an operator would actually feel. The amount is summed as well as
+	// counted, because two effects each carrying half the value keep a count
+	// honest and the balance wrong.
+	var credit struct {
+		Effects int64   `gorm:"column:effects"`
+		Amount  float64 `gorm:"column:amount"`
+	}
+	if err := db.Raw(`
+		SELECT count(*) AS effects, COALESCE(SUM(amount), 0)::float8 AS amount
+		  FROM chain_effects
+		 WHERE blockchain_id = ? AND address = ?
+	`, networkID, walletAddress).Scan(&credit).Error; err != nil {
+		t.Fatalf("read the wallet's credited effects: %v", err)
+	}
+	if credit.Effects != 1 {
+		t.Fatalf("the wallet carries %d effects for one 700,000 sat output, want 1: "+
+			"a second effect for one movement doubles the balance", credit.Effects)
+	}
+	if credit.Amount != 0.007 {
+		t.Fatalf("credited %v BTC, want exactly 0.007 for 700,000 sat", credit.Amount)
+	}
 }
 
 // seedLiveBlock writes the row a live scanner leaves behind: canonical and
