@@ -597,3 +597,69 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 		t.Fatalf("it was refused for the wrong reason: %v", err)
 	}
 }
+
+// TestACoinWhoseTransactionWasRevertedIsNotSelectable is the reorg case the
+// script matrix's empty reorg row was hiding.
+//
+// A coin is materialised only after its transaction confirms, and the Bitcoin
+// scanner refuses to start unless MaxReorgDepth < RequiredConfirmations — so a
+// SINGLE rewind can never reach a block whose coins exist. That clamp is the
+// entire defence: nothing anywhere retires a coin, and ReverseReorgTx reverses
+// ledger postings without touching bitcoin_utxos.
+//
+// The clamp bounds one rewind against the CURRENT head, and a successful rewind
+// LOWERS chain_sync_checkpoints.next_position to the ancestor while clearing
+// scanner_stale, halted_at and halt_reason — the lane comes back healthy at a
+// lower head. Meanwhile `confirmed` is sticky: the confirmation worker only ever
+// rewrites rows in ('detected','confirming'), so nothing demotes a transaction
+// when the yardstick that confirmed it moves backwards. A second rewind is then
+// measured from the new, lower head, and a depth of 1 can revert a transaction
+// that had six confirmations and a live coin. The scanner's revert is ungated on
+// confirmation count.
+//
+// What the deployment does next is the reason this matters: it selects a coin
+// that no longer exists, signs a consolidation over it, and the node rejects it
+// as bad-txns-inputs-missingorspent. The run keeps its coins and retries the
+// same impossible spend — and because a Bitcoin withdrawal spends only the
+// treasury, a wedged consolidation lane means no payouts at all.
+//
+// Selection is where the invariant is enforced, because selection is the only
+// door money leaves through: both the withdrawal and the consolidation paths
+// reach lockAvailableCoins.
+func TestACoinWhoseTransactionWasRevertedIsNotSelectable(t *testing.T) {
+	f := newFixture(t)
+	store := newStore(t, f.db)
+	f.addCoin(t, "aa", 0, 900_000)
+
+	// Exactly what the scanner writes when a rewind orphans the block: state
+	// reverted and the inclusion cleared. Nothing demotes it back.
+	// The scanner's own column set, not a shorthand: the confirmation-state
+	// CHECK refuses a partial revert, which is the schema insisting a reverted
+	// row cannot keep the progress it had.
+	mustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = 'reverted', inclusion_block_id = NULL,
+		       inclusion_position = NULL, inclusion_block_hash = NULL,
+		       current_confirmation_count = CASE WHEN confirmation_mode = 'count'
+		           THEN 0 ELSE NULL END,
+		       remaining_confirmation_count = CASE WHEN confirmation_mode = 'count'
+		           THEN required_confirmation_count ELSE NULL END,
+		       progress_percent = CASE WHEN confirmation_mode = 'count'
+		           THEN 0 ELSE NULL END,
+		       required_position = NULL, processed_position = NULL,
+		       confirmation_calculated_at = clock_timestamp(),
+		       scanner_stale = true, scanner_lag = NULL,
+		       reverted_at = clock_timestamp(), confirmed_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE id = ?`, f.chainTxID)
+
+	_, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
+	if !errors.Is(err, ErrInsufficientFunds) && !errors.Is(err, ErrNothingToConsolidate) {
+		t.Fatalf("reserving over a reverted transaction's coin returned %v; the coin "+
+			"does not exist on chain, so any transaction spending it is rejected as "+
+			"bad-txns-inputs-missingorspent and the lane retries it forever", err)
+	}
+	if status, _ := f.coinStatus(t, f.addCoin(t, "cc", 0, 1)); status != "available" {
+		t.Fatalf("fixture check: a freshly added coin is %q", status)
+	}
+}

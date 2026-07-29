@@ -255,10 +255,32 @@ func lockAvailableCoins(
 	// case-significant, so folding here would produce a string no stored address
 	// equals and the query would match nothing — a reservation that silently
 	// finds no funds on a fully funded treasury.
+	// A coin whose creating transaction was REVERTED does not exist on chain.
+	//
+	// Nothing retires such a coin: bitcoin_utxos has no reorg-aware writer, and
+	// the projector that reverses the ledger postings never touches this table.
+	// The scanner's depth clamp — MaxReorgDepth below RequiredConfirmations —
+	// stops a SINGLE rewind reaching a block whose coins exist, but a successful
+	// rewind lowers the checkpoint to the ancestor and clears the halt, while
+	// `confirmed` is sticky because the confirmation worker only rewrites
+	// detected/confirming rows. A second rewind measured from the new, lower head
+	// can therefore revert a transaction that had its full confirmations and a
+	// live coin, at a depth the clamp is satisfied by.
+	//
+	// Selecting one is not a stale read, it is an unspendable transaction: the
+	// node rejects it as bad-txns-inputs-missingorspent, the run keeps its coins
+	// and retries the same impossible spend, and on Bitcoin a wedged
+	// consolidation lane means no withdrawals at all. chain_transaction_id is
+	// NOT NULL, so this join drops nothing that a coin legitimately has.
 	query := `
-		SELECT id, txid, vout, address, script_pubkey, amount_sat
-		  FROM bitcoin_utxos
-		 WHERE blockchain_id = ? AND status = 'available'`
+		SELECT coin.id, coin.txid, coin.vout, coin.address,
+		       coin.script_pubkey, coin.amount_sat
+		  FROM bitcoin_utxos AS coin
+		  JOIN chain_transactions AS creator
+		    ON creator.id = coin.chain_transaction_id
+		   AND creator.blockchain_id = coin.blockchain_id
+		   AND creator.state <> 'reverted'
+		 WHERE coin.blockchain_id = ? AND coin.status = 'available'`
 	arguments := []any{blockchainID}
 	if depositWalletsOf != nil {
 		// EXISTS rather than an address list: a deployment has as many deposit
@@ -270,25 +292,25 @@ func lockAvailableCoins(
 		         FROM wallets AS wallet
 		         JOIN deposit_wallets AS deposit
 		           ON deposit.wallet_id = wallet.id
-		          AND deposit.blockchain_id = bitcoin_utxos.blockchain_id
+		          AND deposit.blockchain_id = coin.blockchain_id
 		          AND deposit.status = 'active'
-		        WHERE wallet.address = bitcoin_utxos.address
+		        WHERE wallet.address = coin.address
 		          AND deposit.project_id = ?
 		   )`
 		arguments = append(arguments, *depositWalletsOf)
 	}
 	if len(sourceAddresses) > 0 {
-		query += ` AND address IN ?`
+		query += ` AND coin.address IN ?`
 		arguments = append(arguments, sourceAddresses)
 	}
 	if len(excludeAddresses) > 0 {
-		query += ` AND address NOT IN ?`
+		query += ` AND coin.address NOT IN ?`
 		arguments = append(arguments, excludeAddresses)
 	}
 	query += `
-		 ORDER BY amount_sat DESC, id
+		 ORDER BY coin.amount_sat DESC, coin.id
 		 LIMIT ?
-		   FOR UPDATE SKIP LOCKED`
+		   FOR UPDATE OF coin SKIP LOCKED`
 	arguments = append(arguments, candidateWindow)
 	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lock available bitcoin coins: %w", err)
