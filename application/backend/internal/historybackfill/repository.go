@@ -377,11 +377,7 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			// 'failed' is the truthful answer: a stream's latest word IS a
 			// failure. It is also the operable one, because it is the only status
 			// the resume command accepts.
-			return markDepositHistoryFailed(tx, job, SafeError{
-				Code: "history_backfill_stream_unrepaired",
-				PublicMessage: "Wallet history synchronization is incomplete and " +
-					"needs to be retried.",
-			}, now)
+			return failWalletForUnrepairedStream(tx, job, now)
 		}
 		result = tx.Exec(`
 			UPDATE deposit_wallets
@@ -646,6 +642,65 @@ func validateHistoryLease(job Job) error {
 		return errors.New("invalid history backfill lease")
 	}
 	return nil
+}
+
+// failWalletForUnrepairedStream records the wallet's truthful terminal state
+// when a completing stream finds every sibling already terminal.
+//
+// It is deliberately NOT markDepositHistoryFailed, for two reasons a separate
+// verifier established against a real database:
+//
+//  1. THE EVIDENCE. Every other terminal transition appends its
+//     wallet.history_sync.failed outbox row in the same transaction —
+//     terminalFailure and FinalizeExhausted both do. This branch did not, so a
+//     wallet moved to 'failed' with nothing reporting it, which is the exact
+//     silent-state property this unit exists to remove.
+//
+//  2. THE CONCURRENT ORDERING. markDepositHistoryFailed errors when its UPDATE
+//     matches no row, which rolls the whole Complete transaction back. Two
+//     replicas may legally hold one wallet's two streams — Claim only requires
+//     the wallet at pending/running — so replica B can exhaust its stream and
+//     set the wallet 'failed' before replica A's stream completes. A's UPDATE
+//     then matches nothing, A's transaction rolls back, and A's job is left
+//     running with its page work discarded. Reaching the SAME terminal state by
+//     another route is not a conflict, so it is accepted here rather than
+//     treated as an error. Any OTHER status still is one.
+func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
+	failure := normalizeFailure(&SafeError{
+		Code: "history_backfill_stream_unrepaired",
+		PublicMessage: "Wallet history synchronization is incomplete and " +
+			"needs to be retried.",
+	})
+	result := tx.Exec(`
+		UPDATE deposit_wallets
+		SET history_sync_status = 'failed',
+			history_sync_failure_code = ?, history_sync_failure_message = ?,
+			history_sync_failure_retryable = ?, history_sync_completed_at = NULL,
+			updated_at = ?
+		WHERE id = ? AND history_sync_status IN ('pending', 'running')
+	`, failure.Code, failure.PublicMessage, false, now, job.DepositWalletID)
+	if result.Error != nil {
+		return fmt.Errorf("fail deposit wallet history for an unrepaired stream: %w",
+			result.Error)
+	}
+	if result.RowsAffected == 0 {
+		// The wallet is already terminal. Only 'failed' is a benign explanation:
+		// another replica recorded the same truth first.
+		var current string
+		if err := tx.Raw(
+			`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`,
+			job.DepositWalletID).Scan(&current).Error; err != nil {
+			return fmt.Errorf("read deposit wallet history status: %w", err)
+		}
+		if current != "failed" {
+			return fmt.Errorf(
+				"deposit wallet history is %q while a stream is unrepaired", current)
+		}
+		return nil
+	}
+	// The transition and its evidence commit together, or neither does.
+	return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
+		"failed", now, map[string]any{"code": failure.Code})
 }
 
 func markDepositHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) error {

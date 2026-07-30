@@ -214,6 +214,106 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("the repaired state is not resumable: %v", err)
 	}
+
+	// The transition must carry its EVIDENCE. Every other terminal history
+	// transition appends wallet.history_sync.failed in the same transaction; this
+	// branch did not until a separate verifier pointed it out, so a wallet moved
+	// to 'failed' with nothing reporting it — the silent state this unit exists
+	// to remove.
+	// Keyed on the TOKEN job specifically. Counting events for the wallet would
+	// be vacuous: the native stream's earlier Exhaust already wrote one, so
+	// "at least one exists" passes even when this branch writes nothing. The
+	// deduplication key carries the job id, which is what distinguishes the two.
+	var branchEvents int64
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM outbox_events
+		 WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?
+		   AND event_type = 'wallet.history_sync.failed'
+		   AND deduplication_key LIKE ?
+	`, walletID.String(), "history_job:"+tokenJob.ID.String()+":%").
+		Scan(&branchEvents).Error; err != nil {
+		t.Fatalf("count this branch's history failure events: %v", err)
+	}
+	if branchEvents != 1 {
+		t.Fatalf("the completing stream moved the wallet to 'failed' and wrote %d "+
+			"outbox events for its own job, want 1: every other terminal history "+
+			"transition appends its evidence in the same transaction, and without "+
+			"it nothing downstream reports the state", branchEvents)
+	}
+}
+
+// TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack covers the ordering a
+// separate verifier reproduced against a real database (R1).
+//
+// Claim only requires the WALLET to be at pending/running, so two replicas may
+// legally hold one wallet's two streams at once. If replica B exhausts its
+// stream first — setting the wallet 'failed' — then replica A's completing
+// stream used to find its own wallet UPDATE matching no row, error, and roll the
+// entire Complete transaction back: A's page work discarded and its job left
+// 'running' with the attempt uncharged.
+//
+// Reaching the same terminal state by another route is not a conflict.
+func TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack(t *testing.T) {
+	fixture := newEnrollmentFixture(t)
+	ctx := context.Background()
+	walletID := fixture.seedWallet(t, "two-replicas", time.Now().UTC().Add(-time.Hour), 1)
+	requestERC20(t, fixture, walletID)
+
+	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
+		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
+	); err != nil {
+		t.Fatalf("enroll the wallet: %v", err)
+	}
+	store, err := historybackfill.NewSQLStore(fixture.db, noPageWriter{})
+	if err != nil {
+		t.Fatalf("construct the history store: %v", err)
+	}
+	native, token := evmStreamKeys(fixture.blockchainID)
+
+	// Two replicas, one wallet, one stream each — exactly what Claim permits.
+	replicaA, err := store.Claim(ctx, "replica-a", []historybackfill.AdapterKey{token}, time.Minute)
+	if err != nil || replicaA == nil {
+		t.Fatalf("replica A claim: job=%v err=%v", replicaA, err)
+	}
+	replicaB, err := store.Claim(ctx, "replica-b", []historybackfill.AdapterKey{native}, time.Minute)
+	if err != nil || replicaB == nil {
+		t.Fatalf("replica B claim: job=%v err=%v", replicaB, err)
+	}
+
+	// B finishes first, terminally.
+	if err := store.Exhaust(ctx, *replicaB, historybackfill.SafeError{
+		Code:          "history_backfill_provider_unavailable",
+		PublicMessage: "Wallet history synchronization failed.",
+	}); err != nil {
+		t.Fatalf("replica B exhaust: %v", err)
+	}
+	if status := walletStatus(t, fixture.db, walletID); status != "failed" {
+		t.Fatalf("after B exhausted, wallet is %q, want failed", status)
+	}
+
+	// A now completes its stream. This must NOT roll back.
+	if err := store.Complete(ctx, *replicaA); err != nil {
+		t.Fatalf("replica A's completion was rolled back by B's terminal state: %v. "+
+			"A's imported page is discarded and its job stays 'running' with the "+
+			"attempt uncharged", err)
+	}
+
+	// A's stream is recorded as completed, and the wallet keeps the truthful
+	// terminal state B wrote.
+	var streamStatus string
+	if err := fixture.db.Raw(
+		`SELECT status FROM history_backfill_jobs WHERE id = ?`, replicaA.ID,
+	).Scan(&streamStatus).Error; err != nil {
+		t.Fatalf("read replica A's job status: %v", err)
+	}
+	if streamStatus != "completed" {
+		t.Fatalf("replica A's job is %q, want completed: its work was discarded",
+			streamStatus)
+	}
+	if status := walletStatus(t, fixture.db, walletID); status != "failed" {
+		t.Fatalf("wallet is %q, want failed — B's stream really did fail and "+
+			"nothing here repaired it", status)
+	}
 }
 
 func walletStatus(t *testing.T, db *gorm.DB, walletID uuid.UUID) string {
