@@ -32,10 +32,21 @@ Evidence gathered:
   `fiatless-data`, `local_fiatless_data`, `local_fiatless_secrets`,
   `local_mugano_fiatless_data`, `local_mugano_fiatless_secrets`.
 
-**Open:** whether any Fiatless database is non-local (on a server), and whether
-`local_mugano_fiatless_*` is anything other than a throwaway dev stack. That pair
-is named differently from the local compose stack, so it is flagged rather than
-assumed disposable.
+**RESOLVED by the owner, and then by the compose file.** The volume that matters is
+the one the CURRENT deploy uses, and `application/deploy/local/compose.yml` declares
+exactly one: `fiatless_db_data`, mounted at `/var/lib/postgresql` (lines 12 and 117).
+Under the `local` compose project that is `local_fiatless_db_data`.
+
+That volume **does not exist on this host**. The five volumes listed above all belong
+to older or differently-named stacks — `fiatless_data`/`fiatless_secrets` under
+`local`, and a separate `local_mugano` project — none of which is what the current
+deploy mounts.
+
+So the unit proceeds: no non-local database is implied, step 10 is scoped to the
+current project's volume only, and because that volume does not yet exist,
+recreating it is close to a no-op — `docker compose up` builds it fresh from whatever
+migration stream is committed. The other stacks' volumes are not this project's and
+are left alone.
 
 Step 1 says to STOP the unit if a non-local, non-disposable database exists. The
 destructive action is step 10 (delete and recreate local volumes), which is last,
@@ -280,3 +291,63 @@ exist in a squashed stream, so they fail by construction rather than by defect.
 So the behavioural verdict is: **every behavioural test that is not pinned to an old
 migration number passes against the compact schema.** The 54 are step 9's work list,
 enumerated in the commit that records this.
+
+## Step 9: started, and one part is honestly incomplete
+
+`internal/schemaupgrade/compact_baseline_test.go` is the fixture step 9 asks for:
+replay the audited stream from tag `legacy-migration-baseline-v0` and require a fresh
+install of the compact baseline to be catalog-identical to it, with the declared
+differences named individually rather than filtered by a blanket rule.
+
+Its anti-vacuity guard works and was demonstrated: run against the *committed*
+(still audited) stream it refuses with "the compact baseline still creates
+blockchain_parse_errors", because both databases would then be the same schema and
+the comparison would be measuring one database twice.
+
+**It is currently skipped, with the reason in the code.** The equivalence it asserts
+is already proven — by `build-schema.sh` and the diff above, with the fixpoint
+control. What is unfinished is this fixture's *instrument*: `catalogProbes` render a
+text IN-list in at least two mutually incompatible spellings.
+
+```
+pg_get_constraintdef : (ARRAY['a'::varchar, ...])::text[]   ('a'::varchar)::text
+pg_get_viewdef       :  ARRAY['a'::varchar, ...]::text[]     'a'::varchar::text
+```
+
+Three canonicalisation attempts each collapsed one family and broke another:
+targeting pg_dump's spelling left 4 view rows differing; targeting the view spelling
+broke 212 constraint rows and newly broke 24 index rows; dropping the cast decoration
+entirely fixed the views and still leaves constraints and indexes. Widening further
+would begin hiding real differences, which is the one thing this fixture must not do.
+
+The remaining work is to compare through pg_dump here too — the instrument the
+property was actually proven with — rather than to keep normalising spellings of it.
+
+## What step 9 still has to do
+
+The 54 failing tests from step 8 are all one class and are enumerated in the commit
+for `ff6af3d`. Each applies or rolls back a specific old migration version by number,
+so none can survive a squash. The triage rule, before any is removed:
+
+> For each, is the property it asserts still asserted somewhere against the live
+> schema? If yes, the test is obsolete and its mechanism is gone. If no, the property
+> must be re-asserted against the baseline **before** the test goes.
+
+The equivalence fixture above is what makes most of them redundant rather than merely
+deleted, which is why it comes first.
+
+Also outstanding in step 9: readiness and restore checks, Compose files and runbooks,
+release-verifier mutations, and the source comments that name old migration numbers.
+
+## The migrations directory has NOT been swapped
+
+Everything to this point is derived and verified out of tree. `application/backend/
+migrations` still holds the audited 162 files, the gate is green against them, and the
+compact stream is reproducible with:
+
+```
+python3 scripts/migrations/partition.py <audited-dump> <out-dir>
+```
+
+The swap is deliberately last, after step 9's test work, so the tree is never left in
+a state where the committed stream and the committed tests disagree.

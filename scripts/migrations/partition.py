@@ -95,6 +95,47 @@ DROP_TABLES = {"blockchain_parse_errors"}
 # golang-migrate owns this table; it must not appear in the baseline.
 MIGRATE_OWNED = {"schema_migrations"}
 
+# The whole seed set of the audited stream: ONE row, the deterministic default
+# project migration 6 inserted. Everything else in the database is created at
+# runtime. `pg_dump --schema-only` excludes data, so the first compact stream had
+# schema equality and no seed row -- and 708 tests failed on *_project_id_fkey and
+# "record not found". That is why the plan says schema equality without behavioural
+# equality is insufficient, demonstrated.
+#
+# The statement is the INTENT, not the dumped literal: created_at/updated_at and
+# rate_limit_per_minute come from column defaults, so a fresh install stamps its own
+# clock rather than replaying the clock of the build this baseline was derived from.
+#
+# The provenance marker names THIS version rather than migration 6. Nothing in the
+# application reads it -- only the migration's own down, to delete just its own row
+# -- so a marker naming a migration that no longer exists would make that guarantee
+# unmatchable. This is a declared data difference from the audited stream.
+SEED_UP = """-- V1 is deliberately single-tenant. The deterministic project makes bootstrap
+-- API keys project-scoped without hiding an implicit tenant in application code.
+-- The metadata marker lets the rollback remove only a row this migration created,
+-- and only while it remains unreferenced.
+INSERT INTO projects (id, slug, name, status, metadata)
+VALUES (
+    '00000000-0000-0000-0000-000000000001',
+    'default',
+    'Default project',
+    'active',
+    '{"provisioned_by":"migration:8_functions_triggers_views_constraints_grants"}'::jsonb
+)
+ON CONFLICT (id) DO NOTHING;
+"""
+
+SEED_DOWN = """-- Remove only the row this migration created, and only while nothing references
+-- it. A rollback that deleted a project an operator had started using would be
+-- destroying data to undo a schema change.
+DELETE FROM projects
+ WHERE id = '00000000-0000-0000-0000-000000000001'
+   AND metadata->>'provisioned_by' =
+       'migration:8_functions_triggers_views_constraints_grants'
+   AND NOT EXISTS (SELECT 1 FROM deposit_wallets WHERE project_id = projects.id)
+   AND NOT EXISTS (SELECT 1 FROM api_keys WHERE project_id = projects.id);
+"""
+
 RESPONSIBILITY = {
     1: "networks_assets_projects_wallets",
     2: "canonical_chain_history_discovery",
@@ -253,6 +294,8 @@ def main() -> None:
             lines.append(block["header"].rstrip("\n"))
             lines.append(block["body"].rstrip("\n"))
             lines.append("")
+        if number == 8:
+            lines += [SEED_UP, ""]
         lines += ["COMMIT;", ""]
         up.write_text("\n".join(lines))
 
@@ -307,6 +350,8 @@ def main() -> None:
             drop.extend(group)
             if group:
                 drop.append("")
+        if number == 8:
+            drop += [SEED_DOWN, ""]
         drop += ["COMMIT;", ""]
         down.write_text("\n".join(drop))
 
