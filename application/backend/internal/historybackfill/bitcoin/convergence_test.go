@@ -7,8 +7,10 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
+	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/walletallocation"
 
@@ -202,4 +204,180 @@ func activateDepositWallet(
 	}); err != nil {
 		t.Fatalf("activate the deposit wallet: %v", err)
 	}
+}
+
+// TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce is the TRUE
+// two-lane overlap Bitcoin did not have (R1).
+//
+// TestHistoryLeavesABlockTheLiveScannerOwnsAlone above proves history credits
+// exactly once into a block the live scanner OWNS — the live side there seeds
+// only the block row, never the transaction. That leaves the question this test
+// asks unanswered: when BOTH lanes import the same transaction, is there one
+// effect set or two? A second effect for one output doubles the wallet's
+// balance, and both rows are individually well formed.
+//
+// Same construction as the Tron and XRPL convergence tests, and the same two
+// guards, because a convergence test that cannot tell "once" from "never" is
+// worthless: the summed amount is asserted, and chain_event_observations must
+// carry BOTH a node and an indexer sighting of the one event.
+func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID, assetID := seedBitcoinNetwork(t, db)
+	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	seedLiveCheckpoint(t, db, networkID)
+	ctx := context.Background()
+
+	// Ownership first: an effect written before the link exists is dropped, and
+	// this test would pass having credited nothing.
+	activateDepositWallet(t, db, networkID, depositWalletID)
+
+	const overlapPosition = 900
+	observation := deposit(overlapPosition, 1, 700_000)
+	envelope := blockWith(overlapPosition, observation)
+
+	decoder, err := chainbitcoin.NewDecoder(chainbitcoin.Asset{ChainAssetID: assetID})
+	if err != nil {
+		t.Fatalf("compose a decoder: %v", err)
+	}
+	decoded, err := decoder.Decode(observation)
+	if err != nil {
+		t.Fatalf("decode the observation: %v", err)
+	}
+
+	// ── The live lane writes the TRANSACTION, not just its block ────────────
+	writer, err := canonical.NewWriter(
+		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
+	if err != nil {
+		t.Fatalf("compose the canonical writer: %v", err)
+	}
+	shape, err := scan.CanonicalTransaction(
+		decoded, nil, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+	if err != nil {
+		t.Fatalf("build the live transaction shape: %v", err)
+	}
+	blockID := seedLiveBlockAt(
+		t, db, networkID, shape.Block.Position, shape.Block.Hash, envelope.BlockTime)
+	liveTransaction, err := scan.CanonicalTransaction(
+		decoded, &blockID, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+	if err != nil {
+		t.Fatalf("build the live transaction: %v", err)
+	}
+	if _, err := writer.Write(ctx, canonical.Batch{
+		BlockchainID: networkID, AllowlistRevision: 1,
+		Source: models.ChainEventSourceNode, Provider: "bitcoin-node",
+		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
+		ObservedAt: time.Now().UTC(), Transactions: []canonical.Transaction{liveTransaction},
+	}); err != nil {
+		t.Fatalf("write the live batch: %v", err)
+	}
+
+	live := countBitcoinCanonicalRows(t, db, networkID)
+	if live.transactions != 1 || live.credited != 0.007 {
+		t.Fatalf("the live write produced %+v; the fixture is not a real 700,000 "+
+			"sat deposit, so any convergence conclusion would be vacuous", live)
+	}
+
+	// ── History walks the SAME transaction through the real lane ────────────
+	discovery := &stubDiscovery{
+		claimed: 1, tip: 2000,
+		pages: []DiscoveryPage{{
+			Transactions: []DiscoveredTransaction{
+				{TxID: testHash(1), Height: overlapPosition, Confirmed: true},
+			},
+			Exhausted: true,
+		}},
+	}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		overlapPosition: envelope,
+	}}
+	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
+	for delivery := 0; delivery < 5; delivery++ {
+		processed, runErr := worker.RunOnce(ctx)
+		if runErr != nil {
+			t.Fatalf("history delivery %d: %v", delivery, runErr)
+		}
+		if !processed {
+			break
+		}
+	}
+
+	// Both sightings on the one event. A fetch is not an import, and a recognised
+	// duplicate inserts no new event row, so counting events would prove nothing
+	// in either direction — the observation pair proves history reached the
+	// writer AND that the lanes collapsed onto a single event.
+	var observations []models.ChainEventObservation
+	if err := db.Where("blockchain_id = ?", networkID).
+		Order("source").Find(&observations).Error; err != nil {
+		t.Fatalf("read chain event observations: %v", err)
+	}
+	sources := map[models.ChainEventSource]int{}
+	for _, o := range observations {
+		sources[o.Source]++
+	}
+	if sources[models.ChainEventSourceIndexer] == 0 {
+		t.Fatalf("history recorded no indexer observation (sources=%v), so it "+
+			"imported nothing and the counts below prove nothing", sources)
+	}
+	if sources[models.ChainEventSourceNode] == 0 {
+		t.Fatalf("no node observation survived (sources=%v)", sources)
+	}
+
+	after := countBitcoinCanonicalRows(t, db, networkID)
+	if after != live {
+		t.Fatalf("importing the same transaction through both lanes changed the "+
+			"canonical rows: %+v -> %+v; a second effect for one output doubles "+
+			"the wallet's balance", live, after)
+	}
+}
+
+type bitcoinCanonicalCounts struct {
+	transactions int64
+	events       int64
+	effects      int64
+	credited     float64
+}
+
+func countBitcoinCanonicalRows(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
+) bitcoinCanonicalCounts {
+	t.Helper()
+	var counts bitcoinCanonicalCounts
+	for query, target := range map[string]*int64{
+		"SELECT COUNT(*) FROM chain_transactions WHERE blockchain_id = ?": &counts.transactions,
+		"SELECT COUNT(*) FROM chain_events WHERE blockchain_id = ?":       &counts.events,
+		"SELECT COUNT(*) FROM chain_effects WHERE blockchain_id = ?":      &counts.effects,
+	} {
+		if err := db.Raw(query, networkID).Scan(target).Error; err != nil {
+			t.Fatalf("count canonical rows: %v", err)
+		}
+	}
+	if err := db.Raw(`
+		SELECT COALESCE(SUM(amount), 0)::float8
+		FROM chain_effects WHERE blockchain_id = ? AND address = ?
+	`, networkID, walletAddress).Scan(&counts.credited).Error; err != nil {
+		t.Fatalf("sum the wallet credit: %v", err)
+	}
+	return counts
+}
+
+// seedLiveBlockAt is seedLiveBlock with the hash the DECODER produced rather
+// than the one the fixture would guess. chain_transactions has a CHECK tying its
+// inclusion to the cited block's exact position and hash, so a NODE batch has to
+// cite this row precisely.
+func seedLiveBlockAt(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
+	position int64, hash string, blockTime time.Time,
+) uuid.UUID {
+	t.Helper()
+	blockID := uuid.New()
+	if err := db.Exec(`
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'provisional', now(), now())`,
+		blockID, networkID, position, hash,
+		"0x"+testHash(byte(position-1)), blockTime).Error; err != nil {
+		t.Fatalf("seed the live block: %v", err)
+	}
+	return blockID
 }
