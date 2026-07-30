@@ -1,0 +1,88 @@
+#!/bin/bash
+# prove-reversible.sh <migrations-dir>
+#
+# G0 step 6: prove fresh up, full down, fresh up again, and down-one/up-one using
+# the same pinned golang-migrate CLI contract production uses.
+#
+# The database is a throwaway container with no named volume, so this touches
+# nothing that persists.
+#
+# Each phase asserts the OUTCOME rather than the exit code alone: a full down that
+# left tables behind, or a re-up that produced a different schema, both exit zero.
+set -euo pipefail
+
+MIGRATIONS=$(readlink -f "$1")
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+NAME=fiatless-g0-reversible
+PGPASS=g0refpassword
+MIGRATE_IMAGE=migrate/migrate:v4.18.3
+DSN="postgres://fiatless_schema_owner:$PGPASS@127.0.0.1:5432/fiatless?sslmode=disable"
+
+cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+cleanup
+
+migrate() { docker run --rm --network "container:$NAME" -v "$MIGRATIONS:/migrations:ro" \
+  "$MIGRATE_IMAGE" -path=/migrations -database="$DSN" "$@"; }
+sql() { docker exec -e PGPASSWORD="$PGPASS" "$NAME" \
+  psql -X -U fiatless_schema_owner -d fiatless -Atc "$1"; }
+dump() { docker exec -e PGPASSWORD="$PGPASS" "$NAME" \
+  pg_dump -U fiatless_schema_owner -d fiatless --schema-only \
+  | sed -E 's/^\\(restrict|unrestrict) .*/\\\1 NORMALISED/'; }
+
+echo "starting postgres:18-alpine (ephemeral)"
+docker run -d --name "$NAME" -e POSTGRES_USER=bootstrap \
+  -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_DB=postgres postgres:18-alpine >/dev/null
+for _ in $(seq 1 60); do
+  docker exec "$NAME" pg_isready -U bootstrap -d postgres >/dev/null 2>&1 && break; sleep 1
+done
+docker cp "$REPO/application/deploy/bootstrap-db-roles.sh" "$NAME:/tmp/bootstrap.sh" >/dev/null
+docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
+  -e FIATLESS_SCHEMA_OWNER_PASSWORD="$PGPASS" -e FIATLESS_RUNTIME_PASSWORD="$PGPASS" \
+  -e FIATLESS_ADMIN_PASSWORD="$PGPASS" -e POSTGRES_DB=fiatless \
+  -e PGUSER=bootstrap -e PGPASSWORD="$PGPASS" "$NAME" sh /tmp/bootstrap.sh >/dev/null
+
+tables() { sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> 'schema_migrations'"; }
+functions() { sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'"; }
+
+echo "── phase 1: fresh up"
+migrate up >/dev/null
+FIRST=$(dump)
+echo "   version=$(sql "SELECT version||' dirty='||dirty FROM schema_migrations") tables=$(tables) functions=$(functions)"
+[ "$(tables)" -gt 0 ] || { echo "FAIL: fresh up created no tables"; exit 1; }
+
+echo "── phase 2: full down"
+migrate down -all >/dev/null
+LEFT_TABLES=$(tables); LEFT_FUNCS=$(functions)
+echo "   tables=$LEFT_TABLES functions=$LEFT_FUNCS"
+if [ "$LEFT_TABLES" != "0" ] || [ "$LEFT_FUNCS" != "0" ]; then
+  echo "FAIL: full down left $LEFT_TABLES tables and $LEFT_FUNCS functions behind."
+  echo "      A down that exits zero while leaving objects is the failure this checks."
+  sql "SELECT string_agg(c.relname, ', ') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname <> 'schema_migrations'"
+  exit 1
+fi
+
+echo "── phase 3: fresh up again, and compare to phase 1"
+migrate up >/dev/null
+SECOND=$(dump)
+if [ "$FIRST" != "$SECOND" ]; then
+  echo "FAIL: the second fresh up produced a different schema"
+  diff <(printf '%s' "$FIRST") <(printf '%s' "$SECOND") | head -20
+  exit 1
+fi
+echo "   identical to phase 1"
+
+echo "── phase 4: down one, up one, and compare again"
+migrate down 1 >/dev/null
+echo "   after down 1: version=$(sql "SELECT version||' dirty='||dirty FROM schema_migrations") tables=$(tables)"
+migrate up 1 >/dev/null
+THIRD=$(dump)
+if [ "$FIRST" != "$THIRD" ]; then
+  echo "FAIL: down-one/up-one did not restore the schema"
+  diff <(printf '%s' "$FIRST") <(printf '%s' "$THIRD") | head -20
+  exit 1
+fi
+echo "   identical to phase 1"
+
+echo
+echo "ALL FOUR PHASES PASSED for $MIGRATIONS"

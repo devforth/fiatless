@@ -152,3 +152,76 @@ exist.
 
 **Final obsolete set: one table.** `blockchain_parse_errors`, and nothing else on
 the 91.
+
+## Steps 4-6: the eight versions, and their reversibility
+
+`scripts/migrations/partition.py` derives the stream from the audited dump. It is a
+PARTITION, not a rewrite: every one of the 1,648 object blocks is routed to exactly
+one version, and the script aborts if any block is unrouted, any table is
+unclassified, or the arithmetic `routed + dropped + schema != total` fails. A squash
+that silently lost an object would otherwise pass every later test that happens not
+to touch it.
+
+Tables and their indexes go to versions 1-7 by the plan's responsibilities.
+Everything that can depend on a table — constraints, functions, triggers, views,
+grants, comments — goes to version 8. That makes the up order dependency-safe with
+no per-object sorting, and the down order simply its reverse.
+
+| version | blocks | tables |
+|---:|---:|---:|
+| 1 networks/assets/projects/wallets | 38 | 16 |
+| 2 canonical chain/history/discovery | 41 | 14 |
+| 3 ledger/confirmations/reorg/outbox | 20 | 6 |
+| 4 withdrawals/signing/outbound | 39 | 14 |
+| 5 consolidation/holds/Bitcoin UTXOs | 74 | 31 |
+| 6 external API/idempotency/webhooks | 13 | 5 |
+| 7 operator/audit/task health/security | 7 | 3 |
+| 8 functions/triggers/views/constraints/grants | 1,409 | — |
+
+`scripts/migrations/prove-reversible.sh` runs step 6's four phases against a
+throwaway container, asserting OUTCOMES rather than exit codes — a full down that
+leaves tables behind exits zero:
+
+1. fresh up — 89 tables created;
+2. full down — **0** tables and **0** functions left;
+3. fresh up again — byte identical to phase 1;
+4. down one / up one — byte identical to phase 1.
+
+All four pass.
+
+### Three failures worth keeping, none of which the accounting guard caught
+
+Every one arrived from PostgreSQL, not from the generator's own checks — the guard
+proves nothing was *dropped*, not that anything was *routed correctly*.
+
+1. **psql meta-commands.** pg_dump emits `\restrict`/`\unrestrict`; golang-migrate
+   sends statements straight to the server, which fails with
+   `syntax error at or near "\"` — naming neither the file nor the object.
+2. **ACL headers are kind-first.** pg_dump names a constraint block
+   `mytable mytable_pkey` but an ACL block `TABLE mytable`. Reading field 1 for both
+   routed every ACL to a table literally called "TABLE", so the stream emitted a
+   GRANT on the table it had just dropped.
+3. **Down order within version 8.** Dropping primary keys before the foreign keys
+   that reference them fails with "cannot drop constraint … because other objects
+   depend on it" — after 140 successful `DROP FUNCTION`s, so the log looked healthy
+   right up to the abort. FK constraints now drop first.
+
+## Step 7: equivalence, with zero unexplained differences
+
+- audited stream → 22,155 lines
+- compact stream → 22,117 lines
+- diff: 160 legacy-only lines, 122 compact-only lines
+
+Every one of the **122 compact-only lines is explained**: PostgreSQL re-normalises
+`ANY ((ARRAY['a'::varchar, …])::text[])` into
+`ANY (ARRAY[('a'::varchar)::text, …])` when pg_dump's own rendering is parsed back
+in. Same predicate, different spelling.
+
+Of the 160 legacy-only lines, 122 are the pre-normalisation spellings of those, and
+the remaining **38 are exactly the `blockchain_parse_errors` block** — the one
+intended removal, and 38 is precisely the 22,155 − 22,117 delta.
+
+**The normalisation is proven inert rather than asserted to be.** Partitioning the
+COMPACT dump and rebuilding from it yields a byte-identical dump: the form is a
+fixpoint, so the rewrite is idempotent and applying it again changes nothing. That
+is what makes "semantically identical" a measurement instead of an opinion.
