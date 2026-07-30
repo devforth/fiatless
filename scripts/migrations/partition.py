@@ -136,6 +136,122 @@ DELETE FROM projects
    AND NOT EXISTS (SELECT 1 FROM api_keys WHERE project_id = projects.id);
 """
 
+# The one row a fresh install has. The evidence guard below has to tell it apart
+# from a row an operator created, so both halves are derived from these rather
+# than spelled twice; SEED_UP is asserted to contain them at generation time.
+SEEDED_PROJECT_ID = "00000000-0000-0000-0000-000000000001"
+SEEDED_PROJECT_MARKER = "migration:8_functions_triggers_views_constraints_grants"
+
+# Sweep relations a rollback must not reach for before it holds the session table.
+# Kept in step with internal/schemaupgrade/rollback_lock_order_test.go, which reads
+# the generated files and enforces this ordering.
+SWEEP_RELATIONS = [
+    "evm_sweep_items",
+    "evm_sweep_fee_reservations",
+    "evm_sweep_leg_executions",
+    "evm_sweep_signed_transaction_intents",
+    "evm_sweep_native_plans",
+    "evm_sweep_erc20_plans",
+    "evm_sweep_erc20_plan_legs",
+    "evm_sweep_balance_observations",
+    "evm_sweep_erc20_balance_observations",
+    "evm_sweep_nonce_allocations",
+    "evm_sweep_transaction_links",
+    "evm_sweep_fee_settlements",
+]
+
+# SESSION LOCK -- version 8's down only, and ahead of everything else in it.
+#
+# A live queue writer holds chain policy in RowShare and then reaches the execution
+# tables through its insert trigger. A rollback that takes an execution table BEFORE
+# evm_sweep_sessions closes that cycle, and PostgreSQL resolves it by killing the
+# rollback with a deadlock instead of letting it reach the guard that should have
+# refused it cleanly. Migrations 71 and 72 stated the rule in prose; version 8 drops
+# triggers and constraints across every one of these tables, so it is exactly the
+# kind of rollback the rule was written for.
+#
+# It goes BEFORE the evidence guard, not after. The guard decides whether anything is
+# at stake by reading every table; without this lock already held, a writer could
+# commit a row between that read and the DROPs below it, and the guard would have
+# cleared a rollback of a database that is no longer empty.
+SESSION_LOCK = "\n".join(
+    ["-- Sessions first, always. See rollback_lock_order_test.go for the enforcement.",
+     "LOCK TABLE public.evm_sweep_sessions IN ACCESS EXCLUSIVE MODE;",
+     "LOCK TABLE " + ",\n           ".join("public." + r for r in SWEEP_RELATIONS),
+     "    IN ACCESS EXCLUSIVE MODE;"])
+
+# EVIDENCE GUARD -- version 8's down only.
+#
+# The audited stream carried 64 separate "cannot downgrade migration N while X
+# evidence exists" refusals, one per feature, spread across its down migrations.
+# Squashing rewrites every down as a generated drop, so all 64 disappear. Their
+# replacement cannot be 64 table-specific checks: the list would need maintaining,
+# and a table added later would silently escape it.
+#
+# One check at the choke point replaces them all. golang-migrate runs downs in
+# strictly descending version order, so version 8's down is the first statement of
+# ANY rollback -- nothing below it can be reached without passing here. And version
+# 8 is where the danger actually starts: it drops every trigger, CHECK and view that
+# enforces the money invariants, leaving the tables intact but unprotected, before
+# versions 7..1 drop the tables themselves.
+#
+# The rule is emptiness, not a feature flag: a database with no rows has nothing to
+# lose and tears down freely (fresh installs, prove-reversible.sh, test teardowns),
+# while a database holding anything at all refuses. That is strictly wider than the
+# 64 it replaces, which each guarded one feature's tables.
+EVIDENCE_GUARD = """DO $evidence$
+DECLARE
+    relation text;
+    occupied boolean;
+    witness  text := NULL;
+BEGIN
+    FOR relation IN
+        SELECT c.relname
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind = 'r'
+           AND c.relname <> 'schema_migrations'
+         ORDER BY c.relname
+    LOOP
+        IF relation = 'projects' THEN
+            -- The seeded default project is not evidence: this migration created
+            -- it, and SEED_DOWN removes it. Any OTHER project row is an operator's.
+            EXECUTE format(
+                'SELECT EXISTS (SELECT 1 FROM public.%%I'
+                '  WHERE id <> %%L'
+                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %%L)',
+                relation, %(seed_id)s, %(seed_marker)s) INTO occupied;
+        ELSE
+            EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%%I)', relation)
+              INTO occupied;
+        END IF;
+        IF occupied THEN
+            witness := relation;
+            EXIT;
+        END IF;
+    END LOOP;
+
+    IF witness IS NOT NULL THEN
+        RAISE EXCEPTION
+            'refusing to roll back the v1 baseline: public.%% still holds rows', witness
+            USING ERRCODE = '55000',
+                  HINT = 'Version 8 drops every trigger, constraint and view that '
+                         'enforces the money invariants, and the versions below it '
+                         'drop the tables. Export the data first, or repair forward '
+                         'with a new migration above version 8.';
+    END IF;
+END;
+$evidence$;
+""" % {"seed_id": "'%s'" % SEEDED_PROJECT_ID,
+       "seed_marker": "'%s'" % SEEDED_PROJECT_MARKER}
+
+# The guard and the seed must name the same row. If SEED_UP is ever edited without
+# the guard following it, the guard starts treating the seeded project as evidence
+# and every rollback refuses -- including the ones prove-reversible.sh performs.
+assert SEEDED_PROJECT_ID in SEED_UP, "the evidence guard and SEED_UP disagree on the project id"
+assert SEEDED_PROJECT_MARKER in SEED_UP, "the evidence guard and SEED_UP disagree on the marker"
+
 RESPONSIBILITY = {
     1: "networks_assets_projects_wallets",
     2: "canonical_chain_history_discovery",
@@ -234,6 +350,12 @@ def main() -> None:
     if missing:
         sys.exit(f"classified tables that do not exist in the dump: {missing}")
 
+    # Version 8's down LOCKs these by name. A name that is not in the dump would
+    # make every rollback fail on a missing relation, so refuse to emit it.
+    absent = [r for r in ["evm_sweep_sessions"] + SWEEP_RELATIONS if r not in tables]
+    if absent:
+        sys.exit(f"rollback lock names tables that do not exist in the dump: {absent}")
+
     versions = OrderedDict((n, []) for n in range(1, 9))
     dropped, routed = [], 0
     for block in blocks:
@@ -315,6 +437,13 @@ def main() -> None:
             "END;",
             "$guard$;",
             "",
+        ]
+        if number == 8:
+            # Only version 8 needs these: it is the first down of every rollback, so
+            # guarding it gates the whole path. Repeating them on 7..1 would be dead
+            # code -- those are unreachable while the guard holds.
+            drop += [SESSION_LOCK, "", EVIDENCE_GUARD, ""]
+        drop += [
             f"-- Rollback of baseline version {number}.",
             "",
         ]
