@@ -383,7 +383,7 @@ func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
 	}
 	// EVM_SWEEP_ENABLED is unset, so no lane exists for either standard. The
 	// asset-granular half of this — an ERC-20 the sweep policy does not name —
-	// is held by refuseUnpolicedEVMSweepAssets, which refuses the composition
+	// is held by refuseUnpolicedSweepAssets, which refuses the composition
 	// outright rather than letting the capability disagree with the planner.
 	if native.SweepEnabled || erc20.SweepEnabled {
 		t.Fatalf("no sweep lane was composed but consolidation was advertised: "+

@@ -864,7 +864,8 @@ func (c *evmChain) admitOrAssertEVMSweepAssets(
 			c.deps.DB, blockchainID, assetKeys); err != nil {
 			return err
 		}
-		return refuseUnpolicedEVMSweepAssets(c.deps.DB, blockchainID, assetKeys)
+		return refuseUnpolicedSweepAssets(
+			c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_POLICIES_JSON", assetKeys)
 	}
 	if err := assertEVMPolicyAssetsSweepable(
 		c.deps.DB, blockchainID, assetKeys); err != nil {
@@ -879,7 +880,8 @@ func (c *evmChain) admitOrAssertEVMSweepAssets(
 	// downgrades to "no lane, loud log" because the operator has not yet opened
 	// a gate; this is the opposite state — a gate opened wider than the policy —
 	// and the remedy is not the command that sentinel's message prints.
-	return refuseUnpolicedEVMSweepAssets(c.deps.DB, blockchainID, assetKeys)
+	return refuseUnpolicedSweepAssets(
+		c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_POLICIES_JSON", assetKeys)
 }
 
 // assertEVMPolicyAssetsSweepable requires EVERY asset EVM_SWEEP_POLICIES_JSON
@@ -935,70 +937,11 @@ func assertEVMPolicyAssetsSweepable(
 	return nil
 }
 
-// refuseUnpolicedEVMSweepAssets is the CONVERSE of
-// assertEVMPolicyAssetsSweepable, and the pair is what makes the published
-// capability true.
-//
-// That function proves policy ⊆ admitted. This one proves admitted ⊆ policy,
-// and the missing direction is the one an operator reaches by hand:
-// `enable-asset -sweep` on a token EVM_SWEEP_POLICIES_JSON does not name. The
-// write succeeds — ops has no policy set to check against — the lane still
-// composes because the policy's own assets are all admitted, and
-// PublicAssetCapabilities then reports sweeping for that whole standard on the
-// network. ListExternalAssets intersects a true persisted flag with a true
-// runtime capability and publishes `sweep: true` for a token whose planner,
-// keyed on the policy set, can never select it.
-//
-// evmsweep/policy.go names this outcome exactly: "the database would advertise
-// a capability the lane does not have".
-//
-// Refusing the composition rather than skipping the network is deliberate. The
-// database and this process disagree about which money the lane may move, and
-// a lane composed under that disagreement is the "reports success while
-// consolidating nothing" failure every other guard in this file exists to
-// prevent. Both remedies are named because either is legitimate: widen the
-// policy, or turn the gate back off.
-func refuseUnpolicedEVMSweepAssets(
-	db *gorm.DB, blockchainID uuid.UUID, assetKeys []string,
-) error {
-	var unpoliced []struct {
-		AssetKey string `gorm:"column:asset_key"`
-	}
-	// NOT IN is written as a NOT EXISTS-free anti-join on a bound list because
-	// assetKeys is never empty here: assertEVMPolicyAssetsSweepable runs first
-	// and refuses an empty policy outright. A nil list would make `NOT IN ()`
-	// match nothing and silently pass every asset.
-	if len(assetKeys) == 0 {
-		return fmt.Errorf(
-			"refusing to check sweep admissions on %s against an empty policy set",
-			blockchainID)
-	}
-	if err := db.Raw(`
-		SELECT asset.asset_key
-		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id = ?
-		   AND asset_state.state = 'active'
-		   AND asset_state.sweep_enabled
-		   AND asset.asset_key NOT IN ?
-		 ORDER BY asset.asset_key
-	`, blockchainID, assetKeys).Scan(&unpoliced).Error; err != nil {
-		return fmt.Errorf("list unpoliced sweep assets on %s: %w", blockchainID, err)
-	}
-	if len(unpoliced) == 0 {
-		return nil
-	}
-	return fmt.Errorf(
-		"asset %q on %s has sweep_enabled but EVM_SWEEP_POLICIES_JSON does not "+
-			"name it, so the sweep planner can never select it while the merchant "+
-			"API advertises consolidation for it. Either add it to "+
-			"EVM_SWEEP_POLICIES_JSON, or withdraw the gate:\n"+
-			"  fiatless enable-asset -chain %s -asset <chain_asset_id> \\\n"+
-			"    -operator <name> -verified-by <how> -reason <why>",
-		unpoliced[0].AssetKey, blockchainID, blockchainID)
-}
+// The EVM-only refuseUnpolicedEVMSweepAssets lived here. It is now
+// refuseUnpolicedSweepAssets in custody.go, unchanged in behaviour and shared
+// with Tron, Solana and XRPL — which had no converse check at all, so the
+// disagreement it catches was permanent on those chains rather than lasting
+// until the next restart.
 
 // resolveEVMSweepWorker decides what a sweep-composition failure costs.
 //

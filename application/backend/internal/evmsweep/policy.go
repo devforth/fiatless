@@ -340,10 +340,30 @@ func (set PolicySet) EIP155AssetKeys(chainID int64) []string {
 	if chainID <= 0 {
 		return nil
 	}
-	reference := strconv.FormatInt(chainID, 10)
+	return set.AssetKeys(EIP155Profile.Namespace, strconv.FormatInt(chainID, 10))
+}
+
+// AssetKeys lists the asset keys this policy set admits on one network, sorted,
+// or nothing when the network is not covered.
+//
+// This is the chain-neutral form of EIP155AssetKeys, and it exists because the
+// guarantee that helper's comment describes was only ever enforced on EVM. The
+// policy key has always been {namespace, reference, asset} — Tron, Solana and
+// XRPL parse their per-asset policies with the same strict parser into the same
+// map — so the restriction to eip155 was in the accessor, not in the model.
+//
+// The caller that matters is the composition-time check that every sweep_enabled
+// asset is named by a policy. Without it a token can carry the capability while
+// resolve() returns ErrPolicyUnavailable for it forever: the planner skips it in
+// silence, the merchant API advertises consolidation for it, and the lane's own
+// "is anything sweepable" guard is satisfied by some OTHER asset.
+func (set PolicySet) AssetKeys(namespace, reference string) []string {
+	if namespace == "" || reference == "" {
+		return nil
+	}
 	keys := make([]string, 0, len(set.entries))
 	for key := range set.entries {
-		if key.namespace == EIP155Profile.Namespace && key.reference == reference {
+		if key.namespace == namespace && key.reference == reference {
 			keys = append(keys, key.assetKey)
 		}
 	}

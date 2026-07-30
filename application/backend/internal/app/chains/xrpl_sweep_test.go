@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
+	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
@@ -476,4 +477,154 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	if !advertised {
 		t.Fatal("a provisioned consolidation lane advertises no sweep capability")
 	}
+}
+
+// TestXRPLRefusesASweepEnabledIOUNoPolicyNames is the CONVERSE of the quarantine
+// gate above, and until this landed no non-EVM chain had it.
+//
+// The quarantine gate asks "is there at least one asset to sweep" and catches a
+// lane composed over nothing. This asks "is every sweepable asset one this
+// process can plan" and catches the opposite: a capability the lane does not
+// have.
+//
+// # Why this is a money defect rather than a tidiness one
+//
+// A sweep claim resolves its policy by {namespace, reference, asset_key}. An
+// asset with no entry returns ErrPolicyUnavailable and is skipped — silently, on
+// every tick, forever. Meanwhile chain_asset_states.sweep_enabled is true, so the
+// merchant API advertises consolidation for it, and the forward guard stays
+// satisfied by the native asset that DOES have a policy. Nothing fails and
+// nothing logs.
+//
+// EVM has refused this since R0. Tron, Solana and XRPL parse per-asset policies
+// with the same strict parser into the same map and had no equivalent check, so
+// on those chains the disagreement was permanent rather than lasting until the
+// next restart.
+//
+// The state is reached the way an operator reaches it — `fiatless admit-asset`
+// then `fiatless enable-asset -sweep`, both the real ops commands — not by
+// writing sweep_enabled with an UPDATE. An IOU is admitted inert with
+// sweep_enabled = false; only the enable command turns it on, and it consults no
+// policy.
+func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	seedHistoryNetwork(t, db, networkID, "xrpl-unpoliced", "XRPL Testnet",
+		models.BlockchainNetwork(models.XRPLTestnet), 6)
+	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
+	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
+	markXRPLSweepEnabled(t, db, networkID)
+
+	chain := &xrplChain{
+		cfg: xrplConfig{
+			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
+			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
+			History: historybackfill.DefaultConfig(),
+			Sweep:   xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+		},
+		deps: Deps{DB: db},
+	}
+	if err := chain.composeHistory(context.Background(), networkID); err != nil {
+		t.Fatalf("compose the XRPL history lane: %v", err)
+	}
+
+	// FIRST the positive control. Without it a guard that refused unconditionally
+	// would pass the assertion below while breaking every valid deployment.
+	worker, err := chain.buildSweepWorker(networkID)
+	if err != nil || worker == nil {
+		t.Fatalf("the policed native asset did not compose a lane: worker=%v err=%v",
+			worker, err)
+	}
+
+	// A DIFFERENT account from the deposit wallet: an IOU's identity is its
+	// currency AND its issuer, and reusing the wallet address would leave the test
+	// unable to tell a key built from the issuer apart from one built from anything
+	// else on the network.
+	assetKey := operatorEnableUnpolicedXRPLIOU(
+		t, db, networkID, "USD", "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe")
+
+	_, err = chain.buildSweepWorker(networkID)
+	if err == nil {
+		t.Fatal("an IOU with sweep_enabled that XRPL_SWEEP_POLICIES_JSON does not " +
+			"name composed a lane anyway; the merchant API would advertise " +
+			"consolidation the planner can never perform")
+	}
+	// Naming the asset matters: the operator's remedy is either to add THAT asset
+	// to the policy or to withdraw THAT gate, and an error that says only
+	// "misconfigured" leaves them to find which of their tokens it is.
+	if !strings.Contains(err.Error(), assetKey) {
+		t.Fatalf("the refusal does not name the offending asset %q: %v", assetKey, err)
+	}
+	if !strings.Contains(err.Error(), "XRPL_SWEEP_POLICIES_JSON") {
+		t.Fatalf("the refusal does not name the setting to fix: %v", err)
+	}
+
+	// And the remedy works: withdrawing the gate restores the lane. Without this
+	// the test would pass against a guard that refuses forever once any IOU has
+	// ever been admitted.
+	if err := db.Exec(`
+		UPDATE chain_asset_states SET sweep_enabled = false
+		 WHERE chain_asset_id = (SELECT id FROM chain_assets WHERE asset_key = ?)
+	`, assetKey).Error; err != nil {
+		t.Fatalf("withdraw the sweep gate: %v", err)
+	}
+	if worker, err := chain.buildSweepWorker(networkID); err != nil || worker == nil {
+		t.Fatalf("withdrawing the gate did not restore the lane: worker=%v err=%v",
+			worker, err)
+	}
+}
+
+// operatorEnableUnpolicedXRPLIOU admits an issued currency and turns its sweep
+// gate on, using the two real ops commands rather than an UPDATE. It returns the
+// asset key the admission derived, which is what the refusal must name.
+func operatorEnableUnpolicedXRPLIOU(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, currency, issuer string,
+) string {
+	t.Helper()
+	var native struct {
+		CoinID uuid.UUID `gorm:"column:coin_id"`
+	}
+	if err := db.Raw(`
+		SELECT coin_id FROM chain_assets
+		 WHERE blockchain_id = ? AND standard = 'native'
+	`, blockchainID).Scan(&native).Error; err != nil {
+		t.Fatalf("read the network's ledger coin: %v", err)
+	}
+	// The issuer must be approved before any of its currencies can be admitted —
+	// two issuers' "USD" are different money, so the schema refuses an admission
+	// naming an unapproved account. Done through the real command for the same
+	// reason as the two below.
+	if err := ops.ApproveXRPLIssuer(context.Background(), db, ops.ApproveXRPLIssuerRequest{
+		BlockchainID: blockchainID, Issuer: issuer,
+		Operator: "listing@example.com", Reason: "merchant requested this issuer",
+	}); err != nil {
+		t.Fatalf("fiatless approve-xrpl-issuer failed: %v", err)
+	}
+	admitted, err := ops.AdmitAsset(context.Background(), db, ops.AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardXRPLIssued,
+		Contract: currency, Issuer: issuer, Coin: native.CoinID.String(),
+		Operator: "listing@example.com", Reason: "merchant requested this IOU",
+	})
+	if err != nil {
+		t.Fatalf("fiatless admit-asset failed: %v", err)
+	}
+	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
+		Deposit: false, Sweep: true,
+		Operator: "composition-test-operator", Reason: "operator believed it sweeps",
+		VerificationSource: "test",
+	}); err != nil {
+		t.Fatalf("fiatless enable-asset -sweep failed: %v", err)
+	}
+	var key struct {
+		AssetKey string `gorm:"column:asset_key"`
+	}
+	if err := db.Raw(`SELECT asset_key FROM chain_assets WHERE id = ?`,
+		admitted.ChainAssetID).Scan(&key).Error; err != nil {
+		t.Fatalf("read the admitted asset key: %v", err)
+	}
+	if key.AssetKey == "" {
+		t.Fatal("the admission derived no asset key")
+	}
+	return key.AssetKey
 }

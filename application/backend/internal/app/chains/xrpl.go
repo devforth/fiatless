@@ -499,6 +499,17 @@ func (c *xrplChain) buildSweepWorker(
 		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_ENABLED"); err != nil {
 		return nil, err
 	}
+	// And the converse: every asset that CARRIES the capability must be one this
+	// process can plan. Without this an operator's `enable-asset -sweep` on a token
+	// XRPL_SWEEP_POLICIES_JSON does not name is permanent and silent — the planner
+	// resolves no policy for it and skips it, while the merchant API advertises
+	// consolidation for it. Ran on EVM only until this landed.
+	if err := refuseUnpolicedSweepAssets(
+		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_POLICIES_JSON",
+		policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference),
+	); err != nil {
+		return nil, err
+	}
 	// The history lane is the second precondition, and it is checked on the
 	// composed lane rather than on a config flag: composeHistory has already run
 	// by the time this is called, and a nil worker here means no deposit account

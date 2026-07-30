@@ -274,6 +274,17 @@ func (c *tronChain) buildSweepWorker(
 		c.deps.DB, networkID, "Tron", "TRON_SWEEP_ENABLED"); err != nil {
 		return nil, err
 	}
+	// And the converse: every asset that CARRIES the capability must be one this
+	// process can plan. Without this an operator's `enable-asset -sweep` on a token
+	// TRON_SWEEP_POLICIES_JSON does not name is permanent and silent — the planner
+	// resolves no policy for it and skips it, while the merchant API advertises
+	// consolidation for it. Ran on EVM only until this landed.
+	if err := refuseUnpolicedSweepAssets(
+		c.deps.DB, networkID, "Tron", "TRON_SWEEP_POLICIES_JSON",
+		policies.AssetKeys(evmsweep.TronProfile.Namespace, reference),
+	); err != nil {
+		return nil, err
+	}
 	// The SECOND precondition, and it cannot currently be satisfied.
 	//
 	// nextReservableItem requires deposit.history_sync_status = 'completed'
