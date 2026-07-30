@@ -53,6 +53,32 @@ func TestTheViewDefinitionProbeSeesAnInPlaceReplacement(t *testing.T) {
 			"probe output; the probe compares names and columns, not meaning, and an " +
 			"in-place view edit would pass the upgrade comparison unnoticed")
 	}
+
+	// The other half of a view's semantics, which pg_get_viewdef does not print.
+	//
+	// security_invoker decides whose privileges apply to the underlying tables,
+	// and these views are granted to the runtime role, so it is a privilege
+	// boundary; check_option decides whether writes through the view are
+	// validated. Before reloptions were added to the probe row, adding
+	// WITH (security_barrier = true) to a migration's CREATE VIEW in place
+	// compared equal on all sixteen dimensions — an undocumented exception in a
+	// clause that permits none.
+	optioned := catalogRows(t, db, probe)
+	if err := db.Exec(
+		`ALTER VIEW public.active_project_asset_holds SET (security_barrier = true)`,
+	).Error; err != nil {
+		t.Fatalf("set a view option: %v", err)
+	}
+	withOptions := catalogRows(t, db, probe)
+	if len(withOptions) != len(optioned) {
+		t.Fatalf("setting a view option changed the view COUNT (%d to %d)",
+			len(optioned), len(withOptions))
+	}
+	if strings.Join(withOptions, "\n") == strings.Join(optioned, "\n") {
+		t.Fatal("ALTER VIEW ... SET (security_barrier = true) produced the same " +
+			"probe output; a migration edited in place to change whose privileges " +
+			"apply to the underlying tables would pass the upgrade comparison")
+	}
 }
 
 func viewDefinitionProbe(t *testing.T) catalogProbe {

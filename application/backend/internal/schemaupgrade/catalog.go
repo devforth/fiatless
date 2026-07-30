@@ -58,12 +58,35 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
 	//
 	// pg_get_viewdef renders the parse tree rather than the submitted text, so
 	// two views that MEAN the same thing print identically however they were
-	// spelled. The whitespace collapse only removes the pretty-printer's line
-	// wrapping from the failure message; it cannot make two different bodies
-	// equal.
+	// spelled.
+	//
+	// reloptions are compared in the SAME row because pg_get_viewdef omits them
+	// entirely, and they are view SEMANTICS rather than decoration:
+	// security_invoker decides whose privileges apply to the underlying tables —
+	// and these views are granted to the runtime role, so it is a privilege
+	// boundary — while check_option decides whether writes through the view are
+	// validated. Without this, adding WITH (security_barrier = true) to a
+	// migration's CREATE VIEW in place compares equal on all sixteen dimensions.
+	// Same reasoning as "foreign key match and actions" below, which exists
+	// because pg_get_constraintdef omits defaults.
+	//
+	// TWO ACCEPTED EXCEPTIONS, recorded here because the clause requires zero
+	// UNDOCUMENTED ones:
+	//
+	//  1. The whitespace collapse also flattens whitespace INSIDE quoted
+	//     literals, so `SELECT 'a  b'` and `SELECT 'a b'` compare equal. An
+	//     earlier version of this comment claimed the collapse "cannot make two
+	//     different bodies equal", which is false. It is accepted because no
+	//     view body in this schema contains a literal with internal whitespace;
+	//     if one ever does, narrow the regexp rather than widen this note.
+	//  2. The comparison is schema-public-only, because no migration creates a
+	//     view anywhere else. A view outside public would go unreported.
 	{"view definitions", `
 SELECT 'VIEWDEF|' || c.relname || '|' ||
-       btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g'))
+       btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g')) ||
+       '|opts=' || COALESCE(
+           (SELECT string_agg(o, ',' ORDER BY o) FROM unnest(c.reloptions) AS o),
+           '')
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind IN ('v','m')`},
 
