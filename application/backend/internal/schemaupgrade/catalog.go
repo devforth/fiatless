@@ -81,6 +81,12 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
 	//     if one ever does, narrow the regexp rather than widen this note.
 	//  2. The comparison is schema-public-only, because no migration creates a
 	//     view anywhere else. A view outside public would go unreported.
+	//  3. A materialised view's POPULATED state (pg_class.relispopulated) is
+	//     deliberately uncompared. REFRESH toggles it at runtime rather than
+	//     through a migration, so comparing it would report divergence between
+	//     two databases that were built identically — the same reason the seed
+	//     counts below carry no signal. There are no materialised views today;
+	//     if a migration ever creates one, revisit this.
 	{"view definitions", `
 SELECT 'VIEWDEF|' || c.relname || '|' ||
        btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g')) ||
