@@ -71,12 +71,28 @@ func sortMigrationNames(names []string) error {
 	return nil
 }
 
+// MigrationsDirEnv points the whole test suite at a migration directory other than
+// the committed one.
+//
+// G0 step 8 requires representative behavioural probes against BOTH the audited
+// stream and the compact baseline, and step 11 requires the full suite against the
+// compact one. Neither is possible while this path is a constant: proving them by
+// swapping files in place would mean the suite could only ever see one stream, and
+// a failure would leave the checkout mid-swap.
+//
+// Unset — which is every ordinary run, including CI — resolves to the committed
+// directory exactly as before.
+const MigrationsDirEnv = "FIATLESS_MIGRATIONS_DIR"
+
 func migrationsDir() (string, error) {
-	base, err := backendDir()
-	if err != nil {
-		return "", err
+	dir := strings.TrimSpace(os.Getenv(MigrationsDirEnv))
+	if dir == "" {
+		base, err := backendDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(base, "migrations")
 	}
-	dir := filepath.Join(base, "migrations")
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", fmt.Errorf("migrations directory %q is not accessible: %w", dir, err)

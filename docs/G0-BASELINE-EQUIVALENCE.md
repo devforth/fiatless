@@ -225,3 +225,58 @@ intended removal, and 38 is precisely the 22,155 − 22,117 delta.
 COMPACT dump and rebuilding from it yields a byte-identical dump: the form is a
 fixpoint, so the rewrite is idempotent and applying it again changes nothing. That
 is what makes "semantically identical" a measurement instead of an opinion.
+
+## Step 7, corrected: schema equality was not the whole requirement
+
+The first equivalence claim above compared SCHEMA only and reported zero unexplained
+differences. That comparison was sound and is unchanged — but step 7 also lists
+"seed identities/data", and `pg_dump --schema-only` excludes data by construction.
+The audited dump contains **zero** INSERT or COPY statements.
+
+Step 8 found it in one run: **708 tests failed across 20 packages**, every one on a
+missing seeded row — 774 `deposit_wallets_project_id_fkey` violations, 440 on
+`project_asset_accounts`, 326 on `withdrawals`, and 6,074 "record not found".
+
+The audited stream's entire seed set is **one row**: the deterministic default
+project `00000000-0000-0000-0000-000000000001` that migration 6 inserts, which makes
+v1 single-tenant without hiding an implicit tenant in application code. Everything
+else in the database is created at runtime.
+
+It now lives in version 8 as the INTENT rather than the dumped literal:
+`created_at`, `updated_at` and `rate_limit_per_minute` come from column defaults, so
+a fresh install stamps its own clock instead of replaying the clock of the build this
+baseline was derived from.
+
+**The plan's sentence "Schema equality without behavioral equality is insufficient"
+is now demonstrated in this repository rather than asserted.** It cost exactly one
+run to find, because step 8 exists.
+
+### One declared data difference
+
+The row's `metadata.provisioned_by` marker names its creating migration. Its only
+consumer is that migration's own rollback, which uses it to delete just its own row;
+no application or frontend code reads it, which was checked before changing it.
+Pointing it at migration 6 — which the squash removes — would make that guarantee
+unmatchable, so it names version 8 instead. Seed data is otherwise byte-identical.
+
+## Step 8: behavioural probes
+
+Both schemas are now testable by the same suite: `testutil` honours
+`FIATLESS_MIGRATIONS_DIR`, defaulting to the committed directory, so a run can be
+pointed at either stream. Proving this by swapping files in place was the obvious
+route and the wrong one — the suite could then only ever see one stream, and a
+failure would leave the checkout mid-swap.
+
+Against the seeded compact schema: **74 packages ok, 54 failing tests**, down from
+708.
+
+Every one of the 54 is a single class: a test that applies or rolls back a SPECIFIC
+old migration version by number — `TestMigration86RoundTrips`,
+`TestBitcoinUTXOMigration41RoundTrip`, `TestIssuedCurrencyMigrationsRoundTrip`,
+`TestDatabaseRoleBoundaryMigration24IsStickyAndRepeatable`,
+`TestPinnedHistoricalUpgradeMatchesFreshInstall`, and so on. Those versions do not
+exist in a squashed stream, so they fail by construction rather than by defect.
+
+So the behavioural verdict is: **every behavioural test that is not pinned to an old
+migration number passes against the compact schema.** The 54 are step 9's work list,
+enumerated in the commit that records this.
