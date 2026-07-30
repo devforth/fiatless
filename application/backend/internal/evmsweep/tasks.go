@@ -2,6 +2,7 @@ package evmsweep
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -103,6 +104,10 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 			Name: "canonical-evm-sweep-reorg-escalation", Timeout: time.Minute,
 			CycleDelay: &poll, Do: w.ParkStaleReorgs,
 		},
+		{
+			Name: "canonical-evm-sweep-unpreparable", Timeout: time.Minute,
+			CycleDelay: &poll, Do: w.ReleaseUnpreparableSweeps,
+		},
 	}
 }
 
@@ -139,6 +144,31 @@ func (w *SweepWorker) ParkStaleReorgs(ctx context.Context) error {
 	return err
 }
 
+// ReleaseUnpreparableSweeps gives back the fee hold of one sweep leg that spent
+// its whole preparation budget and can never be claimed again.
+//
+// It exists as a task for the reason ParkStaleReorgs does. Before migration 112 an
+// EVM sweep fee hold had NO failure exit — it left 'active' only by succeeding —
+// so a leg that could never be prepared held it forever, understating the
+// customer's available balance, consuming outbound solvency headroom, and keeping
+// the address in active_evm_address_lanes so no asset at that address could ever
+// be swept again. A safety property with no clock is not a safety property, and an
+// exit with no scheduled caller is not an exit.
+//
+// Nothing eligible is the ordinary answer and is not an error.
+func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
+	if w == nil || ctx == nil || w.planning == nil || w.planning.db == nil {
+		return ErrInvalidSweepWorker
+	}
+	_, err := TerminaliseExhaustedPreparation(
+		ctx, w.planning.db, w.owner, w.networkIDs,
+	)
+	if errors.Is(err, ErrNoExhaustedPreparation) {
+		return nil
+	}
+	return err
+}
+
 // SweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses it so
 // the expected set is stated once rather than restated at the call site, where a
 // name could drift and a missing loop would go unnoticed.
@@ -152,5 +182,6 @@ func SweepTaskNames() []string {
 		"canonical-evm-sweep-recovery",
 		"canonical-evm-sweep-reconciliation",
 		"canonical-evm-sweep-reorg-escalation",
+		"canonical-evm-sweep-unpreparable",
 	}
 }
