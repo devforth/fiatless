@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -208,4 +209,128 @@ func evmConvergenceAddressTopic(address string) string {
 
 func evmConvergenceUint256Word(value string) string {
 	return "0x" + strings.Repeat("0", 64-len(value)) + strings.ToLower(value)
+}
+
+// TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce closes item 5's
+// repeated-page cell for EVM. Tron, XRPL and Solana have had one; EVM did not,
+// because its history package holds no database-backed test at all — every EVM
+// history test stubs the node and stops at the adapter.
+//
+// # Why a page repeats, without anything being broken
+//
+// A lease can expire mid-delivery — the worker's whole attempt accounting exists
+// for that — and the page is then re-fetched and re-committed by whichever
+// replica claims next. It needs no lost lease either: Etherscan pages by a ROW
+// window, so a wallet with several transfers in one block has that block named on
+// both sides of a page edge and the same transaction arrives twice in one healthy
+// walk.
+//
+// # What must not happen
+//
+// The second commit presents an event the first already wrote. It has to be
+// RECOGNISED, not re-created. A second effect for one movement doubles the
+// wallet's credited balance, and both rows are individually well formed, so
+// nothing looks wrong from any query an operator would think to run.
+//
+// The amount is SUMMED rather than only counted, because two effects each
+// carrying half the value would keep a count honest and the balance wrong.
+//
+// # Distinct from the convergence test above
+//
+// That one writes two batches from two different SOURCES for one event, and
+// asserts two observations converge. This writes the SAME source twice, where the
+// right answer is one observation and no second effect — a different question
+// that the convergence fixture cannot ask.
+func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	network := newCanonicalWriterNetwork(t, db, "evm-duplicate-page")
+	tokenID, contract := seedCanonicalEVMToken(t, network)
+	historyBatch, _ := canonicalEVMTokenBatches(t, network, tokenID, contract)
+
+	writer, err := canonical.NewWriter(db,
+		canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Commit once, measure, commit the identical page again, measure again. The
+	// invariant is that NOTHING MOVED — asserted by comparison rather than against
+	// a number I would have to know.
+	//
+	// That matters: an ERC-20 transfer legitimately writes TWO effects, the
+	// sender's debit and the recipient's credit. A test that hardcoded "one effect
+	// per event" would fail on correct behaviour, and a test that hardcoded "two"
+	// would be encoding a fixture detail rather than the property.
+	if _, err := writer.Write(context.Background(), historyBatch); err != nil {
+		t.Fatalf("commit the history page: %v", err)
+	}
+	before := canonicalEVMLedgerSnapshot(t, db, network.blockchainID)
+	if before.effects == 0 || before.creditedTotal == "" {
+		t.Fatalf("the first commit wrote nothing to repeat: %+v", before)
+	}
+
+	if _, err := writer.Write(context.Background(), historyBatch); err != nil {
+		t.Fatalf("commit the identical page a second time: %v", err)
+	}
+	after := canonicalEVMLedgerSnapshot(t, db, network.blockchainID)
+
+	if after.effects != before.effects {
+		t.Fatalf("effects went %d -> %d on a repeated page; a duplicate movement "+
+			"doubles the wallet's credited balance and every row still looks "+
+			"individually correct", before.effects, after.effects)
+	}
+	// The SUM, not only the count: two effects each carrying half the value would
+	// keep a count honest and the balance wrong.
+	if after.creditedTotal != before.creditedTotal {
+		t.Fatalf("credited total went %s -> %s on a repeated page",
+			before.creditedTotal, after.creditedTotal)
+	}
+	if after.observations != before.observations {
+		t.Fatalf("observations went %d -> %d; one source that repeats itself has "+
+			"still seen the event once", before.observations, after.observations)
+	}
+	if after.events != before.events {
+		t.Fatalf("events went %d -> %d on a repeated page", before.events, after.events)
+	}
+
+	var conflicts int64
+	if err := db.Model(&models.ChainIngestConflict{}).
+		Where("blockchain_id = ?", network.blockchainID).Count(&conflicts).Error; err != nil {
+		t.Fatal(err)
+	}
+	if conflicts != 0 {
+		t.Fatalf("a page repeating itself raised %d content conflicts; identical "+
+			"bytes from one source are not a disagreement", conflicts)
+	}
+}
+
+// canonicalEVMLedgerSnapshot counts what a commit produced, so a repeat can be
+// compared against it rather than against a hardcoded shape.
+type canonicalEVMLedger struct {
+	events        int64
+	observations  int64
+	effects       int64
+	creditedTotal string
+}
+
+func canonicalEVMLedgerSnapshot(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
+) canonicalEVMLedger {
+	t.Helper()
+	var snapshot canonicalEVMLedger
+	if err := db.Raw(`
+		SELECT
+			(SELECT count(*) FROM chain_events WHERE blockchain_id = $1) AS events,
+			(SELECT count(*) FROM chain_event_observations AS o
+			   JOIN chain_events AS e ON e.id = o.chain_event_id
+			  WHERE e.blockchain_id = $1) AS observations,
+			(SELECT count(*) FROM chain_effects WHERE blockchain_id = $1) AS effects,
+			(SELECT coalesce(sum(raw_amount::numeric), 0)::text
+			   FROM chain_effects WHERE blockchain_id = $1) AS credited_total
+	`, blockchainID).Row().Scan(
+		&snapshot.events, &snapshot.observations, &snapshot.effects, &snapshot.creditedTotal,
+	); err != nil {
+		t.Fatalf("snapshot the canonical ledger: %v", err)
+	}
+	return snapshot
 }
