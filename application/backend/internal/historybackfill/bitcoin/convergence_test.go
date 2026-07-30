@@ -381,3 +381,290 @@ func seedLiveBlockAt(
 	}
 	return blockID
 }
+
+// TestTheCoinSetConvergesWhateverLaneImportedIt is G2 item 6.
+//
+// Convergence has been proved for the canonical rows. It had never been proved
+// for bitcoin_utxos, and that table is the one the money lane reads: a coin is
+// what a withdrawal spends and what a consolidation moves. A second row for one
+// outpoint is a second spendable coin that does not exist, and the transaction
+// built over it is rejected by the network with the holds already taken.
+//
+// The five things item 6 names, in the order they happen here:
+//
+//	same-transaction overlap   live and history both import the deposit
+//	duplicate pages            the same history page is delivered again
+//	outpoint identity          the coin is keyed by the stored txid spelling
+//	spent/unspent state        the spend arrives and flips exactly that coin
+//	canonical dedup            the row counts never move for a repeat delivery
+//
+// The ingester is run to quiescence at every step rather than once, because a
+// lane that has nothing left to do and a lane that never started look identical
+// from a single call.
+func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID, assetID := seedBitcoinNetwork(t, db)
+	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
+	seedLiveCheckpoint(t, db, networkID)
+	activateDepositWallet(t, db, networkID, depositWalletID)
+
+	const (
+		depositPosition = 900
+		spendPosition   = 905
+		depositSat      = 700_000
+		depositSeed     = 1
+		spendSeed       = 2
+	)
+
+	// ── the deposit, through the live lane ─────────────────────────────────
+	depositEnvelope := blockWith(depositPosition, deposit(depositPosition, depositSeed, depositSat))
+	writeBitcoinLiveBlock(t, db, networkID, assetID, depositEnvelope)
+	confirmBitcoinTransactions(t, db, networkID)
+
+	drainBitcoinCoinIngester(t, db, networkID)
+	outpoint := "0x" + testHash(depositSeed)
+	assertBitcoinCoin(t, db, networkID, outpoint, 0, coinState{
+		rows: 1, amountSat: depositSat, status: "available",
+	})
+
+	// ── the same deposit again, through history ────────────────────────────
+	//
+	// Two deliveries of one page, which is what a retried import is: the
+	// discovery stub is exhausted after the first, so the second run is a real
+	// re-delivery rather than a no-op.
+	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
+	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
+	confirmBitcoinTransactions(t, db, networkID)
+	drainBitcoinCoinIngester(t, db, networkID)
+	assertBitcoinCoin(t, db, networkID, outpoint, 0, coinState{
+		rows: 1, amountSat: depositSat, status: "available",
+	})
+
+	// ── the spend ──────────────────────────────────────────────────────────
+	spendEnvelope := blockWith(spendPosition, spend(spendPosition, spendSeed, depositSeed, depositSat))
+	writeBitcoinLiveBlock(t, db, networkID, assetID, spendEnvelope)
+	confirmBitcoinTransactions(t, db, networkID)
+	drainBitcoinCoinIngester(t, db, networkID)
+	assertBitcoinCoin(t, db, networkID, outpoint, 0, coinState{
+		rows: 1, amountSat: depositSat, status: "spent",
+	})
+
+	// ── the funding position re-examined, after the spend ──────────────────
+	//
+	// This is the case that matters most, and re-delivering the page does not
+	// produce it: a duplicate import writes no new canonical rows, so the page
+	// writer records no replay obligation and the cursor never comes back. With
+	// the guard removed — ON CONFLICT DO UPDATE SET status = 'available' — that
+	// version of this step still passed.
+	//
+	// The reachable shape is a wallet ENROLLED after the fact, whose history
+	// covers a transaction whose coin has since been spent. Enrollment pulls the
+	// trailing cursor back through exactly this call, from inside the import's
+	// own transaction, so the creation path runs again over an already-spent
+	// outpoint. A coin restored to available there is money the deployment
+	// believes it can spend a second time.
+	//
+	// TWO layers stop it, and this step reaches both: the outpoint's uniqueness
+	// makes the re-creation a no-op, and behind that a status-transition CHECK
+	// refuses spent -> available outright. Turning the ON CONFLICT DO NOTHING
+	// into DO UPDATE SET status = 'available' does not quietly resurrect the
+	// coin — PostgreSQL raises "invalid bitcoin UTXO status transition spent ->
+	// available" and the lane stops. Fail-closed under a Go-side mistake.
+	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
+	if err := bitcoinutxo.ReplayFrom(db, networkID, depositPosition); err != nil {
+		t.Fatalf("pull the coin cursor back over the funding position: %v", err)
+	}
+	confirmBitcoinTransactions(t, db, networkID)
+	drainBitcoinCoinIngester(t, db, networkID)
+	assertBitcoinCoin(t, db, networkID, outpoint, 0, coinState{
+		rows: 1, amountSat: depositSat, status: "spent",
+	})
+
+	// And no coin exists anywhere else: the foreign outputs in these blocks are
+	// not this deployment's, so a lane that materialised by position rather than
+	// by ownership would show up here.
+	var total int64
+	if err := db.Raw(`SELECT count(*) FROM bitcoin_utxos WHERE blockchain_id = ?`,
+		networkID).Row().Scan(&total); err != nil {
+		t.Fatalf("count the coin set: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("the coin set holds %d rows, want the one deposit output; a coin "+
+			"on somebody else's address is money this deployment cannot sign for",
+			total)
+	}
+}
+
+type coinState struct {
+	rows      int64
+	amountSat int64
+	status    string
+}
+
+func assertBitcoinCoin(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
+	txid string, vout int, want coinState,
+) {
+	t.Helper()
+	var got coinState
+	if err := db.Raw(`
+		SELECT (SELECT count(*) FROM bitcoin_utxos
+		         WHERE blockchain_id = ? AND txid = ? AND vout = ?) AS rows,
+		       coalesce((SELECT amount_sat FROM bitcoin_utxos
+		                  WHERE blockchain_id = ? AND txid = ? AND vout = ?
+		                  ORDER BY id LIMIT 1), -1) AS amount_sat,
+		       coalesce((SELECT status::text FROM bitcoin_utxos
+		                  WHERE blockchain_id = ? AND txid = ? AND vout = ?
+		                  ORDER BY id LIMIT 1), 'missing') AS status
+	`, networkID, txid, vout, networkID, txid, vout, networkID, txid, vout).
+		Row().Scan(&got.rows, &got.amountSat, &got.status); err != nil {
+		t.Fatalf("read the coin at %s:%d: %v", txid, vout, err)
+	}
+	if got != want {
+		t.Fatalf("the coin at %s:%d is %+v, want %+v", txid, vout, got, want)
+	}
+}
+
+// drainBitcoinCoinIngester runs the real ingester until it stops changing
+// anything, high-water lane and replay lane alike.
+func drainBitcoinCoinIngester(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
+	t.Helper()
+	ingester, err := bitcoinutxo.NewIngester(
+		db, networkID, &chaincfg.SigNetParams, bitcoinutxo.IngestConfig{})
+	if err != nil {
+		t.Fatalf("compose the coin ingester: %v", err)
+	}
+	for pass := 0; pass < 20; pass++ {
+		result, err := ingester.RunOnce(context.Background())
+		if err != nil {
+			t.Fatalf("coin ingestion pass %d: %v", pass, err)
+		}
+		if result.FromPosition == result.ToPosition &&
+			result.CoinsCreated == 0 && result.CoinsSpent == 0 {
+			return
+		}
+	}
+	t.Fatal("the coin ingester never settled")
+}
+
+// confirmBitcoinTransactions promotes everything the lanes have written. The
+// ingester reads only confirmed transactions with canonical events, so without
+// this it would find nothing and every count below would be a zero that means
+// "not yet" rather than "never".
+func confirmBitcoinTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
+	t.Helper()
+	if err := db.Exec(`
+		UPDATE chain_blocks SET status = 'canonical', finality = 'finalized',
+		       updated_at = now()
+		 WHERE blockchain_id = ?`, networkID).Error; err != nil {
+		t.Fatalf("finalize the blocks: %v", err)
+	}
+	if err := db.Exec(`
+		UPDATE chain_events SET status = 'canonical', finality = 'finalized',
+		       updated_at = now()
+		 WHERE blockchain_id = ? AND status <> 'orphaned'`, networkID).Error; err != nil {
+		t.Fatalf("promote the events: %v", err)
+	}
+	if err := db.Exec(`
+		UPDATE chain_transactions
+		   SET state = 'confirmed',
+		       current_confirmation_count = required_confirmation_count,
+		       remaining_confirmation_count = 0, progress_percent = 100,
+		       confirmed_at = now(), confirmation_calculated_at = now(),
+		       scanner_stale = false, updated_at = now()
+		 WHERE blockchain_id = ? AND state IN ('detected', 'confirming')`,
+		networkID).Error; err != nil {
+		t.Fatalf("confirm the transactions: %v", err)
+	}
+}
+
+// writeBitcoinLiveBlock imports a block the way the live scanner does: the real
+// decoder, the real canonical shape, the real writer. Only the node is a
+// fixture.
+func writeBitcoinLiveBlock(
+	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
+	envelope scan.BlockEnvelope[chainbitcoin.Observation],
+) {
+	t.Helper()
+	decoder, err := chainbitcoin.NewDecoder(chainbitcoin.Asset{ChainAssetID: assetID})
+	if err != nil {
+		t.Fatalf("compose a decoder: %v", err)
+	}
+	writer, err := canonical.NewWriter(
+		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
+	if err != nil {
+		t.Fatalf("compose the canonical writer: %v", err)
+	}
+
+	var blockID uuid.UUID
+	transactions := make([]canonical.Transaction, 0, len(envelope.Observations))
+	for _, observation := range envelope.Observations {
+		decoded, decodeErr := decoder.Decode(observation)
+		if decodeErr != nil {
+			t.Fatalf("decode %s: %v", observation.TxID, decodeErr)
+		}
+		if len(decoded.Events) == 0 {
+			// A coinbase to a foreign address moves nothing this deployment
+			// tracks, and the writer has nothing to file for it.
+			continue
+		}
+		if blockID == uuid.Nil {
+			shape, shapeErr := scan.CanonicalTransaction(
+				decoded, nil, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+			if shapeErr != nil {
+				t.Fatalf("build the live transaction shape: %v", shapeErr)
+			}
+			blockID = seedLiveBlockAt(
+				t, db, networkID, shape.Block.Position, shape.Block.Hash, envelope.BlockTime)
+		}
+		transaction, txErr := scan.CanonicalTransaction(
+			decoded, &blockID, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+		if txErr != nil {
+			t.Fatalf("build the live transaction: %v", txErr)
+		}
+		transactions = append(transactions, transaction)
+	}
+	if len(transactions) == 0 {
+		t.Fatalf("block %d carried nothing this deployment tracks; the fixture "+
+			"proves nothing", envelope.Position)
+	}
+	if _, err := writer.Write(context.Background(), canonical.Batch{
+		BlockchainID: networkID, AllowlistRevision: 1,
+		Source: models.ChainEventSourceNode, Provider: "bitcoin-node",
+		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
+		ObservedAt: time.Now().UTC(), Transactions: transactions,
+	}); err != nil {
+		t.Fatalf("write the live batch for block %d: %v", envelope.Position, err)
+	}
+}
+
+// importBitcoinHistory walks one transaction through the real history lane, the
+// way a discovery page delivers it.
+func importBitcoinHistory(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
+	position uint64, seed byte, envelope scan.BlockEnvelope[chainbitcoin.Observation],
+) {
+	t.Helper()
+	discovery := &stubDiscovery{
+		claimed: 1, tip: 2000,
+		pages: []DiscoveryPage{{
+			Transactions: []DiscoveredTransaction{
+				{TxID: testHash(seed), Height: int64(position), Confirmed: true},
+			},
+			Exhausted: true,
+		}},
+	}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		position: envelope,
+	}}
+	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
+	for delivery := 0; delivery < 5; delivery++ {
+		processed, err := worker.RunOnce(context.Background())
+		if err != nil {
+			t.Fatalf("history delivery %d: %v", delivery, err)
+		}
+		if !processed {
+			return
+		}
+	}
+}
