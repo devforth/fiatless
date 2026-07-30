@@ -1,6 +1,11 @@
 package schemaupgrade
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"fiatless/internal/testutil"
+)
 
 // requiredCatalogProbes is the set of comparison dimensions the fresh-versus-
 // upgraded equivalence argument depends on. Each line says what a deployment
@@ -81,5 +86,62 @@ func TestEveryRequiredCatalogProbeIsStillPresent(t *testing.T) {
 			t.Errorf("catalog probe %q has an empty query, so it compares nothing "+
 				"while still appearing in the set", probe.name)
 		}
+	}
+}
+
+// TestTheSeededRowsProbeCarriesSignal closes the vacuity mode the probe-set pin
+// does not reach, and which an independent verifier located precisely (R2).
+//
+// The "seeded rows" probe is the file's own "Accounting invariant". Its second
+// half is a UNION ALL of six count(*) rows — chain_assets, chain_asset_states,
+// project_chain_transaction_roles, blockchains, chains, coins — and NO migration
+// inserts into any of them on a fresh install, so all six are 0 = 0. The
+// existing "returned no rows" guard cannot see that: a count(*) subquery always
+// returns a row.
+//
+// So a probe can be entirely vacuous while returning rows, which is the third
+// vacuity mode — not deletion, not emptiness, but MEANINGLESSNESS. My earlier
+// claim that "only a deleted probe was invisible" was wrong for exactly this
+// case.
+//
+// The signal this probe does carry is its one real row, the seeded default
+// project. If migration seeding of projects ever disappeared, or the probe were
+// reduced to its counts, every row would be a zero count and the comparison
+// would be 0 = 0 seven times while still passing every other guard in the
+// package.
+func TestTheSeededRowsProbeCarriesSignal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a full schema in a container")
+	}
+	stopPostgres := startPostgres(t)
+	t.Cleanup(stopPostgres)
+
+	var seeded *catalogProbe
+	for i := range catalogProbes {
+		if catalogProbes[i].name == "seeded rows" {
+			seeded = &catalogProbes[i]
+		}
+	}
+	if seeded == nil {
+		t.Fatal("the \"seeded rows\" probe is gone; see requiredCatalogProbes")
+	}
+
+	rows := catalogRows(t, testutil.NewPostgresDB(t), *seeded)
+	if len(rows) == 0 {
+		t.Fatal("the seeded-rows probe returned nothing at all")
+	}
+	var carrying []string
+	for _, row := range rows {
+		// A zero count carries no signal: both databases are built the same way,
+		// so 0 = 0 always agrees.
+		if strings.HasPrefix(row, "SEEDCOUNT|") && strings.HasSuffix(row, "|0") {
+			continue
+		}
+		carrying = append(carrying, row)
+	}
+	if len(carrying) == 0 {
+		t.Fatalf("every one of the %d rows the seeded-rows probe returned is a zero "+
+			"count, so the accounting-invariant comparison is 0 = 0 and agrees "+
+			"whatever the two migration streams did: %v", len(rows), rows)
 	}
 }
