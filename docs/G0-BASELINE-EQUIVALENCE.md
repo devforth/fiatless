@@ -132,9 +132,23 @@ would surface as a broken page rather than a test.
 model, no caller, and no reference of any kind outside the migrations that create
 it (1, 3 and 24). Nothing else on the list survives scrutiny as obsolete.
 
-**Still open for `blockchain_parses`.** It is referenced by live code, but that code
-is the pre-canonical `internal/tasks/{ethereum,bitcoin}/blocks.go` path reached
-through `internal/tasks/factory.go`. Whether those tasks are still scheduled by the
-app is a reachability question of the same kind the R-plan's items turned on, and it
-has to be answered before the table's fate is decided. Referenced-by-dead-code and
-referenced-by-live-code look identical to every search above.
+**`blockchain_parses` — RESOLVED, it is live.** Referenced-by-dead-code and
+referenced-by-live-code look identical to every search above, so the chain was
+traced to app composition:
+
+- `internal/app/app.go:120` constructs the legacy `tasks.NewTaskFactory()`.
+- `internal/app/chains/evm.go:376` puts `CreateEVMBlocksTask` in EVM's `Tasks()`.
+- `internal/app/chains/tron.go:579` does the same with `CreateTronBlocksTask`.
+- `internal/app/chains/solana.go:628` with `CreateSolanaTransactionsTask`.
+
+Those are scheduled task lists, so the table is written in production on three
+families. It stays. (`CreateBitcoinBlocksTask` and `CreateSolanaBlocksTask` have no
+caller, but the table is shared, so that changes nothing for the schema.)
+
+Worth noting for a later unit, not for G0: these pre-canonical block tasks run
+BESIDE the canonical scanner. That duplication is pre-existing and out of scope
+here — G0 reproduces the schema faithfully, it does not decide which lanes should
+exist.
+
+**Final obsolete set: one table.** `blockchain_parse_errors`, and nothing else on
+the 91.
