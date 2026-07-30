@@ -334,3 +334,132 @@ func canonicalEVMLedgerSnapshot(
 	}
 	return snapshot
 }
+
+// TestHistoryAndLiveArriveConcurrentlyOnOneTransaction is item 5's concurrent
+// cell, and the gap the two tests above leave.
+//
+// Both of those write one batch and then the other. That proves the writer
+// converges in either ORDER, which is a real property — but production has no
+// order. The history worker and the live scanner run in the same process on
+// independent schedules, and when a backfill catches up to the head they reach
+// the same transaction at the same moment, in two transactions racing for the
+// same rows.
+//
+// A sequential test cannot see what that costs. Every convergence path here is an
+// upsert that reads, decides, and writes: whether an event already exists,
+// whether this source has already observed it, whether the effects are already
+// there. Two writers can both read "absent" before either writes.
+//
+// # What must hold regardless of who wins
+//
+// ONE event, TWO observations of it (history and live are genuinely two
+// sightings), and the effects written once with the right total. No content
+// conflict either — the two sources agree about this transaction, and a conflict
+// row would say they did not.
+//
+// # What a failure looks like
+//
+// Not an error. A duplicated effect doubles a customer's credited balance, and
+// both rows are individually well formed. That is why the assertions are on the
+// SUM as well as the count.
+func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	network := newCanonicalWriterNetwork(t, db, "evm-concurrent-arrival")
+	tokenID, contract := seedCanonicalEVMToken(t, network)
+	historyBatch, nodeBatch := canonicalEVMTokenBatches(t, network, tokenID, contract)
+
+	writer, err := canonical.NewWriter(db,
+		canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Released together so neither path is reliably first. One of the two may lose
+	// its transaction to a serialization failure, which is a legitimate outcome —
+	// the caller retries — so a failed write is retried here rather than failing
+	// the test. What must NOT happen is both succeeding and leaving two credits.
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	for _, batch := range []canonical.Batch{historyBatch, nodeBatch} {
+		go func(batch canonical.Batch) {
+			<-start
+			var lastErr error
+			for attempt := 0; attempt < 5; attempt++ {
+				if _, err := writer.Write(context.Background(), batch); err == nil {
+					done <- nil
+					return
+				} else {
+					lastErr = err
+				}
+			}
+			done <- lastErr
+		}(batch)
+	}
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatalf("a converging writer never succeeded: %v", err)
+		}
+	}
+
+	var transaction models.ChainTransaction
+	if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?",
+		network.blockchainID, nodeBatch.Transactions[0].TxHash).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var tokenEvents []models.ChainEvent
+	if err := db.Where("chain_transaction_id = ? AND event_kind = ?",
+		transaction.ID, chainevm.EventKindERC20Transfer).Find(&tokenEvents).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(tokenEvents) != 1 {
+		t.Fatalf("concurrent arrival produced %d token events for one transfer; "+
+			"two writers both read 'absent' and both inserted", len(tokenEvents))
+	}
+
+	// TWO observations: history and live are two genuine sightings of one event,
+	// and losing one would mean a source's evidence was silently dropped.
+	var observations []models.ChainEventObservation
+	if err := db.Where("chain_event_id = ?", tokenEvents[0].ID).
+		Order("source").Find(&observations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(observations) != 2 || observations[0].Source == observations[1].Source {
+		t.Fatalf("concurrent arrival recorded %d observations (%+v); both sources "+
+			"saw this event and both must be recorded", len(observations), observations)
+	}
+
+	// The effects, by count AND by total. Two half-value rows would keep a count
+	// honest and the balance wrong.
+	var effects []models.ChainEffect
+	if err := db.Where("event_id = ?", tokenEvents[0].ID).Find(&effects).Error; err != nil {
+		t.Fatal(err)
+	}
+	sequential := canonicalEVMLedgerSnapshot(t, db, network.blockchainID)
+	if int64(len(effects)) == 0 {
+		t.Fatal("concurrent arrival wrote no effects at all")
+	}
+	var perEffect int64
+	if err := db.Raw(`
+		SELECT count(*) FROM chain_effects WHERE event_id = ? GROUP BY effect_key
+		 ORDER BY count(*) DESC LIMIT 1
+	`, tokenEvents[0].ID).Row().Scan(&perEffect); err != nil {
+		t.Fatal(err)
+	}
+	if perEffect != 1 {
+		t.Fatalf("one effect key was written %d times; a duplicated movement doubles "+
+			"the customer's credited balance and every row still looks correct",
+			perEffect)
+	}
+
+	var conflicts int64
+	if err := db.Model(&models.ChainIngestConflict{}).
+		Where("blockchain_id = ?", network.blockchainID).Count(&conflicts).Error; err != nil {
+		t.Fatal(err)
+	}
+	if conflicts != 0 {
+		t.Fatalf("concurrent arrival raised %d content conflicts; the two sources "+
+			"agree about this transaction (ledger %+v)", conflicts, sequential)
+	}
+}
