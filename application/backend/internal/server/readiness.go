@@ -102,15 +102,15 @@ var requiredSchemaCapabilities = []struct {
 	name  string
 	query string
 }{
-	{"migration 26 evm nonce lanes", `
+	{"evm nonce lanes", `
 		SELECT nonce_state_id, blockchain_id, address, owner_kind, owner_id
 		  FROM public.active_evm_nonce_lanes LIMIT 0`},
-	{"migration 61 repeatable sweep sessions", `
+	{"repeatable sweep sessions", `
 		SELECT id, completed_at FROM public.evm_sweep_sessions LIMIT 0`},
-	{"migration 78 replayable webhook deliveries", `
+	{"replayable webhook deliveries", `
 		SELECT id, replay_generation, replayed_from_delivery_id
 		  FROM public.webhook_deliveries LIMIT 0`},
-	{"migration 89 persistent task health", `
+	{"persistent task health", `
 		SELECT task_name, state, last_success_at, consecutive_failures
 		  FROM public.task_health LIMIT 0`},
 }

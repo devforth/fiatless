@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -1170,95 +1169,15 @@ func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
 	}
 }
 
-// migration75Backfill reads the recovery statement out of the file the
-// deployment actually runs, so this test cannot pass against a backfill the
-// migration does not ship.
-func migration75Backfill(t *testing.T) string {
-	t.Helper()
-	body, err := os.ReadFile(
-		"../../migrations/75_bitcoin_records_which_reservation_spent_a_coin.up.sql")
-	if err != nil {
-		t.Fatalf("read migration 75: %v", err)
-	}
-	const marker = "UPDATE public.bitcoin_utxos AS coin"
-	if strings.Count(string(body), marker) != 1 {
-		t.Fatalf("migration 75 no longer holds exactly one %q", marker)
-	}
-	statement := string(body)[strings.Index(string(body), marker):]
-	end := strings.Index(statement, ";")
-	if end < 0 {
-		t.Fatal("migration 75's backfill statement is unterminated")
-	}
-	return statement[:end+1]
-}
-
-// TestAWithdrawalStrandedBeforeTheAttributionExistedIsRecovered.
+// TestAWithdrawalStrandedBeforeTheAttributionExistedIsRecovered stood here, together
+// with migration 75's backfill statement which it read out of the migration file.
 //
-// The fix is not enough on its own. A deployment that has already settled its
-// one Bitcoin withdrawal holds spent coins that say nothing about which
-// reservation spent them, and the withdrawals behind them stay in `broadcast`
-// with their holds live — money gone, ledger still holding it — for as long as
-// the rows stay that way. Migration 75's backfill is what lets them finish, and
-// it is only trustworthy if it can be shown to move one.
-func TestAWithdrawalStrandedBeforeTheAttributionExistedIsRecovered(t *testing.T) {
-	f := newOutboundFixture(t)
-	coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendAccepted, "node-1", nil
-		}); err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-
-	// THE PRE-MIGRATION SPEND, written the way the ingester used to write it:
-	// the coin marked spent, the reservation pointer cleared, and nothing at all
-	// recorded about which reservation it was spent under. No UPDATE can produce
-	// this shape any more — the attribution is write-once — so it is spelled out
-	// here rather than reached by running the current ingester.
-	mustExec(t, f.db, `
-		UPDATE bitcoin_utxos
-		   SET status = 'spent', reserved_by_reservation_id = NULL,
-		       spent_by_txid = ?, spent_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'reserved'`, prepared.TxID, coin)
-	mustExec(t, f.db, `
-		UPDATE bitcoin_utxo_reservations
-		   SET status = 'consumed', lease_owner = NULL, lease_acquired_at = NULL,
-		       lease_expires_at = NULL, terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'active'`, prepared.CoinReservationID)
-	// The chain side is ingested normally. The coin is already spent, so the
-	// ingester has nothing left to attribute — exactly the deployment's position.
-	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
-
-	if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(
-		err, ErrNothingToSettle) {
-		t.Fatalf("the stranded withdrawal settled as %v, want ErrNothingToSettle", err)
-	}
-
-	mustExec(t, f.db, migration75Backfill(t))
-
-	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
-		t.Fatalf("settle after the backfill: %v", err)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "confirmed" {
-		t.Fatalf("the recovered withdrawal is %s, want confirmed", got)
-	}
-	if got := f.scalar(t, `
-		SELECT count(*)::text FROM withdrawal_reservations
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, f.withdrawalID); got != "0" {
-		t.Fatalf("%s ledger holds survived the recovered settlement", got)
-	}
-}
+// That backfill repaired databases that had already settled a Bitcoin withdrawal
+// before the coin recorded WHICH reservation spent it. The baseline creates
+// bitcoin_utxos with the attribution column from the start, so no row can reach that
+// shape and the repair has nothing to act on. The attribution's own write-once
+// behaviour — the property that made the repair necessary — is asserted by the tests
+// above, which drive the real ingester.
 
 // acknowledgingNode answers the way bitcoind does for a transaction it already
 // holds (RPC_VERIFY_ALREADY_IN_UTXO_SET, -27): accepted, with NO txid echoed

@@ -132,10 +132,10 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		}
 	})
 
-	// The old probe read a migration-26 view and nothing newer, so a deployment
-	// that stopped upgrading two years of migrations ago passed it. This proves
-	// the probe reaches the newest contract in the tree.
-	t.Run("a schema behind the newest migration is not ready", func(t *testing.T) {
+	// The old probe read one early view and nothing newer, so a deployment that
+	// had stopped upgrading long ago still passed it. This proves the probe reaches
+	// the newest contract in the tree rather than the oldest.
+	t.Run("a schema missing a late capability is not ready", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		runtimeDB := openRuntimeDatabase(t, ownerDB)
 		router, _ := readinessFixture(t, runtimeDB)
@@ -148,8 +148,8 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
 			t.Fatalf("readiness accepted a stale schema: %d %+v", code, report)
 		}
-		if detail := checkDetail(report, "schema"); !strings.Contains(detail, "migration 89") {
-			t.Fatalf("schema check did not name the missing migration: %q", detail)
+		if detail := checkDetail(report, "schema"); !strings.Contains(detail, "persistent task health") {
+			t.Fatalf("schema check did not name the missing capability: %q", detail)
 		}
 	})
 

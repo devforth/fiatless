@@ -17,14 +17,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestOutboundLiveSigningLeaseGuardsMigrationRoundTrip(t *testing.T) {
+func TestTheLiveSigningLeaseGuardsAreInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	assertOutboundLiveLeaseGuards(t, db, true)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 12)
-	assertOutboundLiveLeaseGuards(t, db, false)
-
-	testutil.ApplyUpMigrationsFrom(t, db, 12)
 	assertOutboundLiveLeaseGuards(t, db, true)
 }
 

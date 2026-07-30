@@ -30,7 +30,7 @@ export FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true
 # Check if PostgreSQL is initialized
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
   echo "Initializing PostgreSQL database..."
-  # initdb defaults every method to `trust`, which nullifies migration 24: the
+  # initdb defaults every method to `trust`, which nullifies the role boundary: the
   # four least-privilege roles it verifies are meaningless when any local
   # connection may claim any of them without a password. TCP (how the API,
   # AdminForth and migrations all connect) therefore demands scram-sha-256;

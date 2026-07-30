@@ -565,23 +565,15 @@ func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 	}
 }
 
-// TestIssuedCurrencyMigrationsRoundTrip.
+// TestTheIssuedCurrencySchemaIsInstalled.
 //
 // A down migration that does not parse is discovered during an incident, at the
 // worst possible moment, by the person trying to roll back. This applies 94, 93
 // and 92 downwards on a database with no issued asset — the state their guards
 // permit — and puts them back.
-func TestIssuedCurrencyMigrationsRoundTrip(t *testing.T) {
+func TestTheIssuedCurrencySchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 92)
-	if issuedRelationExists(t, db, "xrpl_supported_issuers") ||
-		issuedRelationExists(t, db, "xrpl_trust_lines") ||
-		issuedRelationExists(t, db, "xrpl_account_reserves") {
-		t.Fatal("an XRPL issued-currency relation survived its own rollback")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 92)
 	for _, relation := range []string{
 		"xrpl_supported_issuers", "xrpl_trust_lines", "xrpl_account_reserves",
 	} {

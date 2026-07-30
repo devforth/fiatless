@@ -32,36 +32,49 @@ type outboundSettlementScenario struct {
 	feeRawAtomic         string
 }
 
-func TestOutboundExecutionPrerequisitesMigrationRoundTripAndRoles(t *testing.T) {
+// TestOneChainTransactionCarriesBothProjectRoles was the migration-11 round trip.
+//
+// Its first half seeded a pre-v11 transaction, upgraded, and checked the migration
+// had backfilled a role row. That backfill has no referent on a fresh install. The
+// property underneath it is live and is asserted here instead: a project's view of
+// one chain transaction can hold BOTH a deposit and a withdrawal role at once, and
+// the older single-source compatibility row keeps its original source.
+//
+// The setup no longer crosses a version boundary because it does not need to: the
+// compatibility row and the role row mirror each other through
+// project_chain_transactions_role_mirror and
+// project_chain_transaction_roles_compatibility_mirror, so inserting one produces
+// the other exactly as the backfill did.
+func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.ApplyDownMigrationsFrom(t, db, 11)
+	assertMigration11Shape(t, db, true)
 
-	assertMigration11Shape(t, db, false)
 	fixture := seedOutboundAssetFixture(t, db)
 	policyID := uuid.New()
 	required := int64(1)
-	createConfirmationPolicy(t, db, policyID, fixture.BlockchainID, 1, models.ConfirmationPolicyModeCount, &required, nil)
-	transaction := newDetectedCountTransaction(fixture.BlockchainID, policyID, 1, required, "role-backfill-"+uuid.NewString())
-	if err := db.Omit(clause.Associations, "Succeeded", "CanonicalityGeneration").Create(&transaction).Error; err != nil {
-		t.Fatalf("create pre-v11 transaction: %v", err)
+	createConfirmationPolicy(t, db, policyID, fixture.BlockchainID, 1,
+		models.ConfirmationPolicyModeCount, &required, nil)
+	transaction := newDetectedCountTransaction(
+		fixture.BlockchainID, policyID, 1, required, "role-mirror-"+uuid.NewString())
+	if err := db.Omit(
+		clause.Associations, "Succeeded", "CanonicalityGeneration",
+	).Create(&transaction).Error; err != nil {
+		t.Fatalf("create chain transaction: %v", err)
 	}
 	compatibility := models.ProjectChainTransaction{
 		ProjectID: outboundDefaultProjectID, ChainTransactionID: transaction.ID,
 		BlockchainID: fixture.BlockchainID, Source: models.ProjectTransactionSourceDeposit,
 	}
 	if err := db.Omit(clause.Associations).Create(&compatibility).Error; err != nil {
-		t.Fatalf("create pre-v11 compatibility visibility: %v", err)
+		t.Fatalf("create compatibility visibility: %v", err)
 	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 11)
-	assertMigration11Shape(t, db, true)
 
 	var backfilled models.ProjectChainTransactionRole
 	if err := db.First(&backfilled,
 		"project_id = ? AND chain_transaction_id = ? AND role = ?",
 		outboundDefaultProjectID, transaction.ID, models.ProjectTransactionSourceDeposit,
 	).Error; err != nil {
-		t.Fatalf("load backfilled role: %v", err)
+		t.Fatalf("the role mirror did not produce a deposit role: %v", err)
 	}
 
 	withdrawalRole := models.ProjectChainTransactionRole{

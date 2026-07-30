@@ -15,7 +15,7 @@ continue, and this runbook is how that decision is carried out.
 
 - Ingestion for that chain stops. No new deposits are observed.
 - Money admission stops as well, and stays stopped after the halt is cleared:
-  the canonical spend gate (migrations 15 and 31) requires a fresh,
+  the canonical spend gate requires a fresh,
   non-stale, sufficiently advanced checkpoint. **Clearing `halted_at` alone
   never reopens spending.** Withdrawals resume only once the scanner has
   proven a fresh canonical head again.

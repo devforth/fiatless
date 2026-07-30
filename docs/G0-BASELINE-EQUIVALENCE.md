@@ -139,9 +139,17 @@ model, a raw query, or a non-Go consumer". A squash driven by pass 1 would have
 dropped five live tables, two of them behind the admin console where the failure
 would surface as a broken page rather than a test.
 
-**Result so far: exactly one solid candidate.** `blockchain_parse_errors` has no
+**Result: exactly one solid candidate.** `blockchain_parse_errors` has no
 model, no caller, and no reference of any kind outside the migrations that create
 it (1, 3 and 24). Nothing else on the list survives scrutiny as obsolete.
+
+**Re-checked at swap time: `coins` and `tokens` are live too.** Both look obsolete —
+the compact baseline still creates them, they hold no rows on a fresh install, and no
+migration converts them any more. Both are kept, for the same reason the first pass
+was wrong about five others: `models.Coin` and `models.Token` are GORM structs whose
+table names are INFERRED and never appear as literals, and both are AdminForth
+resources in the frontend (8 and 13 references). Dropping them would break the console
+rather than a test.
 
 **`blockchain_parses` — RESOLVED, it is live.** Referenced-by-dead-code and
 referenced-by-live-code look identical to every search above, so the chain was
@@ -282,9 +290,9 @@ Against the seeded compact schema: **74 packages ok, 54 failing tests**, down fr
 708.
 
 Every one of the 54 is a single class: a test that applies or rolls back a SPECIFIC
-old migration version by number — `TestMigration86RoundTrips`,
-`TestBitcoinUTXOMigration41RoundTrip`, `TestIssuedCurrencyMigrationsRoundTrip`,
-`TestDatabaseRoleBoundaryMigration24IsStickyAndRepeatable`,
+old migration version by number — `TestTheSolanaMoneyShapeIsInstalled`,
+`TestBitcoinUTXOMigration41RoundTrip`, `TestTheIssuedCurrencySchemaIsInstalled`,
+`TestTheLeastPrivilegeRoleBoundaryIsInstalled`,
 `TestPinnedHistoricalUpgradeMatchesFreshInstall`, and so on. Those versions do not
 exist in a squashed stream, so they fail by construction rather than by defect.
 
@@ -323,31 +331,226 @@ would begin hiding real differences, which is the one thing this fixture must no
 The remaining work is to compare through pg_dump here too — the instrument the
 property was actually proven with — rather than to keep normalising spellings of it.
 
-## What step 9 still has to do
+## Step 9, the finding: the squash silently dropped 64 rollback refusals
 
-The 54 failing tests from step 8 are all one class and are enumerated in the commit
-for `ff6af3d`. Each applies or rolls back a specific old migration version by number,
-so none can survive a squash. The triage rule, before any is removed:
+Triaging the tests turned up something the tests were the only witness to.
+
+The audited stream carried **64** separate `cannot downgrade migration N while X
+evidence exists` refusals, spread across its down migrations — one per feature,
+protecting sweep sessions, fee reservations, ledger postings, reorg cases, webhook
+deliveries, durable API keys and the rest. Squashing rewrites every down as a
+generated drop, so **all 64 disappeared, and nothing replaced them**. `migrate down 1`
+on a funded database would have dropped every trigger, CHECK and view enforcing the
+money invariants, then the tables, without a word.
+
+What made it easy to miss: the *other* class of guard survived cleanly. All 48
+`must run as fiatless_schema_owner` role guards collapsed to 8 — one per compact
+version — and every compact down still refuses a non-owner. Half the guard surface
+came through the squash intact, which is exactly why the missing half looked fine.
+
+### One guard, not 64
+
+golang-migrate runs downs in strictly descending order, so version 8's down is the
+first statement of **any** rollback; nothing below it is reachable without passing it.
+Version 8 is also where the danger begins — it drops the protection while leaving the
+tables full. So the replacement is a single guard there.
+
+The rule is **emptiness, not a feature flag**: a database with no rows tears down
+freely, one holding anything at all refuses and names the table. That is strictly
+wider than the 64 it replaces, each of which guarded only its own feature's tables,
+and it cannot be escaped by a table added later because it enumerates from `pg_class`
+rather than from a list. The one seeded row is excluded by id *and* provenance marker,
+and `SEED_UP` is asserted to still contain both — if they drift, the guard would start
+refusing every rollback, including the ones `prove-reversible.sh` performs.
+
+What is deliberately given up: the old guards permitted tearing down a feature you had
+never used, while this one refuses if *anything* in the database has rows. Strictly
+more refusing, so no safety is lost — but it is less flexible, and that is a trade
+made knowingly rather than by accident.
+
+### The session lock came back, earlier than it was
+
+`rollback_lock_order_test.go` — which the triage marked *keep* — failed on the
+generated stream through its own anti-vacuity guard: *"no down migration locks a sweep
+relation; this test would pass vacuously"*. It was right. Version 8 drops triggers and
+constraints across every sweep table, which is precisely the rollback shape migrations
+71 and 72 wrote the sessions-first rule for.
+
+It is taken **before** the evidence guard, not after. The guard decides whether
+anything is at stake by reading every table; without the lock already held a writer
+could commit a row between that read and the DROPs below it, and the guard would have
+cleared a rollback of a database that is no longer empty. That is also what preserves
+the property `TestEVMSweepPlanningFoundationDownSerializesWithQueueWriter` asserted:
+the refusal is not check-then-drop racy.
+
+### Proven non-vacuous
+
+`scripts/migrations/prove-evidence-guard.sh`, all four outcomes:
+
+| state | `migrate down 1` |
+|---|---|
+| fresh install (seeded project only) | **succeeds** |
+| an operator's own `projects` row | **refused**, witness `projects` |
+| a row in `coins` | **refused**, witness `coins` |
+| the rows removed again | **succeeds** |
+
+Cases 1 and 4 stop it being a guard that blocks everything; 2 and 3 stop it being one
+that blocks nothing, and they exercise different branches — `projects` goes through the
+seeded-row exclusion, everything else through the generic arm. Each refusal is checked
+to leave all 140 functions intact, because what a refusal must preserve is the schema,
+not the version row.
+
+A first attempt asserted the refusal left `schema_migrations` at version 8. It does
+not: golang-migrate stamps the target version with `dirty=true` *before* running the
+file and only clears it on success, so a refused rollback reads as "version 7, dirty"
+while the schema is still wholly at 8. Every one of the 64 audited refusals behaved the
+same way. The assertion now checks what actually matters.
+
+## Step 9: the test triage
+
+32 migration-number-coupled tests, triaged against the rule:
 
 > For each, is the property it asserts still asserted somewhere against the live
 > schema? If yes, the test is obsolete and its mechanism is gone. If no, the property
 > must be re-asserted against the baseline **before** the test goes.
 
-The equivalence fixture above is what makes most of them redundant rather than merely
-deleted, which is why it comes first.
+| verdict | n | meaning |
+|---|---|---|
+| remove | 5 | property already asserted against the live schema elsewhere |
+| rewrite | 18 | property is real and asserted *nowhere else* — must be re-asserted first |
+| keep | 4 | not actually coupled, or still meaningful |
 
-Also outstanding in step 9: readiness and restore checks, Compose files and runbooks,
-release-verifier mutations, and the source comments that name old migration numbers.
+Five "already covered elsewhere" claims were **refuted** on inspection and moved into
+*rewrite* rather than being deleted on a bad claim. That is the difference between the
+rule being applied and the rule being recited.
 
-## The migrations directory has NOT been swapped
+Of the 18: seven are down-refusal tests whose property the single evidence guard above
+now subsumes; seven are round-trip tests whose surviving half is a schema-shape
+assertion that needs no version boundary; four are one-offs.
 
-Everything to this point is derived and verified out of tree. `application/backend/
-migrations` still holds the audited 162 files, the gate is green against them, and the
-compact stream is reproducible with:
+### What each verdict became
+
+**Removed (5).** Each spot-checked before deletion rather than taken on the triage's
+word. `TestLegacyEVMSweepMigrationFailsClosed` is the worked example: its property is
+that EVM sweeping is off unless explicitly enabled, and the baseline states that twice
+over — `sweep_enabled boolean DEFAULT false NOT NULL` plus
+`ck_chain_asset_states_capabilities`, which forces every capability false unless the
+asset is active. That CHECK is stronger than the test was, and the triage had not
+mentioned it.
+
+**Rewritten (18).** The mechanical part was uniform: each round-trip read
+`NewPostgresDB → ApplyDown(N) → assert absent → ApplyUp(N) → assert present`, and only
+the second half survives a squash. Cutting the block between the two calls leaves
+exactly the live-schema assertion, which is what 30 of them needed.
+
+Four needed real work rather than a cut:
+
+- **`chain_event_foundation`** seeded legacy `tokens` rows on the old schema and
+  checked the migration derived `chain_assets` from them. The table still exists but is
+  empty on every fresh install and nothing converts it, so the bootstrap has no
+  referent. Removed.
+- **`outbound_execution_prerequisites`** looked like the same case but was not. Its
+  backfill is dead, yet the property underneath — one chain transaction carrying both a
+  deposit and a withdrawal role — is live, and the setup no longer needs a version
+  boundary because `project_chain_transactions_role_mirror` produces the same rows a
+  trigger at a time. Rewritten, not removed.
+- **`xrpl_signed_send_is_provably_absent`** was the case the triage rule exists for. It
+  was asserted in exactly ONE place, inside the pinned-upgrade test that had to go, and
+  it is a money property: the XRPL lane consults it before signing again, so a vacuous
+  TRUE would license a double send. Re-asserted first, as
+  `TestTheXRPLAbsenceProofIsCallableByRuntimeAndNotVacuous`, and confirmed green against
+  the compact baseline **before** its host was deleted.
+- **The ten down-refusal tests** collapsed into two, matching the one guard that
+  replaced their 64: `TestTheBaselineTeardownRefusesToDestroyMoneyEvidence` and
+  `TestTheBaselineTeardownDoesNotRaceALiveQueueWriter`.
+
+**Renamed (28).** A test called `...MigrationRoundTrip` that no longer rolls anything
+back is a false label, which is the thing this plan is most concerned with. They now
+say what they assert — `TestTheOutboundSafetySchemaIsInstalled` and so on.
+
+### Two vacuity traps found while sweeping the rest
+
+`verify-production-contract.sh` mutates a sandbox and requires each mutation to make
+the verifier fail. Its PC1 case appended to `1_create_tables.up.sql`, which the squash
+removed — and `>>` **creates** a missing file rather than failing, so the mutation
+would still have "applied", the verifier would still have failed, and it would have
+been failing as the *next* case (a migration with no manifest entry). In-place-edit
+detection would have gone untested behind a green line. It now names a file that
+exists and asserts the file exists first. All 19 mutations produce their expected
+failure.
+
+`rollback_lock_order_test.go` caught the missing session lock through its own
+`checked == 0` guard, described above.
+
+### Source comments were deliberately not rewritten
+
+About 170 comments in the Go source explain a decision by naming the pre-v1 migration
+that established the rule. Those numbers no longer resolve to a file. They were left
+alone: the rationale is still exactly right, and renumbering 170 sentences would churn
+a great deal of prose to no effect. One pointer in `migrations/CHECKSUMS.txt` makes
+them all resolvable — the migration that INTRODUCED a rule is at the legacy tag, the
+rule itself is in this directory.
+
+## Step 10: the swap
+
+`application/backend/migrations` now holds the 16 compact files and a rewritten
+`CHECKSUMS.txt`. The audited 162 are preserved at tag `legacy-migration-baseline-v0`.
+
+The shipped files are the **fixpoint** form: `dump(install(baseline))` is byte-identical
+to the dump the baseline was generated from, so re-running the generator produces no
+churn. Getting there took one extra generation — partitioning the audited dump directly
+yields `(ARRAY[...])::text[]`, which PostgreSQL re-normalises to a per-element cast when
+parsed back, so the first generation is not its own fixed point even though it installs
+the identical schema.
+
+Reproducible with:
 
 ```
-python3 scripts/migrations/partition.py <audited-dump> <out-dir>
+scripts/migrations/build-schema.sh  <migrations-dir> <out.sql> <tag>
+python3 scripts/migrations/partition.py <that-dump> <out-dir>
+scripts/migrations/prove-reversible.sh     <out-dir>
+scripts/migrations/prove-evidence-guard.sh <out-dir>
 ```
 
-The swap is deliberately last, after step 9's test work, so the tree is never left in
-a state where the committed stream and the committed tests disagree.
+The local volume `local_fiatless_db_data` still does not exist, so there is nothing to
+recreate; the next `docker compose up` builds it from the committed stream, which is
+now the baseline.
+
+## Step 11: the compact stream under the real contracts
+
+| requirement | evidence |
+|---|---|
+| fresh schema | the full backend suite against the committed baseline |
+| production migration image | `prove-reversible.sh`, which uses `migrate/migrate:v4.18.3` with `-path`/`-database` — the same image and CLI contract `application/deploy/production/compose.yml` gives its migrate job |
+| runtime/admin role boundary | `TestTheLeastPrivilegeRoleBoundaryIsInstalled`, `TestNoRoleInheritsPrivilegeOnFutureObjects`, and the four-role bootstrap every harness runs |
+| restore | `internal/release/restore_contract_test.go`, green |
+| readiness | unaffected by construction — see below |
+| rollback | `prove-reversible.sh` (4/4 phases) and `prove-evidence-guard.sh` (4/4 cases), both run against `application/backend/migrations` itself, not a scratch copy |
+
+**Readiness needed no version work, and that is a property rather than luck.**
+`internal/server/readiness.go` asks two things: whether the migration stream is
+`dirty`, and whether a handful of named relations and columns exist. Neither mentions
+a version number, so a squash cannot break it. Its four capability probes DID carry
+migration numbers in their operator-facing labels — "migration 89 persistent task
+health" — and those were renamed to describe the capability instead. Unlike the source
+comments, these strings are printed to an operator diagnosing an outage, and sending
+someone to look for a migration that no longer exists is a real cost.
+
+One consequence worth stating: a refused rollback leaves `schema_migrations` dirty
+(golang-migrate stamps the target before running), so readiness will report the
+stream dirty until an operator resolves it. That is correct — the schema is intact
+but the recorded version is not what it says — and it is the same behaviour the 64
+audited refusals produced.
+
+## Step 12: frozen
+
+The baseline is frozen. Later repairs begin at version 9, stated in
+`migrations/CHECKSUMS.txt` next to the rule it follows from.
+
+## Known flake, not a regression
+
+`TestEVMSweepNativePlanningExpiresSlowAndRetainedFeeQuotes/retained_replay` failed once
+in a loaded full-suite run and passes 3/3 in isolation. It plans against a wall-clock
+freshness deadline (`MinimumProviderQuoteMaxAge`), so when fixture setup is slow enough
+the evidence expires before the first plan is written. Pre-existing and unrelated to the
+squash — recorded here rather than left as an unexplained red line in a gate log.

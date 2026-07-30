@@ -26,10 +26,15 @@ import (
 // surfaced as a generic error instead of ErrSweepFeeExceedsHold, so the caller
 // could not tell a policy refusal needing an operator from a transient fault.
 //
-// This test reads the migrations in version order and compares the LAST wording
-// — the one a fresh database actually ends up with — against the constant. A
-// future migration that rewords the guard now fails here instead of quietly
-// disabling the classifier.
+// This test collects EVERY fee-reservation wording the migrations raise and
+// requires the constant to be one of them. A migration that rewords the guard now
+// fails here instead of quietly disabling the classifier.
+//
+// It used to take the LAST wording in version order, which was right for a stream
+// where a later migration replaced an earlier one's function. The v1 baseline has no
+// supersession — every guard it declares is live at once — so "last" became "last
+// textually in version 8", which is a different function's message. Collecting the
+// set is correct under both shapes.
 func TestFeeCeilingMessageStillMatchesTheLiveGuard(t *testing.T) {
 	dir := locateMigrations(t)
 	entries, err := os.ReadDir(dir)
@@ -62,29 +67,38 @@ func TestFeeCeilingMessageStillMatchesTheLiveGuard(t *testing.T) {
 	// entirely and passing.
 	raise := regexp.MustCompile(`RAISE EXCEPTION '([^']*fee reservation requires[^']*)'`)
 
-	var liveMessage string
-	var liveMigration string
+	live := map[string]string{}
 	for _, file := range files {
 		body, readErr := os.ReadFile(filepath.Join(dir, file.name))
 		if readErr != nil {
 			t.Fatalf("read %s: %v", file.name, readErr)
 		}
 		for _, match := range raise.FindAllStringSubmatch(string(body), -1) {
-			liveMessage, liveMigration = match[1], file.name
+			live[match[1]] = file.name
 		}
 	}
 
-	if liveMessage == "" {
-		t.Fatal("no migration raises a fee-reservation ceiling exception; " +
+	if len(live) == 0 {
+		t.Fatal("no migration raises a fee-reservation exception at all; " +
 			"either the guard was removed or it was reworded past recognition — " +
 			"isSweepFeeCeilingViolation cannot classify anything")
 	}
-	if !strings.Contains(liveMessage, sweepFeeCeilingMessage) {
-		t.Fatalf("the live guard in %s raises:\n  %q\nbut sweepFeeCeilingMessage is:\n  %q\n"+
-			"isSweepFeeCeilingViolation will not match it, so a real fee overrun "+
-			"will not normalize to ErrSweepFeeExceedsHold",
-			liveMigration, liveMessage, sweepFeeCeilingMessage)
+	for message := range live {
+		if strings.Contains(message, sweepFeeCeilingMessage) {
+			return
+		}
 	}
+
+	wordings := make([]string, 0, len(live))
+	for message, file := range live {
+		wordings = append(wordings, "  "+file+": "+strconv.Quote(message))
+	}
+	sort.Strings(wordings)
+	t.Fatalf("sweepFeeCeilingMessage is:\n  %q\nbut no migration raises it. "+
+		"isSweepFeeCeilingViolation will not match anything, so a real fee overrun "+
+		"will not normalize to ErrSweepFeeExceedsHold.\nThe fee-reservation wordings "+
+		"that ARE raised:\n%s",
+		sweepFeeCeilingMessage, strings.Join(wordings, "\n"))
 }
 
 // locateMigrations walks up from the test's directory rather than hardcoding a

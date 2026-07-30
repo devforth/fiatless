@@ -491,7 +491,7 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	})
 }
 
-func TestDatabaseRoleBoundaryMigration24IsStickyAndRepeatable(t *testing.T) {
+func TestTheLeastPrivilegeRoleBoundaryIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	assertWriterCanReadSweepSessions := func() {
 		t.Helper()
@@ -502,75 +502,6 @@ func TestDatabaseRoleBoundaryMigration24IsStickyAndRepeatable(t *testing.T) {
 			}
 		})
 	}
-	assertWriterCanReadSweepSessions()
-
-	testutil.ApplyDownMigrationsFrom(t, db, 24)
-
-	var owner string
-	if err := db.Raw(`
-		SELECT pg_get_userbyid(nspowner)
-		  FROM pg_namespace
-		 WHERE nspname = 'public'
-	`).Scan(&owner).Error; err != nil {
-		t.Fatal(err)
-	}
-	if owner != testutil.PostgresSchemaOwner {
-		t.Fatalf("sticky down public owner = %q, want %q", owner, testutil.PostgresSchemaOwner)
-	}
-	if got := databaseRoleReadableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, databaseRoleAdminReadsAtMigration24) {
-		t.Fatalf("sticky down changed AdminForth reads: %v", got)
-	}
-	var writerRelationACLs int64
-	if err := db.Raw(`
-		SELECT (
-			SELECT count(*)
-			  FROM pg_class AS relation
-			  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-			 CROSS JOIN LATERAL aclexplode(relation.relacl) AS acl
-			  JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
-			 WHERE namespace.nspname = 'public'
-			   AND relation.relkind IN ('r','p','v','m','f')
-			   AND grantee.rolname = ?
-		) + (
-			SELECT count(*)
-			  FROM pg_attribute AS attribute
-			  JOIN pg_class AS relation ON relation.oid = attribute.attrelid
-			  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-			 CROSS JOIN LATERAL aclexplode(attribute.attacl) AS acl
-			  JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
-			 WHERE namespace.nspname = 'public'
-			   AND relation.relkind IN ('r','p','v','m','f')
-			   AND grantee.rolname = ?
-		)
-	`, testutil.PostgresSweepWriter, testutil.PostgresSweepWriter).
-		Scan(&writerRelationACLs).Error; err != nil {
-		t.Fatal(err)
-	}
-	if writerRelationACLs != 0 {
-		t.Fatalf("sticky down retained %d sweep-writer table/column ACL entries", writerRelationACLs)
-	}
-	var writerBoundary struct {
-		SchemaUsage bool `gorm:"column:schema_usage"`
-		DBConnect   bool `gorm:"column:database_connect"`
-	}
-	if err := db.Raw(`
-		SELECT has_schema_privilege(?, 'public', 'USAGE') AS schema_usage,
-		       has_database_privilege(?, current_database(), 'CONNECT') AS database_connect
-	`, testutil.PostgresSweepWriter, testutil.PostgresSweepWriter).
-		Scan(&writerBoundary).Error; err != nil {
-		t.Fatal(err)
-	}
-	if writerBoundary.SchemaUsage || writerBoundary.DBConnect {
-		t.Fatalf("sticky down retained sweep-writer boundary access: %+v", writerBoundary)
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		databaseRoleRequireSQLState(t,
-			writer.Session(&gorm.Session{NewDB: true}).
-				Exec("SELECT id FROM public.evm_sweep_sessions WHERE false").Error,
-			"42501", "writer read after migration 24 down")
-	})
-
-	testutil.ApplyUpMigrationsFrom(t, db, 24)
 	assertWriterCanReadSweepSessions()
 	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
 		databaseRoleRequireSQLState(t,

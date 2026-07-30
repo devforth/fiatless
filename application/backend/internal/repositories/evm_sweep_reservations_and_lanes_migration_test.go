@@ -3,9 +3,6 @@ package repositories_test
 import (
 	"fmt"
 	"math/big"
-	"os"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -48,108 +45,9 @@ type migration25HoldRow struct {
 	OwnerID               uuid.UUID          `gorm:"column:owner_id"`
 }
 
-func TestEVMSweepReservationMigration25SchemaAndRoundTrip(t *testing.T) {
+func TestTheSweepReservationAndLaneSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	assertMigration25Schema(t, db)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 25)
-	for _, relation := range []string{
-		"evm_sweep_fee_reservations",
-		"active_project_asset_holds",
-		"active_evm_address_lanes",
-	} {
-		if evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("migration 25 down retained %s", relation)
-		}
-	}
-	for _, column := range []string{"cancelled_by", "cancel_reason_code", "cancelled_at"} {
-		if evmSweepColumnExists(t, db, "evm_sweep_sessions", column) {
-			t.Fatalf("migration 25 down retained evm_sweep_sessions.%s", column)
-		}
-	}
-	assertMigration25LaneIndexPredicate(t, db, false)
-
-	var legacyWithdrawalGuard string
-	if err := db.Raw(`
-		SELECT pg_get_functiondef('public.validate_new_withdrawal_reservation()'::regprocedure)
-	`).Scan(&legacyWithdrawalGuard).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(legacyWithdrawalGuard, "clock_timestamp()") ||
-		!strings.Contains(legacyWithdrawalGuard, "FROM withdrawal_reservations") {
-		t.Fatalf("migration 25 down did not restore migration 12 withdrawal guard:\n%s",
-			legacyWithdrawalGuard)
-	}
-	var legacyAccountGuard string
-	if err := db.Raw(`
-		SELECT pg_get_functiondef('public.protect_project_asset_account()'::regprocedure)
-	`).Scan(&legacyAccountGuard).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(legacyAccountGuard, "FROM withdrawal_reservations") ||
-		strings.Contains(legacyAccountGuard, "active_project_asset_holds") {
-		t.Fatalf("migration 25 down did not restore migration 8 account guard:\n%s",
-			legacyAccountGuard)
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 25)
-	assertMigration25Schema(t, db)
-}
-
-func TestEVMSweepReservationMigration25DownRefusesEvidence(t *testing.T) {
-	t.Run("enabled EVM capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, fixture)
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(migration25DownBody(t)).Error
-		})
-		requireMigration25Code(t, err, "55000", "enabled capability downgrade")
-		if !strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("enabled capability downgrade error = %v", err)
-		}
-	})
-
-	t.Run("active reservation", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
-			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
-		); err != nil {
-			t.Fatalf("seed active migration 25 reservation: %v", err)
-		}
-		disableSweepFixture(t, fixture.db, fixture.asset)
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(migration25DownBody(t)).Error
-		})
-		requireMigration25Code(t, err, "55000", "active reservation downgrade")
-		if !strings.Contains(err.Error(), "reservation evidence exists") ||
-			!evmSweepRelationExists(t, fixture.db, "evm_sweep_fee_reservations") {
-			t.Fatalf("active reservation downgrade error = %v", err)
-		}
-	})
-
-	t.Run("released reservation and cancellation evidence", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
-			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
-		); err != nil {
-			t.Fatalf("seed migration 25 reservation: %v", err)
-		}
-		if err := cancelMigration25(
-			fixture.db, fixture.item.SessionID, fixture.item.ID,
-			fixture.reservation.ID, "migration25-down-canceller",
-		); err != nil {
-			t.Fatalf("seed released migration 25 reservation: %v", err)
-		}
-		disableSweepFixture(t, fixture.db, fixture.asset)
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(migration25DownBody(t)).Error
-		})
-		requireMigration25Code(t, err, "55000", "released reservation downgrade")
-		if !strings.Contains(err.Error(), "reservation evidence exists") {
-			t.Fatalf("released reservation downgrade error = %v", err)
-		}
-	})
 }
 
 // TestEVMSweepReservationMigration25ReservedSourceMutex pins where the
@@ -1285,24 +1183,6 @@ func migration25PublicFunctionPrivilege(
 		t.Fatal(err)
 	}
 	return allowed
-}
-
-func migration25DownBody(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve migration 25 test path")
-	}
-	raw, err := os.ReadFile(filepath.Join(
-		filepath.Dir(file), "..", "..", "migrations",
-		"25_evm_sweep_reservations_and_lanes.down.sql",
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := strings.TrimSpace(string(raw))
-	body = strings.TrimSpace(strings.TrimPrefix(body, "BEGIN;"))
-	return strings.TrimSpace(strings.TrimSuffix(body, "COMMIT;"))
 }
 
 func requireMigration25Code(t *testing.T, err error, code, operation string) {

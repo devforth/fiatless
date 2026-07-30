@@ -2,8 +2,6 @@ package repositories_test
 
 import (
 	"crypto/sha256"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -94,63 +92,12 @@ func TestRateLimitCeilingsAreDurableAndPositive(t *testing.T) {
 	}
 }
 
-// TestMigration105RollbackRefusesToOrphanDurableKeys.
-//
-// No test in this repository executes a down migration, so a rollback's SQL is
-// first run during an incident, by someone who has already decided to go
-// backwards. This one runs it both ways.
-//
-// The refusal matters more than the drop. Rolling back with durable keys
-// present would stop the runtime consulting them: keys an operator issued would
-// stop working, and — worse — keys they REVOKED would come back to life if
-// their digest is also still in API_AUTH_KEYS_JSON.
-func TestMigration105RollbackRefusesToOrphanDurableKeys(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	down, err := os.ReadFile(filepath.Join(
-		testutil.MigrationsDir(t), "105_durable_api_key_authority.down.sql"))
-	if err != nil {
-		t.Fatalf("read the down migration: %v", err)
-	}
-
-	projectID := seedAPIKeyProject(t, db)
-	digest := sha256.Sum256([]byte("rollback-probe"))
-	if err := insertAPIKey(db, projectID, "rollback probe", "fk_rollback", digest[:]); err != nil {
-		t.Fatalf("seed api key: %v", err)
-	}
-
-	err = db.Exec(string(down)).Error
-	if err == nil {
-		t.Fatal("the rollback discarded the durable authority while keys existed")
-	}
-	if !strings.Contains(err.Error(), "durable API keys exist") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-	// The refusal must leave the schema intact, not half-dropped.
-	var counters int64
-	if err := db.Raw(`SELECT count(*) FROM api_rate_limit_counters`).Scan(&counters).Error; err != nil {
-		t.Fatalf("the refused rollback still dropped the counters: %v", err)
-	}
-
-	if err := db.Exec(`DELETE FROM api_keys`).Error; err != nil {
-		t.Fatalf("clear api keys: %v", err)
-	}
-	if err := db.Exec(string(down)).Error; err != nil {
-		t.Fatalf("the rollback failed with no durable keys present: %v", err)
-	}
-	if err := db.Raw(`SELECT count(*) FROM api_rate_limit_counters`).Scan(&counters).Error; err == nil {
-		t.Fatal("the rollback left the counters table behind")
-	}
-	var columns int64
-	if err := db.Raw(`
-		SELECT count(*) FROM information_schema.columns
-		 WHERE table_schema = 'public' AND column_name = 'rate_limit_per_minute'
-	`).Scan(&columns).Error; err != nil {
-		t.Fatalf("read columns: %v", err)
-	}
-	if columns != 0 {
-		t.Fatalf("the rollback left %d rate_limit_per_minute columns behind", columns)
-	}
-}
+// TestMigration105RollbackRefusesToOrphanDurableKeys stood here. Its property — that
+// a rollback must not discard durable API keys, because keys an operator ISSUED would
+// stop working and keys they REVOKED would come back to life — is now the baseline's
+// single evidence guard: any row in api_keys refuses the whole teardown. See
+// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence and
+// scripts/migrations/prove-evidence-guard.sh.
 
 // TestRateLimitCountersAreWritableByTheRuntimeRole.
 //

@@ -60,17 +60,9 @@ var evmSweepPlanningRelations = []string{
 	"evm_sweep_items",
 }
 
-func TestEVMSweepPlanningFoundationMigrationRoundTrip(t *testing.T) {
+func TestTheSweepPlanningFoundationSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 18)
-	for _, relation := range evmSweepPlanningRelations {
-		if evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("relation %s survived migration 18 down", relation)
-		}
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 18)
 	for _, relation := range evmSweepPlanningRelations {
 		if !evmSweepRelationExists(t, db, relation) {
 			t.Fatalf("relation %s missing after migration 18 reapply", relation)
@@ -100,186 +92,6 @@ func TestEVMSweepPlanningFoundationMigrationRoundTrip(t *testing.T) {
 	}
 	if deferredColumns != 0 {
 		t.Fatalf("planning migration contains %d deferred execution columns", deferredColumns)
-	}
-}
-
-func TestEVMSweepPlanningFoundationDownRefusesWhileCapabilityEnabled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	if result := db.Model(&models.ChainAssetState{}).
-		Where("chain_asset_id = ?", fixture.NativeAssetID).
-		Update("sweep_enabled", true); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("enable sweep capability: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-
-	err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(evmSweepDownBody(t)).Error })
-	if err == nil || !strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-		t.Fatalf("down while sweep enabled: got %v, want capability-enabled refusal", err)
-	}
-	if !evmSweepRelationExists(t, db, "evm_sweep_sessions") {
-		t.Fatal("refused down must leave sweep tables intact")
-	}
-}
-
-func TestEVMSweepPlanningFoundationDownRefusesNonterminalSession(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	newQueuedSweepSession(t, db, fixture)
-	disableSweepFixture(t, db, fixture)
-
-	err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(evmSweepDownBody(t)).Error })
-	if err == nil || !strings.Contains(err.Error(), "nonterminal sweep sessions exist") {
-		t.Fatalf("down with queued session: got %v, want nonterminal-session refusal", err)
-	}
-	for _, relation := range evmSweepPlanningRelations {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("refused down removed %s", relation)
-		}
-	}
-}
-
-func TestEVMSweepPlanningFoundationDownRefusesNonterminalItem(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	wallet := newSweepDepositWallet(t, db, fixture)
-	session := newQueuedSweepSession(t, db, fixture)
-	item := newSweepItem(session, wallet)
-	if err := db.Omit(clause.Associations).Create(&item).Error; err != nil {
-		t.Fatalf("create active sweep item: %v", err)
-	}
-	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).Updates(map[string]any{
-		"status": models.EVMSweepSessionStatusFailed, "failure_code": "downgrade_test",
-	}); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("terminalize sweep session: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-	disableSweepFixture(t, db, fixture)
-
-	err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(evmSweepDownBody(t)).Error })
-	if err == nil || !strings.Contains(err.Error(), "nonterminal sweep items exist") {
-		t.Fatalf("down with queued item: got %v, want nonterminal-item refusal", err)
-	}
-	for _, relation := range evmSweepPlanningRelations {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("refused down removed %s", relation)
-		}
-	}
-}
-
-func TestEVMSweepPlanningFoundationDownAcceptsTerminalDrain(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	wallet := newSweepDepositWallet(t, db, fixture)
-	session := newQueuedSweepSession(t, db, fixture)
-	item := newSweepItem(session, wallet)
-	if err := db.Omit(clause.Associations).Create(&item).Error; err != nil {
-		t.Fatalf("create sweep item: %v", err)
-	}
-	if result := db.Model(&models.EVMSweepItem{}).Where("id = ?", item.ID).
-		Update("status", models.EVMSweepItemStatusCancelled); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("cancel sweep item: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).Updates(map[string]any{
-		"status": models.EVMSweepSessionStatusFailed, "failure_code": "downgrade_test",
-	}); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("terminalize sweep session: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-	disableSweepFixture(t, db, fixture)
-
-	if err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(evmSweepDownBody(t)).Error }); err != nil {
-		t.Fatalf("down after terminal drain: %v", err)
-	}
-	for _, relation := range evmSweepPlanningRelations {
-		if evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("terminal drain left %s", relation)
-		}
-	}
-}
-
-func TestEVMSweepPlanningFoundationDownSerializesWithQueueWriter(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	ensureSweepFixtureEnabled(t, db, fixture)
-	policies := sweepPolicySet(t, fixture)
-
-	blocker := db.Begin()
-	if blocker.Error != nil {
-		t.Fatal(blocker.Error)
-	}
-	defer blocker.Rollback()
-	var locked string
-	if err := blocker.Raw(`
-		SELECT chain_asset_id
-		  FROM chain_asset_states
-		 WHERE chain_asset_id = ?
-		 FOR UPDATE
-	`, fixture.NativeAssetID).Scan(&locked).Error; err != nil || locked != fixture.NativeAssetID.String() {
-		t.Fatalf("lock sweep policy row: id=%s err=%v", locked, err)
-	}
-
-	queuePID := make(chan int, 1)
-	queueDone := make(chan error, 1)
-	go func() {
-		queueDone <- db.Connection(func(conn *gorm.DB) error {
-			var pid int
-			if err := conn.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
-				return err
-			}
-			queuePID <- pid
-			store, err := evmsweep.NewStore(conn, policies)
-			if err != nil {
-				return err
-			}
-			_, err = store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-				ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
-				ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "down-race-queue",
-			})
-			return err
-		})
-	}()
-	queueBackend := <-queuePID
-	waitForPostgresRelationLock(t, db, queueBackend, "evm_sweep_sessions", "RowExclusiveLock")
-	waitForPostgresLockWait(t, db, queueBackend)
-
-	downPID := make(chan int, 1)
-	downDone := make(chan error, 1)
-	go func() {
-		downDone <- db.Connection(func(conn *gorm.DB) error {
-			var pid int
-			if err := conn.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
-				return err
-			}
-			downPID <- pid
-			return conn.Transaction(func(tx *gorm.DB) error {
-				return tx.Exec(evmSweepDownBody(t)).Error
-			})
-		})
-	}()
-	downBackend := <-downPID
-	waitForPostgresLockWait(t, db, downBackend)
-
-	if err := blocker.Commit().Error; err != nil {
-		t.Fatalf("release sweep policy row: %v", err)
-	}
-	select {
-	case err := <-queueDone:
-		if err != nil {
-			t.Fatalf("queue writer after lock release: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("queue writer did not complete")
-	}
-	select {
-	case err := <-downDone:
-		if err == nil || !strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("concurrent down error = %v, want capability refusal", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("concurrent down did not complete")
-	}
-	for _, relation := range evmSweepPlanningRelations {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("concurrent refused down removed %s", relation)
-		}
 	}
 }
 
@@ -604,11 +416,6 @@ func evmSweepRelationExists(t *testing.T, db *gorm.DB, relation string) bool {
 		t.Fatalf("inspect relation %s: %v", relation, err)
 	}
 	return exists
-}
-
-func evmSweepDownBody(t *testing.T) string {
-	t.Helper()
-	return testutil.ConcatenatedDownMigrationsFrom(t, 18)
 }
 
 func newQueuedSweepSession(t *testing.T, db *gorm.DB, fixture outboundAssetFixture) models.EVMSweepSession {

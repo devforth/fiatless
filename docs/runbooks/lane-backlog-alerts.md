@@ -92,7 +92,7 @@ serving a partial one. A missing series would otherwise read as a zero backlog.
 2. `GET /readyz` — if `database` is failing, this is a database incident.
 3. Check the process logs for `collect <metric>: ...`. A `permission denied for
    table` here means the runtime role is missing a `SELECT` grant, which takes
-   down the entire scrape; migration 89 fixed one such case
+   down the entire scrape; a pre-v1 migration fixed one such case
    (`evm_sweep_reconciliation_cases`).
 
 ### ScannerStreamStalled

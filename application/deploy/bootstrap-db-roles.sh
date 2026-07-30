@@ -41,7 +41,8 @@ fi
 
 # This local/demo-only cutover resets role passwords and public-object owners.
 # Production roles and ownership require a separately reviewed operator runbook.
-# Role names are fixed because migration 24 verifies this exact trust boundary.
+# Role names are fixed because the v1 baseline verifies this exact trust boundary
+# (baseline version 8; migration 24 in the pre-v1 stream).
 # Values supplied through psql variables are SQL-quoted by psql.
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 \
   --set=db_name="$DB_NAME" <<'SQL'

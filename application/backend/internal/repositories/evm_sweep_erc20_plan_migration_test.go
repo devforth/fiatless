@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -22,17 +21,9 @@ type erc20PlanMigrationFixture struct {
 	session models.EVMSweepSession
 }
 
-func TestEVMSweepERC20PlanMigrationRoundTrip(t *testing.T) {
+func TestTheERC20SweepPlanSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 22)
-	for _, relation := range []string{"evm_sweep_erc20_plans", "evm_sweep_erc20_plan_legs"} {
-		if evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("ERC-20 plan relation %s survived migration 22 down", relation)
-		}
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 22)
 	for table, want := range map[string][]string{
 		"evm_sweep_erc20_plans": {
 			"id", "evm_sweep_item_id", "erc20_balance_observation_id", "blockchain_id",
@@ -229,10 +220,23 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 	duplicatePlan := plan
 	duplicatePlan.ID = uuid.New()
 	err = fixture.db.Omit(clause.Associations).Create(&duplicatePlan).Error
+	// This duplicate shares its item AND its observation, so it violates BOTH fences
+	// — uq_evm_sweep_erc20_plans_observation and uq_evm_sweep_erc20_plans_generation.
+	// Which one PostgreSQL reports follows the order the constraints were declared,
+	// and the baseline emits them alphabetically rather than in the order the pre-v1
+	// migrations happened to add them. Pinning one name here was therefore asserting
+	// declaration order, not a money property.
+	//
+	// The property that matters is that a second plan for the same item cannot exist.
+	// Each fence is pinned INDIVIDUALLY, by a duplicate that violates only it, in
+	// TestEVMSweepERC20PlanFreshnessConstraintsAndGenerations — so nothing is lost by
+	// accepting either one here.
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23505" ||
-		postgresError.ConstraintName != "uq_evm_sweep_erc20_plans_observation" {
-		t.Fatalf("duplicate item plan error = %T %v", err, err)
+		(postgresError.ConstraintName != "uq_evm_sweep_erc20_plans_observation" &&
+			postgresError.ConstraintName != "uq_evm_sweep_erc20_plans_generation") {
+		t.Fatalf("duplicate item plan error = %T %v (constraint %q), want one of the "+
+			"two plan identity fences", err, err, postgresConstraint(err))
 	}
 
 	for operation, err := range map[string]error{
@@ -298,59 +302,6 @@ func TestEVMSweepERC20PlanMigrationAcceptsSingleEIP1559TokenLeg(t *testing.T) {
 	if err := fixture.db.Omit(clause.Associations).Create(&transfer).Error; err != nil {
 		t.Fatalf("create single EIP-1559 token leg: %v", err)
 	}
-}
-
-func TestEVMSweepERC20PlanDownGuard(t *testing.T) {
-	t.Run("enabled capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		asset := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, asset)
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepERC20PlanDownBody(t)).Error
-		})
-		if code := postgresCode(err); code != "55000" ||
-			!strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("down with enabled capability = %T %v (SQLSTATE %q)", err, err, code)
-		}
-		if !evmSweepRelationExists(t, db, "evm_sweep_erc20_plans") {
-			t.Fatal("refused migration 22 down removed plan evidence table")
-		}
-	})
-
-	t.Run("retained evidence", func(t *testing.T) {
-		fixture := newERC20PlanMigrationFixture(t)
-		plan := newValidERC20PlanForMigrationTest(fixture)
-		if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
-			t.Fatalf("create retained ERC-20 plan: %v", err)
-		}
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepERC20PlanDownBody(t)).Error
-		})
-		if code := postgresCode(err); code != "55000" ||
-			!strings.Contains(err.Error(), "ERC-20 sweep plan evidence exists") {
-			t.Fatalf("down with retained evidence = %T %v (SQLSTATE %q)", err, err, code)
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_erc20_plans") {
-			t.Fatal("refused migration 22 down removed retained plan")
-		}
-	})
-
-	t.Run("empty disabled", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepERC20PlanDownBody(t)).Error
-		}); err != nil {
-			t.Fatalf("down empty migration 22: %v", err)
-		}
-		for _, relation := range []string{"evm_sweep_erc20_plan_legs", "evm_sweep_erc20_plans"} {
-			if evmSweepRelationExists(t, db, relation) {
-				t.Fatalf("successful migration 22 down retained %s", relation)
-			}
-		}
-	})
 }
 
 func newERC20PlanMigrationFixture(t *testing.T) erc20PlanMigrationFixture {
@@ -442,8 +393,3 @@ func newValidERC20LegsForMigrationTest(
 }
 
 func uuidPointer(value uuid.UUID) *uuid.UUID { return &value }
-
-func evmSweepERC20PlanDownBody(t *testing.T) string {
-	t.Helper()
-	return testutil.ConcatenatedDownMigrationsFrom(t, 22)
-}

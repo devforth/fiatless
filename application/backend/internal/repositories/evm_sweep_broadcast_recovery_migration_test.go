@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,143 +15,25 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestEVMSweepBroadcastRecoveryMigration27RoundTrip(t *testing.T) {
+func TestTheBroadcastRecoverySchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	assertMigration27Schema(t, db)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 27)
-	assertMigration27RemovedAndMigration26Restored(t, db)
-
-	testutil.ApplyUpMigrationsFrom(t, db, 27)
-	assertMigration27Schema(t, db)
 }
 
-func TestEVMSweepBroadcastRecoveryMigration27RestoresExactMigration26Catalog(
-	t *testing.T,
-) {
-	db := testutil.NewPostgresDB(t)
-	testutil.ApplyDownMigrationsFrom(t, db, 26)
-	if err := db.Exec(migration27SQLFile(
-		t, "26_evm_sweep_signed_preparation.up.sql",
-	)).Error; err != nil {
-		t.Fatalf("apply isolated migration 26: %v", err)
-	}
-	before := migration26BroadcastCatalogSnapshot(t, db)
+// The migration-27 "restores the exact migration 26 catalog" test stood here. It
+// applied 26, snapshotted the catalog, applied 27, rolled 27 back, and compared. That
+// is a statement about a boundary between two versions that no longer exist. The
+// destination it verified — the attempt-result and reconciliation columns, the status
+// and result CHECKs, the one-attempt-per-fence unique index, the two SECURITY DEFINER
+// routines and the sweep writer's grants — is what assertMigration27Schema asserts
+// against the live schema, above.
 
-	if err := db.Exec(migration27SQLFile(
-		t, "27_evm_sweep_broadcast_recovery.up.sql",
-	)).Error; err != nil {
-		t.Fatalf("apply isolated migration 27: %v", err)
-	}
-	if err := db.Exec(migration27SQLFile(
-		t, "27_evm_sweep_broadcast_recovery.down.sql",
-	)).Error; err != nil {
-		t.Fatalf("downgrade isolated migration 27: %v", err)
-	}
-	after := migration26BroadcastCatalogSnapshot(t, db)
-	if after != before {
-		t.Fatalf(
-			"migration 27 down did not restore the exact migration 26 catalog\nbefore: %s\nafter:  %s",
-			before, after,
-		)
-	}
-}
-
-func TestEVMSweepBroadcastRecoveryMigration27KeepsPreparedEvidence(t *testing.T) {
-	fixture := newPreparedNativeFixture(t)
-	prepared, err := fixture.store.PrepareSignedAttempt(
-		t.Context(), fixture.lease,
-		nativeNonceObservation(t, fixture.db, fixture.lease, 0),
-	)
-	if err != nil {
-		t.Fatalf("prepare signed attempt: %v", err)
-	}
-	disableSweepFixture(t, fixture.db, fixture.asset)
-
-	testutil.ApplyDownMigrationsFrom(t, fixture.db, 27)
-
-	var row struct {
-		Status      string `gorm:"column:status"`
-		SafeContext string `gorm:"column:safe_context"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, safe_context::text AS safe_context
-		  FROM evm_sweep_broadcast_attempts
-		 WHERE id = ?
-	`, prepared.BroadcastAttemptID).Scan(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.Status != "started" ||
-		!strings.Contains(row.SafeContext, `"phase": "prepared_no_send"`) {
-		t.Fatalf("migration 26 prepared evidence changed: %+v", row)
-	}
-	assertMigration27RemovedAndMigration26Restored(t, fixture.db)
-
-	testutil.ApplyUpMigrationsFrom(t, fixture.db, 27)
-	assertMigration27Schema(t, fixture.db)
-}
-
-func TestEVMSweepBroadcastRecoveryMigration27DownRefusesEvidence(t *testing.T) {
-	t.Run("terminal attempt", func(t *testing.T) {
-		fixture := newPreparedNativeFixture(t)
-		prepared := prepareMigration27Attempt(t, fixture)
-		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
-			func(writer *gorm.DB) {
-				if err := writer.Transaction(func(tx *gorm.DB) error {
-					return acceptMigration27Attempt(tx, fixture, prepared)
-				}); err != nil {
-					t.Fatalf("accept exact attempt: %v", err)
-				}
-			},
-		)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Exec(
-			testutil.ConcatenatedDownMigrationsFrom(t, 27),
-		).Error
-		if postgresCode(err) != "55000" ||
-			!strings.Contains(err.Error(), "terminal or reconciliation attempt evidence") {
-			t.Fatalf("terminal attempt downgrade error = %v", err)
-		}
-		if !migration27ColumnExists(
-			t, fixture.db, "evm_sweep_broadcast_attempts", "completed_at",
-		) {
-			t.Fatal("refused downgrade removed terminal attempt columns")
-		}
-	})
-
-	t.Run("reconciliation case", func(t *testing.T) {
-		fixture := newPreparedNativeFixture(t)
-		prepared := prepareMigration27Attempt(t, fixture)
-		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
-			func(writer *gorm.DB) {
-				if err := writer.Transaction(func(tx *gorm.DB) error {
-					return transitionPreparedAttemptToReconciliation(
-						tx, uuid.New(), fixture.item.ProjectID, fixture, prepared,
-					)
-				}); err != nil {
-					t.Fatalf("create reconciliation evidence: %v", err)
-				}
-			},
-		)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Exec(
-			testutil.ConcatenatedDownMigrationsFrom(t, 27),
-		).Error
-		if postgresCode(err) != "55000" ||
-			!strings.Contains(err.Error(), "reconciliation evidence exists") {
-			t.Fatalf("reconciliation downgrade error = %v", err)
-		}
-		if !migration27ColumnExists(
-			t, fixture.db, "evm_sweep_reconciliation_cases", "resolved_at",
-		) {
-			t.Fatal("refused downgrade removed reconciliation columns")
-		}
-	})
-}
+// The migration-27 "keeps prepared evidence" test stood here. What it checked —
+// that a prepared-but-unsent attempt is status "started" with phase
+// "prepared_no_send" — is asserted against the live schema by a real
+// PrepareSignedAttempt in evm_sweep_signed_preparation_test.go, and the pairing of
+// status to phase is enforced by ck_evm_sweep_broadcast_attempts_result rather than
+// by any migration. The rest of it was version 27's own down/up, which is gone.
 
 // The sweep writer is the trusted money authority. These checks prove it
 // cannot commit a partial outcome; they do not pretend that SQL can distinguish
@@ -713,116 +592,4 @@ func assertMigration27DefinerClosed(
 		boundary.PublicExecute {
 		t.Fatalf("unsafe migration 27 definer %s: %+v", signature, boundary)
 	}
-}
-
-func migration27SQLFile(t *testing.T, name string) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve migration 27 test path")
-	}
-	raw, err := os.ReadFile(filepath.Join(
-		filepath.Dir(file), "..", "..", "migrations", name,
-	))
-	if err != nil {
-		t.Fatalf("read migration %s: %v", name, err)
-	}
-	return string(raw)
-}
-
-func migration26BroadcastCatalogSnapshot(t *testing.T, db *gorm.DB) string {
-	t.Helper()
-	var snapshot string
-	if err := db.Raw(`
-		WITH target_relations AS (
-		    SELECT relation.oid, relation.relname, relation.relacl
-		      FROM pg_class AS relation
-		     WHERE relation.oid IN (
-		         'public.evm_sweep_leg_executions'::regclass,
-		         'public.evm_sweep_broadcast_attempts'::regclass,
-		         'public.evm_sweep_reconciliation_cases'::regclass
-		     )
-		), target_functions(signature) AS (
-		    VALUES
-		        ('public.protect_evm_sweep_leg_execution()'),
-		        ('public.validate_new_evm_sweep_broadcast_attempt()'),
-		        ('public.protect_evm_sweep_broadcast_attempt()'),
-		        ('public.validate_new_evm_sweep_reconciliation_case()'),
-		        ('public.protect_evm_sweep_reconciliation_case()')
-		)
-		SELECT jsonb_build_object(
-		    'columns', (
-		        SELECT jsonb_agg(
-		            jsonb_build_object(
-		                'relation', relation.relname,
-		                'name', attribute.attname,
-		                'type', pg_catalog.format_type(
-		                    attribute.atttypid, attribute.atttypmod
-		                ),
-		                'not_null', attribute.attnotnull,
-		                'default', pg_get_expr(
-		                    default_value.adbin, default_value.adrelid
-		                ),
-		                'acl', COALESCE(attribute.attacl::text, '')
-		            )
-		            ORDER BY relation.relname, attribute.attnum
-		        )
-		          FROM target_relations AS relation
-		          JOIN pg_attribute AS attribute
-		            ON attribute.attrelid = relation.oid
-		           AND attribute.attnum > 0 AND NOT attribute.attisdropped
-		          LEFT JOIN pg_attrdef AS default_value
-		            ON default_value.adrelid = attribute.attrelid
-		           AND default_value.adnum = attribute.attnum
-		    ),
-		    'constraints', (
-		        SELECT jsonb_object_agg(
-		            constraint_row.conname,
-		            pg_get_constraintdef(constraint_row.oid, true)
-		        )
-		          FROM pg_constraint AS constraint_row
-		         WHERE constraint_row.conrelid IN (
-		             SELECT oid FROM target_relations
-		         )
-		    ),
-		    'indexes', (
-		        SELECT jsonb_object_agg(
-		            index_relation.relname,
-		            pg_get_indexdef(index_row.indexrelid)
-		        )
-		          FROM pg_index AS index_row
-		          JOIN pg_class AS index_relation
-		            ON index_relation.oid = index_row.indexrelid
-		         WHERE index_row.indrelid IN (
-		             SELECT oid FROM target_relations
-		         )
-		    ),
-		    'triggers', (
-		        SELECT jsonb_object_agg(
-		            relation.relname || '.' || trigger_row.tgname,
-		            pg_get_triggerdef(trigger_row.oid, true)
-		        )
-		          FROM pg_trigger AS trigger_row
-		          JOIN target_relations AS relation
-		            ON relation.oid = trigger_row.tgrelid
-		         WHERE NOT trigger_row.tgisinternal
-		    ),
-		    'functions', (
-		        SELECT jsonb_object_agg(
-		            signature,
-		            pg_get_functiondef(to_regprocedure(signature))
-		        )
-		          FROM target_functions
-		    ),
-		    'relation_acl', (
-		        SELECT jsonb_object_agg(
-		            relname, COALESCE(relacl::text, '')
-		        )
-		          FROM target_relations
-		    )
-		)::text
-	`).Scan(&snapshot).Error; err != nil {
-		t.Fatalf("snapshot migration 26 broadcast catalog: %v", err)
-	}
-	return snapshot
 }

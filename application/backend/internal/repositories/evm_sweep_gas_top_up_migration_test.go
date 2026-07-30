@@ -10,31 +10,30 @@ import (
 
 // TestEVMSweepGasTopUpMigration33RoundTrip proves the two-leg execution surface
 // applies and removes cleanly while no top-up evidence exists.
-func TestEVMSweepGasTopUpMigration33RoundTrip(t *testing.T) {
+// TestEVMSweepGasTopUpAcceptsExactlyTheThreeShippedLegKinds replaces the
+// migration-33 round trip.
+//
+// That test proved the three kinds by rolling version 33 back and forward. The
+// half worth keeping is not the transition but the destination: this deployment
+// executes exactly three leg kinds, and a fourth spelling must not be storable.
+// The old test never asserted that last part — a down/up pair cannot — so this is
+// a strictly stronger statement of the same property, against the live schema.
+func TestEVMSweepGasTopUpAcceptsExactlyTheThreeShippedLegKinds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 33)
-	if evmSweepRelationExists(t, db, "evm_sweep_fee_settlements") {
-		t.Fatal("evm_sweep_fee_settlements survived migration 33 down")
-	}
-	if migration33KindAccepted(t, db, "gas_top_up") {
-		t.Fatal("gas_top_up kind survived migration 33 down")
-	}
-	// The shipped kinds must come back with the downgrade, or a rolled-back
-	// deployment could not execute a sweep at all.
-	for _, kind := range []string{"native_transfer", "token_transfer"} {
-		if !migration33KindAccepted(t, db, kind) {
-			t.Fatalf("%s kind lost by the migration 33 downgrade", kind)
-		}
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 33)
 	if !evmSweepRelationExists(t, db, "evm_sweep_fee_settlements") {
-		t.Fatal("evm_sweep_fee_settlements missing after migration 33 reapply")
+		t.Fatal("evm_sweep_fee_settlements is missing from the baseline")
 	}
 	for _, kind := range []string{"native_transfer", "token_transfer", "gas_top_up"} {
 		if !migration33KindAccepted(t, db, kind) {
-			t.Fatalf("%s kind missing after migration 33 reapply", kind)
+			t.Fatalf("%s is not an accepted leg kind", kind)
+		}
+	}
+	// Without this the assertion above passes against a CHECK that was dropped
+	// entirely, which is exactly how a constraint test goes quietly vacuous.
+	for _, kind := range []string{"gas_topup", "GAS_TOP_UP", "sweep", ""} {
+		if migration33KindAccepted(t, db, kind) {
+			t.Fatalf("leg kind %q is storable; the kind CHECK is not closed", kind)
 		}
 	}
 }

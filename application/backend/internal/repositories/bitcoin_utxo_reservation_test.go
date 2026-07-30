@@ -17,22 +17,11 @@ var bitcoinUTXORelations = []string{
 	"bitcoin_utxo_reservations",
 }
 
-func TestBitcoinUTXOMigration41RoundTrip(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 41)
-	for _, relation := range bitcoinUTXORelations {
-		if evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("relation %s survived migration 41 down", relation)
-		}
-	}
-	testutil.ApplyUpMigrationsFrom(t, db, 41)
-	for _, relation := range bitcoinUTXORelations {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("relation %s missing after migration 41 reapply", relation)
-		}
-	}
-}
+// The migration-41 round trip that used to stand here is gone with version 41
+// itself. It asserted only that bitcoin_utxos and bitcoin_utxo_reservations exist
+// and disappear on rollback; every test below inserts into both and exercises the
+// constraints on them, which proves presence AND enforcement rather than presence
+// alone. Migration 41's down was unguarded, so no fail-closed property went with it.
 
 // TestOneOutpointIsOneRow is the single most important property in the lane.
 //

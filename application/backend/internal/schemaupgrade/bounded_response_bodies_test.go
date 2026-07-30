@@ -4,11 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
-
-	"fiatless/internal/testutil"
 )
 
 // unboundedBodyRead matches a response body read with no ceiling on it. Both
@@ -33,8 +32,24 @@ var unboundedBodyRead = regexp.MustCompile(
 // one — a new client added months from now by someone who never read this.
 func TestEveryProviderResponseBodyIsBounded(t *testing.T) {
 	t.Parallel()
-	// The backend module root: migrations sit beside internal/ and pkg/.
-	root := filepath.Dir(testutil.MigrationsDir(t))
+	// The backend module root, resolved from THIS FILE rather than from the
+	// migrations directory. Migrations do normally sit beside internal/ and pkg/,
+	// but that directory is overridable (testutil.MigrationsDirEnv), and when it
+	// points somewhere else this walked a tree that does not exist and failed with
+	// "lstat .../internal: no such file or directory" — a source-tree guard
+	// collapsing because of where the SQL happened to be.
+	//
+	// This file is at <root>/internal/schemaupgrade/, which is true regardless.
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve this test file's path")
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
+	for _, tree := range []string{"internal", "pkg"} {
+		if info, err := os.Stat(filepath.Join(root, tree)); err != nil || !info.IsDir() {
+			t.Fatalf("%s is not the backend root: %s/%s is missing", root, root, tree)
+		}
+	}
 	var offenders []string
 	for _, tree := range []string{"internal", "pkg"} {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {

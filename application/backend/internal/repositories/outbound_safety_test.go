@@ -278,65 +278,9 @@ func newOutboundReservation(
 	}
 }
 
-func TestOutboundSafetyMigrationRoundTrip(t *testing.T) {
+func TestTheOutboundSafetySchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 8)
-	for _, relation := range []string{
-		"project_asset_accounts",
-		"project_asset_postings",
-		"withdrawal_reservations",
-		"evm_account_nonce_states",
-		"evm_nonce_allocations",
-		"signed_transaction_intents",
-		"outbound_broadcast_attempts",
-		"outbound_reconciliation_cases",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect %s after migration 8 down: %v", relation, err)
-		}
-		if exists {
-			t.Fatalf("relation %s survived migration 8 down", relation)
-		}
-	}
-	var fenceColumn bool
-	if err := db.Raw(`SELECT EXISTS (
-		SELECT 1 FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'withdrawals'
-		  AND column_name = 'lease_fencing_token'
-	)`).Scan(&fenceColumn).Error; err != nil {
-		t.Fatalf("inspect withdrawal fence after down: %v", err)
-	}
-	if fenceColumn {
-		t.Fatal("withdrawal lease fencing column survived migration 8 down")
-	}
-	for _, function := range []string{
-		"protect_withdrawal_lease_fence()",
-		"validate_outbound_exact_asset_amount(uuid,uuid,numeric,text)",
-		"validate_new_withdrawal_reservation()",
-		"allocate_evm_account_nonce()",
-		"validate_signed_transaction_intent()",
-		"validate_new_outbound_broadcast_attempt()",
-		"validate_new_outbound_reconciliation_case()",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regprocedure(?) IS NOT NULL", function).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect function %s after down: %v", function, err)
-		}
-		if exists {
-			t.Fatalf("function %s survived migration 8 down", function)
-		}
-	}
-	var withdrawalStillExists bool
-	if err := db.Raw("SELECT to_regclass('public.withdrawals') IS NOT NULL").Scan(&withdrawalStillExists).Error; err != nil {
-		t.Fatalf("inspect withdrawals after migration 8 down: %v", err)
-	}
-	if !withdrawalStillExists {
-		t.Fatal("migration 8 down removed the migration 6 withdrawals table")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 8)
 	for _, relation := range []string{
 		"project_asset_accounts",
 		"project_asset_postings",

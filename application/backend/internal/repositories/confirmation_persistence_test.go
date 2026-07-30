@@ -674,51 +674,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	}
 }
 
-func TestConfirmationPersistenceMigrationRoundTrip(t *testing.T) {
+func TestTheConfirmationLayerSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 5)
-
-	for _, relation := range []string{
-		"confirmation_policies",
-		"confirmation_policy_heads",
-		"chain_transactions",
-		"idx_chain_events_chain_transaction",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect relation %s after down migration: %v", relation, err)
-		}
-		if exists {
-			t.Fatalf("relation %s still exists after down migration", relation)
-		}
-	}
-
-	var eventReferenceColumnExists bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-			SELECT 1
-			FROM information_schema.columns
-			WHERE table_schema = current_schema()
-			  AND table_name = 'chain_events'
-			  AND column_name = 'chain_transaction_id'
-		)
-	`).Scan(&eventReferenceColumnExists).Error; err != nil {
-		t.Fatalf("inspect chain event transaction reference after down migration: %v", err)
-	}
-	if eventReferenceColumnExists {
-		t.Fatal("chain_events.chain_transaction_id still exists after down migration")
-	}
-
-	var chainEventsExist bool
-	if err := db.Raw("SELECT to_regclass('public.chain_events') IS NOT NULL").Scan(&chainEventsExist).Error; err != nil {
-		t.Fatalf("inspect chain_events after down migration: %v", err)
-	}
-	if !chainEventsExist {
-		t.Fatal("confirmation down migration removed chain_events")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 5)
 
 	blockchainID := seedConfirmationBlockchain(t, db, "confirmation-roundtrip", "TESTNET")
 	policyID := uuid.New()

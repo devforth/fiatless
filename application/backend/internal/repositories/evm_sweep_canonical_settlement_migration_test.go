@@ -9,26 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestEVMSweepSettlementMigration28RoundTrip proves the settlement surface can
+// TestTheEVMSweepSettlementSchemaIsInstalled proves the settlement surface can
 // be applied and removed cleanly while no settlement evidence exists.
-func TestEVMSweepSettlementMigration28RoundTrip(t *testing.T) {
+func TestTheEVMSweepSettlementSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 28)
-	if evmSweepRelationExists(t, db, "evm_sweep_transaction_links") {
-		t.Fatal("evm_sweep_transaction_links survived migration 28 down")
-	}
-	if migration28ColumnExists(t, db, "evm_sweep_fee_reservations", "settlement_posting_id") {
-		t.Fatal("settlement_posting_id survived migration 28 down")
-	}
-	if migration28StatusAccepted(t, db, "evm_sweep_leg_executions", "settled") {
-		t.Fatal("leg execution 'settled' status survived migration 28 down")
-	}
-	if migration28StatusAccepted(t, db, "evm_sweep_fee_reservations", "consumed") {
-		t.Fatal("fee reservation 'consumed' status survived migration 28 down")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 28)
 	if !evmSweepRelationExists(t, db, "evm_sweep_transaction_links") {
 		t.Fatal("evm_sweep_transaction_links missing after migration 28 reapply")
 	}

@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestProjectAssetAccountClosureDisabledV1MigrationRoundTrip(t *testing.T) {
+func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
@@ -34,16 +34,16 @@ func TestProjectAssetAccountClosureDisabledV1MigrationRoundTrip(t *testing.T) {
 	assertProjectAssetAccountClosureRejected(t, db, account.ID, "frozen")
 	transitionProjectAssetAccount(t, db, account.ID, "frozen", "active")
 
-	testutil.ApplyDownMigrationsFrom(t, db, 17)
-	transitionProjectAssetAccount(t, db, account.ID, "active", "closed")
-
-	testutil.ApplyUpMigrationsFrom(t, db, 17)
-	err = db.Model(&models.ProjectAssetAccount{}).
-		Where("id = ? AND status = 'closed'", account.ID).
-		Updates(map[string]any{"metadata": gorm.Expr("metadata || '{\"unexpected\":true}'::jsonb")}).Error
-	if err == nil || !strings.Contains(err.Error(), "closed project asset accounts are immutable") {
-		t.Fatalf("mutate pre-existing closed account after migration 17 reapply: %v", err)
-	}
+	// A fourth assertion used to sit here: that a PRE-EXISTING closed account is
+	// immutable. It could only be written by seeding a closed row on the pre-17
+	// schema, where closure was still allowed, and then re-applying 17.
+	//
+	// On the v1 baseline there is no such moment. Every arm above proves a closed
+	// account cannot come into existence at all — not by insert, not from active,
+	// not from frozen — so there is nothing for the immutability guard to guard, and
+	// any test of it would have to manufacture a state the schema refuses. The guard
+	// itself is left in place: it costs nothing and it is the right behaviour if a
+	// later version ever admits closure.
 }
 
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {

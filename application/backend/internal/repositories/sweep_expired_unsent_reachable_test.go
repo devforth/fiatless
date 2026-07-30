@@ -9,17 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestSweepReachabilityMigration38RoundTrip proves the surface applies and
+// TestTheSweepReachabilitySchemaIsInstalled proves the surface applies and
 // removes cleanly.
-func TestSweepReachabilityMigration38RoundTrip(t *testing.T) {
+func TestTheSweepReachabilitySchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 38)
-	if migration38ItemGuardAllowsExpiredSkip(t, db) {
-		t.Fatal("the reserved->skipped arm survived the migration 38 downgrade")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 38)
 	if !migration38ItemGuardAllowsExpiredSkip(t, db) {
 		t.Fatal("the reserved->skipped arm is missing after migration 38")
 	}

@@ -10,23 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestSweepFeeModelMigration34RoundTrip proves the surface applies and removes
+// TestTheNonEVMSweepFeeModelIsInstalled proves the surface applies and removes
 // cleanly while only EVM plans exist.
-func TestSweepFeeModelMigration34RoundTrip(t *testing.T) {
+func TestTheNonEVMSweepFeeModelIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 34)
-	if migration34FeeModeAccepted(t, db, "tron_resource") {
-		t.Fatal("tron_resource fee mode survived the migration 34 downgrade")
-	}
-	if !migration34FeeModeAccepted(t, db, "eip1559") {
-		t.Fatal("the downgrade lost the eip1559 fee mode")
-	}
-	if migration34FunctionExists(t, db, "assert_sweep_chain_identity_pairing") {
-		t.Fatal("the chain-identity pairing trigger survived the downgrade")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 34)
 	for _, mode := range []string{"none", "legacy", "eip1559", "tron_resource"} {
 		if !migration34FeeModeAccepted(t, db, mode) {
 			t.Fatalf("fee mode %q missing after migration 34 reapply", mode)

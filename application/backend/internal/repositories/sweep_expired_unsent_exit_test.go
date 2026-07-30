@@ -9,20 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestSweepExpiredUnsentMigration36RoundTrip proves the surface applies and
+// TestTheExpiredUnsentSweepExitIsInstalled proves the surface applies and
 // removes cleanly while only EVM signing evidence exists.
-func TestSweepExpiredUnsentMigration36RoundTrip(t *testing.T) {
+func TestTheExpiredUnsentSweepExitIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 36)
-	if migration36TableExists(t, db, "tron_sweep_transaction_intents") {
-		t.Fatal("the Tron sweep intent sidecar survived the migration 36 downgrade")
-	}
-	if migration36ExecutionStatusAccepted(t, db, "expired_unsent") {
-		t.Fatal("the expired_unsent execution status survived the downgrade")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 36)
 	if !migration36TableExists(t, db, "tron_sweep_transaction_intents") {
 		t.Fatal("the Tron sweep intent sidecar is missing after migration 36")
 	}

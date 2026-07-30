@@ -423,72 +423,8 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	}
 }
 
-func TestDurableJobFoundationMigrationRoundTrip(t *testing.T) {
+func TestTheDurableJobFoundationSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 4)
-
-	for _, relation := range []string{
-		"projects",
-		"api_keys",
-		"idempotency_keys",
-		"history_backfill_jobs",
-		"outbox_events",
-		"audit_events",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect relation %s after down migration: %v", relation, err)
-		}
-		if exists {
-			t.Fatalf("relation %s still exists after down migration", relation)
-		}
-	}
-
-	for _, function := range []string{
-		"protect_api_key_identity()",
-		"protect_idempotency_key_identity()",
-		"enforce_history_backfill_wallet_blockchain()",
-		"protect_history_backfill_job_identity()",
-		"protect_asset_activation_job_identity()",
-		"protect_outbox_event_identity()",
-		"reject_audit_event_mutation()",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regprocedure(?) IS NOT NULL", function).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect function %s after down migration: %v", function, err)
-		}
-		if exists {
-			t.Fatalf("function %s still exists after down migration", function)
-		}
-	}
-
-	var chainEventsExist bool
-	if err := db.Raw("SELECT to_regclass('public.chain_events') IS NOT NULL").Scan(&chainEventsExist).Error; err != nil {
-		t.Fatalf("inspect migration 3 relation: %v", err)
-	}
-	if !chainEventsExist {
-		t.Fatal("durable foundation down migration removed migration 3 chain_events")
-	}
-	var checkpointCompositeIndexExists bool
-	if err := db.Raw("SELECT to_regclass('public.uq_chain_sync_checkpoints_id_blockchain') IS NOT NULL").
-		Scan(&checkpointCompositeIndexExists).Error; err != nil {
-		t.Fatalf("inspect migration-owned checkpoint index after down: %v", err)
-	}
-	if checkpointCompositeIndexExists {
-		t.Fatal("durable foundation down migration retained its checkpoint composite index")
-	}
-	for _, index := range []string{"uq_wallet_meta_blockchain_main_wallet", "uq_wallets_meta_address"} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+index).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect wallet identity index %s after down: %v", index, err)
-		}
-		if exists {
-			t.Fatalf("durable foundation down migration retained %s", index)
-		}
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 4)
 
 	for _, relation := range []string{
 		"projects",
@@ -506,6 +442,7 @@ func TestDurableJobFoundationMigrationRoundTrip(t *testing.T) {
 			t.Fatalf("relation %s missing after up migration", relation)
 		}
 	}
+	var checkpointCompositeIndexExists bool
 	if err := db.Raw("SELECT to_regclass('public.uq_chain_sync_checkpoints_id_blockchain') IS NOT NULL").
 		Scan(&checkpointCompositeIndexExists).Error; err != nil {
 		t.Fatalf("inspect migration-owned checkpoint index after up: %v", err)

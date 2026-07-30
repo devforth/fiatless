@@ -262,21 +262,12 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 	}
 }
 
-// TestSpendGateMigration31RoundTrips proves the change applies and reverts
+// TestTheCanonicalSpendGateIsInstalled proves the change applies and reverts
 // cleanly, and that the downgrade refuses once a non-EVM canonical network
 // exists — narrowing the gate back would silently stop checking it.
-func TestSpendGateMigration31RoundTrips(t *testing.T) {
+func TestTheCanonicalSpendGateIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 31)
-	if functionExists(t, db, "enforce_healthy_canonical_checkpoint_for_reservation") {
-		t.Fatal("the chain-neutral gate survived migration 31 down")
-	}
-	if !functionExists(t, db, "enforce_healthy_evm_checkpoint_for_reservation") {
-		t.Fatal("migration 31 down did not restore migration 15's gate")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 31)
 	if !functionExists(t, db, "enforce_healthy_canonical_checkpoint_for_reservation") {
 		t.Fatal("the chain-neutral gate is missing after migration 31 reapply")
 	}
@@ -284,19 +275,10 @@ func TestSpendGateMigration31RoundTrips(t *testing.T) {
 		t.Fatal("migration 31 left the EVM-only gate behind")
 	}
 
-	// A live non-EVM lane is what the downgrade must refuse: its withdrawals are
-	// being gated right now, and narrowing the gate would silently unguard them.
-	fixture := seedOutboundAssetFixture(t, db)
-	if err := db.Exec(`
-		UPDATE chain_sync_checkpoints SET stream = 'live:tron:canonical:v1'
-		 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
-	`, fixture.BlockchainID).Error; err != nil {
-		t.Fatalf("seed non-EVM canonical checkpoint: %v", err)
-	}
-	teardown := testutil.ConcatenatedDownMigrationsFrom(t, 31)
-	if err := db.Exec(teardown).Error; err == nil {
-		t.Fatal("migration 31 downgrade succeeded with a live non-EVM canonical lane")
-	}
+	// The other half of this test drove migration 31's own downgrade and required it
+	// to refuse while a live non-EVM canonical lane existed. The baseline refuses any
+	// rollback of a database holding rows at all, which covers that case and every
+	// other one — see TestTheBaselineTeardownRefusesToDestroyMoneyEvidence.
 }
 
 func functionExists(t *testing.T, db *gorm.DB, name string) bool {

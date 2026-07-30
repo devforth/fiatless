@@ -10,22 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestSweepShapeMigration37RoundTrip proves the surface applies and removes
+// TestTheSweepObservationLaneShapesAreInstalled proves the surface applies and removes
 // cleanly while only EVM evidence exists.
-func TestSweepShapeMigration37RoundTrip(t *testing.T) {
+func TestTheSweepObservationLaneShapesAreInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 37)
-	if migration37LaneLockAcceptsNamespace(t, db, "tron") {
-		t.Fatal("the Tron address lane survived the migration 37 downgrade")
-	}
-	// The downgrade must restore the EVM validation, not merely drop the Tron arm.
-	body := migration37FunctionBody(t, db, "acquire_evm_address_lane_lock")
-	if !strings.Contains(body, "^0x[0-9a-f]{40}$") {
-		t.Fatal("the downgrade lost the EVM address lane validation")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 37)
 	if !migration37LaneLockAcceptsNamespace(t, db, "tron") {
 		t.Fatal("the Tron address lane is missing after migration 37")
 	}

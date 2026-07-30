@@ -520,7 +520,11 @@ self_test() {
 
     # expected-check | description | mutation applied inside the sandbox
     local -a mutations=(
-        "PC1|an applied migration is edited in place|printf '\n-- edited\n' >> application/backend/migrations/1_create_tables.up.sql"
+        # The file must EXIST for this to test what it claims. `>>` creates a missing
+        # file rather than failing, so a stale name here would silently turn this
+        # into a second copy of the "no manifest entry" case below and stop testing
+        # in-place edits altogether. G0 renamed the stream; this is the new v1.
+        "PC1|an applied migration is edited in place|test -f application/backend/migrations/1_networks_assets_projects_wallets.up.sql && printf '\n-- edited\n' >> application/backend/migrations/1_networks_assets_projects_wallets.up.sql"
         "PC1|a new migration ships with no manifest entry|printf 'SELECT 1;\n' > application/backend/migrations/999_unrecorded.up.sql"
         "PC2|the api image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
         "PC2|the admin image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"

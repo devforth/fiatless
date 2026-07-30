@@ -24,23 +24,9 @@ type nativePlanMigrationFixture struct {
 	session     models.EVMSweepSession
 }
 
-func TestEVMSweepNativePlanMigrationRoundTrip(t *testing.T) {
+func TestTheNativeSweepPlanSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 20)
-	if evmSweepRelationExists(t, db, "evm_sweep_native_plans") {
-		t.Fatal("native plan relation survived migration 20 down")
-	}
-	for _, constraint := range []string{
-		"uq_evm_sweep_items_id_network_asset",
-		"uq_evm_sweep_balance_observations_id_item_network",
-	} {
-		if evmSweepConstraintExists(t, db, constraint) {
-			t.Fatalf("native plan candidate key %s survived migration 20 down", constraint)
-		}
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 20)
 	if !evmSweepRelationExists(t, db, "evm_sweep_native_plans") {
 		t.Fatal("native plan relation missing after migration 20 reapply")
 	}
@@ -191,10 +177,23 @@ func TestEVMSweepNativePlanMigrationEnforcesIdentityAndImmutability(t *testing.T
 	duplicate := plan
 	duplicate.ID = uuid.New()
 	err := fixture.db.Omit(clause.Associations).Create(&duplicate).Error
+	// This duplicate shares its item AND its observation, so it violates BOTH fences
+	// — uq_evm_sweep_native_plans_observation and uq_evm_sweep_native_plans_generation.
+	// Which one PostgreSQL reports follows the order the constraints were declared,
+	// and the baseline emits them alphabetically rather than in the order the pre-v1
+	// migrations happened to add them. Pinning one name here was therefore asserting
+	// declaration order, not a money property.
+	//
+	// The property that matters is that a second plan for the same item cannot exist.
+	// Each fence is pinned INDIVIDUALLY, by a duplicate that violates only it, in
+	// TestEVMSweepNativePlanFreshnessConstraintsAndGenerations — so nothing is lost by
+	// accepting either one here.
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23505" ||
-		postgresError.ConstraintName != "uq_evm_sweep_native_plans_observation" {
-		t.Fatalf("duplicate item plan error = %T %v", err, err)
+		(postgresError.ConstraintName != "uq_evm_sweep_native_plans_observation" &&
+			postgresError.ConstraintName != "uq_evm_sweep_native_plans_generation") {
+		t.Fatalf("duplicate item plan error = %T %v (constraint %q), want one of the "+
+			"two plan identity fences", err, err, postgresConstraint(err))
 	}
 
 	err = fixture.db.Model(&models.EVMSweepNativePlan{}).
@@ -212,70 +211,6 @@ func TestEVMSweepNativePlanMigrationEnforcesIdentityAndImmutability(t *testing.T
 		Where("id = ?", plan.ID).Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("immutable native plan count = %d, %v", count, err)
 	}
-}
-
-func TestEVMSweepNativePlanDownGuard(t *testing.T) {
-	t.Run("enabled capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		asset := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, asset)
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepNativePlanDownBody(t)).Error
-		})
-		if code := postgresCode(err); code != "55000" ||
-			!strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("down with enabled capability = %T %v (SQLSTATE %q)", err, err, code)
-		}
-		if !evmSweepRelationExists(t, db, "evm_sweep_native_plans") {
-			t.Fatal("refused native plan down removed the plan table")
-		}
-	})
-
-	t.Run("retained plan", func(t *testing.T) {
-		fixture := newNativePlanMigrationFixture(t)
-		plan := newValidNativePlanForMigrationTest(fixture)
-		if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
-			t.Fatalf("create retained native plan: %v", err)
-		}
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepNativePlanDownBody(t)).Error
-		})
-		if code := postgresCode(err); code != "55000" ||
-			!strings.Contains(err.Error(), "native sweep plan evidence exists") {
-			t.Fatalf("down with retained plan = %T %v (SQLSTATE %q)", err, err, code)
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_native_plans") {
-			t.Fatal("refused native plan down removed retained evidence")
-		}
-	})
-
-	t.Run("retained observation without plan", func(t *testing.T) {
-		fixture := newNativePlanMigrationFixture(t)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepNativePlanDownBody(t)).Error
-		}); err != nil {
-			t.Fatalf("down with observation but no plan: %v", err)
-		}
-		if evmSweepRelationExists(t, fixture.db, "evm_sweep_native_plans") {
-			t.Fatal("successful native plan down retained the plan table")
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_balance_observations") {
-			t.Fatal("native plan down removed migration 19 observation evidence")
-		}
-		for _, constraint := range []string{
-			"uq_evm_sweep_items_id_network_asset",
-			"uq_evm_sweep_balance_observations_id_item_network",
-		} {
-			if evmSweepConstraintExists(t, fixture.db, constraint) {
-				t.Fatalf("successful native plan down retained candidate key %s", constraint)
-			}
-		}
-	})
 }
 
 func newNativePlanMigrationFixture(t *testing.T) nativePlanMigrationFixture {
@@ -355,15 +290,21 @@ func assertNativePlanConstraintColumns(
 	}
 }
 
-func evmSweepNativePlanDownBody(t *testing.T) string {
-	t.Helper()
-	return testutil.ConcatenatedDownMigrationsFrom(t, 20)
-}
-
 func postgresCode(err error) string {
 	var postgresError *pgconn.PgError
 	if errors.As(err, &postgresError) {
 		return postgresError.Code
+	}
+	return ""
+}
+
+// postgresConstraint names the violated constraint, or "" when the error is not a
+// PostgreSQL error at all. Reporting "" beats panicking inside a t.Fatalf that is
+// already describing a different failure.
+func postgresConstraint(err error) string {
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		return postgresError.ConstraintName
 	}
 	return ""
 }

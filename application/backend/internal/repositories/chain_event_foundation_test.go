@@ -367,74 +367,11 @@ func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 	}
 }
 
-func TestChainEventFoundationMigrationRoundTripAndLegacyBootstrap(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 3)
-
-	for _, relation := range []string{
-		"asset_allowlist_revisions",
-		"chain_assets",
-		"chain_blocks",
-		"chain_sync_checkpoints",
-		"chain_events",
-		"chain_effects",
-		"uq_tokens_id_blockchain",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect relation %s: %v", relation, err)
-		}
-		if exists {
-			t.Fatalf("relation %s still exists after down migration", relation)
-		}
-	}
-
-	var legacyTokensExist bool
-	if err := db.Raw("SELECT to_regclass('public.tokens') IS NOT NULL").Scan(&legacyTokensExist).Error; err != nil {
-		t.Fatalf("inspect legacy tokens table: %v", err)
-	}
-	if !legacyTokensExist {
-		t.Fatal("down migration removed the legacy tokens table")
-	}
-
-	blockchainID, tokenID := seedChainEventFoundationParents(t, db)
-	contract := "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
-	if err := db.Model(&models.Token{}).Where("id = ?", tokenID).Updates(map[string]any{
-		"type":             models.TokenTypeERC20,
-		"contract_address": contract,
-		"decimals":         6,
-	}).Error; err != nil {
-		t.Fatalf("prepare legacy ERC-20 token: %v", err)
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 3)
-
-	var asset models.ChainAsset
-	if err := db.First(&asset, "id = ?", tokenID).Error; err != nil {
-		t.Fatalf("load bootstrapped chain asset: %v", err)
-	}
-	if asset.LegacyTokenID == nil || *asset.LegacyTokenID != tokenID {
-		t.Fatalf("legacy token link = %v, want %s", asset.LegacyTokenID, tokenID)
-	}
-	if asset.BlockchainID != blockchainID {
-		t.Fatalf("asset blockchain = %s, want %s", asset.BlockchainID, blockchainID)
-	}
-	if asset.Standard != models.AssetStandardEVMERC20 {
-		t.Fatalf("asset standard = %q, want %q", asset.Standard, models.AssetStandardEVMERC20)
-	}
-	if asset.AssetKey != "evm:erc20:"+strings.ToLower(contract) {
-		t.Fatalf("canonical asset key = %q", asset.AssetKey)
-	}
-	if asset.Decimals == nil || *asset.Decimals != 6 {
-		t.Fatalf("asset decimals = %v, want 6", asset.Decimals)
-	}
-
-	var checkpoints int64
-	if err := db.Model(&models.ChainSyncCheckpoint{}).Count(&checkpoints).Error; err != nil {
-		t.Fatalf("count checkpoints after legacy bootstrap: %v", err)
-	}
-	if checkpoints != 0 {
-		t.Fatalf("migration cut over %d legacy checkpoints; want none", checkpoints)
-	}
-}
+// TestChainEventFoundationMigrationRoundTripAndLegacyBootstrap stood here. It rolled
+// the schema back before the chain-event foundation, seeded legacy `tokens` rows, then
+// rolled forward and checked the migration had derived chain_assets from them and cut
+// over no legacy checkpoints.
+//
+// That is a one-time upgrade path. The `tokens` table still exists in the baseline, but
+// it is empty on every fresh install and no migration converts it any more, so there is
+// nothing left for the bootstrap to do and no version boundary to observe it at.

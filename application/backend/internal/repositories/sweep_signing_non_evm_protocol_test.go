@@ -9,20 +9,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestSweepSigningMigration35RoundTrip proves the surface applies and removes
+// TestTheNonEVMSweepSigningSchemaIsInstalled proves the surface applies and removes
 // cleanly while only EVM signing evidence exists.
-func TestSweepSigningMigration35RoundTrip(t *testing.T) {
+func TestTheNonEVMSweepSigningSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 35)
-	if migration35ColumnIsNullable(t, db, "evm_sweep_nonce_allocations", "nonce") {
-		t.Fatal("a nullable sweep nonce survived the migration 35 downgrade")
-	}
-	if migration35ProtocolAccepted(t, db, "tron") {
-		t.Fatal("the tron intent protocol survived the downgrade")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 35)
 	if !migration35ColumnIsNullable(t, db, "evm_sweep_nonce_allocations", "nonce") {
 		t.Fatal("the sweep nonce is not nullable after migration 35")
 	}

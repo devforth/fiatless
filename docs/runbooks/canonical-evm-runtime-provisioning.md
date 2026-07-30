@@ -449,7 +449,7 @@ COMMIT;
 ```
 
 Expected: both assertions return `1`, the insert affects one row, and commit
-succeeds. Do not add `ON CONFLICT DO UPDATE`: migration 10 rejects update and
+succeeds. Do not add `ON CONFLICT DO UPDATE`: the schema rejects update and
 delete. On replay, inspect and attest the existing exact row instead of running
 the insert again.
 
@@ -864,7 +864,8 @@ During the controlled window:
    cap;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;
 3. take the approved backup and record restoration evidence;
-4. apply migrations with checksums and inspect migrations 9 and 10 for zero
+4. apply migrations with checksums and inspect the runtime-identity and
+   allowlist-revision objects for zero
    implicit binding rows;
 5. insert the exact runtime identity and signer binding for every built-in and
    dynamic EVM network, plus the policy/head, using reviewed transactions;
@@ -903,8 +904,10 @@ back.
 ### Immutable runtime identity
 
 An inserted `chain_runtime_identities` row cannot be updated or deleted. Do not
-run migration 9 down as an operational rollback; it destroys audit evidence
-for every network. If a wrong binding reaches a shared/mainnet database:
+roll the schema back as an operational shortcut; a rollback that reached this table
+would destroy audit evidence for every network. The v1 baseline refuses any rollback
+of a database that holds rows at all, so this is now enforced rather than advised —
+but the intent stands: never treat a downgrade as a way to unbind a chain. If a wrong binding reaches a shared/mainnet database:
 
 1. disable and quarantine the network immediately;
 2. preserve the row and incident evidence;
@@ -919,13 +922,13 @@ proves no post-backup customer or money state will be lost.
 
 ### Immutable EVM signer binding
 
-Migration-10 rows cannot be updated or deleted. If the profile, coin type,
+EVM signer binding rows cannot be updated or deleted. If the profile, coin type,
 index-0 address/path, or pre-existing wallet namespace is wrong, quarantine the
 network and preserve the row and custody evidence. Do not change the referenced
 environment secret to force a match. Use a new reviewed blockchain identity, or
 a separately approved corrective migration/ADR after reconciling every issued
-address and financial reference. Do not run migration 10 down as an operational
-rollback.
+address and financial reference. Do not use a schema rollback as an operational
+route to changing a binding.
 
 ### Confirmation policy
 

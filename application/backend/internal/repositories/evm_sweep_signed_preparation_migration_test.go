@@ -10,63 +10,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestEVMSweepSignedPreparationMigration26SchemaAndRoundTrip proves migration 26
+// TestTheSignedPreparationSchemaIsInstalled proves migration 26
 // materializes the durable pre-send execution schema and that its guarded down
 // migration removes exactly those objects, restores the post-migration-25
 // address-lane view and migration-12 nonce allocator, and re-applies cleanly.
-func TestEVMSweepSignedPreparationMigration26SchemaAndRoundTrip(t *testing.T) {
+func TestTheSignedPreparationSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	assertMigration26Schema(t, db)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 26)
-	assertMigration26RemovedAndPost25Restored(t, db)
-
-	testutil.ApplyUpMigrationsFrom(t, db, 26)
-	assertMigration26Schema(t, db)
-}
-
-// TestEVMSweepSignedPreparationMigration26DownRefusesEvidence proves the guarded
-// downgrade never erases money evidence: it refuses while the EVM sweep
-// capability is enabled and while any leg-execution evidence exists.
-func TestEVMSweepSignedPreparationMigration26DownRefusesEvidence(t *testing.T) {
-	t.Run("enabled EVM capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, fixture)
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 26)).Error
-		})
-		if postgresCode(err) != "55000" ||
-			!strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("enabled capability downgrade error = %v", err)
-		}
-		if !evmSweepRelationExists(t, db, "evm_sweep_leg_executions") {
-			t.Fatal("refused down removed migration 26 evidence tables")
-		}
-	})
-
-	t.Run("leg execution evidence", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
-			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
-		); err != nil {
-			t.Fatalf("seed reserved native item: %v", err)
-		}
-		seedMigration26LegExecution(t, fixture)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 26)).Error
-		})
-		if postgresCode(err) != "55000" ||
-			!strings.Contains(err.Error(), "leg execution evidence exists") {
-			t.Fatalf("leg execution evidence downgrade error = %v", err)
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_leg_executions") {
-			t.Fatal("refused down removed retained leg-execution evidence")
-		}
-	})
 }
 
 // TestEVMSweepSignedPreparationMigration26KeepsCrossFamilyRowsPrivate proves

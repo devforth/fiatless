@@ -2,9 +2,6 @@ package repositories_test
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -27,15 +24,9 @@ type erc20ObservationMigrationFixture struct {
 	observation models.EVMSweepERC20BalanceObservation
 }
 
-func TestEVMSweepERC20BalanceObservationMigrationRoundTrip(t *testing.T) {
+func TestTheERC20BalanceObservationSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 21)
-	if evmSweepRelationExists(t, db, "evm_sweep_erc20_balance_observations") {
-		t.Fatal("ERC-20 balance observation relation survived migration 21 down")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 21)
 	if !evmSweepRelationExists(t, db, "evm_sweep_erc20_balance_observations") {
 		t.Fatal("ERC-20 balance observation relation missing after migration 21 reapply")
 	}
@@ -199,40 +190,6 @@ func TestEVMSweepERC20BalanceObservationMigrationIsAppendOnly(t *testing.T) {
 	}
 }
 
-func TestEVMSweepERC20BalanceObservationDownRefusesCapabilityAndEvidence(t *testing.T) {
-	t.Run("enabled capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		asset := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, asset)
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepERC20ObservationDownBody(t)).Error
-		})
-		if err == nil || !strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("down while capability enabled = %v", err)
-		}
-		if !evmSweepRelationExists(t, db, "evm_sweep_erc20_balance_observations") {
-			t.Fatal("refused migration 21 down removed evidence table")
-		}
-	})
-
-	t.Run("retained evidence", func(t *testing.T) {
-		fixture := newERC20ObservationMigrationFixture(t)
-		insertERC20Observation(t, fixture)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepERC20ObservationDownBody(t)).Error
-		})
-		if err == nil || !strings.Contains(err.Error(), "ERC-20 sweep balance evidence exists") {
-			t.Fatalf("down with retained evidence = %v", err)
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_erc20_balance_observations") {
-			t.Fatal("refused migration 21 down removed evidence table")
-		}
-	})
-}
-
 func newERC20ObservationMigrationFixture(t *testing.T) erc20ObservationMigrationFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -318,22 +275,4 @@ func cloneERC20ObservationWithAtomic(
 	`, uuid.New(), policyID,
 		column, value, column, value, column, value, column, value,
 		fixture.observation.ID).Error
-}
-
-func evmSweepERC20ObservationDownBody(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve migration 21 test path")
-	}
-	raw, err := os.ReadFile(filepath.Join(
-		filepath.Dir(file), "..", "..", "migrations",
-		"21_evm_sweep_erc20_balance_observations.down.sql",
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := strings.TrimSpace(string(raw))
-	body = strings.TrimSpace(strings.TrimPrefix(body, "BEGIN;"))
-	return strings.TrimSpace(strings.TrimSuffix(body, "COMMIT;"))
 }

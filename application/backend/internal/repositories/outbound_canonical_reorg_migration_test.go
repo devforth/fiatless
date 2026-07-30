@@ -9,14 +9,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestOutboundCanonicalReorgMigrationRoundTrip(t *testing.T) {
+func TestTheOutboundCanonicalReorgSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	assertOutboundCanonicalReorgMigrationContract(t, db, true)
-
-	testutil.ApplyDownMigrationsFrom(t, db, 14)
-	assertOutboundCanonicalReorgMigrationContract(t, db, false)
-
-	testutil.ApplyUpMigrationsFrom(t, db, 14)
 	assertOutboundCanonicalReorgMigrationContract(t, db, true)
 }
 

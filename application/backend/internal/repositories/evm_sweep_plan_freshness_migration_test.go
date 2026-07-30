@@ -2,7 +2,6 @@ package repositories_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,63 +15,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestEVMSweepPlanFreshnessMigrationBackfillsRetainedEvidence(t *testing.T) {
-	t.Run("native", func(t *testing.T) {
-		fixture := newNativePlanMigrationFixture(t)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-		testutil.ApplyDownMigrationsFrom(t, fixture.db, 23)
-
-		plan := newValidNativePlanForMigrationTest(fixture)
-		if err := fixture.db.Omit(
-			clause.Associations, "PlanGeneration", "FeeQuoteStartedAt",
-		).Create(&plan).Error; err != nil {
-			t.Fatalf("create migration-20 native plan: %v", err)
-		}
-		drainSweepSessionForRoleCutover(t, fixture.db, fixture.session.ID)
-		testutil.ApplyUpMigrationsFrom(t, fixture.db, 23)
-
-		var persisted models.EVMSweepNativePlan
-		if err := fixture.db.First(&persisted, "id = ?", plan.ID).Error; err != nil {
-			t.Fatal(err)
-		}
-		if persisted.PlanGeneration != 1 || persisted.FeeQuoteStartedAt == nil ||
-			!persisted.FeeQuoteStartedAt.Equal(persisted.PlannedAt) {
-			t.Fatalf("backfilled native plan = generation:%d quote:%v planned:%s",
-				persisted.PlanGeneration, persisted.FeeQuoteStartedAt, persisted.PlannedAt)
-		}
-		assertPlanFreshnessTriggerStillImmutable(
-			t, fixture.db, "evm_sweep_native_plans", plan.ID,
-		)
-	})
-
-	t.Run("ERC-20", func(t *testing.T) {
-		fixture := newERC20PlanMigrationFixture(t)
-		disableSweepFixture(t, fixture.db, fixture.asset)
-		testutil.ApplyDownMigrationsFrom(t, fixture.db, 23)
-
-		plan := newValidERC20PlanForMigrationTest(fixture)
-		if err := fixture.db.Omit(
-			clause.Associations, "PlanGeneration", "FeeQuoteStartedAt",
-		).Create(&plan).Error; err != nil {
-			t.Fatalf("create migration-22 ERC-20 plan: %v", err)
-		}
-		drainSweepSessionForRoleCutover(t, fixture.db, fixture.session.ID)
-		testutil.ApplyUpMigrationsFrom(t, fixture.db, 23)
-
-		var persisted models.EVMSweepERC20Plan
-		if err := fixture.db.First(&persisted, "id = ?", plan.ID).Error; err != nil {
-			t.Fatal(err)
-		}
-		if persisted.PlanGeneration != 1 || persisted.FeeQuoteStartedAt == nil ||
-			!persisted.FeeQuoteStartedAt.Equal(persisted.PlannedAt) {
-			t.Fatalf("backfilled ERC-20 plan = generation:%d quote:%v planned:%s",
-				persisted.PlanGeneration, persisted.FeeQuoteStartedAt, persisted.PlannedAt)
-		}
-		assertPlanFreshnessTriggerStillImmutable(
-			t, fixture.db, "evm_sweep_erc20_plans", plan.ID,
-		)
-	})
-}
+// The migration-23 backfill test stood here. It built a plan row in the pre-freshness
+// shape, upgraded, and checked plan_generation and fee_quote_started_at were filled
+// in. That repair is unreachable by construction now: the baseline creates both plan
+// tables complete with both columns, so no pre-freshness row can ever exist.
 
 func drainSweepSessionForRoleCutover(t *testing.T, db *gorm.DB, sessionID uuid.UUID) {
 	t.Helper()
@@ -213,51 +159,30 @@ func TestEVMSweepERC20PlanFreshnessConstraintsAndGenerations(t *testing.T) {
 	)
 }
 
-func TestEVMSweepPlanFreshnessMigrationDownGuardsAndRoundTrips(t *testing.T) {
-	t.Run("enabled capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		asset := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, asset)
-
-		err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepPlanFreshnessDownBody(t)).Error
-		})
-		if postgresCode(err) != "55000" ||
-			!strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("migration 23 enabled down = %T %v", err, err)
+// TestASweepPlanGenerationMustBeChosenByItsWriter replaces the migration-23
+// down-guard/round-trip test.
+//
+// Two of that test's three halves were mechanics of version 23 — that its down
+// refuses while sweep capability is enabled, and that it restores the pre-23
+// uq_..._item constraints. The first is now the baseline's single evidence guard
+// (proven by scripts/migrations/prove-evidence-guard.sh); the second describes a
+// schema state no deployment will occupy again.
+//
+// The third half is a live property and was asserted nowhere else: plan_generation
+// carries NO column default. That matters for money. The writer assigns the
+// generation explicitly while holding the item lock; if the column defaulted to 1,
+// a re-plan that forgot to set it would be accepted at a generation nobody chose,
+// and two plans for the same item would collide or silently overwrite. A missing
+// default is what turns that mistake into an error.
+func TestASweepPlanGenerationMustBeChosenByItsWriter(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	for _, table := range []string{"evm_sweep_native_plans", "evm_sweep_erc20_plans"} {
+		if !evmSweepColumnExists(t, db, table, "plan_generation") ||
+			!evmSweepColumnExists(t, db, table, "fee_quote_started_at") {
+			t.Fatalf("%s is missing its freshness columns", table)
 		}
-		if !evmSweepColumnExists(t, db, "evm_sweep_native_plans", "plan_generation") {
-			t.Fatal("refused migration 23 down removed freshness columns")
-		}
-	})
-
-	t.Run("empty disabled", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		testutil.ApplyDownMigrationsFrom(t, db, 23)
-		for _, table := range []string{"evm_sweep_native_plans", "evm_sweep_erc20_plans"} {
-			for _, column := range []string{"plan_generation", "fee_quote_started_at"} {
-				if evmSweepColumnExists(t, db, table, column) {
-					t.Fatalf("migration 23 down retained %s.%s", table, column)
-				}
-			}
-		}
-		for _, constraint := range []string{
-			"uq_evm_sweep_native_plans_item", "uq_evm_sweep_erc20_plans_item",
-		} {
-			if !evmSweepConstraintExists(t, db, constraint) {
-				t.Fatalf("migration 23 down did not restore %s", constraint)
-			}
-		}
-
-		testutil.ApplyUpMigrationsFrom(t, db, 23)
-		for _, table := range []string{"evm_sweep_native_plans", "evm_sweep_erc20_plans"} {
-			if !evmSweepColumnExists(t, db, table, "plan_generation") ||
-				!evmSweepColumnExists(t, db, table, "fee_quote_started_at") {
-				t.Fatalf("migration 23 reapply omitted freshness columns from %s", table)
-			}
-			assertNoPlanGenerationDefault(t, db, table)
-		}
-	})
+		assertNoPlanGenerationDefault(t, db, table)
+	}
 }
 
 func makeNativePlanNoFee(plan *models.EVMSweepNativePlan) {
@@ -377,9 +302,4 @@ func assertNoPlanGenerationDefault(t *testing.T, db *gorm.DB, table string) {
 		t.Fatalf("%s plan_generation default = %v (rows=%d err=%v)",
 			table, defaultValue, result.RowsAffected, result.Error)
 	}
-}
-
-func evmSweepPlanFreshnessDownBody(t *testing.T) string {
-	t.Helper()
-	return testutil.ConcatenatedDownMigrationsFrom(t, 23)
 }

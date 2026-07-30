@@ -1,8 +1,16 @@
 # PostgreSQL role cutover runbook
 
 This runbook moves an existing Fiatless database from a shared owner credential
-to the fixed role boundary required by migration 24. It is a production change,
-not authorization to enable EVM sweeping or mainnet.
+to the fixed role boundary. It is a production change, not authorization to enable
+EVM sweeping or mainnet.
+
+> **A fresh v1 install does not need this runbook.** G0 replaced the 81-version
+> pre-v1 migration stream with an eight-version baseline, and that baseline
+> establishes the role boundary as part of version 8 — there is no separate cutover
+> to perform and no "migration 24" to apply. What follows applies only to a database
+> that was provisioned under the pre-v1 stream and predates the boundary. The
+> required identities, the inventory steps and the verification below are still the
+> authority on WHAT the boundary is; only the "apply migration 24" step changes.
 
 `application/deploy/bootstrap-db-roles.sh` is **local/demo only**. It resets
 passwords and transfers public-object ownership automatically. Never run it
@@ -20,7 +28,7 @@ Provision these exact roles outside application migrations:
 | `fiatless_sweep_writer` | no | Dormant sweep-planning capability role |
 
 All four roles must be `NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
-NOREPLICATION NOBYPASSRLS`. Before migration 24, none may grant or receive a
+NOREPLICATION NOBYPASSRLS`. Before the boundary is applied, none may grant or receive a
 role membership. Migration 24 verifies these properties and aborts atomically
 if they are wrong.
 
@@ -116,7 +124,11 @@ when the inventory proves the legacy role owns Fiatless objects exclusively and
 the operator understands its shared-object effects. Never use `DROP OWNED` as a
 cutover shortcut.
 
-## 4. Apply migration 24
+## 4. Apply the boundary migration
+
+On a pre-v1 database this is migration 24. On the v1 baseline the boundary ships in
+version 8, so there is nothing to apply here — go straight to the verification
+below, which is what actually proves the boundary holds.
 
 Run the normal migration tool once, connected directly as
 `fiatless_schema_owner`, with `ON_ERROR_STOP`/equivalent enabled. Production
@@ -159,7 +171,7 @@ Retain redacted query output in the change record. Verify:
 Perform negative tests inside transactions and roll them back. A permission
 denial is expected evidence, not a reason to grant a broader table privilege.
 Use `\l+`, `\dn+`, `\dp`, `\df+`, and `\ddp` again to compare the post-state
-with migration 24's explicit allowlists.
+with the boundary's explicit allowlists.
 
 Deploy the API with only `fiatless_runtime` and AdminForth with only
 `fiatless_admin`. Run health checks plus one reversible API and Back Office
@@ -201,7 +213,7 @@ writer member or active session exists.
 
 ## Rollback and failure handling
 
-- If migration 24 fails, its ACL changes roll back with the transaction. Keep
+- If the boundary migration fails, its ACL changes roll back with the transaction. Keep
   workloads stopped, EVM sweeping disabled, and fix the failed precondition.
 - Migration 24 down is security-sticky: it removes the dormant writer grants
   and lock-ticket guards but does **not** restore broad `PUBLIC`, runtime,

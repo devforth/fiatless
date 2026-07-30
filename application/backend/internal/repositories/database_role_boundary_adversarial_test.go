@@ -1,73 +1,20 @@
 package repositories_test
 
 import (
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"fiatless/internal/testutil"
 )
 
-func TestDatabaseRoleBoundaryRejectsNonterminalSweepCutover(t *testing.T) {
-	fixture := newNativePlanMigrationFixture(t)
-	disableSweepFixture(t, fixture.db, fixture.asset)
-	testutil.ApplyDownMigrationsFrom(t, fixture.db, 24)
+// TestDatabaseRoleBoundaryRejectsNonterminalSweepCutover stood here. It rolled the
+// role boundary back to before version 24 and checked that re-applying it refused
+// while nonterminal sweep work existed. That was an UPGRADE-time guard: it protected
+// the moment an already-running deployment cut over to the least-privilege roles.
+// A fresh install has no such moment, and the boundary it produced is asserted
+// directly by TestNoRoleInheritsPrivilegeOnFutureObjects below.
 
-	databaseRoleRequireSQLState(t,
-		fixture.db.Exec(databaseRoleMigration24Up(t)).Error,
-		"55000", "migration 24 cutover with nonterminal sweep work",
-	)
-}
-
-func TestDatabaseRoleBoundaryRemovesLegacyPerSchemaDefaultACLs(t *testing.T) {
+func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.ApplyDownMigrationsFrom(t, db, 24)
-	if err := db.Exec(`
-		DO $do$
-		BEGIN
-			EXECUTE format(
-				'GRANT CONNECT, TEMPORARY ON DATABASE %I TO PUBLIC',
-				current_database()
-			);
-		END;
-		$do$;
-	`).Error; err != nil {
-		t.Fatalf("seed legacy PUBLIC database ACL: %v", err)
-	}
-
-	for _, statement := range []string{
-		"ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner IN SCHEMA public GRANT SELECT ON TABLES TO fiatless_runtime",
-		"ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner IN SCHEMA public GRANT USAGE ON SEQUENCES TO fiatless_admin",
-		"ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC",
-		"ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner IN SCHEMA public GRANT USAGE ON TYPES TO fiatless_sweep_writer",
-	} {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatalf("seed legacy per-schema default ACL %q: %v", statement, err)
-		}
-	}
-	var seededPublicDatabaseACL bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-		           SELECT 1
-		             FROM aclexplode(database.datacl) AS acl
-		            WHERE acl.grantee = 0 AND acl.privilege_type = 'CONNECT'
-		       ) AND EXISTS (
-		           SELECT 1
-		             FROM aclexplode(database.datacl) AS acl
-		            WHERE acl.grantee = 0 AND acl.privilege_type = 'TEMPORARY'
-		       )
-		  FROM pg_database AS database
-		 WHERE database.datname = current_database()
-	`).Scan(&seededPublicDatabaseACL).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !seededPublicDatabaseACL {
-		t.Fatal("legacy PUBLIC database ACL precondition was not established")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 24)
-
 	var retainedPublicDatabaseACLs int64
 	if err := db.Raw(`
 		SELECT count(*)
@@ -130,19 +77,4 @@ func TestDatabaseRoleBoundaryRemovesLegacyPerSchemaDefaultACLs(t *testing.T) {
 	if leaked {
 		t.Fatal("legacy public-schema default ACL leaked privilege to a future object")
 	}
-}
-
-func databaseRoleMigration24Up(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate database role boundary test file")
-	}
-	raw, err := os.ReadFile(filepath.Join(
-		filepath.Dir(file), "..", "..", "migrations", "24_database_role_boundary.up.sql",
-	))
-	if err != nil {
-		t.Fatalf("read migration 24 up: %v", err)
-	}
-	return string(raw)
 }

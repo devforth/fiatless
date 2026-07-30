@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,18 +18,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestEVMSweepBalanceObservationMigrationRoundTrip(t *testing.T) {
+func TestTheNativeBalanceObservationSchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	testutil.ApplyDownMigrationsFrom(t, db, 19)
-	if evmSweepRelationExists(t, db, "evm_sweep_balance_observations") {
-		t.Fatal("balance observation relation survived migration 19 down")
-	}
-	if evmSweepConstraintExists(t, db, "uq_evm_sweep_items_id_blockchain") {
-		t.Fatal("balance observation item candidate key survived migration 19 down")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, db, 19)
 	if !evmSweepRelationExists(t, db, "evm_sweep_balance_observations") {
 		t.Fatal("balance observation relation missing after migration 19 reapply")
 	}
@@ -205,46 +193,6 @@ func TestEVMSweepBalanceObservationMigrationRejectsBrokenForeignKeys(t *testing.
 	}
 }
 
-func TestEVMSweepBalanceObservationDownRefusesCapabilityAndEvidence(t *testing.T) {
-	t.Run("enabled capability", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := seedOutboundAssetFixture(t, db)
-		ensureSweepFixtureEnabled(t, db, fixture)
-
-		err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(evmSweepObservationDownBody(t)).Error })
-		if err == nil || !strings.Contains(err.Error(), "EVM sweep capability is enabled") {
-			t.Fatalf("down while capability enabled = %v", err)
-		}
-		if !evmSweepRelationExists(t, db, "evm_sweep_balance_observations") {
-			t.Fatal("refused observation down removed evidence table")
-		}
-	})
-
-	t.Run("retained evidence", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "1")
-		node := &fakeNativeBalanceNode{
-			chainID: bigIntForMigrationTest("8453"), balance: bigIntForMigrationTest("1"),
-		}
-		if _, _, err := fixture.store.ObserveNativeBalance(
-			context.Background(), fixture.item.ID,
-			nativeObservationNetwork(t, fixture, "primary-rpc", node),
-		); err != nil {
-			t.Fatalf("create balance evidence: %v", err)
-		}
-		disableSweepFixture(t, fixture.db, fixture.asset)
-
-		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Exec(evmSweepObservationDownBody(t)).Error
-		})
-		if err == nil || !strings.Contains(err.Error(), "sweep balance evidence exists") {
-			t.Fatalf("down with retained evidence = %v", err)
-		}
-		if !evmSweepRelationExists(t, fixture.db, "evm_sweep_balance_observations") {
-			t.Fatal("refused observation down removed evidence table")
-		}
-	})
-}
-
 func evmSweepConstraintExists(t *testing.T, db *gorm.DB, name string) bool {
 	t.Helper()
 	var exists bool
@@ -253,24 +201,6 @@ func evmSweepConstraintExists(t *testing.T, db *gorm.DB, name string) bool {
 		t.Fatalf("inspect constraint %s: %v", name, err)
 	}
 	return exists
-}
-
-func evmSweepObservationDownBody(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve migration test path")
-	}
-	raw, err := os.ReadFile(filepath.Join(
-		filepath.Dir(file), "..", "..", "migrations",
-		"19_evm_sweep_native_balance_observations.down.sql",
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := strings.TrimSpace(string(raw))
-	body = strings.TrimSpace(strings.TrimPrefix(body, "BEGIN;"))
-	return strings.TrimSpace(strings.TrimSuffix(body, "COMMIT;"))
 }
 
 func bigIntForMigrationTest(raw string) *big.Int {

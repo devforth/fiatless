@@ -9,7 +9,6 @@ import (
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -202,33 +201,28 @@ func TestLoadEVMRuntimeIdentityHonorsContextAndInputs(t *testing.T) {
 	}
 }
 
-func TestChainRuntimeIdentityMigrationRoundTripDoesNotSeedBindings(t *testing.T) {
+// TestInstallingChainRuntimeIdentityBindsNoChainImplicitly.
+//
+// This used to seed a binding, roll version 9 down and up, and check the row did not
+// come back. The version boundary is gone, but the property is not, and it is the
+// same one either way: NOTHING may write a CAIP-2 binding except an operator doing it
+// explicitly.
+//
+// An implicit binding is the dangerous outcome. A blockchain row that inherited a
+// chain ID it was never assigned would let the EVM lane sign for the wrong chain
+// while looking correctly configured — so the schema must leave a network unbound,
+// and the loader must fail closed on it rather than guess.
+func TestInstallingChainRuntimeIdentityBindsNoChainImplicitly(t *testing.T) {
 	fixture := newNetworkFixture(t)
-	insertRuntimeIdentity(
-		t, fixture.db, fixture.blockchainID,
-		runtimeconfig.EVMRuntimeIdentityNamespace, "8453", time.Now().UTC().Add(-time.Second),
-	)
 
-	testutil.ApplyDownMigrationsFrom(t, fixture.db, 9)
-	assertRuntimeIdentitySchema(t, fixture.db, false)
-	var blockchainStillExists bool
-	if err := fixture.db.Raw(
-		"SELECT EXISTS (SELECT 1 FROM blockchains WHERE id = ?)", fixture.blockchainID,
-	).Scan(&blockchainStillExists).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !blockchainStillExists {
-		t.Fatal("migration 9 down removed the pre-existing blockchain")
-	}
-
-	testutil.ApplyUpMigrationsFrom(t, fixture.db, 9)
 	assertRuntimeIdentitySchema(t, fixture.db, true)
 	var count int64
 	if err := fixture.db.Model(&models.ChainRuntimeIdentity{}).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
-		t.Fatalf("migration 9 silently seeded %d runtime identity bindings", count)
+		t.Fatalf("a fresh install seeded %d runtime identity bindings; a network must "+
+			"start unbound", count)
 	}
 	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(
 		context.Background(), fixture.db, fixture.blockchainID,
