@@ -122,86 +122,191 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 // and one that happens to be the single arrangement in which the old completion
 // arithmetic worked. It passed while the resume path was broken.
 func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
+	for _, testCase := range []struct {
+		name string
+		// build composes the family's real history lane and hands back switches
+		// that break and repair its PROVIDER. Nothing about the failure is
+		// hand-written: each family fails through its own adapter's refusal, on
+		// the fault that family actually suffers.
+		build func(*testing.T, *gorm.DB) (
+			task func(context.Context) error, wallet uuid.UUID, breakIt, repair func())
+		failureCode string
+	}{
+		// An address index that claims a confirmed transaction count it does not
+		// serve — a truncated or half-reindexed Esplora.
+		{name: "bitcoin", build: faultedBitcoinHistory,
+			failureCode: "history_bitcoin_incomplete_enumeration"},
+		// An expired or rotated Etherscan key. Etherscan answers a bad key with
+		// HTTP 200 and a NOTOK envelope, so it is permanent and looks ordinary.
+		{name: "evm", build: faultedEVMHistory,
+			failureCode: "history_evm_credentials_invalid"},
+		// An RPC whose block store starts above the range the lane must import.
+		{name: "solana", build: faultedSolanaHistory,
+			failureCode: "history_solana_ledger_floor_incomplete"},
+		// Tronscan reporting more rows than it serves: a contradiction inside one
+		// provider's own answers, which no amount of retrying resolves.
+		{name: "tron", build: faultedTronHistory,
+			failureCode: "history_tron_coverage_incomplete"},
+		// A pruned rippled reporting a NARROWED searched range instead of failing.
+		{name: "xrpl", build: faultedXRPLHistory,
+			failureCode: "history_xrpl_range_incomplete"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			task, walletID, breakProvider, repairProvider := testCase.build(t, db)
+			ctx := context.Background()
+
+			breakProvider()
+			for cycle := 0; cycle < 12; cycle++ {
+				// The failing cycle returns the failure it persisted; that is the
+				// report, not a broken test.
+				_ = task(ctx)
+			}
+
+			var deposit models.DepositWallet
+			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+				t.Fatalf("read the deposit wallet: %v", err)
+			}
+			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
+				t.Fatalf("a wallet whose provider cannot serve its range is %q, want failed",
+					deposit.HistorySyncStatus)
+			}
+			if deposit.HistorySyncFailureCode == nil ||
+				*deposit.HistorySyncFailureCode != testCase.failureCode {
+				t.Fatalf("failure code = %v, want the adapter's own refusal %q",
+					deposit.HistorySyncFailureCode, testCase.failureCode)
+			}
+
+			// Measured: all five families enrol exactly ONE stream in this fixture,
+			// because each seeds a native asset only. The counting below is written
+			// per GENERATION rather than assuming one job anyway, so a chain whose
+			// allowlist carries a token stream does not silently break it — but
+			// streams > 1 is NOT exercised here, and claiming otherwise would be a
+			// coverage claim this fixture does not support.
+			failedJobs := jobsOf(t, db, walletID)
+			streams := len(failedJobs)
+			if streams == 0 {
+				t.Fatal("the wallet carries no history jobs, so it never enrolled and " +
+					"the failure above is not the one this test is about")
+			}
+			for _, job := range failedJobs {
+				if job.Generation != 1 {
+					t.Fatalf("generations %v before any resume, want all 1",
+						jobGenerations(failedJobs))
+				}
+				if job.Status != models.HistoryBackfillJobStatusFailed {
+					t.Fatalf("job statuses = %v, want every stream genuinely failed",
+						jobStatuses(failedJobs))
+				}
+			}
+
+			// A failed wallet must NOT be re-enrolled on its own — that would retry
+			// a permanent provider fault forever, unattended.
+			if err := task(ctx); err != nil {
+				t.Fatalf("history cycle over a failed wallet: %v", err)
+			}
+			if jobs := jobsOf(t, db, walletID); len(jobs) != streams {
+				t.Fatalf("history jobs = %d after a failure, want the %d failed streams "+
+					"left alone until an operator decides", len(jobs), streams)
+			}
+
+			// The operator repairs the provider and runs the real command.
+			repairProvider()
+			if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
+				DepositWalletID: walletID, Operator: "operator",
+				Reason: "provider repaired",
+			}); err != nil {
+				t.Fatalf("fiatless history-resume: %v", err)
+			}
+			for cycle := 0; cycle < 12; cycle++ {
+				if err := task(ctx); err != nil {
+					t.Fatalf("history cycle %d after resume: %v", cycle, err)
+				}
+			}
+
+			jobs := jobsOf(t, db, walletID)
+			if len(jobs) != 2*streams {
+				t.Fatalf("jobs = %d, generations %v; a resumed wallet must take a NEW "+
+					"generation of all %d streams because terminal jobs are immutable "+
+					"by trigger", len(jobs), jobGenerations(jobs), streams)
+			}
+			for _, job := range jobs {
+				switch job.Generation {
+				case 1:
+					// The failed generation is deliberately still there: it is the
+					// evidence of what went wrong, and it is exactly what the
+					// completion arithmetic must not mistake for unfinished work.
+					if job.Status != models.HistoryBackfillJobStatusFailed {
+						t.Fatalf("generation 1 statuses = %v, want the failure preserved",
+							jobStatuses(jobs))
+					}
+				case 2:
+					if job.Status != models.HistoryBackfillJobStatusCompleted {
+						t.Fatalf("generation 2 statuses = %v, want the resumed streams "+
+							"completed", jobStatuses(jobs))
+					}
+				default:
+					t.Fatalf("unexpected generation %d (all: %v)",
+						job.Generation, jobGenerations(jobs))
+				}
+			}
+			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+				t.Fatalf("read the deposit wallet: %v", err)
+			}
+			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+				t.Fatalf("a resumed wallet that imported its whole history is %q, want "+
+					"completed; the terminal generation an operator repaired is not "+
+					"unfinished work, and counting it as such leaves the wallet "+
+					"permanently unsweepable with nothing reporting it",
+					deposit.HistorySyncStatus)
+			}
+		})
+	}
+}
+
+// The five provider faults. Each is the fault that family actually suffers, and
+// each is REPAIRABLE, because the property under test is that an operator's
+// repair plus one audited command puts the wallet back on the running lane.
+
+func faultedBitcoinHistory(t *testing.T, db *gorm.DB) (
+	func(context.Context) error, uuid.UUID, func(), func()) {
+	t.Helper()
+	claimed := &atomic.Int64{}
+	task, walletID := composedBitcoinHistoryCounting(t, db, claimed)
+	return task, walletID,
+		func() { claimed.Store(1) }, func() { claimed.Store(0) }
+}
+
+func faultedEVMHistory(t *testing.T, db *gorm.DB) (
+	func(context.Context) error, uuid.UUID, func(), func()) {
+	t.Helper()
+	task, walletID, rejectKey := composedEVMHistoryDisagreeing(t, db)
+	return task, walletID,
+		func() { rejectKey.Store(true) }, func() { rejectKey.Store(false) }
+}
+
+func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
+	func(context.Context) error, uuid.UUID, func(), func()) {
+	t.Helper()
 	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db)
-	ctx := context.Background()
+	return task, walletID,
+		func() { ledgerFloor.Store(500_000_000) }, func() { ledgerFloor.Store(0) }
+}
 
-	// A pruning RPC: it serves blocks only from slot 500,000,000, while the lane
-	// is configured (FloorSlot 0) to import from genesis. The adapter refuses the
-	// terminal page, permanently, and the worker writes the failure.
-	ledgerFloor.Store(500_000_000)
-	for cycle := 0; cycle < 4; cycle++ {
-		// The failing cycle returns the failure it persisted; that is the report,
-		// not a broken test.
-		_ = task(ctx)
-	}
+func faultedTronHistory(t *testing.T, db *gorm.DB) (
+	func(context.Context) error, uuid.UUID, func(), func()) {
+	t.Helper()
+	task, walletID, claimedTotal := composedTronHistoryClaiming(t, db)
+	return task, walletID,
+		func() { claimedTotal.Store(1) }, func() { claimedTotal.Store(0) }
+}
 
-	var deposit models.DepositWallet
-	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
-	}
-	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
-		t.Fatalf("a wallet whose provider cannot serve its range is %q, want failed",
-			deposit.HistorySyncStatus)
-	}
-	if deposit.HistorySyncFailureCode == nil ||
-		*deposit.HistorySyncFailureCode != "history_solana_ledger_floor_incomplete" {
-		t.Fatalf("failure code = %v, want the adapter's own refusal",
-			deposit.HistorySyncFailureCode)
-	}
-	failedJobs := jobsOf(t, db, walletID)
-	if len(failedJobs) != 1 || failedJobs[0].Status != models.HistoryBackfillJobStatusFailed {
-		t.Fatalf("jobs = %+v, want exactly one genuinely failed generation",
-			jobStatuses(failedJobs))
-	}
-
-	// A failed wallet must NOT be re-enrolled on its own — that would retry a
-	// permanent provider fault forever, unattended.
-	if err := task(ctx); err != nil {
-		t.Fatalf("history cycle over a failed wallet: %v", err)
-	}
-	if jobs := jobsOf(t, db, walletID); len(jobs) != 1 {
-		t.Fatalf("history jobs = %d after a failure, want the lane to leave a failed "+
-			"wallet alone until an operator decides", len(jobs))
-	}
-
-	// The operator provisions an archive node and runs the real command.
-	ledgerFloor.Store(0)
-	if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator",
-		Reason: "archive node provisioned",
-	}); err != nil {
-		t.Fatalf("fiatless history-resume: %v", err)
-	}
-	for cycle := 0; cycle < 4; cycle++ {
-		if err := task(ctx); err != nil {
-			t.Fatalf("history cycle %d after resume: %v", cycle, err)
-		}
-	}
-
-	jobs := jobsOf(t, db, walletID)
-	if len(jobs) != 2 || jobs[1].Generation != 2 {
-		t.Fatalf("jobs = %d, generations %v; a resumed wallet must take a NEW "+
-			"generation because terminal jobs are immutable by trigger",
-			len(jobs), jobGenerations(jobs))
-	}
-	// The failed generation is deliberately still there: it is the evidence of
-	// what went wrong, and it is exactly what the completion arithmetic must not
-	// mistake for unfinished work.
-	if jobs[0].Status != models.HistoryBackfillJobStatusFailed ||
-		jobs[1].Status != models.HistoryBackfillJobStatusCompleted {
-		t.Fatalf("job statuses = %v, want the failed generation preserved and the "+
-			"resumed one completed", jobStatuses(jobs))
-	}
-	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
-	}
-	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
-		t.Fatalf("a resumed wallet that imported its whole history is %q, want completed; "+
-			"the terminal generation an operator repaired is not unfinished work, and "+
-			"counting it as such leaves the wallet permanently unsweepable with nothing "+
-			"reporting it", deposit.HistorySyncStatus)
-	}
+func faultedXRPLHistory(t *testing.T, db *gorm.DB) (
+	func(context.Context) error, uuid.UUID, func(), func()) {
+	t.Helper()
+	task, walletID, pruned := composedXRPLHistoryNarrowing(t, db)
+	return task, walletID,
+		func() { pruned.Store(true) }, func() { pruned.Store(false) }
 }
 
 // TestAFailedStreamNeverMarksAWalletSynchronized is the other side of the same
@@ -392,12 +497,25 @@ func composedXRPLHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
+	task, walletID, _ := composedXRPLHistoryNarrowing(t, db)
+	return task, walletID
+}
+
+// composedXRPLHistoryNarrowing also hands back a switch that makes account_tx
+// report a NARROWED searched range, which is how a pruned rippled says it could
+// not serve the range it was given — and it says so with a page that is otherwise
+// byte for byte the last page of a complete walk.
+func composedXRPLHistoryNarrowing(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID, *atomic.Bool) {
+	t.Helper()
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 	seedHistoryNetwork(t, db, networkID, "xrpl-history", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	walletID := seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
 	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
 
+	pruned := &atomic.Bool{}
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string           `json:"method"`
@@ -415,6 +533,12 @@ func composedXRPLHistory(
 			if value, ok := request.Params[0]["ledger_index_max"].(float64); ok {
 				max = value
 			}
+		}
+		if pruned.Load() {
+			// The server holds only recent ledgers and reports the narrowed
+			// bounds rather than failing, which is exactly the answer
+			// verifySearchedRange exists to refuse.
+			min = max
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
@@ -438,7 +562,7 @@ func composedXRPLHistory(
 	if task == nil {
 		t.Fatal("the composed XRPL history lane produced no task")
 	}
-	return task.Do, walletID
+	return task.Do, walletID, pruned
 }
 
 const (
@@ -653,7 +777,21 @@ func composedBitcoinHistoryClaiming(
 	t *testing.T, db *gorm.DB, claimed int,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	chain := provisionedBitcoinChainWithIndex(t, db, claimed)
+	counter := &atomic.Int64{}
+	counter.Store(int64(claimed))
+	task, walletID := composedBitcoinHistoryCounting(t, db, counter)
+	return task, walletID
+}
+
+// composedBitcoinHistoryCounting is composedBitcoinHistoryClaiming with the
+// claimed count LIVE, so a test can make the index incomplete, watch the lane
+// refuse, and then repair it — which is what an operator reindexing Esplora
+// actually does.
+func composedBitcoinHistoryCounting(
+	t *testing.T, db *gorm.DB, claimed *atomic.Int64,
+) (func(context.Context) error, uuid.UUID) {
+	t.Helper()
+	chain := provisionedBitcoinChainCounting(t, db, claimed)
 	task := chain.historyTask()
 	if task == nil {
 		t.Fatal("the composed Bitcoin lane produced no history task")
@@ -675,6 +813,17 @@ func composedBitcoinHistoryClaiming(
 // provider.
 func provisionedBitcoinChainWithIndex(
 	t *testing.T, db *gorm.DB, claimed int,
+) *bitcoinChain {
+	t.Helper()
+	counter := &atomic.Int64{}
+	counter.Store(int64(claimed))
+	return provisionedBitcoinChainCounting(t, db, counter)
+}
+
+// provisionedBitcoinChainCounting is provisionedBitcoinChainWithIndex reading the
+// claimed count on every request rather than capturing it once.
+func provisionedBitcoinChainCounting(
+	t *testing.T, db *gorm.DB, claimed *atomic.Int64,
 ) *bitcoinChain {
 	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
@@ -705,7 +854,8 @@ func provisionedBitcoinChainWithIndex(
 			// signet address has no history.
 			_, _ = w.Write([]byte(bitcoinNodeHash(genesis, height)))
 		case strings.HasPrefix(path, "/address/"):
-			_, _ = w.Write([]byte(`{"chain_stats":{"tx_count":` + strconv.Itoa(claimed) + `}}`))
+			_, _ = w.Write([]byte(`{"chain_stats":{"tx_count":` +
+				strconv.FormatInt(claimed.Load(), 10) + `}}`))
 		default:
 			http.Error(w, "unexpected index path "+path, http.StatusNotFound)
 		}
@@ -764,8 +914,22 @@ func composedEVMHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
+	task, walletID, _ := composedEVMHistoryDisagreeing(t, db)
+	return task, walletID
+}
+
+// composedEVMHistoryDisagreeing also hands back a switch that makes the indexer
+// reject the API key, so a test gets the adapter's real permanent refusal rather
+// than a hand-written failure row.
+func composedEVMHistoryDisagreeing(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID, *atomic.Bool) {
+	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
+	indexerURL, disagree := evmCompositionIndexerDisagreeing(t)
+	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
+		"ETHERSCAN_BASE_URL": indexerURL,
+	})
 	if err != nil {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}
@@ -781,7 +945,7 @@ func composedEVMHistory(
 	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "evm_hex", "0x000000000000000000000000000000000000dEaD")
-	return task, walletID
+	return task, walletID, disagree
 }
 
 // tronHistoryTestAddress is a base58 Tron address. It never holds funds; the
@@ -798,13 +962,26 @@ func composedTronHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
+	task, walletID, _ := composedTronHistoryClaiming(t, db)
+	return task, walletID
+}
+
+// composedTronHistoryClaiming also hands back the total Tronscan reports, so a
+// test can make the index claim rows it never serves — a contradiction inside one
+// provider's own answers — and then repair it.
+func composedTronHistoryClaiming(
+	t *testing.T, db *gorm.DB,
+) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
+	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
+	claimedTotal := &atomic.Int64{}
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// An address with no transfers, and a total that says so. Tronscan omits
 		// `total` unless asked; a walk held to a total of zero with zero rows is
 		// the one honest "nothing here" answer the coverage check accepts.
-		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
+		_ = json.NewEncoder(w).Encode(
+			map[string]any{"total": claimedTotal.Load(), "data": []any{}})
 	}))
 	t.Cleanup(index.Close)
 
@@ -822,5 +999,5 @@ func composedTronHistory(
 	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "tron_base58", tronHistoryTestAddress)
-	return task.Do, walletID
+	return task.Do, walletID, claimedTotal
 }

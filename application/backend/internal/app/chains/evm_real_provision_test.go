@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,9 +146,30 @@ func evmRequestedHeight(params []any, head int64) int64 {
 // out to the real api.etherscan.io.
 func evmCompositionIndexer(t *testing.T) string {
 	t.Helper()
+	url, _ := evmCompositionIndexerDisagreeing(t)
+	return url
+}
+
+// evmCompositionIndexerDisagreeing also hands back a switch that makes the
+// indexer reject the API key.
+//
+// Etherscan answers a bad key with HTTP 200 and a NOTOK envelope, so it is a
+// PERMANENT provider fault that looks like an ordinary response — the shape an
+// expired or rotated key produces in production. It is also the fault whose
+// repair is unambiguously an operator action, which is what the resume path is
+// for.
+func evmCompositionIndexerDisagreeing(t *testing.T) (string, *atomic.Bool) {
+	t.Helper()
+	rejectKey := &atomic.Bool{}
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
+		if rejectKey.Load() {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "0", "message": "NOTOK", "result": "Invalid API Key",
+			})
+			return
+		}
 		if query.Get("module") != "proxy" {
 			// An address with no history. "No transactions found" is Etherscan's
 			// empty answer, and it is the case worth composing against: the lane
@@ -182,7 +204,7 @@ func evmCompositionIndexer(t *testing.T) string {
 		})
 	}))
 	t.Cleanup(indexer.Close)
-	return indexer.URL
+	return indexer.URL, rejectKey
 }
 
 // provisionEVMChain runs the real startup sequence for the built-in Ethereum
