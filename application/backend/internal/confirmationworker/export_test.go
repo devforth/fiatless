@@ -85,3 +85,46 @@ func AssertCanonicalReappearance(
 	t.Helper()
 	assertCanonicalReappearance(t, db, withdrawalID, compensations)
 }
+
+// DefaultProjectID is the project migration 8 seeds. Every lane's withdrawal
+// belongs to it, so the fences and postings the assertions read are that
+// project's.
+var DefaultProjectID = defaultProjectID
+
+// MustExec runs one fixture statement and fails with the statement that broke.
+func MustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
+	t.Helper()
+	mustExec(t, db, query, args...)
+}
+
+// SeedProjectAssetAccount opens one funded project account. The credit is an
+// audited operator adjustment because that is the only source that can put a
+// balance there without a chain effect behind it.
+func SeedProjectAssetAccount(
+	t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID, actor string,
+) {
+	t.Helper()
+	seedProjectAssetAccount(t, db, blockchainID, assetID, actor)
+}
+
+// ConfirmationPolicyHead returns the active policy's id, required count and
+// version for a network.
+func ConfirmationPolicyHead(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
+) (uuid.UUID, int, int) {
+	t.Helper()
+	return confirmationPolicyHead(t, db, blockchainID)
+}
+
+// AssertWithdrawalConfirmed refuses to let a reorg test run against a lane that
+// never settled, which would orphan nothing and assert nothing.
+func AssertWithdrawalConfirmed(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
+	t.Helper()
+	assertWithdrawalConfirmed(t, db, withdrawalID)
+}
+
+// NewLaneOrphan wraps a settled withdrawal a caller drove through some other
+// family's outbound store into the shape the shared assertions read.
+func NewLaneOrphan(db *gorm.DB, withdrawalID, transactionID uuid.UUID) LaneOrphan {
+	return laneOrphan{db: db, withdrawalID: withdrawalID, transactionID: transactionID}
+}
