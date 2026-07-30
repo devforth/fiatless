@@ -62,6 +62,44 @@ type RuntimeAssetCapability struct {
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
+	// SweepAssetKeys are the asset keys this process composed a sweep policy for,
+	// within this network and standard. It is what makes the SWEEP capability
+	// asset-exact, and it is required whenever SweepEnabled is true.
+	//
+	// AllowlistRevision above already makes deposit and withdrawal asset-exact,
+	// because admitting an asset moves every row on the network to a new revision
+	// and a process pinned to the old one publishes nothing. Sweeping needed its
+	// own answer: `fiatless enable-asset -sweep` opens the gate on an ALREADY
+	// admitted asset, which leaves the revision untouched, so the revision fence
+	// never fires and a standard-level flag would advertise consolidation for a
+	// token this deployment's policy does not name.
+	//
+	// The lane cannot perform it — a sweep claim resolves its policy by
+	// {namespace, reference, asset_key} and skips an asset with no entry, in
+	// silence, forever — so the deposits accumulate in per-wallet addresses and
+	// never reach the treasury that withdrawals spend.
+	//
+	// Composition refuses that disagreement at startup on every family
+	// (refuseUnpolicedSweepAssets). This is the same truth applied to the window
+	// BEFORE the next restart, and it is a publication rule rather than a write:
+	// a replica must never rewrite a gate another replica's policy owns.
+	SweepAssetKeys []string
+}
+
+// sweepsAsset reports whether this capability covers one asset by key.
+//
+// An empty set means NO asset, never "all of them". A chain that publishes
+// SweepEnabled and forgets to name its keys therefore advertises nothing, which
+// is the direction that cannot invent a capability; the constructor also refuses
+// that combination outright so the mistake is a startup failure rather than a
+// quiet loss of advertising.
+func (c RuntimeAssetCapability) sweepsAsset(assetKey string) bool {
+	for _, key := range c.SweepAssetKeys {
+		if key == assetKey {
+			return true
+		}
+	}
+	return false
 }
 
 type runtimeAssetCapabilityKey struct {
@@ -122,6 +160,16 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 			return nil, fmt.Errorf(
 				"runtime asset capability for network %s standard %s names no pinned "+
 					"allowlist revision", capability.NetworkID, capability.Standard)
+		}
+		// A sweep capability with no asset keys would publish nothing, which is
+		// safe but silent — the operator would see consolidation disappear with no
+		// reason given. Refuse it here so a chain that forgets to name its policy
+		// assets fails to start instead.
+		if capability.SweepEnabled && len(capability.SweepAssetKeys) == 0 {
+			return nil, fmt.Errorf(
+				"runtime asset capability for network %s standard %s advertises "+
+					"sweeping but names no policy asset key",
+				capability.NetworkID, capability.Standard)
 		}
 		key := runtimeAssetCapabilityKey{networkID: capability.NetworkID, standard: capability.Standard}
 		if _, duplicate := assetCapabilities[key]; duplicate {
@@ -531,7 +579,9 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, projectID uuid.UUI
 		}
 		records[i].DepositEnabled = records[i].DepositEnabled && capability.DepositEnabled
 		records[i].WithdrawEnabled = records[i].WithdrawEnabled && capability.WithdrawalEnabled
-		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled
+		// AND the asset, not just the standard. See RuntimeAssetCapability.
+		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled &&
+			capability.sweepsAsset(records[i].AssetKey)
 	}
 	return records, nil
 }

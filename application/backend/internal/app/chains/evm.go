@@ -162,6 +162,16 @@ type evmChain struct {
 	// the others, and a capability published per chain family would then
 	// advertise consolidation for exactly the networks that were skipped.
 	sweepNetworkIDs map[uuid.UUID]struct{}
+
+	// sweepAssetKeys are the asset keys EVM_SWEEP_POLICIES_JSON names on each
+	// network. The published sweep capability is ANDed with membership, so a gate
+	// opened on an asset no policy covers is not advertised while it waits for the
+	// restart that refuses it.
+	//
+	// Written inside buildSweepWorker even though resolveEVMSweepWorker may then
+	// discard the worker: in that case sweepNetworkIDs is nil too, so the
+	// capability is false regardless and these keys are never consulted.
+	sweepAssetKeys map[uuid.UUID][]string
 	// assetRevisions is the immutable allowlist revision every decoder this
 	// process composed for each network is pinned to. Published with that
 	// network's capability; see pinAssetRevision.
@@ -716,10 +726,14 @@ func (c *evmChain) buildSweepWorker(
 		networks = append(networks, network)
 		composed[blockchainID] = struct{}{}
 
-		if err := c.admitOrAssertEVMSweepAssets(
-			ctx, blockchainID, policies.EIP155AssetKeys(chainID)); err != nil {
+		assetKeys := policies.EIP155AssetKeys(chainID)
+		if err := c.admitOrAssertEVMSweepAssets(ctx, blockchainID, assetKeys); err != nil {
 			return nil, nil, err
 		}
+		if c.sweepAssetKeys == nil {
+			c.sweepAssetKeys = make(map[uuid.UUID][]string, 4)
+		}
+		c.sweepAssetKeys[blockchainID] = assetKeys
 	}
 
 	if len(networks) == 0 {
@@ -1096,6 +1110,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				DepositEnabled:    true,
 				WithdrawalEnabled: c.withdrawalWorker != nil,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
+				SweepAssetKeys:    c.sweepAssetKeys[networkID],
 			})
 		}
 	}

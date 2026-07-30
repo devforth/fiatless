@@ -108,6 +108,12 @@ type tronChain struct {
 	withdrawalWorker *tronoutbound.Worker
 	sweepWorker      *evmsweep.TronSweepWorker
 
+	// sweepAssetKeys are the asset keys the composed policy names on this network.
+	// The published sweep capability is ANDed with membership of this set, so a
+	// gate opened on an asset no policy covers is not advertised while it waits
+	// for the restart that refuses it.
+	sweepAssetKeys []string
+
 	// assetRevision is the immutable allowlist revision every decoder this
 	// process composed for Tron is pinned to. Published with the capability; see
 	// pinAssetRevision.
@@ -285,6 +291,9 @@ func (c *tronChain) buildSweepWorker(
 	); err != nil {
 		return nil, err
 	}
+	// Kept for PublicAssetCapabilities: the same set the guard just checked the
+	// database against is what may be advertised.
+	c.sweepAssetKeys = policies.AssetKeys(evmsweep.TronProfile.Namespace, reference)
 	// The SECOND precondition, and it cannot currently be satisfied.
 	//
 	// nextReservableItem requires deposit.history_sync_status = 'completed'
@@ -686,6 +695,7 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
+			SweepAssetKeys:    c.sweepAssetKeys,
 		})
 	}
 	return capabilities

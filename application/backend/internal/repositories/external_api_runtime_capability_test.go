@@ -420,3 +420,123 @@ func approveXRPLIssuerForFixture(
 		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
 	}
 }
+
+// TestThePublishedSweepCapabilityIsAssetExactNotStandardExact closes the window
+// between `fiatless enable-asset -sweep` and the restart that refuses it.
+//
+// # The window
+//
+// Composition refuses a sweep gate no policy covers, on every family
+// (refuseUnpolicedSweepAssets). That makes the disagreement unable to SURVIVE a
+// restart. It does nothing about the time before one.
+//
+// AllowlistRevision already covers the other way in: admitting an asset moves
+// every row on the network to a new revision, so a process pinned to the old one
+// publishes nothing for any of them until it restarts. But `enable-asset -sweep`
+// on an ALREADY admitted asset never touches the revision — only admission
+// publishes one — so that fence does not fire, and a capability computed per
+// STANDARD would advertise consolidation for a token this deployment's policy
+// does not name.
+//
+// # Why it is worth a test rather than a comment
+//
+// The lane cannot perform what would be advertised. A sweep claim resolves its
+// policy by {namespace, reference, asset_key} and skips an asset with no entry,
+// silently, on every tick. So deposits for that asset sit in per-wallet addresses
+// and never reach the treasury — and the treasury is what withdrawals spend.
+//
+// Both assets below are active, both carry sweep_enabled in the database, and
+// both are on the pinned revision. The ONLY difference is whether the composed
+// policy names them, which is exactly the difference that must decide it.
+func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+
+	const policedKey = "runtime-test:policed-erc20"
+	const unpolicedKey = "runtime-test:unpoliced-erc20"
+	for _, assetKey := range []string{policedKey, unpolicedKey} {
+		seedSweepEnabledERC20(t, db, fixture, assetKey)
+	}
+
+	store, err := repositories.NewExternalAPIStore(
+		repositories.NewSQLBlockchainRepository(db),
+		[]uuid.UUID{fixture.NetworkID},
+		map[uuid.UUID]string{fixture.NetworkID: "evm_hex"},
+		[]repositories.RuntimeAssetCapability{{
+			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
+			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
+			SweepEnabled: true,
+			// The composed policy names ONE of the two.
+			SweepAssetKeys: []string{policedKey},
+		}},
+	)
+	if err != nil {
+		t.Fatalf("construct runtime-gated external API store: %v", err)
+	}
+
+	listed, err := store.ListAssets(
+		context.Background(), defaultExternalProjectID,
+		repositories.AssetListQuery{Limit: 100},
+	)
+	if err != nil {
+		t.Fatalf("list runtime-gated assets: %v", err)
+	}
+
+	seen := map[string]bool{}
+	for _, asset := range listed {
+		switch asset.AssetKey {
+		case policedKey:
+			seen[policedKey] = true
+			if !asset.SweepEnabled {
+				t.Error("the asset the policy names does not advertise consolidation; " +
+					"the capability is refusing what this deployment can actually do")
+			}
+		case unpolicedKey:
+			seen[unpolicedKey] = true
+			if asset.SweepEnabled {
+				t.Error("an asset no composed policy names advertises consolidation. " +
+					"The planner resolves no policy for it and skips it in silence, so " +
+					"its deposits would never reach the treasury withdrawals spend.")
+			}
+			// The rest of the row must be untouched: this narrows SWEEP only, and a
+			// change that also dropped deposits would take a working money path
+			// offline to fix an advertising bug.
+			if !asset.DepositEnabled || !asset.WithdrawEnabled {
+				t.Errorf("narrowing the sweep capability also withdrew deposit/withdrawal "+
+					"on %s: deposit=%t withdraw=%t",
+					asset.AssetKey, asset.DepositEnabled, asset.WithdrawEnabled)
+			}
+		}
+	}
+	if !seen[policedKey] || !seen[unpolicedKey] {
+		t.Fatalf("the listing did not return both assets: %+v", seen)
+	}
+}
+
+// seedSweepEnabledERC20 seeds one active ERC-20 with its sweep gate open on the
+// pinned revision — the state `fiatless enable-asset -sweep` leaves behind.
+func seedSweepEnabledERC20(
+	t *testing.T, db *gorm.DB, fixture externalAssetFixture, assetKey string,
+) {
+	t.Helper()
+	assetID := uuid.New()
+	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
+		ID: assetID, CoinID: fixture.CoinID, BlockchainID: fixture.NetworkID,
+		AssetKey: assetKey, Standard: models.AssetStandardEVMERC20,
+		AmountModel: ledger.AmountModelAtomicInteger, Decimals: durablePtr(6),
+		Identity:           datatypes.JSON([]byte(`{"fixture":"asset-exact"}`)),
+		RegisteredRevision: 1,
+	}).Error; err != nil {
+		t.Fatalf("seed %s: %v", assetKey, err)
+	}
+	verifiedPosition := int64(1)
+	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
+		ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		VerifiedPosition: &verifiedPosition,
+		Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
+	}).Error; err != nil {
+		t.Fatalf("seed %s state: %v", assetKey, err)
+	}
+}

@@ -170,9 +170,13 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 	var assets []struct {
 		NetworkID uuid.UUID
 		Standard  models.AssetStandard
+		// One capability covers a whole (network, standard), but the sweep half of
+		// it is asset-exact, so the keys have to be carried per group rather than
+		// per row.
+		AssetKeys string
 	}
 	if err := db.Table("chain_assets").
-		Select("blockchain_id AS network_id, standard").
+		Select("blockchain_id AS network_id, standard, string_agg(asset_key, ',') AS asset_keys").
 		Where("blockchain_id IN ?", networkIDs).
 		Group("blockchain_id, standard").
 		Scan(&assets).Error; err != nil {
@@ -187,6 +191,12 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 			DepositEnabled:    true,
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
+			// The sweep capability is asset-exact, so a fixture that advertises it
+			// must name the asset it advertises it FOR. Naming this asset's own key
+			// keeps these tests studying what they were written to study; the tests
+			// that exercise the exactness itself are in
+			// external_api_runtime_capability_test.go.
+			SweepAssetKeys: strings.Split(asset.AssetKeys, ","),
 		})
 	}
 	return capabilities

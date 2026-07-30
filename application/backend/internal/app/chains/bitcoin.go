@@ -869,6 +869,10 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 		DepositEnabled:    true,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
+		// Bitcoin has exactly one asset and no per-asset policy JSON to disagree
+		// with, so the key set is the native asset itself. Naming it explicitly
+		// rather than leaving it empty is required: an empty set publishes nothing.
+		SweepAssetKeys: []string{"native"},
 	}}
 }
 

@@ -113,6 +113,12 @@ type solanaChain struct {
 	// sweepWorker is the consolidation lane, non-nil only when it is switched on.
 	sweepWorker *evmsweep.SolanaSweepWorker
 
+	// sweepAssetKeys are the asset keys the composed policy names on this network.
+	// The published sweep capability is ANDed with membership of this set, so a
+	// gate opened on an asset no policy covers is not advertised while it waits
+	// for the restart that refuses it.
+	sweepAssetKeys []string
+
 	// The bounded history lane. All three are assigned together in Provision,
 	// after the canonical runtime has provisioned: the boundary a history job
 	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
@@ -272,6 +278,9 @@ func (c *solanaChain) buildSweepWorker(
 	); err != nil {
 		return nil, err
 	}
+	// Kept for PublicAssetCapabilities: the same set the guard just checked the
+	// database against is what may be advertised.
+	c.sweepAssetKeys = policies.AssetKeys(evmsweep.SolanaProfile.Namespace, reference)
 	// The history lane is the second precondition, and it is checked on the
 	// composed lane rather than on a config flag: composeHistory has already run
 	// by the time this is called, and a nil worker here means no wallet will ever
@@ -714,12 +723,14 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
+			SweepAssetKeys:    c.sweepAssetKeys,
 		},
 		{
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardSolanaSPL,
 			AllowlistRevision: c.assetRevision,
 			SweepEnabled:      c.sweepWorker != nil,
+			SweepAssetKeys:    c.sweepAssetKeys,
 			// # Why an SPL DEPOSIT is not advertised
 			//
 			// An SPL balance lives in an associated token account, which must
