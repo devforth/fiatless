@@ -119,9 +119,16 @@ wallet to `active`. Readiness and terminal failure are observable through
 `GET /wallets/{id}`. The outbox records future notification work, but webhook
 delivery is a deferred external route and is not required for polling.
 
-The allocation worker does not yet enqueue a bounded historical-indexer job.
-Consequently `history_sync.status` remains honestly `pending` after address
-activation until the separate durable history bridge is implemented.
+Allocation now enqueues a bounded historical-indexer job in the SAME transaction
+that activates the address, through the chain module's activation hook. Every
+canonical chain module that composes a history lane contributes one, so a wallet
+is enrolled exactly when it becomes allocatable and the boundary H is frozen at
+that moment rather than at whatever the worker later observed.
+
+A chain whose history lane did not compose contributes no hook, and its wallets
+stay at `history_sync.status='pending'` — which every consolidation query
+requires to be `completed`. That combination is refused at startup rather than
+run, because a deployment that enrolls nothing looks healthy and sweeps nothing.
 
 History synchronization is a separate state from address readiness. An active
 wallet can report `history_sync.status=pending` or `running`; `completed` and
@@ -423,23 +430,69 @@ snapshot. A missing row is false. Provider rows must belong to the publishing
 chain's initialized runtime network set, and duplicate network/standard claims
 fail startup.
 
-For v1, only a successfully provisioned canonical EVM bundle publishes rows,
-and it publishes exactly `native` and `evm_erc20` for every network in the
-bundle:
+For v1 the public catalog projects each chain module's own composed lanes. A row
+is published per (network, standard) by the chain that owns the network, and the
+listing intersects it with the persisted `chain_asset_states` flags — so a
+capability is advertised only when BOTH the operator enabled it and this process
+composed something that can perform it.
 
-- deposit is true only when the bundle is ready and this process has an
-  executable deposit-wallet allocation task;
-- withdraw is true only when the canonical outbound withdrawal worker exists;
-- sweep is always false because no EVM sweep executor is composed.
+- deposit is true only when the runtime is ready and this process has an
+  executable deposit-wallet allocation path for that standard;
+- withdraw is true only when that chain's outbound worker was composed;
+- sweep is true only when that chain's consolidation worker was composed AND the
+  asset is named by this deployment's sweep policy.
 
-Bitcoin, Tron, Solana, and XRPL currently publish no public money capability.
-Their persisted flags may remain useful configuration evidence, but the public
-catalog projects all three effective operation flags as false and command
-transactions reject them before an idempotency processing claim, wallet,
-withdrawal, reservation/hold, audit, or outbox artifact is inserted. The same
-fail-closed behavior applies to TRC-10/TRC-20, SPL/Token-2022, XRPL issued
-currency, and migration-only legacy standards until each complete workflow
-publishes exact coverage.
+Sweep is asset-exact rather than standard-exact, and the distinction is load
+bearing. `allowlist_revision` already fences a newly ADMITTED asset: admission
+moves every row on the network to a new revision in one transaction, so a process
+pinned to the older one publishes nothing until it restarts. But opening a sweep
+gate on an already-admitted asset publishes no revision, so that fence does not
+fire. The published capability therefore carries the asset keys the process
+composed a policy for, and an asset outside that set is not advertised — because
+a sweep claim resolves its policy by {namespace, reference, asset_key} and skips
+an asset with no entry silently, forever, while its deposits accumulate in
+per-wallet addresses and never reach the treasury withdrawals spend.
+
+Every chain module publishes capabilities. What each one currently claims:
+
+| chain | native | tokens |
+|---|---|---|
+| EVM/BSC/dynamic | deposit, withdraw, sweep when composed | `evm_erc20` the same |
+| Bitcoin | deposit; withdraw and sweep only off mainnet | — |
+| Tron | deposit, withdraw, sweep when composed | `tron_trc20` the same |
+| Solana | deposit, withdraw, sweep when composed | `solana_spl`: withdraw and sweep, **no deposit** |
+| XRPL | deposit, withdraw, sweep when composed | `xrpl_issued`: withdraw only, **no deposit, no sweep** |
+
+The three deliberate falsehoods are not oversights and each has a blocker:
+
+- **SPL deposit** stays false until associated-token-account activation exists
+  (G5). An SPL balance lives in an ATA that must exist and be rent-funded before
+  the mint's tokens can be transferred to it; allocation derives the owner address
+  and stops, so advertising the deposit promises an address the cluster rejects.
+- **XRPL issued deposit** stays false until trust-line activation exists (G6), for
+  the same reason. Issued **sweep** stays false with no end date: consolidating an
+  IOU requires a trust line on the destination, and `XRPLProfile` refuses an
+  issued asset key in a sweep policy at construction.
+- **Token-2022 is absent entirely** rather than published false (G5). Its
+  transfer-fee and transfer-hook extensions change what an observed amount MEANS,
+  so a decoder that treated it as SPL would credit the wrong number.
+
+The deposit falsehoods are enforced twice, and the second place is the one that
+holds if a capability is ever published by mistake. Wallet allocation admits
+`native`, `evm_erc20` and `tron_trc20` — the standards that receive deposits at
+the derived account address — and refuses every other standard with
+`asset_account_activation_required` before any wallet artifact is created. So a
+TRC-20 deposit is advertised because it genuinely needs no per-token account,
+while SPL and XRPL issued are refused at the command boundary as well as absent
+from the catalog.
+
+Bitcoin's mainnet withdrawal and consolidation lanes are refused at composition,
+not merely unpublished, until G2 lands ambiguous-send recovery.
+
+Migration-only legacy standards remain fail-closed: a capability is never
+published for `legacy_contract`, and command transactions reject it before an
+idempotency processing claim, wallet, withdrawal, reservation/hold, audit, or
+outbox artifact is inserted.
 
 Wallet creation requires at least one `asset_id`. Deposit and withdrawal gates
 are rechecked inside the command transaction after looking for an existing

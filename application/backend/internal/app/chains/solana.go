@@ -254,7 +254,7 @@ func (c *solanaChain) buildSweepWorker(
 				"protect_evm_sweep_leg_execution's no-send proof still reads only the " +
 				"Tron sidecar, so the hold stays active and permanently understates " +
 				"the project's available balance; mainnet Solana consolidates once " +
-				"the U6 expired-unsent item in docs/V1-DEFINITION-OF-DONE.md lands")
+				"the expired-unsent item in G5 of docs/V1-DEFINITION-OF-DONE.md lands")
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
@@ -739,7 +739,7 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			// deposit wallet: allocation derives the owner address and stops. A
 			// transfer to a wallet with no ATA for the mint fails at the
 			// cluster, so advertising the deposit promises an address that is
-			// guaranteed to reject the payment. The activation path is R6's work
+			// guaranteed to reject the payment. The activation path is G5's work
 			// in docs/V1-DEFINITION-OF-DONE.md; until it exists the honest
 			// answer is that this replica takes no SPL deposits.
 			DepositEnabled: false,

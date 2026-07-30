@@ -484,7 +484,7 @@ func (c *xrplChain) buildSweepWorker(
 				"protect_evm_sweep_leg_execution's no-send proof still reads only the " +
 				"Tron sidecar, so the hold stays active and permanently understates " +
 				"the project's available balance; mainnet XRPL consolidates once the " +
-				"U7 expired-unsent item in docs/V1-DEFINITION-OF-DONE.md lands")
+				"expired-unsent item in G6 of docs/V1-DEFINITION-OF-DONE.md lands")
 	}
 	if c.cfg.NodeUrl == "" {
 		return nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")
@@ -744,7 +744,7 @@ func (c *xrplChain) network() models.XRPLNetwork {
 // wallet: allocation derives an address and stops. Advertising the deposit
 // promises an address that is guaranteed to reject the payment — the money
 // never moves, so it is not lost, but the merchant is told a working address
-// exists when none does. The trust line is R7's work in
+// exists when none does. The trust line is G6's work in
 // docs/V1-DEFINITION-OF-DONE.md; until a deposit wallet's activation path
 // creates and verifies one, the honest answer is that this replica takes no
 // issued deposits.

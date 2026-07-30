@@ -89,7 +89,7 @@ func (c Config) Validate() error {
 				"consolidation query requires to be 'completed', so the deployment looks " +
 				"healthy and sweeps nothing. Set HISTORY_BACKFILL_WORKER_ENABLED=true, or " +
 				"switch this chain's canonical runtime off so no history is enqueued either " +
-				"(R0 in docs/V1-DEFINITION-OF-DONE.md)")
+				"(G1 in docs/V1-DEFINITION-OF-DONE.md)")
 	}
 	if c.LeaseDuration <= 0 {
 		return errors.New("history backfill lease duration must be positive")

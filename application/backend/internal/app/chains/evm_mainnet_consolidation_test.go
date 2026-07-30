@@ -47,7 +47,10 @@ func TestMainnetEVMConsolidationContainment(t *testing.T) {
 		// only the sweep flag leaves the two refusals pointing at each other.
 		for _, want := range []string{
 			"refused on mainnet", "EVM_SWEEP_ENABLED", "EVM_OUTBOUND_ENABLED",
-			"R4", "V1-DEFINITION-OF-DONE",
+			// The unit that lifts this refusal. It was R4 under the plan G0-G9
+			// replaced; an operator who follows a reference to a section that no
+			// longer exists learns nothing.
+			"G3", "V1-DEFINITION-OF-DONE",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("refusal %q does not name %q", err, want)

@@ -71,7 +71,7 @@ type bitcoinConfig struct {
 	// materialise, and without them every withdrawal reports insufficient funds
 	// — indistinguishable from an empty wallet.
 	//
-	// Refused outright on mainnet while U3 is open; see
+	// Refused outright on mainnet while G2's Bitcoin acceptance is open; see
 	// refuseMainnetBitcoinOutbound.
 	Outbound bitcoinoutbound.TaskConfig
 
@@ -299,7 +299,7 @@ func bitcoinKeyScheme(
 // have no recovery path yet (P0.6 and P0.7; docs/V1-DEFINITION-OF-DONE.md U3).
 // Neither is a demonstrated double-pay — migration 42 refuses a second intent
 // over different coins — but both strand real money with no safe forward move,
-// so mainnet must not reach either lane until R3 lands the recovery.
+// so mainnet must not reach either lane until G2 lands the recovery.
 //
 // It runs BEFORE the runtime is composed rather than inside the lane builders
 // the way Tron, Solana and XRPL do it: Bitcoin's provisioning writes the network
@@ -320,8 +320,8 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 				"later confirms strands the withdrawal — UTXO ingestion consumes its " +
 				"reservation while settlement claims only broadcast/confirming, so the " +
 				"recipient is paid, the holds stay taken, and no retry can rebuild the " +
-				"consumed coins; mainnet Bitcoin runs deposit-only until the R3 items in " +
-				"docs/V1-DEFINITION-OF-DONE.md land")
+				"consumed coins; mainnet Bitcoin runs deposit-only until G2 in " +
+				"docs/V1-DEFINITION-OF-DONE.md lands")
 	}
 	if cfg.Sweep.Enabled {
 		return errors.New(
@@ -330,8 +330,8 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 				"bytes nor a fenced attempt, so a crash or ambiguous send that confirms " +
 				"leaves the run in signing with its coins consumed and no treasury " +
 				"ownership link — deposit debits post with no compensating treasury " +
-				"credit; mainnet Bitcoin runs deposit-only until the R3 items in " +
-				"docs/V1-DEFINITION-OF-DONE.md land")
+				"credit; mainnet Bitcoin runs deposit-only until G2 in " +
+				"docs/V1-DEFINITION-OF-DONE.md lands")
 	}
 	return nil
 }
@@ -606,7 +606,7 @@ func (c *bitcoinChain) buildSweepWorker(
 		// deposit-only deployment never needs to spend, and leaving its coins
 		// where they landed is a cost decision that belongs to the operator.
 		//
-		// While U3 is open refuseMainnetBitcoinOutbound subsumes this arm — it
+		// While G2 is open refuseMainnetBitcoinOutbound subsumes this arm — it
 		// refuses the withdrawal lane on mainnet outright — but the rule it
 		// states outlives that containment and must survive its removal.
 		if c.cfg.Mode == config.ModeMainnet && c.cfg.Outbound.Enabled {
@@ -720,7 +720,7 @@ func (r *managerKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
 // buildWithdrawalWorker binds the treasury key, the node's broadcast call and
 // the fee policy to the durable outbound state machine. It returns (nil, nil)
 // when Bitcoin withdrawals are switched off, which is the default and — while
-// U3 is open — the only shape mainnet reaches: refuseMainnetBitcoinOutbound has
+// G2 is open — the only shape mainnet reaches: refuseMainnetBitcoinOutbound has
 // already refused startup by here if the lane was asked for.
 func (c *bitcoinChain) buildWithdrawalWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
