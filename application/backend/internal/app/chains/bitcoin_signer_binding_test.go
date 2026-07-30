@@ -1,12 +1,17 @@
 package chains
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
 
+	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+
+	"github.com/sethvargo/go-envconfig"
 )
 
 // TestBitcoinSignerBindingRecordsTheSchemeItDerives covers three of Bitcoin's
@@ -90,5 +95,102 @@ func TestBitcoinSignerBindingRecordsTheSchemeItDerives(t *testing.T) {
 					binding.MainDerivationPath, wantPrefix)
 			}
 		})
+	}
+}
+
+// TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist is G2 item 3's
+// evidence, and it establishes that the item's premise cannot arise here.
+//
+// # The hazard the item names
+//
+// BITCOIN_WALLET_ADDRESS_TYPE is a GLOBAL default. Every deposit address is
+// re-derived from its stored INDEX, and the wallets row records the index and the
+// path — not the address type. So a deployment that flips the default and
+// restarts would re-derive every existing address differently.
+//
+// It would be worse than a mismatch. The type also selects the KEY GENERATOR:
+// p2tr means BIP-86, p2wpkh BIP-84, p2sh BIP-49, p2pkh BIP-44, and each derives
+// from a different purpose. The key at index N under the new default is a
+// different key, so the coins at the old addresses could not be signed for by
+// anything the running process can produce.
+//
+// # Why no per-wallet column or recovery resolver is needed
+//
+// The item offers two remedies — persist the scheme per wallet, or resolve it
+// after the fact. This deployment takes a third route, and it is stronger than
+// either: the scheme is bound ONCE per network in an immutable
+// chain_signer_bindings row, and Provision compares what it derives against that
+// row. A changed default is refused at startup, so no wallet is ever orphaned by
+// one. There is nothing to recover because the state cannot be reached.
+//
+// A per-wallet column would be redundant under that rule, and a recovery resolver
+// would be unreachable code — worse than absent, because it would read as a
+// safety net for a fall that cannot happen.
+//
+// This is what makes that argument evidence rather than an assertion.
+func TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
+
+	// The deployment as it was: native segwit, bound and provisioned.
+	original := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL,
+		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
+	seedBitcoinSignerBinding(t, db, original)
+	if err := original.Provision(context.Background()); err != nil {
+		t.Fatalf("the original p2wpkh deployment failed to provision: %v", err)
+	}
+	bound, err := original.signerBinding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.DerivationScheme != "bip84" {
+		t.Fatalf("p2wpkh bound scheme %q, want bip84", bound.DerivationScheme)
+	}
+
+	// The same database, one environment variable later. Init is called directly
+	// rather than through the fixture helper, because the helper treats an Init
+	// failure as a broken fixture — and here the failure IS the result.
+	changed := &bitcoinChain{}
+	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+		Target: changed.Config(),
+		Lookuper: envconfig.MapLookuper(map[string]string{
+			"BITCOIN_WALLET_MNEMONIC":     bitcoinContainmentMnemonic,
+			"BITCOIN_NODE_URL":            node.URL,
+			"BITCOIN_CANONICAL_ENABLED":   "true",
+			"BITCOIN_WALLET_ADDRESS_TYPE": "p2tr",
+		}),
+	}); err != nil {
+		t.Fatalf("process the changed Bitcoin configuration: %v", err)
+	}
+
+	enabled, err := changed.Init(Deps{
+		Context: context.Background(), Mode: config.ModeMainnet,
+		DB: db, Repos: repositories.NewRepositories(db),
+	})
+	if err == nil {
+		t.Fatalf("a deployment that changed BITCOIN_WALLET_ADDRESS_TYPE initialized "+
+			"against a database bound to the previous one (enabled=%v); every address "+
+			"allocated before the change derives from a different BIP purpose, so its "+
+			"coins would be unspendable by anything this process can produce", enabled)
+	}
+
+	// REFUSED AT THE CUSTODY ROOT, which is earlier than the signer binding and
+	// stronger: the wallet manager compares the treasury address this
+	// configuration derives against the one the chain is already rooted at, so
+	// nothing downstream — not provisioning, not a lane, not an allocation — runs
+	// with a mnemonic-and-scheme pair that cannot sign for existing deposits.
+	//
+	// The message is asserted, not just the failure, because "Init returned an
+	// error" would also be satisfied by an unreachable node or a bad DSN, and
+	// those are not this guarantee.
+	if !strings.Contains(err.Error(), "custody root") {
+		t.Fatalf("initialization failed with %v, want the custody-root refusal — a "+
+			"different failure would mean the scheme change is refused by accident "+
+			"rather than by the identity this chain is bound to", err)
+	}
+	if !strings.Contains(err.Error(), bound.MainAddress) {
+		t.Fatalf("the refusal does not name the bound treasury %s: %v",
+			bound.MainAddress, err)
 	}
 }
