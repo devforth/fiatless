@@ -965,3 +965,139 @@ func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 		t.Fatalf("common ancestor status = %s, want canonical", ancestor.Status)
 	}
 }
+
+// TestTwoSuccessiveRewindsExceedTheDepthClampTogether drives the cumulative
+// rewind through the real scanner, which is the reorg row R3's four-form matrix
+// still needed.
+//
+// MaxReorgDepth exists so a single rewind cannot walk back further than the
+// deployment accepts, and the Bitcoin runtime pairs it with a required
+// confirmation count above it so that — read one rewind at a time — no rewind can
+// reach a confirmed transaction. That reasoning is what made the reorg row look
+// safe by construction.
+//
+// It is not, and this is the proof rather than the argument. findCommonAncestor
+// measures depth from lease.NextPosition-1, the CURRENT checkpoint head, and a
+// successful rewind LOWERS that head while clearing scanner_stale, halted_at and
+// halt_reason in the same statement. So the yardstick moves. Two rewinds of depth
+// 1 each satisfy a clamp of 1 twice and walk back two blocks in total, and the
+// second one reaches a transaction the first could not.
+//
+// The transaction here is CONFIRMED before the second rewind, so this also pins
+// the property that makes the walk-back safe rather than merely bounded: a
+// confirmed revert must be projected, never silently dropped. scanner.go refuses
+// to revert a confirmed transaction at all when no projector is configured.
+func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
+	// Depth 1: every individual rewind is at the clamp's limit, so anything the
+	// pair reaches is reached by the CUMULATIVE walk and not by one deep rewind.
+	fixture := newScannerFixture(t, 1, recordingProjector{})
+	if err := fixture.db.Exec(
+		"CREATE TABLE test_reorg_projections (transaction_id UUID PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Block 1 is the anchor the fixture already provisioned — testHash(1). Giving
+	// it a different hash here makes the ancestor walk run off a chain it has
+	// never seen and halt with reorg_genesis_mismatch instead of rewinding.
+	hash1, hash2, hash3 := testHash(1), testHash(81), testHash(82)
+	txHash := testHash(801)
+	// The transaction lands at position 2 and the chain reaches 3, so it holds a
+	// confirmation the clamp of 1 is supposed to keep out of reach.
+	fixture.source.setBlock(transferBlock(2, hash2, hash1, txHash))
+	fixture.source.setBlock(emptyBlock(3, hash3, hash2))
+	fixture.source.setHeads(3, hash3)
+	// One cycle commits one block, so the checkpoint has to be DRAINED to the head
+	// before a fork can be a fork: changing a block the scanner has not reached
+	// yet is just a different block to commit, not a reorg.
+	for cycle := 0; cycle < 4; cycle++ {
+		result, err := fixture.scanner.RunOnce(context.Background())
+		if err != nil {
+			t.Fatalf("initial scan cycle %d: %v", cycle, err)
+		}
+		if result.NextPosition == 4 {
+			break
+		}
+	}
+	if checkpoint := fixture.checkpoint(t); checkpoint.NextPosition != 4 {
+		t.Fatalf("the initial scan stopped at next_position %d, want 4 (both blocks "+
+			"committed)", checkpoint.NextPosition)
+	}
+
+	confirmedAt := time.Now().UTC()
+	if err := fixture.db.Model(&models.ChainTransaction{}).
+		Where("blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).
+		Updates(map[string]any{
+			"state":                      models.ChainTransactionStateConfirmed,
+			"current_confirmation_count": 1, "remaining_confirmation_count": 0,
+			"progress_percent": 100, "processed_position": 2,
+			"confirmed_at": confirmedAt, "scanner_stale": false,
+			"confirmation_calculated_at": confirmedAt, "updated_at": confirmedAt,
+		}).Error; err != nil {
+		t.Fatalf("confirm the transaction: %v", err)
+	}
+
+	// ── Rewind 1: the tip forks. Depth 1, head drops from 3 to 2. ───────────
+	newHash3 := testHash(83)
+	fixture.source.setBlock(emptyBlock(3, newHash3, hash2))
+	fixture.source.setHeads(3, newHash3)
+	first, err := fixture.scanner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("first rewind: %v", err)
+	}
+	if first.Outcome != OutcomeRewound || first.ReorgDepth != 1 {
+		t.Fatalf("first rewind = %#v, want a depth-1 rewind", first)
+	}
+	// The transaction is untouched, exactly as the clamp promises for ONE rewind.
+	var afterFirst models.ChainTransaction
+	if err := fixture.db.First(&afterFirst,
+		"blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterFirst.State != models.ChainTransactionStateConfirmed {
+		t.Fatalf("one depth-1 rewind already moved the transaction to %s; this test "+
+			"is about what TWO do", afterFirst.State)
+	}
+	// And the lane reports healthy again, which is what makes a second rewind
+	// possible rather than blocked: the successful rewind cleared the staleness
+	// that would otherwise have held the lane.
+	if checkpoint := fixture.checkpoint(t); checkpoint.HaltedAt != nil {
+		t.Fatalf("the first rewind left the lane halted (%#v); a halted lane cannot "+
+			"perform the second rewind and the cumulative walk would be unreachable",
+			checkpoint)
+	}
+
+	// ── Rewind 2: measured from the LOWERED head, another depth 1. ──────────
+	newHash2 := testHash(84)
+	fixture.source.setBlock(emptyBlock(2, newHash2, hash1))
+	fixture.source.setBlock(emptyBlock(3, testHash(85), newHash2))
+	fixture.source.setHeads(3, testHash(85))
+	second, err := fixture.scanner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("second rewind: %v", err)
+	}
+	if second.Outcome != OutcomeRewound || second.ReorgDepth != 1 {
+		t.Fatalf("second rewind = %#v, want another depth-1 rewind", second)
+	}
+
+	var afterSecond models.ChainTransaction
+	if err := fixture.db.First(&afterSecond,
+		"blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterSecond.State != models.ChainTransactionStateReverted {
+		t.Fatalf("after two depth-1 rewinds the transaction is %s; this test exists "+
+			"to record that the cumulative walk-back DOES reach it, so if that is no "+
+			"longer true the clamp became cumulative and this test should be "+
+			"rewritten rather than deleted", afterSecond.State)
+	}
+	// The load-bearing half: a confirmed transaction reverted by the cumulative
+	// walk is still PROJECTED, so its accounting is reversed rather than dropped.
+	var projections int64
+	fixture.db.Table("test_reorg_projections").
+		Where("transaction_id = ?", afterSecond.ID).Count(&projections)
+	if projections != 1 {
+		t.Fatalf("the cumulative rewind reverted a confirmed transaction with %d "+
+			"projections; its credit would stay on the books with no chain "+
+			"transaction behind it", projections)
+	}
+}
