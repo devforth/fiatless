@@ -140,6 +140,20 @@ type Config struct {
 	// observable floor — verifyLedgerFloor says exactly what that does and does
 	// not establish.
 	FloorSlot int64
+	// AddressIndexRetentionAttested is the operator's statement that this
+	// deployment's RPC provider retains the PER-ADDRESS signature index — not just
+	// blocks — far enough back to have answered a wallet's whole walk.
+	//
+	// It is an attestation, never a proof. No Solana RPC reports that index's
+	// floor, so there is nothing to verify it against; what it does is record that
+	// a human took responsibility for the claim, so an incident can name who
+	// asserted it rather than discovering the system assumed it.
+	//
+	// FALSE IS THE DEFAULT AND IT REFUSES. A wallet this deployment allocated needs
+	// no attestation — its floor is its own activation and the range below is empty
+	// by construction. This exists only for a wallet imported from an address that
+	// already existed, where the alternative is refusing every such wallet forever.
+	AddressIndexRetentionAttested bool
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -325,6 +339,9 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, permanentFailure("history_solana_batch_invalid", err)
 	}
 	if done {
+		if err := a.requireTrustworthyFloor(job); err != nil {
+			return historybackfill.Page{}, err
+		}
 		if err := a.verifyLedgerFloor(ctx); err != nil {
 			return historybackfill.Page{}, err
 		}
@@ -336,6 +353,56 @@ func (a *Adapter) fetchPage(
 		}, nil
 	}
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
+}
+
+// requireTrustworthyFloor refuses to certify a walk whose lower bound nobody can
+// vouch for. It runs BEFORE verifyLedgerFloor because it is the stronger question:
+// a node whose block store reaches far enough still says nothing about how far its
+// per-address index goes.
+//
+// # The ambiguity
+//
+// getSignaturesForAddress pages newest-first and stops. "This address has no older
+// history" and "my address index does not reach that far" are the SAME response —
+// a short page — and Solana's JSON-RPC offers no way to ask the index which one it
+// meant. Believing the first reading marks the wallet 'completed', and nothing
+// ever re-runs a completed wallet, so deposits below the index's real floor are
+// missed permanently rather than late.
+//
+// # What makes a floor trustworthy
+//
+// Only that the range below it is EMPTY BY CONSTRUCTION. When this deployment
+// allocated the address it did so at an observed checkpoint position, and nothing
+// on chain can predate the address's own activation — so there is nothing below to
+// have missed and the provider's short page needs no corroboration.
+//
+// A wallet enrolled because its address ALREADY existed has no such position. The
+// alternative the plan allows is a provider contract stating the address index
+// reaches the selected floor; no Solana RPC exposes one, so the honest outcome is
+// this refusal rather than a completion that means less than it says.
+//
+// PERMANENT, not retryable: retrying asks the same node the same unanswerable
+// question forever and leaves the job at 'running'. 'failed' reaches an operator,
+// and it is the status the resume command accepts.
+func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
+	if job.HistoryFloorPosition != nil {
+		return nil
+	}
+	// The operator's retention contract is the alternative the plan allows, and
+	// it is the only thing that can stand in for a floor here. Recorded as an
+	// attestation rather than checked, because there is nothing to check it
+	// against — see AddressIndexRetentionAttested.
+	if a.config.AddressIndexRetentionAttested {
+		return nil
+	}
+	return permanentFailure("history_solana_untrusted_floor", fmt.Errorf(
+		"deposit wallet %s has no recorded history floor, so a short "+
+			"getSignaturesForAddress page cannot be told apart from an address index "+
+			"that stops above this wallet's oldest activity; certifying it would "+
+			"claim coverage of a range nothing has read. Either let this deployment "+
+			"allocate the address, or set SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true "+
+			"to record that your provider retains the per-address index far enough back",
+		job.DepositWalletID))
 }
 
 // verifyLedgerFloor runs at the one moment the completeness claim is made — the

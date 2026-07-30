@@ -323,7 +323,11 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			WalletID: wallet.WalletID, Address: wallet.Address,
 			ActualAddressType: wallet.ActualAddressType, RoutingTag: wallet.RoutingTag,
 		}
-		if err := e.WalletActivated(ctx, tx, job, allocation, time.Time{}); err != nil {
+		// trustedFloor=false: this wallet's address existed before this deployment
+		// saw it, so there is no position below which the chain is provably empty.
+		// The adapters refuse to certify such a walk rather than believe a
+		// newest-first provider's short page.
+		if err := e.enqueueHistory(ctx, tx, job, allocation, false); err != nil {
 			return fmt.Errorf("enroll existing deposit wallet %s in history: %w", wallet.ID, err)
 		}
 		// A successful enrollment ends the failure streak this counter measures,

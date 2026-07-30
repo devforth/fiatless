@@ -230,26 +230,36 @@ func (b Boundary) validate() error {
 // adapter deliveries, not the number of claims or successfully committed
 // pages. LeaseOwner plus LeaseAcquiredAt form the fencing token.
 type Job struct {
-	ID                  uuid.UUID
-	ProjectID           uuid.UUID
-	DepositWalletID     uuid.UUID
-	WalletID            uuid.UUID
-	BlockchainID        uuid.UUID
-	Address             string
-	RoutingTag          *int64
-	Provider            string
-	Stream              string
-	Generation          int64
-	FrozenUpperBoundary Boundary
-	OpaqueCursor        json.RawMessage
-	AllowlistRevision   int64
-	AttemptCount        int
-	DeliveryCount       int64
-	MaxAttempts         int
-	LeaseOwner          string
-	LeaseAcquiredAt     time.Time
-	LeaseExpiresAt      time.Time
-	CreatedAt           time.Time
+	ID              uuid.UUID
+	ProjectID       uuid.UUID
+	DepositWalletID uuid.UUID
+	WalletID        uuid.UUID
+	BlockchainID    uuid.UUID
+	Address         string
+	RoutingTag      *int64
+	// HistoryFloorPosition is the oldest chain position this wallet's history must
+	// cover, or nil when no trustworthy floor exists.
+	//
+	// It is set only when THIS deployment allocated the address, because only then
+	// is the range below it empty by construction rather than merely unsearched. A
+	// wallet enrolled from an address that already existed carries nil, and an
+	// adapter whose provider pages newest-first must not certify such a walk from
+	// the provider's own short page: "no older history" and "my index stops here"
+	// are the same answer.
+	HistoryFloorPosition *int64
+	Provider             string
+	Stream               string
+	Generation           int64
+	FrozenUpperBoundary  Boundary
+	OpaqueCursor         json.RawMessage
+	AllowlistRevision    int64
+	AttemptCount         int
+	DeliveryCount        int64
+	MaxAttempts          int
+	LeaseOwner           string
+	LeaseAcquiredAt      time.Time
+	LeaseExpiresAt       time.Time
+	CreatedAt            time.Time
 }
 
 func (j Job) Key() AdapterKey {

@@ -1,13 +1,18 @@
 #!/bin/bash
 # prove-evidence-guard.sh <migrations-dir>
 #
-# G0 step 9: prove the v8 evidence guard is NOT vacuous.
+# Prove the evidence guard is NOT vacuous.
 #
 # The audited stream carried 64 "cannot downgrade while X evidence exists" refusals
 # spread across its down migrations. Squashing rewrites every down as a generated
-# drop, so all 64 disappear. One guard on version 8's down replaces them, because
-# golang-migrate runs downs in descending order and v8 is the first down of any
-# rollback.
+# drop, so all 64 disappear. One guard replaces them, and it lives on the HEAD
+# migration's down because golang-migrate runs downs newest-first — the head is the
+# first down any rollback reaches.
+#
+# The head is READ FROM THE DIRECTORY below, never pinned. G0 wrote the guard onto
+# version 8 when 8 was the head; the first repair above the baseline moved it, and
+# a proof that had hardcoded 8 would have gone on passing while testing a different
+# migration's down entirely.
 #
 # A guard that never fires is decoration. This asserts all four outcomes:
 #
@@ -51,6 +56,11 @@ docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
   -e PGUSER=bootstrap -e PGPASSWORD="$PGPASS" "$NAME" sh /tmp/bootstrap.sh >/dev/null
 
 version() { sql "SELECT version FROM schema_migrations"; }
+# HEAD is read from the directory rather than hardcoded. The baseline is frozen at
+# 8 but repairs land above it, and a script that pins the head silently stops
+# testing the guard the first time one does.
+head_version() { ls "$MIGRATIONS"/*.up.sql | sed 's|.*/||; s/_.*//' | sort -n | tail -1; }
+below_head() { echo $(( $(head_version) - 1 )); }
 dirty()   { sql "SELECT dirty FROM schema_migrations"; }
 functions() { sql "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'"; }
 
@@ -89,17 +99,17 @@ $out"
   # Recover the version row so the proof can continue. This is not a `migrate
   # force` past a real problem: the transaction demonstrably rolled back, so the
   # schema IS at version 8 and the row is simply stale.
-  sql "UPDATE schema_migrations SET version = 8, dirty = false" >/dev/null
+  sql "UPDATE schema_migrations SET version = $(head_version), dirty = false" >/dev/null
 }
 
 echo "── setup: fresh up"
 migrate up >/dev/null
-[ "$(version)" = "8" ] || fail "fresh up did not reach version 8"
+[ "$(version)" = "$(head_version)" ] || fail "fresh up did not reach head $(head_version)"
 echo "   version=$(version), projects=$(sql 'SELECT count(*) FROM projects')"
 
 echo "── case 1: fresh install (only the seeded project) — down must SUCCEED"
 migrate down 1 >/dev/null 2>&1 || fail "the guard blocked a rollback of an empty install"
-[ "$(version)" = "7" ] || fail "down 1 did not land on version 7 (got $(version))"
+[ "$(version)" = "$(below_head)" ] || fail "down 1 did not land on $(below_head) (got $(version))"
 migrate up 1 >/dev/null
 echo "   succeeded, and restored to version $(version)"
 
@@ -125,7 +135,7 @@ down_must_refuse "$VICTIM"
 echo "── case 4: remove it again — down must SUCCEED"
 sql "DELETE FROM $VICTIM" >/dev/null
 migrate down 1 >/dev/null 2>&1 || fail "the guard still blocked after the evidence was removed"
-[ "$(version)" = "7" ] || fail "down 1 did not land on version 7 (got $(version))"
+[ "$(version)" = "$(below_head)" ] || fail "down 1 did not land on $(below_head) (got $(version))"
 echo "   succeeded, version=$(version)"
 
 echo

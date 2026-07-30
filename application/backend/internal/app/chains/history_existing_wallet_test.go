@@ -288,7 +288,10 @@ func faultedEVMHistory(t *testing.T, db *gorm.DB) (
 func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
 	func(context.Context) error, uuid.UUID, func(), func()) {
 	t.Helper()
-	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db)
+	// Attested, so the imported-wallet refusal passes and this test gets the
+	// failure it is actually about: the node's BLOCK store not reaching the range.
+	// The two are different questions and this one asserts the second.
+	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, true)
 	return task, walletID,
 		func() { ledgerFloor.Store(500_000_000) }, func() { ledgerFloor.Store(0) }
 }
@@ -440,7 +443,7 @@ func composedSolanaHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, true)
 	return task, walletID
 }
 
@@ -448,7 +451,7 @@ func composedSolanaHistory(
 // test can make the RPC unable to serve the wallet's range and get the adapter's
 // real refusal rather than a hand-written failure row.
 func composedSolanaHistoryOnNode(
-	t *testing.T, db *gorm.DB,
+	t *testing.T, db *gorm.DB, attestRetention bool,
 ) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
 	t.Helper()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
@@ -479,6 +482,15 @@ func composedSolanaHistoryOnNode(
 			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
 			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
 			History: historybackfill.DefaultConfig(),
+			// These wallets are IMPORTED — pre-cutover addresses this deployment
+			// never allocated — so they carry no activation floor and the adapter
+			// refuses to certify them from a provider's short page. The operator's
+			// retention attestation is the way through, and setting it here is what
+			// this fixture is asserting an operator would have done.
+			//
+			// TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation covers
+			// the other side: unset, the same wallet is refused.
+			HistoryAddressIndexRetentionAttested: attestRetention,
 		},
 		deps: Deps{DB: db},
 	}
@@ -1000,4 +1012,52 @@ func composedTronHistoryClaiming(
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "tron_base58", tronHistoryTestAddress)
 	return task.Do, walletID, claimedTotal
+}
+
+// TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation is the other
+// side of composedSolanaHistory's attestation, and the reason that fixture sets
+// one rather than the default being permissive.
+//
+// A pre-cutover wallet is an address this deployment never allocated, so nothing
+// establishes a position below which the chain is empty. getSignaturesForAddress
+// pages newest-first: "no older history" and "my address index stops here" are the
+// same short page, and no Solana RPC can be asked which it meant. Certifying it
+// marks the wallet 'completed', nothing ever re-runs a completed wallet, and
+// deposits below the index's real floor are missed permanently.
+//
+// The way through is the operator stating their provider retains that index far
+// enough back. It is an attestation, not a proof — there is nothing to check it
+// against — so what it buys is a named human decision instead of a silent
+// assumption. Unset, the honest answer is the refusal below.
+func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, false)
+
+	ctx := context.Background()
+	var lastErr error
+	for cycle := 0; cycle < 4; cycle++ {
+		lastErr = task(ctx)
+	}
+
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
+		t.Fatal("an imported Solana wallet was certified complete with no per-wallet " +
+			"floor and no retention attestation; its completion rests on a short page " +
+			"nothing can distinguish from a truncated address index")
+	}
+	// The reason has to be ACTIONABLE. An operator reading it must learn what to
+	// do, or they will retry a refusal that can never change its mind.
+	if deposit.HistorySyncFailureCode == nil ||
+		*deposit.HistorySyncFailureCode != "history_solana_untrusted_floor" {
+		t.Fatalf("failure code = %v, want history_solana_untrusted_floor (last cycle: %v)",
+			deposit.HistorySyncFailureCode, lastErr)
+	}
+	if deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
+		t.Fatalf("failure retryable = %v; this refusal can never change its mind, and a "+
+			"retryable answer leaves the wallet cycling instead of reaching an operator",
+			deposit.HistorySyncFailureRetryable)
+	}
 }

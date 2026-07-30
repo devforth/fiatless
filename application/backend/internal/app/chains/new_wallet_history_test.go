@@ -116,6 +116,31 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 					"requires 'completed', so this address would never be swept",
 					deposit.HistorySyncStatus)
 			}
+			// And the FLOOR the completion rests on. Allocation records the position
+			// it activated the address at, because nothing on chain can predate the
+			// address's own creation — that is what makes the range below it empty
+			// by construction rather than merely unsearched, and it is the only
+			// reason a newest-first provider's short page may be believed here.
+			//
+			// Asserted on the write side because the adapters now REFUSE to certify
+			// a wallet without one: if allocation stopped recording it, every one of
+			// these wallets would fail its history instead, and the failure would
+			// look like a provider problem.
+			var floor *int64
+			if err := db.Raw(
+				`SELECT history_floor_position FROM deposit_wallets WHERE id = ?`,
+				walletID,
+			).Scan(&floor).Error; err != nil {
+				t.Fatalf("read the recorded history floor: %v", err)
+			}
+			if floor == nil {
+				t.Fatal("allocation recorded no history floor, so this wallet's " +
+					"completion rests on a provider's short page that nothing can " +
+					"distinguish from a truncated index")
+			}
+			if *floor < 0 {
+				t.Fatalf("recorded history floor = %d, want a real chain position", *floor)
+			}
 		})
 	}
 }

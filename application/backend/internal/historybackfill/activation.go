@@ -183,12 +183,36 @@ type activationAsset struct {
 	Standard          models.AssetStandard `gorm:"column:standard"`
 }
 
+// WalletActivated is the allocation hook: THIS deployment is activating the
+// address right now, so the checkpoint position it observes is a trustworthy
+// history floor.
+//
+// The enrollment pass reuses the same enqueue logic for a wallet whose address
+// ALREADY existed, and for that wallet no such position exists. It calls
+// enqueueHistory directly with trustedFloor=false rather than going through here,
+// so the difference is stated at each call site instead of inferred inside.
 func (e *ActivationEnqueuer) WalletActivated(
 	ctx context.Context,
 	tx *gorm.DB,
 	allocationJob walletallocation.Job,
 	allocation walletallocation.Allocation,
 	_ time.Time,
+) error {
+	return e.enqueueHistory(ctx, tx, allocationJob, allocation, true)
+}
+
+// enqueueHistory freezes H and creates this wallet's history jobs.
+//
+// trustedFloor says whether the caller can vouch for the bottom of the range.
+// Only allocation can: it is activating the address, so nothing on chain predates
+// it. An enrolled wallet's floor is unknown, and recording one anyway would be
+// inventing the evidence the adapters are about to rely on.
+func (e *ActivationEnqueuer) enqueueHistory(
+	ctx context.Context,
+	tx *gorm.DB,
+	allocationJob walletallocation.Job,
+	allocation walletallocation.Allocation,
+	trustedFloor bool,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -268,6 +292,29 @@ func (e *ActivationEnqueuer) WalletActivated(
 	})
 	if err != nil {
 		return fmt.Errorf("marshal frozen wallet history boundary: %w", err)
+	}
+
+	// THE TRUSTWORTHY FLOOR, recorded in the same transaction that freezes H.
+	//
+	// This deployment is activating the address right now, at the position the
+	// checkpoint stands at, so nothing on chain can predate it: the range below is
+	// not "unsearched", it is empty by construction. That is what makes this floor
+	// evidence rather than an assumption, and it is the distinction the adapters
+	// rely on when they decide whether a provider's short page may be believed.
+	//
+	// A wallet enrolled because its address ALREADY existed gets no floor from this
+	// path and none from anywhere else, so it stays NULL — the answer that refuses.
+	if trustedFloor {
+		// updated_at is left alone: deposit_wallets_check4 requires it to be at
+		// least created_at, and this transaction has no business restating a row's
+		// modification time to record a fact about the chain.
+		if err := tx.Exec(`
+			UPDATE deposit_wallets
+			   SET history_floor_position = ?
+			 WHERE id = ? AND history_floor_position IS NULL
+		`, checkpoint.NextPosition-1, allocationJob.ID).Error; err != nil {
+			return fmt.Errorf("record wallet history floor: %w", err)
+		}
 	}
 
 	assigned := make(map[uuid.UUID]bool, len(assets))

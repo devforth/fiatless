@@ -126,11 +126,18 @@ func testJob(
 	if len(cursor) == 0 {
 		cursor = json.RawMessage(`{}`)
 	}
+	// A wallet THIS deployment allocated, which is the ordinary case: it carries a
+	// recorded floor, so a short provider page may be believed. The wallet without
+	// one has its own test — a fixture that omitted the floor would make every case
+	// below assert the refusal instead of what it was written for.
+	floor := int64(0)
 	return historybackfill.Job{
-		ID: uuid.New(), BlockchainID: blockchainID, Address: walletAddress,
+		ID: uuid.New(), DepositWalletID: uuid.New(),
+		BlockchainID: blockchainID, Address: walletAddress,
 		Provider: ProviderSolanaRPC, Stream: StreamHistory,
-		FrozenUpperBoundary: boundaryJSON(t, position),
-		OpaqueCursor:        cursor, AllowlistRevision: 1, MaxAttempts: 5,
+		FrozenUpperBoundary:  boundaryJSON(t, position),
+		HistoryFloorPosition: &floor,
+		OpaqueCursor:         cursor, AllowlistRevision: 1, MaxAttempts: 5,
 	}
 }
 
@@ -645,5 +652,64 @@ func TestAnUnreachableRetentionAnswerIsRetryable(t *testing.T) {
 	var safe *historybackfill.SafeError
 	if !errors.As(err, &safe) || !safe.Retryable {
 		t.Fatalf("got %v, want a retryable provider failure", err)
+	}
+}
+
+// TestAWalletWithNoRecordedFloorIsNeverCertified.
+//
+// getSignaturesForAddress pages newest-first and stops. "This address has no
+// older history" and "my address index does not reach that far" are the same
+// short page, and no Solana RPC can be asked which one it meant. Marking the
+// wallet 'completed' picks the first reading, and nothing ever re-runs a
+// completed wallet — so deposits below the index's real floor are missed
+// permanently rather than late.
+//
+// A wallet THIS deployment allocated has a floor recorded at its activation
+// checkpoint, and the range below it is empty by construction: there is nothing
+// to have missed. A wallet enrolled from an address that already existed has no
+// such position, and the plan's alternative — a provider contract stating the
+// index reaches the floor — does not exist on Solana.
+//
+// The two halves here differ in exactly one field.
+func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
+	// POSITIVE CONTROL. An identical walk with a floor completes, so the refusal
+	// below is about the floor rather than about the walk being unfinished.
+	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{}}
+	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
+	allocated := testJob(t, blockchainID, 1000, nil)
+	page, err := adapter.FetchPage(context.Background(), allocated)
+	if err != nil || !page.Done {
+		t.Fatalf("an allocated wallet did not complete: done=%v err=%v", page.Done, err)
+	}
+
+	enrolled := testJob(t, blockchainID, 1000, nil)
+	enrolled.HistoryFloorPosition = nil
+
+	discovery2 := &stubDiscovery{pages: map[string][]DiscoveryPage{}}
+	adapter2, blockchainID2 := newTestAdapter(t, discovery2, &stubBlocks{}, nil)
+	enrolled.BlockchainID = blockchainID2
+
+	page, err = adapter2.FetchPage(context.Background(), enrolled)
+	if err == nil {
+		t.Fatalf("a wallet with no recorded floor was certified complete: %+v", page)
+	}
+	var safe *historybackfill.SafeError
+	if !errors.As(err, &safe) {
+		t.Fatalf("failure is not a SafeError: %v", err)
+	}
+	if safe.Retryable {
+		t.Fatalf("failure is retryable (%+v); the job would ask the same "+
+			"unanswerable question forever and sit at 'running' instead of "+
+			"reaching an operator", safe)
+	}
+	if safe.Code != "history_solana_untrusted_floor" {
+		t.Fatalf("failure code = %q, want history_solana_untrusted_floor", safe.Code)
+	}
+	// The refusal must come BEFORE the node round trip: asking a node about its
+	// block store cannot answer a question about the address index, and spending
+	// the call implies it might.
+	if discovery2.firstSlotCall != 0 {
+		t.Fatalf("retention was asked %d times for a wallet that cannot be "+
+			"certified either way", discovery2.firstSlotCall)
 	}
 }

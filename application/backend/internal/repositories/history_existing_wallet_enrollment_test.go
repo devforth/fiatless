@@ -279,6 +279,26 @@ func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
 	if result != (historybackfill.ExistingWalletEnrollmentResult{Processed: 1}) {
 		t.Fatalf("bounded drain result = %#v", result)
 	}
+
+	// AND NO HISTORY FLOOR. This wallet's address existed before this deployment
+	// saw it, so there is no position below which the chain is provably empty —
+	// recording one would invent the evidence the adapters rely on when they
+	// decide whether a newest-first provider's short page may be believed.
+	//
+	// Asserted positively rather than left implied: enrollment and allocation
+	// share the same enqueue path, and the difference between them is one
+	// argument. A regression there would silently certify these wallets.
+	var floor *int64
+	if err := fixture.db.Raw(`
+		SELECT history_floor_position FROM deposit_wallets WHERE id = ?
+	`, fixture.walletID).Scan(&floor).Error; err != nil {
+		t.Fatalf("read the enrolled wallet's history floor: %v", err)
+	}
+	if floor != nil {
+		t.Fatalf("enrollment recorded a history floor of %d for a wallet whose "+
+			"address predates this deployment; nothing establishes that the chain "+
+			"below it is empty", *floor)
+	}
 }
 
 func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testing.T) {

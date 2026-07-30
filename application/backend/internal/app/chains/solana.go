@@ -97,7 +97,17 @@ type solanaConfig struct {
 	// prove that index covered the range either — see
 	// historybackfill/solana.Adapter.verifyLedgerFloor.
 	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
-	History          historybackfill.Config
+	// HistoryAddressIndexRetentionAttested is the operator's statement that their
+	// RPC retains the per-address signature index far enough back to have answered
+	// an imported wallet's whole walk.
+	//
+	// Only an IMPORTED wallet needs it. One this deployment allocated carries its
+	// own activation floor, below which the chain is empty by construction. Left
+	// false, imported wallets are refused rather than certified on a provider's
+	// short page — which is the honest answer, but also a permanent one, so this
+	// is the way out for an operator who can make the claim.
+	HistoryAddressIndexRetentionAttested bool `env:"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED, default=false"`
+	History                              historybackfill.Config
 }
 
 type solanaChain struct {
@@ -395,7 +405,10 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 	}
 	adapter, err := historysolana.NewAdapter(
 		networkID, discovery, source, decoder, assets,
-		historysolana.Config{FloorSlot: c.cfg.HistoryFloorSlot})
+		historysolana.Config{
+			FloorSlot:                     c.cfg.HistoryFloorSlot,
+			AddressIndexRetentionAttested: c.cfg.HistoryAddressIndexRetentionAttested,
+		})
 	if err != nil {
 		return fmt.Errorf("compose Solana history adapter: %w", err)
 	}

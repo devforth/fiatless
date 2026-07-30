@@ -68,33 +68,35 @@ func NewSQLStore(db *gorm.DB, writer PageWriter) (*SQLStore, error) {
 }
 
 type claimedJobRow struct {
-	ID                  uuid.UUID       `gorm:"column:id"`
-	ProjectID           uuid.UUID       `gorm:"column:project_id"`
-	DepositWalletID     uuid.UUID       `gorm:"column:deposit_wallet_id"`
-	WalletID            uuid.UUID       `gorm:"column:wallet_id"`
-	BlockchainID        uuid.UUID       `gorm:"column:blockchain_id"`
-	Address             string          `gorm:"column:address"`
-	RoutingTag          *int64          `gorm:"column:routing_tag"`
-	Provider            string          `gorm:"column:provider"`
-	Stream              string          `gorm:"column:stream"`
-	Generation          int64           `gorm:"column:generation"`
-	FrozenUpperBoundary json.RawMessage `gorm:"column:frozen_upper_boundary"`
-	OpaqueCursor        json.RawMessage `gorm:"column:opaque_cursor"`
-	AllowlistRevision   int64           `gorm:"column:allowlist_revision"`
-	AttemptCount        int             `gorm:"column:attempt_count"`
-	DeliveryCount       int64           `gorm:"column:delivery_count"`
-	MaxAttempts         int             `gorm:"column:max_attempts"`
-	LeaseOwner          string          `gorm:"column:lease_owner"`
-	LeaseAcquiredAt     time.Time       `gorm:"column:lease_acquired_at"`
-	LeaseExpiresAt      time.Time       `gorm:"column:lease_expires_at"`
-	CreatedAt           time.Time       `gorm:"column:created_at"`
+	ID                   uuid.UUID       `gorm:"column:id"`
+	ProjectID            uuid.UUID       `gorm:"column:project_id"`
+	DepositWalletID      uuid.UUID       `gorm:"column:deposit_wallet_id"`
+	WalletID             uuid.UUID       `gorm:"column:wallet_id"`
+	BlockchainID         uuid.UUID       `gorm:"column:blockchain_id"`
+	Address              string          `gorm:"column:address"`
+	RoutingTag           *int64          `gorm:"column:routing_tag"`
+	HistoryFloorPosition *int64          `gorm:"column:history_floor_position"`
+	Provider             string          `gorm:"column:provider"`
+	Stream               string          `gorm:"column:stream"`
+	Generation           int64           `gorm:"column:generation"`
+	FrozenUpperBoundary  json.RawMessage `gorm:"column:frozen_upper_boundary"`
+	OpaqueCursor         json.RawMessage `gorm:"column:opaque_cursor"`
+	AllowlistRevision    int64           `gorm:"column:allowlist_revision"`
+	AttemptCount         int             `gorm:"column:attempt_count"`
+	DeliveryCount        int64           `gorm:"column:delivery_count"`
+	MaxAttempts          int             `gorm:"column:max_attempts"`
+	LeaseOwner           string          `gorm:"column:lease_owner"`
+	LeaseAcquiredAt      time.Time       `gorm:"column:lease_acquired_at"`
+	LeaseExpiresAt       time.Time       `gorm:"column:lease_expires_at"`
+	CreatedAt            time.Time       `gorm:"column:created_at"`
 }
 
 func (r claimedJobRow) job() Job {
 	return Job{
 		ID: r.ID, ProjectID: r.ProjectID, DepositWalletID: r.DepositWalletID, WalletID: r.WalletID,
 		BlockchainID: r.BlockchainID, Address: r.Address, RoutingTag: r.RoutingTag,
-		Provider: r.Provider, Stream: r.Stream, Generation: r.Generation,
+		HistoryFloorPosition: r.HistoryFloorPosition,
+		Provider:             r.Provider, Stream: r.Stream, Generation: r.Generation,
 		FrozenUpperBoundary: Boundary(append([]byte(nil), r.FrozenUpperBoundary...)),
 		OpaqueCursor:        append(json.RawMessage(nil), r.OpaqueCursor...),
 		AllowlistRevision:   r.AllowlistRevision, AttemptCount: r.AttemptCount,
@@ -154,7 +156,8 @@ func (s *SQLStore) Claim(
 			FROM candidate, deposit_wallets AS deposit
 			WHERE job.id = candidate.id AND deposit.id = job.deposit_wallet_id
 			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
-				deposit.address, deposit.routing_tag, job.provider, job.stream,
+				deposit.address, deposit.routing_tag, deposit.history_floor_position,
+				job.provider, job.stream,
 				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
 				job.max_attempts, job.lease_owner, job.lease_acquired_at,
@@ -581,7 +584,8 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 			FROM candidate, deposit_wallets AS deposit
 			WHERE job.id = candidate.id AND deposit.id = job.deposit_wallet_id
 			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
-				deposit.address, deposit.routing_tag, job.provider, job.stream,
+				deposit.address, deposit.routing_tag, deposit.history_floor_position,
+				job.provider, job.stream,
 				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
 				job.max_attempts, ''::text AS lease_owner,
