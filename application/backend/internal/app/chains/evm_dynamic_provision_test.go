@@ -26,6 +26,10 @@ import (
 // only because the operator put a row in `blockchains`.
 const dynamicProvisionChainID int64 = 80002
 
+// dynamicProvisionSlip44 is the coin type this network's meta declares. It is the
+// value the signer binding must record and every later derivation must use.
+const dynamicProvisionSlip44 int64 = 60
+
 // TestADynamicEVMNetworkComposesThroughRealProvision closes the last
 // "reaches zero real Provision" gap in R0.
 //
@@ -117,6 +121,52 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		t.Fatalf("dynamic network carries %d signer bindings, want 1", bindings)
 	}
 
+	// R4 item 3: the binding must PRESERVE the configured custody identity and the
+	// SLIP-44 coin type, not merely exist. Every column below is what a later
+	// component reads to decide where this network's money is, and
+	// evm_dynamic.go:249 refuses a start whose binding disagrees with any of them —
+	// so a binding that recorded the wrong one would wedge the network on the next
+	// boot rather than at admission, on a row nothing else can rewrite.
+	var binding struct {
+		SignerProfile      string `gorm:"column:signer_profile"`
+		DerivationScheme   string `gorm:"column:derivation_scheme"`
+		CoinType           int64  `gorm:"column:coin_type"`
+		MainAddress        string `gorm:"column:main_address"`
+		MainDerivationPath string `gorm:"column:main_derivation_path"`
+	}
+	if err := db.Raw(`
+		SELECT signer_profile, derivation_scheme, coin_type, main_address,
+		       main_derivation_path
+		  FROM chain_signer_bindings WHERE blockchain_id = ?
+	`, blockchainID).Scan(&binding).Error; err != nil {
+		t.Fatalf("read the admitted signer binding: %v", err)
+	}
+	if binding.SignerProfile != "dynamic-provision-signer" {
+		t.Fatalf("signer profile = %q, want the catalog profile the meta named",
+			binding.SignerProfile)
+	}
+	if binding.DerivationScheme != "bip44" || binding.CoinType != dynamicProvisionSlip44 {
+		t.Fatalf("derivation = %s/coin %d, want bip44/%d: the coin type comes from the "+
+			"network's own DynamicEVMMetaV1.Slip44 and is what every later derivation "+
+			"uses", binding.DerivationScheme, binding.CoinType, dynamicProvisionSlip44)
+	}
+	if binding.MainDerivationPath != "m/44'/60'/0'/0/0" {
+		t.Fatalf("derivation path = %q, want m/44'/60'/0'/0/0", binding.MainDerivationPath)
+	}
+	// The identity half, and the reason this is a hardcoded address rather than a
+	// non-empty check. dynamicTestMnemonic is the published BIP-39 test vector
+	// "abandon ... about", whose address at m/44'/60'/0'/0/0 is this one. So the
+	// assertion proves the address was derived from the CONFIGURED mnemonic at the
+	// CONFIGURED coin type — an address derived from anything else, or at another
+	// index or coin type, is a different string. Nothing here fabricates a
+	// credential: the mnemonic reaches the runtime through the env var NAME the
+	// catalog holds, which is the production mechanism.
+	if binding.MainAddress != "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" {
+		t.Fatalf("main address = %q, want the test vector's m/44'/60'/0'/0/0 address; "+
+			"the custody identity recorded for this network is not the one the "+
+			"configured signer profile derives", binding.MainAddress)
+	}
+
 	// And it reaches a merchant: a provisioned network no capability names is not
 	// composed, whatever the identity row says.
 	published := 0
@@ -148,7 +198,7 @@ func seedDynamicMetaNetwork(
 		// hashes, and a dynamic chain has to name one here — the global
 		// ETHERSCAN_* settings cover built-ins only.
 		IndexerProfile: "dynamic-provision-indexer",
-		Slip44:         60, NativeDecimals: 18,
+		Slip44:         uint32(dynamicProvisionSlip44), NativeDecimals: 18,
 	})
 	if err != nil {
 		t.Fatalf("encode dynamic meta: %v", err)
