@@ -120,6 +120,26 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	if recipientSat <= 0 || len(recipientScript) == 0 {
 		return nil, 0, errors.New("a positive recipient amount and script are required")
 	}
+	// The recipient is held to ITS OWN script's dust limit, for the same reason
+	// the change below is: an output under the limit makes the WHOLE transaction
+	// unrelayable, so the node rejects a send that is otherwise perfectly formed.
+	//
+	// The limit is not one number — a witness output is cheaper to spend, so
+	// P2WPKH's 294 is little more than half P2PKH's 546 — which is why this asks
+	// txsize.DustLimit about this exact script rather than comparing against a
+	// constant. A threshold that happens to be right for one form is wrong for
+	// the other three.
+	//
+	// Refusing here rather than at broadcast is the point. By the time signing
+	// runs the coins are reserved and the intent is immutable, so a send that
+	// cannot relay costs an attempt and leaves an ambiguity to reconcile over an
+	// amount that was knowably unspendable before anything was signed.
+	if dust := txsize.DustLimit(recipientScript); recipientSat < dust {
+		return nil, 0, fmt.Errorf(
+			"recipient amount of %d sat is below the %d sat dust limit for its "+
+				"script, so the transaction would be rejected as dust",
+			recipientSat, dust)
+	}
 	if changeSat < 0 {
 		return nil, 0, fmt.Errorf("negative change amount %d", changeSat)
 	}

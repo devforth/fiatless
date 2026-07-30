@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fiatless/pkg/blockchains/bitcoin/address"
+	"fiatless/pkg/blockchains/bitcoin/txsize"
 	"fiatless/pkg/blockchains/kernel"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
@@ -419,5 +420,76 @@ func TestMissingCoinIsReportedNotPanicked(t *testing.T) {
 	err := proc.signSupportedInputs(tx, []Coin{coin})
 	if err == nil || !strings.Contains(err.Error(), "missing coin for input 1") {
 		t.Fatalf("want a named missing-coin error, got %v", err)
+	}
+}
+
+// TestARecipientBelowItsOwnDustLimitIsRefused covers the recipient-dust row of
+// R3's four-form matrix, which was the last one open.
+//
+// SignReservedInputs already refuses CHANGE below txsize.DustLimit(changeScript)
+// — per script, correctly, because the limit is not one number. It validated the
+// RECIPIENT only for being positive. So a withdrawal of 400 sat to a legacy
+// P2PKH address, whose limit is 546, was signed and returned as a valid
+// transaction.
+//
+// What that costs: the coins are already reserved and the intent is immutable by
+// the time signing happens, so the lane spends an attempt, broadcasts, and the
+// node rejects the whole transaction as dust. The withdrawal does not fail
+// cleanly — it becomes an ambiguity to reconcile over an amount that was
+// knowably unrelayable before anything was signed. Refusing here keeps the
+// failure at the one point where nothing has been spent.
+//
+// Every form is checked because the limit differs per form and a single-form
+// test cannot see that: witness outputs are cheaper to spend, so P2WPKH's limit
+// is roughly half P2PKH's, and a threshold that happens to be right for one is
+// wrong for the others.
+func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
+	for _, form := range []struct {
+		name     string
+		addrType address.BitcoinAddressType
+	}{
+		{"p2pkh", address.P2PKH},
+		{"p2sh", address.P2SH},
+		{"p2wpkh", address.P2WPKH},
+		{"p2tr", address.P2TR},
+	} {
+		t.Run(form.name, func(t *testing.T) {
+			recipientScript := scriptFor(t, fixedPriv(9), form.addrType)
+			limit := txsize.DustLimit(recipientScript)
+			if limit <= 0 {
+				t.Fatalf("fixture check: %s dust limit is %d", form.name, limit)
+			}
+			priv := fixedPriv(1)
+			coins := []Coin{{
+				OutPoint: wire.OutPoint{Hash: chainhash.Hash{7}, Index: 0},
+				Value:    btcutil.Amount(100_000),
+				PkScript: scriptFor(t, priv, address.P2WPKH),
+				PrivKey:  priv,
+			}}
+			proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2WPKH)
+
+			// One satoshi under this form's own limit: the amount that is legal
+			// arithmetic and an unrelayable transaction.
+			_, _, err := proc.SignReservedInputs(
+				coins, recipientScript, limit-1, nil, 0)
+			if err == nil {
+				t.Fatalf("signing a %d sat recipient output to a %s address was "+
+					"accepted, but that form's dust limit is %d — the node rejects "+
+					"the whole transaction and the reserved coins are spent on an "+
+					"attempt that could never relay", limit-1, form.name, limit)
+			}
+			if !strings.Contains(err.Error(), "dust") {
+				t.Fatalf("refusal %q does not name dust, so an operator cannot tell "+
+					"this from any other signing failure", err)
+			}
+
+			// And exactly at the limit it must be accepted: a guard that refuses
+			// legitimate payments is worse than none.
+			if _, _, err := proc.SignReservedInputs(
+				coins, recipientScript, limit, nil, 0); err != nil {
+				t.Fatalf("signing exactly at the %s dust limit (%d sat) was refused: "+
+					"%v", form.name, limit, err)
+			}
+		})
 	}
 }
