@@ -11,6 +11,7 @@ import (
 
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
@@ -186,5 +187,67 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	}
 	if identities != 0 {
 		t.Fatalf("the refused runtime wrote %d immutable identity rows", identities)
+	}
+}
+
+// TestSolanaPublishesNoCapabilityItHasNoPathFor pins G1 item 2's Solana half:
+// a capability stays FALSE until the positive path behind it exists.
+//
+// # Why a test rather than a comment
+//
+// Both of these are zero values, and a zero value is what an unfinished struct
+// literal produces. That has already gone wrong here in the other direction —
+// SPL WithdrawalEnabled was left unset, which made the whole SPL payout path
+// unreachable however the operator configured the chain, because admission ANDs
+// the runtime capability with the database flag and CreateQueuedWithdrawal is the
+// only writer of withdrawals rows. The same slip in the deposit direction is
+// worse: it advertises a deposit address that is guaranteed to reject the
+// payment.
+//
+// # The two falsehoods
+//
+// An SPL balance lives in an associated token account, which must exist and be
+// rent-funded before the mint's tokens can be transferred to it. Allocation
+// derives the owner address and stops, so no ATA is created for a deposit
+// wallet; a transfer to it fails at the cluster.
+//
+// Token-2022 is absent entirely rather than published false. Its transfer-fee
+// and transfer-hook extensions change what an observed amount MEANS, so a decoder
+// that treated it as SPL would credit the wrong number.
+//
+// When either path lands, this test is the thing that must be consciously
+// updated — which is the point. It is not asserting these will never be true; it
+// is asserting nobody turns them true by accident.
+func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
+	if err != nil {
+		t.Fatalf("provision testnet Solana: %v", err)
+	}
+
+	// The POSITIVE control first. Without it every assertion below is satisfied by
+	// a chain that published nothing at all, which is the failure this test would
+	// then hide rather than catch.
+	native := capabilityFor(t, chain, models.AssetStandardNative)
+	if !native.DepositEnabled {
+		t.Fatal("a composed Solana runtime advertises no native deposit; the " +
+			"assertions below would pass on a chain that published nothing")
+	}
+
+	spl := capabilityFor(t, chain, models.AssetStandardSolanaSPL)
+	if spl.DepositEnabled {
+		t.Error("Solana advertised an SPL deposit. No ATA is created for a deposit " +
+			"wallet, so the address is guaranteed to reject the payment. Publish this " +
+			"only once activation exists.")
+	}
+
+	for _, capability := range chain.PublicAssetCapabilities() {
+		if capability.Standard == models.AssetStandardSolanaToken2022 {
+			t.Errorf("Solana published a Token-2022 capability (%#v). Its transfer-fee "+
+				"and transfer-hook extensions change what an observed amount means, so "+
+				"it must stay ABSENT rather than published false until a decoder "+
+				"accounts for them.", capability)
+		}
 	}
 }

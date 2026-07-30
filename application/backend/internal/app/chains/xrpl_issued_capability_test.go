@@ -94,3 +94,57 @@ func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) 
 		t.Fatalf("an unprovisioned XRPL chain advertised %#v", capabilities)
 	}
 }
+
+// TestXRPLIssuedSweepStaysFalseWithAComposedLane is the case the test above
+// cannot make: it asserts issued sweeping is false while sweeping is OFF, which
+// any chain satisfies by publishing nothing.
+//
+// The question that matters is what a chain with a WORKING consolidation lane
+// says about an issued currency. XRPL sweeping consolidates XRP: an IOU balance
+// is a trust-line position, and moving one requires the destination to hold a
+// trust line for that exact currency and issuer. The lane has no such path, and
+// XRPLProfile refuses an issued asset key in a sweep policy at construction, so
+// there is no configuration in which this can legitimately become true today.
+//
+// Publishing it would tell a merchant their IOU balances are being swept to
+// treasury while they accumulate in deposit accounts indefinitely.
+func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), map[string]string{
+		"XRPL_SWEEP_ENABLED":       "true",
+		"XRPL_SWEEP_OWNER":         "xrpl-issued-capability-test",
+		"XRPL_SWEEP_POLICIES_JSON": xrplSweepTestPolicies,
+	})
+
+	// The POSITIVE control. If no lane composed, every assertion below passes for
+	// the wrong reason — which is exactly how the existing coverage stops short.
+	native := capabilityFor(t, chain, models.AssetStandardNative)
+	if !native.SweepEnabled {
+		// FATAL, not SKIP. A skip here would mean the issued assertions below
+		// stopped running the moment the lane stopped composing, and reported
+		// success while doing it — the precise shape of guard this codebase has
+		// been bitten by before. If this configuration ever stops composing a
+		// lane, that is the news.
+		t.Fatalf("XRPL_SWEEP_ENABLED=true composed no consolidation lane "+
+			"(worker=%v), so the issued assertions below would prove nothing",
+			chain.sweepWorker != nil)
+	}
+	if len(native.SweepAssetKeys) == 0 {
+		t.Fatal("the native sweep capability names no policy asset key")
+	}
+
+	issued := capabilityFor(t, chain, models.AssetStandardXRPLIssued)
+	if issued.SweepEnabled {
+		t.Error("XRPL advertised consolidation for an issued currency. Moving an IOU " +
+			"requires a trust line on the destination and the lane has no such path, " +
+			"so the balances would accumulate in deposit accounts while the merchant " +
+			"was told they were swept.")
+	}
+	for _, key := range issued.SweepAssetKeys {
+		if key != "native" {
+			t.Errorf("the issued capability names sweep asset key %q; XRPL sweeping "+
+				"consolidates XRP only", key)
+		}
+	}
+}
