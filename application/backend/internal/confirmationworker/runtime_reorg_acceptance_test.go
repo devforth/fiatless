@@ -26,6 +26,7 @@ import (
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 
 	solanago "github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/programs/system"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -428,10 +429,13 @@ func decodeHash(t *testing.T, hash string) []byte {
 
 // ── Solana ─────────────────────────────────────────────────────────────────
 
+// solanaRequiredConfirmations is the count the lane provisions.
+const solanaRequiredConfirmations = 1
+
 func solanaReorgConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
 		Enabled: true, Owner: owner,
-		RequiredConfirmations: 1, MaxReorgDepth: 16,
+		RequiredConfirmations: solanaRequiredConfirmations, MaxReorgDepth: 16,
 		ScannerPollInterval: time.Second, ScannerDrainTimeout: 10 * time.Second,
 		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute,
 		LiveDrainMaxSteps:        10,
@@ -452,11 +456,15 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 		rent            int64
 		fencePurposes   string
 		settlementRoles string
+		// compensations is how many settlement roots the landing generation had,
+		// and therefore how many reversal/re-debit pairs the resolution owes. The
+		// rent-bearing shape has three, which is the count a literal 2 got wrong.
+		compensations int
 	}{
-		{"native", false, 0, "network_fee,principal", "network_fee,principal"},
-		{"spl without rent", true, 0, "network_fee,principal", "network_fee,principal"},
+		{"native", false, 0, "network_fee,principal", "network_fee,principal", 2},
+		{"spl without rent", true, 0, "network_fee,principal", "network_fee,principal", 2},
 		{"spl with account rent", true, confirmationworker.DestinationRentLamports,
-			"account_rent,network_fee,principal", "network_fee,principal,rent"},
+			"account_rent,network_fee,principal", "network_fee,principal,rent", 3},
 	} {
 		for _, attempt := range reorgAttempts {
 			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
@@ -465,6 +473,7 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 				db := orphan.DB()
 				inclusion := readInclusion(t, db, orphan.TransactionID())
 
+				orphaned := readOrphanedTransaction(t, db, orphan.TransactionID())
 				node := newSolanaForkNode(t, inclusion)
 				bundle, err := solanaruntime.New(db, node, solanaruntime.Network{
 					BlockchainID: inclusion.BlockchainID,
@@ -483,6 +492,14 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 				confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
 					attempt.generation, lane.fencePurposes, lane.settlementRoles)
+
+				assertReverted(t, db, orphan.TransactionID())
+				node.reappear(t, orphaned, solanaRequiredConfirmations)
+				drainLiveAndConfirm(t, bundle.Tasks(), "solana", 4)
+				assertReconfirmed(t, db, orphan.TransactionID())
+
+				confirmationworker.AssertCanonicalReappearance(
+					t, db, orphan.WithdrawalID(), lane.compensations)
 			})
 		}
 	}
@@ -492,13 +509,15 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 // landed in. Only produced slots are listed by GetBlocks, which is how a node
 // distinguishes a real block from a slot whose leader missed its turn.
 type solanaForkNode struct {
-	genesis  solanago.Hash
-	ancestor uint64
-	forkFrom uint64
-	original *solanarpc.GetBlockResult
-	parent   solanago.Hash
-	forked   bool
-	head     uint64
+	genesis      solanago.Hash
+	reappearAt   uint64
+	reappearance *solanarpc.TransactionWithMeta
+	ancestor     uint64
+	forkFrom     uint64
+	original     *solanarpc.GetBlockResult
+	parent       solanago.Hash
+	forked       bool
+	head         uint64
 }
 
 func newSolanaForkNode(t *testing.T, inclusion inclusionCoordinates) *solanaForkNode {
@@ -553,10 +572,14 @@ func (n *solanaForkNode) blockAt(slot uint64) *solanarpc.GetBlockResult {
 		if slot > n.forkFrom {
 			previous = n.forkedHash(slot - 1)
 		}
-		return &solanarpc.GetBlockResult{
+		block := &solanarpc.GetBlockResult{
 			Blockhash: n.forkedHash(slot), PreviousBlockhash: previous,
 			BlockTime: &blockTime,
 		}
+		if n.reappearance != nil && slot == n.reappearAt {
+			block.Transactions = []solanarpc.TransactionWithMeta{*n.reappearance}
+		}
+		return block
 	default:
 		return nil
 	}
@@ -646,6 +669,7 @@ func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 			db := orphan.DB()
 			inclusion := readInclusion(t, db, orphan.TransactionID())
 
+			orphaned := readOrphanedTransaction(t, db, orphan.TransactionID())
 			node := newXRPLForkNode(inclusion)
 			server := httptest.NewServer(node)
 			t.Cleanup(server.Close)
@@ -669,6 +693,13 @@ func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 			confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
 				attempt.generation, "network_fee,principal", "network_fee,principal")
+
+			assertReverted(t, db, orphan.TransactionID())
+			node.reappear(t, orphaned)
+			drainLiveAndConfirm(t, bundle.Tasks(), "xrpl", 4)
+			assertReconfirmed(t, db, orphan.TransactionID())
+
+			confirmationworker.AssertCanonicalReappearance(t, db, orphan.WithdrawalID(), 2)
 		})
 	}
 }
@@ -678,14 +709,16 @@ func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 // real HTTP because the XRPL Source owns its own JSON-RPC client: there is no
 // node interface to stub.
 type xrplForkNode struct {
-	mutex       sync.Mutex
-	forkFrom    uint64
-	ancestor    string
-	original    string
-	forked      bool
-	head        uint64
-	networkID   uint32
-	grandparent string
+	mutex        sync.Mutex
+	reappearAt   uint64
+	reappearance string
+	forkFrom     uint64
+	ancestor     string
+	original     string
+	forked       bool
+	head         uint64
+	networkID    uint32
+	grandparent  string
 }
 
 func newXRPLForkNode(inclusion inclusionCoordinates) *xrplForkNode {
@@ -723,11 +756,48 @@ func (n *xrplForkNode) ledgerAt(position uint64) (hash, parent string, found boo
 		return n.ancestor, n.grandparent, true
 	case position == n.forkFrom && !n.forked:
 		return n.original, n.ancestor, true
-	case position == n.forkFrom && n.forked:
+	case n.forked && position == n.forkFrom:
 		return n.forkedHash(position), n.ancestor, true
+	case n.forked && position > n.forkFrom && position <= n.head:
+		return n.forkedHash(position), n.forkedHash(position - 1), true
 	default:
 		return "", "", false
 	}
+}
+
+// reappear re-validates the orphaned transaction in a ledger above the current
+// head. XRPL settles on validation, so one ledger above is already final.
+func (n *xrplForkNode) reappear(t *testing.T, orphaned orphanedTransaction) {
+	t.Helper()
+	n.mutex.Lock()
+	defer n.mutex.Unlock()
+	n.reappearAt = n.head + 1
+	// An AccountSet, deliberately NOT a Payment. The canonical writer refuses a
+	// re-import whose transaction ENVELOPE differs from the stored one — sender,
+	// recipient, fee, raw fee and success are hashed together — and the lane
+	// recorded no recipient. A Payment would carry a Destination, and the writer
+	// would reject the whole ledger with transaction_envelope_mismatch rather
+	// than resurrect the withdrawal.
+	n.reappearance = fmt.Sprintf(`{
+		"Account": %[1]q,
+		"Fee": %[2]q,
+		"TransactionType": "AccountSet",
+		"hash": %[3]q,
+		"metaData": {
+			"TransactionIndex": 0,
+			"TransactionResult": "tesSUCCESS",
+			"AffectedNodes": [
+				{"ModifiedNode": {
+					"LedgerEntryType": "AccountRoot",
+					"FinalFields": {"Account": %[1]q, "Balance": %[4]q},
+					"PreviousFields": {"Balance": "100000000"}
+				}}
+			]
+		}
+	}`, orphaned.Sender, strconv.FormatInt(orphaned.RawFee, 10),
+		rippledHash(orphaned.TxHash),
+		strconv.FormatInt(100_000_000-orphaned.RawFee, 10))
+	n.head = n.reappearAt
 }
 
 func (n *xrplForkNode) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -777,9 +847,16 @@ func (n *xrplForkNode) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 			"parent_hash":  parent,
 			"close_time":   time.Now().Add(-time.Minute).Unix() - rippleEpochOffset,
 			"closed":       true,
-			"transactions": []json.RawMessage{},
+			"transactions": n.transactionsAt(position),
 		},
 	}})
+}
+
+func (n *xrplForkNode) transactionsAt(position uint64) []json.RawMessage {
+	if n.reappearance == "" || position != n.reappearAt {
+		return []json.RawMessage{}
+	}
+	return []json.RawMessage{json.RawMessage(n.reappearance)}
 }
 
 // rippleEpochOffset converts the Ripple epoch to Unix seconds.
@@ -841,14 +918,14 @@ func assertReverted(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 	t.Helper()
 	var row struct {
-		State    string `gorm:"column:state"`
-		Current  int64  `gorm:"column:current_confirmation_count"`
-		Required int64  `gorm:"column:required_confirmation_count"`
-		Position int64  `gorm:"column:inclusion_position"`
-		Cursor   int64  `gorm:"column:cursor"`
-		Rows     int64  `gorm:"column:rows"`
-		EventPos int64  `gorm:"column:event_pos"`
-		EventSt  string `gorm:"column:event_status"`
+		State     string `gorm:"column:state"`
+		Current   int64  `gorm:"column:current_confirmation_count"`
+		Required  int64  `gorm:"column:required_confirmation_count"`
+		Position  int64  `gorm:"column:inclusion_position"`
+		Cursor    int64  `gorm:"column:cursor"`
+		Rows      int64  `gorm:"column:rows"`
+		EventPos  int64  `gorm:"column:event_pos"`
+		Canonical int64  `gorm:"column:canonical_events"`
 	}
 	if err := db.Raw(`
 		SELECT transaction.state,
@@ -863,12 +940,12 @@ func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 		       (SELECT count(*) FROM chain_transactions other
 		         WHERE other.blockchain_id = transaction.blockchain_id
 		           AND other.tx_hash = transaction.tx_hash) AS rows,
-		       coalesce((SELECT event.block_position FROM chain_events event
-		         WHERE event.chain_transaction_id = transaction.id LIMIT 1), -1)
-		           AS event_pos,
-		       coalesce((SELECT event.status::text FROM chain_events event
-		         WHERE event.chain_transaction_id = transaction.id LIMIT 1), 'none')
-		           AS event_status
+		       coalesce((SELECT max(event.block_position) FROM chain_events event
+		         WHERE event.chain_transaction_id = transaction.id), -1) AS event_pos,
+		       (SELECT count(*) FROM chain_events event
+		         WHERE event.chain_transaction_id = transaction.id
+		           AND event.block_position = transaction.inclusion_position
+		           AND event.status = 'canonical') AS canonical_events
 		  FROM chain_transactions transaction WHERE transaction.id = ?
 	`, transactionID).Scan(&row).Error; err != nil {
 		t.Fatalf("read the reappeared transaction: %v", err)
@@ -883,8 +960,13 @@ func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 		t.Fatalf("the reappearance produced %d transaction rows for one hash: %+v",
 			row.Rows, row)
 	}
-	if row.EventSt != "canonical" {
-		t.Fatalf("the reappeared event is %q, not canonical: %+v", row.EventSt, row)
+	// At least one event at the NEW inclusion. Not "some event of this
+	// transaction": on a family whose decoder keys its event differently from
+	// the lane fixture the old orphaned event survives beside the new one, and
+	// reading either at random would make this assertion a coin toss.
+	if row.Canonical < 1 {
+		t.Fatalf("the reappeared transaction has no canonical event at its own "+
+			"inclusion: %+v", row)
 	}
 }
 
@@ -897,4 +979,66 @@ func drainLiveAndConfirm(t *testing.T, scheduled []tasks.Task, family string, ro
 		runLiveTask(t, scheduled, "canonical-"+family+"-live")
 		runLiveTask(t, scheduled, "canonical-"+family+"-confirmation")
 	}
+}
+
+// ── re-mining a Solana transaction ─────────────────────────────────────────
+
+// reappear mines the orphaned transaction again above the current head.
+//
+// It is a self-transfer of zero lamports, so every account's delta is zero once
+// the fee is added back into account 0's — which means the decoder emits the fee
+// event and nothing else, under the SAME event key and effect key the lane
+// recorded. A transaction that actually moved lamports would emit a second
+// event the original never had, and the old orphaned one would survive beside
+// the new one instead of being carried forward.
+func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, depth uint64) {
+	t.Helper()
+	payer, err := solanago.PublicKeyFromBase58(orphaned.Sender)
+	if err != nil {
+		t.Fatalf("decode the Solana fee payer %q: %v", orphaned.Sender, err)
+	}
+	transaction, err := solanago.NewTransaction(
+		[]solanago.Instruction{system.NewTransferInstruction(0, payer, payer).Build()},
+		solanaHash(t, "0x"+strings.Repeat("11", 32)),
+		solanago.TransactionPayer(payer),
+	)
+	if err != nil {
+		t.Fatalf("build the re-mined Solana transaction: %v", err)
+	}
+	transaction.Signatures = []solanago.Signature{solanaSignature(t, orphaned.TxHash)}
+	raw, err := transaction.MarshalBinary()
+	if err != nil {
+		t.Fatalf("encode the re-mined Solana transaction: %v", err)
+	}
+
+	const payerStart = 10_000_000_000
+	fee := uint64(orphaned.RawFee)
+	balances := make([]uint64, len(transaction.Message.AccountKeys))
+	post := make([]uint64, len(balances))
+	for index := range balances {
+		balances[index], post[index] = 1, 1
+	}
+	balances[0], post[0] = payerStart, payerStart-fee
+
+	n.reappearAt = n.head + 1
+	n.reappearance = &solanarpc.TransactionWithMeta{
+		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw),
+		Meta: &solanarpc.TransactionMeta{
+			Fee: fee, PreBalances: balances, PostBalances: post,
+		},
+	}
+	n.head = n.reappearAt + depth
+}
+
+// solanaSignature reads the 64 bytes back out of the 0x-hex spelling the lane
+// stored, which is what makes the re-mined transaction the same transaction.
+func solanaSignature(t *testing.T, hash string) solanago.Signature {
+	t.Helper()
+	raw, err := hex.DecodeString(strings.TrimPrefix(hash, "0x"))
+	if err != nil || len(raw) != 64 {
+		t.Fatalf("Solana tx hash %q is not 64 hex bytes: %v", hash, err)
+	}
+	var signature solanago.Signature
+	copy(signature[:], raw)
+	return signature
 }
