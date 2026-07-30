@@ -1075,3 +1075,45 @@ func TestConfigUsesPostJuly2026EtherscanPageCap(t *testing.T) {
 		t.Fatalf("config defaults = %+v, %v", config, err)
 	}
 }
+
+// TestAnUnprovableTerminalVerifierFailsPermanently.
+//
+// The adapter already treats a verifier that cannot ANSWER as retryable, which is
+// right for a provider that is briefly unreachable. It is wrong for a verifier
+// that can never answer: retrying asks the same provider the same unanswerable
+// question forever, the job stays 'running', and an activation that never
+// resolves never reaches an operator either. That is the silent-lane shape this
+// codebase keeps being bitten by — a lane doing nothing looks exactly like a lane
+// with nothing to do.
+//
+// 'failed' is both the truthful answer and the operable one: it is the status the
+// resume command accepts, so an operator who configures a verifier with a real
+// indexed-through contract can restart the job.
+func TestAnUnprovableTerminalVerifierFailsPermanently(t *testing.T) {
+	chain := newNodeChain(t)
+	unprovable, err := NewUnprovableTerminalVerifier(
+		"provider_boundary_block", "it proves block availability, not index completeness")
+	if err != nil {
+		t.Fatalf("build the unprovable verifier: %v", err)
+	}
+	adapter, _ := testAdapterWithVerifier(
+		t, chain, StreamTxList, 10, nativeSnapshot(), unprovable,
+		func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, "[]") },
+	)
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
+	if err == nil {
+		t.Fatalf("an unprovable verifier completed page %+v", page)
+	}
+	safe := safeFailure(t, err)
+	if safe.Retryable {
+		t.Fatalf("failure is retryable (%+v); the job would ask the same "+
+			"unanswerable question forever and sit at 'running'", safe)
+	}
+	if safe.Code != "history_evm_terminal_coverage_unprovable" {
+		t.Fatalf("failure code = %q, want history_evm_terminal_coverage_unprovable "+
+			"— an operator who cannot tell this apart from a transient provider "+
+			"outage will retry instead of configuring a verifier that can answer",
+			safe.Code)
+	}
+}

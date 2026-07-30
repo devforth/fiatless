@@ -1133,7 +1133,8 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 		if err != nil {
 			return nil, err
 		}
-		verifier, err := selectCanonicalTerminalVerifier(c.cfg.CanonicalTerminalVerifier, history)
+		verifier, err := selectCanonicalTerminalVerifier(
+			c.cfg.CanonicalTerminalVerifier, history, c.cfg.Mode)
 		if err != nil {
 			return nil, fmt.Errorf("canonical EVM chain %d: %w", chainID, err)
 		}
@@ -1238,11 +1239,41 @@ func (c *evmChain) canonicalRuntimeConfig() evmruntime.Config {
 // reserves for a mainnet ADR, and the only shipped verifier
 // (provider_boundary_block) proves boundary-block availability, not index
 // completeness. It must therefore be an explicit, deliberate opt-in.
-func selectCanonicalTerminalVerifier(kind string, client historyevm.BoundaryBlockClient) (historyevm.TerminalVerifier, error) {
+func selectCanonicalTerminalVerifier(
+	kind string, client historyevm.BoundaryBlockClient, mode config.Mode,
+) (historyevm.TerminalVerifier, error) {
 	switch strings.TrimSpace(kind) {
 	case "":
 		return nil, errors.New("EVM_CANONICAL_ENABLED requires an explicit EVM_CANONICAL_TERMINAL_VERIFIER; refusing to mark history terminal without an operator-approved verifier")
 	case "provider_boundary_block":
+		// ON MAINNET THIS VERIFIER MAY NOT CERTIFY COMPLETION.
+		//
+		// It proves the provider can serve the exact frozen boundary block. It does
+		// not prove the provider's account or logs index is complete through that
+		// block, and those are different claims. Marking a wallet's history
+		// 'completed' asserts the second one — and nothing ever re-runs a completed
+		// wallet, so a deposit the index silently omitted is missed permanently
+		// rather than late.
+		//
+		// No Etherscan-shaped API can close that gap: the indexer answers WHICH
+		// transactions exist and the node only reconstructs the ones it named, so
+		// the omission is invisible from both sides. Proving it would mean scanning
+		// StartBlock..H through the node, which is the work the provider exists to
+		// avoid.
+		//
+		// So mainnet gets the honest outcome the plan asks for rather than a
+		// convenient one: the activation never becomes complete, and its wallet
+		// lands in operator attention. This costs nothing today beyond truth —
+		// history completion is read only by the consolidation lane, which mainnet
+		// already refuses, and never by deposit or withdrawal.
+		if mode == config.ModeMainnet {
+			return historyevm.NewUnprovableTerminalVerifier(
+				"provider_boundary_block",
+				"it proves the provider can serve the frozen boundary block, not that "+
+					"the account or logs index is complete through it; configure a "+
+					"verifier with a real indexed-through contract before completing "+
+					"mainnet history")
+		}
 		return historyevm.NewProviderBoundaryBlockVerifier(client)
 	default:
 		return nil, fmt.Errorf("unknown EVM_CANONICAL_TERMINAL_VERIFIER %q", kind)

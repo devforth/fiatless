@@ -188,6 +188,19 @@ func (a *Adapter) verifyTerminal(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
+		// PERMANENT, not retryable. "The provider is briefly unreachable" and
+		// "this verifier can never answer the question" both stop a job here, but
+		// only one of them is worth asking again. Retrying the second forever is
+		// how an activation sits at 'running' indefinitely while looking healthy —
+		// and history that never resolves is history that never gets an operator's
+		// attention either.
+		//
+		// The wallet lands in 'failed', which is the truthful answer and also the
+		// operable one: it is the status the resume command accepts, so an operator
+		// who configures a verifier that CAN prove the range can restart the job.
+		if errors.Is(err, ErrTerminalCoverageUnprovable) {
+			return permanentFailure("history_evm_terminal_coverage_unprovable", err)
+		}
 		return retryableFailure("history_evm_terminal_evidence_unavailable", err)
 	}
 	return nil
@@ -220,4 +233,52 @@ func validateTerminalEvidence(
 		return errors.New("terminal evidence block hash does not match frozen boundary")
 	}
 	return nil
+}
+
+// ErrTerminalCoverageUnprovable marks a verifier that cannot prove what marking
+// history terminal asserts. It is a PERMANENT condition, not a transient one:
+// retrying asks the same provider the same unanswerable question forever, and a
+// lane that retries forever is indistinguishable from a lane with nothing to do.
+var ErrTerminalCoverageUnprovable = errors.New(
+	"terminal coverage cannot be proven by the configured verifier")
+
+// unprovableTerminalVerifier refuses every certification, with the reason.
+//
+// # Why this exists rather than simply having no verifier
+//
+// A nil verifier already fails closed, but it fails RETRYABLY and says only that
+// none is configured — which reads as a misconfiguration an operator should fix
+// by setting one. This is the opposite situation: a verifier IS configured, it
+// works, and what it proves is not what completion claims. The distinction has to
+// survive into the failure an operator reads, or they will "fix" it by
+// configuring the very verifier that is insufficient.
+type unprovableTerminalVerifier struct {
+	name   string
+	reason string
+}
+
+// NewUnprovableTerminalVerifier builds a verifier that permanently refuses.
+//
+// The name is carried through so the failure names the verifier that was
+// selected, not a generic one: an operator has to be able to tell WHICH of their
+// choices cannot certify the range they asked for.
+func NewUnprovableTerminalVerifier(name, reason string) (TerminalVerifier, error) {
+	if !validTerminalVerifierName(name) || strings.TrimSpace(reason) == "" {
+		return nil, errors.New("an unprovable terminal verifier requires a valid name and a reason")
+	}
+	return &unprovableTerminalVerifier{name: name, reason: reason}, nil
+}
+
+func (v *unprovableTerminalVerifier) Name() string { return v.name }
+
+func (v *unprovableTerminalVerifier) VerifyTerminal(
+	ctx context.Context, request TerminalVerificationRequest,
+) (TerminalEvidence, error) {
+	if err := ctx.Err(); err != nil {
+		return TerminalEvidence{}, err
+	}
+	return TerminalEvidence{}, fmt.Errorf(
+		"%w: %s cannot prove that %s is indexed through block %d on chain %d — %s",
+		ErrTerminalCoverageUnprovable, v.name, request.Stream,
+		request.FrozenPosition, request.ChainID, v.reason)
 }
