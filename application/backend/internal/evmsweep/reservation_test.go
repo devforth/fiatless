@@ -6,7 +6,9 @@ import (
 
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
+	"fiatless/internal/testutil"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -75,4 +77,66 @@ func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCollapsedNativeReservationRefusesAnInvalidNetwork covers the generic
+// reserveLatestNativePlan body all three ReserveLatest{Tron,Solana,XRPL}
+// NativePlan entrypoints now share. Each one used to check its own network
+// inline and return (zero, false, nil) on refusal -- identical to an empty
+// queue. A caller had no way to ask "was this refused, or was there nothing
+// to do" without parsing an error string.
+//
+// It exercises the real, exported entrypoints rather than the unexported
+// generic function directly: the collapse binds each chain's network into
+// its own closures at the call site (see ReserveLatestTronNativePlan and
+// its Solana/XRPL twins), so there is no way to hand the shared body a
+// network of the wrong chain's type in the first place -- that mismatch is
+// caught at compile time, not at run time.
+func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	store := &Store{db: db}
+	// The request is shaped validly so the ONLY reason any of these three
+	// calls can fail is the zero-value network each one is given.
+	request := ReservePlanRequest{
+		ItemID:           uuid.New(),
+		ObservationID:    uuid.New(),
+		ReservationToken: uuid.New(),
+		ReservedBy:       "test-suite",
+	}
+
+	t.Run("tron", func(t *testing.T) {
+		_, found, err := store.ReserveLatestTronNativePlan(
+			t.Context(), request, TronPlanningNetwork{},
+		)
+		if found {
+			t.Fatal("an invalid Tron network produced a reservation")
+		}
+		if !errors.Is(err, ErrInvalidReservationNetwork) {
+			t.Fatalf("got %v, want ErrInvalidReservationNetwork — a nil or "+
+				"unidentified error here is the old behaviour, where a refused "+
+				"network was indistinguishable from a lane with no work", err)
+		}
+	})
+	t.Run("solana", func(t *testing.T) {
+		_, found, err := store.ReserveLatestSolanaNativePlan(
+			t.Context(), request, SolanaPlanningNetwork{},
+		)
+		if found {
+			t.Fatal("an invalid Solana network produced a reservation")
+		}
+		if !errors.Is(err, ErrInvalidReservationNetwork) {
+			t.Fatalf("got %v, want ErrInvalidReservationNetwork", err)
+		}
+	})
+	t.Run("xrpl", func(t *testing.T) {
+		_, found, err := store.ReserveLatestXRPLNativePlan(
+			t.Context(), request, XRPLPlanningNetwork{},
+		)
+		if found {
+			t.Fatal("an invalid XRPL network produced a reservation")
+		}
+		if !errors.Is(err, ErrInvalidReservationNetwork) {
+			t.Fatalf("got %v, want ErrInvalidReservationNetwork", err)
+		}
+	})
 }

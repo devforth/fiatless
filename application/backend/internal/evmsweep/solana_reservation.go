@@ -13,10 +13,10 @@ import (
 // ReserveLatestSolanaNativePlan fixes one SOL consolidation plan and takes its
 // fee hold.
 //
-// It reuses every durable step the EVM and Tron paths use: the same replay
-// loader, the same session lock, the same address-lane mutex, the same account
-// lock, the same freshness revalidation and the same insert. Three things
-// differ:
+// It shares reserveLatestNativePlan with its Tron and XRPL twins, which reuses
+// every durable step the EVM path above uses: the same replay loader, the same
+// session lock, the same address-lane mutex, the same account lock, the same
+// freshness revalidation and the same insert. Three things differ:
 //
 //  1. the plan is built by PlanSolanaNativeLeg, whose amount does not subtract
 //     the fee, because the treasury pays it;
@@ -40,129 +40,19 @@ func (s *Store) ReserveLatestSolanaNativePlan(
 	request ReservePlanRequest,
 	network SolanaPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || s == nil || s.db == nil || ctx == nil ||
-		!validSolanaReservationNetwork(network) {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid Solana native sweep reservation request")
-	}
-
-	reservation, found, err := s.findNativeReservation(
-		ctx, request, network.blockchainID, 0,
+	return reserveLatestNativePlan[nativePlanClaim](
+		s, ctx, request, network.blockchainID, SolanaProfile,
+		func() bool { return validSolanaReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepNativePlan, bool, error) {
+			return s.PlanSolanaNativeLeg(ctx, itemID, observationID, network)
+		},
+		s.prepareNativePlan,
+		func(plan models.EVMSweepNativePlan, claim nativePlanClaim) bool {
+			return validSolanaNativePlan(plan, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, _, err := s.PlanSolanaNativeLeg(
-		ctx, request.ItemID, request.ObservationID, network,
-	)
-	if err != nil {
-		// The plan may have committed and the error arrived afterwards. Look for
-		// the reservation before reporting a failure: reporting one that already
-		// succeeded would strand the hold.
-		if reservation, found, replayErr := s.findNativeReservation(
-			ctx, request, network.blockchainID, 0,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadNativeReservation(
-			tx, request, network.blockchainID, 0, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareNativePlan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil ||
-			persisted.Outcome != models.EVMSweepNativePlanOutcomeTransfer ||
-			!sameNativePlanEvidence(*persisted, plan) ||
-			!samePlanningEvidenceTimes(
-				persisted.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := nativePlanQuoteFreshness(*persisted, claim); err != nil {
-			return err
-		}
-		if !validSolanaNativePlan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		addresses, err := reservationAddresses(
-			tx, plan.BlockchainID, []string{plan.SourceAddress},
-		)
-		if err != nil {
-			return err
-		}
-		// The address-lane mutex. Migration 86 made acquire_evm_address_lane_lock
-		// admit this namespace; before it, every Solana reservation aborted with
-		// 23514 'address lane does not support namespace solana', which reads as a
-		// validation bug rather than as "this chain was never admitted".
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(tx, session, plan.ChainAssetID)
-		if err != nil {
-			return err
-		}
-		amount, err := reservationDisplayAmount(plan.MaximumFeeAtomic, account.Decimals)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateNativeReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertNativeFeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadNativeReservation(
-			tx, request, network.blockchainID, 0, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		// Freshness is revalidated a second time, after the write. The quote was
-		// taken before any of these locks existed, so the only moment its age is
-		// authoritative is the moment the transaction is about to commit.
-		if err := revalidateNativeReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 // ReserveLatestSolanaSPLPlan fixes one SPL consolidation plan and takes the hold

@@ -31,6 +31,18 @@ var (
 	ErrReservationConflict = errors.New(
 		"EVM sweep fee reservation conflicts with persisted evidence",
 	)
+	// ErrInvalidReservationNetwork reports that a native-plan reservation was
+	// asked to run against a network that fails its own chain's admission
+	// check (a nil node, an unrecognised provider, a reference or policy
+	// digest that does not match the chain's shape). Before this sentinel
+	// existed, each chain's entrypoint refused inline and returned a plain,
+	// unidentified error alongside found=false -- indistinguishable, to a
+	// caller using errors.Is, from any other failure folded into the same
+	// guard clause. Declared beside ErrReservationConflict so a refused
+	// network has one identity a caller can match on.
+	ErrInvalidReservationNetwork = errors.New(
+		"EVM sweep native reservation network is invalid",
+	)
 	ErrAddressLaneBusy       = errors.New("EVM address lane is already active")
 	ErrSessionNotCancellable = errors.New("EVM sweep session cannot be cancelled before signing")
 	ErrCancellationConflict  = errors.New("EVM sweep cancellation conflicts with persisted evidence")
@@ -362,6 +374,178 @@ func (s *Store) ReserveLatestERC20Plan(
 			return ErrReservationConflict
 		}
 		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
+			return err
+		}
+		reserved = persistedReservation
+		return nil
+	})
+	return reserved, replayed, normalizeReservationError(err)
+}
+
+// nativePlanClaimant is satisfied by every claim a native-plan reservation
+// prepares under lock, and projects it to the base evidence the shared
+// freshness checks below were written against.
+//
+// nativePlanClaim (Tron and Solana's prepareNativePlan) satisfies it
+// trivially. xrplPlanClaim (XRPL's prepareXRPLNativePlan) widens the claim
+// with the account-reserve evidence validXRPLNativePlan needs and satisfies
+// it by projecting back to the embedded nativePlanClaim -- Go does not
+// convert a wider struct to an embedded field's type on its own, so without
+// this the generic body below could not call nativePlanQuoteFreshness or
+// revalidateNativeReservationFreshness, both of which take a concrete
+// nativePlanClaim.
+type nativePlanClaimant interface {
+	baseNativePlanClaim() nativePlanClaim
+}
+
+func (c nativePlanClaim) baseNativePlanClaim() nativePlanClaim { return c }
+
+// nativePlanPreparer prepares a fresh, lock-scoped claim for one native-plan
+// reservation attempt. s.prepareNativePlan and s.prepareXRPLNativePlan both
+// already satisfy it.
+type nativePlanPreparer[C nativePlanClaimant] func(
+	tx *gorm.DB, itemID, observationID uuid.UUID, update bool,
+) (C, *models.EVMSweepNativePlan, error)
+
+// reserveLatestNativePlan is the durable body ReserveLatestTronNativePlan,
+// ReserveLatestSolanaNativePlan and ReserveLatestXRPLNativePlan share: the
+// same replay loader, the same session lock, the same address-lane mutex,
+// the same account lock, the same freshness revalidation and the same
+// insert that ReserveLatestNativePlan (the EVM path, above -- not folded in
+// here, since EVM's claim, planner and validator already differ from these
+// three in the same shape Task 7 has yet to resolve) also uses.
+//
+// A chain contributes four functions: is this network admitted, how is a
+// plan quoted, how is a fresh claim prepared under lock, and how is a
+// persisted plan validated against it. Each closure already has its
+// network bound in by ReserveLatestTronNativePlan and its two twins, so
+// this function never needs to know which chain's network struct produced
+// it -- only C, the shape of the claim prepare hands back, varies, and only
+// because XRPL's reserve rule needs evidence Tron and Solana do not.
+func reserveLatestNativePlan[C nativePlanClaimant](
+	s *Store,
+	ctx context.Context,
+	request ReservePlanRequest,
+	blockchainID uuid.UUID,
+	profile ProtocolProfile,
+	validNetwork func() bool,
+	buildPlan func(
+		ctx context.Context, itemID, observationID uuid.UUID,
+	) (models.EVMSweepNativePlan, bool, error),
+	prepare nativePlanPreparer[C],
+	validate func(models.EVMSweepNativePlan, C) bool,
+) (EVMSweepFeeReservation, bool, error) {
+	request, err := normalizeReservePlanRequest(request)
+	if err != nil || s == nil || s.db == nil || ctx == nil {
+		return EVMSweepFeeReservation{}, false, fmt.Errorf(
+			"invalid %s native sweep reservation request", profile.Namespace,
+		)
+	}
+	if !validNetwork() {
+		return EVMSweepFeeReservation{}, false, ErrInvalidReservationNetwork
+	}
+
+	reservation, found, err := s.findNativeReservation(ctx, request, blockchainID, 0)
+	if err != nil || found {
+		return reservation, found, err
+	}
+
+	plan, _, err := buildPlan(ctx, request.ItemID, request.ObservationID)
+	if err != nil {
+		// The plan may have committed and the error arrived afterwards. Look for
+		// the reservation before reporting a failure: reporting one that already
+		// succeeded would strand the hold.
+		if reservation, found, replayErr := s.findNativeReservation(
+			ctx, request, blockchainID, 0,
+		); replayErr != nil || found {
+			return reservation, found, replayErr
+		}
+		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
+	}
+	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
+		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
+	}
+
+	var reserved EVMSweepFeeReservation
+	var replayed bool
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		session, err := lockReservationSessionForItem(tx, request.ItemID)
+		if err != nil {
+			return err
+		}
+		if existing, exists, replayErr := loadNativeReservation(
+			tx, request, blockchainID, 0, true,
+		); replayErr != nil || exists {
+			reserved, replayed = existing, exists
+			return replayErr
+		}
+		if session.Status != models.EVMSweepSessionStatusPlanned {
+			return ErrNoReservablePlan
+		}
+
+		claim, persisted, err := prepare(tx, request.ItemID, request.ObservationID, true)
+		if err != nil {
+			return err
+		}
+		base := claim.baseNativePlanClaim()
+		if !sameNativeObservationSession(session.planningSession(), base.Session) ||
+			persisted == nil ||
+			persisted.Outcome != models.EVMSweepNativePlanOutcomeTransfer ||
+			!sameNativePlanEvidence(*persisted, plan) ||
+			!samePlanningEvidenceTimes(
+				persisted.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
+				persisted.PlannedAt, plan.PlannedAt,
+			) {
+			return ErrReservationConflict
+		}
+		if err := nativePlanQuoteFreshness(*persisted, base); err != nil {
+			return err
+		}
+		if !validate(*persisted, claim) {
+			return ErrReservationConflict
+		}
+
+		addresses, err := reservationAddresses(
+			tx, plan.BlockchainID, []string{plan.SourceAddress},
+		)
+		if err != nil {
+			return err
+		}
+		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
+			return err
+		}
+		account, err := lockNativeReservationAccount(tx, session, plan.ChainAssetID)
+		if err != nil {
+			return err
+		}
+		amount, err := reservationDisplayAmount(plan.MaximumFeeAtomic, account.Decimals)
+		if err != nil {
+			return ErrReservationConflict
+		}
+		if err := revalidateNativeReservationFreshness(tx, &base, *persisted); err != nil {
+			return err
+		}
+		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
+			return err
+		}
+		if err := insertNativeFeeReservation(
+			tx, request, session, account.ID, plan, amount,
+		); err != nil {
+			return err
+		}
+		persistedReservation, exists, err := loadNativeReservation(
+			tx, request, blockchainID, 0, false,
+		)
+		if err != nil {
+			return err
+		}
+		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
+			return ErrReservationConflict
+		}
+		// Freshness is revalidated a second time, after the write. The quote was
+		// taken before any of these locks existed, so the only moment its age is
+		// authoritative is the moment the transaction is about to commit.
+		if err := revalidateNativeReservationFreshness(tx, &base, *persisted); err != nil {
 			return err
 		}
 		reserved = persistedReservation

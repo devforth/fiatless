@@ -2,18 +2,29 @@ package evmsweep
 
 import (
 	"context"
-	"errors"
 
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
+
+// baseNativePlanClaim projects an XRPL claim to the base evidence
+// reserveLatestNativePlan's shared freshness checks were written against.
+//
+// xrplPlanClaim widens nativePlanClaim with the account-reserve evidence
+// validXRPLNativePlan needs (ReserveDrops, RetainWithReserve) -- see
+// prepareXRPLNativePlan. Go does not convert that wider struct to its
+// embedded field's type on assignment, so this is what lets
+// reserveLatestNativePlan hand the claim to nativePlanQuoteFreshness and
+// revalidateNativeReservationFreshness, both of which take a concrete
+// nativePlanClaim, without knowing XRPL widened it.
+func (c xrplPlanClaim) baseNativePlanClaim() nativePlanClaim { return c.nativePlanClaim }
 
 // ReserveLatestXRPLNativePlan fixes one XRP consolidation plan and takes its fee
 // hold.
 //
-// It reuses every durable step the other three families use: the same replay
+// It shares reserveLatestNativePlan with its Tron and Solana twins, which
+// reuses every durable step the other three families use: the same replay
 // loader, the same session lock, the same address-lane mutex, the same account
 // lock, the same freshness revalidation and the same insert. Three things
 // differ:
@@ -26,6 +37,11 @@ import (
 //     rather than as an unsupported fee model;
 //  3. the replay fence is 0, i.e. absent, and sameReplayFence treats 0 and NULL
 //     as the same absence while refusing a stored 0.
+//
+// It ALSO prepares its claim through prepareXRPLNativePlan rather than
+// prepareNativePlan directly, because validXRPLNativePlan's reserve check
+// needs evidence (ReserveDrops, RetainWithReserve) neither Tron's nor
+// Solana's validator uses -- see baseNativePlanClaim.
 //
 // # The lane mutex takes the DEPOSIT address only
 //
@@ -43,133 +59,19 @@ func (s *Store) ReserveLatestXRPLNativePlan(
 	request ReservePlanRequest,
 	network XRPLPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || s == nil || s.db == nil || ctx == nil ||
-		!validXRPLReservationNetwork(network) {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid XRPL native sweep reservation request")
-	}
-
-	reservation, found, err := s.findNativeReservation(
-		ctx, request, network.blockchainID, 0,
+	return reserveLatestNativePlan[xrplPlanClaim](
+		s, ctx, request, network.blockchainID, XRPLProfile,
+		func() bool { return validXRPLReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepNativePlan, bool, error) {
+			return s.PlanXRPLNativeLeg(ctx, itemID, observationID, network)
+		},
+		s.prepareXRPLNativePlan,
+		func(plan models.EVMSweepNativePlan, claim xrplPlanClaim) bool {
+			return validXRPLNativePlan(plan, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, _, err := s.PlanXRPLNativeLeg(
-		ctx, request.ItemID, request.ObservationID, network,
-	)
-	if err != nil {
-		// The plan may have committed and the error arrived afterwards. Look for
-		// the reservation before reporting a failure: reporting one that already
-		// succeeded would strand the hold.
-		if reservation, found, replayErr := s.findNativeReservation(
-			ctx, request, network.blockchainID, 0,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadNativeReservation(
-			tx, request, network.blockchainID, 0, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareXRPLNativePlan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil ||
-			persisted.Outcome != models.EVMSweepNativePlanOutcomeTransfer ||
-			!sameNativePlanEvidence(*persisted, plan) ||
-			!samePlanningEvidenceTimes(
-				persisted.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := nativePlanQuoteFreshness(*persisted, claim.nativePlanClaim); err != nil {
-			return err
-		}
-		if !validXRPLNativePlan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		addresses, err := reservationAddresses(
-			tx, plan.BlockchainID, []string{plan.SourceAddress},
-		)
-		if err != nil {
-			return err
-		}
-		// The address-lane mutex. Migration 102 made acquire_evm_address_lane_lock
-		// admit this namespace; before it, every XRPL reservation aborted with
-		// 23514 'address lane does not support namespace xrpl', which reads as a
-		// validation bug rather than as "this chain was never admitted".
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(tx, session, plan.ChainAssetID)
-		if err != nil {
-			return err
-		}
-		amount, err := reservationDisplayAmount(plan.MaximumFeeAtomic, account.Decimals)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateNativeReservationFreshness(
-			tx, &claim.nativePlanClaim, *persisted,
-		); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertNativeFeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadNativeReservation(
-			tx, request, network.blockchainID, 0, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		// Freshness is revalidated a second time, after the write. The quote was
-		// taken before any of these locks existed, so the only moment its age is
-		// authoritative is the moment the transaction is about to commit.
-		if err := revalidateNativeReservationFreshness(
-			tx, &claim.nativePlanClaim, *persisted,
-		); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 // xrplSweepReservationSalt makes a reservation command a function of its item,
