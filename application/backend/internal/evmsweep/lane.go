@@ -363,8 +363,9 @@ func (w *SweepWorker) QueueSessions(ctx context.Context) error {
 // what decides that, and a selector that stopped matching would leave every
 // other sweep test green while the lane silently swept each asset once.
 //
-// Tron, Solana and XRPL keep their own opener on chainSweepWorker because each
-// lane sweeps its own asset standards; all four openers close finished sessions
+// Tron, Solana and XRPL share ONE opener, chainSweepWorker.QueueSessions,
+// which selects candidates by its lane's Standards() instead of the
+// evmSweepStandards this one pins. Both openers close finished sessions
 // through the same CompleteFinishedSessions call, so no lane can sweep an
 // address once and never again.
 func (s *Store) QueueDueEVMSessions(
