@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -102,45 +103,25 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	session := config.SessionPollInterval
-	planning := config.PlanningPollInterval
-	reserve := config.ReservePollInterval
-	broadcast := config.BroadcastPollInterval
-	settlement := config.SettlementPollInterval
-	recovery := config.RecoveryPollInterval
+	return sweepTasks("solana", solanaLaneWorker{w}, WorkerConfig{
+		LeaseDuration:     config.LeaseDuration,
+		NodeTimeout:       config.NodeTimeout,
+		BroadcastTimeout:  config.BroadcastTimeout,
+		SessionInterval:   config.SessionPollInterval,
+		PlanInterval:      config.PlanningPollInterval,
+		ReserveInterval:   config.ReservePollInterval,
+		BroadcastInterval: config.BroadcastPollInterval,
+		SettleInterval:    config.SettlementPollInterval,
+		RecoveryInterval:  config.RecoveryPollInterval,
+	})
+}
 
-	// Each node-touching task is allowed to outlive its own lease plus the call
-	// it makes; otherwise a slow cluster reads as a hung task and the supervisor
-	// restarts work that was progressing.
-	broadcastTimeout := config.LeaseDuration + config.BroadcastTimeout
-	reserveTimeout := config.LeaseDuration + 2*config.NodeTimeout
+// solanaLaneWorker adapts *SolanaSweepWorker to laneWorker. See
+// tronLaneWorker for why only QueueSessions needs the adapter.
+type solanaLaneWorker struct{ *SolanaSweepWorker }
 
-	return []tasks.Task{
-		{
-			Name: "canonical-solana-sweep-session", Timeout: time.Minute,
-			CycleDelay: &session, Do: w.QueueSolanaSweepSessions,
-		},
-		{
-			Name: "canonical-solana-sweep-planning", Timeout: 2 * time.Minute,
-			CycleDelay: &planning, Do: w.PlanNext,
-		},
-		{
-			Name: "canonical-solana-sweep-reserve", Timeout: reserveTimeout,
-			CycleDelay: &reserve, Do: w.ReserveNext,
-		},
-		{
-			Name: "canonical-solana-sweep-broadcast", Timeout: broadcastTimeout,
-			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-solana-sweep-settlement", Timeout: time.Minute,
-			CycleDelay: &settlement, Do: w.SettleNext,
-		},
-		{
-			Name: "canonical-solana-sweep-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverExpired,
-		},
-	}
+func (w solanaLaneWorker) QueueSessions(ctx context.Context) error {
+	return w.QueueSolanaSweepSessions(ctx)
 }
 
 // TaskNames is what this lane actually schedules, DERIVED from Tasks rather than

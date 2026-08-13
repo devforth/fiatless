@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -80,54 +81,39 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	session := config.SessionPollInterval
-	planning := config.PlanningPollInterval
-	reserve := config.ReservePollInterval
-	broadcast := config.BroadcastPollInterval
-	settlement := config.SettlementPollInterval
-	recovery := config.RecoveryPollInterval
 	expiry := config.ExpiryPollInterval
 
-	// Each node-touching task is allowed to outlive its own lease plus the call
-	// it makes; otherwise a slow node reads as a hung task and the supervisor
-	// restarts work that was progressing.
-	broadcastTimeout := config.LeaseDuration + config.BroadcastTimeout
-	reserveTimeout := config.LeaseDuration + 2*config.NodeTimeout
+	scheduled := sweepTasks("tron", tronLaneWorker{w}, WorkerConfig{
+		LeaseDuration:     config.LeaseDuration,
+		NodeTimeout:       config.NodeTimeout,
+		BroadcastTimeout:  config.BroadcastTimeout,
+		SessionInterval:   config.SessionPollInterval,
+		PlanInterval:      config.PlanningPollInterval,
+		ReserveInterval:   config.ReservePollInterval,
+		BroadcastInterval: config.BroadcastPollInterval,
+		SettleInterval:    config.SettlementPollInterval,
+		RecoveryInterval:  config.RecoveryPollInterval,
+	})
+	return append(scheduled, tasks.Task{
+		// The task that returns a wedged fee hold to the project. It is
+		// separate from recovery because the two answer different questions:
+		// recovery asks "did this worker crash mid-send", expiry asks "can
+		// these bytes still be included at all". Only Tron schedules it: the
+		// trigger-backed proof that no send occurred reads
+		// tron_sweep_transaction_intents by name, so no other chain can reach
+		// this terminal yet.
+		Name: "canonical-tron-sweep-expiry", Timeout: time.Minute,
+		CycleDelay: &expiry, Do: w.TerminaliseExpired,
+	})
+}
 
-	return []tasks.Task{
-		{
-			Name: "canonical-tron-sweep-session", Timeout: time.Minute,
-			CycleDelay: &session, Do: w.QueueTronSweepSessions,
-		},
-		{
-			Name: "canonical-tron-sweep-planning", Timeout: 2 * time.Minute,
-			CycleDelay: &planning, Do: w.PlanNext,
-		},
-		{
-			Name: "canonical-tron-sweep-reserve", Timeout: reserveTimeout,
-			CycleDelay: &reserve, Do: w.ReserveNext,
-		},
-		{
-			Name: "canonical-tron-sweep-broadcast", Timeout: broadcastTimeout,
-			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-tron-sweep-settlement", Timeout: time.Minute,
-			CycleDelay: &settlement, Do: w.SettleNext,
-		},
-		{
-			Name: "canonical-tron-sweep-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverExpired,
-		},
-		{
-			// The task that returns a wedged fee hold to the project. It is
-			// separate from recovery because the two answer different questions:
-			// recovery asks "did this worker crash mid-send", expiry asks "can
-			// these bytes still be included at all".
-			Name: "canonical-tron-sweep-expiry", Timeout: time.Minute,
-			CycleDelay: &expiry, Do: w.TerminaliseExpired,
-		},
-	}
+// tronLaneWorker adapts *TronSweepWorker to laneWorker. Every method but the
+// session queue is already named identically across the three account-model
+// workers; only QueueSessions keeps this chain's own method name underneath.
+type tronLaneWorker struct{ *TronSweepWorker }
+
+func (w tronLaneWorker) QueueSessions(ctx context.Context) error {
+	return w.QueueTronSweepSessions(ctx)
 }
 
 // TronSweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses

@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -100,45 +101,25 @@ func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	session := config.SessionPollInterval
-	planning := config.PlanningPollInterval
-	reserve := config.ReservePollInterval
-	broadcast := config.BroadcastPollInterval
-	settlement := config.SettlementPollInterval
-	recovery := config.RecoveryPollInterval
+	return sweepTasks("xrpl", xrplLaneWorker{w}, WorkerConfig{
+		LeaseDuration:     config.LeaseDuration,
+		NodeTimeout:       config.NodeTimeout,
+		BroadcastTimeout:  config.BroadcastTimeout,
+		SessionInterval:   config.SessionPollInterval,
+		PlanInterval:      config.PlanningPollInterval,
+		ReserveInterval:   config.ReservePollInterval,
+		BroadcastInterval: config.BroadcastPollInterval,
+		SettleInterval:    config.SettlementPollInterval,
+		RecoveryInterval:  config.RecoveryPollInterval,
+	})
+}
 
-	// Each node-touching task is allowed to outlive its own lease plus the call
-	// it makes; otherwise a slow node reads as a hung task and the supervisor
-	// restarts work that was progressing.
-	broadcastTimeout := config.LeaseDuration + config.BroadcastTimeout
-	reserveTimeout := config.LeaseDuration + 2*config.NodeTimeout
+// xrplLaneWorker adapts *XRPLSweepWorker to laneWorker. See tronLaneWorker
+// for why only QueueSessions needs the adapter.
+type xrplLaneWorker struct{ *XRPLSweepWorker }
 
-	return []tasks.Task{
-		{
-			Name: "canonical-xrpl-sweep-session", Timeout: time.Minute,
-			CycleDelay: &session, Do: w.QueueXRPLSweepSessions,
-		},
-		{
-			Name: "canonical-xrpl-sweep-planning", Timeout: 2 * time.Minute,
-			CycleDelay: &planning, Do: w.PlanNext,
-		},
-		{
-			Name: "canonical-xrpl-sweep-reserve", Timeout: reserveTimeout,
-			CycleDelay: &reserve, Do: w.ReserveNext,
-		},
-		{
-			Name: "canonical-xrpl-sweep-broadcast", Timeout: broadcastTimeout,
-			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-xrpl-sweep-settlement", Timeout: time.Minute,
-			CycleDelay: &settlement, Do: w.SettleNext,
-		},
-		{
-			Name: "canonical-xrpl-sweep-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverExpired,
-		},
-	}
+func (w xrplLaneWorker) QueueSessions(ctx context.Context) error {
+	return w.QueueXRPLSweepSessions(ctx)
 }
 
 // TaskNames is what this lane actually schedules, DERIVED from Tasks rather than

@@ -185,3 +185,86 @@ func SweepTaskNames() []string {
 		"canonical-evm-sweep-unpreparable",
 	}
 }
+
+// WorkerConfig is the slice of a chain's task config that sweepTasks needs:
+// one poll interval per stage, plus the three durations LeaseDuration,
+// NodeTimeout and BroadcastTimeout derive the two node-touching timeouts
+// from. TronSweepTaskConfig, SolanaSweepTaskConfig and XRPLSweepTaskConfig
+// each project their own fields onto it at the call site, the same way they
+// already project onto their own per-chain SweepWorkerConfig.
+type WorkerConfig struct {
+	LeaseDuration    time.Duration
+	NodeTimeout      time.Duration
+	BroadcastTimeout time.Duration
+
+	SessionInterval   time.Duration
+	PlanInterval      time.Duration
+	ReserveInterval   time.Duration
+	BroadcastInterval time.Duration
+	SettleInterval    time.Duration
+	RecoveryInterval  time.Duration
+}
+
+// laneWorker is the six-method handle sweepTasks needs from an account-model
+// sweep worker. Every method but QueueSessions is already named identically
+// across *TronSweepWorker, *SolanaSweepWorker and *XRPLSweepWorker; each call
+// site adapts its own QueueSessions because a Go method name, unlike the task
+// name strings below, cannot be composed with the chain segment.
+//
+// Task 8's chainSweepWorker implements this same interface, so the two
+// collapses share it rather than each declaring their own.
+type laneWorker interface {
+	QueueSessions(context.Context) error
+	ReserveNext(context.Context) error
+	PlanNext(context.Context) error
+	ProcessNext(context.Context) error
+	SettleNext(context.Context) error
+	RecoverExpired(context.Context) error
+}
+
+// sweepTasks builds the six lane loops every account-model sweep registers.
+// The three per-chain builders it replaces differed only in the chain segment
+// of each name; Tron's expiry loop is appended by its caller because only Tron
+// has a trigger-backed proof that no send occurred.
+func sweepTasks(chain string, w laneWorker, cfg WorkerConfig) []tasks.Task {
+	prefix := "canonical-" + chain + "-sweep-"
+	session := cfg.SessionInterval
+	planning := cfg.PlanInterval
+	reserve := cfg.ReserveInterval
+	broadcast := cfg.BroadcastInterval
+	settlement := cfg.SettleInterval
+	recovery := cfg.RecoveryInterval
+
+	// Each node-touching task is allowed to outlive its own lease plus the call
+	// it makes; otherwise a slow node reads as a hung task and the supervisor
+	// restarts work that was progressing.
+	broadcastTimeout := cfg.LeaseDuration + cfg.BroadcastTimeout
+	reserveTimeout := cfg.LeaseDuration + 2*cfg.NodeTimeout
+
+	return []tasks.Task{
+		{
+			Name: prefix + "session", Timeout: time.Minute,
+			CycleDelay: &session, Do: w.QueueSessions,
+		},
+		{
+			Name: prefix + "planning", Timeout: 2 * time.Minute,
+			CycleDelay: &planning, Do: w.PlanNext,
+		},
+		{
+			Name: prefix + "reserve", Timeout: reserveTimeout,
+			CycleDelay: &reserve, Do: w.ReserveNext,
+		},
+		{
+			Name: prefix + "broadcast", Timeout: broadcastTimeout,
+			CycleDelay: &broadcast, Do: w.ProcessNext,
+		},
+		{
+			Name: prefix + "settlement", Timeout: time.Minute,
+			CycleDelay: &settlement, Do: w.SettleNext,
+		},
+		{
+			Name: prefix + "recovery", Timeout: time.Minute,
+			CycleDelay: &recovery, Do: w.RecoverExpired,
+		},
+	}
+}
