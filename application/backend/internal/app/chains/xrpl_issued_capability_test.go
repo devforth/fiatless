@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"fiatless/internal/config"
@@ -84,11 +85,17 @@ func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) 
 		t.Fatal("a deposit-only XRPL runtime refused its own deposits")
 	}
 
-	// And with no canonical runtime at all this process composed nothing, so it
-	// advertises nothing whatever the configuration says.
+	// And with no canonical runtime at all this process composes nothing, so it
+	// is refused outright — XRPL has no other ingestion path, so starting would
+	// mean recording no deposit while looking healthy — and advertises nothing
+	// whatever the configuration says.
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
-	if err := bare.Provision(context.Background()); err != nil {
-		t.Fatalf("provisioning a disabled XRPL runtime: %v", err)
+	err := bare.Provision(context.Background())
+	if err == nil {
+		t.Fatal("an XRPL chain started with no ingestion path at all")
+	}
+	if !strings.Contains(err.Error(), "XRPL_CANONICAL_ENABLED") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
 	if capabilities := bare.PublicAssetCapabilities(); len(capabilities) != 0 {
 		t.Fatalf("an unprovisioned XRPL chain advertised %#v", capabilities)

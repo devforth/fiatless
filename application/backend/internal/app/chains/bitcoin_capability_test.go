@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -72,10 +73,15 @@ func TestBitcoinProvisionPublishesOnlyTheComposedLanes(t *testing.T) {
 	}
 }
 
-// TestBitcoinWithoutACanonicalRuntimePublishesNothing is the negative
-// composition half, through the same real sequence: one environment variable
-// changes and nothing may be advertised, because nothing was composed.
-func TestBitcoinWithoutACanonicalRuntimePublishesNothing(t *testing.T) {
+// TestBitcoinWithoutACanonicalRuntimeIsRefusedAndPublishesNothing is the
+// negative composition half, through the same real sequence: one environment
+// variable changes and nothing may be advertised, because nothing was composed.
+//
+// The refusal is the newer half. Canonical ingestion is now the only ingestion
+// path, so a chain configured without it would record no deposit at all — and
+// publishing nothing is not a sufficient answer to that, because an operator
+// reading an empty capability list cannot tell it from a chain still starting.
+func TestBitcoinWithoutACanonicalRuntimeIsRefusedAndPublishesNothing(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
@@ -83,8 +89,12 @@ func TestBitcoinWithoutACanonicalRuntimePublishesNothing(t *testing.T) {
 		"BITCOIN_CANONICAL_ENABLED": "false",
 	})
 
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("provision a deposit-only testnet Bitcoin chain: %v", err)
+	err := chain.Provision(context.Background())
+	if err == nil {
+		t.Fatal("a testnet Bitcoin chain started with no ingestion path at all")
+	}
+	if !strings.Contains(err.Error(), "BITCOIN_CANONICAL_ENABLED") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
 	if capabilities := chain.PublicAssetCapabilities(); len(capabilities) != 0 {
 		t.Fatalf("a chain with no canonical runtime advertised %#v", capabilities)

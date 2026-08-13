@@ -17,10 +17,15 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestCanonicalRuntimesAreOffByDefault proves an unconfigured deployment
-// provisions nothing on any of the three newly wired chains. A canonical lane
-// that started by accident would write a second model of every deposit.
-func TestCanonicalRuntimesAreOffByDefault(t *testing.T) {
+// TestADisabledCanonicalRuntimeComposesNothing proves that a chain whose
+// canonical runtime is switched off composes no bundle and schedules no task —
+// and that it is refused rather than left running in that state.
+//
+// Both halves matter. A half-composed lane would write a second model of a
+// deposit; a chain that composed nothing and started anyway would record no
+// deposit at all, and canonical ingestion is now the only ingestion path there
+// is, so there is nothing left for it to fall back to.
+func TestADisabledCanonicalRuntimeComposesNothing(t *testing.T) {
 	bitcoin := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
 	solana := &solanaChain{cfg: solanaConfig{Mode: config.ModeTestnet}}
 	xrpl := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
@@ -30,8 +35,13 @@ func TestCanonicalRuntimesAreOffByDefault(t *testing.T) {
 		"solana":  func() error { return solana.Provision(context.Background()) },
 		"xrpl":    func() error { return xrpl.Provision(context.Background()) },
 	} {
-		if err := provision(); err != nil {
-			t.Fatalf("provisioning a disabled %s runtime: %v", name, err)
+		err := provision()
+		if err == nil {
+			t.Fatalf("a %s chain started with no ingestion path at all", name)
+		}
+		if !strings.Contains(err.Error(), "CANONICAL_ENABLED") {
+			t.Fatalf("%s refused with %q, which does not name the setting to change",
+				name, err)
 		}
 	}
 	if bitcoin.bundle != nil || solana.bundle != nil || xrpl.bundle != nil {
@@ -45,28 +55,24 @@ func TestCanonicalRuntimesAreOffByDefault(t *testing.T) {
 	}
 }
 
-// TestSolanaCanonicalReplacesTheLegacyTask is the money-safety property of this
-// wiring, and the only one of the three chains where it can be violated.
+// TestAnUnprovisionedSolanaBundleSchedulesNothing is the fail-closed shape.
 //
-// The legacy transactions task and the canonical lane both write deposits for
-// the same network on different models. Scheduling them together counts every
-// deposit twice. Canonical mode must therefore REPLACE the legacy task — and a
-// bundle that exists but has not provisioned must resurrect neither, because the
-// operator asked for canonical ingestion.
-func TestSolanaCanonicalReplacesTheLegacyTask(t *testing.T) {
-	legacy := &solanaChain{cfg: solanaConfig{Mode: config.ModeTestnet}}
-	if len(legacy.Tasks()) == 0 {
-		t.Fatal("without a canonical bundle Solana must still run its legacy task")
-	}
-
+// This used to also assert that the legacy transactions task was not scheduled
+// beside the canonical lane, which was the money-safety half while two writers
+// for one network existed. That task is deleted, so nothing can produce its name
+// and the check could no longer fail. What remains is the half that still can:
+// a bundle that exists but has not provisioned must schedule NOTHING, never a
+// partial set. A partial schedule is the silent one — the process starts, the
+// scheduler reports healthy, and the loops that would have recorded deposits
+// are simply absent.
+func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
 	canonical := &solanaChain{
 		cfg:    solanaConfig{Mode: config.ModeTestnet},
 		bundle: &solanaruntime.Bundle{},
 	}
-	for _, task := range canonical.Tasks() {
-		if strings.Contains(strings.ToLower(task.Name), "solana-transactions") {
-			t.Fatalf("canonical Solana scheduled the legacy task %q", task.Name)
-		}
+	if scheduled := canonical.Tasks(); len(scheduled) != 0 {
+		t.Fatalf("an unprovisioned Solana bundle scheduled %d task(s): %v",
+			len(scheduled), taskNames(canonical))
 	}
 }
 
@@ -190,15 +196,21 @@ func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
 	}
 }
 
-// TestMainnetRefusesAChainWithoutCanonicalIngestion.
+// TestProvisionRefusesEveryChainWithoutCanonicalIngestion.
 //
-// Every money-safety property v1 claims belongs to the canonical lane. Without
-// it a mainnet chain either falls back to legacy ingestion — a different model
-// of a deposit, uncovered by the spend gates, reorg reversal and settlement
-// proofs — or, on Bitcoin and XRPL, schedules nothing at all and records no
-// deposits while looking perfectly healthy. The second is why this is a startup
-// refusal: a silently idle chain is indistinguishable from a quiet one.
-func TestMainnetRefusesAChainWithoutCanonicalIngestion(t *testing.T) {
+// Every money-safety property v1 claims belongs to the canonical lane, and
+// since the legacy generation was deleted there is no second ingestion path to
+// fall back to: a chain without it schedules nothing at all and records no
+// deposits while looking perfectly healthy. That is why this is a startup
+// refusal — a silently idle chain is indistinguishable from a quiet one.
+//
+// Testnet is no longer exempt. The exemption existed so a development
+// deployment could run the legacy path; with that path gone, exempting testnet
+// would only mean a soak that proves nothing about what mainnet runs.
+//
+// This is the wiring proof for requireCanonical, which is unit-tested
+// separately: it asserts each chain's Provision actually calls it.
+func TestProvisionRefusesEveryChainWithoutCanonicalIngestion(t *testing.T) {
 	for name, provision := range map[string]func(config.Mode) error{
 		"bitcoin": func(mode config.Mode) error {
 			return (&bitcoinChain{cfg: bitcoinConfig{Mode: mode}}).Provision(context.Background())
@@ -213,20 +225,15 @@ func TestMainnetRefusesAChainWithoutCanonicalIngestion(t *testing.T) {
 			return (&tronChain{cfg: tronConfig{Mode: mode}}).Provision(context.Background())
 		},
 	} {
-		err := provision(config.ModeMainnet)
-		if err == nil {
-			t.Fatalf("mainnet %s started with canonical ingestion disabled", name)
-		}
-		if !strings.Contains(err.Error(), "CANONICAL_ENABLED") {
-			t.Fatalf("%s refused with %q, which does not name the setting to change",
-				name, err)
-		}
-
-		// Testnet stays exempt: the legacy path is how existing deployments run,
-		// and forcing canonical everywhere would make every development
-		// environment need a full node.
-		if err := provision(config.ModeTestnet); err != nil {
-			t.Fatalf("testnet %s was forced onto the canonical runtime: %v", name, err)
+		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+			err := provision(mode)
+			if err == nil {
+				t.Fatalf("%s %s started with canonical ingestion disabled", mode, name)
+			}
+			if !strings.Contains(err.Error(), "CANONICAL_ENABLED") {
+				t.Fatalf("%s %s refused with %q, which does not name the setting to change",
+					mode, name, err)
+			}
 		}
 	}
 }

@@ -29,8 +29,6 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/internal/walletsync"
-	evm_sync "fiatless/internal/walletsync/evm"
 	"fiatless/pkg/blockchains/ethereum"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 	eth_wallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
@@ -66,21 +64,21 @@ type evmConfig struct {
 	// profile schema owns its per-network rate in Config.DynamicEVM instead.
 	DynamicEVMRPS float64 `env:"DYNAMIC_EVM_RPS, default=10"`
 
-	// Wallet history sync (internal/walletsync) through Etherscan V2. The
-	// global flag covers built-in Ethereum/BSC; dynamic chains additionally
-	// opt in via blockchains.meta.indexer.
-	WalletSyncEnabled       bool    `env:"EVM_WALLET_SYNC_ENABLED, default=false"`
-	EtherscanBaseURL        string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
-	EtherscanRPS            float64 `env:"ETHERSCAN_RPS, default=2"`
-	EtherscanPageSize       int     `env:"ETHERSCAN_PAGE_SIZE, default=100"`
-	EtherscanMaxPages       int     `env:"ETHERSCAN_MAX_PAGES_PER_RUN, default=5"`
-	WalletSyncConfirmations int64   `env:"EVM_WALLET_SYNC_CONFIRMATIONS, default=12"`
+	// Etherscan V2 settings for the BOUNDED history lane
+	// (internal/historybackfill/evm) and the terminal-watermark verifier. The
+	// indexer is a DISCOVERY source there: it enumerates candidate transaction
+	// identities, and the node supplies every value that reaches the ledger.
+	// Dynamic chains may override these per network via blockchains.meta.indexer.
+	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
+	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
 
-	// Canonical EVM runtime (internal/chainsync/evm/runtime). Default OFF. When
-	// enabled the chain composes the canonical live/confirmation/watchdog/history
-	// pipeline: node RPC is the only live source, history is bounded to a frozen
-	// boundary, and wallet allocation atomically enqueues H-bounded history jobs.
-	// It replaces (never runs alongside) the legacy EVMBlocks + WalletSync tasks.
+	// Canonical EVM runtime (internal/chainsync/evm/runtime). Default ON, and the
+	// only ingestion path there is: the chain composes the canonical
+	// live/confirmation/watchdog/history pipeline, node RPC is the only live
+	// source, history is bounded to a frozen boundary, and wallet allocation
+	// atomically enqueues H-bounded history jobs. Turning it off leaves a
+	// configured EVM network with no ingestion at all, which requireCanonicalEVM
+	// refuses at startup rather than letting it look healthy.
 	//
 	// Enabling canonical mode is deliberately fail-closed. It requires
 	// pre-provisioned runtime identity, confirmation policy and canonical asset
@@ -88,7 +86,7 @@ type evmConfig struct {
 	// (CanonicalTerminalVerifier). With the verifier unset the chain refuses to
 	// start canonical mode rather than silently trusting a weaker proxy — the
 	// mainnet decision the v1 plan reserves for an ADR.
-	CanonicalEnabled          bool   `env:"EVM_CANONICAL_ENABLED, default=false"`
+	CanonicalEnabled          bool   `env:"EVM_CANONICAL_ENABLED, default=true"`
 	CanonicalTerminalVerifier string `env:"EVM_CANONICAL_TERMINAL_VERIFIER"`
 	// CanonicalRuntime exposes every bounded runtime/history/scheduling knob.
 	// Zero values have audited safe defaults in the runtime resolvers; explicit
@@ -108,7 +106,7 @@ type evmConfig struct {
 }
 
 // evmIndexerMeta is the optional blockchains.meta.indexer block a dynamic EVM
-// chain uses to opt into wallet history sync. It stores the NAME of the env
+// chain uses to name its own history indexer. It stores the NAME of the env
 // var holding the API key, never the key itself.
 type evmIndexerMeta struct {
 	Enabled       bool    `json:"enabled"`
@@ -138,9 +136,6 @@ type evmChain struct {
 	// signer profile becoming long-lived application state.
 	dynamicSweepResolver map[int64]*registryEVMSweepSourceSignerResolver
 
-	engine  *walletsync.Engine
-	sources map[int64]walletsync.Source
-
 	// canonicalRPC captures the raw JSON-RPC client per numeric chain id as each
 	// manager is wired. The canonical runtime consumes node RPC directly through
 	// the chainevm.RPC/ChainIDRPC capability, which the manager's wrapped
@@ -148,7 +143,7 @@ type evmChain struct {
 	canonicalRPC map[int64]*eth_client.EthereumClient
 	// bundle is the composed canonical EVM runtime. It is non-nil only after a
 	// successful Provision; only then does it own the chain's tasks and the
-	// atomic wallet-activation hook, and only then are legacy tasks suppressed.
+	// atomic wallet-activation hook. Until then the chain schedules nothing.
 	bundle *evmruntime.Bundle
 	// withdrawalWorker drives durable outbound withdrawals against real nodes.
 	// Built during Provision alongside the bundle; nil unless canonical.
@@ -257,8 +252,8 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	}
 	if sweepEnabled && !c.cfg.CanonicalEnabled {
 		// Sweeping reads confirmed balances from canonical ingestion and settles
-		// against canonical transactions. On the legacy indexer path neither
-		// exists, so the lane would start, claim nothing and report success.
+		// against canonical transactions. With canonical off neither exists, so
+		// the lane would start, claim nothing and report success.
 		return false, errors.New(
 			"EVM_SWEEP_ENABLED=true requires EVM_CANONICAL_ENABLED=true: the sweep lane " +
 				"observes confirmed balances and settles against canonical ingestion",
@@ -279,7 +274,7 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	// initialization can create custody metadata. Dynamic rows are checked after
 	// their read-only catalog load and before any dynamic manager is initialized.
 	hasConfiguredBuiltins := c.cfg.EthereumMnemonic != "" || c.cfg.BSCMnemonic != ""
-	if err := requireCanonicalEVM(c.cfg.Mode, c.cfg.CanonicalEnabled, hasConfiguredBuiltins); err != nil {
+	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, hasConfiguredBuiltins); err != nil {
 		return false, err
 	}
 
@@ -296,24 +291,23 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.addDynamic(d); err != nil {
 		return false, err
 	}
-	if err := requireCanonicalEVM(c.cfg.Mode, c.cfg.CanonicalEnabled, c.registry.HasEVMManagers()); err != nil {
+	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, c.registry.HasEVMManagers()); err != nil {
 		return false, err
-	}
-	// Canonical mode owns history through its own bounded worker; the legacy
-	// recurring indexer sync must not also run. Provision (called by the
-	// composition root after Init) composes the canonical runtime.
-	if !c.cfg.CanonicalEnabled {
-		c.initWalletSync(d)
 	}
 
 	return c.registry.HasEVMManagers(), nil
 }
 
-func requireCanonicalEVM(mode config.Mode, canonicalEnabled, hasNetworks bool) error {
-	if hasNetworks && mode == config.ModeMainnet && !canonicalEnabled {
-		return errors.New("mainnet EVM requires EVM_CANONICAL_ENABLED=true; legacy EVMBlocks/WalletSync ingestion is not admitted")
+// requireCanonicalEVM is EVM's arm of requireCanonical. The extra hasNetworks
+// condition is the whole difference: EVM's networks are themselves optional, so
+// a process that composes none of them must not be refused for a chain it never
+// runs. Once one IS configured the rule is the shared one — canonical ingestion
+// is the only ingestion path, in every mode.
+func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
+	if !hasNetworks {
+		return nil
 	}
-	return nil
+	return requireCanonical("EVM", canonicalEnabled, "EVM_CANONICAL_ENABLED")
 }
 
 // refuseMainnetEVMConsolidation keeps the composed consolidation lane off
@@ -351,42 +345,28 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 }
 
 func (c *evmChain) RegisterRoutes(router *mux.Router) {
-	var backfill ethereum_routes.WalletBackfillTrigger
-	if c.engine != nil {
-		backfill = c.scheduleBackfill
-	}
-	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler, c.deps.TaskFactory, backfill).Register(router)
+	// No backfill trigger: the canonical runtime's ActivationHook enqueues an
+	// H-bounded history job inside the wallet-allocation transaction, so a
+	// freshly created wallet is already enrolled by the time this returns.
+	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler, c.deps.TaskFactory, nil).Register(router)
 }
 
 func (c *evmChain) Tasks() []tasks.Task {
 	// Canonical mode owns the complete EVM task set — bounded live, confirmation,
-	// watchdog and history workers — and deliberately emits NO legacy EVMBlocks or
-	// WalletSync tasks. The bundle is non-nil only after a successful Provision,
-	// so a mis-sequenced startup emits nothing rather than falling back to the
-	// legacy indexer-driven path.
-	if c.cfg.CanonicalEnabled {
-		if c.bundle == nil {
-			return nil
-		}
-		out := c.bundle.Tasks()
-		if c.withdrawalWorker != nil {
-			out = append(out, c.withdrawalTasks()...)
-		}
-		if c.sweepWorker != nil {
-			out = append(out, c.sweepWorker.Tasks(c.sweepTaskConfig())...)
-		}
-		return out
+	// watchdog and history workers. There is nothing else to fall back to, and
+	// the bundle is non-nil only after a successful Provision, so a mis-sequenced
+	// startup emits NOTHING rather than a partial schedule. Startup refuses a
+	// chain in that state (requireCanonicalEVM); this is the second half of the
+	// same rule, because a chain scheduling half its ingestion looks healthy.
+	if c.bundle == nil {
+		return nil
 	}
-
-	var out []tasks.Task
-	for _, manager := range c.registry.GetEVMManagers() {
-		if manager.GetEthClient() == nil {
-			continue
-		}
-		out = append(out, c.deps.TaskFactory.CreateEVMBlocksTask(manager.GetBlockchainID(), 30*time.Second, 30*time.Second, manager, c.deps.Repos))
+	out := c.bundle.Tasks()
+	if c.withdrawalWorker != nil {
+		out = append(out, c.withdrawalTasks()...)
 	}
-	for _, source := range c.sources {
-		out = append(out, c.deps.TaskFactory.CreateWalletSyncTask(source, c.engine, 5*time.Minute, time.Minute))
+	if c.sweepWorker != nil {
+		out = append(out, c.sweepWorker.Tasks(c.sweepTaskConfig())...)
 	}
 	return out
 }
@@ -446,10 +426,10 @@ func validateCanonicalEVMTasks(
 }
 
 // Provision composes and provisions the canonical EVM runtime when
-// EVM_CANONICAL_ENABLED is set. It is a no-op otherwise, so default deployments
-// keep the legacy behaviour byte-for-byte. It runs after Init (so every manager
-// and its raw RPC client exist) and before any task or deposit-wallet worker
-// starts, satisfying chains.Provisioner.
+// EVM_CANONICAL_ENABLED is set. It is a no-op otherwise — a process with no EVM
+// network at all, since Init refuses a configured one without it. It runs after
+// Init (so every manager and its raw RPC client exist) and before any task or
+// deposit-wallet worker starts, satisfying chains.Provisioner.
 //
 // Provision is fail-closed: NewBundle reads immutable per-network runtime
 // identity, confirmation policy and canonical asset rows and performs node
@@ -1277,100 +1257,6 @@ func selectCanonicalTerminalVerifier(
 		return historyevm.NewProviderBoundaryBlockVerifier(client)
 	default:
 		return nil, fmt.Errorf("unknown EVM_CANONICAL_TERMINAL_VERIFIER %q", kind)
-	}
-}
-
-// initWalletSync builds one history source per eligible EVM chain. Built-in
-// chains ride the global Etherscan V2 settings; dynamic chains must opt in
-// via meta.indexer (decoded by addDynamic) and may override the base URL, the
-// API key env var and the confirmation lag.
-func (c *evmChain) initWalletSync(d Deps) {
-	if !c.cfg.WalletSyncEnabled {
-		return
-	}
-	c.engine = walletsync.NewEngine(d.Repos, walletsync.DefaultLimits())
-	c.sources = make(map[int64]walletsync.Source)
-
-	defaultClient := etherscan.NewClient(c.cfg.EtherscanBaseURL, c.cfg.EtherscanAPIKey, c.cfg.EtherscanRPS, nil)
-	for chainID, manager := range c.registry.GetEVMManagers() {
-		if manager.GetEthClient() == nil {
-			continue
-		}
-		client := defaultClient
-		confirmations := c.cfg.WalletSyncConfirmations
-		if !c.builtinChainIDs[chainID] {
-			im, ok := c.dynamicIndexer[chainID]
-			if !ok {
-				continue
-			}
-			if im.Confirmations > 0 {
-				confirmations = im.Confirmations
-			}
-			key := c.cfg.EtherscanAPIKey
-			baseURL := c.cfg.EtherscanBaseURL
-			if im.APIKeyEnv != "" {
-				key = os.Getenv(im.APIKeyEnv)
-			}
-			if im.BaseURL != "" {
-				baseURL = im.BaseURL
-			}
-			rps := c.cfg.EtherscanRPS
-			if im.RPS > 0 {
-				rps = im.RPS
-			}
-			// Both profile-v1 and testnet legacy dynamic chains use the
-			// DNS-rebinding-resistant transport. Built-in clients retain their
-			// historical transport behavior.
-			client = etherscan.NewClient(
-				baseURL, key, rps, httpclient.NewRestrictedTransport(im.AllowPrivate),
-			)
-		}
-
-		mgr := manager
-		c.sources[chainID] = evm_sync.NewSource(
-			chainID,
-			mgr.GetBlockchainID(),
-			func() ([]string, error) { return evmWalletAddresses(mgr) },
-			func(ctx context.Context) (uint64, error) { return mgr.GetEthClient().LatestBlockNumber(ctx) },
-			client,
-			d.Repos,
-			evm_sync.Config{
-				Confirmations: confirmations,
-				PageSize:      c.cfg.EtherscanPageSize,
-				MaxPages:      c.cfg.EtherscanMaxPages,
-			},
-		)
-	}
-}
-
-// evmWalletAddresses lists the manager's wallets in ledger form (EIP-55
-// checksummed), the exact strings the block scanner writes to the ledger.
-func evmWalletAddresses(manager registry.EVMWalletManager) ([]string, error) {
-	wallets, err := manager.GetWallets(false)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(wallets))
-	for _, w := range wallets {
-		if w.GetAddress() == nil {
-			continue
-		}
-		out = append(out, w.GetAddress().String())
-	}
-	return out, nil
-}
-
-// scheduleBackfill launches the one-time history download for a freshly
-// created wallet. Best-effort by design: on any failure the recurring sync
-// task still picks the wallet up on its next cycle.
-func (c *evmChain) scheduleBackfill(chainID int64, address string) {
-	source, ok := c.sources[chainID]
-	if !ok {
-		return
-	}
-	task := c.deps.TaskFactory.CreateWalletBackfillTask(source, c.engine, address, 10*time.Minute)
-	if err := tasks.Schedule(c.deps.Scheduler, task); err != nil {
-		applog.L().Warn("failed to schedule wallet backfill", "chain_id", chainID, "address", address, "err", err)
 	}
 }
 

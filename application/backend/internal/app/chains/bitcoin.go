@@ -53,9 +53,10 @@ type bitcoinConfig struct {
 	NodePassword string `env:"BITCOIN_NODE_PASSWORD"`
 
 	// Canonical Bitcoin runtime (internal/chainsync/bitcoin/runtime). Default
-	// OFF. When enabled the chain composes the canonical live/confirmation/
-	// watchdog lane over the shared machinery in chainsync/scan, and the legacy
-	// block parser must not also run: two writers on one network double-count.
+	// ON: it composes the live/confirmation/watchdog lane over the shared
+	// machinery in chainsync/scan, and it is the only thing that ingests
+	// Bitcoin, so a deployment that switches it off records nothing and is
+	// refused.
 	Canonical bitcoinruntime.Config
 
 	// UTXOIngestPollInterval drives the lane that materialises the spendable
@@ -341,12 +342,12 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 // starts, satisfying chains.Provisioner, and is idempotent.
 //
 // Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
-// than falling back to the legacy parser, because the two disagree about what a
-// deposit is and running both would double-count.
+// than starting with no ingestion at all, which is indistinguishable from a
+// chain that simply has no deposits.
 func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
-		return requireCanonicalOnMainnet(
-			"Bitcoin", c.cfg.Mode, c.cfg.Canonical.Enabled, "BITCOIN_CANONICAL_ENABLED")
+		return requireCanonical(
+			"Bitcoin", c.cfg.Canonical.Enabled, "BITCOIN_CANONICAL_ENABLED")
 	}
 	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
 		return err
@@ -813,11 +814,10 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 
 // ValidateTasks proves that canonical mode owns Bitcoin's schedule exactly.
 //
-// The hazard it exists to catch is the legacy block parser still being scheduled
-// beside the canonical scanner: both write deposits for the same network on
-// different models, so any overlap double-counts real money. Tasks() already
-// returns early when a bundle exists; this makes that a proof rather than a
-// belief.
+// The hazard it exists to catch is a loop that is scheduled and unexpected, or
+// expected and missing. The first would double-count money if it ever wrote
+// deposits; the second is the silent stall, where the process starts, reports
+// healthy, and the lane that records deposits was simply never registered.
 func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil

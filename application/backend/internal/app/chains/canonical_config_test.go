@@ -16,27 +16,58 @@ import (
 )
 
 func TestCanonicalEVMConfiguration(t *testing.T) {
-	t.Run("mainnet refuses configured legacy networks", func(t *testing.T) {
-		if err := requireCanonicalEVM(config.ModeMainnet, false, true); err == nil {
-			t.Fatal("mainnet legacy EVM was admitted")
+	// Mode is no longer an input. The legacy generation a testnet deployment used
+	// to fall back to is deleted, so a configured EVM network with canonical off
+	// schedules no ingestion at all in either mode.
+	t.Run("a configured network is refused without canonical ingestion", func(t *testing.T) {
+		if err := requireCanonicalEVM(false, true); err == nil {
+			t.Fatal("a configured EVM network was admitted without canonical ingestion")
 		}
 	})
 
-	t.Run("disabled EVM and non-mainnet remain compatible", func(t *testing.T) {
+	t.Run("optional networks and canonical mode are still admitted", func(t *testing.T) {
+		// EVM's networks are themselves optional, so a process composing none of
+		// them must not be refused for a chain it never runs. Both arms are also
+		// what keeps the refusal above from being unconditional.
 		for _, test := range []struct {
-			mode       config.Mode
 			canonical  bool
 			hasNetwork bool
 		}{
-			{mode: config.ModeMainnet, canonical: false, hasNetwork: false},
-			{mode: config.ModeMainnet, canonical: true, hasNetwork: true},
-			{mode: config.ModeTestnet, canonical: false, hasNetwork: true},
+			{canonical: false, hasNetwork: false},
+			{canonical: true, hasNetwork: true},
 		} {
-			if err := requireCanonicalEVM(test.mode, test.canonical, test.hasNetwork); err != nil {
-				t.Fatalf("requireCanonicalEVM(%q, %t, %t): %v", test.mode, test.canonical, test.hasNetwork, err)
+			if err := requireCanonicalEVM(test.canonical, test.hasNetwork); err != nil {
+				t.Fatalf("requireCanonicalEVM(%t, %t): %v", test.canonical, test.hasNetwork, err)
 			}
 		}
 	})
+}
+
+func TestEveryChainRefusesToStartWithoutCanonicalIngestion(t *testing.T) {
+	// Before this change the testnet exemption let a chain boot on legacy
+	// ingestion, so a testnet soak proved nothing about the mainnet path.
+	// Both modes must now refuse identically.
+	for _, mode := range []config.Mode{config.ModeTestnet, config.ModeMainnet} {
+		for _, chain := range []string{"Bitcoin", "EVM", "Solana", "Tron", "XRPL"} {
+			t.Run(string(mode)+"/"+chain, func(t *testing.T) {
+				err := requireCanonical(chain, false, chain+"_CANONICAL_ENABLED")
+				if err == nil {
+					t.Fatalf("%s in %s mode accepted canonical=false; legacy "+
+						"ingestion no longer exists, so this would schedule nothing", chain, mode)
+				}
+				if !strings.Contains(err.Error(), chain+"_CANONICAL_ENABLED") {
+					t.Fatalf("refusal does not name the setting an operator must fix: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestCanonicalEnabledIsAccepted(t *testing.T) {
+	// Anti-vacuity: prove the refusal is conditional, not unconditional.
+	if err := requireCanonical("EVM", true, "EVM_CANONICAL_ENABLED"); err != nil {
+		t.Fatalf("canonical=true must be accepted: %v", err)
+	}
 }
 
 func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
@@ -56,12 +87,16 @@ func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 			if err := envconfig.Process(context.Background(), chain.Config()); err != nil {
 				t.Fatalf("process EVM config: %v", err)
 			}
-			// A configured built-in network makes the mainnet canonical gate run
-			// before any database or RPC dependency is needed by this test.
+			// A configured built-in network with canonical ingestion switched off
+			// makes the canonical gate run before any database or RPC dependency
+			// is needed by this test. Set explicitly because the flag now defaults
+			// to true: env processing above would otherwise carry Init past this
+			// gate and into a node dial.
 			chain.cfg.EthereumMnemonic = "configured"
+			chain.cfg.CanonicalEnabled = false
 			_, err := chain.Init(Deps{Mode: config.ModeMainnet})
-			if err == nil || !strings.Contains(err.Error(), "mainnet EVM requires") {
-				t.Fatalf("Init error = %v; want mainnet canonical admission error", err)
+			if err == nil || !strings.Contains(err.Error(), "EVM_CANONICAL_ENABLED") {
+				t.Fatalf("Init error = %v; want the canonical admission error", err)
 			}
 			if chain.cfg.Mode != config.ModeMainnet || chain.ethNetwork() != models.EthereumMainnet || chain.bscNetwork() != models.BSCMainnet {
 				t.Fatalf("EVM composition mode = %q/%q/%q; want injected mainnet", chain.cfg.Mode, chain.ethNetwork(), chain.bscNetwork())

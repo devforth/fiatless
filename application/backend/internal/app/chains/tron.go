@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -28,8 +27,6 @@ import (
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
-	"fiatless/internal/walletsync"
-	tron_sync "fiatless/internal/walletsync/tron"
 	tron_client "fiatless/pkg/blockchains/tron/client"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
 	"fiatless/pkg/services/tronscan"
@@ -50,21 +47,20 @@ type tronConfig struct {
 	NodeAPIKey  string  `env:"TRON_API_KEY"`
 	RPS         float64 `env:"TRON_RPS, default=10"`
 
-	// Wallet history sync (internal/walletsync) through the Tronscan API.
-	WalletSyncEnabled bool `env:"TRON_WALLET_SYNC_ENABLED, default=false"`
+	// Tronscan is the DISCOVERY source of the bounded history lane
+	// (internal/historybackfill/tron): it answers which blocks an address
+	// appears in, and the node supplies every value that reaches the ledger.
+	//
 	// TronscanBaseURL has no static default: mainnet and Nile have different
 	// Tronscan hosts, so it is resolved per network in tronscanBaseURL().
-	TronscanBaseURL   string  `env:"TRONSCAN_BASE_URL"`
-	TronscanAPIKey    string  `env:"TRONSCAN_API_KEY"`
-	TronscanRPS       float64 `env:"TRONSCAN_RPS, default=5"`
-	TronscanPageSize  int     `env:"TRONSCAN_PAGE_SIZE, default=50"`
-	TronscanMaxPages  int     `env:"TRONSCAN_MAX_PAGES_PER_RUN, default=5"`
-	TronscanOverlapMS int64   `env:"TRONSCAN_OVERLAP_MS, default=300000"`
+	TronscanBaseURL string  `env:"TRONSCAN_BASE_URL"`
+	TronscanAPIKey  string  `env:"TRONSCAN_API_KEY"`
+	TronscanRPS     float64 `env:"TRONSCAN_RPS, default=5"`
 
-	// Canonical Tron runtime (internal/chainsync/tron/runtime). Default OFF.
-	// When enabled the chain composes the canonical live/confirmation/watchdog
-	// lane over the shared machinery in chainsync/scan, and the legacy block
-	// parser must not also run: two writers on one network would double-count.
+	// Canonical Tron runtime (internal/chainsync/tron/runtime). Default ON: it
+	// composes the live/confirmation/watchdog lane over the shared machinery in
+	// chainsync/scan, and it is the only thing that ingests Tron, so a
+	// deployment that switches it off records nothing and is refused.
 	Canonical tronruntime.Config
 	// CanonicalConfirmationsApproved is the operator restating, by value, the
 	// confirmation depth mainnet is allowed to seed. See
@@ -93,9 +89,6 @@ type tronChain struct {
 	cfg     tronConfig
 	manager *tron.WalletManager
 	deps    Deps
-
-	engine *walletsync.Engine
-	source walletsync.Source
 
 	// node is the error-returning canonical view of the gRPC client. bundle is
 	// the composed canonical runtime, non-nil only after a successful Provision.
@@ -162,7 +155,6 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	if err := c.manager.Init(); err != nil {
 		return false, fmt.Errorf("initialize tron wallet manager: %w", err)
 	}
-	c.initWalletSync(d)
 	return true, nil
 }
 
@@ -171,12 +163,12 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 // starts, satisfying chains.Provisioner, and is idempotent.
 //
 // Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
-// than falling back to the legacy parser, because the two disagree about what a
-// deposit is and running both would double-count.
+// than starting with no ingestion at all, which is indistinguishable from a
+// chain that simply has no deposits.
 func (c *tronChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
-		return requireCanonicalOnMainnet(
-			"Tron", c.cfg.Mode, c.cfg.Canonical.Enabled, "TRON_CANONICAL_ENABLED")
+		return requireCanonical(
+			"Tron", c.cfg.Canonical.Enabled, "TRON_CANONICAL_ENABLED")
 	}
 	if c.node == nil {
 		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
@@ -424,10 +416,9 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 }
 
 // ValidateTasks proves that canonical mode owns Tron's schedule exactly. The
-// hazard it exists to catch is the legacy block parser or the Tronscan wallet
-// sync still being scheduled beside the canonical scanner: all three write
-// deposits for the same network on different models, so any overlap
-// double-counts real money.
+// hazard it exists to catch is a loop that is scheduled and unexpected, or
+// expected and missing: the first double-counts money if it ever writes
+// deposits, and the second stalls a lane silently.
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -462,54 +453,10 @@ func (c *tronChain) canonicalReference() string {
 	return tronruntime.NileReference
 }
 
-// initWalletSync builds the Tronscan history source for this Tron blockchain
-// when TRON_WALLET_SYNC_ENABLED is set.
-func (c *tronChain) initWalletSync(d Deps) {
-	if !c.cfg.WalletSyncEnabled {
-		return
-	}
-	trxTokenID, err := uuid.Parse(constants.GetTRXTokenID(c.network()))
-	if err != nil {
-		applog.L().Warn("tron wallet sync disabled: bad TRX token id", "err", err)
-		return
-	}
-	c.engine = walletsync.NewEngine(d.Repos, walletsync.DefaultLimits())
-	client := tronscan.NewClient(c.tronscanBaseURL(), c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
-	manager := c.manager
-	c.source = tron_sync.NewSource(
-		constants.GetTronBlockchainID(c.network()),
-		trxTokenID,
-		func() ([]string, error) { return tronWalletAddresses(manager) },
-		client,
-		d.Repos,
-		tron_sync.Config{
-			OverlapMS: c.cfg.TronscanOverlapMS,
-			PageSize:  c.cfg.TronscanPageSize,
-			MaxPages:  c.cfg.TronscanMaxPages,
-		},
-	)
-}
-
-// tronWalletAddresses lists the manager's wallets in base58 ledger form — the
-// exact strings the block scanner writes to transactions.to_address.
-func tronWalletAddresses(manager *tron.WalletManager) ([]string, error) {
-	addrs, err := manager.GetAllAddresses()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(addrs))
-	for i := range addrs {
-		out = append(out, addrs[i].String())
-	}
-	return out, nil
-}
-
 func (c *tronChain) RegisterRoutes(router *mux.Router) {
-	var backfill tron_routes.WalletBackfillTrigger
-	if c.engine != nil {
-		backfill = c.scheduleBackfill
-	}
-	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory, backfill).Register(router)
+	// No backfill trigger: the canonical runtime's history lane enrols a freshly
+	// created wallet itself, bounded to the frozen history boundary.
+	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory, nil).Register(router)
 }
 
 func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
@@ -529,19 +476,6 @@ func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAlloca
 		return nil, err
 	}
 	return []*walletallocation.ManagerAllocator{allocator}, nil
-}
-
-// scheduleBackfill launches the one-time history download for a freshly
-// created Tron wallet. Best-effort: on failure the recurring sync task picks
-// the wallet up on its next cycle.
-func (c *tronChain) scheduleBackfill(address string) {
-	if c.source == nil {
-		return
-	}
-	task := c.deps.TaskFactory.CreateWalletBackfillTask(c.source, c.engine, address, 10*time.Minute)
-	if err := tasks.Schedule(c.deps.Scheduler, task); err != nil {
-		applog.L().Warn("failed to schedule tron wallet backfill", "address", address, "err", err)
-	}
 }
 
 func (c *tronChain) network() models.TronNetwork {
@@ -578,28 +512,22 @@ func (c *tronChain) tronscanBaseURL() string {
 }
 
 func (c *tronChain) Tasks() []tasks.Task {
-	// Canonical mode owns ingestion end to end. The legacy block parser and the
-	// Tronscan wallet sync are deliberately not scheduled alongside it: both
-	// write deposits for the same network on a different model, and running
-	// either concurrently would double-count.
-	if c.bundle != nil {
-		out := c.bundle.Tasks()
-		if c.withdrawalWorker != nil {
-			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
-		}
-		if history := c.bundle.HistoryTask(); history != nil {
-			out = append(out, *history)
-		}
-		if c.sweepWorker != nil {
-			out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
-		}
-		return out
+	// Canonical mode owns ingestion end to end, and nothing else ingests Tron.
+	// An unprovisioned bundle therefore contributes NO tasks rather than a
+	// partial schedule; startup refuses that state (requireCanonical) instead of
+	// letting a chain run with no ingestion and look healthy.
+	if c.bundle == nil {
+		return nil
 	}
-	out := []tasks.Task{
-		c.deps.TaskFactory.CreateTronBlocksTask(constants.GetTronBlockchainID(c.network()), 1*time.Hour, 30*time.Second, c.manager, c.deps.Repos),
+	out := c.bundle.Tasks()
+	if c.withdrawalWorker != nil {
+		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
-	if c.source != nil {
-		out = append(out, c.deps.TaskFactory.CreateWalletSyncTask(c.source, c.engine, 5*time.Minute, time.Minute))
+	if history := c.bundle.HistoryTask(); history != nil {
+		out = append(out, *history)
+	}
+	if c.sweepWorker != nil {
+		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 	}
 	return out
 }
@@ -631,10 +559,9 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 
 // historyDiscovery builds the Tronscan source the bounded history lane walks.
 //
-// It is built from the same credentials as the legacy wallet-sync client but is
-// deliberately its OWN instance: the two lanes have different rate budgets, and
-// a bounded backfill sharing a limiter with a polling sync would let either
-// starve the other.
+// It is deliberately its OWN client instance rather than one shared with any
+// other Tronscan reader: a bounded backfill sharing a rate limiter with another
+// lane would let either starve the other.
 //
 // Returns nil without an API base URL. That is not silent — Provision refuses a
 // Tron sweep lane when history cannot advance, so the consequence is reported

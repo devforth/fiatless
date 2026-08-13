@@ -46,11 +46,10 @@ type solanaConfig struct {
 	NodeUrl string  `env:"SOLANA_NODE_URL"`
 	RPS     float64 `env:"SOLANA_RPS, default=10"`
 
-	// Canonical Solana runtime (internal/chainsync/solana/runtime). Default OFF.
-	// When enabled the chain composes the canonical live/confirmation/watchdog
-	// lane over the shared machinery in chainsync/scan, and the legacy
-	// transactions task must not also run: two writers on one network
-	// double-count.
+	// Canonical Solana runtime (internal/chainsync/solana/runtime). Default ON:
+	// it composes the live/confirmation/watchdog lane over the shared machinery
+	// in chainsync/scan, and it is the only thing that ingests Solana, so a
+	// deployment that switches it off records nothing and is refused.
 	Canonical solanaruntime.Config
 
 	// Outbound is the durable withdrawal execution lane
@@ -149,12 +148,12 @@ type solanaChain struct {
 // starts, satisfying chains.Provisioner, and is idempotent.
 //
 // Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
-// than falling back to the legacy task, because the two disagree about what a
-// deposit is and running both would double-count.
+// than starting with no ingestion at all, which is indistinguishable from a
+// chain that simply has no deposits.
 func (c *solanaChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
-		return requireCanonicalOnMainnet(
-			"Solana", c.cfg.Mode, c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
+		return requireCanonical(
+			"Solana", c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
 	}
 	config := c.cfg.Canonical
 	if config.Owner == "" {
@@ -637,36 +636,30 @@ func (c *solanaChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllo
 }
 
 func (c *solanaChain) Tasks() []tasks.Task {
-	// Canonical mode owns ingestion end to end. The legacy transactions task is
-	// deliberately not scheduled alongside it: both write deposits for the same
-	// network on a different model, and running them together double-counts.
-	// A bundle that exists but has not provisioned contributes no tasks, and the
-	// legacy task is NOT resurrected in that case: the operator asked for
-	// canonical ingestion, and falling back would write a different model into
-	// the same tables.
-	if c.bundle != nil {
-		out := c.bundle.Tasks()
-		if c.withdrawalWorker != nil {
-			out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
-		}
-		if c.sweepWorker != nil {
-			out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
-		}
-		if history := c.historyTask(); history != nil {
-			out = append(out, *history)
-		}
-		return out
+	// Canonical mode owns ingestion end to end, and nothing else ingests Solana.
+	// A bundle that exists but has not provisioned contributes NO tasks rather
+	// than a partial schedule; startup refuses that state (requireCanonical)
+	// instead of letting a chain run with no ingestion and look healthy.
+	if c.bundle == nil {
+		return nil
 	}
-	return []tasks.Task{
-		c.deps.TaskFactory.CreateSolanaTransactionsTask(constants.GetSolanaBlockchainID(c.network()), 12*time.Hour, 30*time.Second, c.manager, c.deps.Repos),
+	out := c.bundle.Tasks()
+	if c.withdrawalWorker != nil {
+		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
+	if c.sweepWorker != nil {
+		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
+	}
+	if history := c.historyTask(); history != nil {
+		out = append(out, *history)
+	}
+	return out
 }
 
-// ValidateTasks proves that canonical mode owns Solana's schedule exactly.
-//
-// The legacy transactions task is the one that must not appear: it writes
-// deposits for the same network on a different model, and running it beside the
-// canonical scanner double-counts.
+// ValidateTasks proves that canonical mode owns Solana's schedule exactly: no
+// unexpected loop scheduled beside the canonical ones, and none of them
+// missing. A missing loop is the silent stall — the lane reports healthy and
+// ingests nothing.
 func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil

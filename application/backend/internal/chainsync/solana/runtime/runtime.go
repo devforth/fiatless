@@ -70,8 +70,11 @@ const (
 // positions per second just to hold station, and one delivery per position is
 // the shared scanner's contract.
 type Config struct {
-	// Enabled gates the whole runtime. Default off.
-	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=false"`
+	// Enabled gates the whole runtime. Default ON: it is the only ingestion
+	// path this chain has, so a deployment that turns it off records nothing
+	// while appearing healthy — which is why the composition root refuses it
+	// (see requireCanonical) rather than starting idle.
+	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
 	// Owner identifies this replica in the durable scanner lease.
 	Owner string `env:"SOLANA_CANONICAL_OWNER"`
 	// RequiredConfirmations is the count-based policy seeded at provisioning,

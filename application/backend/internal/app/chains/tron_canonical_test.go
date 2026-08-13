@@ -9,12 +9,18 @@ import (
 	"fiatless/internal/config"
 )
 
-// TestTronCanonicalRuntimeIsOffByDefault proves an unconfigured deployment
-// provisions nothing: the canonical lane never starts by accident.
-func TestTronCanonicalRuntimeIsOffByDefault(t *testing.T) {
+// TestADisabledTronRuntimeIsRefusedAndComposesNothing proves a disabled lane
+// never half-starts: it composes no bundle, and because canonical ingestion is
+// the only Tron ingestion path there is, the chain is refused rather than left
+// running with nothing recording deposits.
+func TestADisabledTronRuntimeIsRefusedAndComposesNothing(t *testing.T) {
 	chain := &tronChain{cfg: tronConfig{Mode: config.ModeTestnet}}
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("provisioning a disabled Tron runtime: %v", err)
+	err := chain.Provision(context.Background())
+	if err == nil {
+		t.Fatal("a Tron chain started with no ingestion path at all")
+	}
+	if !strings.Contains(err.Error(), "TRON_CANONICAL_ENABLED") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
 	if chain.bundle != nil {
 		t.Fatal("a disabled Tron runtime composed a bundle")
@@ -22,7 +28,7 @@ func TestTronCanonicalRuntimeIsOffByDefault(t *testing.T) {
 }
 
 // TestTronCanonicalRuntimeRefusesWithoutANode proves the enabled path fails
-// closed rather than silently continuing on the legacy parser.
+// closed rather than starting without the node it reads every block from.
 func TestTronCanonicalRuntimeRefusesWithoutANode(t *testing.T) {
 	chain := &tronChain{cfg: tronConfig{
 		Mode:      config.ModeTestnet,
@@ -37,24 +43,23 @@ func TestTronCanonicalRuntimeRefusesWithoutANode(t *testing.T) {
 	}
 }
 
-// TestTronCanonicalRuntimeReplacesTheLegacyParser is the money-safety property
-// of this wiring. The legacy block parser and the canonical lane both write
-// deposits for the same network on different models; scheduling them together
-// would count every deposit twice. Canonical mode must therefore replace the
-// legacy tasks, never join them.
-func TestTronCanonicalRuntimeReplacesTheLegacyParser(t *testing.T) {
+// TestAnUnprovisionedTronBundleSchedulesNothing is the fail-closed shape.
+//
+// This used to also assert that the legacy block parser and the Tronscan wallet
+// sync were not scheduled beside the canonical lane, which was the money-safety
+// half while two writers for one network existed. Those tasks are deleted, so
+// nothing can produce their names and the check could no longer fail. What
+// remains is the half that still can: a bundle that exists but has not
+// provisioned must schedule NOTHING, never a partial set — a partial schedule
+// starts, reports healthy, and quietly omits the loops that record deposits.
+func TestAnUnprovisionedTronBundleSchedulesNothing(t *testing.T) {
 	canonical := &tronChain{
-		cfg: tronConfig{Mode: config.ModeTestnet},
-		// A bundle that exists but has not provisioned contributes no tasks,
-		// which is exactly the fail-closed shape: no canonical tasks and no
-		// legacy ones either.
+		cfg:    tronConfig{Mode: config.ModeTestnet},
 		bundle: &tronruntime.Bundle{},
 	}
-	for _, task := range canonical.Tasks() {
-		if strings.Contains(task.Name, "tron-blocks") ||
-			strings.Contains(task.Name, "wallet-sync") {
-			t.Fatalf("canonical Tron scheduled the legacy task %q", task.Name)
-		}
+	if scheduled := canonical.Tasks(); len(scheduled) != 0 {
+		t.Fatalf("an unprovisioned Tron bundle scheduled %d task(s): %v",
+			len(scheduled), taskNames(canonical))
 	}
 }
 

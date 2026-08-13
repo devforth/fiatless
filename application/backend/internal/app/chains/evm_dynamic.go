@@ -83,7 +83,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 	if len(blockchains) > maxNetworks {
 		return fmt.Errorf("active dynamic EVM network count %d exceeds configured maximum %d", len(blockchains), maxNetworks)
 	}
-	if err := requireCanonicalEVM(c.cfg.Mode, c.cfg.CanonicalEnabled, true); err != nil {
+	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, true); err != nil {
 		return err
 	}
 

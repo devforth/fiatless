@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -46,11 +47,12 @@ func TestBitcoinProvisionComposesTheHistoryLane(t *testing.T) {
 	}
 }
 
-// TestBitcoinWithoutACanonicalRuntimeHasNoHistoryLane is the negative half. The
-// boundary a history job freezes IS the canonical scanner's checkpoint, so a
-// deployment with no canonical runtime must enqueue nothing rather than enqueue
-// jobs against a checkpoint that does not exist.
-func TestBitcoinWithoutACanonicalRuntimeHasNoHistoryLane(t *testing.T) {
+// TestBitcoinWithoutACanonicalRuntimeIsRefusedAndHasNoHistoryLane is the
+// negative half. The boundary a history job freezes IS the canonical scanner's
+// checkpoint, so a deployment with no canonical runtime must enqueue nothing
+// rather than enqueue jobs against a checkpoint that does not exist — and,
+// since canonical is now the only ingestion path, must not start either.
+func TestBitcoinWithoutACanonicalRuntimeIsRefusedAndHasNoHistoryLane(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
@@ -58,8 +60,12 @@ func TestBitcoinWithoutACanonicalRuntimeHasNoHistoryLane(t *testing.T) {
 		"BITCOIN_CANONICAL_ENABLED": "false",
 	})
 
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("a deposit-only testnet Bitcoin chain failed to provision: %v", err)
+	err := chain.Provision(context.Background())
+	if err == nil {
+		t.Fatal("a testnet Bitcoin chain started with no ingestion path at all")
+	}
+	if !strings.Contains(err.Error(), "BITCOIN_CANONICAL_ENABLED") {
+		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
 	if chain.historyWorker != nil || chain.ActivationHook() != nil {
 		t.Fatal("a chain with no canonical runtime composed a history lane; its jobs " +

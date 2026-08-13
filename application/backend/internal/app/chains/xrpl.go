@@ -129,8 +129,8 @@ type xrplChain struct {
 // starts, satisfying chains.Provisioner, and is idempotent.
 func (c *xrplChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
-		return requireCanonicalOnMainnet(
-			"XRPL", c.cfg.Mode, c.cfg.Canonical.Enabled, "XRPL_CANONICAL_ENABLED")
+		return requireCanonical(
+			"XRPL", c.cfg.Canonical.Enabled, "XRPL_CANONICAL_ENABLED")
 	}
 	if c.cfg.NodeUrl == "" {
 		return fmt.Errorf("canonical XRPL runtime requires XRPL_NODE_URL")
