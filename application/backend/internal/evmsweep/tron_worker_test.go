@@ -78,27 +78,28 @@ func tronWorkerFixture(t *testing.T) (*TronSweepWorker, *stubTronBroadcaster) {
 	return worker, broadcaster
 }
 
-// stubLane is the minimal chainLane fake used only to prove that
-// newChainSweepWorker itself -- not just its three per-chain callers --
-// refuses a lane from another chain. Its reserve/prepare/broadcast methods
-// panic because construction must never call them.
+// stubLane is the minimal chainLane fake used to prove that the shared worker
+// itself -- not just its three per-chain callers -- refuses a lane from
+// another chain, both at construction and against a claimed lease. Its
+// reserve/prepare/broadcast methods panic because no test using it may ever
+// reach a money decision: reaching one IS the failure.
 type stubLane struct{ namespace string }
 
 func (l stubLane) Namespace() string                 { return l.namespace }
 func (l stubLane) Standards() []models.AssetStandard { return nil }
 
 func (l stubLane) reserve(context.Context, sweepReservationCandidate) error {
-	panic("stubLane.reserve must not run during construction")
+	panic("stubLane.reserve must never run")
 }
 
 func (l stubLane) prepare(
 	context.Context, PreparationLease,
 ) (*PreparedSweepAttempt, error) {
-	panic("stubLane.prepare must not run during construction")
+	panic("stubLane.prepare must never run")
 }
 
 func (l stubLane) broadcast(context.Context, []byte, string) (string, error) {
-	panic("stubLane.broadcast must not run during construction")
+	panic("stubLane.broadcast must never run")
 }
 
 // validChainWorkerConfig clears every bound newChainSweepWorker enforces, so
@@ -141,6 +142,47 @@ func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
 		stubLane{namespace: TronProfile.Namespace}, validChainWorkerConfig,
 	); err != nil {
 		t.Fatalf("matching lane must be accepted: %v", err)
+	}
+}
+
+// TestAChainSweepWorkerRefusesALeaseFromAnotherFamily covers the SECOND
+// namespace check, the one inside the shared ProcessNext.
+//
+// It is a different guard from the constructor's: this one fires after a lease
+// has already been claimed and is held by this worker, which is what a
+// blockchain changing family underneath a running deployment looks like.
+// Signing there would spend with the wrong chain's key.
+//
+// It was measured VACUOUS before this test existed. Mutating the comparison to
+// `false && lease.Namespace != w.lane.Namespace()` left all 392 tests green,
+// so the only thing between a re-pointed blockchain and a wrong-key signature
+// was a line no test ever executed.
+//
+// Returning ErrPolicyDrift rather than nil is the positive half: ProcessNext
+// swallows ErrNoPreparation and returns nil, so a lane with no work in it
+// cannot satisfy this assertion -- a lease really was claimed and refused.
+func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
+	fixture := newTronSweepFixture(t)
+	fixture.sweepToReservation(t)
+
+	// A worker labelled XRPL pointed at the blockchain holding a claimable Tron
+	// preparation. Construction is legitimate -- the lane and the profile agree
+	// -- so only the claimed lease can reveal the mismatch.
+	foreign, err := newChainSweepWorker(
+		fixture.store, fixture.executions, XRPLProfile, fixture.blockchainID,
+		stubLane{namespace: XRPLProfile.Namespace}, validChainWorkerConfig,
+	)
+	if err != nil {
+		t.Fatalf("build the foreign-family worker: %v", err)
+	}
+	if err := foreign.ProcessNext(context.Background()); !errors.Is(err, ErrPolicyDrift) {
+		t.Fatalf("an XRPL worker accepted a Tron lease: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM evm_sweep_signed_transaction_intents
+		 WHERE blockchain_id = ?
+	`, fixture.blockchainID); got != 0 {
+		t.Fatalf("the refused lease still produced %d signed intents", got)
 	}
 }
 

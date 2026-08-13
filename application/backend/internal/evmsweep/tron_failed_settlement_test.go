@@ -365,10 +365,9 @@ func (f *tronSweepFixture) creditDeposit(t *testing.T, amount string) {
 		f.depositRowID, f.deposit.Address(), amount, amount)
 }
 
-// sweepToBroadcast runs the real lane: open the session, enrol the wallet,
-// observe and plan and hold the fee, then sign and send. It returns the exact
-// signed hash, which is the only handle settlement joins on.
-func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
+// sweepToReservation runs the lane up to and including the fee hold, which is
+// the state in which a preparation is claimable. It stops short of signing.
+func (f *tronSweepFixture) sweepToReservation(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	if err := f.worker.QueueSessions(ctx); err != nil {
@@ -393,6 +392,15 @@ func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 	`, f.blockchainID); got != 1 {
 		t.Fatalf("reservation did not hold a fee: %d active holds", got)
 	}
+}
+
+// sweepToBroadcast runs the real lane: open the session, enrol the wallet,
+// observe and plan and hold the fee, then sign and send. It returns the exact
+// signed hash, which is the only handle settlement joins on.
+func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	f.sweepToReservation(t)
 	if err := f.worker.ProcessNext(ctx); err != nil {
 		t.Fatalf("broadcast the Tron sweep: %v", err)
 	}
