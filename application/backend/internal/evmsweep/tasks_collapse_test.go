@@ -40,7 +40,7 @@ func TestCollapsedSweepTasksKeepEveryRegisteredName(t *testing.T) {
 	}
 	for chain, names := range want {
 		t.Run(chain, func(t *testing.T) {
-			got := sweepTasks(chain, stubLaneWorker{}, WorkerConfig{})
+			got := sweepTasks(chain, stubLaneWorker{}, LaneTaskConfig{})
 			if len(got) != len(names) {
 				t.Fatalf("task count = %d, want %d", len(got), len(names))
 			}

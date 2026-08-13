@@ -186,13 +186,19 @@ func SweepTaskNames() []string {
 	}
 }
 
-// WorkerConfig is the slice of a chain's task config that sweepTasks needs:
+// LaneTaskConfig is the slice of a chain's task config that sweepTasks needs:
 // one poll interval per stage, plus the three durations LeaseDuration,
 // NodeTimeout and BroadcastTimeout derive the two node-touching timeouts
 // from. TronSweepTaskConfig, SolanaSweepTaskConfig and XRPLSweepTaskConfig
 // each project their own fields onto it at the call site, the same way they
 // already project onto their own per-chain SweepWorkerConfig.
-type WorkerConfig struct {
+//
+// Named LaneTaskConfig, not WorkerConfig, because this package already has
+// four WorkerConfig() *methods* (on SweepTaskConfig and its three per-chain
+// counterparts) returning four different chain-specific types; a same-named
+// package-level type sitting beside them reads as one more of those methods'
+// return values until it isn't.
+type LaneTaskConfig struct {
 	LeaseDuration    time.Duration
 	NodeTimeout      time.Duration
 	BroadcastTimeout time.Duration
@@ -226,7 +232,7 @@ type laneWorker interface {
 // The three per-chain builders it replaces differed only in the chain segment
 // of each name; Tron's expiry loop is appended by its caller because only Tron
 // has a trigger-backed proof that no send occurred.
-func sweepTasks(chain string, w laneWorker, cfg WorkerConfig) []tasks.Task {
+func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
 	session := cfg.SessionInterval
 	planning := cfg.PlanInterval

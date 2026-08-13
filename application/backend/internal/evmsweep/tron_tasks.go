@@ -83,7 +83,7 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	}
 	expiry := config.ExpiryPollInterval
 
-	scheduled := sweepTasks("tron", tronLaneWorker{w}, WorkerConfig{
+	scheduled := sweepTasks("tron", tronLaneWorker{w}, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,

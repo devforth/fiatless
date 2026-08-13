@@ -101,7 +101,7 @@ func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("xrpl", xrplLaneWorker{w}, WorkerConfig{
+	return sweepTasks("xrpl", xrplLaneWorker{w}, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,

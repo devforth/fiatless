@@ -103,7 +103,7 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("solana", solanaLaneWorker{w}, WorkerConfig{
+	return sweepTasks("solana", solanaLaneWorker{w}, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,
