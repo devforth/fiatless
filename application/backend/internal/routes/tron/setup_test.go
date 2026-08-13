@@ -29,6 +29,7 @@ type testEnv struct {
 	DB           *gorm.DB
 	Repositories *repositories.Repositories
 	Router       *mux.Router
+	Manager      *tron.WalletManager
 }
 
 func setupTestEnv(t *testing.T) *testEnv {
@@ -48,7 +49,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	manager := tron.NewWalletManager(
 		wallet.NewBIP44KeyGenerator(mnemonic, ""),
-		nil, // node client unused: create-wallet is offline + DB only
+		nil, // node client unused: key derivation is offline + DB only
 		repos,
 		models.TronTestnetNile,
 	)
@@ -56,7 +57,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("init tron wallet manager: %v", err)
 	}
 
-	return &testEnv{DB: db, Repositories: repos, Router: newTronRouter(manager, repos)}
+	return &testEnv{DB: db, Repositories: repos, Router: newTronRouter(manager, repos), Manager: manager}
 }
 
 // newTronRouter builds the Tron subrouter through the same Handler.Register path
@@ -71,6 +72,6 @@ func newTronRouter(manager *tron.WalletManager, repos *repositories.Repositories
 	if err != nil {
 		panic(err)
 	}
-	NewHandler(manager, repos, models.TronTestnetNile, scheduler, tasks.NewTaskFactory(), nil).Register(router)
+	NewHandler(manager, repos, models.TronTestnetNile, scheduler, tasks.NewTaskFactory()).Register(router)
 	return router
 }

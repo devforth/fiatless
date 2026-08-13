@@ -10,7 +10,7 @@ import (
 
 func TestRegisterDoesNotExposeLegacyEVMSweeping(t *testing.T) {
 	router := mux.NewRouter()
-	NewHandler(nil, nil, nil, nil, nil).Register(router)
+	NewHandler(nil, nil, nil, nil).Register(router)
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/ethereum/1/start-sweeping", nil)
 	response := httptest.NewRecorder()

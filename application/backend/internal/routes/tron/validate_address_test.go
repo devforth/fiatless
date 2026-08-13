@@ -2,12 +2,15 @@ package tron
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"fiatless/internal/routes"
+
+	"github.com/google/uuid"
 )
 
 // postValidateAddress issues a POST /validate-address request with the given
@@ -87,14 +90,19 @@ func TestValidateAddress_Invalid(t *testing.T) {
 	}
 }
 
-// TestValidateAddress_AcceptsCreatedWallet round-trips a freshly created deposit
+// TestValidateAddress_AcceptsCreatedWallet round-trips a freshly derived deposit
 // address back through validation, guarding against any address-format drift
-// between wallet generation and validation.
+// between wallet generation and validation. The address comes from
+// CreateWalletWithID, the allocation path the chain-neutral POST /api/v1/wallets
+// uses, because that is the only way a deposit address is issued.
 func TestValidateAddress_AcceptsCreatedWallet(t *testing.T) {
 	env := setupTestEnv(t)
 
-	created := decodeWallet(t, postCreateWallet(t, env, `{}`))
-	addr := created.Address.String()
+	created, err := env.Manager.CreateWalletWithID(context.Background(), uuid.New())
+	if err != nil {
+		t.Fatalf("derive deposit wallet: %v", err)
+	}
+	addr := created.GetAddress().String()
 
 	resp := decodeValidate(t, postValidateAddress(t, env, `{"address":"`+addr+`"}`))
 	if !resp.Valid {

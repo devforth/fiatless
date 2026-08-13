@@ -68,7 +68,7 @@ func TestAuthorizeAPIRejectsInvalidCredentialsIdentically(t *testing.T) {
 func TestAuthorizeAPIAttachesPrincipal(t *testing.T) {
 	verifier := testVerifier(t, "wallet-secret", apiauth.ScopeWalletsWrite)
 	var called atomic.Int32
-	router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/bitcoin/create-wallet", func(w http.ResponseWriter, r *http.Request) {
+	router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/wallets", func(w http.ResponseWriter, r *http.Request) {
 		called.Add(1)
 		principal, ok := apiauth.PrincipalFromContext(r.Context())
 		if !ok || principal.KeyID() != "test-key" || !principal.HasAll(apiauth.ScopeWalletsWrite) {
@@ -79,7 +79,7 @@ func TestAuthorizeAPIAttachesPrincipal(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/bitcoin/create-wallet", strings.NewReader(`{"unknown":true}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(`{"unknown":true}`))
 	req.Header.Set("Authorization", "bEaReR wallet-secret")
 	res := httptest.NewRecorder()
 
@@ -130,11 +130,11 @@ func TestAuthorizeAPIPublicContractUsesStructuredErrors(t *testing.T) {
 func TestAuthorizeAPIRunsBeforeHandlerOrDecoder(t *testing.T) {
 	verifier := testVerifier(t, "wallet-secret", apiauth.ScopeWalletsWrite)
 	var called atomic.Int32
-	router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/bitcoin/create-wallet", func(w http.ResponseWriter, _ *http.Request) {
+	router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/wallets", func(w http.ResponseWriter, _ *http.Request) {
 		called.Add(1)
 		http.Error(w, "decoder reached", http.StatusBadRequest)
 	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/bitcoin/create-wallet", strings.NewReader(`{"malformed"`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(`{"malformed"`))
 	res := httptest.NewRecorder()
 
 	router.ServeHTTP(res, req)
@@ -152,7 +152,7 @@ func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
 		pathPattern string
 		requestPath string
 	}{
-		{name: "reader cannot allocate wallet", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/bitcoin/create-wallet", requestPath: "/api/v1/bitcoin/create-wallet"},
+		{name: "reader cannot allocate wallet", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/wallets", requestPath: "/api/v1/wallets"},
 		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
 		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
 		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/blockchains", requestPath: "/api/v1/blockchains"},

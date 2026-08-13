@@ -29,10 +29,6 @@ type evmRegistry interface {
 	GetEVMManager(chainID int64) (registry.EVMWalletManager, error)
 }
 
-// WalletBackfillTrigger schedules the one-time history download for a freshly
-// created wallet. nil when wallet history sync is disabled.
-type WalletBackfillTrigger func(chainID int64, walletAddress string)
-
 // Handler serves the unified EVM (Ethereum, BSC, dynamic chains) endpoints. It
 // resolves the per-request chain manager from the injected registry.
 type Handler struct {
@@ -40,17 +36,15 @@ type Handler struct {
 	repos       *repositories.Repositories
 	scheduler   gocron.Scheduler
 	taskFactory *tasks.TaskFactory
-	backfill    WalletBackfillTrigger
 }
 
-func NewHandler(reg evmRegistry, repos *repositories.Repositories, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory, backfill WalletBackfillTrigger) *Handler {
-	return &Handler{registry: reg, repos: repos, scheduler: scheduler, taskFactory: taskFactory, backfill: backfill}
+func NewHandler(reg evmRegistry, repos *repositories.Repositories, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory) *Handler {
+	return &Handler{registry: reg, repos: repos, scheduler: scheduler, taskFactory: taskFactory}
 }
 
 // Register mounts the EVM subrouter (keyed by chain_id) on the given router.
 func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/ethereum/{chain_id}").Subrouter()
-	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/tokens", alice.New(httpin.NewInput(GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetEthereumTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
@@ -106,37 +100,6 @@ func (h *Handler) getBalance(ctx context.Context, manager registry.EVMWalletMana
 	}
 
 	return &response, nil
-}
-
-func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*CreateWalletRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	manager, err := h.registry.GetEVMManager(request.ChainID)
-	if err != nil {
-		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
-	}
-
-	wallet, err := manager.CreateWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not create wallet", err)
-	}
-
-	// Download the address's history right away instead of rescanning old
-	// blocks: a derived address may already carry transactions the
-	// forward-only scanner will never see.
-	if h.backfill != nil && wallet.GetAddress() != nil {
-		h.backfill(request.ChainID, wallet.GetAddress().String())
-	}
-
-	response := CreateWalletResponse{
-		Address: *wallet.GetAddress(),
-		TagID:   request.Payload.TagID,
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {

@@ -67,8 +67,10 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// generic queued-withdrawal API is the only path that moves money.
 	// 53 after /wallets/{id}/balances was replaced by the project-scoped
 	// /balances and webhook delivery inspection plus replay were added.
-	if len(apiRoutePolicies) != 53 {
-		t.Fatalf("policy count = %d, want 53", len(apiRoutePolicies))
+	// 48 after the five chain-specific /create-wallet routes were removed:
+	// they issued addresses canonical ingestion could never credit.
+	if len(apiRoutePolicies) != 48 {
+		t.Fatalf("policy count = %d, want 48", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -162,6 +164,70 @@ func TestLegacyTronSweepRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 }
 
+// TestChainSpecificCreateWalletIsUnmountedAndUnclassified.
+//
+// Every chain group used to expose POST .../create-wallet. The handler called
+// the wallet manager's CreateWallet, which writes a `wallets` row and NOTHING
+// else — no deposit_wallets row and no deposit_wallet_requested_assets row.
+// Canonical ingestion resolves ownership in chainsync/canonical/writer.go
+// resolveWallet, which INNER-joins both of those tables; on no match it returns
+// (nil, nil) and the chain effect is recorded with a NULL wallet_id. No error,
+// no log. So the route returned 200 with a real derived address whose deposits
+// could never be credited to anyone — not late, never, and silently.
+//
+// The chain-neutral POST /api/v1/wallets is the only way to issue a deposit
+// address: it goes through walletallocation and writes the ownership rows in
+// the same transaction as the wallet. This test fails if any chain remounts its
+// own create-wallet route, and again if a policy is added back for one — a
+// route with no policy fails closed with a 500, which would otherwise read like
+// an ordinary bug rather than the return of a money-loss defect.
+func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
+	paths := []string{
+		"/api/v1/bitcoin/create-wallet",
+		"/api/v1/ethereum/{chain_id}/create-wallet",
+		"/api/v1/tron/create-wallet",
+		"/api/v1/solana/create-wallet",
+		"/api/v1/xrpl/create-wallet",
+	}
+	for _, path := range paths {
+		if _, classified := requiredScopes(http.MethodPost, path); classified {
+			t.Errorf("chain-specific create-wallet %q still has an authorization policy", path)
+		}
+	}
+
+	digest := sha256.Sum256([]byte("create-wallet-containment-secret"))
+	keysJSON := fmt.Sprintf(`[{"id":"create-wallet-containment","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["wallets:write"]}]`, hex.EncodeToString(digest[:]))
+	a := &app.App{
+		Config: &config.Config{
+			Mode:    config.ModeTestnet,
+			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
+		},
+		Chains: []appchains.Chain{allRouteFixtureChain{}},
+	}
+	router := newRouter(a, mainnetPublicRouteFixture{})
+
+	// Concrete request paths, not the mux templates above: this asserts nothing
+	// answers the URL a merchant would actually call.
+	requests := []string{
+		"/api/v1/bitcoin/create-wallet",
+		"/api/v1/ethereum/1/create-wallet",
+		"/api/v1/tron/create-wallet",
+		"/api/v1/solana/create-wallet",
+		"/api/v1/xrpl/create-wallet",
+	}
+	for _, path := range requests {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"tag_id":"order-1"}`))
+		request.Header.Set("Authorization", "Bearer create-wallet-containment-secret")
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+
+		if response.Code != http.StatusNotFound {
+			t.Errorf("POST %s status = %d, want 404; body=%s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
 type mainnetPublicRouteFixture struct{}
 
 func (mainnetPublicRouteFixture) Register(router *mux.Router) {
@@ -184,8 +250,8 @@ func (allRouteFixtureChain) Init(appchains.Deps) (bool, error) {
 }
 func (allRouteFixtureChain) RegisterRoutes(router *mux.Router) {
 	bitcoinroutes.NewHandler(nil, nil, models.BitcoinNetwork("")).Register(router)
-	ethereumroutes.NewHandler(nil, nil, nil, nil, nil).Register(router)
-	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil, nil, nil).Register(router)
+	ethereumroutes.NewHandler(nil, nil, nil, nil).Register(router)
+	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil, nil).Register(router)
 	solanaroutes.NewHandler(nil, nil, models.SolanaNetwork("")).Register(router)
 	xrplroutes.NewHandler(nil, nil, models.XRPLNetwork("")).Register(router)
 }

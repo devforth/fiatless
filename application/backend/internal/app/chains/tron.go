@@ -454,13 +454,9 @@ func (c *tronChain) canonicalReference() string {
 }
 
 func (c *tronChain) RegisterRoutes(router *mux.Router) {
-	// No backfill trigger, and nothing replaces it for THIS route — see the
-	// same comment on evmChain.RegisterRoutes. CreateWallet here writes a
-	// wallets row and no deposit_wallets row, and both canonical ownership and
-	// the existing-wallet enrollment lane require that row, so an address
-	// created here is outside canonical ingestion. Credited deposit addresses
-	// come from the allocation lane instead.
-	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory, nil).Register(router)
+	// No chain-specific create-wallet route — see evmChain.RegisterRoutes.
+	// Deposit addresses come only from the chain-neutral allocation lane.
+	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory).Register(router)
 }
 
 func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

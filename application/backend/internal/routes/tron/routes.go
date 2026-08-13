@@ -23,15 +23,10 @@ import (
 // Declaring it consumer-side (here, not in the tron package) keeps the contract
 // minimal and lets tests inject a fake without a live node.
 type walletManager interface {
-	CreateWallet() (*tron_wallet.TronWallet, error)
 	GetWallet(addr string) (*tron_wallet.TronWallet, error)
 	GetMainWallet() (*tron_wallet.TronWallet, error)
 	GetWallets(excludeMainWallet bool) ([]*tron_wallet.TronWallet, error)
 }
-
-// WalletBackfillTrigger schedules the one-time history download for a freshly
-// created wallet. nil when wallet history sync is disabled.
-type WalletBackfillTrigger func(walletAddress string)
 
 // Handler serves the Tron endpoints with explicitly injected dependencies. The
 // scheduler/factory are needed by StartSweeping to schedule sweeping jobs.
@@ -41,54 +36,25 @@ type Handler struct {
 	network     models.TronNetwork
 	scheduler   gocron.Scheduler
 	taskFactory *tasks.TaskFactory
-	backfill    WalletBackfillTrigger
 }
 
-func NewHandler(wallets walletManager, repos *repositories.Repositories, network models.TronNetwork, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory, backfill WalletBackfillTrigger) *Handler {
+func NewHandler(wallets walletManager, repos *repositories.Repositories, network models.TronNetwork, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory) *Handler {
 	return &Handler{
 		wallets:     wallets,
 		repos:       repos,
 		network:     network,
 		scheduler:   scheduler,
 		taskFactory: taskFactory,
-		backfill:    backfill,
 	}
 }
 
 // Register mounts the Tron subrouter on the given router.
 func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/tron").Subrouter()
-	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetTronTokens))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
-}
-
-func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*CreateWalletRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	wallet, err := h.wallets.CreateWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not create wallet", err)
-	}
-
-	// Download the address's history right away instead of rescanning old
-	// blocks: a derived address may already carry transactions the
-	// forward-only scanner will never see.
-	if h.backfill != nil {
-		h.backfill(wallet.GetAddress().String())
-	}
-
-	response := CreateWalletResponse{
-		Address: *wallet.GetAddress(),
-		TagID:   request.Payload.TagID,
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {

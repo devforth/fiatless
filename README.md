@@ -184,8 +184,11 @@ and the
 Beside the RPC block scanners, each chain can additionally sync wallet history
 from a public indexer / history API (`internal/walletsync`). This reconciles
 and backfills the `transactions` ledger and — crucially — downloads history for
-a wallet the moment it is created (`POST /create-wallet` schedules a one-time
-backfill) instead of rescanning old blocks. The scanners keep running; sync is
+a wallet the moment it is allocated (the chain-neutral `POST /api/v1/wallets`
+enqueues its history sync) instead of rescanning old blocks. The chain-specific
+`POST /create-wallet` routes that used to schedule this were removed: they
+issued addresses canonical ingestion could never credit. The scanners keep
+running; sync is
 purely additive and `transactions` stays the balance source of truth (its
 `(tx_id, token_id, to_address, amount)` unique index absorbs any overlap).
 

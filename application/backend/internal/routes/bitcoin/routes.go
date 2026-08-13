@@ -22,7 +22,6 @@ import (
 // walletManager is the subset of *bitcoin.WalletManager the handlers depend on.
 // Declared consumer-side so tests can inject a fake without a live node.
 type walletManager interface {
-	CreateWallet() (*bitcoin_wallet.BitcoinWallet, error)
 	GetMainWallet() (*bitcoin_wallet.BitcoinWallet, error)
 	GetAllAddresses() ([]address.BitcoinAddress, error)
 	Withdraw(to *address.BitcoinAddress, amount decimal.Decimal) (bitcoin_models.BitcoinWithdrawResponse, error)
@@ -43,7 +42,6 @@ func NewHandler(wallets walletManager, repos *repositories.Repositories, network
 func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/bitcoin").Subrouter()
 	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/create-wallet", alice.New(httpin.NewInput(CreateWalletRequest{})).ThenFunc(apperr.Wrap(h.CreateWallet))).Methods("POST")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetBitcoinTokens))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
@@ -74,25 +72,6 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 	return utils.RespondWithJSON(w, http.StatusOK, GetBalanceResponse{
 		Balance: balance,
 	})
-}
-
-func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*CreateWalletRequest)
-	if request.Payload == nil {
-		return apperr.E(apperr.Invalid, "request body is required", nil)
-	}
-
-	wallet, err := h.wallets.CreateWallet()
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not create wallet", err)
-	}
-
-	response := CreateWalletResponse{
-		Address: *wallet.GetAddress(),
-		TagID:   request.Payload.TagID,
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {

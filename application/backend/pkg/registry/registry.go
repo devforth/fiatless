@@ -15,7 +15,6 @@ import (
 // EVMWalletManager interface defines methods for EVM-compatible wallet managers
 type EVMWalletManager interface {
 	GetBalance(address address.EthereumAddress, includeETH bool, erc20Tokens []address.EthereumAddress) (models.EthereumWalletBalance, error)
-	CreateWallet() (*wallet.EthereumWallet, error)
 	GetWallet(address string) (*wallet.EthereumWallet, error)
 	GetWallets(excludeMainWallet bool) ([]*wallet.EthereumWallet, error)
 	GetMainWallet() (*wallet.EthereumWallet, error)

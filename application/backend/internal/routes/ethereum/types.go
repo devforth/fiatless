@@ -1,25 +1,9 @@
 package ethereum
 
 import (
-	"fiatless/pkg/blockchains/ethereum/utils/address"
-
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
-
-type CreateWalletRequestBody struct {
-	TagID string `json:"tag_id,omitempty"`
-}
-
-type CreateWalletRequest struct {
-	ChainID int64                    `in:"path=chain_id"`
-	Payload *CreateWalletRequestBody `in:"body=json"`
-}
-
-type CreateWalletResponse struct {
-	Address address.EthereumAddress `json:"address"`
-	TagID   string                  `json:"tag_id,omitempty"`
-}
 
 type GetBalanceRequest struct {
 	ChainID      int64  `in:"path=chain_id"`
