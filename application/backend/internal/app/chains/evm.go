@@ -345,9 +345,15 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 }
 
 func (c *evmChain) RegisterRoutes(router *mux.Router) {
-	// No backfill trigger: the canonical runtime's ActivationHook enqueues an
-	// H-bounded history job inside the wallet-allocation transaction, so a
-	// freshly created wallet is already enrolled by the time this returns.
+	// No backfill trigger, and nothing replaces it for THIS route. The one
+	// deleted with walletsync was the only thing that ever gave an address
+	// created here a history: manager.CreateWallet writes a wallets row and no
+	// deposit_wallets row, while canonical ownership (chainsync/canonical/
+	// writer.go) inner-joins deposit_wallets, as does the existing-wallet
+	// enrollment lane. So this route's addresses are outside canonical
+	// ingestion entirely. Deposit addresses it does credit come from the
+	// allocation lane (publicapi CreateWallet -> CreateWalletWithID), which
+	// writes that row and fires the ActivationHook inside the same transaction.
 	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler, c.deps.TaskFactory, nil).Register(router)
 }
 
