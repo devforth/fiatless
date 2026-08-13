@@ -27,7 +27,7 @@ var (
 	)
 	// ErrSolanaBalanceBehindLedger reports the one-sided cross-check failing:
 	// the node's head balance is BELOW what our own canonical ledger already
-	// confirmed. See solanaHeadBalanceIsConsistent for why that is never benign.
+	// confirmed. See headBalanceIsConsistent for why that is never benign.
 	ErrSolanaBalanceBehindLedger = errors.New(
 		"Solana node head balance is below the confirmed canonical balance",
 	)
@@ -291,24 +291,3 @@ func solanaSweepPublicKey(address string) (solana.PublicKey, error) {
 }
 
 var _ SolanaSweepRPC = (*SolanaSweepNode)(nil)
-
-// solanaHeadBalanceIsConsistent reports whether a head balance can legitimately
-// coexist with a confirmed canonical balance.
-//
-// It is the same one-sided rule tronHeadBalanceIsConsistent states, and it is
-// written separately rather than shared so the reasoning travels with the chain
-// it applies to: the address lane mutex means nothing but this lane spends from
-// a deposit address, so the head balance may only be at or above the confirmed
-// one — later deposits may have arrived, nothing can have left.
-//
-// A nil confirmed balance is inconsistent, not "zero". Zero is a real balance
-// the ledger can confirm; nil means it was never computed.
-func solanaHeadBalanceIsConsistent(head, confirmed *big.Int) bool {
-	if head == nil || confirmed == nil {
-		return false
-	}
-	if head.Sign() < 0 || confirmed.Sign() < 0 {
-		return false
-	}
-	return head.Cmp(confirmed) >= 0
-}

@@ -18,7 +18,7 @@ var (
 	)
 	// ErrXRPLBalanceBehindLedger reports the one-sided cross-check failing: the
 	// node's validated balance is BELOW what our own canonical ledger already
-	// confirmed. See xrplHeadBalanceIsConsistent for why that is never benign.
+	// confirmed. See headBalanceIsConsistent for why that is never benign.
 	ErrXRPLBalanceBehindLedger = errors.New(
 		"XRPL node validated balance is below the confirmed canonical balance",
 	)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"fiatless/internal/models"
 
@@ -19,12 +18,11 @@ import (
 // It carries a runtime REFERENCE rather than a chain id, because XRPL has no
 // chain id: its CAIP-2 reference is the network ordinal, which
 // chain_runtime_identities stores and the policy layer keys on.
-type XRPLObservationNetwork struct {
-	blockchainID uuid.UUID
-	reference    string
-	provider     string
-	node         XRPLSweepRPC
-}
+//
+// It is an alias of sweepReferenceObservationNetwork, the shape shared with
+// TronObservationNetwork and SolanaObservationNetwork; see that type for why
+// the three collapse and Native/ERC20 do not.
+type XRPLObservationNetwork = sweepReferenceObservationNetwork[XRPLSweepRPC]
 
 func NewXRPLObservationNetwork(
 	blockchainID uuid.UUID,
@@ -32,22 +30,9 @@ func NewXRPLObservationNetwork(
 	provider string,
 	node XRPLSweepRPC,
 ) (XRPLObservationNetwork, error) {
-	provider = strings.TrimSpace(provider)
-	if blockchainID == uuid.Nil || nilInterface(node) ||
-		!validObservationProvider(provider) {
-		return XRPLObservationNetwork{}, errors.New(
-			"invalid XRPL sweep observation network",
-		)
-	}
-	if !matchesPOSIX(XRPLProfile.ReferencePattern, reference) {
-		return XRPLObservationNetwork{}, fmt.Errorf(
-			"%q is not an XRPL runtime reference", reference,
-		)
-	}
-	return XRPLObservationNetwork{
-		blockchainID: blockchainID, reference: reference,
-		provider: provider, node: node,
-	}, nil
+	return newSweepReferenceObservationNetwork(
+		blockchainID, XRPLProfile, reference, provider, node,
+	)
 }
 
 // XRPLObservedAccount is one balance observation together with the reserve
@@ -171,7 +156,7 @@ func (s *Store) ObserveXRPLNativeBalance(
 	// reason: the address lane mutex means nothing but this lane spends from a
 	// deposit address, so the validated balance may only be at or above the
 	// confirmed one. Later deposits may have arrived; nothing can have left.
-	if !xrplHeadBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
+	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
 		return XRPLObservedAccount{}, ErrXRPLBalanceBehindLedger
 	}
 
@@ -322,28 +307,4 @@ func loadXRPLObservedReserve(
 		)
 	}
 	return row.ReserveDrops, nil
-}
-
-// xrplHeadBalanceIsConsistent reports whether a validated balance can
-// legitimately coexist with a confirmed canonical balance.
-//
-// It is the same one-sided rule tronHeadBalanceIsConsistent states, and it is
-// written separately rather than shared so the reasoning travels with the chain
-// it applies to. On XRPL the deposit account pays its own fee, so a previous
-// attempt's burn CAN legitimately reduce it -- but only against a confirmed
-// balance our own ledger has already reduced too, because the fee is a
-// chain_effect like any other. The inequality therefore still holds in the same
-// direction, and a validated balance below the confirmed one means the node is
-// behind, on a fork, or money left by a path we do not control.
-//
-// A nil confirmed balance is inconsistent, not "zero". Zero is a real balance
-// the ledger can confirm; nil means it was never computed.
-func xrplHeadBalanceIsConsistent(head, confirmed *big.Int) bool {
-	if head == nil || confirmed == nil {
-		return false
-	}
-	if head.Sign() < 0 || confirmed.Sign() < 0 {
-		return false
-	}
-	return head.Cmp(confirmed) >= 0
 }

@@ -97,7 +97,7 @@ func TestHeadBalanceRuleIsOneSided(t *testing.T) {
 			head: big.NewInt(-1), confirmed: big.NewInt(0), want: false,
 		},
 	} {
-		if got := tronHeadBalanceIsConsistent(testCase.head, testCase.confirmed); got != testCase.want {
+		if got := headBalanceIsConsistent(testCase.head, testCase.confirmed); got != testCase.want {
 			t.Fatalf("%s: consistent = %v, want %v", name, got, testCase.want)
 		}
 	}

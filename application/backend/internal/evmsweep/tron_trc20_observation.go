@@ -101,7 +101,7 @@ func (s *Store) ObserveTronTRC20Balances(
 	tokenBalance = new(big.Int).Set(tokenBalance)
 	// The token cross-check, one-sided. See the doc comment for why this applies
 	// to the token and not to native TRX.
-	if !tronHeadBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
+	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrTronBalanceBehindLedger
 	}
 

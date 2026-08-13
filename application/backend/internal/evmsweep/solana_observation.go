@@ -3,9 +3,7 @@ package evmsweep
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/big"
-	"strings"
 
 	"fiatless/internal/models"
 
@@ -19,12 +17,11 @@ import (
 // It carries a runtime REFERENCE rather than a chain id, because Solana has no
 // chain id: its CAIP-2 reference is the genesis hash prefix, which is what
 // chain_runtime_identities stores and what the policy layer keys on.
-type SolanaObservationNetwork struct {
-	blockchainID uuid.UUID
-	reference    string
-	provider     string
-	node         SolanaSweepRPC
-}
+//
+// It is an alias of sweepReferenceObservationNetwork, the shape shared with
+// TronObservationNetwork and XRPLObservationNetwork; see that type for why
+// the three collapse and Native/ERC20 do not.
+type SolanaObservationNetwork = sweepReferenceObservationNetwork[SolanaSweepRPC]
 
 func NewSolanaObservationNetwork(
 	blockchainID uuid.UUID,
@@ -32,22 +29,9 @@ func NewSolanaObservationNetwork(
 	provider string,
 	node SolanaSweepRPC,
 ) (SolanaObservationNetwork, error) {
-	provider = strings.TrimSpace(provider)
-	if blockchainID == uuid.Nil || nilInterface(node) ||
-		!validObservationProvider(provider) {
-		return SolanaObservationNetwork{}, errors.New(
-			"invalid Solana sweep observation network",
-		)
-	}
-	if !matchesPOSIX(SolanaProfile.ReferencePattern, reference) {
-		return SolanaObservationNetwork{}, fmt.Errorf(
-			"%q is not a Solana runtime reference", reference,
-		)
-	}
-	return SolanaObservationNetwork{
-		blockchainID: blockchainID, reference: reference,
-		provider: provider, node: node,
-	}, nil
+	return newSweepReferenceObservationNetwork(
+		blockchainID, SolanaProfile, reference, provider, node,
+	)
 }
 
 // ObserveSolanaNativeBalance persists immutable SOL balance evidence.
@@ -134,7 +118,7 @@ func (s *Store) ObserveSolanaNativeBalance(
 		return models.EVMSweepBalanceObservation{}, false, ErrSolanaObservationNode
 	}
 	headBalance = new(big.Int).Set(headBalance)
-	if !solanaHeadBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
+	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
 		return models.EVMSweepBalanceObservation{}, false, ErrSolanaBalanceBehindLedger
 	}
 
@@ -228,7 +212,7 @@ func (s *Store) ObserveSolanaSPLBalances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrSolanaObservationNode
 	}
 	tokenBalance = new(big.Int).Set(tokenBalance)
-	if !solanaHeadBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
+	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrSolanaBalanceBehindLedger
 	}
 

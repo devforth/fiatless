@@ -38,12 +38,11 @@ type NativeBalanceRPC interface {
 // NativeObservationNetwork binds one admitted database network identity to one
 // provider/client pair. Runtime composition owns construction; callers cannot
 // swap the provider label independently from the node passed to Observe.
-type NativeObservationNetwork struct {
-	blockchainID uuid.UUID
-	chainID      int64
-	provider     string
-	node         NativeBalanceRPC
-}
+//
+// It is an alias of sweepChainIDObservationNetwork, the shape shared with
+// ERC20ObservationNetwork; see that type for why the two collapse and Tron,
+// Solana and XRPL do not.
+type NativeObservationNetwork = sweepChainIDObservationNetwork[NativeBalanceRPC]
 
 func NewNativeObservationNetwork(
 	blockchainID uuid.UUID,
@@ -51,14 +50,10 @@ func NewNativeObservationNetwork(
 	provider string,
 	node NativeBalanceRPC,
 ) (NativeObservationNetwork, error) {
-	provider = strings.TrimSpace(provider)
-	if blockchainID == uuid.Nil || chainID <= 0 || node == nil ||
-		!validObservationProvider(provider) {
-		return NativeObservationNetwork{}, errors.New("invalid EVM native observation network")
-	}
-	return NativeObservationNetwork{
-		blockchainID: blockchainID, chainID: chainID, provider: provider, node: node,
-	}, nil
+	return newSweepChainIDObservationNetwork(
+		blockchainID, chainID, provider, node,
+		errors.New("invalid EVM native observation network"),
+	)
 }
 
 // NativeObservationRPCError is a log-safe boundary around node failures.
@@ -702,4 +697,33 @@ func validObservationProvider(provider string) bool {
 		return false
 	}
 	return true
+}
+
+// headBalanceIsConsistent reports whether a node's head-of-chain balance can
+// legitimately coexist with the confirmed canonical balance a plan is built
+// from. It replaces three byte-identical per-chain copies
+// (tronHeadBalanceIsConsistent, solanaHeadBalanceIsConsistent,
+// xrplHeadBalanceIsConsistent): Tron, Solana and XRPL nodes serve no
+// historical state, so each reads its cross-check at head and compares it
+// against the confirmed balance our own chain_effects computed.
+//
+// Head may exceed confirmed -- later deposits -- but never fall short of it,
+// because the address lane mutex means nothing else spends from this address.
+// It is a named function rather than an inline Cmp because the rule is a
+// one-sided inequality and that is easy to "tidy" into an equality by someone
+// who expects EVM's at-one-hash semantics. An equality would fail on every
+// deposit that arrived after the confirmed block, i.e. constantly, and the
+// natural next fix would be to drop the check entirely.
+//
+// A nil balance is inconsistent, not "zero". Zero is a real balance the
+// ledger can confirm; nil means it was never computed, and treating those the
+// same would let an unprojected item pass the gate.
+func headBalanceIsConsistent(head, confirmed *big.Int) bool {
+	if head == nil || confirmed == nil {
+		return false
+	}
+	if head.Sign() < 0 || confirmed.Sign() < 0 {
+		return false
+	}
+	return head.Cmp(confirmed) >= 0
 }

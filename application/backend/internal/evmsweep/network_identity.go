@@ -296,3 +296,75 @@ func (identity NetworkIdentity) resolvePolicy(
 	}
 	return profile, policy, digest, treasury, nil
 }
+
+// sweepChainIDObservationNetwork binds one admitted database network,
+// identified by its EIP-155 chain id, to one provider/read-only-node pair.
+//
+// NativeObservationNetwork and ERC20ObservationNetwork are aliases of this
+// generic, instantiated on their own read-only RPC interface: the two were
+// two byte-identical struct definitions and constructors, verified field by
+// field before being collapsed. Tron, Solana and XRPL do NOT share this shape
+// -- none of the three has a chain id -- so they are not folded in here; see
+// sweepReferenceObservationNetwork.
+type sweepChainIDObservationNetwork[N any] struct {
+	blockchainID uuid.UUID
+	chainID      int64
+	provider     string
+	node         N
+}
+
+// newSweepChainIDObservationNetwork validates and builds the shape above. The
+// caller supplies its own "invalid network" error so NativeObservationNetwork
+// and ERC20ObservationNetwork keep their existing exact wording.
+func newSweepChainIDObservationNetwork[N any](
+	blockchainID uuid.UUID, chainID int64, provider string, node N, invalid error,
+) (sweepChainIDObservationNetwork[N], error) {
+	provider = strings.TrimSpace(provider)
+	if blockchainID == uuid.Nil || chainID <= 0 || nilInterface(node) ||
+		!validObservationProvider(provider) {
+		return sweepChainIDObservationNetwork[N]{}, invalid
+	}
+	return sweepChainIDObservationNetwork[N]{
+		blockchainID: blockchainID, chainID: chainID, provider: provider, node: node,
+	}, nil
+}
+
+// sweepReferenceObservationNetwork binds one admitted database network,
+// identified by its CAIP-2 reference rather than a chain id, to one
+// provider/read-only-node pair.
+//
+// TronObservationNetwork, SolanaObservationNetwork and XRPLObservationNetwork
+// are aliases of this generic, instantiated on their own read-only RPC
+// interface: the three were verified field by field to be the same shape --
+// none of the three families has a chain id, so identity is checked against
+// the reference the node itself reports at read time, matched here at
+// construction against the profile's own pattern.
+type sweepReferenceObservationNetwork[N any] struct {
+	blockchainID uuid.UUID
+	reference    string
+	provider     string
+	node         N
+}
+
+// newSweepReferenceObservationNetwork validates and builds the shape above,
+// reading the reference pattern from the passed profile instead of a
+// per-chain constant so Tron, Solana and XRPL construction all run the
+// identical check.
+func newSweepReferenceObservationNetwork[N any](
+	blockchainID uuid.UUID, profile ProtocolProfile, reference, provider string, node N,
+) (sweepReferenceObservationNetwork[N], error) {
+	provider = strings.TrimSpace(provider)
+	if blockchainID == uuid.Nil || nilInterface(node) || !validObservationProvider(provider) {
+		return sweepReferenceObservationNetwork[N]{}, fmt.Errorf(
+			"invalid %s sweep observation network", profile.Namespace,
+		)
+	}
+	if !matchesPOSIX(profile.ReferencePattern, reference) {
+		return sweepReferenceObservationNetwork[N]{}, fmt.Errorf(
+			"%q is not a valid %s runtime reference", reference, profile.Namespace,
+		)
+	}
+	return sweepReferenceObservationNetwork[N]{
+		blockchainID: blockchainID, reference: reference, provider: provider, node: node,
+	}, nil
+}

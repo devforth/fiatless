@@ -3,9 +3,7 @@ package evmsweep
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/big"
-	"strings"
 
 	"fiatless/internal/models"
 
@@ -32,12 +30,11 @@ var (
 // and the reference is what chain_runtime_identities stores and what the policy
 // layer keys on, so this is the value that can actually be checked against both
 // the database and the node.
-type TronObservationNetwork struct {
-	blockchainID uuid.UUID
-	reference    string
-	provider     string
-	node         TronSweepRPC
-}
+//
+// It is an alias of sweepReferenceObservationNetwork, the shape shared with
+// SolanaObservationNetwork and XRPLObservationNetwork; see that type for why
+// the three collapse and Native/ERC20 do not.
+type TronObservationNetwork = sweepReferenceObservationNetwork[TronSweepRPC]
 
 func NewTronObservationNetwork(
 	blockchainID uuid.UUID,
@@ -45,20 +42,7 @@ func NewTronObservationNetwork(
 	provider string,
 	node TronSweepRPC,
 ) (TronObservationNetwork, error) {
-	provider = strings.TrimSpace(provider)
-	if blockchainID == uuid.Nil || nilInterface(node) ||
-		!validObservationProvider(provider) {
-		return TronObservationNetwork{}, errors.New("invalid Tron sweep observation network")
-	}
-	if !matchesPOSIX(TronProfile.ReferencePattern, reference) {
-		return TronObservationNetwork{}, fmt.Errorf(
-			"%q is not a Tron runtime reference", reference,
-		)
-	}
-	return TronObservationNetwork{
-		blockchainID: blockchainID, reference: reference,
-		provider: provider, node: node,
-	}, nil
+	return newSweepReferenceObservationNetwork(blockchainID, TronProfile, reference, provider, node)
 }
 
 // ObserveTronNativeBalance persists immutable, hash-bound TRX balance evidence.
@@ -164,7 +148,7 @@ func (s *Store) ObserveTronNativeBalance(
 	// balance means our ledger believes in money the chain does not show, and
 	// planning a sweep from that state would build a transfer the chain rejects
 	// -- after a fee hold has already been taken against the project.
-	if !tronHeadBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
+	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
 		return models.EVMSweepBalanceObservation{}, false, ErrTronBalanceBehindLedger
 	}
 
@@ -181,28 +165,4 @@ func (s *Store) ObserveTronNativeBalance(
 		return nil
 	})
 	return observation, replayed, err
-}
-
-// tronHeadBalanceIsConsistent reports whether a head balance can legitimately
-// coexist with a confirmed canonical balance.
-//
-// It is a named function rather than an inline Cmp because the rule is a
-// one-sided inequality and that is easy to "tidy" into an equality by someone who
-// expects the EVM path's semantics. An equality would fail on every deposit that
-// arrived after the confirmed block, i.e. constantly, and the natural next fix
-// would be to drop the check entirely.
-//
-// A nil confirmed balance is inconsistent, not "zero". Zero is a real balance the
-// ledger can confirm; nil means it was never computed, and treating those the
-// same would let an unprojected item pass the gate.
-func tronHeadBalanceIsConsistent(head, confirmed *big.Int) bool {
-	if head == nil || confirmed == nil {
-		return false
-	}
-	if head.Sign() < 0 || confirmed.Sign() < 0 {
-		return false
-	}
-	// Head may exceed confirmed -- later deposits -- but never fall short of it,
-	// because the address lane mutex means nothing else spends from this address.
-	return head.Cmp(confirmed) >= 0
 }

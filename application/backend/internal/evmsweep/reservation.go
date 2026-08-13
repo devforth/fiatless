@@ -511,6 +511,29 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if err != nil {
 			return err
 		}
+		// The address-lane mutex. acquire_evm_address_lane_lock did not always
+		// admit these three families -- each addition is a separate migration,
+		// verified against application/backend/migrations at tag
+		// legacy-migration-baseline-v0:
+		//   - Migration 37 made the function family-aware for Tron: before it,
+		//     the function hard-refused any address that was not
+		//     `^0x[0-9a-f]{40}$` AND required `checked_address = lower(checked_address)`,
+		//     and a Tron address is mixed-case base58check, so it failed BOTH
+		//     tests -- no Tron sweep could take the lock at all, and the failure
+		//     looked like a policy refusal, not a missing mutex.
+		//   - Migration 86 added the "solana" arm: before it, every Solana
+		//     reservation aborted with 23514 'address lane does not support
+		//     namespace solana'.
+		//   - Migration 102 added the "xrpl" arm the same way: before it, every
+		//     XRPL reservation aborted with 23514 'address lane does not support
+		//     namespace xrpl'.
+		// Each per-chain reservation entrypoint carried its own copy of this
+		// comment before Task 6 collapsed Tron, Solana and XRPL onto this shared
+		// body; it is consolidated here because the three call sites no longer
+		// exist. This repo has a standing hazard on this exact function: the
+		// advisory-lock KEY must never change in a migration that adds a family,
+		// because a changed key splits the mutex across a rolling deploy,
+		// silently.
 		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
 			return err
 		}

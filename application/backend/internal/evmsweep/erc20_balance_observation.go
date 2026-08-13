@@ -40,12 +40,11 @@ type ERC20BalanceRPC interface {
 
 // ERC20ObservationNetwork binds one admitted network to one read-only node.
 // The token contract remains database-owned and cannot be supplied by callers.
-type ERC20ObservationNetwork struct {
-	blockchainID uuid.UUID
-	chainID      int64
-	provider     string
-	node         ERC20BalanceRPC
-}
+//
+// It is an alias of sweepChainIDObservationNetwork, the shape shared with
+// NativeObservationNetwork; see that type for why the two collapse and Tron,
+// Solana and XRPL do not.
+type ERC20ObservationNetwork = sweepChainIDObservationNetwork[ERC20BalanceRPC]
 
 func NewERC20ObservationNetwork(
 	blockchainID uuid.UUID,
@@ -53,17 +52,10 @@ func NewERC20ObservationNetwork(
 	provider string,
 	node ERC20BalanceRPC,
 ) (ERC20ObservationNetwork, error) {
-	provider = strings.TrimSpace(provider)
-	if blockchainID == uuid.Nil || chainID <= 0 || node == nil ||
-		!validObservationProvider(provider) {
-		return ERC20ObservationNetwork{}, errors.New("invalid EVM ERC-20 observation network")
-	}
-	return ERC20ObservationNetwork{
-		blockchainID: blockchainID,
-		chainID:      chainID,
-		provider:     provider,
-		node:         node,
-	}, nil
+	return newSweepChainIDObservationNetwork(
+		blockchainID, chainID, provider, node,
+		errors.New("invalid EVM ERC-20 observation network"),
+	)
 }
 
 // ERC20ObservationRPCError is a log-safe boundary around node failures.
