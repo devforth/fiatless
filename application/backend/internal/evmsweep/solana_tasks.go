@@ -1,7 +1,6 @@
 package evmsweep
 
 import (
-	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -103,7 +102,7 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("solana", solanaLaneWorker{w}, LaneTaskConfig{
+	return sweepTasks("solana", w, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,
@@ -114,14 +113,6 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 		SettleInterval:    config.SettlementPollInterval,
 		RecoveryInterval:  config.RecoveryPollInterval,
 	})
-}
-
-// solanaLaneWorker adapts *SolanaSweepWorker to laneWorker. See
-// tronLaneWorker for why only QueueSessions needs the adapter.
-type solanaLaneWorker struct{ *SolanaSweepWorker }
-
-func (w solanaLaneWorker) QueueSessions(ctx context.Context) error {
-	return w.QueueSolanaSweepSessions(ctx)
 }
 
 // TaskNames is what this lane actually schedules, DERIVED from Tasks rather than

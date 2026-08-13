@@ -12,26 +12,47 @@ import (
 	"github.com/google/uuid"
 )
 
-var (
-	ErrInvalidTronSweepWorker = errors.New("invalid Tron sweep worker configuration")
-	// ErrTronSweepBroadcastRefused reports a node that definitively refused the
-	// bytes. It is deliberately an ERROR rather than a rejection: see
-	// broadcastTronSweep for why a Tron refusal is not proof of a non-send.
-	ErrTronSweepBroadcastRefused = errors.New("Tron node refused the sweep broadcast")
-)
-
-// TronSweepBroadcaster is the one capability TronSweepRPC deliberately lacks.
+// chainLane is what genuinely varies per chain family in the sweep lifecycle:
+// which balance a candidate is observed and reserved against, which signed
+// bytes get prepared, how they reach the network, and the chain's own
+// namespace and sweepable standards.
 //
-// Splitting it out is not ceremony. TronSweepNode is the observation and
-// planning view, and it is used by code paths that must never be able to move
-// money -- a fee quote, a balance read. Keeping send on a separate interface
-// means those paths cannot broadcast even by mistake, and the type system says
-// so rather than a comment.
-type TronSweepBroadcaster interface {
-	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
+// Everything else -- claiming a planning session, picking a candidate,
+// claiming and broadcasting a preparation, settling and recovering -- is one
+// chainSweepWorker shared by every account-model chain. EVM keeps its own
+// SweepWorker rather than implementing this interface: it also carries
+// reconciliation, reorg escalation and unpreparable-terminalisation, which have
+// no counterpart on any of the chains below.
+type chainLane interface {
+	// Namespace is this lane's chain_runtime_identities.namespace, e.g.
+	// TronProfile.Namespace. newChainSweepWorker checks it against the profile
+	// it was given so a lane can never drive a worker labelled for another
+	// chain.
+	Namespace() string
+	// Standards are the asset standards this lane enrols into sweep sessions.
+	Standards() []models.AssetStandard
+	// reserve observes and plans one candidate, holding its fee. It is the
+	// whole per-chain body of what used to be each chain's own ReserveNext:
+	// Tron and Solana share a native/token dispatch through their own
+	// observeForStandard, and XRPL inlines its own observation because its
+	// plan needs the account reserve alongside the balance -- see
+	// XRPLSweepWorker.reserve.
+	reserve(ctx context.Context, candidate sweepReservationCandidate) error
+	// prepare signs one claimed leg. Its underlying network argument is
+	// chain-typed (TronPlanningNetwork, SolanaPlanningNetwork,
+	// XRPLPlanningNetwork), which is the one reason ProcessNext cannot call
+	// Prepare*SignedAttempt directly and must go through the lane instead.
+	prepare(ctx context.Context, lease PreparationLease) (*PreparedSweepAttempt, error)
+	// broadcast sends the exact persisted bytes and returns the hash to settle
+	// against, which is always this lane's OWN hash, never the network's raw
+	// reply -- see broadcastTronSweep for why.
+	broadcast(ctx context.Context, wire []byte, expectedHash string) (string, error)
 }
 
-type TronSweepWorkerConfig struct {
+// WorkerConfig bounds one chainSweepWorker. Every per-chain
+// {Tron,Solana,XRPL}SweepWorkerConfig projects onto this one at construction,
+// the same way SweepTaskConfig projects onto SweepWorkerConfig for EVM.
+type WorkerConfig struct {
 	Owner            string
 	LeaseDuration    time.Duration
 	PlanningPageSize int
@@ -39,27 +60,15 @@ type TronSweepWorkerConfig struct {
 	BroadcastTimeout time.Duration
 }
 
-// TronSweepWorker drives one Tron network through the whole sweep lane.
-//
-// It is a sibling of SweepWorker rather than a reuse of it, for one structural
-// reason: SweepWorkerNode is stated in go-ethereum types -- common.Address,
-// types.Header, a nonce -- and there is no Tron value to put in any of them.
-// What the two DO share is everything durable: both call ClaimPreparation,
-// BroadcastInitial, SettleNextCanonicalSweep and
-// RecoverExpiredInitialBroadcastForNetworks, which are the paths that touch
-// money and are therefore the paths that must not be duplicated.
-//
-// The one lane-shaped difference is reconciliation. SweepWorker resolves an
-// ambiguous EVM send by asking the node about the hash and comparing pending
-// nonces. Tron needs none of that: the expiration is inside the signed bytes, so
-// once it passes, non-inclusion is a proof rather than an inference, and
-// TerminaliseExpiredUnsent settles the case without a single node call.
-type TronSweepWorker struct {
-	store       *Store
-	executions  *ExecutionStore
-	observation TronObservationNetwork
-	planning    TronPlanningNetwork
-	broadcaster TronSweepBroadcaster
+// chainSweepWorker drives one account-model chain through the whole sweep
+// lane: session queueing, planning, reservation, signing and broadcast,
+// settlement and crash recovery. TronSweepWorker, SolanaSweepWorker and
+// XRPLSweepWorker each embed one, supplying the per-chain operations above and
+// any exit unique to their own chain, such as Tron's TerminaliseExpired.
+type chainSweepWorker struct {
+	store      *Store
+	executions *ExecutionStore
+	lane       chainLane
 
 	blockchainID     uuid.UUID
 	networkIDs       []uuid.UUID
@@ -70,63 +79,86 @@ type TronSweepWorker struct {
 	broadcastTimeout time.Duration
 }
 
-func NewTronSweepWorker(
+// newChainSweepWorker builds the shared half of a chain sweep worker.
+//
+// It takes store and executions directly, rather than reading them off lane,
+// because PlanNext, SettleNext, RecoverExpired and QueueSessions read and
+// write through them without ever going through the lane -- they are not
+// chain-specific, so there is nothing for the lane to decide.
+func newChainSweepWorker(
 	store *Store,
 	executions *ExecutionStore,
-	observation TronObservationNetwork,
-	planning TronPlanningNetwork,
-	broadcaster TronSweepBroadcaster,
-	config TronSweepWorkerConfig,
-) (*TronSweepWorker, error) {
-	config.Owner = strings.TrimSpace(config.Owner)
+	profile ProtocolProfile,
+	blockchainID uuid.UUID,
+	lane chainLane,
+	cfg WorkerConfig,
+) (*chainSweepWorker, error) {
+	cfg.Owner = strings.TrimSpace(cfg.Owner)
 	if store == nil || store.db == nil || executions == nil || executions.db == nil ||
-		nilInterface(broadcaster) || config.Owner == "" || len(config.Owner) > 255 ||
-		config.LeaseDuration.Microseconds() <= 0 ||
-		config.LeaseDuration > maxExecutionLeaseDuration ||
-		config.LeaseDuration <= sweepWorkerPersistenceMargin ||
-		config.PlanningPageSize <= 0 || config.PlanningPageSize > maxPlanningPageSize ||
-		config.NodeTimeout.Microseconds() <= 0 ||
-		config.BroadcastTimeout.Microseconds() <= 0 ||
-		config.NodeTimeout >= config.LeaseDuration-sweepWorkerPersistenceMargin ||
-		config.BroadcastTimeout >= config.LeaseDuration-sweepWorkerPersistenceMargin {
-		return nil, ErrInvalidTronSweepWorker
+		nilInterface(lane) || cfg.Owner == "" || len(cfg.Owner) > 255 ||
+		cfg.LeaseDuration.Microseconds() <= 0 ||
+		cfg.LeaseDuration > maxExecutionLeaseDuration ||
+		cfg.LeaseDuration <= sweepWorkerPersistenceMargin ||
+		cfg.PlanningPageSize <= 0 || cfg.PlanningPageSize > maxPlanningPageSize ||
+		cfg.NodeTimeout.Microseconds() <= 0 ||
+		cfg.BroadcastTimeout.Microseconds() <= 0 ||
+		cfg.NodeTimeout >= cfg.LeaseDuration-sweepWorkerPersistenceMargin ||
+		cfg.BroadcastTimeout >= cfg.LeaseDuration-sweepWorkerPersistenceMargin {
+		return nil, ErrInvalidSweepWorker
 	}
-	// All three network views must name the same blockchain. They are separate
-	// values so each can be constructed where its own evidence lives, but a
-	// worker that observed one network and planned against another would quote a
-	// fee on the wrong chain's prices.
-	if observation.blockchainID == uuid.Nil ||
-		observation.blockchainID != planning.blockchainID ||
-		observation.reference != planning.reference ||
-		observation.provider != planning.provider {
-		return nil, ErrInvalidTronSweepWorker
+	// Each per-chain constructor validates its own network's shape before this
+	// point. This is the belt-and-suspenders check for newChainSweepWorker
+	// itself: a lane built for one chain must never drive a worker labelled for
+	// another, or it would sign against the wrong chain's reserve.
+	if lane.Namespace() != profile.Namespace {
+		return nil, ErrInvalidSweepWorker
 	}
-	if !validTronReservationNetwork(planning) {
-		return nil, ErrInvalidTronSweepWorker
-	}
-	return &TronSweepWorker{
-		store: store, executions: executions,
-		observation: observation, planning: planning, broadcaster: broadcaster,
-		blockchainID:     observation.blockchainID,
-		networkIDs:       []uuid.UUID{observation.blockchainID},
-		owner:            config.Owner,
-		leaseDuration:    config.LeaseDuration,
-		planningPageSize: config.PlanningPageSize,
-		nodeTimeout:      config.NodeTimeout,
-		broadcastTimeout: config.BroadcastTimeout,
+	return &chainSweepWorker{
+		store: store, executions: executions, lane: lane,
+		blockchainID: blockchainID, networkIDs: []uuid.UUID{blockchainID},
+		owner: cfg.Owner, leaseDuration: cfg.LeaseDuration,
+		planningPageSize: cfg.PlanningPageSize,
+		nodeTimeout:      cfg.NodeTimeout, broadcastTimeout: cfg.BroadcastTimeout,
 	}, nil
 }
 
-func (w TronSweepWorker) String() string { return "<Tron sweep worker>" }
-
-func (w TronSweepWorker) GoString() string { return w.String() }
+// QueueSessions closes every finished sweep session on this lane's networks
+// and then opens one per project/asset holding sweepable balances. It is a
+// no-op for a project/asset that already has an open one.
+//
+// # Why the completion call is not optional
+//
+// sweepSessionCandidates requires `completed_at IS NULL`, and migration 61's
+// uq_evm_sweep_sessions_active_asset admits one open session per (project,
+// blockchain, asset). A lane that never wrote completed_at would enrol the
+// wallets that existed at the first tick -- planning_cutoff_at is frozen at
+// creation -- and every later deposit would be invisible to sweeping forever.
+// That is exactly how the Tron lane originally shipped, and it looked FIXED:
+// the shared selector carried the right predicate and had no writer, so a
+// reader checking whether the lane repeats found the right SQL and the wrong
+// lane.
+func (w *chainSweepWorker) QueueSessions(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	if _, err := w.store.CompleteFinishedSessions(ctx, w.networkIDs); err != nil {
+		return err
+	}
+	candidates, err := sweepSessionCandidates(
+		ctx, w.store.db, w.networkIDs, w.lane.Standards(),
+	)
+	if err != nil {
+		return err
+	}
+	return openSweepSessions(ctx, w.store, w.owner, candidates)
+}
 
 // PlanNext advances one planning session by one page. It makes no node request:
 // enrolment reads deposit wallets, and every balance and fee read happens later,
 // per item, under that item's own freshness window.
-func (w *TronSweepWorker) PlanNext(ctx context.Context) error {
+func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
+		return ErrInvalidSweepWorker
 	}
 	lease, err := w.store.ClaimPlanningForNetworks(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
@@ -150,49 +182,36 @@ func (w *TronSweepWorker) PlanNext(ctx context.Context) error {
 	return err
 }
 
+// nextReservableItem picks one enrolled item on this lane that has no fee hold
+// yet. See nextReservableSweepItem for why the pick is windowed and random.
+func (w *chainSweepWorker) nextReservableItem(
+	ctx context.Context,
+) (sweepReservationCandidate, bool, error) {
+	return nextReservableSweepItem(
+		ctx, w.store.db, w.networkIDs, w.lane.Namespace(), w.lane.Standards(),
+		w.nodeTimeout,
+	)
+}
+
 // ReserveNext takes one queued item through balance observation, planning and
 // the fee hold.
 //
 // The three steps are one tick rather than three tasks because they are one
-// freshness window: the observation, the fee quote and the hold are all checked
-// against a maximum age at commit, and spreading them across separately
-// scheduled tasks would let an item sit between them until its own evidence
-// expired.
-func (w *TronSweepWorker) ReserveNext(ctx context.Context) error {
+// freshness window: the observation, the fee quote and the hold are all
+// checked against a maximum age at commit, and spreading them across
+// separately scheduled tasks would let an item sit between them until its own
+// evidence expired. What "observation" and "the hold" mean is genuinely per
+// chain -- XRPL's plan needs the account reserve alongside the balance -- so
+// this method only picks the candidate; chainLane.reserve does the rest.
+func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
+		return ErrInvalidSweepWorker
 	}
 	candidate, found, err := w.nextReservableItem(ctx)
 	if err != nil || !found {
 		return err
 	}
-
-	// The asset standard decides the whole path: which balance is read, which
-	// planner prices it, and whether the plan has one leg or two. It comes from
-	// the session's chain asset rather than being inferred, because a native and
-	// a token sweep of the same address are otherwise indistinguishable here.
-	observationID, err := w.observeForStandard(ctx, candidate)
-	if err != nil {
-		return err
-	}
-
-	planningContext, cancelPlanning := context.WithTimeout(ctx, w.nodeTimeout)
-	defer cancelPlanning()
-	request := ReservePlanRequest{
-		ItemID:           candidate.ItemID,
-		ObservationID:    observationID,
-		ReservationToken: tronSweepReservationToken(candidate.ItemID),
-		ReservedBy:       w.owner,
-	}
-	if candidate.Standard == models.AssetStandardNative {
-		_, _, err = w.store.ReserveLatestTronNativePlan(
-			planningContext, request, w.planning,
-		)
-	} else {
-		_, _, err = w.store.ReserveLatestTronTRC20Plan(
-			planningContext, request, w.planning,
-		)
-	}
+	err = w.lane.reserve(ctx, candidate)
 	if errors.Is(err, ErrNoReservablePlan) {
 		// The plan said do not sweep -- a zero balance, or a balance below the
 		// threshold once the fee is subtracted. The item is already durably
@@ -200,17 +219,17 @@ func (w *TronSweepWorker) ReserveNext(ctx context.Context) error {
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) {
-		// A withdrawal or an earlier sweep holds this address. Backing off is the
-		// entire point of the lane mutex; the next tick picks another item.
+		// A withdrawal or an earlier sweep holds this address. Backing off is
+		// the entire point of the lane mutex; the next tick picks another item.
 		return nil
 	}
 	return err
 }
 
-// ProcessNext signs and broadcasts one reserved Tron sweep.
-func (w *TronSweepWorker) ProcessNext(ctx context.Context) error {
+// ProcessNext signs and broadcasts one reserved sweep.
+func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
+		return ErrInvalidSweepWorker
 	}
 	lease, err := w.executions.ClaimPreparation(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
@@ -224,18 +243,19 @@ func (w *TronSweepWorker) ProcessNext(ctx context.Context) error {
 	if lease == nil || !validPreparationLease(*lease) {
 		return ErrExecutionConflict
 	}
-	if lease.Namespace != TronProfile.Namespace {
+	if lease.Namespace != w.lane.Namespace() {
 		// The claim is scoped to this worker's networks, so reaching here means
 		// a blockchain changed family underneath a running deployment. Refusing
 		// is the only safe answer: the lease is real and now leased to us, and
-		// signing it with a Tron key would spend on whatever chain it moved to.
+		// signing it with the wrong chain's key would spend on whatever chain
+		// it moved to.
 		return fmt.Errorf(
-			"%w: the Tron sweep worker claimed a %s lease",
-			ErrPolicyDrift, lease.Namespace,
+			"%w: a %s sweep worker claimed a %s lease",
+			ErrPolicyDrift, w.lane.Namespace(), lease.Namespace,
 		)
 	}
 
-	prepared, err := w.executions.PrepareTronSignedAttempt(ctx, *lease, w.planning)
+	prepared, err := w.lane.prepare(ctx, *lease)
 	if err != nil {
 		return err
 	}
@@ -243,10 +263,10 @@ func (w *TronSweepWorker) ProcessNext(ctx context.Context) error {
 		return ErrExecutionConflict
 	}
 
-	// The broadcast runs on a context detached from cancellation. Once bytes may
-	// have reached a node, the outcome must be recorded even if the process is
-	// shutting down -- an unrecorded send is exactly the ambiguity this lane
-	// exists to avoid.
+	// The broadcast runs on a context detached from cancellation. Once bytes
+	// may have reached a node, the outcome must be recorded even if the
+	// process is shutting down -- an unrecorded send is exactly the ambiguity
+	// this lane exists to avoid.
 	broadcastContext, cancelBroadcast := context.WithTimeout(
 		context.WithoutCancel(ctx), w.leaseDuration,
 	)
@@ -254,9 +274,174 @@ func (w *TronSweepWorker) ProcessNext(ctx context.Context) error {
 	return w.executions.BroadcastInitial(
 		broadcastContext, *prepared, w.leaseDuration, w.broadcastTimeout,
 		func(sendContext context.Context, wire []byte) (string, error) {
-			return w.broadcastTronSweep(sendContext, wire, prepared.TxHash)
+			return w.lane.broadcast(sendContext, wire, prepared.TxHash)
 		},
 	)
+}
+
+// SettleNext links one broadcast sweep to its canonical transaction and closes
+// the leg once ingestion has posted the exact fee. It makes no node request.
+func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	_, err := w.executions.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
+	if errors.Is(err, ErrNoSweepSettlement) {
+		return nil
+	}
+	return err
+}
+
+// RecoverExpired routes one crashed-after-prepare attempt into reconciliation.
+// It makes no node request and leaves the signed bytes untouched -- each
+// chain's replay path re-verifies them from scratch, which is what makes the
+// recovery exact.
+func (w *chainSweepWorker) RecoverExpired(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	return w.executions.RecoverExpiredInitialBroadcastForNetworks(
+		ctx, w.owner, w.networkIDs,
+	)
+}
+
+// ErrTronSweepBroadcastRefused reports a node that definitively refused the
+// bytes. It is deliberately an ERROR rather than a rejection: see
+// broadcastTronSweep for why a Tron refusal is not proof of a non-send.
+var ErrTronSweepBroadcastRefused = errors.New("Tron node refused the sweep broadcast")
+
+// TronSweepBroadcaster is the one capability TronSweepRPC deliberately lacks.
+//
+// Splitting it out is not ceremony. TronSweepNode is the observation and
+// planning view, and it is used by code paths that must never be able to move
+// money -- a fee quote, a balance read. Keeping send on a separate interface
+// means those paths cannot broadcast even by mistake, and the type system says
+// so rather than a comment. SolanaSweepBroadcaster and XRPLSweepBroadcaster
+// exist for the identical reason, stated once here rather than three times:
+// each chain's own RPC accepts and returns a genuinely different shape
+// (BroadcastRaw takes raw bytes and reports a bool; Solana's Send and XRPL's
+// Submit each take a differently-encoded string and report their own outcome
+// enum), so the three interfaces cannot become one without reshaping the
+// outbound client packages themselves.
+type TronSweepBroadcaster interface {
+	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
+}
+
+type TronSweepWorkerConfig struct {
+	Owner            string
+	LeaseDuration    time.Duration
+	PlanningPageSize int
+	NodeTimeout      time.Duration
+	BroadcastTimeout time.Duration
+}
+
+// TronSweepWorker drives one Tron network through the whole sweep lane.
+//
+// It embeds chainSweepWorker for everything durable and shared -- claiming
+// preparation, broadcasting, settling, recovering -- and supplies the three
+// genuinely Tron-shaped operations itself: which balance a candidate reserves
+// against, how a claimed leg is signed, and how signed bytes reach a node. The
+// one lane-shaped difference from EVM is reconciliation: SweepWorker resolves
+// an ambiguous send by asking the node about the hash and comparing pending
+// nonces, while Tron's expiration is inside the signed bytes, so once it
+// passes, non-inclusion is a proof rather than an inference and
+// TerminaliseExpired settles the case without a single node call.
+type TronSweepWorker struct {
+	chainSweepWorker
+
+	observation TronObservationNetwork
+	planning    TronPlanningNetwork
+	broadcaster TronSweepBroadcaster
+}
+
+func NewTronSweepWorker(
+	store *Store,
+	executions *ExecutionStore,
+	observation TronObservationNetwork,
+	planning TronPlanningNetwork,
+	broadcaster TronSweepBroadcaster,
+	config TronSweepWorkerConfig,
+) (*TronSweepWorker, error) {
+	if nilInterface(broadcaster) {
+		return nil, ErrInvalidSweepWorker
+	}
+	// Both network views must name the same blockchain. They are separate
+	// values so each can be constructed where its own evidence lives, but a
+	// worker that observed one network and planned against another would quote
+	// a fee on the wrong chain's prices.
+	if observation.blockchainID == uuid.Nil ||
+		observation.blockchainID != planning.blockchainID ||
+		observation.reference != planning.reference ||
+		observation.provider != planning.provider {
+		return nil, ErrInvalidSweepWorker
+	}
+	if !validTronReservationNetwork(planning) {
+		return nil, ErrInvalidSweepWorker
+	}
+	worker := &TronSweepWorker{
+		observation: observation, planning: planning, broadcaster: broadcaster,
+	}
+	inner, err := newChainSweepWorker(
+		store, executions, TronProfile, observation.blockchainID, worker,
+		WorkerConfig{
+			Owner: config.Owner, LeaseDuration: config.LeaseDuration,
+			PlanningPageSize: config.PlanningPageSize, NodeTimeout: config.NodeTimeout,
+			BroadcastTimeout: config.BroadcastTimeout,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	worker.chainSweepWorker = *inner
+	return worker, nil
+}
+
+func (w TronSweepWorker) String() string { return "<Tron sweep worker>" }
+
+func (w TronSweepWorker) GoString() string { return w.String() }
+
+// Namespace, Standards, reserve, prepare and broadcast are TronSweepWorker's
+// implementation of chainLane.
+
+func (w *TronSweepWorker) Namespace() string { return TronProfile.Namespace }
+
+func (w *TronSweepWorker) Standards() []models.AssetStandard { return tronSweepStandards }
+
+// reserve is Tron's ReserveNext body: observe the standard the item carries,
+// then reserve the matching plan.
+func (w *TronSweepWorker) reserve(
+	ctx context.Context, candidate sweepReservationCandidate,
+) error {
+	observationID, err := w.observeForStandard(ctx, candidate)
+	if err != nil {
+		return err
+	}
+	planningContext, cancelPlanning := context.WithTimeout(ctx, w.nodeTimeout)
+	defer cancelPlanning()
+	request := ReservePlanRequest{
+		ItemID:           candidate.ItemID,
+		ObservationID:    observationID,
+		ReservationToken: tronSweepReservationToken(candidate.ItemID),
+		ReservedBy:       w.owner,
+	}
+	if candidate.Standard == models.AssetStandardNative {
+		_, _, err = w.store.ReserveLatestTronNativePlan(planningContext, request, w.planning)
+	} else {
+		_, _, err = w.store.ReserveLatestTronTRC20Plan(planningContext, request, w.planning)
+	}
+	return err
+}
+
+func (w *TronSweepWorker) prepare(
+	ctx context.Context, lease PreparationLease,
+) (*PreparedSweepAttempt, error) {
+	return w.executions.PrepareTronSignedAttempt(ctx, lease, w.planning)
+}
+
+func (w *TronSweepWorker) broadcast(
+	ctx context.Context, wire []byte, expectedHash string,
+) (string, error) {
+	return w.broadcastTronSweep(ctx, wire, expectedHash)
 }
 
 // broadcastTronSweep sends the exact persisted bytes.
@@ -266,8 +451,8 @@ func (w *TronSweepWorker) ProcessNext(ctx context.Context) error {
 // not: Tron's refusal codes include DUP_TRANSACTION_ERROR, which means the
 // transaction was ALREADY accepted. Treating a refusal as proof of a non-send
 // would release the fee hold and re-plan the address while the first transfer
-// was confirming. Ambiguity here is resolved by the expiration, which is the one
-// piece of evidence that cannot lie.
+// was confirming. Ambiguity here is resolved by the expiration, which is the
+// one piece of evidence that cannot lie.
 func (w *TronSweepWorker) broadcastTronSweep(
 	ctx context.Context,
 	wire []byte,
@@ -287,36 +472,18 @@ func (w *TronSweepWorker) broadcastTronSweep(
 	return expectedHash, nil
 }
 
-// SettleNext links one broadcast sweep to its canonical transaction and closes
-// the leg once ingestion has posted the exact fee. It makes no node request.
-func (w *TronSweepWorker) SettleNext(ctx context.Context) error {
-	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
-	}
-	_, err := w.executions.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
-	if errors.Is(err, ErrNoSweepSettlement) {
-		return nil
-	}
-	return err
-}
-
-// RecoverExpired routes one crashed-after-prepare attempt into reconciliation.
-// It makes no node request and leaves the signed bytes untouched.
-func (w *TronSweepWorker) RecoverExpired(ctx context.Context) error {
-	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
-	}
-	return w.executions.RecoverExpiredInitialBroadcastForNetworks(
-		ctx, w.owner, w.networkIDs,
-	)
-}
-
 // TerminaliseExpired releases one sweep whose signed bytes provably expired
 // without inclusion. This is Tron's reconciliation, and it is the task that
 // returns a wedged fee hold to the project.
+//
+// It stays Tron-only. The trigger-backed proof that no send occurred --
+// protect_evm_sweep_leg_execution -- reads tron_sweep_transaction_intents by
+// name, so Solana and XRPL cannot reach this terminal until that trigger
+// learns their own family's proof; their task files document the absence of
+// an expiry loop rather than approximate one.
 func (w *TronSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
+		return ErrInvalidSweepWorker
 	}
 	_, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoExpiredUnsentExecution) {
@@ -325,8 +492,8 @@ func (w *TronSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	return err
 }
 
-// observeForStandard reads the balances this item's plan will be built from and
-// returns the observation's id.
+// observeForStandard reads the balances this item's plan will be built from
+// and returns the observation's id.
 //
 // Native and TRC-20 write to different tables -- evm_sweep_balance_observations
 // and evm_sweep_erc20_balance_observations -- so there is no shared return type
@@ -377,17 +544,6 @@ var tronSweepStandards = []models.AssetStandard{
 	models.AssetStandardTronTRC20,
 }
 
-// nextReservableItem picks one enrolled Tron item that has no fee hold yet. See
-// nextReservableSweepItem for why the pick is windowed and random.
-func (w *TronSweepWorker) nextReservableItem(
-	ctx context.Context,
-) (sweepReservationCandidate, bool, error) {
-	return nextReservableSweepItem(
-		ctx, w.store.db, w.networkIDs, TronProfile.Namespace, tronSweepStandards,
-		w.nodeTimeout,
-	)
-}
-
 // tronSweepReservationToken derives the idempotency key from the item.
 //
 // ReservePlanRequest.ReservationToken is what makes a reservation replayable. A
@@ -398,37 +554,4 @@ func (w *TronSweepWorker) nextReservableItem(
 // the winner's reservation.
 func tronSweepReservationToken(itemID uuid.UUID) uuid.UUID {
 	return sweepReservationToken(itemID, "tron-sweep-reservation:1")
-}
-
-// QueueTronSweepSessions closes every finished Tron sweep session and then opens
-// one per project/asset holding sweepable balances on this network. It is a
-// no-op for a project/asset that already has an open one.
-//
-// # Why the completion call is here and not optional
-//
-// sweepSessionCandidates requires `completed_at IS NULL`, and migration 61's
-// uq_evm_sweep_sessions_active_asset admits one open session per
-// (project, blockchain, asset). Nothing on the Tron path ever wrote completed_at
-// — CompleteFinishedSessions had exactly one caller, QueueDueEVMSessions — so
-// Tron kept the pre-migration-61 behaviour: the first tick enrolled the wallets
-// that existed at that instant (planning_cutoff_at is frozen at creation) and
-// every wallet and every later deposit was invisible to sweeping forever.
-//
-// Silently, and worse than silently: the lane looked FIXED. The shared selector
-// had grown the completed_at predicate, so a reader checking whether Tron
-// repeats found the right SQL and the wrong lane.
-func (w *TronSweepWorker) QueueTronSweepSessions(ctx context.Context) error {
-	if w == nil || ctx == nil {
-		return ErrInvalidTronSweepWorker
-	}
-	if _, err := w.store.CompleteFinishedSessions(ctx, w.networkIDs); err != nil {
-		return err
-	}
-	candidates, err := sweepSessionCandidates(
-		ctx, w.store.db, w.networkIDs, tronSweepStandards,
-	)
-	if err != nil {
-		return err
-	}
-	return openSweepSessions(ctx, w.store, w.owner, candidates)
 }

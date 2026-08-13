@@ -1,7 +1,6 @@
 package evmsweep
 
 import (
-	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -83,7 +82,7 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	}
 	expiry := config.ExpiryPollInterval
 
-	scheduled := sweepTasks("tron", tronLaneWorker{w}, LaneTaskConfig{
+	scheduled := sweepTasks("tron", w, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,
@@ -105,15 +104,6 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 		Name: "canonical-tron-sweep-expiry", Timeout: time.Minute,
 		CycleDelay: &expiry, Do: w.TerminaliseExpired,
 	})
-}
-
-// tronLaneWorker adapts *TronSweepWorker to laneWorker. Every method but the
-// session queue is already named identically across the three account-model
-// workers; only QueueSessions keeps this chain's own method name underneath.
-type tronLaneWorker struct{ *TronSweepWorker }
-
-func (w tronLaneWorker) QueueSessions(ctx context.Context) error {
-	return w.QueueTronSweepSessions(ctx)
 }
 
 // TronSweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses

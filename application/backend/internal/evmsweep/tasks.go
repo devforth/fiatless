@@ -212,13 +212,9 @@ type LaneTaskConfig struct {
 }
 
 // laneWorker is the six-method handle sweepTasks needs from an account-model
-// sweep worker. Every method but QueueSessions is already named identically
-// across *TronSweepWorker, *SolanaSweepWorker and *XRPLSweepWorker; each call
-// site adapts its own QueueSessions because a Go method name, unlike the task
-// name strings below, cannot be composed with the chain segment.
-//
-// Task 8's chainSweepWorker implements this same interface, so the two
-// collapses share it rather than each declaring their own.
+// sweep worker. *TronSweepWorker, *SolanaSweepWorker and *XRPLSweepWorker all
+// satisfy it directly, by embedding the shared chainSweepWorker that defines
+// every one of these six methods once.
 type laneWorker interface {
 	QueueSessions(context.Context) error
 	ReserveNext(context.Context) error

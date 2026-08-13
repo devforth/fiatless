@@ -371,7 +371,7 @@ func (f *tronSweepFixture) creditDeposit(t *testing.T, amount string) {
 func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.worker.QueueTronSweepSessions(ctx); err != nil {
+	if err := f.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the Tron sweep session: %v", err)
 	}
 	lease, err := f.store.ClaimPlanningForNetworks(
@@ -605,7 +605,7 @@ func TestATronAddressSweepsAgainAfterItsSessionCloses(t *testing.T) {
 
 	// A second deposit arrives at the same address, and the round runs again.
 	fixture.creditDeposit(t, "7")
-	if err := fixture.worker.QueueTronSweepSessions(ctx); err != nil {
+	if err := fixture.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the second Tron sweep round: %v", err)
 	}
 	if got := fixture.scalar(t, `

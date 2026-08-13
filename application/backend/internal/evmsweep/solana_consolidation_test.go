@@ -261,7 +261,7 @@ func (f solanaSweepFixture) text(t *testing.T, query string, args ...any) string
 // solanaSweepPolicies covers BOTH consolidatable assets, always.
 //
 // Not just the one under test. Provisioning marks the native asset sweepable and
-// the fixture marks the mint sweepable, so QueueSolanaSweepSessions opens a
+// the fixture marks the mint sweepable, so QueueSessions opens a
 // session for each — and ClaimPlanningForNetworks refuses a session whose asset
 // has no policy. A one-asset policy set therefore makes which session gets
 // planned depend on row order, which is how a passing test turns into a flake
@@ -637,7 +637,7 @@ func (f *solanaSweepFixture) sweepToBroadcast(t *testing.T) string {
 // # Why the two loops
 //
 // This cluster has TWO consolidatable assets — native SOL and the mint — so
-// QueueSolanaSweepSessions opens two sessions, planning claims one at a time,
+// QueueSessions opens two sessions, planning claims one at a time,
 // and ReserveNext picks ONE queued item at random from whichever is planned. A
 // single call to each would work only when the pick happened to land on the
 // asset under test.
@@ -649,7 +649,7 @@ func (f *solanaSweepFixture) sweepToBroadcast(t *testing.T) string {
 func (f *solanaSweepFixture) sweepToReservation(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.worker.QueueSolanaSweepSessions(ctx); err != nil {
+	if err := f.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the Solana sweep session: %v", err)
 	}
 	for attempt := 0; attempt < 4; attempt++ {
@@ -694,7 +694,7 @@ func (f *solanaSweepFixture) sweepToReservation(t *testing.T) {
 func (f *solanaSweepFixture) reserveUntilError(t *testing.T) error {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.worker.QueueSolanaSweepSessions(ctx); err != nil {
+	if err := f.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the Solana sweep session: %v", err)
 	}
 	for attempt := 0; attempt < 4; attempt++ {
@@ -1006,7 +1006,7 @@ func TestASolanaAddressConsolidatesTwice(t *testing.T) {
 
 	// A second deposit arrives at the same address, and the round runs again.
 	fixture.creditDeposit(t, fixture.nativeAsset, "7")
-	if err := fixture.worker.QueueSolanaSweepSessions(ctx); err != nil {
+	if err := fixture.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the second Solana round: %v", err)
 	}
 	if got := fixture.scalar(t, `
@@ -1516,7 +1516,7 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 	// quote the other, and pin that price into an immutable plan.
 	if _, err := NewSolanaSweepWorker(
 		store, solanaExecutions, observation, planning, broadcaster, config,
-	); !errors.Is(err, ErrInvalidSolanaSweepWorker) {
+	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("two clusters were composed into one worker: %v", err)
 	}
 
@@ -1533,7 +1533,7 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 	// finding.
 	if _, err := NewSolanaSweepWorker(
 		store, executions, observation, matched, broadcaster, config,
-	); !errors.Is(err, ErrInvalidSolanaSweepWorker) {
+	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("a foreign execution store was composed into the Solana lane: %v", err)
 	}
 	// And the coherent composition is accepted, or the two refusals above would

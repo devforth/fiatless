@@ -565,7 +565,7 @@ func (f *xrplSweepFixture) advanceChain(t *testing.T, position int64) {
 func (f *xrplSweepFixture) enrol(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.worker.QueueXRPLSweepSessions(ctx); err != nil {
+	if err := f.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the XRPL sweep session: %v", err)
 	}
 	for attempt := 0; attempt < 4; attempt++ {

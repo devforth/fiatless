@@ -43,15 +43,18 @@ func TestMain(m *testing.M) {
 func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	// networkIDs, not just blockchainID: the constructor always sets both, and
-	// QueueTronSweepSessions now closes finished sessions first — which is a
-	// third raw query, and one that silently does nothing when handed an empty
-	// network list.
+	// QueueSessions now closes finished sessions first — which is a third raw
+	// query, and one that silently does nothing when handed an empty network
+	// list.
 	network := uuid.New()
-	worker := &TronSweepWorker{
-		store:        &Store{db: db},
-		blockchainID: network,
-		networkIDs:   []uuid.UUID{network},
-	}
+	worker := &TronSweepWorker{}
+	worker.store = &Store{db: db}
+	worker.blockchainID = network
+	worker.networkIDs = []uuid.UUID{network}
+	// lane resolves to worker itself: chainSweepWorker's shared methods reach
+	// Namespace/Standards through it, and this test's only job is to prove the
+	// raw SQL parses, not to exercise a second worker's wiring.
+	worker.lane = worker
 
 	candidate, found, err := worker.nextReservableItem(t.Context())
 	if err != nil {
@@ -61,10 +64,10 @@ func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
 		t.Fatalf("an empty schema produced item %s", candidate.ItemID)
 	}
 
-	// QueueTronSweepSessions runs its candidate query and then queues nothing,
-	// because the query returns nothing. That exercises the SQL without needing
-	// a project, a checkpoint or an allowlist revision to exist.
-	if err := worker.QueueTronSweepSessions(t.Context()); err != nil {
+	// QueueSessions runs its candidate query and then queues nothing, because
+	// the query returns nothing. That exercises the SQL without needing a
+	// project, a checkpoint or an allowlist revision to exist.
+	if err := worker.QueueSessions(t.Context()); err != nil {
 		t.Fatalf("the session-candidate query does not run: %v", err)
 	}
 }

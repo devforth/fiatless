@@ -1,7 +1,6 @@
 package evmsweep
 
 import (
-	"context"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -101,7 +100,7 @@ func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("xrpl", xrplLaneWorker{w}, LaneTaskConfig{
+	return sweepTasks("xrpl", w, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,
@@ -112,14 +111,6 @@ func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 		SettleInterval:    config.SettlementPollInterval,
 		RecoveryInterval:  config.RecoveryPollInterval,
 	})
-}
-
-// xrplLaneWorker adapts *XRPLSweepWorker to laneWorker. See tronLaneWorker
-// for why only QueueSessions needs the adapter.
-type xrplLaneWorker struct{ *XRPLSweepWorker }
-
-func (w xrplLaneWorker) QueueSessions(ctx context.Context) error {
-	return w.QueueXRPLSweepSessions(ctx)
 }
 
 // TaskNames is what this lane actually schedules, DERIVED from Tasks rather than

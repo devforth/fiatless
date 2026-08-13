@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/models"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -76,6 +78,72 @@ func tronWorkerFixture(t *testing.T) (*TronSweepWorker, *stubTronBroadcaster) {
 	return worker, broadcaster
 }
 
+// stubLane is the minimal chainLane fake used only to prove that
+// newChainSweepWorker itself -- not just its three per-chain callers --
+// refuses a lane from another chain. Its reserve/prepare/broadcast methods
+// panic because construction must never call them.
+type stubLane struct{ namespace string }
+
+func (l stubLane) Namespace() string                 { return l.namespace }
+func (l stubLane) Standards() []models.AssetStandard { return nil }
+
+func (l stubLane) reserve(context.Context, sweepReservationCandidate) error {
+	panic("stubLane.reserve must not run during construction")
+}
+
+func (l stubLane) prepare(
+	context.Context, PreparationLease,
+) (*PreparedSweepAttempt, error) {
+	panic("stubLane.prepare must not run during construction")
+}
+
+func (l stubLane) broadcast(context.Context, []byte, string) (string, error) {
+	panic("stubLane.broadcast must not run during construction")
+}
+
+// validChainWorkerConfig clears every bound newChainSweepWorker enforces, so
+// the two tests below isolate the one thing they are named for -- the
+// namespace check -- rather than an incidentally empty config. (A zero-value
+// WorkerConfig fails LeaseDuration/Owner validation regardless of namespace,
+// which would make TestChainSweepWorkerAcceptsItsOwnLane fail for the wrong
+// reason.)
+var validChainWorkerConfig = WorkerConfig{
+	Owner: "chain-sweep-test", LeaseDuration: 2 * time.Minute,
+	PlanningPageSize: 10, NodeTimeout: 5 * time.Second,
+	BroadcastTimeout: 3 * time.Second,
+}
+
+// TestChainSweepWorkerRefusesAMismatchedLane proves newChainSweepWorker itself
+// refuses a lane from another chain. Each per-chain constructor validated its
+// own namespace in a dedicated block; one generic constructor must keep that
+// refusal, or a Solana worker could drive the XRPL lane and sign against the
+// wrong reserve.
+func TestChainSweepWorkerRefusesAMismatchedLane(t *testing.T) {
+	store, executions := validationOnlyStores(t)
+	_, err := newChainSweepWorker(
+		store, executions, TronProfile, uuid.New(),
+		stubLane{namespace: XRPLProfile.Namespace}, validChainWorkerConfig,
+	)
+	if err == nil {
+		t.Fatal("a worker accepted a lane from a different chain")
+	}
+	if !errors.Is(err, ErrInvalidSweepWorker) {
+		t.Fatalf("got %v, want ErrInvalidSweepWorker", err)
+	}
+}
+
+// TestChainSweepWorkerAcceptsItsOwnLane is the non-vacuity check for the test
+// above: a lane whose namespace matches the profile must be accepted.
+func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
+	store, executions := validationOnlyStores(t)
+	if _, err := newChainSweepWorker(
+		store, executions, TronProfile, uuid.New(),
+		stubLane{namespace: TronProfile.Namespace}, validChainWorkerConfig,
+	); err != nil {
+		t.Fatalf("matching lane must be accepted: %v", err)
+	}
+}
+
 // TestTronSweepWorkerRefusesMismatchedNetworks proves the three network views
 // must describe the same chain.
 //
@@ -107,7 +175,7 @@ func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 	store, executions := validationOnlyStores(t)
 	if _, err := NewTronSweepWorker(
 		store, executions, observation, planning, &stubTronBroadcaster{}, config,
-	); !errors.Is(err, ErrInvalidTronSweepWorker) {
+	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("two different blockchains were composed into one worker: %v", err)
 	}
 
@@ -121,7 +189,7 @@ func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 	}
 	if _, err := NewTronSweepWorker(
 		store, executions, observation, mismatchedProvider, &stubTronBroadcaster{}, config,
-	); !errors.Is(err, ErrInvalidTronSweepWorker) {
+	); !errors.Is(err, ErrInvalidSweepWorker) {
 		t.Fatalf("two different providers were composed into one worker: %v", err)
 	}
 }
@@ -169,7 +237,7 @@ func TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease(t *testing.T) {
 	} {
 		if _, err := NewTronSweepWorker(
 			store, executions, observation, planning, &stubTronBroadcaster{}, config,
-		); !errors.Is(err, ErrInvalidTronSweepWorker) {
+		); !errors.Is(err, ErrInvalidSweepWorker) {
 			t.Fatalf("%s was accepted: %v", name, err)
 		}
 	}
