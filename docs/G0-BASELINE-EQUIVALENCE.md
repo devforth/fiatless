@@ -431,11 +431,16 @@ seeded-row exclusion, everything else through the generic arm. Each refusal is c
 to leave all 140 functions intact, because what a refusal must preserve is the schema,
 not the version row.
 
-A first attempt asserted the refusal left `schema_migrations` at version 8. It does
+A first attempt asserted the refusal left `schema_migrations` at the head. It does
 not: golang-migrate stamps the target version with `dirty=true` *before* running the
-file and only clears it on success, so a refused rollback reads as "version 7, dirty"
-while the schema is still wholly at 8. Every one of the 64 audited refusals behaved the
-same way. The assertion now checks what actually matters.
+file and only clears it on success, so a refused rollback reads as "the head minus one,
+dirty" while the schema is still wholly at the head. Every one of the 64 audited
+refusals behaved the same way. The assertion now checks what actually matters.
+
+Both ends are named relatively on purpose. This paragraph spelled them as literals
+until 2026-08-15, which was observed truth when it was written and false once a repair
+landed above the baseline — a *present-tense* claim about a moving quantity, in the
+section that certifies the proof is not vacuous.
 
 ## Step 9: the test triage
 

@@ -167,8 +167,9 @@ redirects, and redact endpoint details from exposed errors. Setting the
 allow-private exception permits private/special-use addresses only; it does not
 restore proxies or redirects.
 
-Migration 1 binds each dynamic blockchain UUID immutably to its signer profile
-and derived index-0 custody namespace. Admission uses deterministic PostgreSQL
+Migration 1 creates the binding from each dynamic blockchain UUID to its signer
+profile and derived index-0 custody namespace. A database trigger rejects update
+and delete, so the binding is immutable. Admission uses deterministic PostgreSQL
 transaction advisory locks and database time, rejects future activation times,
 and requires a pre-reviewed binding on mainnet.
 

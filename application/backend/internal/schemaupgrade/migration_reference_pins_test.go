@@ -45,7 +45,7 @@ import (
 // This mirrors TestEveryRequiredCatalogProbeIsStillPresent, which pins a set
 // for the same reason.
 //
-// The guard has since been holed five times, on five different axes, each
+// The guard has since been holed six times, on six different axes, each
 // found by a blind verifier AFTER the previous hole was closed:
 //
 //  1. A PATH the walk missed. The walk keyed on filepath.Ext against an
@@ -73,8 +73,14 @@ import (
 //     compact-stream version (9 or later)" -- an instruction in
 //     docs/V1-DEFINITION-OF-DONE.md telling an author to collide with two
 //     shipped migrations -- was invisible for the width of one bracket.
+//  6. A NUMBER AFTER AN ESCAPE SEQUENCE. `\b` needs a non-word character
+//     before the word, and the `n` of `\n` is a word character, so a reference
+//     opening a continuation line inside a string literal never matched. See
+//     wordStart below: the one site is a t.Fatalf in an already-pinned file,
+//     which is the shape that makes this class expensive -- the pin was green
+//     while the file held a fourth reference nothing was reading.
 //
-// All five were coverage, not logic, and a guard's own coverage is the part
+// All six were coverage, not logic, and a guard's own coverage is the part
 // nothing else guards: an unsearched file and a clean one produce the same
 // green. So no axis is enumerated any more. The walk reads every text file and
 // names its exclusions; the pattern accepts every separator, both words, and
@@ -89,6 +95,51 @@ import (
 // always a better pin -- where the sentence does not need the number at all,
 // DELETE the number. admin-app/index.ts now says "the next free version" and
 // has no pin, which is the strongest outcome available: nothing to check.
+//
+// THAT CAVEAT IS THE LAST OPEN CLASS, AND IT CANNOT BE AUTOMATED. Every check
+// this guard performs is on the NUMBERS. Nothing reads the Why -- deliberately,
+// because "read by a human, not matched by anything" is what makes adding a pin
+// an act of research. The cost is that a Why which answers the wrong question
+// is invisible by construction: the guard cannot compare a reason to a sentence
+// without understanding both, and if it could, the reason would not need
+// writing down.
+//
+// So the only instrument is a human reading every Why against the sentence it
+// claims to justify and asking one question: DOES THIS REASON ANSWER THE
+// QUESTION THAT SENTENCE ASKS? All 71 pins were read that way on 2026-08-15.
+// 61 answered. 10 did not, in four shapes:
+//
+//   - FALSE NOW (2). prove-evidence-guard.sh and baseline_teardown_test.go both
+//     justified their number by "version 8's down is the first statement of any
+//     rollback". It was, when 8 was the head. A live stack at head 10 reports
+//     version=9, dirty=t with the schema wholly at 10, and 9 and 10 each carry
+//     their own copy of the guard because an applied migration cannot be edited.
+//   - MIS-FILED (2). V1-DEFINITION-OF-DONE's "frozen at version 9" was filed as
+//     a baseline-boundary statement "true of the live files" -- the boundary is
+//     8 and the head is 10, so it was neither. checksums_test.go's 9 was filed
+//     as the boundary when its sentence is a verbatim QUOTE of a stale lower
+//     bound, cited AS a defect; renumbering it would have destroyed the record.
+//   - RIGHT NUMBER, WRONG OBJECT (4). README.md, broadcast.go, store_test.go
+//     and withdrawal_reaper_test.go each name a real migration 1, 4 or 8 object,
+//     and each Why justified a DIFFERENT object in the same migration --
+//     chain_signer_bindings' CREATE for a sentence claiming the binding is
+//     immutable (the fence is a migration 8 trigger, and this is the third
+//     instance of that exact conflation after .env.example and consoleAudit.ts);
+//     `withdrawals` for a CHECK that lives on outbound_broadcast_attempts; the
+//     withdrawal transition trigger for the intent insert guard. The number is
+//     right, so nothing fires. Move the real object and the Why still reads true
+//     while the sentence goes wrong. This is the shape that will recur, because
+//     a Why is easiest to write about the object one already has in mind.
+//   - SILENT ON THE SENTENCE THAT ROTTED (2). partition.py's and
+//     G0-BASELINE-EQUIVALENCE.md's Whys each cover the file's other references
+//     correctly and say nothing about its "version 8's down runs first" claim.
+//     A Why that is right about four sentences and silent on the fifth reads
+//     exactly as green as one that is right about all five.
+//
+// Only the four RIGHT-NUMBER-WRONG-OBJECT sentences and the two FALSE ones were
+// prose defects; they are fixed in the prose, mostly by deleting the number and
+// naming the head relatively. The other four were pin defects and the Why is
+// rewritten. Re-run this audit whenever the head moves. Nothing else will.
 
 // migrationReferencePin records one file's in-range migration references and
 // why each is correct.
@@ -147,7 +198,15 @@ type migrationReferencePin struct {
 var pinnedMigrationReferences = map[string]migrationReferencePin{
 	// --- LIVE: migration 1 owns the networks/assets/projects/wallets tables ---
 	"README.md": {Numbers: []int{1},
-		Why: "LIVE. chain_signer_bindings is CREATE TABLE'd in 1_networks_assets_projects_wallets."},
+		Why: "LIVE. chain_signer_bindings is CREATE TABLE'd in 1_networks_assets_projects_wallets, " +
+			"and the sentence now attributes only the CREATE to a number. It read 'Migration 1 binds " +
+			"each dynamic blockchain UUID IMMUTABLY to its signer profile' until 2026-08-15, while " +
+			"this Why said only that the table is created in 1 -- true, and an answer to 'which " +
+			"migration creates the table?' rather than to 'which migration makes it immutable?', " +
+			"which the sentence asked. The fence is trigger chain_signer_bindings_immutable over " +
+			"reject_chain_signer_binding_mutation(), migration 8 line 10734. Third instance of that " +
+			"conflation after .env.example and consoleAudit.ts, and the first found by reading Whys " +
+			"rather than numbers -- the number was right in all three."},
 	".env.example": {Numbers: []int{1},
 		Why: "LIVE. chain_signer_bindings is CREATE TABLE'd in 1_networks_assets_projects_wallets; " +
 			"the update/delete-refusing trigger that makes it immutable is a migration 8 function, so " +
@@ -230,9 +289,17 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"(NEW.protocol_identity ->> 'from_address'). Correct as written; it was simply spelled " +
 			"'migration-8' and so invisible until the separator widened on 2026-08-14."},
 	"application/backend/internal/bitcoinoutbound/broadcast.go": {Numbers: []int{4, 8},
-		Why: "LIVE. withdrawals is migration 4; the single-owner `signing` guard is migration 8."},
+		Why: "LIVE. The object the sentence names is ck_outbound_broadcast_attempt_result on " +
+			"outbound_broadcast_attempts, migration 4 line 260 -- it is what requires a non-blank " +
+			"provider_reference on an `accepted` attempt. The single-owner `signing` guard is " +
+			"migration 8. This Why said 'withdrawals is migration 4' until 2026-08-15: right number, " +
+			"wrong table. The sentence is about the ATTEMPT row, so move that CHECK and this Why " +
+			"would still have read true."},
 	"application/backend/internal/bitcoinoutbound/store_test.go": {Numbers: []int{4, 8},
-		Why: "LIVE. withdrawals and its column CHECKs are migration 4; the lease-expiry fence is migration 8."},
+		Why: "LIVE. Same object as broadcast.go above -- 'an accepted attempt without one is refused " +
+			"by migration 4' is ck_outbound_broadcast_attempt_result, migration 4 line 260, on " +
+			"outbound_broadcast_attempts and not on withdrawals. The lease-expiry fence is migration " +
+			"8. Corrected from 'withdrawals and its column CHECKs are migration 4' on 2026-08-15."},
 	"application/backend/internal/ops/resolvecase.go": {Numbers: []int{8, 8},
 		Why: "LIVE. The case identity guard and its allowed-transition set are migration 8 triggers."},
 	"application/backend/internal/ops/resolvecase_test.go": {Numbers: []int{8},
@@ -253,7 +320,12 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	"application/backend/internal/repositories/outbound_safety_test.go": {Numbers: []int{8, 8},
 		Why: "LIVE. Both are failure messages for a deliberate migration 8 reapply."},
 	"application/backend/internal/repositories/withdrawal_reaper_test.go": {Numbers: []int{8},
-		Why: "LIVE. The withdrawal state machine's transition trigger is migration 8."},
+		Why: "LIVE. The sentence is 'an intent may only be written by a worker holding a live signing " +
+			"lease (migration 8)', which is trigger signed_transaction_intents_insert_guard over " +
+			"validate_signed_transaction_intent(), migration 8 line 11412 -- it raises 'signed " +
+			"transaction intent was created by a stale, expired, or non-signing worker'. This Why " +
+			"named the withdrawal state machine's transition trigger until 2026-08-15: also migration " +
+			"8, also true, and not the object under discussion."},
 	"docs/adr/0009-tron-outbound-execution.md": {Numbers: []int{8},
 		Why: "LIVE. The immutable-lease-while-signing fence is a migration 8 trigger."},
 
@@ -316,10 +388,15 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"it lives now (line 16891). This sentence is why the cluster was fixable. The 8 was invisible " +
 			"until 2026-08-15 because it is spelled 'baseline version 8'."},
 	"application/backend/internal/schemaupgrade/checksums_test.go": {Numbers: []int{4, 9},
-		Why: "PRE-V1 + META. 'pre-v1 migrations 4, 14 and 44' is explicitly scoped by the words 'pre-v1', " +
-			"and its companions 14 and 44 dangle above the boundary, which places the frame beyond doubt. " +
-			"The 9 is 'add a new forward migration at version 9 or above', the baseline boundary; the " +
-			"three 'version 11' mentions beside it are the next free number and dangle by design."},
+		Why: "PRE-V1 + QUOTED DEFECT. 'pre-v1 migrations 4, 14 and 44' is explicitly scoped by the " +
+			"words 'pre-v1', and its companions 14 and 44 dangle above the boundary, which places the " +
+			"frame beyond doubt. The 9 is NOT a claim this file makes: it is inside a verbatim quote " +
+			"of CHECKSUMS.txt's own stale text -- \"'add a new forward migration at version 9 or " +
+			"above' with 9 and 10 already taken\" -- cited AS the stale-lower-bound defect a verifier " +
+			"found. Renumbering it would destroy the evidence. This Why called it 'the baseline " +
+			"boundary' until 2026-08-15, which answers 'is 9 a boundary somewhere in this repository?' " +
+			"while the sentence asks 'what did CHECKSUMS.txt wrongly say?'. The three 'version 11' " +
+			"mentions beside it are the next free number and dangle by design."},
 	"docs/adr/0006-evm-outbound-execution-and-reconciliation.md": {Numbers: []int{8},
 		Why: "PRE-V1. 'until the guard is restored or migration 8 removes the ledger schema' sits in a " +
 			"paragraph whose other references are migration 17, which has no live file; the live " +
@@ -350,7 +427,7 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	"application/backend/internal/schemaupgrade/view_definition_probe_test.go": {Numbers: []int{1, 10},
 		Why: "META. 'migrations 1-10 are frozen' states the boundary this guard derives from disk."},
 	"docs/G0-BASELINE-EQUIVALENCE.md": {
-		Numbers: []int{1, 1, 1, 1, 1, 6, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9,
+		Numbers: []int{1, 1, 1, 1, 1, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9,
 			10, 10, 10, 10, 10, 10, 10, 10},
 		Why: "META/LIVE. Migration 9 as the first post-baseline repair, and migration 10's " +
 			"schema_migrations grant. The two 'migration 6' seed attributions here were corrected " +
@@ -362,19 +439,46 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"names idempotency explicitly' (6_external_api_idempotency_webhooks) each name the live " +
 			"file that really owns the thing. A large multiset here is expected and correct; it moves " +
 			"whenever the document gains or loses a sentence about a version, which is the deliberate " +
-			"act this guard exists to make visible."},
+			"act this guard exists to make visible.\n" +
+			"Two sentences here need their frame stated, because this Why was silent on both. " +
+			"\"version 8's down is the first statement of ANY rollback\" is followed, two paragraphs " +
+			"later, by the document's own bolded 'That is no longer true' and the correction that 9 " +
+			"and 10 each carry their own copy -- so it is a record of what was believed, retracted in " +
+			"place, and must not be renumbered. The Step 11 paragraph on what a refused rollback " +
+			"leaves in schema_migrations was NOT retracted anywhere: it stated 'version 7, dirty ... " +
+			"wholly at 8' in the present tense, inside a section headed 'Proven non-vacuous', which " +
+			"is the same sentence and the same defect as scripts/migrations/prove-evidence-guard.sh " +
+			"carried. Observed against a live stack at head 10: version=9, dirty=t, schema wholly at " +
+			"10. Rewritten on 2026-08-15 to name the head relatively, which is why this multiset lost " +
+			"one 7 and one 8."},
 	"docs/V1-AGENT-GOAL.md": {Numbers: []int{1, 4, 6, 10},
 		Why: "META. States the collision rule itself, quoting 'migration 4' as the example of a " +
 			"number that still resolves, and '6_external_api_foundation' as the example of a " +
 			"low number that is CORRECT because it describes the audited stream. Do not edit " +
 			"this file to satisfy this guard; update the pin."},
 	"docs/V1-DEFINITION-OF-DONE.md": {
-		Numbers: []int{1, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10},
+		Numbers: []int{1, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10},
 		Why: "META. The 1-8 baseline range, migration 9 and 10 as forward repairs, and migration 8's " +
-			"GRANT inventory. Eleven more surfaced on 2026-08-15 with the 'version N' spelling -- " +
-			"'frozen at version 9', 'later goal repairs begin at version 9', 'Closed by migration " +
-			"version 10' -- all of them the same baseline-boundary statement in other words, and all " +
-			"true of the live files. Do not edit this file to satisfy this guard; update the pin."},
+			"GRANT inventory. The seven remaining 9s are each a DIFFERENT kind of statement, and " +
+			"lumping them together is what hid a defect here:\n" +
+			"  - the PLAN AS WRITTEN ('with the proposed eight-version layout, all later repairs " +
+			"    start at version 9', and item 12's 'if eight versions are used'). True of the plan, " +
+			"    and it came out true: 9 was the first repair. Not renumbered.\n" +
+			"  - a QUOTE OF A STALE CLAIM, cited as a defect: CHECKSUMS.txt's 'Every later repair " +
+			"    starts at version 9' reported 'when version 9 is already taken'. Changing the number " +
+			"    would destroy the finding.\n" +
+			"  - the BASELINE BOUNDARY proper ('forward evolution at version 9 and above').\n" +
+			"  - OBSERVED EVIDENCE ('fails with permission denied at version 9').\n" +
+			"An eighth 9 was none of these. 'Migrations are frozen at version 9 ... the expected head " +
+			"is 9 plus any later forward repair' was a claim about the HEAD, and this Why filed it " +
+			"with the rest as 'the same baseline-boundary statement in other words, and all true of " +
+			"the live files'. That answered 'is 9 a boundary this repository states?' -- yes, several " +
+			"do -- while the sentence asked 'what is the head?', where the boundary is 8 and the head " +
+			"is 10, so it was wrong twice over. No keyword precedes 'the expected head is 9', so no " +
+			"guard could ever have seen it. Corrected on 2026-08-15 to name no version at all: the " +
+			"expected head is whatever the shipped migration source's highest version is, which is " +
+			"what readiness actually derives. Do not edit this file to satisfy this guard; update the " +
+			"pin -- except where a number is simply wrong, as this one was."},
 
 	// --- LIVE, surfaced by the `version N` spelling on 2026-08-15 ---
 	//
@@ -390,10 +494,19 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 		Why: "LIVE. 'last textually in version 8' -- the fee-reservation guard functions are all in " +
 			"8_functions_triggers_views_constraints_grants, and the point of the sentence is that the " +
 			"v1 baseline declares them all at once, so textual order within migration 8 is meaningless."},
-	"application/backend/internal/repositories/baseline_teardown_test.go": {Numbers: []int{8, 8, 8},
-		Why: "LIVE/META. 'version 8 because 8 is the frozen head of the v1 baseline' matches " +
-			"CHECKSUMS.txt ('Versions 1-8 are the compact baseline'), and migration 8's down really is " +
-			"the first statement of every rollback, because golang-migrate runs downs descending."},
+	"application/backend/internal/repositories/baseline_teardown_test.go": {Numbers: []int{8, 8},
+		Why: "LIVE/META. 'It names version 8 because 8 is the frozen head of the v1 baseline' matches " +
+			"CHECKSUMS.txt ('Versions 1-8 are the compact baseline'), and it is the argument for " +
+			"ConcatenatedDownMigrationsFrom(t, 8) on the next line -- the helper collects every down " +
+			"at or above the baseline head, so the number is a floor, not an attribution. The second " +
+			"is 'written onto version 8 when 8 was the head', which states its own frame.\n" +
+			"This Why said '...and migration 8's down really is the first statement of every rollback, " +
+			"because golang-migrate runs downs descending' until 2026-08-15. That answers 'is 8 the " +
+			"frozen head?' -- true -- while the sentence asserted what a rollback reaches FIRST, which " +
+			"stopped being 8 the moment a repair landed above it. Two sentences here and one operator- " +
+			"facing t.Fatalf said so; all three now name the head relatively. An applied migration " +
+			"cannot be edited, so 9 and 10 each carry their own copy of the lock and the guard, which " +
+			"is why the mechanism was never broken -- only the prose describing it."},
 	"application/backend/internal/testutil/migrations.go": {Numbers: []int{10},
 		Why: "LIVE. 'version 10 GRANTs on that relation' -- 10_runtime_reads_the_migration_version is " +
 			"the only migration that names public.schema_migrations, which is why a harness that execs " +
@@ -413,12 +526,30 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 		Why: "LIVE/META. This is the script that GENERATED the compact baseline, so its 'Tables go to " +
 			"versions 1-7 by responsibility' and 'everything else goes to version 8' are the plan the " +
 			"files on disk were built from -- 1-7 are tables, 8 is functions/triggers/views/" +
-			"constraints/grants. 'replaced versions 1-112' contributes the second 1; 112 dangles."},
-	"scripts/migrations/prove-evidence-guard.sh": {Numbers: []int{7, 8, 8, 8},
-		Why: "LIVE. These are schema_migrations ROW values a refused rollback leaves behind -- " +
-			"golang-migrate writes the target version before running the down, so a refusal reads as " +
-			"'version 7, dirty' while the schema is still fully at version 8. Both numbers name the " +
-			"live files: 8 is the baseline head whose down is guarded, 7 is 8 minus one."},
+			"constraints/grants. 'replaced versions 1-112' contributes the second 1; 112 dangles.\n" +
+			"NOT RENUMBERED, and the frame matters: several 8s here say \"version 8's down is the " +
+			"first statement of ANY rollback\". Read as a claim about the live directory that is " +
+			"false today -- version 10 is the head and its down runs first. Read as what it is, a " +
+			"statement about the eight-version stream this generator emits, in which 8 IS the last " +
+			"version and therefore the first down, it is true by construction and would be true again " +
+			"on any re-run. The number belongs to the generated artefact, not to migrations/. This " +
+			"paragraph was added on 2026-08-15: the Why covered the routing sentences correctly and " +
+			"was silent on these, and a Why that is right about four sentences and silent on the " +
+			"fifth reads exactly as green as one that is right about all five."},
+	"scripts/migrations/prove-evidence-guard.sh": {Numbers: []int{8},
+		Why: "LIVE + the worked example of a Why that answers the WRONG QUESTION. The one 8 left is " +
+			"'G0 wrote the guard onto version 8 when 8 was the head', which states its own frame and " +
+			"cannot rot. Until 2026-08-15 there were four: this pin also covered two sentences giving " +
+			"the schema_migrations ROW values a refused rollback leaves behind, as 'version 7, dirty' " +
+			"and 'the schema IS at version 8'. This Why justified them with 'both numbers name the " +
+			"live files: 8 is the baseline head whose down is guarded, 7 is 8 minus one' -- TRUE, and " +
+			"an answer to 'do 7 and 8 name live files?'. The sentences asked 'what does " +
+			"schema_migrations read after a refused rollback of THIS stream?', whose answer moved when " +
+			"the head moved. A verifier ran the real scenario against a live stack and read version=9, " +
+			"dirty=t with the schema fully at 10. The second sentence sat one line above " +
+			"`UPDATE schema_migrations SET version = $(head_version)`, so the comment said 8 while the " +
+			"code wrote 10. Both are now spelled 'the head' and 'the head minus one' and carry no " +
+			"number at all -- the admin-app/index.ts outcome, and the only one that cannot rot again."},
 
 	// --- PRE-V1, surfaced by the `version N` spelling ---
 	"application/backend/internal/chainsync/evm/runtimeconfig/runtime_identity_test.go": {Numbers: []int{9},
@@ -541,12 +672,12 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 var migrationReferenceRun = regexp.MustCompile(
 	`(?i)(?:` +
 		// "migration 8", "migration-10", "migrations 1-8", "migration version 10".
-		`\bmigrations?[\s_#-]*(?:versions?[\s_#-]*)?` + migrationRunBody +
+		wordStart + `migrations?[\s_#-]*(?:versions?[\s_#-]*)?` + migrationRunBody +
 		// "a version-10 migration", "a version-9-and-above migration": any
 		// separator, because the trailing word removes every other reading, and
 		// up to three joining words before it, because a compound adjective is
 		// how English writes this.
-		`|\bversions?[\s_#-]*` + migrationRunBody + `(?:[\s_#-]*[a-z]+){0,3}[\s_#-]*migrations?\b` +
+		`|` + wordStart + `versions?[\s_#-]*` + migrationRunBody + `(?:[\s_#-]*[a-z]+){0,3}[\s_#-]*migrations?\b` +
 		// A bare "version 8", "versions 1-8", "version (9 or later)".
 		// Whitespace only: see above. The optional open paren is the FIFTH hole,
 		// and it is the one that hid a live wrong instruction in
@@ -556,8 +687,33 @@ var migrationReferenceRun = regexp.MustCompile(
 		// straight past. Measured over the whole repository: allowing it changed
 		// nothing else, so it costs no pin and closes a spelling any author
 		// might reach for.
-		`|\bversions?\s+\(?` + migrationRunBody +
+		`|` + wordStart + `versions?\s+\(?` + migrationRunBody +
 		`)`)
+
+// wordStart opens a run at a word boundary, or immediately after a C-style
+// escape sequence.
+//
+// `\b` alone was the SIXTH hole, and it is the smallest one yet: a boundary
+// needs a non-word character before the word, and the `n` of `\n` is a word
+// character. So a reference written at the start of a continuation line inside
+// a string literal is invisible. Measured: exactly one site in the repository,
+// application/backend/internal/repositories/baseline_teardown_test.go, whose
+// operator-facing failure message says `...refusing: %v\nVersion 8's down must
+// take public.evm_sweep_sessions in ACCESS EXCLUSIVE...`. That file was already
+// pinned at three references and this is its fourth; edit the number in that
+// message today and the pin stays green.
+//
+// The place this hides is the place it matters most. A `t.Fatalf` is where a
+// migration number gets attributed to behaviour and then read by whoever is
+// staring at a red build, and `\n` before a capitalised sentence is simply how
+// a multi-line failure message is written.
+//
+// Shared by all three arms rather than only the two `version` ones, because
+// `\nMigration 8 refuses...` hides identically and the measurement showed the
+// uniform fix costs exactly the same: one number, repository-wide, the one
+// above. Same reason migrationRunBody is shared -- a spelling fixed in one arm
+// and forgotten in another is how the fourth hole shipped.
+const wordStart = `(?:\b|\\[a-z])`
 
 // migrationRunBody is one run of numbers: "8", "1-8", "1, 2 and 3", "9/10".
 // Shared by the three arms above so a continuation spelling cannot be fixed in
@@ -585,9 +741,9 @@ func migrationNumbersIn(body []byte) []int {
 
 // TestMigrationReferencePatternMatchesEverySpelling guards the guard.
 //
-// Both holes found in this file so far were coverage holes, not logic ones:
-// a file the walk never opened, then a spelling the pattern never matched.
-// Neither could fail, because a guard that finds nothing looks exactly like a
+// Every hole found in this file so far was a coverage hole, not a logic one:
+// a file the walk never opened, then five spellings the pattern never matched.
+// None could fail, because a guard that finds nothing looks exactly like a
 // guard with nothing to find. This table is the part that fails.
 //
 // The spellings are the ones the repository actually writes plus the ones a
@@ -641,6 +797,18 @@ func TestMigrationReferencePatternMatchesEverySpelling(t *testing.T) {
 		{"Version, Version-1, Version+1", nil},
 		{"engines-version-7.9.0.tgz", nil},
 
+		// The sixth hole. `\n` before a capitalised sentence is how a multi-line
+		// t.Fatalf is written, and the `n` kills the word boundary. The first
+		// line is baseline_teardown_test.go's own message, verbatim.
+		{`refusing: %v\nVersion 8's down must take public.evm_sweep_sessions`, []int{8}},
+		{`want the refusal\nMigration 8 refuses it`, []int{8}},
+		{`\tversion 9 and above is forward evolution`, []int{9}},
+
+		// ...and the boundary it must still enforce. `subversion 8` has no
+		// escape and no boundary, so widening `\b` must not reach it.
+		{"subversion 8 of the document", nil},
+		{"conversion 8 failed", nil},
+
 		// The remaining escape hatch: a path names its file outright, so there
 		// is no number-to-file claim in it that could ever resolve wrong.
 		{"migrations/1_networks_assets_projects_wallets.up.sql", nil},
@@ -668,7 +836,7 @@ const repositoryRoot = "../../../.."
 //
 // This replaces an extension allowlist (".go", ".md", ".py", ".sh", ".ts",
 // ".tsx", ".js", ".sql", ".yml", ".yaml"), which was the FIRST of this guard's
-// two coverage holes: filepath.Ext(".env.example") is ".example", so an
+// coverage holes: filepath.Ext(".env.example") is ".example", so an
 // operator-facing config file carrying a wrong "Migration 10" was never
 // walked. Patching that one extension left the same shape of hole open for
 // .txt, .toml, .json, Dockerfile, Makefile and every other format nobody had

@@ -75,8 +75,15 @@ fail() { echo "FAIL: $*"; exit 1; }
 # The version row is NOT restored, and that is golang-migrate's own behaviour
 # rather than anything this guard does: it stamps the target version with
 # dirty=true BEFORE running the file, and only clears dirty on success. So a
-# refused rollback reads as "version 7, dirty" while the schema is still fully at
-# version 8. Every one of the 64 audited refusals behaved the same way.
+# refused rollback reads as "the head minus one, dirty" while the schema is still
+# fully at the head. Every one of the 64 audited refusals behaved the same way.
+#
+# Named RELATIVELY, and that is the point. Until 2026-08-15 this sentence spelled
+# both ends as literals, which was observed truth on the day it was written and
+# false by the time the first repair landed above the baseline -- the exact rot
+# the hardcoded-head warning at the top of this file exists to prevent, occurring
+# inside the comment that states it. A sentence with no number in it cannot go
+# stale when the head moves again, so there is nothing here left to check.
 down_must_refuse() {
   local want=$1 out before
   before=$(functions)
@@ -98,7 +105,9 @@ $out"
 
   # Recover the version row so the proof can continue. This is not a `migrate
   # force` past a real problem: the transaction demonstrably rolled back, so the
-  # schema IS at version 8 and the row is simply stale.
+  # schema IS at the head and the row is simply stale -- which is why the UPDATE
+  # below writes $(head_version) rather than a literal. This comment named a
+  # literal until 2026-08-15, directly above code that had already moved on.
   sql "UPDATE schema_migrations SET version = $(head_version), dirty = false" >/dev/null
 }
 

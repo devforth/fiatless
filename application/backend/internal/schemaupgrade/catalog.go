@@ -73,8 +73,11 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
 	// Same reasoning as "foreign key match and actions" below, which exists
 	// because pg_get_constraintdef omits defaults.
 	//
-	// TWO ACCEPTED EXCEPTIONS, recorded here because the clause requires zero
-	// UNDOCUMENTED ones:
+	// THREE ACCEPTED EXCEPTIONS, recorded here because the clause requires zero
+	// UNDOCUMENTED ones. Said TWO over a list of three until 2026-08-15 -- the
+	// third was added and documented, and the count above it was not. Nothing
+	// was undocumented, so the argument held; the count is simply the part of
+	// this comment that nothing reads.
 	//
 	//  1. The whitespace collapse also flattens whitespace INSIDE quoted
 	//     literals, so `SELECT 'a  b'` and `SELECT 'a b'` compare equal. An

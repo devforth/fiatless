@@ -30,11 +30,14 @@ func baselineTeardownBody(t *testing.T) string {
 //
 // The audited stream carried 64 separate "cannot downgrade migration N while X
 // evidence exists" refusals, and a test for most of them. Squashing rewrote every
-// down as a generated drop and all 64 disappeared. One guard on version 8's down
-// replaces them: golang-migrate runs downs in strictly descending order, so 8 is the
-// first statement of any rollback and nothing below it is reachable without passing
-// it. The rule is emptiness rather than a per-feature flag, which is strictly wider
-// than the 64 it replaces.
+// down as a generated drop and all 64 disappeared. One guard replaces them, and it
+// lives on the HEAD migration's down: golang-migrate runs downs in strictly
+// descending order, so the head's down is the first statement of any rollback and
+// nothing below it is reachable without passing it. It was written onto version 8
+// when 8 was the head, and because an applied migration cannot be edited, every
+// repair since has had to carry its own copy forward -- 9 and 10 both do. The rule
+// is emptiness rather than a per-feature flag, which is strictly wider than the 64
+// it replaces.
 //
 // This is the money half of that guard's proof. The other half — that an EMPTY
 // database still tears down, so the guard is not simply refusing everything — is
@@ -82,10 +85,13 @@ func TestTheBaselineTeardownRefusesToDestroyMoneyEvidence(t *testing.T) {
 // A live queue writer holds chain policy in RowShare and reaches the execution
 // tables through its insert trigger. A teardown that touched an execution table
 // first would close that cycle and PostgreSQL would kill it with a deadlock (40P01)
-// instead of letting it reach the guard that should refuse cleanly. Version 8's down
-// therefore takes evm_sweep_sessions in ACCESS EXCLUSIVE before anything else, and
-// before the evidence check — otherwise a writer could commit between the check and
-// the DROPs, and the guard would have cleared a database that is no longer empty.
+// instead of letting it reach the guard that should refuse cleanly. So the first
+// down of any rollback takes evm_sweep_sessions in ACCESS EXCLUSIVE before anything
+// else, and before the evidence check — otherwise a writer could commit between the
+// check and the DROPs, and the guard would have cleared a database that is no longer
+// empty. Named relatively because the head moves: every down at or above the
+// baseline head carries this lock, and whichever one runs first is the one that has
+// to.
 //
 // The refusal must be a REFUSAL, not a deadlock. Both abort the transaction, so a
 // test that only asserted "the teardown failed" would pass on the bug this guards.
@@ -171,7 +177,8 @@ func TestTheBaselineTeardownDoesNotRaceALiveQueueWriter(t *testing.T) {
 		}
 		if postgresCode(err) == "40P01" {
 			t.Fatalf("the teardown DEADLOCKED against the queue writer instead of "+
-				"refusing: %v\nVersion 8's down must take public.evm_sweep_sessions in "+
+				"refusing: %v\nThe first down of the rollback must take "+
+				"public.evm_sweep_sessions in "+
 				"ACCESS EXCLUSIVE before it touches any other sweep table.", err)
 		}
 		if postgresCode(err) != "55000" ||
