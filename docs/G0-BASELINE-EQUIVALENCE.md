@@ -373,6 +373,19 @@ first statement of **any** rollback; nothing below it is reachable without passi
 Version 8 is also where the danger begins — it drops the protection while leaving the
 tables full. So the replacement is a single guard there.
 
+**That is no longer true.** Two forward repairs have landed since this was written.
+Every applied migration is frozen and cannot be edited, so neither repair could
+remove the guard from version 8's down when it stopped being the head — a second
+copy was added to version 9's down, then a third to version 10's. All three now
+carry it; the copy on version 8 (and, since the second repair, the one on version 9)
+is dead weight that `migrate down 1` never reaches, because the head's down runs
+first and version 10 is the head today. `scripts/migrations/prove-evidence-guard.sh:12-15`
+reads the head from the migrations directory rather than pinning a version number,
+for exactly this reason — a proof that had hardcoded 8 would have gone on passing
+while testing a rollback nothing can still reach. There is one *reachable* guard at any
+moment, but not one *guard*: the next forward repair must carry its own copy again,
+the same deliberate act version 9 and version 10 already performed.
+
 The rule is **emptiness, not a feature flag**: a database with no rows tears down
 freely, one holding anything at all refuses and names the table. That is strictly
 wider than the 64 it replaces, each of which guarded only its own feature's tables,

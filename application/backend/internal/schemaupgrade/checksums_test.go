@@ -132,7 +132,7 @@ const g0EquivalenceDocPath = "../../../../docs/G0-BASELINE-EQUIVALENCE.md"
 // full sentence, because that fragment is what the two documents actually have
 // in common and nothing more: CHECKSUMS.txt currently reads "the NEXT repair
 // starts at version 11", docs/G0-BASELINE-EQUIVALENCE.md reads "the next repair
-// begins at version 10". The verb differs, the capitalisation differs, the
+// begins at version 11". The verb differs, the capitalisation differs, the
 // clauses on either side differ -- "next repair", a verb, "at version", and a
 // number do not, in either file, today. \w+ absorbs the verb, (?i) absorbs the
 // capitalisation, and \s tolerates a line wrap landing between any two of these

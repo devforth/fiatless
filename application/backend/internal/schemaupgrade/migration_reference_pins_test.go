@@ -94,6 +94,16 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	// --- LIVE: migration 1 owns the networks/assets/projects/wallets tables ---
 	"README.md": {Numbers: []int{1},
 		Why: "LIVE. chain_signer_bindings is CREATE TABLE'd in 1_networks_assets_projects_wallets."},
+	".env.example": {Numbers: []int{1},
+		Why: "LIVE. chain_signer_bindings is CREATE TABLE'd in 1_networks_assets_projects_wallets; " +
+			"the update/delete-refusing trigger that makes it immutable is a migration 8 function, so " +
+			"the prose now attributes only the CREATE to a number, same as 0005's 'Migration 1 creates " +
+			"chain_signer_bindings ... A database trigger rejects update and delete' (no number on the " +
+			"trigger sentence). This said 'Migration 10' until 2026-08-14, true only of the pre-squash " +
+			"audited stream (10_chain_signer_binding.up.sql at legacy-migration-baseline-v0); live " +
+			"migration 10 grants schema_migrations SELECT and names no blockchain object at all. This " +
+			"file was invisible to this guard until 2026-08-14: filepath.Ext(\".env.example\") is " +
+			"\".example\", outside scannedExtensions."},
 	"application/backend/internal/assets/doc.go": {Numbers: []int{1},
 		Why: "LIVE. chain_assets is CREATE TABLE'd in 1_networks_assets_projects_wallets."},
 	"application/backend/internal/models/external_api_foundation.go": {Numbers: []int{1},
@@ -268,6 +278,26 @@ var scannedExtensions = map[string]bool{
 	".yml": true, ".yaml": true,
 }
 
+// isScannedFile reports whether path is a text format this guard reads.
+//
+// filepath.Ext only ever returns the LAST dot-separated segment of the base
+// name. For a dotenv-style file that segment is a second, pseudo extension:
+// Ext(".env.example") is ".example", which scannedExtensions has no reason
+// to contain, so the file fell outside the walk entirely -- not skipped by
+// the directory rule above, just never matched by the extension one. A
+// counterexample sat in .env.example itself (a stale "Migration 10" claim)
+// until this widened. Dotenv files are matched on their base name instead:
+// ".env", ".env.example", ".env.local", ".env.prod", and any other ".env.*"
+// sibling, all of which are operator-facing prose exactly like a .md or .sh
+// file.
+func isScannedFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return true
+	}
+	return scannedExtensions[strings.ToLower(filepath.Ext(path))]
+}
+
 // skippedDirectories are excluded from the walk, each for a reason that would
 // otherwise make this guard fire on something nobody can act on.
 var skippedDirectories = map[string]bool{
@@ -378,7 +408,7 @@ func scanForMigrationReferences(t *testing.T, highest int) map[string][]int {
 			}
 			return nil
 		}
-		if !scannedExtensions[strings.ToLower(filepath.Ext(path))] || relative == guardOwnSource {
+		if !isScannedFile(path) || relative == guardOwnSource {
 			return nil
 		}
 
