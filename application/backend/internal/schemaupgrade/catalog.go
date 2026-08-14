@@ -1,6 +1,9 @@
 // Package schemaupgrade holds the migration-stream equivalence tests: a
 // database that upgraded through the pinned historical migration files must end
-// up with the same schema as one installed fresh from today's files.
+// up with the same schema as one installed fresh from the frozen baseline range,
+// migrations 1-8. Version 9 onward is forward evolution that is SUPPOSED to move
+// the schema away from the audited one, so it is deliberately out of scope —
+// comparing the whole directory would fail by construction on every new migration.
 //
 // It is test-only. This file carries just the pg_catalog queries the tests
 // compare, because they are long and their exact shape is the whole argument.

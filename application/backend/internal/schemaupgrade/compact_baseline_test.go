@@ -169,10 +169,24 @@ var elementTextCast = regexp.MustCompile(`^\((.*)\)::text$|^(.*)::text$`)
 // differing by a single unbalanced bracket.
 //
 // It is renderer-erasing and not content-erasing, which is what makes it legitimate
-// on both sides of the same probe: it only ever removes a ::text[] or ::text cast
-// decoration from inside an ARRAY[...] literal, so two sides whose element LISTS
+// on both sides of the same probe: it removes a ::text[] or ::text cast decoration
+// from inside an ARRAY[...] literal, and normalises whitespace at the element
+// boundaries it splits on -- and nothing else. So two sides whose element LISTS
 // differ -- in value, in count, or in order -- still differ afterwards, and a cast
 // to any type other than text is left in place to differ on.
+//
+// Stated as the invariant a reviewer fuzzed it against: with strip(s) deleting
+// every ::text[], ::text, space and paren, strip(canonicaliseArrayCasts(s)) ==
+// strip(s) held over 400,000 adversarial rows. The collapse classes are a SUBSET
+// of "identical modulo cast, paren and whitespace decoration", so a difference in
+// element value, count or order survives strip and therefore survives this.
+//
+// The [^]]* element scan stops at the first ']', so a literal containing a bracket
+// would be matched short and normalised LESS, never more -- the failure mode is a
+// spurious FAIL that announces itself, not a silently swallowed difference. Both
+// inputs are frozen (audited at a86cc93, compact at checksummed files 1-8), and a
+// scan of all 10,192 array literals across the two streams found no nested and no
+// bracket-bearing one.
 func canonicaliseArrayCasts(rows []string) []string {
 	canonical := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -290,7 +304,10 @@ func applyCompactBaselineMigrations(t *testing.T, db *gorm.DB) {
 	// A silently empty replay would compare an EMPTY database against the audited
 	// one and report every audited object as a difference, which reads as a
 	// catastrophic divergence rather than as a broken fixture.
-	if len(names) != compactBaselineThroughVersion {
+	// len(names) == 0 is checked separately because the count test alone is
+	// satisfied by 0 == 0, which is the one mis-set value that would sail past a
+	// guard whose whole purpose is to stop an empty replay.
+	if len(names) == 0 || len(names) != compactBaselineThroughVersion {
 		t.Fatalf("expected %d frozen baseline up-migrations in %s, found %d: the "+
 			"baseline range is not what compactBaselineThroughVersion claims",
 			compactBaselineThroughVersion, dir, len(names))

@@ -94,14 +94,20 @@ func catalogRows(t *testing.T, db *gorm.DB, probe catalogProbe) []string {
 
 // reportDifference prints every row that is on exactly one side, with the side
 // it is on. Multiplicity is preserved: a duplicated row is a difference too.
-func reportDifference(t *testing.T, name string, fresh, upgraded []string) {
+// The parameters are named for the two databases the only caller actually passes,
+// in that order. They used to be `fresh, upgraded`, from a time when a second
+// equivalence test called this too — and by then the labels had drifted into being
+// exactly inverted: the caller passes the AUDITED replay first, which printed as
+// "FRESH ONLY", and the freshly installed compact baseline second, which printed as
+// "UPGRADED ONLY". The rows were right and the names sent you to the wrong database.
+func reportDifference(t *testing.T, name string, audited, compact []string) {
 	t.Helper()
 
-	counts := make(map[string]int, len(fresh)+len(upgraded))
-	for _, row := range fresh {
+	counts := make(map[string]int, len(audited)+len(compact))
+	for _, row := range audited {
 		counts[row]++
 	}
-	for _, row := range upgraded {
+	for _, row := range compact {
 		counts[row]--
 	}
 
@@ -117,15 +123,15 @@ func reportDifference(t *testing.T, name string, fresh, upgraded []string) {
 	sort.Strings(keys)
 
 	const maxReported = 25
-	t.Errorf("%s: pinned historical upgrade and fresh install differ in %d row(s)", name, len(keys))
+	t.Errorf("%s: the audited stream and the frozen compact baseline differ in %d row(s)", name, len(keys))
 	for i, row := range keys {
 		if i == maxReported {
 			t.Errorf("  ... and %d more", len(keys)-maxReported)
 			break
 		}
-		side := "FRESH ONLY"
+		side := "AUDITED ONLY"
 		if counts[row] < 0 {
-			side = "UPGRADED ONLY"
+			side = "COMPACT ONLY"
 		}
 		t.Errorf("  %s: %s", side, elide(row))
 	}

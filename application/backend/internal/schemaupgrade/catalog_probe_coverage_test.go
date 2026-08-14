@@ -11,11 +11,11 @@ import (
 // upgraded equivalence argument depends on. Each line says what a deployment
 // loses if that dimension stops being compared.
 //
-// This list exists because deleting a probe is invisible. Both equivalence
-// tests iterate catalogProbes, so removing an entry makes them compare less and
-// still pass — and the one that DOES guard vacuity only catches a probe that
-// returns no rows, never a probe that is no longer there. Pinning the set makes
-// dropping a dimension an act that has to edit this file and say why.
+// This list exists because deleting a probe is invisible. The equivalence test
+// iterates catalogProbes, so removing an entry makes it compare less and still
+// pass — and its own vacuity guard only catches a probe that returns no rows,
+// never a probe that is no longer there. Pinning the set makes dropping a
+// dimension an act that has to edit this file and say why.
 //
 // Adding a probe is deliberately allowed: more comparison is never the failure
 // mode. Only absence is.
