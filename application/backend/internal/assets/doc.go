@@ -1,5 +1,5 @@
 // Package assets constructs canonical, chain-scoped asset identities for the
-// chain_assets table introduced by migration 3.
+// chain_assets table introduced by migration 1.
 //
 // Asset keys deliberately do not contain a network or blockchain identifier:
 // chain_assets scopes them with blockchain_id. Consequently every network's

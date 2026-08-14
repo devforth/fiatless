@@ -25,8 +25,8 @@ const checksumManifest = "CHECKSUMS.txt"
 //
 // Both directions are needed. Checking only the listed files lets a new
 // migration ship unrecorded; checking only that every file is listed lets an
-// applied one be edited in place, which is exactly how migrations 4, 14 and 44
-// produced two different schemas under one version number.
+// applied one be edited in place, which is exactly how pre-v1 migrations 4, 14
+// and 44 produced two different schemas under one version number.
 func TestMigrationChecksumsAreFrozen(t *testing.T) {
 	dir := testutil.MigrationsDir(t)
 	manifestPath := filepath.Join(dir, checksumManifest)
@@ -148,29 +148,52 @@ const g0EquivalenceDocPath = "../../../../docs/G0-BASELINE-EQUIVALENCE.md"
 // does.
 var nextRepairVersionPattern = regexp.MustCompile(`(?i)next repair\s+\w+\s+at version\s+(\d+)`)
 
-// claimedNextFreeMigrationVersion extracts the version number the sentence
-// matching nextRepairVersionPattern states in the file at path. It fails the
-// test if the file cannot be read, or if the sentence does not appear exactly
-// once -- zero means this guard has nothing to check, and more than one means
-// it cannot tell which is authoritative.
-func claimedNextFreeMigrationVersion(t *testing.T, path string) int {
+// totalVersionsClaimPattern locates the sentence in CHECKSUMS.txt that states
+// how many migration versions currently live in this directory ("... in
+// whichever of the N versions owns that object"). Same anchoring strategy as
+// nextRepairVersionPattern: a short, distinctive fragment that tolerates
+// wording drift around the number without tolerating drift IN it.
+var totalVersionsClaimPattern = regexp.MustCompile(`(?i)whichever of the\s+(\d+)\s+versions`)
+
+// ruleNextVersionPattern locates THE RULE's own restatement of the next free
+// migration version ("... forward migration at version N or above"). It
+// states the same fact nextRepairVersionPattern guards, in a second sentence
+// -- which is exactly why the two went stale independently before: version 11
+// landed, one sentence was moved, the other was not, and nothing caught it
+// because nothing read this one.
+var ruleNextVersionPattern = regexp.MustCompile(`(?i)forward migration at version\s+(\d+)\s+or above`)
+
+// extractVersionClaim finds pattern in the file at path and returns the
+// single captured number. label names the sentence for failure messages
+// only. It fails the test if the file cannot be read, or if the pattern does
+// not match exactly once -- zero means this guard has nothing to check
+// (usually because the sentence was reworded out from under it, which needs
+// a human to update the pattern alongside the wording), and more than one
+// means it cannot tell which occurrence is authoritative.
+func extractVersionClaim(t *testing.T, path string, pattern *regexp.Regexp, label string) int {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	matches := nextRepairVersionPattern.FindAllSubmatch(raw, -1)
+	matches := pattern.FindAllSubmatch(raw, -1)
 	if len(matches) != 1 {
-		t.Fatalf("%s: expected exactly one \"next repair ... at version N\" sentence, "+
-			"found %d. Restate the next free migration version using that phrase "+
-			"(see nextRepairVersionPattern in checksums_test.go), or update the "+
-			"pattern if the wording changed on purpose.", path, len(matches))
+		t.Fatalf("%s: expected exactly one %s sentence, found %d. Restate it "+
+			"using that phrase (see %s in checksums_test.go), or update the "+
+			"pattern if the wording changed on purpose.", path, label, len(matches), pattern.String())
 	}
 	version, err := strconv.Atoi(string(matches[0][1]))
 	if err != nil {
-		t.Fatalf("%s: matched version %q is not a number: %v", path, matches[0][1], err)
+		t.Fatalf("%s: matched %s value %q is not a number: %v", path, label, matches[0][1], err)
 	}
 	return version
+}
+
+// claimedNextFreeMigrationVersion extracts the version number the sentence
+// matching nextRepairVersionPattern states in the file at path.
+func claimedNextFreeMigrationVersion(t *testing.T, path string) int {
+	t.Helper()
+	return extractVersionClaim(t, path, nextRepairVersionPattern, `"next repair ... at version N"`)
 }
 
 // highestOnDiskMigrationVersion returns the highest numeric prefix among the
@@ -224,5 +247,61 @@ func TestNextFreeMigrationVersionMatchesDisk(t *testing.T) {
 				"Update the \"next repair ... at version N\" sentence in %s to say %d.",
 				docPath, claimed, dir, actualNextFree-1, actualNextFree, docPath, actualNextFree)
 		}
+	}
+}
+
+// TestChecksumsSecondaryVersionClaimsMatchDisk fails when CHECKSUMS.txt's other
+// two version claims disagree with the migrations directory: the total
+// version count ("... in whichever of the N versions owns that object") and
+// THE RULE's own restatement of the next free version ("... forward migration
+// at version N or above").
+//
+// TestNextFreeMigrationVersionMatchesDisk already guards one sentence stating
+// a next-free-version fact; that alone was not enough. An independent
+// verifier found CHECKSUMS.txt self-contradicting while that guard was
+// passing: "whichever of the nine versions" with ten already on disk, and
+// separately "add a new forward migration at version 9 or above" with 9 and
+// 10 already taken -- the exact stale-lower-bound defect the file's own
+// header warns about, three lines below where it warns about it, uncaught
+// because neither sentence is the one the existing guard reads.
+//
+// Both patterns are scoped to CHECKSUMS.txt only, unlike
+// TestNextFreeMigrationVersionMatchesDisk's loop over two files: neither
+// phrase is duplicated into docs/G0-BASELINE-EQUIVALENCE.md today, and
+// looping over a file with nothing to match would trip extractVersionClaim's
+// "found 0" failure -- correct behaviour for a sentence that went missing,
+// wrong here, where the sentence was simply never written into that file in
+// the first place.
+//
+// Why these two and not every number in the file: both restate a fact that is
+// ALREADY computed elsewhere in this test file (highestOnDiskMigrationVersion
+// and its +1) and that changes on every new migration, which is exactly the
+// combination that goes stale silently -- a fact that drifts, checked nowhere.
+// The header's "TEN VERSIONS ... EIGHT OF BASELINE, PLUS TWO REPAIRS" is
+// deliberately left unguarded: eight of those is compactBaselineThroughVersion,
+// a frozen architectural constant that cannot drift on its own, and pattern-matching
+// English number words ("nine" vs "ten" vs "eleven") to police the other half
+// would add a words-to-int table for a claim that already reads as decoration
+// rather than a fact a reader relies on -- the kind of guard that fires on
+// innocent rewording and moves the problem rather than closing it.
+func TestChecksumsSecondaryVersionClaimsMatchDisk(t *testing.T) {
+	dir := testutil.MigrationsDir(t)
+	manifestPath := filepath.Join(dir, checksumManifest)
+	highest := highestOnDiskMigrationVersion(t, dir)
+
+	if claimed := extractVersionClaim(t, manifestPath, totalVersionsClaimPattern,
+		`"whichever of the N versions"`); claimed != highest {
+		t.Errorf("%s says the rule is in whichever of the %d versions, but %s "+
+			"has %d numbered migrations today. Update the \"whichever of the N "+
+			"versions\" sentence to say %d.", manifestPath, claimed, dir, highest, highest)
+	}
+
+	if claimed := extractVersionClaim(t, manifestPath, ruleNextVersionPattern,
+		`"forward migration at version N or above"`); claimed != highest+1 {
+		t.Errorf("%s's RULE says add a new forward migration at version %d or "+
+			"above, but the highest migration version in %s is %d, making the "+
+			"next free version %d. Update the \"forward migration at version N "+
+			"or above\" sentence to say %d.",
+			manifestPath, claimed, dir, highest, highest+1, highest+1)
 	}
 }

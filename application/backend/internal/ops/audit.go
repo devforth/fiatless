@@ -12,7 +12,7 @@ import (
 // auditEntry is one operator action, as recorded in audit_events.
 //
 // Every action in this package writes one. The table has existed since
-// migration 4 and had no writer at all, which meant an operator could change
+// migration 7 and had no writer at all, which meant an operator could change
 // the deployment's behaviour and leave nothing behind saying so.
 type auditEntry struct {
 	Operator string

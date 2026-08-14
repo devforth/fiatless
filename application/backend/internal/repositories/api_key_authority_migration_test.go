@@ -36,7 +36,7 @@ func insertAPIKey(db *gorm.DB, projectID uuid.UUID, name, prefix string, digest 
 // ambiguous, and an ambiguous revocation resolves in the attacker's favour: the
 // runtime could read the row that is still live.
 //
-// key_prefix has been UNIQUE since migration 4, but the prefix is only DERIVED
+// key_prefix has been UNIQUE since migration 8, but the prefix is only DERIVED
 // from the digest by convention — a direct INSERT can pick any prefix it likes.
 // So the prefix index does not close this, and the assertion below names
 // uq_api_keys_key_hash specifically: a failure "for a different reason" would

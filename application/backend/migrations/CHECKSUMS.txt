@@ -41,20 +41,32 @@
 #
 # Around 170 comments in the Go source explain a decision by naming the pre-v1
 # migration that established the rule — "migration 34 dropped the NOT NULL", "what
-# migration 31's spend gate refuses". Those numbers no longer resolve to a file here,
-# and they were deliberately NOT rewritten: the rationale they carry is still exactly
-# right, and mechanically renumbering 170 sentences would churn a lot of prose while
-# improving nothing.
+# migration 31's spend gate refuses". This waiver used to rest on "those numbers no
+# longer resolve to a file here" -- true for the pre-v1 stream's tail (it ran
+# through version 112) but FALSE for its first ten: the squash reused versions
+# 1-10 for this compact baseline, so a number in that range still resolves, to a
+# live file here that is almost never the one the comment means. A dangling
+# number (11 or above) is a dead link and harmless. A colliding number (10 or
+# below) is not dangling at all -- it sends a reader confidently to the WRONG
+# migration, which is worse than a dead link.
 #
-# Read them as history. The migration that INTRODUCED a rule is at tag
-# `legacy-migration-baseline-v0`; the rule ITSELF is in this directory, in whichever
-# of the nine versions owns that object. `git show legacy-migration-baseline-v0 --
-# application/backend/migrations` is the archive.
+# So the waiver is scoped to what it can honestly cover: a comment naming 11 or
+# above is left as history, unrewritten, because the rationale it carries is
+# still exactly right and renumbering one dead reference into another dead
+# reference would improve nothing. A comment naming 10 or below is a bug, not
+# history, and must be corrected to name the CURRENT migration that owns the
+# object -- the same day it is found, same as any other wrong comment.
+#
+# Read a historical (11+) reference as history. The migration that INTRODUCED
+# the rule is at tag `legacy-migration-baseline-v0`; the rule ITSELF is in this
+# directory, in whichever of the 10 versions owns that object. `git show
+# legacy-migration-baseline-v0 -- application/backend/migrations` is the
+# archive.
 #
 # THE RULE
 #
 #   * An applied version is immutable. To change what a migration DID, add a new
-#     forward migration at version 9 or above.
+#     forward migration at version 11 or above.
 #   * A line here may only move when the file it names is genuinely new, or when
 #     the change is provably not yet applied anywhere.
 #

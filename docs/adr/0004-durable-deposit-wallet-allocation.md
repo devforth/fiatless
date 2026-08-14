@@ -10,9 +10,11 @@ resource. Key derivation and legacy `wallets` persistence must happen after the
 API transaction without losing commands, creating two addresses for one
 command, or allowing two replicas to activate the same resource concurrently.
 
-Migration 6 already supplies the required job columns and state constraints, so
-this decision does not add migration 7. Migration 4 also owns the forward
-wallet-manager identity constraints required by replica-safe allocation.
+The required job columns and state constraints for `deposit_wallets` already
+exist (migration 1), so this decision adds no new migration. Migration 8 owns
+`deposit_wallets_wallet_id_key`, the uniqueness constraint that makes
+allocation replica-safe: two replicas may race to lease the same row, but only
+one can ever attach a given `wallet_id` to it.
 `queued` represents both first delivery
 and scheduled retry, `allocating` is the leased state, `active` is terminal
 success, and `failed` is terminal/dead.

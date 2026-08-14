@@ -107,7 +107,7 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	}
 	if deposit.HistorySyncFailureCode != nil || deposit.HistorySyncFailureMessage != nil ||
 		deposit.HistorySyncFailureRetryable != nil {
-		t.Fatal("failure columns survived the resume; migration 6's CHECK ties them " +
+		t.Fatal("failure columns survived the resume; migration 1's CHECK ties them " +
 			"to the status, so a partial reset is a row the database would refuse")
 	}
 	// The terminal job is untouched: it is the evidence of what failed.
@@ -271,7 +271,7 @@ func seedHistoryOpsWallet(
 
 // seedHistoryOpsJob writes one canonical history job in the given state. It is
 // inserted with its immutable asset snapshot in a single transaction because
-// migration 7 defers a constraint trigger that refuses a protocol-1 job with no
+// migration 8 defers a constraint trigger that refuses a protocol-1 job with no
 // snapshot at commit.
 func seedHistoryOpsJob(
 	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, status string, generation int64,

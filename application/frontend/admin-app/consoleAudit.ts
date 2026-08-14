@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
  * evidence". The first is the safe one — an over-recorded attempt is a
  * question an operator can answer, an unrecorded change is not.
  *
- * `audit_events` is append-only in the database (migration 4) and migration 107
+ * `audit_events` is append-only in the database (migration 7) and migration 107
  * restricts what this identity may insert, so a row written here cannot later
  * be edited away, and the console cannot forge evidence for a worker or for an
  * action outside its own namespace.

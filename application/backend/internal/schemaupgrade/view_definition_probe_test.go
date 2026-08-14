@@ -19,7 +19,7 @@ import (
 // selects a different set of rows on the two deployments.
 //
 // The probe is exercised against a replacement made here rather than against a
-// migration, because migrations 1-61 are frozen: the point is that the probe
+// migration, because migrations 1-10 are frozen: the point is that the probe
 // would see one, not that one exists.
 func TestTheViewDefinitionProbeSeesAnInPlaceReplacement(t *testing.T) {
 	stopPostgres := startPostgres(t)

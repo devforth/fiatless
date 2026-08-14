@@ -196,7 +196,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	// requested EVM stream, each with a frozen boundary and an immutable asset
 	// snapshot. Exercising the durable-job foundation against genuine V1 rows is
 	// stronger than hand-crafting the migration-4 prototype shape, which
-	// migration 7 deliberately forbids for every newly inserted row.
+	// migration 8 deliberately forbids for every newly inserted row.
 	if _, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
 	); err != nil {

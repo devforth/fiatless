@@ -131,7 +131,7 @@ type ResumeHistoryResult struct {
 //
 // Failure is otherwise terminal, and terminal in the worst way: the wallet's own
 // row says 'failed', the worker's claim query selects only ('pending','running'),
-// and migration 4's trigger refuses every UPDATE to a terminal job with
+// and migration 8's trigger refuses every UPDATE to a terminal job with
 // `terminal history backfill jobs are immutable; create a new generation`. So
 // nothing in the running system can ever look at that address again, and no
 // consolidation ever will either. The lane had no supported way forward at all.
@@ -192,7 +192,7 @@ func ResumeWalletHistory(
 			return fmt.Errorf("%w: it is %s", ErrHistoryNotFailed, current.SyncStatus)
 		}
 
-		// Every failure column must clear together: migration 6's CHECK ties the
+		// Every failure column must clear together: migration 1's CHECK ties the
 		// status to exactly which of them are populated, so a partial reset is
 		// refused by the database rather than left half-repaired.
 		updated := tx.Exec(`

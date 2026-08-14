@@ -16,7 +16,7 @@ import (
 // evm_account_nonce_states is the PARENT of evm_sweep_nonce_allocations, and
 // upsertPreparationNonceState writes it first on the signing path. Migration 35
 // widened the CHILD's address shape for base58check and left this one on
-// migration 8's `^0x[0-9a-f]{40}$`, so every Tron sweep signature was refused
+// migration 4's `^0x[0-9a-f]{40}$`, so every Tron sweep signature was refused
 // with 23514 on its very first insert -- inside the transaction that had
 // already resolved a signing key.
 //

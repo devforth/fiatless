@@ -1218,7 +1218,7 @@ func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want broadcast — the recovery rolled back", got)
 	}
 	// The attempt must carry a reference: an accepted attempt without one is
-	// refused by migration 8, which is what rolled the whole recovery back.
+	// refused by migration 4, which is what rolled the whole recovery back.
 	if got := f.scalar(t, `
 		SELECT provider_reference FROM outbound_broadcast_attempts WHERE id = ?
 	`, prepared.BroadcastAttemptID); got != prepared.TxID {

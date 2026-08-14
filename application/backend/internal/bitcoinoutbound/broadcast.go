@@ -52,7 +52,7 @@ func (s *Store) Broadcast(
 		// A node that answers "already in the UTXO set" acknowledges the
 		// transaction without echoing its txid, so the send returns an empty
 		// reference. The attempt row requires one for an accepted status
-		// (migration 8), and this is the ONLY recovery path for a crash after
+		// (migration 4), and this is the ONLY recovery path for a crash after
 		// send — leaving it empty rolls the write back and re-strands exactly
 		// the withdrawal this is here to rescue.
 		//

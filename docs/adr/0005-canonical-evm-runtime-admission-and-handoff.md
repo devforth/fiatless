@@ -40,7 +40,7 @@ backup/restore, soak, and canary gates remain mandatory.
 
 ### 1. Admit an immutable network identity, not a name or URL
 
-Migration 9 creates `chain_runtime_identities`. It binds one internal
+Migration 1 creates `chain_runtime_identities`. It binds one internal
 `blockchains.id` UUID to one CAIP-2-style `(namespace, reference)` pair:
 
 ```text
@@ -48,7 +48,7 @@ Migration 9 creates `chain_runtime_identities`. It binds one internal
 ```
 
 Both directions are unique. Rows contain activation time, actor, reason, and
-creation time and reject every update or delete. Migration 9 deliberately
+creation time and reject every update or delete. Migration 1 deliberately
 inserts no rows. When canonical mode runs with `MODE != mainnet`, application
 startup currently calls `SeedEVMCanonical` and idempotently creates missing
 development/testnet identity, native allowlist/asset, count-policy/head, and
@@ -347,7 +347,7 @@ remains an open hardening item.
 
 ### 11. Freeze every EVM custody namespace immutably
 
-Migration 10 creates `chain_signer_bindings`, an append-only one-to-one binding
+Migration 1 creates `chain_signer_bindings`, an append-only one-to-one binding
 from a blockchain UUID to its public custody identity: signer-profile ID,
 `bip44` derivation scheme, SLIP-44 coin type, derived index-0 main address, and
 exact main derivation path. It also stores activation, actor, reason, and

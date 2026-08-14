@@ -108,7 +108,7 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 
 // TestResumingAFailedWalletReachesTheSameComposedLane closes the operability
 // half. A failed history is otherwise permanent: the wallet's row says 'failed',
-// the worker claims only ('pending','running'), and migration 4's trigger
+// the worker claims only ('pending','running'), and migration 8's trigger
 // refuses every update to a terminal job. The operator action clears the failure
 // and NOTHING else — this proves the running lane then picks the wallet up on
 // its own, at a new generation, without the operator composing anything.

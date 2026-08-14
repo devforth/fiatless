@@ -19,7 +19,7 @@ enable a mainnet network.
   private keys, or signer material into SQL, tickets, terminal output, logs, or
   this repository. Connect using the approved secret manager and refer to
   secrets only by their opaque secret-store identifier.
-- Migrations 9 and 10 themselves never seed runtime identity or signer binding.
+- Migration 1 itself never seeds runtime identity or signer binding.
   In non-mainnet canonical mode the application may idempotently seed missing
   development identity/policy/asset rows and an exact EVM signer binding.
   `MODE=mainnet` never creates either binding. Mainnet rows require an approved
@@ -222,7 +222,7 @@ unsafe URL syntax, bad decimal/SLIP-44/rate value, node-chain-ID mismatch, or
 manager initialization failure in any active row aborts startup before the
 dynamic registry is published. No row may be skipped to produce a partial set.
 
-Migration 10 persists an immutable, audited public custody namespace for each
+Migration 1 persists an immutable, audited public custody namespace for each
 dynamic blockchain: signer-profile ID, `bip44`, SLIP-44 coin type, exact derived
 index-0 address/path, actor, reason, and timestamps. Startup preflights all
 active dynamic nodes and signers before admitting bindings. A testnet missing
