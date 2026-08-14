@@ -3,12 +3,10 @@ package address
 import (
 	"crypto/ecdsa"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/tyler-smith/go-bip32"
 )
 
 type EthereumAddress = common.Address
@@ -22,15 +20,6 @@ func NewEthereumAddressFromPrivateKey(privateKey *ecdsa.PrivateKey) (*EthereumAd
 
 	address := crypto.PubkeyToAddress(*publicKeyECDSA)
 	return &address, nil
-}
-
-func NewEthereumAddressFromBip32Key(bip32Key *bip32.Key) (*EthereumAddress, error) {
-	privateKey, err := crypto.ToECDSA(bip32Key.Key)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert bip32 key to ECDSA: %w", err)
-	}
-
-	return NewEthereumAddressFromPrivateKey(privateKey)
 }
 
 func NewEthereumAddressFromString(addressString string) (*EthereumAddress, error) {

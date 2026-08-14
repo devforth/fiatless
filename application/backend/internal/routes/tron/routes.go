@@ -6,7 +6,6 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
-	"fiatless/internal/tasks"
 	"fiatless/pkg/blockchains/tron/address"
 	tron_wallet "fiatless/pkg/blockchains/tron/wallet"
 	"fiatless/pkg/utils"
@@ -28,23 +27,20 @@ type walletManager interface {
 	GetWallets(excludeMainWallet bool) ([]*tron_wallet.TronWallet, error)
 }
 
-// Handler serves the Tron endpoints with explicitly injected dependencies. The
-// scheduler/factory are needed by StartSweeping to schedule sweeping jobs.
+// Handler serves the Tron endpoints with explicitly injected dependencies.
 type Handler struct {
-	wallets     walletManager
-	repos       *repositories.Repositories
-	network     models.TronNetwork
-	scheduler   gocron.Scheduler
-	taskFactory *tasks.TaskFactory
+	wallets   walletManager
+	repos     *repositories.Repositories
+	network   models.TronNetwork
+	scheduler gocron.Scheduler
 }
 
-func NewHandler(wallets walletManager, repos *repositories.Repositories, network models.TronNetwork, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory) *Handler {
+func NewHandler(wallets walletManager, repos *repositories.Repositories, network models.TronNetwork, scheduler gocron.Scheduler) *Handler {
 	return &Handler{
-		wallets:     wallets,
-		repos:       repos,
-		network:     network,
-		scheduler:   scheduler,
-		taskFactory: taskFactory,
+		wallets:   wallets,
+		repos:     repos,
+		network:   network,
+		scheduler: scheduler,
 	}
 }
 

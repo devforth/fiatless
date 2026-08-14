@@ -83,26 +83,6 @@ func GetSolanaBlockchainID(network models.SolanaNetwork) uuid.UUID {
 	return uuid.MustParse(SolanaMainnetBlockchainID)
 }
 
-func GetSolanaNetByBlockchainID(blockchainID uuid.UUID) models.SolanaNetwork {
-	switch blockchainID {
-	case uuid.MustParse(SolanaMainnetBlockchainID):
-		return models.SolanaMainnet
-	case uuid.MustParse(SolanaDevnetBlockchainID):
-		return models.SolanaDevnet
-	}
-	return models.SolanaMainnet
-}
-
-func GetBitcoinNetByBlockchainID(blockchainID uuid.UUID) models.BitcoinNetwork {
-	switch blockchainID {
-	case uuid.MustParse(BitcoinMainnetBlockchainID):
-		return models.BitcoinMainnet
-	case uuid.MustParse(BitcoinSignetBlockchainID):
-		return models.BitcoinSignet
-	}
-	return models.BitcoinMainnet
-}
-
 func GetXRPLBlockchainID(network models.XRPLNetwork) uuid.UUID {
 	switch network {
 	case models.XRPLMainnet:

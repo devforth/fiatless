@@ -456,7 +456,7 @@ func (c *tronChain) canonicalReference() string {
 func (c *tronChain) RegisterRoutes(router *mux.Router) {
 	// No chain-specific create-wallet route — see evmChain.RegisterRoutes.
 	// Deposit addresses come only from the chain-neutral allocation lane.
-	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler, c.deps.TaskFactory).Register(router)
+	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler).Register(router)
 }
 
 func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

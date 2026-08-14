@@ -49,9 +49,3 @@ func FromBip32Key(bip32Key *bip32.Key) *xrpl_wallet.Wallet {
 		ClassicAddress: xrpl_types.Address(classicAddr),
 	}
 }
-
-func NewBaseXRPLWallet(bip32Key *bip32.Key) *BaseXRPLWallet {
-	return &BaseXRPLWallet{
-		wallet: FromBip32Key(bip32Key),
-	}
-}

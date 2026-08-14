@@ -8,7 +8,6 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 	"fiatless/internal/wallets/tron"
 	"fiatless/pkg/wallet"
@@ -72,6 +71,6 @@ func newTronRouter(manager *tron.WalletManager, repos *repositories.Repositories
 	if err != nil {
 		panic(err)
 	}
-	NewHandler(manager, repos, models.TronTestnetNile, scheduler, tasks.NewTaskFactory()).Register(router)
+	NewHandler(manager, repos, models.TronTestnetNile, scheduler).Register(router)
 	return router
 }

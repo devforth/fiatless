@@ -7,19 +7,15 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
-	"fiatless/internal/tasks"
 	"fiatless/pkg/blockchains/ethereum/utils/address"
-	eth_wallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
 	"fiatless/pkg/registry"
 	"fiatless/pkg/utils"
 	"net/http"
 
 	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
-	"github.com/shopspring/decimal"
 )
 
 // evmRegistry is the subset of *registry.Registry the handlers depend on:
@@ -32,14 +28,13 @@ type evmRegistry interface {
 // Handler serves the unified EVM (Ethereum, BSC, dynamic chains) endpoints. It
 // resolves the per-request chain manager from the injected registry.
 type Handler struct {
-	registry    evmRegistry
-	repos       *repositories.Repositories
-	scheduler   gocron.Scheduler
-	taskFactory *tasks.TaskFactory
+	registry  evmRegistry
+	repos     *repositories.Repositories
+	scheduler gocron.Scheduler
 }
 
-func NewHandler(reg evmRegistry, repos *repositories.Repositories, scheduler gocron.Scheduler, taskFactory *tasks.TaskFactory) *Handler {
-	return &Handler{registry: reg, repos: repos, scheduler: scheduler, taskFactory: taskFactory}
+func NewHandler(reg evmRegistry, repos *repositories.Repositories, scheduler gocron.Scheduler) *Handler {
+	return &Handler{registry: reg, repos: repos, scheduler: scheduler}
 }
 
 // Register mounts the EVM subrouter (keyed by chain_id) on the given router.
@@ -121,49 +116,6 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return utils.RespondWithJSON(w, http.StatusOK, response)
-}
-
-func withdrawETH(ctx context.Context, manager registry.EVMWalletManager, fromWallet *eth_wallet.EthereumWallet, toAddress address.EthereumAddress, amount decimal.Decimal, token *models.Token) (*models.Transaction, error) {
-	tx, err := fromWallet.Withdraw(&toAddress, amount, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return &models.Transaction{
-		ID:        uuid.New(),
-		TxID:      tx.TransactionID,
-		Fee:       decimal.Zero,
-		TokenID:   token.ID,
-		ToAddress: toAddress.String(),
-		Amount:    amount,
-		Type:      models.TransactionTypeWithdraw,
-	}, nil
-}
-
-func withdrawERC20(ctx context.Context, manager registry.EVMWalletManager, fromWallet *eth_wallet.EthereumWallet, toAddress address.EthereumAddress, amount decimal.Decimal, token *models.Token) (*models.Transaction, error) {
-	if token.ContractAddress == nil || (token.Type != models.TokenTypeERC20 && token.Type != models.TokenTypeBEP20) {
-		return nil, errors.New("invalid EVM token")
-	}
-
-	tokenAddress, err := address.NewEthereumAddressFromString(*token.ContractAddress)
-	if err != nil {
-		return nil, err
-	}
-
-	tx, err := fromWallet.Withdraw(&toAddress, amount, tokenAddress)
-	if err != nil {
-		return nil, err
-	}
-
-	return &models.Transaction{
-		ID:        uuid.New(),
-		TxID:      tx.TransactionID,
-		Fee:       decimal.Zero,
-		TokenID:   token.ID,
-		ToAddress: toAddress.String(),
-		Amount:    amount,
-		Type:      models.TransactionTypeWithdraw,
-	}, nil
 }
 
 func (h *Handler) GetEthereumTokens(w http.ResponseWriter, r *http.Request) error {

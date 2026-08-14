@@ -552,10 +552,6 @@ func (*evmSweepResolverManager) GetBalance(
 	panic("unexpected GetBalance call")
 }
 
-func (*evmSweepResolverManager) CreateWallet() (*ethwallet.EthereumWallet, error) {
-	panic("unexpected CreateWallet call")
-}
-
 func (*evmSweepResolverManager) GetWallets(bool) ([]*ethwallet.EthereumWallet, error) {
 	panic("unexpected GetWallets call")
 }

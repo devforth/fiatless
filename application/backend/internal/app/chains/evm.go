@@ -353,7 +353,7 @@ func (c *evmChain) RegisterRoutes(router *mux.Router) {
 	// enrollment lane. Deposit addresses are issued only by the chain-neutral
 	// allocation lane (publicapi CreateWallet -> CreateWalletWithID), which
 	// writes those rows and fires the ActivationHook in the same transaction.
-	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler, c.deps.TaskFactory).Register(router)
+	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler).Register(router)
 }
 
 func (c *evmChain) Tasks() []tasks.Task {

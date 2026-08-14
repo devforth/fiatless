@@ -57,14 +57,6 @@ func (b *TronTransactionBuilder) SetReferenceBlock(blockExtension *api_tronpb.Bl
 	return b
 }
 
-func (b *TronTransactionBuilder) SetReferenceBlockManual(refBlockBytes []byte, refBlockNum int64, refBlockHash []byte) *TronTransactionBuilder {
-	b.refBlockBytes = refBlockBytes
-	b.refBlockNum = refBlockNum
-	b.refBlockHash = refBlockHash
-
-	return b
-}
-
 func (b *TronTransactionBuilder) SetContractType(contractType core_tronpb.Transaction_Contract_ContractType) *TronTransactionBuilder {
 	b.contractType = contractType
 
@@ -73,12 +65,6 @@ func (b *TronTransactionBuilder) SetContractType(contractType core_tronpb.Transa
 
 func (b *TronTransactionBuilder) SetContractData(contractData proto.Message) *TronTransactionBuilder {
 	b.contractData = contractData
-
-	return b
-}
-
-func (b *TronTransactionBuilder) SetExpiration(expirationTime int64) *TronTransactionBuilder {
-	b.expirationTime = expirationTime
 
 	return b
 }
@@ -168,22 +154,6 @@ func (b *TronTransactionBuilder) Sign() (*core_tronpb.Transaction, error) {
 	return b.transaction, nil
 }
 
-func (b *TronTransactionBuilder) GetTransactionID() (string, error) {
-	if b.transaction == nil {
-		return "", ErrTransactionNotBuilt
-	}
-
-	return GetTxID(b.transaction)
-}
-
-func (b *TronTransactionBuilder) ToBytes() ([]byte, error) {
-	if b.transaction == nil {
-		return nil, ErrTransactionNotBuilt
-	}
-
-	return proto.Marshal(b.transaction)
-}
-
 func (b *TronTransactionBuilder) CalculateBandwidth() (int64, error) {
 	if b.transaction == nil {
 		return 0, ErrTransactionNotBuilt
@@ -201,16 +171,6 @@ func (b *TronTransactionBuilder) CalculateBandwidth() (int64, error) {
 	bandwidth := EstimateBandwidth(rawDataBytes)
 
 	return bandwidth, nil
-}
-
-func (b *TronTransactionBuilder) FromBytes(data []byte) error {
-	tx := &core_tronpb.Transaction{}
-	if err := proto.Unmarshal(data, tx); err != nil {
-		return err
-	}
-
-	b.transaction = tx
-	return nil
 }
 
 var (

@@ -5,7 +5,6 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 	"errors"
-	"fmt"
 
 	"golang.org/x/crypto/ed25519"
 )
@@ -61,13 +60,4 @@ func (n *Slip10Node) DerivePath(indices ...uint32) (*Slip10Node, error) {
 
 func (n *Slip10Node) PrivateKeyEd25519() ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(n.Key)
-}
-
-func (n *Slip10Node) PublicKey() ([]byte, error) {
-	priv := ed25519.NewKeyFromSeed(n.Key)
-	pub := priv.Public().(ed25519.PublicKey)
-	if len(pub) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("unexpected ed25519 public key size: %d", len(pub))
-	}
-	return append([]byte(nil), pub...), nil
 }

@@ -18,7 +18,6 @@ type registryTestManager struct {
 func (m registryTestManager) GetBalance(address.EthereumAddress, bool, []address.EthereumAddress) (ethmodels.EthereumWalletBalance, error) {
 	return ethmodels.EthereumWalletBalance{}, nil
 }
-func (m registryTestManager) CreateWallet() (*ethwallet.EthereumWallet, error) { return nil, nil }
 func (m registryTestManager) GetWallet(string) (*ethwallet.EthereumWallet, error) {
 	return nil, nil
 }

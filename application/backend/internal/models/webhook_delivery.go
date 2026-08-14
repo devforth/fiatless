@@ -17,10 +17,6 @@ const (
 	WebhookEndpointStatusDisabled WebhookEndpointStatus = "disabled"
 )
 
-func (s WebhookEndpointStatus) Valid() bool {
-	return s == WebhookEndpointStatusActive || s == WebhookEndpointStatusDisabled
-}
-
 // WebhookEndpoint is one project-owned HTTPS destination.
 type WebhookEndpoint struct {
 	ID                 uuid.UUID             `gorm:"type:uuid;primaryKey"`

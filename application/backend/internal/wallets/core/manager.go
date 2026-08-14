@@ -45,7 +45,7 @@ type Manager[W any, A any] struct {
 	d Driver[W, A]
 
 	// mu guards the init-once state (initialized, walletsMetaId) so a concurrent
-	// CreateWallet/GetWallet cannot read it while Init writes it.
+	// CreateWalletWithID/GetWallet cannot read it while Init writes it.
 	mu            sync.RWMutex
 	initialized   bool
 	walletsMetaId *uuid.UUID
@@ -73,36 +73,6 @@ func (m *Manager[W, A]) Init() error {
 	m.walletsMetaId = &metaID
 	m.initialized = true
 	return nil
-}
-
-func (m *Manager[W, A]) CreateWallet() (W, error) {
-	var zero W
-	metaID, err := m.metaID()
-	if err != nil {
-		return zero, err
-	}
-	// Atomic index allocation: prevents two concurrent CreateWallet calls from
-	// deriving the same deposit address (a gap on later failure is harmless).
-	// The uq_wallets_meta_index unique constraint backs this up at the storage
-	// layer so a duplicate index can never silently reuse an address.
-	newAddressIndex, err := m.incrementLastAddressIndex()
-	if err != nil {
-		return zero, err
-	}
-	wallet, err := m.d.Derive(newAddressIndex)
-	if err != nil {
-		return zero, err
-	}
-	if err := m.d.Repos.Wallet.CreateWallet(context.Background(), &models.Wallet{
-		ID:             uuid.New(),
-		Address:        m.d.AddressOf(wallet),
-		Index:          newAddressIndex,
-		DerivationPath: m.d.DerivationPath(newAddressIndex),
-		MetaID:         metaID,
-	}); err != nil {
-		return zero, err
-	}
-	return wallet, nil
 }
 
 // CreateWalletWithID creates or recovers a wallet using a caller-reserved
@@ -197,14 +167,6 @@ func (m *Manager[W, A]) metaID() (uuid.UUID, error) {
 		return uuid.Nil, errors.New("wallet manager not initialized")
 	}
 	return *m.walletsMetaId, nil
-}
-
-func (m *Manager[W, A]) incrementLastAddressIndex() (uint32, error) {
-	mainWallet, err := m.d.Derive(0)
-	if err != nil {
-		return 0, err
-	}
-	return walletmgr.IncrementLastAddressIndex(context.Background(), m.d.Repos, m.d.BlockchainID, m.d.AddressOf(mainWallet))
 }
 
 // GetMainWallet returns the index-0 wallet. It derives from the key only, so it

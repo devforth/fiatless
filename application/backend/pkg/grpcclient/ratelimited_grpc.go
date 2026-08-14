@@ -42,18 +42,3 @@ func (r *RateLimitedInterceptor) UnaryClientInterceptor() grpc.UnaryClientInterc
 		return invoker(ctx, method, req, reply, cc, opts...)
 	}
 }
-
-func (r *RateLimitedInterceptor) UpdateRPS(rps float64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if rps <= 0 {
-		r.limiter = nil
-	} else {
-		if r.limiter == nil {
-			r.limiter = rate.NewLimiter(rate.Limit(rps), 1)
-		} else {
-			r.limiter.SetLimit(rate.Limit(rps))
-		}
-	}
-}

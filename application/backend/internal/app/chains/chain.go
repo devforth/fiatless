@@ -37,10 +37,9 @@ type Deps struct {
 	Context context.Context
 	// Mode is the already-validated process mode from config.Config. Chains must
 	// use this value for network composition instead of decoding MODE again.
-	Mode        config.Mode
-	Repos       *repositories.Repositories
-	Scheduler   gocron.Scheduler
-	TaskFactory *tasks.TaskFactory
+	Mode      config.Mode
+	Repos     *repositories.Repositories
+	Scheduler gocron.Scheduler
 	// DB is the raw gorm handle. A chain needs it to compose canonical runtime
 	// components (durable leases, checkpoints, ledger) that operate below the
 	// repository layer; Repos wraps the same connection for ordinary CRUD.

@@ -17,12 +17,6 @@ func (w *BaseSolanaWallet) GetAddress() *address.SolanaAddress {
 	return address
 }
 
-func NewBaseSolanaWallet(privateKey *ed25519.PrivateKey) *BaseSolanaWallet {
-	return &BaseSolanaWallet{
-		PrivateKey: privateKey,
-	}
-}
-
 func (w *BaseSolanaWallet) GetPrivateKey() *ed25519.PrivateKey {
 	return w.PrivateKey
 }

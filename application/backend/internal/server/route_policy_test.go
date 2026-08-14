@@ -250,8 +250,8 @@ func (allRouteFixtureChain) Init(appchains.Deps) (bool, error) {
 }
 func (allRouteFixtureChain) RegisterRoutes(router *mux.Router) {
 	bitcoinroutes.NewHandler(nil, nil, models.BitcoinNetwork("")).Register(router)
-	ethereumroutes.NewHandler(nil, nil, nil, nil).Register(router)
-	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil, nil).Register(router)
+	ethereumroutes.NewHandler(nil, nil, nil).Register(router)
+	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil).Register(router)
 	solanaroutes.NewHandler(nil, nil, models.SolanaNetwork("")).Register(router)
 	xrplroutes.NewHandler(nil, nil, models.XRPLNetwork("")).Register(router)
 }

@@ -43,8 +43,7 @@ type App struct {
 
 	Chains []chains.Chain
 
-	Scheduler   gocron.Scheduler
-	TaskFactory *tasks.TaskFactory
+	Scheduler gocron.Scheduler
 	// DepositWalletAllocationTask is a process-local scheduler trigger backed
 	// by PostgreSQL leases. Singleton scheduling avoids local overlap while the
 	// DB lease remains authoritative across replicas.
@@ -117,13 +116,12 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		Config:             cfg,
 		Repositories:       repos,
 		DynamicEVMProfiles: dynamicEVMProfiles,
-		TaskFactory:        tasks.NewTaskFactory(),
 		Scheduler:          scheduler,
 	}
 
 	deps := chains.Deps{
 		Context: ctx, Mode: cfg.Mode, Repos: repos, Scheduler: a.Scheduler,
-		TaskFactory: a.TaskFactory, DB: database,
+		DB:                         database,
 		DynamicEVMProfiles:         dynamicEVMProfiles,
 		DynamicEVMAdmissionTimeout: cfg.DynamicEVM.AdmissionTimeout,
 		DynamicEVMMaxNetworks:      cfg.DynamicEVM.MaxNetworks,

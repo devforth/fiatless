@@ -7,13 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fiatless/pkg/utils"
 	"fmt"
-	"strings"
 
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/tyler-smith/go-bip32"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -54,23 +51,6 @@ func NewTronAddressFromBase58(address string) (*TronAddress, error) {
 	return addr, nil
 }
 
-func NewTronAddressFromHex(hexAddress string) (*TronAddress, error) {
-	hexAddress = strings.TrimPrefix(hexAddress, "0x")
-
-	decoded, err := hex.DecodeString(hexAddress)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(decoded) != 21 {
-		return nil, errors.New("invalid address length, expected 21 bytes")
-	}
-
-	return &TronAddress{
-		raw: decoded,
-	}, nil
-}
-
 func NewTronAddressFromBytes(address []byte) (*TronAddress, error) {
 	return &TronAddress{
 		raw: address,
@@ -90,15 +70,6 @@ func NewTronAddressFromPrivateKey(privateKey *ecdsa.PrivateKey) (*TronAddress, e
 	return &TronAddress{
 		raw: tronAddress,
 	}, nil
-}
-
-func NewTronAddressFromBip32Key(bip32Key *bip32.Key) (*TronAddress, error) {
-	ecdsaKey, err := utils.NewECDSAKeyFromBip32Key(bip32Key)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewTronAddressFromPrivateKey(ecdsaKey)
 }
 
 func (a *TronAddress) Bytes() []byte {

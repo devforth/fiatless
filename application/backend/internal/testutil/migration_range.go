@@ -7,77 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"gorm.io/gorm"
 )
-
-// ApplyDownMigrationsFrom applies every down migration at or above
-// targetVersion in descending version order. It mirrors a real migrate-tool
-// downgrade, so a migration round-trip test never tries to remove a parent
-// schema while a newer migration still references it.
-func ApplyDownMigrationsFrom(t *testing.T, db *gorm.DB, targetVersion uint64) {
-	t.Helper()
-	applyMigrationRange(t, db, targetVersion, ".down.sql", true)
-}
-
-// ApplyUpMigrationsFrom reapplies every up migration at or above targetVersion
-// in ascending version order. Pair it with ApplyDownMigrationsFrom after the
-// target version's legacy/pre-migration assertions have run.
-func ApplyUpMigrationsFrom(t *testing.T, db *gorm.DB, targetVersion uint64) {
-	t.Helper()
-	applyMigrationRange(t, db, targetVersion, ".up.sql", false)
-}
-
-func applyMigrationRange(t *testing.T, db *gorm.DB, targetVersion uint64, suffix string, descending bool) {
-	t.Helper()
-	if targetVersion == 0 {
-		t.Fatal("migration range target version must be greater than zero")
-	}
-
-	dir, err := migrationsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read migrations dir %s: %v", dir, err)
-	}
-
-	var names []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), suffix) {
-			continue
-		}
-		version, err := numericMigrationVersion(entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if version >= targetVersion {
-			names = append(names, entry.Name())
-		}
-	}
-	if len(names) == 0 {
-		t.Fatalf("no %s migrations found at or above version %d", suffix, targetVersion)
-	}
-	if err := sortMigrationNames(names); err != nil {
-		t.Fatal(err)
-	}
-	if descending {
-		for left, right := 0, len(names)-1; left < right; left, right = left+1, right-1 {
-			names[left], names[right] = names[right], names[left]
-		}
-	}
-
-	for _, name := range names {
-		migration, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatalf("read migration %s: %v", name, err)
-		}
-		if err := db.Exec(string(migration)).Error; err != nil {
-			t.Fatalf("apply migration %s: %v", name, err)
-		}
-	}
-}
 
 // ConcatenatedDownMigrationsFrom returns every down migration at or above
 // targetVersion, concatenated in descending version order with each file's
