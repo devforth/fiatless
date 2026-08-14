@@ -352,6 +352,32 @@ func (b *Bundle) preflightHistoryCoverage(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
+			// "Can this runtime provision?" and "can this activation certify
+			// completion?" are different questions, and only the first belongs in
+			// a provisioning gate.
+			//
+			// This gate exists to catch a provider that cannot ANSWER for the
+			// boundary about to be frozen — unreachable, wrong key, wrong chain,
+			// indexed below H, evidence that does not match. Each of those is
+			// transient or a misconfiguration, and provisioning through one would
+			// hand out activations that retry forever against a provider that was
+			// never going to serve them. Refusing before the checkpoint write is
+			// the right answer there, and stays the right answer here.
+			//
+			// ErrTerminalCoverageUnprovable is the opposite condition. It is not a
+			// provider that is failing; it is a verifier that is working exactly as
+			// designed and reporting, permanently, that what it can prove is not
+			// what completion asserts — which is what mainnet's
+			// provider_boundary_block selection deliberately returns. Retrying it
+			// is meaningless and so is blocking on it: the durable answer already
+			// lands where it belongs, one layer down, where Adapter.verifyTerminal
+			// turns it into a PERMANENT job failure and the wallet into 'failed'.
+			// Completion is still refused for every mainnet EVM activation, exactly
+			// as before. Only the deposit lane — which never reads history
+			// completion — stops being taken down with it.
+			if errors.Is(err, historyevm.ErrTerminalCoverageUnprovable) {
+				continue
+			}
 			return fmt.Errorf(
 				"network %s history stream %s terminal coverage is unavailable",
 				network.id, stream,

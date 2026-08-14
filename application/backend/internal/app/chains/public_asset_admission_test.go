@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/bitcoinoutbound"
 	"fiatless/internal/bitcoinutxo"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
+	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
 	"fiatless/internal/chainsync/provisioning"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
@@ -29,6 +30,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/utils"
 )
 
 // This file IS the adversarial admission matrix that docs/V1-DEFINITION-OF-DONE.md
@@ -307,14 +309,48 @@ func adversarialAdmissionMatrix() []admissionChain {
 			decimals:  18, addressType: "evm_hex",
 			destination:        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
 			mainnetDestination: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
-			// No mainnet arm. EVM's Provision deliberately does NOT seed the
-			// canonical configuration on mainnet ("those rows are the money-safety
-			// contract and must not be created implicitly at startup", evm.go:471),
-			// so a mainnet EVM replica cannot start from composition alone: the
-			// identity row, allowlist revision, native asset and confirmation policy
-			// all come from an audited operator step this package has no fixture
-			// for. The other four families seed their own and are proved below.
-			mainnet: nil,
+			mainnetNetworkID:   constants.GetEthereumBlockchainID(models.EthereumMainnet),
+			// This row read "no mainnet arm ... an audited operator step this
+			// package has no fixture for". That was never the blocker, and the
+			// correction matters because the stated reason made a bug look like a
+			// policy.
+			//
+			// The operator step is real — mainnet Provision deliberately does not
+			// seed the canonical configuration ("those rows are the money-safety
+			// contract and must not be created implicitly at startup", evm.go) — but
+			// it is two calls, and loadEVMChain already takes the mode explicitly
+			// for exactly this seam. Both are performed below.
+			//
+			// What actually kept this arm from existing is that NO mainnet EVM
+			// composition could reach Provision at all. selectCanonicalTerminalVerifier
+			// returns an UNPROVABLE verifier on mainnet by design, and the
+			// provisioning preflight failed on its verdict — so Provision, Ready,
+			// and the activation hook all went down with the history lane, and
+			// app.New aborted. The runtime now provisions deposit-only and the
+			// history refusal stays durable, which is what the code always said it
+			// did (evmruntime.preflightHistoryCoverage).
+			mainnet: func(t *testing.T, db *gorm.DB) Chain {
+				t.Helper()
+				networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+				// Init admits the custody binding and mainnet never invents one, so
+				// the row has to exist before the chain is loaded, not after.
+				address, path := deriveBuiltinBindingIdentity(t, networkID, "")
+				seedBuiltinEVMSignerBinding(t, db, networkID, address, path)
+				if err := evmprovisioning.SeedEVMCanonical(
+					context.Background(), db, []evmprovisioning.Network{{
+						BlockchainID: networkID, ChainID: evmEthereumMainnetChainID,
+						NativeDecimals: 18, RequiredConfirmations: 12,
+					}}, "mainnet-admission-matrix",
+				); err != nil {
+					t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
+				}
+				chain := loadEVMChain(t, db,
+					evmCompositionNodeFor(t, evmEthereumMainnetChainID), nil, config.ModeMainnet)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("provision mainnet deposit-only EVM: %v", err)
+				}
+				return chain
+			},
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := evmCompositionNode(t)
@@ -832,6 +868,35 @@ func seedSignerBinding(
 // keeps one seeder for all five families instead of one per family.
 type signerBindingProvider interface {
 	signerBinding() (*provisioning.SignerBinding, error)
+}
+
+// evmEthereumMainnetChainID is the eip155 reference the mainnet arm's node must
+// claim. Admission refuses a node whose eth_chainId names a different network.
+const evmEthereumMainnetChainID = 1
+
+// seedBuiltinEVMSignerBinding is seedSignerBinding for the one family that
+// admits its custody row during Init rather than Provision. The other four are
+// constructed first and asked for their derived identity; EVM has to be handed
+// one before it exists, so the identity is derived straight from the same
+// mnemonic and coin type addEthereum will use. The literal column values are the
+// ones admitDynamicSignerBindings compares against — a drift in any of them is
+// refused, which is what makes this a fixture for the operator step rather than
+// a way around it.
+func seedBuiltinEVMSignerBinding(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, mainAddress, mainPath string,
+) {
+	t.Helper()
+	if err := db.Exec(`
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type,
+			main_address, main_derivation_path, activated_at, created_by,
+			change_reason, created_at
+		) VALUES (?, ?, 'bip44', ?, ?, ?, CURRENT_TIMESTAMP, 'test',
+			'mainnet EVM custody binding fixture', CURRENT_TIMESTAMP)
+	`, networkID, ethereumEnvSignerProfile, int64(utils.EthereumCoinType),
+		mainAddress, mainPath).Error; err != nil {
+		t.Fatalf("seed the built-in EVM signer binding for %s: %v", networkID, err)
+	}
 }
 
 // solanaMainnetCompositionNode is solanaCompositionNode serving mainnet-beta's

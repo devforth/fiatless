@@ -741,6 +741,133 @@ func TestProvisionRejectsHistoricalCoverageBeforeAnyCheckpointWrite(t *testing.T
 	assertRuntimeHasNoStartupWrites(t, db)
 }
 
+// TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion is the
+// other side of the test above, and the difference between the two is the whole
+// distinction this gate has to make.
+//
+// A verifier that cannot ANSWER for the boundary about to be frozen must stop
+// provisioning: unreachable, wrong key, indexed below H — provisioning through
+// one of those hands out activations that retry forever. That is the test above,
+// and it still holds.
+//
+// A verifier that answers, permanently, "what I can prove is not what completion
+// asserts" is a different fact, and it is the one mainnet deliberately selects:
+// selectCanonicalTerminalVerifier returns NewUnprovableTerminalVerifier for
+// provider_boundary_block because serving the frozen boundary block is not
+// evidence that the account index is complete through it. Failing provisioning
+// on that verdict took the deposit lane down with the history lane, and every
+// mainnet EVM deployment refused to boot — while the code that chose it recorded
+// the opposite intent, that the runtime runs deposit-only and the activation
+// "never becomes complete".
+//
+// Both halves are asserted on one runtime because either alone is a defect:
+// deposits without the refusal is the money bug (a wallet marked 'completed' on
+// coverage nothing proved becomes sweepable carrying deposits nobody
+// enumerated), and the refusal without deposits is the outage.
+func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewPostgresDB(t)
+	blockchainID := uuid.New()
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	unprovable, err := historyevm.NewUnprovableTerminalVerifier(
+		"provider_boundary_block",
+		"it proves the provider can serve the frozen boundary block, not that the "+
+			"account or logs index is complete through it")
+	if err != nil {
+		t.Fatalf("build the unprovable verifier: %v", err)
+	}
+	fixture.network.TerminalVerifier = unprovable
+	bundle, err := evmruntime.NewBundle(
+		ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
+	)
+	if err != nil {
+		t.Fatalf("compose canonical EVM runtime: %v", err)
+	}
+
+	// HALF ONE — the deposit lane provisions. Ready and ActivationHook are what
+	// app.New aborts the whole process on, and the checkpoint is the H/H+1
+	// handoff without which the live scanner observes no deposit at all.
+	if err := bundle.Provision(ctx); err != nil {
+		t.Fatalf("an unprovable terminal verifier blocked deposit provisioning: %v", err)
+	}
+	if !bundle.Ready() || bundle.ActivationHook() == nil || len(bundle.Tasks()) == 0 {
+		t.Fatalf("provisioned runtime exposed ready:%v activation:%v tasks:%d",
+			bundle.Ready(), bundle.ActivationHook() != nil, len(bundle.Tasks()))
+	}
+	var checkpoints int64
+	if err := db.Model(&models.ChainSyncCheckpoint{}).
+		Where("blockchain_id = ?", blockchainID).Count(&checkpoints).Error; err != nil {
+		t.Fatal(err)
+	}
+	if checkpoints != 1 {
+		t.Fatalf("provisioned checkpoints = %d, want exactly the H/H+1 anchor", checkpoints)
+	}
+
+	// HALF TWO — a history activation on that same runtime still refuses to
+	// certify, and refuses DURABLY. Retrying would leave the wallet at 'running'
+	// forever, which reads as healthy; 'completed' would be the money defect.
+	verified := int64(1)
+	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
+		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		AllowlistRevision: 1, VerifiedPosition: &verified,
+		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+	}).Error; err != nil {
+		t.Fatalf("admit the native asset for deposits: %v", err)
+	}
+	walletID := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID,
+		"unprovable", 1, time.Now().UTC().Add(-time.Hour), 1)
+	enrolled, err := bundle.EnqueueExistingWallets(ctx, 5)
+	if err != nil || enrolled.Processed != 1 {
+		t.Fatalf("enrollment = %#v, %v; a runtime that provisions must still enroll", enrolled, err)
+	}
+
+	var historyTask *tasks.Task
+	emitted := bundle.Tasks()
+	for index := range emitted {
+		if emitted[index].Name == "canonical-evm-history-backfill" {
+			historyTask = &emitted[index]
+		}
+	}
+	if historyTask == nil {
+		t.Fatal("provisioned runtime emitted no history task")
+	}
+	// One pass per stream. The task surfaces the permanent refusal rather than
+	// swallowing it — a lane that reports nothing is indistinguishable from a
+	// lane with nothing to do — and it must name the code, not a generic
+	// provider error, or an operator retries instead of configuring a verifier
+	// that can answer. The retry budget is 5, so a merely RETRYABLE refusal
+	// would leave the wallet 'pending' below and fail this test.
+	for attempt := 0; attempt < 2; attempt++ {
+		err := historyTask.Do(ctx)
+		if err != nil && !strings.Contains(err.Error(), "history_evm_terminal_coverage_unprovable") {
+			t.Fatalf("history task %d returned %v, want the unprovable refusal", attempt, err)
+		}
+	}
+
+	var status string
+	if err := db.Raw(
+		`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`, walletID,
+	).Scan(&status).Error; err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" {
+		t.Fatalf("wallet history status = %q, want a durable 'failed'; 'completed' "+
+			"would publish an address as fully read on coverage the verifier "+
+			"explicitly refused to certify, and nothing ever re-runs it", status)
+	}
+	var job models.HistoryBackfillJob
+	if err := db.First(&job, "deposit_wallet_id = ?", walletID).Error; err != nil {
+		t.Fatalf("load the refused job: %v", err)
+	}
+	if job.Status != models.HistoryBackfillJobStatusFailed || job.LastError == nil ||
+		!strings.Contains(*job.LastError, "history_evm_terminal_coverage_unprovable") {
+		t.Fatalf("refused job = status:%s error:%v; an operator who cannot tell this "+
+			"apart from a provider outage will retry instead of configuring a "+
+			"verifier that can answer", job.Status, job.LastError)
+	}
+}
+
 func TestNewBundleFailsClosedWhenRequiredFinalityTagIsUnavailable(t *testing.T) {
 	tests := []struct {
 		name string
