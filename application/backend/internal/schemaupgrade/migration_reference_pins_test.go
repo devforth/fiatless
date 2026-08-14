@@ -1,6 +1,7 @@
 package schemaupgrade
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,6 +44,25 @@ import (
 //
 // This mirrors TestEveryRequiredCatalogProbeIsStillPresent, which pins a set
 // for the same reason.
+//
+// The guard has since been holed twice, on two different axes, each found by a
+// blind verifier AFTER the previous hole was closed:
+//
+//  1. A PATH the walk missed. The walk keyed on filepath.Ext against an
+//     allowlist, and Ext(".env.example") is ".example", so an operator-facing
+//     config file with a wrong "Migration 10" was never opened.
+//  2. A SPELLING the pattern missed. The separator was `\s+`, so `migration-N`
+//     was invisible -- and ~20 in-range references, eight of them in the same
+//     operator runbook, hid behind it.
+//
+// Both were coverage, not logic, and a guard's own coverage is the part
+// nothing else guards: an unsearched file and a clean one produce the same
+// green. So neither axis is enumerated any more. The walk reads every text
+// file and names its exclusions; the pattern accepts every separator and
+// TestMigrationReferencePatternMatchesEverySpelling fails when one stops
+// matching. The pin list absorbs the false positives that buys, because a pin
+// costs one line and a reason, and a missed reference is a live defect in an
+// operator runbook.
 
 // migrationReferencePin records one file's in-range migration references and
 // why each is correct.
@@ -103,18 +123,39 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"audited stream (10_chain_signer_binding.up.sql at legacy-migration-baseline-v0); live " +
 			"migration 10 grants schema_migrations SELECT and names no blockchain object at all. This " +
 			"file was invisible to this guard until 2026-08-14: filepath.Ext(\".env.example\") is " +
-			"\".example\", outside scannedExtensions."},
+			"\".example\", outside the extension allowlist the walk keyed on at the time."},
 	"application/backend/internal/assets/doc.go": {Numbers: []int{1},
 		Why: "LIVE. chain_assets is CREATE TABLE'd in 1_networks_assets_projects_wallets."},
+	"application/backend/internal/assets/identity.go": {Numbers: []int{1},
+		Why: "LIVE. The chain_assets.standard column (migration 1 line 147) and the " +
+			"chain_assets_standard_check that fixes its value set (line 159) are both migration 1. " +
+			"This said 'migration-3-compatible' until 2026-08-14 -- pre-v1 3_chain_event_foundation, " +
+			"where chain_assets lived. It is NON-TEST source, and live migration 3 is the ledger and " +
+			"reorg outbox, which names no asset standard."},
+	"application/backend/internal/assets/identity_test.go": {Numbers: []int{1},
+		Why: "LIVE. Mirrors identity.go: the standard set under test is chain_assets_standard_check, " +
+			"migration 1 line 159. Said 'migration-3-compatible' until 2026-08-14."},
 	"application/backend/internal/models/external_api_foundation.go": {Numbers: []int{1},
 		Why: "LIVE. chain_assets and its coin_id column are both in migration 1 (coin_id at line 154). " +
 			"This said 'migration 6's logical CoinID' until 2026-08-14; migration 6 creates no asset table at all."},
 	"application/backend/internal/repositories/redundant_index_test.go": {Numbers: []int{1, 1, 1},
 		Why: "LIVE. idx_blockchains_chain_id is declared in 1_networks_assets_projects_wallets."},
-	"docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md": {Numbers: []int{1, 1, 1},
-		Why: "LIVE. chain_runtime_identities and chain_signer_bindings are both CREATE TABLE'd in migration 1."},
-	"docs/runbooks/canonical-evm-runtime-provisioning.md": {Numbers: []int{1, 1},
-		Why: "LIVE. chain_runtime_identities is CREATE TABLE'd in migration 1."},
+	"docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md": {
+		Numbers: []int{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+		Why: "LIVE. chain_runtime_identities (line 23), chain_signer_bindings (43) and " +
+			"asset_allowlist_revisions (67) are all CREATE TABLE'd in migration 1. Eight of these " +
+			"eleven said migration-3, -9 or -10 until 2026-08-14 and were invisible to this guard: " +
+			"the pattern's separator was `\\s+`, so only the three whitespace-spelled sentences were " +
+			"seen. This ADR therefore asserted BOTH 1 and 10 for chain_signer_bindings, in the same " +
+			"document, while the pin read green. The old numbers are the pre-squash audited stream " +
+			"(3_chain_event_foundation, 9_chain_runtime_identity, 10_chain_signer_binding at " +
+			"legacy-migration-baseline-v0); nothing in the prose says pre-v1, so they misdirected."},
+	"docs/runbooks/canonical-evm-runtime-provisioning.md": {
+		Numbers: []int{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+		Why: "LIVE. Same three tables as ADR 0005, same migration 1. Nine of these eleven said " +
+			"migration-3, -9, -10 or -9/10 until 2026-08-14, hidden behind the same `\\s+` separator. " +
+			"This is the operator-facing file: an operator following 'inspect the migration-3 " +
+			"allowlist' reads 3_ledger_confirmations_reorg_outbox, which holds no allowlist at all."},
 
 	// --- LIVE: migration 4 owns withdrawals and outbound signing state ---
 	"application/backend/internal/repositories/nonce_state_tron_shape_test.go": {Numbers: []int{4},
@@ -126,9 +167,13 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	// --- LIVE: migration 7 owns the operator audit tables ---
 	"application/backend/internal/ops/audit.go": {Numbers: []int{7},
 		Why: "LIVE. audit_events is CREATE TABLE'd in 7_operator_audit_task_health_security."},
-	"application/frontend/admin-app/consoleAudit.ts": {Numbers: []int{7},
-		Why: "LIVE. audit_events is CREATE TABLE'd in migration 7. The companion '107' dangles above " +
-			"the boundary and is left as history."},
+	"application/frontend/admin-app/consoleAudit.ts": {Numbers: []int{7, 8},
+		Why: "LIVE. audit_events is CREATE TABLE'd in migration 7 line 40; the append-only fence is " +
+			"trigger audit_events_append_only over reject_audit_event_mutation, migration 8 line 10620. " +
+			"This read 'append-only in the database (migration 7)' until 2026-08-14 -- the same " +
+			"CREATE-vs-trigger conflation the .env.example fix drew, in the file the console's own " +
+			"evidence guarantee is documented in. The companion '107' dangles above the boundary and " +
+			"is left as history."},
 
 	// --- LIVE: migration 8 owns every function, trigger, view, constraint and grant ---
 	"application/backend/internal/app/chains/history_existing_wallet_test.go": {Numbers: []int{8},
@@ -139,6 +184,11 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 		Why: "LIVE. The constraint trigger requiring an audit event on resolution is in migration 8."},
 	"application/backend/internal/bitcoinoutbound/store.go": {Numbers: []int{8},
 		Why: "LIVE. The single-owner guard on a `signing` row is a migration 8 trigger."},
+	"application/backend/internal/evmoutbound/builder_test.go": {Numbers: []int{8},
+		Why: "LIVE. The protocol-identity key contract the assertion names -- 'from_address' and not " +
+			"'from' -- is read by migration 8 at lines 6191 and 8221 " +
+			"(NEW.protocol_identity ->> 'from_address'). Correct as written; it was simply spelled " +
+			"'migration-8' and so invisible until the separator widened on 2026-08-14."},
 	"application/backend/internal/bitcoinoutbound/broadcast.go": {Numbers: []int{4, 8},
 		Why: "LIVE. withdrawals is migration 4; the single-owner `signing` guard is migration 8."},
 	"application/backend/internal/bitcoinoutbound/store_test.go": {Numbers: []int{4, 8},
@@ -152,8 +202,14 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"migration 6; the partition sends every constraint to 8)."},
 	"application/backend/internal/repositories/canonical_spend_gate_migration_test.go": {Numbers: []int{8},
 		Why: "LIVE. The signing-lease guard function is defined in migration 8."},
-	"application/backend/internal/repositories/durable_job_foundation_test.go": {Numbers: []int{8},
-		Why: "LIVE. The newly-inserted-row restriction is a migration 8 trigger."},
+	"application/backend/internal/repositories/durable_job_foundation_test.go": {Numbers: []int{4, 4, 8},
+		Why: "LIVE + PRE-V1. The newly-inserted-row restriction is a migration 8 trigger. The two 4s " +
+			"are the pre-v1 4_durable_job_foundation this test file is named after -- the protocol-0 " +
+			"shape live migration 2 still permits by CHECK and migration 8 refuses on INSERT. The " +
+			"number is historically CORRECT and was NOT renumbered: live migration 2 does not define " +
+			"a prototype, so any live number here would be a new falsehood. The words 'pre-v1' and " +
+			"the file name were added on 2026-08-14 so the frame is stated rather than inferred; " +
+			"until then the hyphen spelling hid it from this guard entirely."},
 	"application/backend/internal/repositories/outbound_safety_test.go": {Numbers: []int{8, 8},
 		Why: "LIVE. Both are failure messages for a deliberate migration 8 reapply."},
 	"application/backend/internal/repositories/withdrawal_reaper_test.go": {Numbers: []int{8},
@@ -254,48 +310,128 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 }
 
 // migrationReferenceRun matches a run of migration numbers introduced by the
-// word "migration"/"migrations": "migration 8", "migrations 1-8",
-// "pre-v1 migrations 4, 14 and 44".
+// word "migration"/"migrations", in every separator spelling: "migration 8",
+// "migration-10", "migration_4", "migration #1", "migrations 1-8",
+// "migration-9/10", "pre-v1 migrations 4, 14 and 44".
 //
-// It deliberately does NOT match "migration version N" or a bare "version N".
-// That spelling always means a live version of this compact baseline, by a
-// convention the repository already follows consistently, so it never
-// collides -- and leaving it unmatched keeps it the cheap way to write an
-// unambiguous reference.
-var migrationReferenceRun = regexp.MustCompile(`(?i)\bmigrations?\s+#?\d+(?:\s*(?:[-\x{2013}]|to|and|,)\s*#?\d+)*`)
+// The separator class is the second hole this guard shipped with. It was
+// `\s+`, which requires whitespace, so `migration-10` -- the spelling the EVM
+// runbook and ADR 0005 use throughout -- was invisible, and ~20 in-range
+// references hid behind it while the guard reported green. The class is now
+// permissive by construction: whitespace, hyphen, underscore, `#`, or any
+// combination, and `/` additionally joins a continuation ("migration-9/10").
+// A false positive costs one pinned line; a missed reference is a live defect
+// in an operator runbook, so the asymmetry decides the design.
+//
+// It still deliberately does NOT match "migration version N" or a bare
+// "version N" (no digit follows the separator), nor a path like
+// `migrations/1_networks_assets_projects_wallets.up.sql` (`/` does not open a
+// run). Both spellings are unambiguous on their own, so leaving them unmatched
+// keeps them the cheap way to write a reference that cannot rot.
+//
+// TestMigrationReferencePatternMatchesEverySpelling pins this list. Widening
+// the walk without widening the pattern is what produced round two; a table
+// that fails when a spelling stops matching is what stops round three.
+var migrationReferenceRun = regexp.MustCompile(
+	`(?i)\bmigrations?[\s_#-]*\d+(?:\s*(?:[-\x{2013}/]|to|and|,)\s*#?\d+)*`)
 
 var migrationReferenceNumber = regexp.MustCompile(`\d+`)
+
+// migrationNumbersIn returns every migration number body names, in order and
+// unfiltered by range. Shared by the walk and by the spelling table, so the
+// table proves the extraction the walk actually uses.
+func migrationNumbersIn(body []byte) []int {
+	var numbers []int
+	for _, run := range migrationReferenceRun.FindAll(body, -1) {
+		for _, raw := range migrationReferenceNumber.FindAll(run, -1) {
+			number, convErr := strconv.Atoi(string(raw))
+			if convErr != nil {
+				continue
+			}
+			numbers = append(numbers, number)
+		}
+	}
+	return numbers
+}
+
+// TestMigrationReferencePatternMatchesEverySpelling guards the guard.
+//
+// Both holes found in this file so far were coverage holes, not logic ones:
+// a file the walk never opened, then a spelling the pattern never matched.
+// Neither could fail, because a guard that finds nothing looks exactly like a
+// guard with nothing to find. This table is the part that fails.
+//
+// The spellings are the ones the repository actually writes plus the ones a
+// future author would reach for. `migration-N` is here because its absence was
+// the second hole. `migration_N` and `migration #N` are here because they are
+// the next two an author would write and neither is used today -- which is
+// exactly why nothing else would notice if they stopped matching.
+func TestMigrationReferencePatternMatchesEverySpelling(t *testing.T) {
+	cases := []struct {
+		text string
+		want []int
+	}{
+		{"migration 1", []int{1}},
+		{"migration-1", []int{1}},
+		{"migration_1", []int{1}},
+		{"migration #1", []int{1}},
+		{"migration#1", []int{1}},
+		{"Migration 1", []int{1}},
+		{"MIGRATION-1", []int{1}},
+		{"migrations 1-10", []int{1, 10}},
+		{"migrations 1 to 10", []int{1, 10}},
+		{"migrations 1, 2 and 3", []int{1, 2, 3}},
+		{"migration-9/10 zero-seed checks", []int{9, 10}},
+		{"the migration-9 and migration-10 objects", []int{9, 10}},
+		{"pre-migration-71 lane", []int{71}},
+		{"the migration-3-compatible chain asset standard", []int{3}},
+
+		// The deliberate escape hatches. Each is unambiguous without a
+		// number-to-file mapping, so matching them would be noise.
+		{"migration version 1", nil},
+		{"schema version 10", nil},
+		{"migrations/1_networks_assets_projects_wallets.up.sql", nil},
+		{"migration_reference_pins_test.go", nil},
+		{"10_runtime_reads_the_migration_version.up.sql", nil},
+	}
+
+	for _, testCase := range cases {
+		got := migrationNumbersIn([]byte(testCase.text))
+		if !sameNumbers(got, testCase.want) {
+			t.Errorf("migrationReferenceRun on %q found %s, want %s.\n"+
+				"A spelling this guard must see stopped matching, or one it must "+
+				"ignore started. Fix the pattern, not this table -- the table is "+
+				"the record of which spellings were decided.",
+				testCase.text, formatNumbers(got), formatNumbers(testCase.want))
+		}
+	}
+}
 
 // repositoryRoot is this package directory's distance to the repository root.
 // Same relative-path idiom as g0EquivalenceDocPath above.
 const repositoryRoot = "../../../.."
 
-// scannedExtensions are the text formats where an attribution can mislead a
-// reader. Binary, generated and lock files are not prose.
-var scannedExtensions = map[string]bool{
-	".go": true, ".md": true, ".py": true, ".sh": true,
-	".ts": true, ".tsx": true, ".js": true, ".sql": true,
-	".yml": true, ".yaml": true,
-}
-
-// isScannedFile reports whether path is a text format this guard reads.
+// looksBinary reports whether body is not text a reader could be misled by.
 //
-// filepath.Ext only ever returns the LAST dot-separated segment of the base
-// name. For a dotenv-style file that segment is a second, pseudo extension:
-// Ext(".env.example") is ".example", which scannedExtensions has no reason
-// to contain, so the file fell outside the walk entirely -- not skipped by
-// the directory rule above, just never matched by the extension one. A
-// counterexample sat in .env.example itself (a stale "Migration 10" claim)
-// until this widened. Dotenv files are matched on their base name instead:
-// ".env", ".env.example", ".env.local", ".env.prod", and any other ".env.*"
-// sibling, all of which are operator-facing prose exactly like a .md or .sh
-// file.
-func isScannedFile(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		return true
+// This replaces an extension allowlist (".go", ".md", ".py", ".sh", ".ts",
+// ".tsx", ".js", ".sql", ".yml", ".yaml"), which was the FIRST of this guard's
+// two coverage holes: filepath.Ext(".env.example") is ".example", so an
+// operator-facing config file carrying a wrong "Migration 10" was never
+// walked. Patching that one extension left the same shape of hole open for
+// .txt, .toml, .json, Dockerfile, Makefile and every other format nobody had
+// thought of yet -- an allowlist can only ever enumerate the formats already
+// remembered.
+//
+// So the walk is permissive and the exclusions are explicit: everything is
+// read unless it is binary. A NUL byte in the first 8 KiB is the same
+// heuristic git and grep use to make that call, and it costs one pass over
+// bytes already in memory.
+func looksBinary(body []byte) bool {
+	head := body
+	if len(head) > 8000 {
+		head = head[:8000]
 	}
-	return scannedExtensions[strings.ToLower(filepath.Ext(path))]
+	return bytes.IndexByte(head, 0) >= 0
 }
 
 // skippedDirectories are excluded from the walk, each for a reason that would
@@ -318,13 +454,26 @@ var skippedDirectories = map[string]bool{
 	"vendor":       true,
 }
 
-// guardOwnSource is this file. It is excluded because it explains the rule by
-// quoting the numbers ("migration 7 must run as fiatless_schema_owner"), so
-// pinning it would make every improvement to the explanation below fail the
-// guard it explains -- the precise brittleness this design otherwise avoids.
-// Nothing here attributes behaviour to a migration; it only describes the
-// class.
-const guardOwnSource = "application/backend/internal/schemaupgrade/migration_reference_pins_test.go"
+// skippedFiles are individual files excluded from the walk. Every entry needs
+// a reason a reader can check, because each one is a place a wrong attribution
+// could hide -- the same shape of hole that let .env.example carry a stale
+// "Migration 10" for months.
+var skippedFiles = map[string]bool{
+	// This file. It explains the rule by quoting the numbers ("migration 7
+	// must run as fiatless_schema_owner") and now also carries a table of
+	// every spelling, so pinning it would make every improvement to the
+	// explanation fail the guard it explains -- the precise brittleness this
+	// design otherwise avoids. Nothing here attributes behaviour to a
+	// migration; it only describes the class.
+	"application/backend/internal/schemaupgrade/migration_reference_pins_test.go": true,
+
+	// Checked-in dependency manifests. Module paths and package versions are
+	// machine-written, no human reads them for an attribution, and a package
+	// whose name ends in a digit after "migration" would fire forever with no
+	// prose to correct.
+	"application/backend/go.sum": true,
+	"application/backend/go.mod": true,
+}
 
 // TestInRangeMigrationReferencesArePinned fails when the repository gains or
 // loses a reference to a migration number that resolves to a live file.
@@ -408,7 +557,12 @@ func scanForMigrationReferences(t *testing.T, highest int) map[string][]int {
 			}
 			return nil
 		}
-		if !isScannedFile(path) || relative == guardOwnSource {
+		if skippedFiles[relative] {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			// A symlink resolves to a file the walk visits on its own, so
+			// following one would double-count it under a second path.
 			return nil
 		}
 
@@ -416,15 +570,15 @@ func scanForMigrationReferences(t *testing.T, highest int) map[string][]int {
 		if readErr != nil {
 			return readErr
 		}
+		if looksBinary(body) {
+			return nil
+		}
 		var numbers []int
-		for _, run := range migrationReferenceRun.FindAll(body, -1) {
-			for _, raw := range migrationReferenceNumber.FindAll(run, -1) {
-				number, convErr := strconv.Atoi(string(raw))
-				if convErr != nil || number < 1 || number > highest {
-					continue
-				}
-				numbers = append(numbers, number)
+		for _, number := range migrationNumbersIn(body) {
+			if number < 1 || number > highest {
+				continue
 			}
+			numbers = append(numbers, number)
 		}
 		if len(numbers) > 0 {
 			sort.Ints(numbers)

@@ -77,7 +77,7 @@ type CanonicalAsset struct {
 // Key returns the canonical, blockchain-scoped asset key.
 func (a CanonicalAsset) Key() AssetKey { return a.key }
 
-// Standard returns the migration-3-compatible chain asset standard.
+// Standard returns the migration-1-compatible chain asset standard.
 func (a CanonicalAsset) Standard() Standard { return a.standard }
 
 // IdentityJSON returns an independent copy of the JSON object stored in

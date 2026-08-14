@@ -195,7 +195,8 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	// (protocol 1) history jobs through the production enqueuer: one per
 	// requested EVM stream, each with a frozen boundary and an immutable asset
 	// snapshot. Exercising the durable-job foundation against genuine V1 rows is
-	// stronger than hand-crafting the migration-4 prototype shape, which
+	// stronger than hand-crafting the pre-v1 migration-4 prototype shape
+	// (4_durable_job_foundation at legacy-migration-baseline-v0), which
 	// migration 8 deliberately forbids for every newly inserted row.
 	if _, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
@@ -219,8 +220,8 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	early, late := jobs[1], jobs[0] // evm_txlist scheduled first, evm_tokentx next
 
 	// Every newly inserted history job must be canonical protocol 1. A legacy
-	// protocol-0 insert (the unshipped migration-4 prototype shape) is rejected
-	// outright by the deposit-identity trigger.
+	// protocol-0 insert (the unshipped pre-v1 migration-4 prototype shape) is
+	// rejected outright by the deposit-identity trigger.
 	if err := fixture.db.Exec(`
 		INSERT INTO history_backfill_jobs (
 			id, project_id, wallet_id, blockchain_id, provider, stream,

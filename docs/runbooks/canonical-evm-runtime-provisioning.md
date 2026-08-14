@@ -252,7 +252,7 @@ late failure rolls the whole aggregate back, and concurrent identical requests
 serialize. Success is HTTP `202` with `status=pending_restart`, the deterministic
 blockchain ID, and a metadata digest. It does not hot-load the new network. On a
 controlled restart, the process must still resolve all references and pass node,
-signer, migration-10 binding, canonical provisioning, and task-plan admission.
+signer, migration-1 binding, canonical provisioning, and task-plan admission.
 The route is not mounted on mainnet.
 
 This remains a restart-based control plane. Connection-time DNS validation and
@@ -287,10 +287,10 @@ FROM chain_signer_bindings
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
 
-Expected before first mainnet binding: migration-9 and migration-10 objects
-exist, exactly one target `blockchains` row exists, and both binding queries
-return no rows. An existing exact row is evidence to review; any different row
-is a stop condition, not an invitation to update it.
+Expected before first mainnet binding: the migration-1 runtime-identity and
+signer-binding objects exist, exactly one target `blockchains` row exists, and
+both binding queries return no rows. An existing exact row is evidence to
+review; any different row is a stop condition, not an invitation to update it.
 
 ## 2. Insert the unseeded immutable runtime identity
 
@@ -466,7 +466,7 @@ FROM chain_signer_bindings
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
 
-## 3. Inspect the migration-3 allowlist; do not mutate it
+## 3. Inspect the migration-1 allowlist; do not mutate it
 
 The runtime chooses the newest activated revision, then validates every
 manifest entry against `chain_assets`. Inspect exactly that revision:
@@ -528,7 +528,7 @@ ORDER BY entry->>'asset_key', entry->>'asset_id';
 
 Any missing row, identity/case/decimal drift, unsupported standard, duplicate
 native asset, or unexpected latest revision blocks provisioning. Correct it by
-an explicitly reviewed later immutable revision; never update/delete migration-3
+an explicitly reviewed later immutable revision; never update/delete migration-1
 evidence.
 
 ## 4. Insert and activate a confirmation policy
@@ -697,7 +697,7 @@ mainnet default.
 
 For each configured network, prove all of these before calling `Provision`:
 
-1. The node's `eth_chainId` equals the migration-9 `eip155` reference.
+1. The node's `eth_chainId` equals the migration-1 `eip155` reference.
 2. `latest` returns a non-zero header identity.
 3. If the policy is `safe_tag`, the node returns a valid standard `safe` header.
 4. If the policy is `finalized_tag`, the node returns a valid standard
@@ -873,7 +873,7 @@ During the controlled window:
 5. insert the exact runtime identity and signer binding for every built-in and
    dynamic EVM network, plus the policy/head, using reviewed transactions;
    never rely on testnet auto-seed or a testnet `202 pending_restart` result;
-6. verify the migration-10 row and any existing wallet namespace exactly match
+6. verify the migration-1 row and any existing wallet namespace exactly match
    the configured profile, `bip44` coin type, derived index-0 address/path;
 7. verify each allowlisted asset has the approved active lifecycle state and
    deposit/withdraw/sweep flags before enabling its external operation;
@@ -943,7 +943,7 @@ is complete.
 
 ### Asset allowlist
 
-Migration-3 revisions are immutable and the runtime chooses the newest active
+Migration-1 revisions are immutable and the runtime chooses the newest active
 revision. Correct a bad configuration with a reviewed later revision that
 represents the intended complete allowlist. Never edit the manifest or asset
 identity in place.
@@ -961,9 +961,9 @@ approval, not a larger value applied live to hide the incident.
 
 Retain the approved, redacted artifacts referenced by ADR 0005 and ADR 0006:
 
-- migration checksums and migration-9/10 zero-seed checks;
+- migration checksums and migration-1 identity/binding zero-seed checks;
 - exact UUID/CAIP-2 binding and audit row;
-- exact migration-10 signer-profile/coin-type/index-0 address/path binding,
+- exact migration-1 signer-profile/coin-type/index-0 address/path binding,
   independent derivation review, and wallet-namespace comparison;
 - allowlist revision/content hash review;
 - confirmation policy/head row and approval;

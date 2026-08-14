@@ -75,7 +75,7 @@ protocol identities and never belong in `chain_runtime_identities`.
 
 Construction loads, for every network, one database snapshot containing:
 
-- the newest activated migration-3 asset allowlist and its immutable assets;
+- the newest activated migration-1 asset allowlist and its immutable assets;
 - the currently active immutable confirmation policy selected by
   `confirmation_policy_heads`.
 
@@ -381,7 +381,7 @@ preflighted identity.
 If any network has namespace drift or another binding error, the transaction
 rolls back every new binding. In mainnet, a missing row is always an error: the
 application never creates it implicitly. The operator must provision and review
-the exact migration-10 row before startup. Manager initialization and registry
+the exact migration-1 row before startup. Manager initialization and registry
 publication occur only after signer-binding admission succeeds.
 
 ### 12. Stage testnet dynamic-EVM catalog configuration atomically
@@ -404,7 +404,7 @@ serialize to the same exact rows. Success returns HTTP `202` with
 
 `202 pending_restart` is staging evidence, not runtime admission. The current
 process does not hot-load the network. A controlled restart must resolve the
-referenced secrets and pass node, signer, migration-10 binding, canonical
+referenced secrets and pass node, signer, migration-1 binding, canonical
 configuration, provisioning, and task-plan gates. Mainnet does not mount this
 route and remains an explicit reviewed provisioning operation.
 
@@ -436,18 +436,18 @@ block `0`, and internal traces disabled are currently fixed in code.
 | Canonical admission | `EVM_CANONICAL_ENABLED` | `false` | Required `true` when mainnet has any EVM network | `true` | **TBD** | **TBD** |
 | Outbound admission | `EVM_OUTBOUND_ENABLED` and strict per-network policy | `false` | See ADR 0006; mainnet requires `true` and exact policy coverage for the admitted network set | `true` plus approved policy | **TBD** | **TBD** |
 | Network count | initialized built-ins plus active dynamic rows | no default; `1..128` | One whole bundle is admitted atomically | **TBD exact set** | **TBD** | **TBD** |
-| Network UUID / EIP-155 reference | migration-9 DB row | no default | Active immutable row; positive canonical `int64` | **TBD per network** | **TBD** | **TBD** |
+| Network UUID / EIP-155 reference | migration-1 DB row | no default | Active immutable row; positive canonical `int64` | **TBD per network** | **TBD** | **TBD** |
 | Built-in node endpoint/rate | `ETHEREUM_NODE_URL`, `BSC_NODE_URL`; `ETHEREUM_RPS`, `BSC_RPS` | no endpoint; RPS `10` | HTTP(S) only; no URL userinfo/fragments, environment proxies, or redirects; path/query secrets redacted from surfaced errors; deployment-owned private/loopback targets allowed; authoritative RPC and exact `eth_chainId` | **TBD per network** | **TBD** | **TBD** |
 | Dynamic schema/profile catalogs | `blockchains.meta`; `EVM_DYNAMIC_SIGNER_PROFILES_JSON`, `EVM_DYNAMIC_NODE_PROFILES_JSON`, `EVM_DYNAMIC_INDEXER_PROFILES_JSON` | no profiles | Metadata is exact refs-only schema v1; catalogs own provider/endpoints/env refs/RPS; native decimals exactly `18`; IDs `1/56/97/11155111` reserved | **TBD per network** | **TBD** | **TBD** |
 | Dynamic admission deadline | `EVM_DYNAMIC_ADMISSION_TIMEOUT` | `15s` | Positive, at most `2m`; bounds each route/startup node-identity preflight | **TBD** | **TBD** | **TBD** |
 | Dynamic network cap | `EVM_DYNAMIC_MAX_NETWORKS` | `32` | `1..256`; active rows above the cap fail before registry publication | **TBD** | **TBD** | **TBD** |
-| EVM custody namespace | migration-10 `chain_signer_bindings` row | testnet creates a missing exact binding after node/signer preflight; no mainnet default | Built-ins use `ethereum-env`/`bsc-env` and coin type `60`; dynamic networks use approved profiles; deterministic advisory locks; DB-time activation; future refused; immutable profile, `bip44`, coin type, main address/path; wallet namespace must match | **TBD exact reviewed row per network** | **TBD** | **TBD** |
+| EVM custody namespace | migration-1 `chain_signer_bindings` row | testnet creates a missing exact binding after node/signer preflight; no mainnet default | Built-ins use `ethereum-env`/`bsc-env` and coin type `60`; dynamic networks use approved profiles; deterministic advisory locks; DB-time activation; future refused; immutable profile, `bip44`, coin type, main address/path; wallet namespace must match | **TBD exact reviewed row per network** | **TBD** | **TBD** |
 | Dynamic catalog staging | testnet-only `POST /api/v1/blockchains` with `admin:chains` | disabled on mainnet | Atomic exact coin/chain/blockchain/native-token aggregate; `202 pending_restart`, never hot admission | not available; use reviewed provisioning | **TBD** | **TBD** |
 | Private dynamic endpoint exception | `EVM_DYNAMIC_ALLOW_PRIVATE_RPC` | `false` | Applies to dynamic node/indexer address classes; DNS validation remains active, proxies/redirects stay disabled, and endpoint errors remain redacted | `false` or explicit exception | **TBD** | **TBD** |
 | Built-in historical client | `ETHERSCAN_API_KEY`, `ETHERSCAN_BASE_URL`, `ETHERSCAN_RPS` | no key; official V2 URL; RPS `2` | API key required; adapter identity is `etherscan_v2` | **TBD per network** | **TBD** | **TBD** |
 | Terminal verifier type | `EVM_CANONICAL_TERMINAL_VERIFIER` | no default | Only `provider_boundary_block` is selectable; proxy requires explicit per-network exception | **TBD** | **TBD** | **TBD** |
 | Non-mainnet confirmation seed | `EVM_CANONICAL_CONFIRMATIONS` | `12` | Used only to create a missing non-mainnet count policy; never overrides a DB policy and has no mainnet effect | not applicable | **TBD** | **TBD** |
-| Active allowlist revision | immutable DB revision | no default | Newest activated migration-3 revision | **TBD per network** | **TBD** | **TBD** |
+| Active allowlist revision | immutable DB revision | no default | Newest activated migration-1 revision | **TBD per network** | **TBD** | **TBD** |
 | Active confirmation policy | immutable DB policy/head | no default | Exact UUID/version; EVM `count|safe_tag|finalized_tag` only | **TBD per network** | **TBD** | **TBD** |
 | Runtime owner | `EVM_RUNTIME_OWNER` | `hostname:<startup UUID>` | At most 200 characters before per-network suffix | **TBD** | **TBD** | **TBD** |
 | Maximum reorg depth | `EVM_MAX_REORG_DEPTH` | `128` blocks | Non-zero; ancestry walk and observed-only bootstrap window | **TBD shared bundle value** | **TBD** | **TBD** |
@@ -489,7 +489,7 @@ that network even when another EVM network is approved:
 | Exact `MODE=mainnet`, `EVM_CANONICAL_ENABLED=true`, `EVM_OUTBOUND_ENABLED=true`, and intended built-in/dynamic network set | **TBD** |
 | Blockchain UUID and immutable `eip155:<reference>` | **TBD** |
 | For dynamic EVM: exact refs-only schema-v1 metadata hash and three profile IDs; separately review deployment-catalog endpoint/env references without secret values | **TBD or not dynamic** |
-| Immutable migration-10 signer binding for every EVM network—profile (`ethereum-env`, `bsc-env`, or approved dynamic profile), `bip44`, coin type, exact index-0 address/path, actor/reason/time—and wallet-namespace comparison | **TBD** |
+| Immutable migration-1 signer binding for every EVM network—profile (`ethereum-env`, `bsc-env`, or approved dynamic profile), `bip44`, coin type, exact index-0 address/path, actor/reason/time—and wallet-namespace comparison | **TBD** |
 | Node provider, endpoint secret reference, chain-ID probe evidence, tag support, and actual provider provenance | **TBD** |
 | Historical provider, endpoint/key references, rate/quota/outage behavior, and actual provider provenance | **TBD** |
 | Built-in restricted-transport review: HTTP(S)-only URL, no userinfo/fragment, proxies or redirects; path/query secret redaction; ownership of any private/loopback target | **TBD or not built-in** |
@@ -517,7 +517,7 @@ that network even when another EVM network is approved:
   historical coverage, or mainnet approval.
 - A wrong immutable identity row cannot be edited in place. Operators must stop
   the network and follow the corrective procedure in the runbook.
-- A wrong migration-10 signer binding also cannot be edited or deleted. A
+- A wrong migration-1 signer binding also cannot be edited or deleted. A
   profile/coin-type/address/path change requires quarantine and a reviewed new
   blockchain identity or corrective migration; restart never absorbs drift.
 - An all-network bundle is deliberately unavailable at admission when one

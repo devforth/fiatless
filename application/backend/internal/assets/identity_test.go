@@ -404,7 +404,7 @@ func TestMigrationThreeStandardValues(t *testing.T) {
 
 	for _, standard := range standards {
 		if !want[standard] {
-			t.Fatalf("standard %q is not migration-3-compatible", standard)
+			t.Fatalf("standard %q is not migration-1-compatible", standard)
 		}
 		if standard.String() != string(standard) {
 			t.Fatalf("Standard.String() = %q, want %q", standard.String(), standard)
