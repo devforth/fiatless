@@ -36,6 +36,8 @@ COPY application/frontend/admin-app/index.ts \
     application/frontend/admin-app/bootstrapAdmin.test.ts \
     application/frontend/admin-app/runtimeAdmission.ts \
     application/frontend/admin-app/runtimeAdmission.test.ts \
+    application/frontend/admin-app/roles.ts \
+    application/frontend/admin-app/consoleAudit.ts \
     application/frontend/admin-app/tsconfig.json ./
 RUN npm run build
 
