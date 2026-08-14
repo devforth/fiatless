@@ -336,6 +336,14 @@ func (f *tronSweepFixture) creditDeposit(t *testing.T, amount string) {
 	key := uuid.New().String()[:8]
 	blockHash := "0x" + strings.Repeat("ab", 32)
 	txID, eventID := uuid.New(), uuid.New()
+	// The WHOLE key is repeated, not its first two characters. Two characters is
+	// 256 distinct hashes, and this helper is called twice by the
+	// sweeps-again-after-its-session-closes test, so
+	// uq_chain_transactions_chain_hash rejected the seed roughly one run in 256
+	// with a "duplicate key" failure inside a fixture that looks nothing like the
+	// property under test. That flake also corrupted a mutation audit of this
+	// package: a single-FAIL run made two guards look COVERED that were not.
+	txHash := "0x" + strings.Repeat(key, 8)
 	mustExecSweep(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
@@ -345,7 +353,7 @@ func (f *tronSweepFixture) creditDeposit(t *testing.T, amount string) {
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
-		txID, f.blockchainID, "0x"+strings.Repeat(key[:2], 32), f.blockID,
+		txID, f.blockchainID, txHash, f.blockID,
 		blockHash, f.policyID)
 	mustExecSweep(t, f.db, `
 		INSERT INTO chain_events (
@@ -355,7 +363,7 @@ func (f *tronSweepFixture) creditDeposit(t *testing.T, amount string) {
 		) VALUES (?, ?, ?, 1, ?, ?, ?, 'transfer', 'node', 'canonical',
 			'finalized', 1, now(), now(), now(), ?)`,
 		eventID, f.blockchainID, f.blockID, blockHash,
-		"tron-credit-"+key, "0x"+strings.Repeat(key[:2], 32), txID)
+		"tron-credit-"+key, txHash, txID)
 	mustExecSweep(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,

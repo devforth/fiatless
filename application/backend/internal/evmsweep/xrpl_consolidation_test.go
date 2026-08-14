@@ -283,6 +283,15 @@ func xrplSweepPolicies(t *testing.T) PolicySet {
 // sum from one that matches nothing and returns zero.
 func newXRPLSweepFixture(t *testing.T) *xrplSweepFixture {
 	t.Helper()
+	return newXRPLSweepFixtureWithPolicies(t, xrplSweepPolicies(t))
+}
+
+// newXRPLSweepFixtureWithPolicies is the same fixture under a caller-supplied
+// policy set. It exists so a guard test can shorten the freshness windows the
+// reservation checks against without moving the numbers every other XRPL test
+// measures.
+func newXRPLSweepFixtureWithPolicies(t *testing.T, policies PolicySet) *xrplSweepFixture {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	treasury, deposit := newXRPLSweepKey(t), newXRPLSweepKey(t)
 
@@ -422,7 +431,6 @@ func newXRPLSweepFixture(t *testing.T) *xrplSweepFixture {
 	// projects to.
 	fixture.creditDeposit(t, nativeAsset, "100")
 
-	policies := xrplSweepPolicies(t)
 	store, err := NewStore(db, policies)
 	if err != nil {
 		t.Fatal(err)
