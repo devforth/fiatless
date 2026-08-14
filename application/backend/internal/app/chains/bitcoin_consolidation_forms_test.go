@@ -26,7 +26,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAProvisionedDeploymentConsolidatesEveryAddressForm is G2 item 4.
+// TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndContention
+// is G2 item 4, extended to the restart and concurrency dimension the criterion
+// also names.
 //
 // The item asks for a real Provision deployment to consolidate P2PKH,
 // P2SH-P2WPKH, P2WPKH and P2TR inputs, and says a fake resolver does not
@@ -40,6 +42,31 @@ import (
 // runtime's own Provision — allocates deposit wallets through the WALLET
 // MANAGER, and consolidates through buildSweepWorker, which is the call that
 // binds managerKeyResolver. Nothing here derives a deposit key.
+//
+// # Why the forms and the restart/concurrency dimension had to meet
+//
+// They were proved apart. The four forms were proved by this test and the signer
+// binding one, both single-process and uncontended; restart and concurrency were
+// proved only by TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts,
+// which pinned p2wpkh at both of its call sites and never reached the composed
+// runtime. Nothing crossed them, so the deployment that had actually been shown
+// to survive a replica race and a restart was one specific form's, and the forms
+// that had been shown to consolidate had never been restarted.
+//
+// Each subtest therefore runs the whole life of one form's deployment in order:
+//
+//	CONTENDED START   the process under test LOSES the race to materialize its
+//	                  own custody root and must adopt the winner's rather than
+//	                  fail or mint a second one
+//	ALLOCATE          that recovered manager issues the deposit addresses, which
+//	                  are asserted to be this form's encoding
+//	RESTART           a second process, fresh manager and repository handle, same
+//	                  database, must adopt the same root and CONTINUE the index
+//	                  space rather than restart it at 0
+//	CONSOLIDATE       and the RESTARTED process signs for coins the pre-restart
+//	                  process allocated — re-deriving each key from the stored
+//	                  index and path, which is where a form whose generator or
+//	                  path was mis-wired stops being able to spend its own money
 //
 // # On "mixed in one transaction"
 //
@@ -56,7 +83,7 @@ import (
 // Each input's script is executed below rather than merely produced: a witness
 // that is well-formed and wrong looks exactly like a correct one to any
 // assertion that only counts bytes.
-func TestAProvisionedDeploymentConsolidatesEveryAddressForm(t *testing.T) {
+func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndContention(t *testing.T) {
 	for _, form := range []struct {
 		addressType string
 		prefix      string
@@ -67,7 +94,7 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressForm(t *testing.T) {
 		{"p2pkh", ""},
 	} {
 		t.Run(form.addressType, func(t *testing.T) {
-			lane := provisionBitcoinSweepLane(t, form.addressType)
+			lane := provisionBitcoinSweepLane(t, form.addressType, form.prefix)
 
 			// The deposits really are the form under test, or the four subtests
 			// would be one subtest run four times.
@@ -194,25 +221,53 @@ const (
 	bitcoinSweepDepositSat   = 400_000
 )
 
-// provisionBitcoinSweepLane composes the deployment, provisions its canonical
-// configuration through the runtime's own Provision, allocates deposit wallets
-// through the wallet manager, and funds a coin on each.
-func provisionBitcoinSweepLane(t *testing.T, addressType string) bitcoinSweepLane {
+// provisionBitcoinSweepLane composes the deployment as the LOSER of a replica
+// race, provisions its canonical configuration through the runtime's own
+// Provision, allocates deposit wallets through the wallet manager, restarts the
+// process, and funds a coin on each deposit.
+func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoinSweepLane {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
 	node := &bitcoinSweepNode{}
-	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, "http://127.0.0.1:1",
-		map[string]string{
-			"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
-			"BITCOIN_SWEEP_ENABLED":       "true",
-			"BITCOIN_SWEEP_OWNER":         "bitcoin-forms-sweep",
-			// Below what three coins of 0.004 BTC net out to, so the lane has a
-			// reason to move them rather than wait for more.
-			"BITCOIN_SWEEP_MINIMUM_SAT": "10000",
-		})
+	lanes := map[string]string{
+		"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
+		"BITCOIN_SWEEP_ENABLED":       "true",
+		"BITCOIN_SWEEP_OWNER":         "bitcoin-forms-sweep",
+		// Below what three coins of 0.004 BTC net out to, so the lane has a
+		// reason to move them rather than wait for more.
+		"BITCOIN_SWEEP_MINIMUM_SAT": "10000",
+	}
+
+	// A CONTENDED START. The deployment does not get to materialize its own
+	// custody root: another replica is already holding one, uncommitted, so this
+	// process's INSERT blocks on uq_wallet_meta_blockchain and has to take
+	// EnsureInit's recovery arm. Everything below therefore runs on a manager
+	// that ADOPTED its root rather than created it — which is what a rolling
+	// deploy hands the second process to start, and what no four-form test
+	// reached.
+	//
+	// The winner's row carries THIS form's treasury, derived through the
+	// deployment's own generator. That is what makes the four subtests four
+	// different races: a p2tr replica adopting a p2wpkh root is a different
+	// event, and it is covered by
+	// TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost.
+	chain := configureBitcoinChain(t, bitcoinUnreachableNode, lanes)
+	treasury, _ := deriveBitcoinTreasury(t, chain, config.ModeTestnet)
 	networkID := constants.GetBitcoinBlockchainID(chain.network())
+	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, func() error {
+		return initBitcoinChain(chain, db, config.ModeTestnet)
+	})
+	if err != nil {
+		t.Fatalf("the losing %s replica refused to start: %v; it must adopt the "+
+			"winner's root rather than fail, or a rolling deploy stops half the "+
+			"fleet on a race that is entirely normal", addressType, err)
+	}
+	if adopted := assertOneBitcoinCustodyRoot(t, db, networkID, treasury); adopted != winnerID {
+		t.Fatalf("the losing %s replica left custody root %s, the winner committed %s",
+			addressType, adopted, winnerID)
+	}
 
 	// The canonical configuration comes from the runtime's own Provision — the
 	// CAIP-2 identity, the native asset, the confirmation policy and the
@@ -228,11 +283,17 @@ func provisionBitcoinSweepLane(t *testing.T, addressType string) bitcoinSweepLan
 	}
 	seedBitcoinSignerBinding(t, db, chain)
 
+	// The recovered manager's own treasury, not the one the fixture derived: a
+	// process that adopted a root it did not write must still agree with it, or
+	// it would consolidate to an address the database does not call the treasury.
 	mainWallet, err := chain.manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("load the treasury wallet: %v", err)
 	}
-	treasury := mainWallet.GetAddress().String()
+	if mainWallet.GetAddress().String() != treasury {
+		t.Fatalf("the recovered %s manager treasury is %s, the adopted root is %s",
+			addressType, mainWallet.GetAddress(), treasury)
+	}
 
 	assetID := bitcoinNativeAssetID(t, db, networkID)
 	seedBitcoinProjectAccount(t, db, networkID, assetID)
@@ -258,16 +319,62 @@ func provisionBitcoinSweepLane(t *testing.T, addressType string) bitcoinSweepLan
 		lane.prevouts[bitcoinOutpoint(t, txid, 0)] =
 			wire.NewTxOut(bitcoinSweepDepositSat, script)
 	}
+	lastIssuedIndex := bitcoinHighestWalletIndex(t, db, winnerID)
 
-	worker, network, err := chain.buildSweepWorker(networkID, node)
+	// A RESTART. New chain, new wallet manager, new repository handle, the same
+	// database — which is what the process is after a deploy or a crash. It must
+	// adopt the root the previous process left rather than mint a second one
+	// beside it, and the address it allocates next must CONTINUE the index space:
+	// restarting at 0 re-issues an address that already belongs to somebody, and
+	// nothing reports a fault when it does.
+	restarted := newBitcoinContainmentChain(
+		t, db, config.ModeTestnet, bitcoinUnreachableNode, lanes)
+	if restartedRoot := assertOneBitcoinCustodyRoot(
+		t, db, networkID, treasury); restartedRoot != winnerID {
+		t.Fatalf("the restarted %s process adopted custody root %s, the replicas "+
+			"left %s", addressType, restartedRoot, winnerID)
+	}
+	afterRestart, err := restarted.manager.CreateWalletWithID(t.Context(), uuid.New())
+	if err != nil {
+		t.Fatalf("allocate a %s deposit wallet after the restart: %v", addressType, err)
+	}
+	if next := bitcoinHighestWalletIndex(t, db, winnerID); next != lastIssuedIndex+1 {
+		t.Fatalf("the restarted %s process allocated index %d, the previous one had "+
+			"issued up to %d; address issuance restarted rather than continued",
+			addressType, next, lastIssuedIndex)
+	}
+	// And it is still THIS form. A restart re-reads BITCOIN_WALLET_ADDRESS_TYPE
+	// and re-derives from it, so a form whose generator the restart resolved
+	// differently would hand a customer an address the treasury cannot spend.
+	assertBitcoinAddressForm(t, afterRestart.GetAddress().String(), prefix, addressType)
+
+	// The RESTARTED process consolidates, over coins the pre-restart process
+	// allocated. Every key is re-derived from the stored index and path by
+	// managerKeyResolver, so this is the pass that would fail if a restart could
+	// not reproduce the keys behind its own deposit addresses.
+	worker, network, err := restarted.buildSweepWorker(networkID, node)
 	if err != nil {
 		t.Fatalf("build the sweep worker: %v", err)
 	}
 	if worker == nil {
 		t.Fatal("a sweep-enabled deployment composed no consolidation worker")
 	}
-	lane.worker, lane.network = worker, network
+	lane.chain, lane.worker, lane.network = restarted, worker, network
 	return lane
+}
+
+// bitcoinHighestWalletIndex is the deposit index space as the DATABASE holds it,
+// which is what a restarting process continues from. Reading it back rather than
+// counting allocations is the point: a restart that restarted indexing at 0
+// would still have allocated the same NUMBER of wallets.
+func bitcoinHighestWalletIndex(t *testing.T, db *gorm.DB, metaID uuid.UUID) int {
+	t.Helper()
+	var highest int
+	if err := db.Raw(`SELECT coalesce(max("index"), -1) FROM wallets WHERE meta_id = ?`,
+		metaID).Row().Scan(&highest); err != nil {
+		t.Fatalf("read the allocated wallet indexes: %v", err)
+	}
+	return highest
 }
 
 // bitcoinOutpoint parses this deployment's stored txid spelling — "0x" plus

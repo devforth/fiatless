@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -247,13 +248,10 @@ func requireNoTask(t *testing.T, names []string, fragment string) {
 	}
 }
 
-// newBitcoinContainmentChain builds a chain the way startup does: environment
-// through envconfig, then Init. Every default a lane validates against — poll
-// intervals, lease durations, confirmation depth — is therefore the deployed
-// one rather than a value restated in a fixture.
-func newBitcoinContainmentChain(
-	t *testing.T, db *gorm.DB, mode config.Mode, nodeURL string, lanes map[string]string,
-) *bitcoinChain {
+// configureBitcoinChain builds a chain from the deployment's own environment but
+// stops BEFORE Init, so the caller can run Init itself — which is the whole
+// point whenever Init is the thing being raced or restarted.
+func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string) *bitcoinChain {
 	t.Helper()
 	env := map[string]string{
 		"BITCOIN_WALLET_MNEMONIC":   bitcoinContainmentMnemonic,
@@ -269,14 +267,39 @@ func newBitcoinContainmentChain(
 	}); err != nil {
 		t.Fatalf("process Bitcoin configuration: %v", err)
 	}
+	return chain
+}
+
+// newBitcoinContainmentChain builds a chain the way startup does: environment
+// through envconfig, then Init. Every default a lane validates against — poll
+// intervals, lease durations, confirmation depth — is therefore the deployed
+// one rather than a value restated in a fixture.
+func newBitcoinContainmentChain(
+	t *testing.T, db *gorm.DB, mode config.Mode, nodeURL string, lanes map[string]string,
+) *bitcoinChain {
+	t.Helper()
+	chain := configureBitcoinChain(t, nodeURL, lanes)
+	if err := initBitcoinChain(chain, db, mode); err != nil {
+		t.Fatalf("initialize Bitcoin chain: %v", err)
+	}
+	return chain
+}
+
+// initBitcoinChain is startup's own call, as a value rather than a fixture
+// assertion: a test that races Init or expects it to REFUSE needs the error, not
+// a t.Fatal from inside a helper on another goroutine.
+func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error {
 	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
 	})
-	if err != nil || !enabled {
-		t.Fatalf("initialize Bitcoin chain: enabled=%v err=%v", enabled, err)
+	if err != nil {
+		return err
 	}
-	return chain
+	if !enabled {
+		return errors.New("the Bitcoin chain reported itself disabled")
+	}
+	return nil
 }
 
 // seedBitcoinSignerBinding registers the custody identity mainnet provisioning
