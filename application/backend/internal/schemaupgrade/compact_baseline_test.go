@@ -1,7 +1,9 @@
 package schemaupgrade
 
 import (
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,15 +27,41 @@ const auditedBaselineCommit = "a86cc93"
 // upgrade of the audited stream but a replacement for it.
 const auditedBaselineThroughVersion = 112
 
+// compactBaselineThroughVersion is the last version of the frozen baseline, and it
+// is the reason this test compares migrations 1-8 rather than the whole directory.
+//
+// The equivalence claim is about the BASELINE: migrations/CHECKSUMS.txt states it
+// as "the baseline is FROZEN as of v1; every later repair starts at version 9". A
+// version-9-and-above migration is forward schema evolution, so it MUST change the
+// schema away from the audited one -- that is what a repair is. Comparing the full
+// directory therefore reports every post-baseline migration as a divergence: at the
+// time this fixture was unskipped, migration 9 alone contributed four such rows
+// (a column, its ordinal, its comment and its CHECK on deposit_wallets).
+//
+// Absorbing those into declaredBaselineDifferences was the other option and it is
+// the wrong one twice over: it would grow an allowlist entry per migration forever,
+// and each entry is a row DROPPED from the comparison, so the fixture would decay
+// into decoration exactly as it accumulated the migrations it is meant to survive.
+// Pinning the compact side to the frozen range instead needs no maintenance at all
+// -- versions 10, 11 and 12 change nothing here -- while an edit to any of files
+// 1-8 still fails, which is the property G0 item 9 asks for.
+const compactBaselineThroughVersion = 8
+
 // TestCompactBaselineMatchesTheAuditedStream is the fixture G0 step 9 asks for, and
 // it replaces the per-migration round-trip tests rather than merely outliving them.
 //
 // Those tests each proved one historical version applied and rolled back. Squashing
 // the stream removes the versions they name, so they cannot survive — but the
 // guarantee they collectively provided must, and it is this: the schema a fresh
-// install gets is exactly the schema the audited stream produced. Asserting that
-// once, against the audited commit, is stronger than asserting it 54 times against
-// intermediate states that no deployment will ever occupy again.
+// install of the FROZEN BASELINE gets is exactly the schema the audited stream
+// produced. Asserting that once, against the audited commit, is stronger than
+// asserting it 54 times against intermediate states that no deployment will ever
+// occupy again.
+//
+// "Frozen baseline" rather than "the migrations directory" is load-bearing and is
+// argued at compactBaselineThroughVersion: repairs at version 9 and above are
+// SUPPOSED to change the schema, so including them would make this fail by
+// construction on every future migration.
 //
 // Kept through v1 acceptance, per the plan. It is the only thing standing between
 // the compact baseline and a silent divergence from the schema this system was
@@ -43,43 +71,17 @@ func TestCompactBaselineMatchesTheAuditedStream(t *testing.T) {
 		t.Skip("builds two full schemas in a container")
 	}
 
-	// INCOMPLETE, and skipped rather than left failing or quietly deleted.
-	//
-	// The equivalence this asserts is ALREADY PROVEN, by scripts/migrations/
-	// build-schema.sh plus the diff recorded in docs/G0-BASELINE-EQUIVALENCE.md:
-	// 22,155 lines against 22,117, every compact-only line explained as PostgreSQL's
-	// array-cast re-normalisation, the only unexplained residue being the 38 lines of
-	// the deliberately removed table, and the compact form separately shown to be a
-	// fixpoint of that rewrite. That proof used ONE instrument -- pg_dump -- with one
-	// documented normalisation.
-	//
-	// This fixture instead compares through catalogProbes, and those render a text
-	// IN-list in at least two mutually incompatible spellings:
-	//
-	//	pg_get_constraintdef : (ARRAY['a'::varchar, ...])::text[]   ('a'::varchar)::text
-	//	pg_get_viewdef       :  ARRAY['a'::varchar, ...]::text[]     'a'::varchar::text
-	//
-	// Three canonicalisation attempts each collapsed one family and broke another:
-	// targeting pg_dump's spelling left 4 view rows differing; targeting the view
-	// spelling broke 212 constraint rows and newly broke 24 index rows; dropping the
-	// cast decoration entirely fixed the views and still leaves the constraints and
-	// indexes. Widening it further would start hiding real differences, which is the
-	// one thing this fixture must not do.
-	//
-	// The remaining work is to compare through pg_dump here too, the instrument the
-	// property was proven with, rather than to keep normalising four spellings of it.
-	t.Skip("compact-baseline equivalence is proven by scripts/migrations/" +
-		"build-schema.sh; this catalog-probe form still needs a canonicalisation " +
-		"that collapses pg_get_constraintdef and pg_get_viewdef spellings together")
-
 	// Registered before any database is created so it runs last: t.Cleanup is LIFO
 	// and the per-database drops must happen while the container is alive.
 	stopPostgres := startPostgres(t)
 	t.Cleanup(stopPostgres)
 
-	// The template this clones is built by applying every current migration to an
-	// empty database — a fresh install of the compact baseline.
-	compact := testutil.NewPostgresDB(t)
+	// A fresh install of the frozen baseline, built the same way testutil builds
+	// its template — every up-migration exec'd in version order as the schema
+	// owner — but stopped at the last frozen version. See
+	// compactBaselineThroughVersion for why it stops there.
+	compact := testutil.NewEmptyPostgresDB(t)
+	applyCompactBaselineMigrations(t, compact)
 
 	audited := testutil.NewEmptyPostgresDB(t)
 	applyAuditedBaselineMigrations(t, audited)
@@ -122,12 +124,23 @@ var declaredBaselineDifferences = []string{
 	"migration:8_functions_triggers_views_constraints_grants",
 }
 
-// arrayCastPattern matches PostgreSQL's "cast the whole array" rendering of an
-// IN-list, which is what the catalog stores when a migration writes
-// `= ANY (ARRAY['a','b']::varchar[])` directly.
-// arrayLiteralPattern matches an ARRAY[...] literal, optionally wrapped in parens
-// and optionally carrying a whole-array ::text[] cast.
-var arrayLiteralPattern = regexp.MustCompile(`\(?ARRAY\[([^]]*)\](\)?::text\[\])?`)
+// wholeArrayCast matches the "cast the whole array" decoration in BOTH the
+// spellings the catalog emits, and consumes the wrapping parens only together
+// with the cast that required them.
+//
+// That last clause is the entire bug the previous rule had. It opened with an
+// unconditional `\(?`, so it ate the `(` of `ANY (ARRAY[...])` whenever no cast
+// followed — and never put it back, because the replacement always re-emitted a
+// bare `ARRAY[...]`. One side then read `ANY (ARRAY[...])` and the other
+// `ANY ARRAY[...])`, an unbalanced paren that is not a schema difference at all.
+// Here the leading `(` can only be consumed by the first alternative, which also
+// requires the `)::text[]` that closes it.
+var wholeArrayCast = regexp.MustCompile(
+	`\((ARRAY\[[^]]*\])\)::text\[\]|(ARRAY\[[^]]*\])::text\[\]`)
+
+// arrayLiteralPattern matches a bare ARRAY[...] literal. It touches no
+// surrounding punctuation.
+var arrayLiteralPattern = regexp.MustCompile(`ARRAY\[([^]]*)\]`)
 
 // elementTextCast strips the per-element ::text decoration in either spelling.
 var elementTextCast = regexp.MustCompile(`^\((.*)\)::text$|^(.*)::text$`)
@@ -140,22 +153,31 @@ var elementTextCast = regexp.MustCompile(`^\((.*)\)::text$|^(.*)::text$`)
 // `ANY ((ARRAY['a'::varchar, ...])::text[])` into a per-element cast when that
 // rendering is parsed back in. Same predicate, different spelling.
 //
-// FOUR spellings have to collapse, not two, because the catalog's own renderers
-// disagree with each other:
+// FOUR spellings have to collapse, and the divide is TWO-dimensional -- which
+// stream built the schema, crossed with which catalog renderer prints it. Measured
+// on the two live databases rather than reasoned about:
 //
-//	pg_get_constraintdef : (ARRAY['a'::varchar, ...])::text[]   ('a'::varchar)::text
-//	pg_get_viewdef       :  ARRAY['a'::varchar, ...]::text[]     'a'::varchar::text
+//	                        audited stream                 compact baseline
+//	pg_get_constraintdef   (ARRAY['a'::varchar])::text[]   ARRAY[('a'::varchar)::text]
+//	pg_get_indexdef        (ARRAY['a'::varchar])::text[]   ARRAY[('a'::varchar)::text]
+//	pg_get_viewdef          ARRAY['a'::varchar]::text[]    ARRAY['a'::varchar::text]
 //
-// Writing the rule against pg_dump's spelling alone left the 4 view rows untouched
-// while the 212 constraint rows collapsed; targeting the view spelling instead broke
-// the constraints and newly broke 24 indexes. So the canonical form drops the cast
-// DECORATION entirely and keeps the element list, which every spelling agrees on.
+// So one rule serves all three renderers after all: erase the whole-array cast
+// (both spellings), then erase the per-element cast (both spellings). What defeated
+// the three earlier attempts was not the renderers disagreeing but the paren bug
+// described on wholeArrayCast, which showed up as 212 constraint and 24 index rows
+// differing by a single unbalanced bracket.
 //
-// It is safe because it only ever rewrites inside an ARRAY[...] literal, and two
-// sides whose element lists differ still differ afterwards.
+// It is renderer-erasing and not content-erasing, which is what makes it legitimate
+// on both sides of the same probe: it only ever removes a ::text[] or ::text cast
+// decoration from inside an ARRAY[...] literal, so two sides whose element LISTS
+// differ -- in value, in count, or in order -- still differ afterwards, and a cast
+// to any type other than text is left in place to differ on.
 func canonicaliseArrayCasts(rows []string) []string {
 	canonical := make([]string, 0, len(rows))
 	for _, row := range rows {
+		// Exactly one alternative matches, so $1$2 is the surviving literal.
+		row = wholeArrayCast.ReplaceAllString(row, "$1$2")
 		canonical = append(canonical, arrayLiteralPattern.ReplaceAllStringFunc(row,
 			func(match string) string {
 				inner := arrayLiteralPattern.FindStringSubmatch(match)[1]
@@ -234,6 +256,57 @@ func assertAuditedShapeIsTheAuditedOne(t *testing.T, audited, compact *gorm.DB) 
 		t.Fatal("the compact baseline still creates blockchain_parse_errors; the " +
 			"removal G0 recorded did not happen")
 	}
+}
+
+// applyCompactBaselineMigrations applies today's up-migrations up to and including
+// compactBaselineThroughVersion, in version order, straight from the migrations
+// directory.
+//
+// It deliberately does not use testutil.NewPostgresDB: that clones a template built
+// from the WHOLE directory, which is the right thing for every other test and the
+// wrong thing here.
+func applyCompactBaselineMigrations(t *testing.T, db *gorm.DB) {
+	t.Helper()
+
+	dir := testutil.MigrationsDir(t)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read migrations dir %s: %v", dir, err)
+	}
+
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".up.sql") {
+			continue
+		}
+		version, err := migrationVersion(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if version <= compactBaselineThroughVersion {
+			names = append(names, entry.Name())
+		}
+	}
+	// A silently empty replay would compare an EMPTY database against the audited
+	// one and report every audited object as a difference, which reads as a
+	// catastrophic divergence rather than as a broken fixture.
+	if len(names) != compactBaselineThroughVersion {
+		t.Fatalf("expected %d frozen baseline up-migrations in %s, found %d: the "+
+			"baseline range is not what compactBaselineThroughVersion claims",
+			compactBaselineThroughVersion, dir, len(names))
+	}
+	sortByVersion(t, names)
+
+	for _, name := range names {
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read migration %s: %v", name, err)
+		}
+		if err := db.Exec(string(body)).Error; err != nil {
+			t.Fatalf("apply compact baseline migration %s: %v", name, err)
+		}
+	}
+	t.Logf("applied %d frozen baseline migrations from %s", len(names), dir)
 }
 
 // applyAuditedBaselineMigrations replays every up-migration the audited commit had,

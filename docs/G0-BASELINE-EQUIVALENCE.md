@@ -300,36 +300,52 @@ So the behavioural verdict is: **every behavioural test that is not pinned to an
 migration number passes against the compact schema.** The 54 are step 9's work list,
 enumerated in the commit that records this.
 
-## Step 9: started, and one part is honestly incomplete
+## Step 9: the equivalence fixture, now running
 
 `internal/schemaupgrade/compact_baseline_test.go` is the fixture step 9 asks for:
 replay the audited stream from tag `legacy-migration-baseline-v0` and require a fresh
 install of the compact baseline to be catalog-identical to it, with the declared
 differences named individually rather than filtered by a blanket rule.
 
-Its anti-vacuity guard works and was demonstrated: run against the *committed*
-(still audited) stream it refuses with "the compact baseline still creates
-blockchain_parse_errors", because both databases would then be the same schema and
-the comparison would be measuring one database twice.
+It **runs**, across all sixteen catalog probes, and it passes. It carried an
+unconditional `t.Skip` for a while; this records what was actually wrong and what
+the measurement showed, because the recorded diagnosis was mistaken.
 
-**It is currently skipped, with the reason in the code.** The equivalence it asserts
-is already proven — by `build-schema.sh` and the diff above, with the fixpoint
-control. What is unfinished is this fixture's *instrument*: `catalogProbes` render a
-text IN-list in at least two mutually incompatible spellings.
+The record said `catalogProbes` render a text IN-list in two mutually incompatible
+spellings and that three canonicalisation attempts each collapsed one family while
+breaking another. Reading the raw rows off both live databases instead of reasoning
+about them, the divide is two-dimensional — **which stream built the schema**,
+crossed with which renderer prints it:
 
 ```
-pg_get_constraintdef : (ARRAY['a'::varchar, ...])::text[]   ('a'::varchar)::text
-pg_get_viewdef       :  ARRAY['a'::varchar, ...]::text[]     'a'::varchar::text
+                       audited stream                 compact baseline
+pg_get_constraintdef   (ARRAY['a'::varchar])::text[]  ARRAY[('a'::varchar)::text]
+pg_get_indexdef        (ARRAY['a'::varchar])::text[]  ARRAY[('a'::varchar)::text]
+pg_get_viewdef          ARRAY['a'::varchar]::text[]   ARRAY['a'::varchar::text]
 ```
 
-Three canonicalisation attempts each collapsed one family and broke another:
-targeting pg_dump's spelling left 4 view rows differing; targeting the view spelling
-broke 212 constraint rows and newly broke 24 index rows; dropping the cast decoration
-entirely fixed the views and still leaves constraints and indexes. Widening further
-would begin hiding real differences, which is the one thing this fixture must not do.
+The renderers do not in fact need different rules. The 212 constraint and 24 index
+rows were failing on a **bug in the canonicalisation itself**: its pattern opened
+with an unconditional `\(?`, which ate the `(` of `ANY (ARRAY[...])` whenever no
+whole-array cast followed and never restored it. The two sides differed by one
+unbalanced bracket, not by anything in the schema. Consuming that paren only
+together with the `)::text[]` that required it collapses constraints, indexes and
+views at once — 236 rows to zero, no allowlist entry added.
 
-The remaining work is to compare through pg_dump here too — the instrument the
-property was actually proven with — rather than to keep normalising spellings of it.
+The measurement also surfaced something the skip had been hiding: the fixture was
+comparing the audited stream against **the whole migrations directory**, so
+migration 9 — the first post-baseline repair, and legitimate forward evolution —
+showed up as four divergent rows. The equivalence claim is about the *frozen
+baseline*, versions 1–8, exactly as `migrations/CHECKSUMS.txt` states it. The
+compact side is now built from that range, which is also why versions 10 and up
+need no maintenance here.
+
+Both anti-vacuity guards are demonstrated. Pointed at the audited stream in place
+of the compact one it refuses with "the compact baseline still creates
+blockchain_parse_errors". With one element of one CHECK's IN-list changed in value
+on one side, the `constraints` probe reports it — the two rows printing in the
+identical canonical spelling and differing only on the mutated value, which is the
+evidence that the canonicalisation erases renderers and not content.
 
 ## Step 9, the finding: the squash silently dropped 64 rollback refusals
 
