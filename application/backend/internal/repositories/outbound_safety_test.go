@@ -293,10 +293,10 @@ func TestTheOutboundSafetySchemaIsInstalled(t *testing.T) {
 	} {
 		var exists bool
 		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect %s after migration 8 reapply: %v", relation, err)
+			t.Fatalf("inspect %s in the installed schema: %v", relation, err)
 		}
 		if !exists {
-			t.Fatalf("relation %s missing after migration 8 reapply", relation)
+			t.Fatalf("relation %s is missing from the installed schema", relation)
 		}
 	}
 }

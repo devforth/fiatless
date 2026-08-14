@@ -317,8 +317,6 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"a prototype, so any live number here would be a new falsehood. The words 'pre-v1' and " +
 			"the file name were added on 2026-08-14 so the frame is stated rather than inferred; " +
 			"until then the hyphen spelling hid it from this guard entirely."},
-	"application/backend/internal/repositories/outbound_safety_test.go": {Numbers: []int{8, 8},
-		Why: "LIVE. Both are failure messages for a deliberate migration 8 reapply."},
 	"application/backend/internal/repositories/withdrawal_reaper_test.go": {Numbers: []int{8},
 		Why: "LIVE. The sentence is 'an intent may only be written by a worker holding a live signing " +
 			"lease (migration 8)', which is trigger signed_transaction_intents_insert_guard over " +
