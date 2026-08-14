@@ -106,8 +106,16 @@ import (
 //
 // So the only instrument is a human reading every Why against the sentence it
 // claims to justify and asking one question: DOES THIS REASON ANSWER THE
-// QUESTION THAT SENTENCE ASKS? All 71 pins were read that way on 2026-08-15.
-// 61 answered. 10 did not, in four shapes:
+// QUESTION THAT SENTENCE ASKS? Every pin in this map was read that way on
+// 2026-08-15, and ten failed it, in four shapes:
+//
+// (That sentence used to open "All 71 pins were read". It was true when
+// written and false one commit later, when a pin was removed because its file
+// stopped naming a migration -- a stale count in the very paragraph attesting
+// that stale claims had been audited. The total is gone rather than corrected,
+// for the same reason redundant_index_test.go's count was deleted rather than
+// guarded: a number nothing derives is a number that rots. "Ten failed" stays
+// because it is dated -- a fact about that audit, not about this map.)
 //
 //   - FALSE NOW (2). prove-evidence-guard.sh and baseline_teardown_test.go both
 //     justified their number by "version 8's down is the first statement of any
@@ -857,9 +865,15 @@ func looksBinary(body []byte) bool {
 // otherwise make this guard fire on something nobody can act on.
 var skippedDirectories = map[string]bool{
 	// Frozen and checksummed. A migration may not be edited once applied, so a
-	// finding here could not be corrected even if it were wrong -- and it is
-	// not: each file's role guard names only ITSELF ("migration 7 must run as
-	// fiatless_schema_owner"), which is true by construction.
+	// finding here could not be corrected even if it were wrong -- that is the
+	// reason, and it is sufficient on its own.
+	//
+	// This comment also used to claim "each file's role guard names only
+	// ITSELF", which is false: 9_….down.sql names version 8 five times and
+	// 10_….down.sql names 8, 9 and 10. Every one of those was read and every
+	// one is correct and states its own frame, so nothing here is wrong -- but
+	// a skip justified by a false premise is a skip nobody can re-check, which
+	// is how three earlier holes in this guard survived.
 	"application/backend/migrations": true,
 
 	// Dated plan snapshots. Each records what was believed on its date --
