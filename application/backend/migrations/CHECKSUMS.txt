@@ -14,7 +14,7 @@
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
 #
-# WHAT THESE EIGHT VERSIONS ARE
+# WHAT THESE NINE VERSIONS ARE
 #
 # G0 replaced the 81-version, 162-file pre-v1 stream with this compact baseline.
 # It is the END STATE of that stream, not a replay of how it got there: it was
@@ -36,7 +36,7 @@
 #
 # Read them as history. The migration that INTRODUCED a rule is at tag
 # `legacy-migration-baseline-v0`; the rule ITSELF is in this directory, in whichever
-# of the eight versions owns that object. `git show legacy-migration-baseline-v0 --
+# of the nine versions owns that object. `git show legacy-migration-baseline-v0 --
 # application/backend/migrations` is the archive.
 #
 # THE RULE
