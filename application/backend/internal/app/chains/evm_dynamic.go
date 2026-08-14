@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strings"
 	"time"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
@@ -18,23 +17,11 @@ import (
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/blockchains/ethereum"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-// legacyDynamicEVMMeta remains readable only in non-canonical testnet mode.
-// It is decoded strictly and any malformed active row still fails startup.
-type legacyDynamicEVMMeta struct {
-	ChainID        int64             `json:"chain_id"`
-	RPCURL         string            `json:"rpc_url"`
-	Variables      map[string]string `json:"variables"`
-	Slip44         uint32            `json:"slip44"`
-	NativeDecimals *int              `json:"native_decimals"`
-	Indexer        *evmIndexerMeta   `json:"indexer"`
-}
 
 type resolvedDynamicSigner struct {
 	id         string
@@ -319,7 +306,6 @@ func validateWalletNamespace(
 }
 
 func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicEVMRuntime, error) {
-	strict := c.cfg.Mode == config.ModeMainnet || c.cfg.CanonicalEnabled
 	profiles := c.deps.DynamicEVMProfiles
 	existing := c.registry.GetEVMManagers()
 	seenChainIDs := make(map[int64]struct{}, len(existing)+len(blockchains))
@@ -341,7 +327,7 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicE
 	})
 	out := make([]dynamicEVMRuntime, 0, len(sorted))
 	for _, blockchain := range sorted {
-		spec, err := c.decodeDynamicEVMSpec(blockchain, profiles, strict)
+		spec, err := c.decodeDynamicEVMSpec(blockchain, profiles)
 		if err != nil {
 			return nil, err
 		}
@@ -358,37 +344,40 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicE
 	return out, nil
 }
 
+// decodeDynamicEVMSpec admits metadata v1 and nothing else.
+//
+// There is deliberately no fallback for the pre-v1 shape. addDynamic refuses at
+// requireCanonicalEVM before this runs, so a deployment reaching here always has
+// EVM_CANONICAL_ENABLED=true, and the old `strict` disjunction
+// (mode == mainnet || CanonicalEnabled) was unconditionally true — the legacy
+// branch had already stopped being reachable in production, kept compiling, and
+// was invisible to `deadcode` because its gate was a runtime bool.
+//
+// Removing it narrows what a `blockchains.meta` row can decide: v1 names
+// deployment-owned profile IDs, so the node RPC URL, the signer secret and the
+// indexer API-key env all come from EVM_DYNAMIC_{SIGNER,NODE,INDEXER}_PROFILES_JSON
+// and are validated there. The pre-v1 shape carried a raw `rpc_url` in the row
+// itself. A row without `schema_version` now fails on the missing required
+// field, which is the right refusal and names itself.
 func (c *evmChain) decodeDynamicEVMSpec(
 	blockchain *models.Blockchain,
 	profiles *runtimeconfig.DynamicProfileCatalog,
-	strict bool,
 ) (dynamicEVMRuntime, error) {
 	if blockchain == nil || blockchain.ID == uuid.Nil || blockchain.Meta == nil {
 		return dynamicEVMRuntime{}, errors.New("active dynamic EVM blockchain requires identity and metadata")
 	}
 	raw := []byte(*blockchain.Meta)
-	versioned, err := hasDynamicEVMSchemaVersion(raw)
-	if err != nil {
-		return dynamicEVMRuntime{}, fmt.Errorf("inspect dynamic EVM metadata for %s: %w", blockchain.ID, err)
+	var meta runtimeconfig.DynamicEVMMetaV1
+	if err := decodeStrictJSON(raw, &meta); err != nil {
+		return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
 	}
-	if strict || versioned {
-		var meta runtimeconfig.DynamicEVMMetaV1
-		if err := decodeStrictJSON(raw, &meta); err != nil {
-			return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
-		}
-		if err := requireDynamicEVMFields(
-			raw, "schema_version", "environment", "chain_id", "signer_profile",
-			"node_profile", "indexer_profile", "slip44", "native_decimals",
-		); err != nil {
-			return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
-		}
-		return c.validateDynamicEVMMetaV1(blockchain, meta, profiles)
+	if err := requireDynamicEVMFields(
+		raw, "schema_version", "environment", "chain_id", "signer_profile",
+		"node_profile", "indexer_profile", "slip44", "native_decimals",
+	); err != nil {
+		return dynamicEVMRuntime{}, fmt.Errorf("decode dynamic EVM metadata v1 for %s: %w", blockchain.ID, err)
 	}
-	var legacy legacyDynamicEVMMeta
-	if err := decodeStrictJSON(raw, &legacy); err != nil {
-		return dynamicEVMRuntime{}, fmt.Errorf("decode legacy dynamic EVM metadata for %s: %w", blockchain.ID, err)
-	}
-	return c.validateLegacyDynamicEVMMeta(blockchain, legacy)
+	return c.validateDynamicEVMMetaV1(blockchain, meta, profiles)
 }
 
 func requireDynamicEVMFields(raw []byte, fields ...string) error {
@@ -402,15 +391,6 @@ func requireDynamicEVMFields(raw []byte, fields ...string) error {
 		}
 	}
 	return nil
-}
-
-func hasDynamicEVMSchemaVersion(raw []byte) (bool, error) {
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return false, err
-	}
-	_, versioned := envelope["schema_version"]
-	return versioned, nil
 }
 
 func (c *evmChain) validateDynamicEVMMetaV1(
@@ -457,53 +437,6 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 			APIKeyEnv: resolved.Indexer.APIKeyEnv, RPS: resolved.Indexer.RPS,
 			AllowPrivate: resolved.Indexer.AllowPrivate,
 		},
-	}, nil
-}
-
-func (c *evmChain) validateLegacyDynamicEVMMeta(
-	blockchain *models.Blockchain,
-	meta legacyDynamicEVMMeta,
-) (dynamicEVMRuntime, error) {
-	if err := validateDynamicIdentity(blockchain, meta.ChainID); err != nil {
-		return dynamicEVMRuntime{}, err
-	}
-	if strings.TrimSpace(c.cfg.EthereumMnemonic) == "" {
-		return dynamicEVMRuntime{}, fmt.Errorf("legacy dynamic EVM blockchain %s requires the testnet Ethereum signer", blockchain.ID)
-	}
-	if err := runtimeconfig.ValidateDynamicServiceURL(
-		meta.RPCURL, runtimeconfig.DynamicEnvironmentTestnet,
-		c.deps.DynamicEVMAllowPrivateRPC, runtimeconfig.DynamicServiceNode,
-	); err != nil {
-		return dynamicEVMRuntime{}, fmt.Errorf("legacy dynamic EVM blockchain %s node RPC endpoint is unsafe: %w", blockchain.ID, err)
-	}
-	decimals := 18
-	if meta.NativeDecimals != nil {
-		decimals = *meta.NativeDecimals
-	}
-	if decimals != dynamicEVMV1NativeDecimals {
-		return dynamicEVMRuntime{}, fmt.Errorf("legacy dynamic EVM blockchain %s requires native_decimals=18 in v1", blockchain.ID)
-	}
-	slip44 := meta.Slip44
-	if slip44 == 0 {
-		slip44 = utils.EthereumCoinType
-	}
-	indexer := evmIndexerMeta{}
-	if meta.Indexer != nil {
-		return dynamicEVMRuntime{}, fmt.Errorf("legacy dynamic EVM blockchain %s cannot select an indexer or environment secret; migrate to metadata v1 profiles", blockchain.ID)
-	}
-	if !runtimeconfig.ValidDynamicRPS(c.cfg.DynamicEVMRPS) {
-		return dynamicEVMRuntime{}, errors.New("DYNAMIC_EVM_RPS must be finite and between 0 and 100000")
-	}
-	indexer.AllowPrivate = c.deps.DynamicEVMAllowPrivateRPC
-	return dynamicEVMRuntime{
-		blockchainID: blockchain.ID, chainID: meta.ChainID,
-		provider: "legacy-" + fmt.Sprint(meta.ChainID), rpcURL: meta.RPCURL,
-		rps: c.cfg.DynamicEVMRPS, allowPrivate: c.deps.DynamicEVMAllowPrivateRPC,
-		nativeDecimals: decimals, slip44: slip44,
-		signer: resolvedDynamicSigner{
-			id: "legacy-ethereum", mnemonic: c.cfg.EthereumMnemonic, passphrase: c.cfg.EthereumPassphrase,
-		},
-		indexer: indexer,
 	}, nil
 }
 

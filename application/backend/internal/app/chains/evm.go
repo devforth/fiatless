@@ -60,15 +60,14 @@ type evmConfig struct {
 	BSCNodeUrl    string  `env:"BSC_NODE_URL"`
 	BSCRPS        float64 `env:"BSC_RPS, default=10"`
 
-	// Retained only for the non-canonical testnet legacy metadata reader. The v1
-	// profile schema owns its per-network rate in Config.DynamicEVM instead.
-	DynamicEVMRPS float64 `env:"DYNAMIC_EVM_RPS, default=10"`
-
 	// Etherscan V2 settings for the BOUNDED history lane
 	// (internal/historybackfill/evm) and the terminal-watermark verifier. The
 	// indexer is a DISCOVERY source there: it enumerates candidate transaction
 	// identities, and the node supplies every value that reaches the ledger.
-	// Dynamic chains may override these per network via blockchains.meta.indexer.
+	// A dynamic chain overrides these per network by naming an indexer_profile
+	// in blockchains.meta, which resolves against
+	// EVM_DYNAMIC_INDEXER_PROFILES_JSON — the row selects a profile, never an
+	// endpoint or a secret.
 	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
 	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
 
@@ -105,17 +104,20 @@ type evmConfig struct {
 	Sweep evmSweepConfig
 }
 
-// evmIndexerMeta is the optional blockchains.meta.indexer block a dynamic EVM
-// chain uses to name its own history indexer. It stores the NAME of the env
-// var holding the API key, never the key itself.
+// evmIndexerMeta is a dynamic EVM chain's resolved history indexer. It is not
+// decoded from blockchains.meta: the row names an indexer_profile, and
+// validateDynamicEVMMetaV1 fills this in from the matching entry of the
+// deployment-owned EVM_DYNAMIC_INDEXER_PROFILES_JSON catalog. It therefore
+// stores the NAME of the env var holding the API key — a name that catalog
+// already validated — never the key itself.
 type evmIndexerMeta struct {
-	Enabled       bool    `json:"enabled"`
-	Provider      string  `json:"provider"`
-	BaseURL       string  `json:"base_url"`
-	APIKeyEnv     string  `json:"api_key_env"`
-	Confirmations int64   `json:"confirmations"`
-	RPS           float64 `json:"rps"`
-	AllowPrivate  bool    `json:"-"`
+	Enabled       bool
+	Provider      string
+	BaseURL       string
+	APIKeyEnv     string
+	Confirmations int64
+	RPS           float64
+	AllowPrivate  bool
 }
 
 type evmChain struct {
@@ -124,9 +126,10 @@ type evmChain struct {
 	deps     Deps
 
 	// builtinChainIDs marks the config-wired chains (Ethereum/BSC), which use
-	// the global Etherscan settings; dynamic chains need meta.indexer.
+	// the global Etherscan settings; dynamic chains resolve their own indexer
+	// profile instead.
 	builtinChainIDs map[int64]bool
-	// dynamicIndexer holds the decoded meta.indexer of dynamic chains that
+	// dynamicIndexer holds the resolved indexer profile of dynamic chains that
 	// opted into sync, keyed by numeric EVM chain id.
 	dynamicIndexer map[int64]evmIndexerMeta
 	dynamicRuntime map[int64]dynamicEVMRuntime
@@ -1177,9 +1180,9 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 
 // canonicalEtherscanClient builds the bounded Etherscan V2 history client for a
 // canonical network. Built-in chains use the global Etherscan settings; dynamic
-// chains must supply blockchains.meta.indexer. The same client also backs the
-// terminal-watermark verifier. It fails closed when no API key is available so
-// canonical history can never silently no-op.
+// chains must name an indexer_profile in blockchains.meta. The same client also
+// backs the terminal-watermark verifier. It fails closed when no API key is
+// available so canonical history can never silently no-op.
 func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, error) {
 	baseURL, apiKey, rps := c.cfg.EtherscanBaseURL, c.cfg.EtherscanAPIKey, c.cfg.EtherscanRPS
 	dynamic := !c.builtinChainIDs[chainID]
@@ -1187,7 +1190,7 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 	if dynamic {
 		im, ok := c.dynamicIndexer[chainID]
 		if !ok {
-			return nil, fmt.Errorf("canonical EVM chain %d has no indexer configuration (blockchains.meta.indexer)", chainID)
+			return nil, fmt.Errorf("canonical EVM chain %d has no resolved indexer profile (blockchains.meta.indexer_profile)", chainID)
 		}
 		if im.BaseURL != "" {
 			baseURL = im.BaseURL
