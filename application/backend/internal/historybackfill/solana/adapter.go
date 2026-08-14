@@ -399,9 +399,13 @@ func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 		"deposit wallet %s has no recorded history floor, so a short "+
 			"getSignaturesForAddress page cannot be told apart from an address index "+
 			"that stops above this wallet's oldest activity; certifying it would "+
-			"claim coverage of a range nothing has read. Either let this deployment "+
-			"allocate the address, or set SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true "+
-			"to record that your provider retains the per-address index far enough back",
+			"claim coverage of a range nothing has read. Let this deployment allocate the "+
+			"address; or, on testnet only, set "+
+			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true to record that your "+
+			"provider retains the per-address index far enough back. That attestation is "+
+			"refused on mainnet — a deployment carrying it will not start — because it "+
+			"certifies coverage nothing verified, and the wallet it certifies becomes "+
+			"sweepable",
 		job.DepositWalletID))
 }
 
