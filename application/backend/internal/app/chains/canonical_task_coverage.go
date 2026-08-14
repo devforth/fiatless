@@ -54,9 +54,15 @@ func validateCanonicalTaskCoverage(
 	return nil
 }
 
-// canonicalScannerTasks are the three loops every canonical runtime schedules
-// per network. Stated once here because all four chains name them identically
-// apart from the chain segment.
+// canonicalScannerTasks are the loops every canonical runtime schedules per
+// network — the slice below is the list. Stated once here because the chains
+// name them identically apart from the chain segment.
+//
+// No count, because there were two and they disagreed. "all four chains" meant
+// the four callers of this helper; five chains name these loops, evmChain
+// spelling them inline in its own ValidateTaskSet. A reader checking whether
+// their chain was covered got the wrong answer from whichever number they
+// happened to read.
 func canonicalScannerTasks(chain, networkID string) []string {
 	return []string{
 		"canonical-" + chain + "-live-" + networkID,

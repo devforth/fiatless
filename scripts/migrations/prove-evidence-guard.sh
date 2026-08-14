@@ -14,7 +14,8 @@
 # a proof that had hardcoded 8 would have gone on passing while testing a different
 # migration's down entirely.
 #
-# A guard that never fires is decoration. This asserts all four outcomes:
+# A guard that never fires is decoration. This asserts every outcome below, and
+# the script prints one `── case N` banner per outcome as it runs:
 #
 #   1. fresh install (seeded project only)   -> down 1 SUCCEEDS
 #   2. an operator's own project row         -> down 1 REFUSED, witness=projects

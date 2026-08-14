@@ -85,4 +85,4 @@ fi
 echo "   identical to phase 1"
 
 echo
-echo "ALL FOUR PHASES PASSED for $MIGRATIONS"
+echo "ALL PHASES PASSED for $MIGRATIONS"

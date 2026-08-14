@@ -24,8 +24,8 @@ matter are silent:
 - a restore lands on a database whose schema version is behind the images that
   will be started against it.
 
-None of those is visible in exit codes or byte counts. All four are visible in
-a content digest taken before and after.
+None of those is visible in exit codes or byte counts. Every one of them is
+visible in a content digest taken before and after.
 
 ## The contract
 

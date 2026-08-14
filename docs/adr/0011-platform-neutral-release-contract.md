@@ -90,9 +90,12 @@ without its inputs, fails loudly rather than signing nothing quietly.
 - Adding a chain, a service or a secret means adding a line to the reference,
   because PC6 fails when the composition needs an input the interface never
   declared.
-- The seven checks are cheap to run and cheap to extend; each new property
-  costs one check plus one self-test mutation. A check without a mutation is
-  not finished.
+- The checks are cheap to run and cheap to extend; each new property costs one
+  check plus one self-test mutation. A check without a mutation is not
+  finished. The count is deliberately absent: this sentence said "the seven
+  checks" while `run_checks` had grown to PC8, so the number rotted inside the
+  clause promising the set would grow. `run_checks` in
+  `scripts/release/verify-production-contract.sh` is the list.
 - The verifier can only see this repository. It cannot detect a credential
   injected by a deployment pipeline, an image whose digest was swapped after
   scanning, or a database restored from an unencrypted backup. It does not

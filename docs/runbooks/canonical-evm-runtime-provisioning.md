@@ -222,9 +222,10 @@ unsafe URL syntax, bad decimal/SLIP-44/rate value, node-chain-ID mismatch, or
 manager initialization failure in any active row aborts startup before the
 dynamic registry is published. No row may be skipped to produce a partial set.
 
-Migration 1 persists an immutable, audited public custody namespace for each
-dynamic blockchain: signer-profile ID, `bip44`, SLIP-44 coin type, exact derived
-index-0 address/path, actor, reason, and timestamps. Startup preflights all
+Migration 1 creates the audited public custody namespace for each dynamic
+blockchain: signer-profile ID, `bip44`, SLIP-44 coin type, exact derived
+index-0 address/path, actor, reason, and timestamps. A database trigger rejects
+update and delete, so the binding is immutable. Startup preflights all
 active dynamic nodes and signers before admitting bindings. A testnet missing
 binding is created for the exact derived identity in one whole-set transaction;
 an existing exact row is idempotent. Wallet namespace drift, binding drift, or

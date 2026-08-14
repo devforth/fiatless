@@ -262,7 +262,15 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 		Why: "LIVE. Same three tables as ADR 0005, same migration 1. Nine of these eleven said " +
 			"migration-3, -9, -10 or -9/10 until 2026-08-14, hidden behind the same `\\s+` separator. " +
 			"This is the operator-facing file: an operator following 'inspect the migration-3 " +
-			"allowlist' reads 3_ledger_confirmations_reorg_outbox, which holds no allowlist at all."},
+			"allowlist' reads 3_ledger_confirmations_reorg_outbox, which holds no allowlist at all. " +
+			"The chain_signer_bindings reference is the CREATE at 1_networks_assets_projects_wallets.up.sql:43 " +
+			"and nothing more: this Why said only 'same migration 1' while the sentence read 'Migration 1 " +
+			"persists an IMMUTABLE ... namespace', the fourth instance of the CREATE-vs-fence conflation " +
+			"after .env.example, consoleAudit.ts and README.md, and the one nothing caught because a Why " +
+			"silent on a sentence reads exactly as green as a Why that covers it. The fence is trigger " +
+			"chain_signer_bindings_immutable over reject_chain_signer_binding_mutation, migration 8 line " +
+			"10734. The prose now splits the two and names no version for the trigger, matching the three " +
+			"earlier fixes -- an unnumbered fence is the one spelling that cannot rot."},
 
 	// --- LIVE: migration 4 owns withdrawals and outbound signing state ---
 	"application/backend/internal/repositories/nonce_state_tron_shape_test.go": {Numbers: []int{4},

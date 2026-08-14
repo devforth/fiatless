@@ -361,6 +361,22 @@ generated drop, so **all 64 disappeared, and nothing replaced them**. `migrate d
 on a funded database would have dropped every trigger, CHECK and view enforcing the
 money invariants, then the tables, without a word.
 
+Both numbers here count occurrences in the `*.down.sql` files at tag
+`legacy-migration-baseline-v0`, which is frozen, so both stay reproducible
+forever. Written out because a verifier spent a round failing to rederive 64 and
+could only reach 35 — `cannot downgrade` is the largest of three refusal verbs,
+not the only one, and the italicised message above is one representative of the
+family rather than the literal to grep:
+
+```sh
+git ls-tree -r --name-only legacy-migration-baseline-v0 -- application/backend/migrations \
+  | grep down.sql | while read -r f; do git show "legacy-migration-baseline-v0:$f"; done > /tmp/downs.sql
+grep -c 'cannot downgrade'      /tmp/downs.sql   # 35
+grep -c 'refusing to downgrade' /tmp/downs.sql   # 24
+grep -c 'refusing to drop'      /tmp/downs.sql   #  5  -> 64
+grep -c 'must run as fiatless_schema_owner' /tmp/downs.sql   # 48
+```
+
 What made it easy to miss: the *other* class of guard survived cleanly. All 48
 `must run as fiatless_schema_owner` role guards collapsed to 8 — one per compact
 version — and every compact down still refuses a non-owner. Half the guard surface
