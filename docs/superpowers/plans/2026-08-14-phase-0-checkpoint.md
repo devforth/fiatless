@@ -337,13 +337,19 @@ phase commit, and the file was last changed by `533510f` (2026-07-29).
  M AGENTS.md      ← GitNexus auto-generated stats banner
  M CLAUDE.md      ← GitNexus auto-generated stats banner
 ?? .serena/       ← local tool state, predates this phase
-?? docs/superpowers/plans/2026-08-13-v1-slop-to-testnet.md  ← the phase plan
 ```
 
 None of it is Phase 0's product, and **committing `AGENTS.md` or `CLAUDE.md` to
 turn this green would be exactly the false green this phase spent itself
 eliminating.** Both files were last committed at `733314c` (2026-07-28), before
 the phase base, and no phase commit touches either.
+
+(An earlier revision of this list also carried
+`?? docs/superpowers/plans/2026-08-13-v1-slop-to-testnet.md`. The plan is now
+tracked, by the controller's ruling, so that the citations in this checkpoint
+resolve for anyone who clones the branch — a tracked document referencing an
+untracked file is the same dangling-reference defect this phase spent itself
+removing. It is no longer part of the dirt.)
 
 Worth stating precisely, because it is sharper than "pre-existing dirt":
 the `AGENTS.md` and `CLAUDE.md` diffs are **one line each**, and that line is
