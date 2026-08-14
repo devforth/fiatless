@@ -15,7 +15,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
-	"fiatless"
+	schemahead "fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -423,11 +423,24 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 // at all -- exactly the "applied by something other than migrate" case
 // checkSchema already tolerates.
 //
-// The runtime role is granted SELECT explicitly here because no migration
-// file grants it: `migrate` creates this table outside the tracked schema, so
-// no migration source knows to name it in a GRANT. A real deployment needs
-// the same grant in place for checkSchema's own query to ever see a row
-// instead of a permissions error.
+// The runtime role is granted SELECT explicitly here so this test can
+// exercise checkSchema's query at all. Production does NOT have this grant
+// today: no migration file names schema_migrations (`migrate` creates it
+// outside the tracked schema), and nothing else in this repository's
+// provisioning grants it either. Verified on a database provisioned exactly
+// as this repo's own scripts provision one -- roles created the way
+// bootstrap-db-roles.sh creates them, `migrate up` applied as the schema
+// owner: fiatless_runtime gets "ERROR: permission denied for table
+// schema_migrations", relacl is NULL, and 83 of the other 90 public tables
+// are readable while this one is not. So today readiness fails closed with a
+// 503 on every database this repo currently knows how to build --
+// checkSchema's own query never returns a row, dirty flag or version alike.
+// A PASS in this test file proves the comparison logic is correct; it does
+// NOT prove production readiness works, because production is missing this
+// grant. Fixing that is a deploy-sequencing decision with its own security
+// dimension -- a blanket default-privilege grant would also expose
+// admin_users and five evm_sweep_* tables that are deliberately unreadable --
+// and is intentionally out of scope for this task.
 func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, dirty bool) {
 	t.Helper()
 

@@ -12,7 +12,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"gorm.io/gorm"
 
-	"fiatless"
+	schemahead "fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/applog"
 	"fiatless/internal/tasks"
