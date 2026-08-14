@@ -110,10 +110,12 @@ type Transaction struct {
 //
 // # Why the cursor is a transaction id rather than a height
 //
-// Esplora pages by `last_seen_txid`, not by block. That is why walletsync.Cursor
-// carries LastTxID: a height cursor cannot resume inside a block, and a Bitcoin
-// address can easily have more than one page of history in a single block. This
-// endpoint returns 25 rows per page and the caller stops when a page is short.
+// Esplora pages by `last_seen_txid`, not by block. That is why the caller
+// resumes on a transaction id (historybackfill/bitcoin's Discovery threads one
+// through as lastSeenTxID): a height cursor cannot resume inside a block, and a
+// Bitcoin address can easily have more than one page of history in a single
+// block. This endpoint returns 25 rows per page and the caller stops when a page
+// is short.
 //
 // The /chain/ path deliberately excludes mempool transactions. History sync must
 // only ever record confirmed money; an unconfirmed transaction that later

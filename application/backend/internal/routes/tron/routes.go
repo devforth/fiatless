@@ -15,16 +15,13 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"github.com/gorilla/mux"
 	"github.com/justinas/alice"
-	"github.com/shopspring/decimal"
 )
 
 // walletManager is the subset of *tron.WalletManager the handlers depend on.
 // Declaring it consumer-side (here, not in the tron package) keeps the contract
 // minimal and lets tests inject a fake without a live node.
 type walletManager interface {
-	GetWallet(addr string) (*tron_wallet.TronWallet, error)
 	GetMainWallet() (*tron_wallet.TronWallet, error)
-	GetWallets(excludeMainWallet bool) ([]*tron_wallet.TronWallet, error)
 }
 
 // Handler serves the Tron endpoints with explicitly injected dependencies.
@@ -47,72 +44,9 @@ func NewHandler(wallets walletManager, repos *repositories.Repositories, network
 // Register mounts the Tron subrouter on the given router.
 func (h *Handler) Register(router *mux.Router) {
 	s := router.PathPrefix("/api/v1/tron").Subrouter()
-	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
 	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
 	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetTronTokens))).Methods("GET")
 	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
-}
-
-func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetBalanceRequest)
-
-	if !request.IncludeResources && !request.IncludeTRC20 && !request.IncludeTRC10 && !request.IncludeTRX {
-		return apperr.E(apperr.Invalid, "no include parameters provided", nil)
-	}
-
-	tronAddress, err := address.NewTronAddressFromBase58(request.Address)
-	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid address", err)
-	}
-	wallet, err := h.wallets.GetWallet(tronAddress.String())
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not load wallet", err)
-	}
-
-	response := make(map[string]interface{})
-
-	if request.IncludeTRX {
-		balance, err := wallet.GetBalance()
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not get balance", err)
-		}
-		response["TRX"] = balance
-	}
-
-	// TRC-20 has no on-chain balance read here. The referenced
-	// GetBalanceOffChain does not exist; the legacy DB sum it pointed at drifts
-	// upward by cumulative gas and has no callers on purpose (see
-	// SQLTransactionRepository.GetBalance). A project's real balance comes from
-	// project_asset_postings.
-	if request.IncludeTRC20 {
-		blockchain, err := h.repos.Blockchain.GetBlockchainBySymbolAndNetwork(r.Context(), "TRX", models.BlockchainNetwork(h.network))
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not load blockchain", err)
-		}
-
-		tokens, err := h.repos.Token.GetTokensByTypeAndBlockchain(r.Context(), models.TokenTypeTRC20, blockchain.ID)
-		if err != nil {
-			return apperr.E(apperr.Internal, "could not load tokens", err)
-		}
-		trc20Balances := make(map[string]decimal.Decimal)
-		for _, token := range tokens {
-			if token.ContractAddress == nil {
-				continue
-			}
-			bal, err := h.repos.Wallet.Balance(r.Context(), wallet.GetAddress().String(), token.ID)
-			if err != nil {
-				return apperr.E(apperr.Internal, "could not get token balance", err)
-			}
-			if bal == nil {
-				trc20Balances[*token.ContractAddress] = decimal.Zero
-			} else {
-				trc20Balances[*token.ContractAddress] = *bal
-			}
-		}
-		response["TRC20"] = trc20Balances
-	}
-
-	return utils.RespondWithJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {

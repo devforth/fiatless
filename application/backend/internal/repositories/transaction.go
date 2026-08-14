@@ -107,38 +107,31 @@ func (r *SQLTransactionRepository) RecordWithdrawal(ctx context.Context, tokenID
 
 // GetBalance sums the LEGACY wallet ledger and is not a spendable balance.
 //
-// # It drifts upward, by exactly the gas the wallet has paid
+// # It now sums a table nothing writes
 //
-// It sums `amount` and never touches `fee`. walletsync.MapTransfer writes the
-// transfer value in Amount and gas in Fee, so a spending EVM or Tron wallet's
-// total here grows by its cumulative gas — money it does not have. (Bitcoin
-// happens to be correct: its Amount is a net of received minus spent, and spent
-// already includes the fee.)
+// The superseded ingestion generation — the per-chain block parsers and the
+// wallet-sync engine — was the only producer of `transactions` rows, and it was
+// deleted once canonical ingestion became the sole path (requireCanonical,
+// internal/app/chains/canonical_task_coverage.go). The three writers left in
+// this file (CreateTransaction, RecordInternalTransfer, RecordWithdrawal) have
+// no production callers either. So on a live deployment this returns
+// COALESCE(SUM(amount), 0) = 0, permanently, for every address and token.
 //
-// # Why that is not fixed by folding Fee in
-//
-// Two reasons, and both are worse than the drift:
-//
-//   - WRONG ASSET. A row carries one token_id, but an ERC-20 or TRC-20 transfer
-//     pays its fee in the NATIVE asset. Folding it in deducts a native fee from
-//     a token balance.
-//   - DUPLICATE ROWS. CreateTransaction dedupes ON CONFLICT (tx_id, token_id,
-//     to_address, amount) — `amount` is IN the conflict target, and MapTransfer's
-//     shapes were built to match what the block scanner and RecordInternalTransfer
-//     already write so a swept transfer dedupes against its existing rows.
-//     Changing what `amount` means breaks that match and records money twice.
-//
-// The real fix is a separate native-asset fee row applied consistently across
-// MapTransfer, RecordInternalTransfer and the block scanner — one change or
-// none — and it belongs to the legacy path, which mainnet no longer admits at
-// all (see requireCanonicalOnMainnet).
+// Even when the table was written the figure was wrong: it sums `amount` and
+// never touches `fee`, so a spending EVM or Tron wallet's total drifted upward
+// by its cumulative gas. Folding `fee` in would not have fixed it — a row
+// carries one token_id but an ERC-20/TRC-20 transfer pays its fee in the NATIVE
+// asset, and `amount` is inside CreateTransaction's ON CONFLICT dedup target,
+// so changing its meaning records money twice.
 //
 // # What to use instead
 //
 // The authoritative balance is project_asset_postings summed over
 // project_asset_accounts, which records fees as their own effects and is what
-// every reservation, sweep and withdrawal reads. This method has no production
-// callers and must not acquire one.
+// every reservation, sweep and withdrawal reads, and what GET /api/v1/balances
+// serves. Neither this method nor SQLWalletRepository.Balance (the same SELECT
+// over the same table) has a production caller, and neither may acquire one: a
+// silent zero reads exactly like a real answer.
 func (r *SQLTransactionRepository) GetBalance(ctx context.Context, address string, token_id string) (*decimal.Decimal, error) {
 	var balance decimal.Decimal
 	err := r.db.WithContext(ctx).Model(&models.Transaction{}).Where("to_address = ? AND token_id = ?", address, token_id).Select("COALESCE(SUM(amount), 0)").Scan(&balance).Error

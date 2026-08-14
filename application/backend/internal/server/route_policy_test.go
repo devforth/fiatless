@@ -69,8 +69,10 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// /balances and webhook delivery inspection plus replay were added.
 	// 48 after the five chain-specific /create-wallet routes were removed:
 	// they issued addresses canonical ingestion could never credit.
-	if len(apiRoutePolicies) != 48 {
-		t.Fatalf("policy count = %d, want 48", len(apiRoutePolicies))
+	// 47 after GET /tron/{address}/balance was removed: its TRC-20 half summed
+	// the legacy `transactions` table, which no longer has any writer.
+	if len(apiRoutePolicies) != 47 {
+		t.Fatalf("policy count = %d, want 47", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -224,6 +226,61 @@ func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 
 		if response.Code != http.StatusNotFound {
 			t.Errorf("POST %s status = %d, want 404; body=%s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+// TestTronBalanceRouteIsUnmountedAndUnclassified.
+//
+// GET /api/v1/tron/{address}/balance answered `include_trc20=true` by summing
+// the legacy `transactions` table through SQLWalletRepository.Balance. Deleting
+// the superseded ingestion generation removed every writer of that table
+// (tasks/tron/blocks.go, tasks/solana/transactions.go, walletsync/engine.go), so
+// the sum became a permanent COALESCE(SUM(amount), 0) = 0 for every TRC-20
+// token — returned to an authenticated ledger:read caller with a 200 and no
+// error. A zero balance is indistinguishable from a real answer, which makes it
+// worse than an endpoint that fails.
+//
+// Its other three parameters were no better: include_trc10 and
+// include_resources satisfy the handler's "at least one include" gate and are
+// then never read, so they returned 200 with an empty body. Only include_trx
+// ever did anything.
+//
+// The chain-neutral GET /api/v1/balances is the v1 balance path: it reads
+// project_asset_postings, which canonical ingestion actually writes. This test
+// fails if the route is remounted, and again if a policy is added back for one —
+// an /api/v1 route with no policy fails closed with a 500, which would read like
+// an ordinary bug rather than the return of a silently-wrong money answer.
+func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
+	if _, classified := requiredScopes(http.MethodGet, "/api/v1/tron/{address}/balance"); classified {
+		t.Error("legacy Tron balance route still has an authorization policy")
+	}
+
+	digest := sha256.Sum256([]byte("tron-balance-containment-secret"))
+	keysJSON := fmt.Sprintf(`[{"id":"tron-balance-containment","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
+	a := &app.App{
+		Config: &config.Config{
+			Mode:    config.ModeTestnet,
+			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
+		},
+		Chains: []appchains.Chain{allRouteFixtureChain{}},
+	}
+	router := newRouter(a, mainnetPublicRouteFixture{})
+
+	// A concrete request path, not the mux template above: this asserts nothing
+	// answers the URL a merchant would actually call, with and without the
+	// TRC-20 selector that produced the wrong number.
+	for _, path := range []string{
+		"/api/v1/tron/TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj/balance",
+		"/api/v1/tron/TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj/balance?include_trc20=true",
+	} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer tron-balance-containment-secret")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+
+		if response.Code != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want 404; body=%s", path, response.Code, response.Body.String())
 		}
 	}
 }

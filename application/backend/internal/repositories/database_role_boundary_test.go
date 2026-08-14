@@ -71,11 +71,22 @@ var databaseRoleAdminReadsAtMigration24 = []string{
 	"wallets",
 }
 
-// databaseRoleAdminReads is the current surface: the tables backing the
-// AdminForth resources in application/frontend/admin-app/resources. A resource
-// added without its grant is a console page that throws, and a grant added
-// without its resource widens the console's reach for nothing — this list is
-// where the two are held together.
+// databaseRoleAdminReads is the console role's ACTUAL read surface: it is
+// compared against the grants the migrations installed, so it must list every
+// granted table whether or not a resource still uses it. A resource added
+// without its grant is a console page that throws, so adding a resource means
+// adding a line here.
+//
+// It is NOT the inverse check. Two entries are grants with no AdminForth
+// resource left: `wallet_sync_cursors` (resource removed with the wallet-sync
+// engine) and `transactions` (resource removed with the legacy ingestion
+// generation that was its only writer). Both stay listed because the GRANT is
+// still installed by a frozen migration and only a new migration can REVOKE it;
+// deleting the line here would fail this test against the live catalog rather
+// than narrow the console. Nothing binds the resource directory to this list —
+// TestDatabaseRoleBoundaryMatchesAdminForthResources compares grants to this
+// static Go slice, not to the TypeScript resources[], so it cannot catch that
+// drift and will keep passing.
 var databaseRoleAdminReads = append(
 	append([]string(nil), databaseRoleAdminReadsAtMigration24...),
 	// migration 55, operator console

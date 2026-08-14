@@ -67,7 +67,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/ethereum/{chain_id}/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodPost, "/api/v1/ethereum/{chain_id}/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 
-	{http.MethodGet, "/api/v1/tron/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/tron/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/tron/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/tron/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},

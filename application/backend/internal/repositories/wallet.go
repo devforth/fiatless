@@ -66,6 +66,12 @@ func (r *SQLWalletRepository) CreateWallet(ctx context.Context, wallet *models.W
 	return wrap("create wallet", r.db.WithContext(ctx).Create(wallet).Error)
 }
 
+// Balance sums the LEGACY `transactions` ledger and has no production caller.
+// Nothing writes that table any more, so it returns 0 for every address and
+// token — see SQLTransactionRepository.GetBalance for the full account. It used
+// to back GET /api/v1/tron/{address}/balance?include_trc20=true, which was
+// removed for exactly that reason. Project balances come from
+// project_asset_postings.
 func (r *SQLWalletRepository) Balance(ctx context.Context, address string, tokenID uuid.UUID) (*decimal.Decimal, error) {
 	var balance decimal.Decimal
 	result := r.db.WithContext(ctx).Raw("SELECT COALESCE(SUM(amount), 0) as amount FROM transactions WHERE to_address = ? AND token_id = ?", address, tokenID).Scan(&balance)

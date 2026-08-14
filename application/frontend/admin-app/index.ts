@@ -5,7 +5,6 @@ import chainsResource from "./resources/chains.js";
 import blockchainsResource from "./resources/blockchains.js";
 import coinsResource from "./resources/coins.js";
 import tokensResource from "./resources/tokens.js";
-import transactionsResource from "./resources/transactions.js";
 import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import sweepingSessionsResource from "./resources/sweeping_sessions.js";
@@ -108,7 +107,6 @@ export const admin = new AdminForth({
     blockchainsResource,
     coinsResource,
     tokensResource,
-    transactionsResource,
     chainTransactionsResource,
     confirmationPolicyHeadsResource,
     sweepingSessionsResource,
@@ -132,11 +130,6 @@ export const admin = new AdminForth({
       label: "Coins",
       icon: "token:btc",
       resourceId: "coins",
-    },
-    {
-      label: "Transactions",
-      icon: "hugeicons:bitcoin-transaction",
-      resourceId: "transactions",
     },
     {
       label: "Confirmations",
