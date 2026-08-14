@@ -54,11 +54,19 @@ func newSettledSweepFixture(
 	return fixture, prepared
 }
 
-// TestEVMSweepFeeSettlementRequiresItsExactPosting proves a fee settlement can
-// only record a fee that actually happened, on the account that actually held
-// it. Each rejected case below is a way the hold could otherwise be closed
-// against money that never moved.
-func TestEVMSweepFeeSettlementRequiresItsExactPosting(t *testing.T) {
+// TestEVMSweepFeeSettlementRequiresAnActiveHold proves a fee hold can be drawn
+// down exactly once. A leg's real settlement above already consumed this
+// hold, so a second settlement against it is refused -- by
+// protect_evm_sweep_fee_settlement's hold-status guard (migrations/8_...:2545,
+// "requires an active fee reservation"), before the trigger ever reaches the
+// posting/amount check a few lines further down.
+//
+// Renamed from TestEVMSweepFeeSettlementRequiresItsExactPosting: that name
+// promised a posting/amount proof, but the second insert's fabricated
+// project_asset_posting_id (uuid.New()) is never evaluated -- the hold-status
+// guard fires first. See TestEVMSweepFeeSettlementRefusesAPostingFromADifferentAccount
+// for the posting guard.
+func TestEVMSweepFeeSettlementRequiresAnActiveHold(t *testing.T) {
 	fixture, prepared := newSettledSweepFixture(t)
 	hold := fixture.reservation
 
@@ -112,20 +120,26 @@ func TestEVMSweepFeeSettlementRequiresItsExactPosting(t *testing.T) {
 	}
 }
 
-// TestEVMSweepFeeSettlementRefusesAmountThatIsNotThePosting proves the recorded
-// amount must equal the posting it names. A settlement free to claim any amount
-// could understate what a leg spent and leave room in the hold for a sibling
-// leg that has no room left.
+// TestEVMSweepFeeSettlementRefusesAPostingFromADifferentAccount proves a fee
+// settlement cannot claim a posting belonging to a different hold's account.
 //
-// Reaching this guard specifically (rather than the earlier "hold must be
-// active" guard in TestEVMSweepFeeSettlementRequiresItsExactPosting) needs a
-// hold that is still active, which the fully-settled fixture cannot supply --
-// settlement is what consumes it. So this uses a second, independent
-// broadcast-only fixture for an active hold and cites the FIRST fixture's real,
-// already-settled posting: a posting belonging to a different hold's account
-// entirely, which the guard's account/asset/amount match rejects regardless of
-// what amount is supplied.
-func TestEVMSweepFeeSettlementRefusesAmountThatIsNotThePosting(t *testing.T) {
+// Reaching the posting guard specifically (rather than the earlier "hold must
+// be active" guard proven in TestEVMSweepFeeSettlementRequiresAnActiveHold)
+// needs a hold that is still active, which the fully-settled fixture cannot
+// supply -- settlement is what consumes it. So this uses a second,
+// independent broadcast-only fixture for an active hold and cites the FIRST
+// fixture's real, already-settled posting.
+//
+// Renamed from TestEVMSweepFeeSettlementRefusesAmountThatIsNotThePosting: the
+// guard at migrations/8_...:2565-2570 is one RAISE over five OR'd clauses, and
+// this fixture trips two of them independently -- posting_account IS DISTINCT
+// FROM hold_account (:2568, "posting" is settled's account, not fresh's) AND
+// posting_amount IS DISTINCT FROM NEW.amount (:2570, the amount+"0" below).
+// Deleting the :2570 amount clause from the trigger leaves this test passing
+// unchanged, so it does not isolate the amount check -- only the
+// account-mismatch half of the guard is proven here. See the comment on the
+// assertion below for what isolating :2570 alone would take.
+func TestEVMSweepFeeSettlementRefusesAPostingFromADifferentAccount(t *testing.T) {
 	settled, _ := newSettledSweepFixture(t)
 	posting, amount := onlyNativeFeePosting(t, settled.db, settled.account.ID)
 	if posting == uuid.Nil {
@@ -147,11 +161,27 @@ func TestEVMSweepFeeSettlementRefusesAmountThatIsNotThePosting(t *testing.T) {
 	// fresh's hold is still active and freshPrepared's execution is broadcast on
 	// that exact hold, so neither of the two earlier guards (hold status,
 	// execution/hold linkage) can be what fires -- only the posting match can,
-	// since "posting" belongs to settled's account, not fresh's.
+	// since "posting" belongs to settled's account, not fresh's. The amount+"0"
+	// above is NOT what isolates this: "posting" already fails the account
+	// clause regardless of amount, so this proves the account-mismatch half of
+	// the guard, not the amount clause specifically. Deleting the trigger's
+	// amount check (migrations/8_..._up.sql:2570,
+	// "posting_amount IS DISTINCT FROM NEW.amount") would not make this test
+	// fail.
 	if !strings.Contains(err.Error(),
 		"EVM sweep fee settlement requires the exact native-fee debit on its hold account") {
 		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
+
+	// GAP, recorded rather than fixed in this round (Task 11, fix round 1):
+	// nothing in this file isolates the amount clause (:2570) on its own. That
+	// needs a hold that is still active AND a resolvable posting sharing that
+	// hold's account/asset -- which no single-leg fixture can produce, because
+	// a network-fee posting is only created at settlement, and settlement is
+	// exactly what consumes the hold. Proving :2570 in isolation needs a
+	// two-leg fixture: leg 1 settled (so a same-account posting exists) while
+	// leg 2's hold is still active. Deliberately not built here -- it is real
+	// fixture work for its own task, not a fix-round patch.
 }
 
 // onlyNativeFeePosting returns the single network-fee debit on an account, or
