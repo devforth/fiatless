@@ -698,6 +698,20 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/WebhooksUnavailable'
+      callbacks:
+        webhookDelivery:
+          '{$request.body#/url}':
+            post:
+              summary: The signed event envelope this endpoint receives.
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema:
+                      $ref: '#/components/schemas/WebhookEvent'
+              responses:
+                '2XX':
+                  description: Any 2xx response is treated as delivered.
     get:
       operationId: listWebhookEndpoints
       tags: [Webhooks]
