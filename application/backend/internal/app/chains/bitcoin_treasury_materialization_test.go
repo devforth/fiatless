@@ -217,11 +217,16 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 // even issued, and the loser would take the already-exists path instead — the
 // same vacuous test with a longer setup.
 //
+// fragment narrows the match to the contended statement — "wallet_meta" for
+// the custody-root race, `"wallets"` (quoted, so it cannot also match
+// "deposit_wallets") for the reserved-wallet race — so a session blocked on
+// an unrelated table does not satisfy this one.
+//
 // It logs the wait event it found, so a passing run carries evidence that
 // contention HAPPENED rather than only that two goroutines finished. The
 // database is scoped to this test's own clone: pg_stat_activity is cluster-wide,
 // and another test's blocked session would otherwise satisfy this one.
-func awaitBlockedInsert(t *testing.T, db *gorm.DB) {
+func awaitBlockedInsert(t *testing.T, db *gorm.DB, fragment string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -234,19 +239,19 @@ func awaitBlockedInsert(t *testing.T, db *gorm.DB) {
 			  FROM pg_stat_activity
 			 WHERE wait_event_type = 'Lock'
 			   AND datname = current_database()
-			   AND query ILIKE '%wallet_meta%'
-		`).Row().Scan(&waiting, &waitEvent); err != nil {
+			   AND query ILIKE '%' || ? || '%'
+		`, fragment).Row().Scan(&waiting, &waitEvent); err != nil {
 			t.Fatalf("look for the blocked replica: %v", err)
 		}
 		if waiting > 0 {
-			t.Logf("contention observed: %d replica(s) parked on a wallet_meta "+
-				"lock, wait_event=%s", waiting, waitEvent)
+			t.Logf("contention observed: %d replica(s) parked on a %s "+
+				"lock, wait_event=%s", waiting, fragment, waitEvent)
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("no replica ever blocked on the custody root; the winner's row was " +
-		"not held uncommitted and this proves nothing about the losing path")
+	t.Fatalf("no replica ever blocked on %s; the winner's row was "+
+		"not held uncommitted and this proves nothing about the losing path", fragment)
 }
 
 // assertSecondCustodyRootIsRefused probes the layer that actually holds the
@@ -387,7 +392,7 @@ func raceTheBitcoinCustodyRoot(
 	started := make(chan error, 1)
 	go func() { started <- start() }()
 
-	awaitBlockedInsert(t, db)
+	awaitBlockedInsert(t, db, "wallet_meta")
 	if err := winner.Commit().Error; err != nil {
 		t.Fatalf("commit the winning replica: %v", err)
 	}
