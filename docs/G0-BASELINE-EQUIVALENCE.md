@@ -509,8 +509,9 @@ rule itself is in this directory.
 
 ## Step 10: the swap
 
-`application/backend/migrations` now holds the 16 compact files and a rewritten
-`CHECKSUMS.txt`. The audited 162 are preserved at tag `legacy-migration-baseline-v0`.
+`application/backend/migrations` now holds 20 files — the 16-file compact baseline plus
+the two repairs landed since (versions 9 and 10) — and a rewritten `CHECKSUMS.txt`. The
+audited 162 are preserved at tag `legacy-migration-baseline-v0`.
 
 The shipped files are the **fixpoint** form: `dump(install(baseline))` is byte-identical
 to the dump the baseline was generated from, so re-running the generator produces no
@@ -558,9 +559,15 @@ squashing again must re-derive it rather than cite this paragraph.
 
 An independent verifier also found this dimension was *argued* here rather than observed:
 the claim rested on the local volume not existing. Observed from a deleted volume, the
-stack does not come up — the runtime role has no SELECT on `schema_migrations`, so
-readiness serves 503 forever. That defect is older than G0 (the audited stream lacks the
-grant too) and is tracked as G8 item 13. Its four capability probes DID carry
+stack did not come up — the runtime role had no SELECT on `schema_migrations`, so
+readiness served 503 forever. That defect is older than G0 (the audited stream lacks the
+grant too) and is tracked as G8 item 13.
+
+**That is no longer true.** Migration 10 granted `fiatless_runtime` SELECT on
+`schema_migrations`. A verifier booted the real local compose from a fresh volume and
+observed `GET /readyz` → HTTP 200, `{"status":"ready"}`.
+
+Its four capability probes DID carry
 migration numbers in their operator-facing labels — "migration 89 persistent task
 health" — and those were renamed to describe the capability instead. Unlike the source
 comments, these strings are printed to an operator diagnosing an outage, and sending
@@ -574,8 +581,8 @@ audited refusals produced.
 
 ## Step 12: frozen
 
-The baseline is frozen at versions 1-8. Version 9 is the first repair on top of it and
-is already taken, so the next repair begins at version 10 — stated in
+The baseline is frozen at versions 1-8. Versions 9 and 10 are repairs on top of it and
+are already taken, so the next repair begins at version 11 — stated in
 `migrations/CHECKSUMS.txt` next to the rule it follows from, as the next free number
 rather than as a rule that ages out of date.
 
