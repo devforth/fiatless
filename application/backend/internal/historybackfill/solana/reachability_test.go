@@ -21,7 +21,7 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// defaultProjectID is seeded by migration 6.
+// defaultProjectID is seeded by migration 8.
 var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 // TestAllocatingADepositWalletCompletesItsHistory is the end-to-end reachability

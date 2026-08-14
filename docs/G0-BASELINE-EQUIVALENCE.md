@@ -257,7 +257,9 @@ missing seeded row — 774 `deposit_wallets_project_id_fkey` violations, 440 on
 `project_asset_accounts`, 326 on `withdrawals`, and 6,074 "record not found".
 
 The audited stream's entire seed set is **one row**: the deterministic default
-project `00000000-0000-0000-0000-000000000001` that migration 6 inserts, which makes
+project `00000000-0000-0000-0000-000000000001` that its `6_external_api_foundation`
+inserts — a file that exists only at tag `legacy-migration-baseline-v0`, and is not
+the `6_` in this directory today — which makes
 v1 single-tenant without hiding an implicit tenant in application code. Everything
 else in the database is created at runtime.
 
@@ -275,7 +277,7 @@ run to find, because step 8 exists.
 The row's `metadata.provisioned_by` marker names its creating migration. Its only
 consumer is that migration's own rollback, which uses it to delete just its own row;
 no application or frontend code reads it, which was checked before changing it.
-Pointing it at migration 6 — which the squash removes — would make that guarantee
+Pointing it at `6_external_api_foundation` — which the squash removes — would make that guarantee
 unmatchable, so it names version 8 instead. Seed data is otherwise byte-identical.
 
 ## Step 8: behavioural probes
@@ -498,14 +500,32 @@ failure.
 `rollback_lock_order_test.go` caught the missing session lock through its own
 `checked == 0` guard, described above.
 
-### Source comments were deliberately not rewritten
+### Source comments were deliberately not rewritten — above the boundary only
 
 About 170 comments in the Go source explain a decision by naming the pre-v1 migration
-that established the rule. Those numbers no longer resolve to a file. They were left
-alone: the rationale is still exactly right, and renumbering 170 sentences would churn
-a great deal of prose to no effect. One pointer in `migrations/CHECKSUMS.txt` makes
-them all resolvable — the migration that INTRODUCED a rule is at the legacy tag, the
-rule itself is in this directory.
+that established the rule. The waiver used to read "those numbers no longer resolve to
+a file", which is true for the pre-v1 stream's tail — it ran through version 112 — and
+**false for its first ten**: the squash re-used versions 1-10 for this compact
+baseline, so a number in that range still resolves, to a live file that is almost never
+the one the comment means.
+
+So the waiver is scoped to what it can honestly cover, matching
+`migrations/CHECKSUMS.txt`:
+
+* A number **at or above the next free version** dangles. It is left alone: the
+  rationale is still exactly right, and renumbering a dead reference into another dead
+  reference would improve nothing. Read it as history — the migration that INTRODUCED
+  the rule is at tag `legacy-migration-baseline-v0`, the rule itself is in this
+  directory, in whichever version owns that object.
+* A number **at or below the highest live version** is a bug, not history. It sends a
+  reader confidently to the WRONG migration, which is worse than a dead link, and it is
+  corrected the day it is found.
+
+The boundary is derived from disk, not hardcoded, and it moves every time a migration
+lands. `TestInRangeMigrationReferencesArePinned` in `internal/schemaupgrade` enforces
+the second bullet: every in-range reference in the repository is pinned to a
+checked-in list with the reason it is correct, so a new one fails until somebody adds
+it deliberately.
 
 ## Step 10: the swap
 

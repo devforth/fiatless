@@ -162,7 +162,9 @@ func AdmitCanonicalAsset(
 			Decimals:    admittedDecimals(normalized),
 			Identity:    normalized.Asset.IdentityJSON(),
 		})
-		// Ordered by asset_key, matching how migration 3 built revision 1. The
+		// Ordered by asset_key. No migration ever writes a revision — revision 1
+		// is the first one this same function publishes, via head.Revision+1
+		// below — so this ordering is the ONLY thing that defines it. The
 		// order is part of the bytes the content hash covers, so an unstable
 		// order would make the same asset set hash differently every time.
 		sort.Slice(entries, func(i, j int) bool {

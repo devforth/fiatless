@@ -296,12 +296,15 @@ func nativeCoinID(tx *gorm.DB, blockchainID uuid.UUID) (uuid.UUID, error) {
 // safe for tables protected by immutability triggers.
 // repairPinnedNativeAsset promotes a native asset that an upgrade left inert.
 //
-// Migration 6 backfilled chain_asset_states for every pre-existing chain_asset
-// as 'pending_validation'. createIfAbsent above leaves an existing row alone,
-// so a database that already had a native asset when it upgraded kept it
-// pending forever: no deposits, no withdrawals, in the chain's OWN currency,
-// while a fresh install of the same code worked. Nothing reported it, because
-// an inert asset looks exactly like one an operator deliberately closed.
+// The pre-v1 migration stream (preserved at tag `legacy-migration-baseline-v0`)
+// backfilled chain_asset_states for every pre-existing chain_asset as
+// 'pending_validation'. No migration in this directory does — the compact
+// baseline creates the table empty — so the rows only exist in a database that
+// ran that stream. createIfAbsent above leaves an existing row alone, so such a
+// database kept its native asset pending forever: no deposits, no withdrawals,
+// in the chain's OWN currency, while a fresh install of the same code worked.
+// Nothing reported it, because an inert asset looks exactly like one an operator
+// deliberately closed.
 //
 // The repair is narrow on purpose. Only the NATIVE asset, only from
 // 'pending_validation', and only to the state this function would have created

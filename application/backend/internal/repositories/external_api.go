@@ -35,7 +35,9 @@ const maxExternalAPIPageSize = 1000
 
 // SQLExternalAPIStore is deliberately separate from the legacy repository
 // aggregate. It owns only the v1 project-scoped read models and durable command
-// transactions introduced by migrations 3-6.
+// transactions: project_chain_transactions and its roles come from migration 2,
+// the ledger and reorg tables from migration 3, and the API key and idempotency
+// tables that gate them from migration 6.
 type SQLExternalAPIStore struct {
 	db                        *gorm.DB
 	enabledNetworkIDs         []uuid.UUID

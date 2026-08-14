@@ -700,7 +700,7 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 }
 
 // secondProjectID is a project other than the one the fixture's deposits belong
-// to. Migration 6 seeds only the default project, so this row is created by the
+// to. Migration 8 seeds only the default project, so this row is created by the
 // test that needs it.
 var secondProjectID = uuid.MustParse("00000000-0000-0000-0000-0000000000b2")
 

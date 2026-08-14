@@ -18,7 +18,7 @@ import (
 	"fiatless/internal/repositories"
 )
 
-// storeProjectID is the default project migration 6 seeds. Every public API
+// storeProjectID is the default project migration 8 seeds. Every public API
 // command is project-scoped, and the store refuses an unknown project before it
 // reaches any capability — which would pass an "it was refused" assertion while
 // proving nothing.

@@ -21,7 +21,7 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// tronProjectID is the default project migration 6 seeds. Inventing one here
+// tronProjectID is the default project migration 8 seeds. Inventing one here
 // would only trip deposit_wallets_project_id_fkey.
 var tronProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 

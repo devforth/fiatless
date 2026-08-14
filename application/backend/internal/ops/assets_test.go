@@ -189,15 +189,17 @@ func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 }
 
 // TestUpgradePinnedNativeAssetIsRepaired covers the upgrade-in-place hazard:
-// migration 6 backfilled every pre-existing asset as pending_validation, and
-// nothing ever repaired the native one — so an upgraded deployment could not
-// take a deposit in the chain's own currency, while a fresh install could.
+// the pre-v1 stream at tag `legacy-migration-baseline-v0` backfilled every
+// pre-existing asset as pending_validation, and nothing ever repaired the
+// native one — so an upgraded deployment could not take a deposit in the
+// chain's own currency, while a fresh install could. No migration in this
+// directory backfills, so the state below has to be staged by hand.
 func TestUpgradePinnedNativeAssetIsRepaired(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
 
 	nativeID := nativeAssetID(t, db, blockchainID)
-	// Reproduce exactly what migration 6 leaves behind.
+	// Reproduce exactly what that pre-v1 backfill leaves behind.
 	if err := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'awaiting_initial_validation',

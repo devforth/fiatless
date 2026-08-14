@@ -96,7 +96,9 @@ DROP_TABLES = {"blockchain_parse_errors"}
 MIGRATE_OWNED = {"schema_migrations"}
 
 # The whole seed set of the audited stream: ONE row, the deterministic default
-# project migration 6 inserted. Everything else in the database is created at
+# project its `6_external_api_foundation` inserted. That file is at tag
+# `legacy-migration-baseline-v0`; the `6_` in THIS directory is a different
+# migration entirely. Everything else in the database is created at
 # runtime. `pg_dump --schema-only` excludes data, so the first compact stream had
 # schema equality and no seed row -- and 708 tests failed on *_project_id_fkey and
 # "record not found". That is why the plan says schema equality without behavioural
@@ -106,7 +108,8 @@ MIGRATE_OWNED = {"schema_migrations"}
 # rate_limit_per_minute come from column defaults, so a fresh install stamps its own
 # clock rather than replaying the clock of the build this baseline was derived from.
 #
-# The provenance marker names THIS version rather than migration 6. Nothing in the
+# The provenance marker names THIS version rather than `6_external_api_foundation`.
+# Nothing in the
 # application reads it -- only the migration's own down, to delete just its own row
 # -- so a marker naming a migration that no longer exists would make that guarantee
 # unmatchable. This is a declared data difference from the audited stream.

@@ -118,8 +118,9 @@ var declaredBaselineDifferences = []string{
 
 	// The default project's provenance marker names its creating migration. Its only
 	// consumer is that migration's own rollback, which uses it to delete just its
-	// own row, so a marker naming the removed migration 6 would make that guarantee
-	// unmatchable. Nothing in the application reads it.
+	// own row, so a marker naming the removed `6_external_api_foundation` — the
+	// audited stream's file, not the `6_` in this directory — would make that
+	// guarantee unmatchable. Nothing in the application reads it.
 	"migration:6_external_api_foundation",
 	"migration:8_functions_triggers_views_constraints_grants",
 }

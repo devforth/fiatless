@@ -48,7 +48,7 @@ import (
 // each family is driven through the states a replica can actually be in, and the
 // ADMITTED direction is asserted first and for every family.
 
-// admissionProjectID is the default project migration 6 seeds. Every public API
+// admissionProjectID is the default project migration 8 seeds. Every public API
 // command is project-scoped.
 var admissionProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 

@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// defaultProjectID is the project migration 6 seeds.
+// defaultProjectID is the project migration 8 seeds.
 var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 // tronReorgFixture is a settled native Tron withdrawal: the smallest complete
