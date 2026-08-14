@@ -171,10 +171,17 @@ func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("persist verified scanner heads: %v", err)
 	}
-	if err := fixture.db.Model(&models.ChainSyncCheckpoint{}).
+	err := fixture.db.Model(&models.ChainSyncCheckpoint{}).
 		Where("id = ?", fixture.checkpointID).
-		Update("safe_position", 121).Error; err == nil {
+		Update("safe_position", 121).Error
+	if err == nil {
 		t.Fatal("safe head ahead of observed head unexpectedly succeeded")
+	}
+	// Every other clause of this compound CHECK was just satisfied by the update
+	// immediately above (observed_hash, safe_hash, node_heads_observed_at, ...),
+	// so only the safe_position <= observed_position clause can be violated here.
+	if got := postgresConstraint(err); got != "ck_chain_sync_checkpoints_heads" {
+		t.Fatalf("safe-ahead-of-observed was refused by %q, want ck_chain_sync_checkpoints_heads: %v", got, err)
 	}
 	if err := fixture.db.Model(&models.ChainSyncCheckpoint{}).
 		Where("id = ?", fixture.checkpointID).Updates(map[string]any{
@@ -222,6 +229,8 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&invalidConflict).Error; err == nil {
 		t.Fatal("conflict with identical digests unexpectedly succeeded")
+	} else if got := postgresConstraint(err); got != "chain_ingest_conflicts_check1" {
+		t.Fatalf("identical-digest conflict was refused by %q, want chain_ingest_conflicts_check1: %v", got, err)
 	}
 	conflict := invalidConflict
 	conflict.ID = uuid.New()

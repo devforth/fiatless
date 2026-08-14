@@ -41,5 +41,12 @@ func TestEVMSweepReservationMigration25RejectsReleaseAfterSessionCancellation(t 
 		}
 		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 	})
-	requireMigration25Code(t, err, "23514", "release after session cancellation")
+	// terminal_at is one second after session_cancelled_at, so this is
+	// specifically the released-hold-vs-session-evidence clause inside
+	// assert_evm_sweep_reservation_consistency, not the sibling "must release
+	// holds and terminalize items atomically" message a minute earlier in the
+	// same function -- both are SQLSTATE 23514, so the class alone conflates them.
+	requireMigration25Message(t, err,
+		"EVM sweep fee hold lifecycle conflicts with item/session evidence",
+		"release after session cancellation")
 }

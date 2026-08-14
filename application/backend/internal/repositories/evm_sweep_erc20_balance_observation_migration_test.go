@@ -100,37 +100,39 @@ func TestEVMSweepERC20BalanceObservationMigrationRejectsAddressAndAssetShape(t *
 		mutate     func(*models.EVMSweepERC20BalanceObservation)
 	}{
 		{
-			name: "zero source",
+			name: "zero source", constraint: "ck_evm_sweep_erc20_balance_observations_source_address_shape",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.SourceAddress = "0x0000000000000000000000000000000000000000"
 			},
 		},
 		{
-			name: "uppercase source",
+			name: "uppercase source", constraint: "ck_evm_sweep_erc20_balance_observations_source_address_shape",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.SourceAddress = strings.ToUpper(candidate.SourceAddress)
 			},
 		},
 		{
-			name: "zero contract",
+			name:       "zero contract",
+			constraint: "ck_evm_sweep_erc20_balance_observations_token_contract_address_",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.TokenContractAddress = "0x0000000000000000000000000000000000000000"
 			},
 		},
 		{
-			name: "uppercase contract",
+			name:       "uppercase contract",
+			constraint: "ck_evm_sweep_erc20_balance_observations_token_contract_address_",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.TokenContractAddress = strings.ToUpper(candidate.TokenContractAddress)
 			},
 		},
 		{
-			name: "zero block hash",
+			name: "zero block hash", constraint: "evm_sweep_erc20_balance_observations_block_hash_check",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.BlockHash = "0x" + strings.Repeat("0", 64)
 			},
 		},
 		{
-			name: "invalid provider",
+			name: "invalid provider", constraint: "evm_sweep_erc20_balance_observations_provider_check",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.Provider = "Primary RPC"
 			},

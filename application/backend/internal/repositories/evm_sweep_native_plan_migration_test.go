@@ -198,12 +198,12 @@ func TestEVMSweepNativePlanMigrationEnforcesIdentityAndImmutability(t *testing.T
 
 	err = fixture.db.Model(&models.EVMSweepNativePlan{}).
 		Where("id = ?", plan.ID).Update("fee_provider", "other-rpc").Error
-	if code := postgresCode(err); code != "55000" {
-		t.Fatalf("native plan update error = %T %v (SQLSTATE %q)", err, err, code)
+	if err == nil || !strings.Contains(err.Error(), "EVM sweep native plans are immutable") {
+		t.Fatalf("native plan update error = %T %v, want the immutability refusal", err, err)
 	}
 	err = fixture.db.Delete(&models.EVMSweepNativePlan{}, "id = ?", plan.ID).Error
-	if code := postgresCode(err); code != "55000" {
-		t.Fatalf("native plan delete error = %T %v (SQLSTATE %q)", err, err, code)
+	if err == nil || !strings.Contains(err.Error(), "EVM sweep native plans are immutable") {
+		t.Fatalf("native plan delete error = %T %v, want the immutability refusal", err, err)
 	}
 
 	var count int64

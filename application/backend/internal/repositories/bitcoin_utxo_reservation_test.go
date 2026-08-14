@@ -233,6 +233,14 @@ func TestASpentCoinCannotComeBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("a spent coin was returned to available")
 	}
+	// protect_bitcoin_utxo_lifecycle's status-transition allowlist (checked
+	// before its later, more specific "cannot be un-spent" guard) already
+	// excludes spent->available, so that generic message is what actually fires
+	// here -- not the identity/value-immutability branch above it, and not some
+	// unrelated failure the bare err != nil check could not tell apart.
+	if !strings.Contains(err.Error(), "invalid bitcoin UTXO status transition spent -> available") {
+		t.Fatalf("update was refused for the wrong reason: %v", err)
+	}
 }
 
 // TestAReservationCannotOutliveItsCoins covers the release barrier.
@@ -452,8 +460,16 @@ func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 		"truncated":     "0x" + strings.Repeat("ab", 31),
 		"the zero hash": "0x" + strings.Repeat("00", 32),
 	} {
-		if err := fixture.insertUTXO(txid, 0, 1000); err == nil {
+		err := fixture.insertUTXO(txid, 0, 1000)
+		if err == nil {
 			t.Fatalf("a %s txid was accepted", name)
+		}
+		// ck_bitcoin_utxos_txid is the one constraint covering every malformed
+		// spelling in this table (format and the reserved zero hash alike), so
+		// naming it here is what tells this apart from, say, a coincidental
+		// uniqueness collision on a still-fresh, never-inserted txid.
+		if got := postgresConstraint(err); got != "ck_bitcoin_utxos_txid" {
+			t.Fatalf("a %s txid was refused by %q, want ck_bitcoin_utxos_txid: %v", name, got, err)
 		}
 	}
 	if err := fixture.insertUTXO("0x"+bare, 0, 1000); err != nil {

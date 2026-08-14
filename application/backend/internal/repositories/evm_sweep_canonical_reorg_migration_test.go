@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"strings"
 	"testing"
 
 	"fiatless/internal/testutil"
@@ -91,5 +92,14 @@ func TestEVMSweepReorgMigration30RejectsUnbackedCase(t *testing.T) {
 		uuid.New(), uuid.New(), uuid.New(), uuid.New()).Error
 	if err == nil {
 		t.Fatal("a canonical reorg case with no settled leg was accepted")
+	}
+	// The BEFORE INSERT trigger validate_new_evm_sweep_canonical_reorg_case runs
+	// before any FK is checked, and its first lookup is exactly this case: no
+	// evm_sweep_leg_executions row matches the (fabricated) leg execution id, so
+	// this must be the "requires a settled leg execution" refusal specifically --
+	// not some other guard in the same trigger, and not an FK violation that
+	// never reached application logic at all.
+	if !strings.Contains(err.Error(), "EVM sweep canonical reorg case requires a settled leg execution") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }

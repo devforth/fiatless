@@ -88,6 +88,15 @@ func TestEVMSweepSettlementMigration28LinkRejectsForeignEvidence(t *testing.T) {
 	if err == nil {
 		t.Fatal("link insert must be refused for a non-broadcast execution")
 	}
+	// validate_new_evm_sweep_transaction_link checks the signed intent hash and
+	// the execution's addresses before it ever reaches execution_status, and both
+	// of those pass here (the fixture's own real execution and intent are cited),
+	// so the only way this insert can fail is the status guard itself -- proving
+	// the refusal is the non-broadcast rule and not, say, the random
+	// chain_transaction_id never being reached or an FK on it firing first.
+	if !strings.Contains(err.Error(), "only a broadcast EVM sweep execution can be linked") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
+	}
 }
 
 func migration28ColumnExists(t *testing.T, db *gorm.DB, table, column string) bool {

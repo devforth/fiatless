@@ -132,8 +132,9 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 	unknownObservation.ID = uuid.New()
 	unknownObservation.ERC20BalanceObservationID = uuid.New()
 	err := fixture.db.Omit(clause.Associations).Create(&unknownObservation).Error
-	if code := postgresCode(err); code != "23503" {
-		t.Fatalf("unknown observation error = %T %v (SQLSTATE %q)", err, err, code)
+	if got := postgresConstraint(err); got != "fk_evm_sweep_erc20_plans_observation" {
+		t.Fatalf("unknown observation error = %T %v (constraint %q), want fk_evm_sweep_erc20_plans_observation",
+			err, err, got)
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&valid).Error; err != nil {
 		t.Fatalf("create valid ERC-20 plan: %v", err)
@@ -206,8 +207,9 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 	missingDependency.ID = uuid.New()
 	missingDependency.DependsOnLegID = uuidPointer(uuid.New())
 	err := fixture.db.Omit(clause.Associations).Create(&missingDependency).Error
-	if code := postgresCode(err); code != "23503" {
-		t.Fatalf("unknown leg dependency error = %T %v (SQLSTATE %q)", err, err, code)
+	if got := postgresConstraint(err); got != "fk_evm_sweep_erc20_plan_legs_dependency" {
+		t.Fatalf("unknown leg dependency error = %T %v (constraint %q), want fk_evm_sweep_erc20_plan_legs_dependency",
+			err, err, got)
 	}
 
 	if err := fixture.db.Omit(clause.Associations).Create(&topUp).Error; err != nil {
@@ -239,16 +241,29 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 			"two plan identity fences", err, err, postgresConstraint(err))
 	}
 
-	for operation, err := range map[string]error{
-		"update leg": fixture.db.Model(&models.EVMSweepERC20PlanLeg{}).
+	// Legs and plans are separate tables with separate immutability triggers and
+	// separate messages, so the expectation is keyed the same way the operations
+	// are: getting this wrong (e.g. a leg update actually going through, or
+	// landing on the plan's trigger instead of its own) would still leave every
+	// map entry with SOME non-nil, SQLSTATE-55000 error and a class-only
+	// assertion would never notice.
+	for operation, want := range map[string]struct {
+		err  error
+		want string
+	}{
+		"update leg": {fixture.db.Model(&models.EVMSweepERC20PlanLeg{}).
 			Where("id = ?", transfer.ID).Update("fee_provider", "other-rpc").Error,
-		"delete leg": fixture.db.Delete(&models.EVMSweepERC20PlanLeg{}, "id = ?", transfer.ID).Error,
-		"update plan": fixture.db.Model(&models.EVMSweepERC20Plan{}).
+			"EVM sweep ERC-20 plan legs are immutable"},
+		"delete leg": {fixture.db.Delete(&models.EVMSweepERC20PlanLeg{}, "id = ?", transfer.ID).Error,
+			"EVM sweep ERC-20 plan legs are immutable"},
+		"update plan": {fixture.db.Model(&models.EVMSweepERC20Plan{}).
 			Where("id = ?", plan.ID).Update("fee_policy", "fast").Error,
-		"delete plan": fixture.db.Delete(&models.EVMSweepERC20Plan{}, "id = ?", plan.ID).Error,
+			"EVM sweep ERC-20 plans are immutable"},
+		"delete plan": {fixture.db.Delete(&models.EVMSweepERC20Plan{}, "id = ?", plan.ID).Error,
+			"EVM sweep ERC-20 plans are immutable"},
 	} {
-		if code := postgresCode(err); code != "55000" {
-			t.Fatalf("ERC-20 plan %s error = %T %v (SQLSTATE %q)", operation, err, err, code)
+		if want.err == nil || !strings.Contains(want.err.Error(), want.want) {
+			t.Fatalf("ERC-20 plan %s error = %T %v, want %q", operation, want.err, want.err, want.want)
 		}
 	}
 }

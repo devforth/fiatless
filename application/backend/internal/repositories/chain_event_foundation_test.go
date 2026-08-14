@@ -209,6 +209,8 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		Metadata:          datatypes.JSON([]byte(`{}`)),
 	}).Error; err == nil {
 		t.Fatal("indexer replay with duplicate canonical event key unexpectedly succeeded")
+	} else if got := postgresConstraint(err); got != "uq_chain_events_blockchain_key" {
+		t.Fatalf("duplicate event key was refused by %q, want uq_chain_events_blockchain_key: %v", got, err)
 	}
 
 	if err := db.Omit(clause.Associations).Create(&models.ChainEffect{
@@ -225,6 +227,10 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		Metadata:     datatypes.JSON([]byte(`{}`)),
 	}).Error; err == nil {
 		t.Fatal("duplicate canonical effect key unexpectedly succeeded")
+	} else if got := postgresConstraint(err); got != "uq_chain_effects_event_key" {
+		// EffectIndex differs (1 vs 0) so uq_chain_effects_event_index cannot be
+		// what fires; only the (event_id, effect_key) identity can be.
+		t.Fatalf("duplicate effect key was refused by %q, want uq_chain_effects_event_key: %v", got, err)
 	}
 
 	var checkpoint models.ChainSyncCheckpoint
@@ -282,6 +288,9 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 	}).Error
 	if err == nil {
 		t.Fatal("second canonical block at one position unexpectedly succeeded")
+	}
+	if got := postgresConstraint(err); got != "uq_chain_blocks_canonical_position" {
+		t.Fatalf("second canonical block was refused by %q, want uq_chain_blocks_canonical_position: %v", got, err)
 	}
 
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{

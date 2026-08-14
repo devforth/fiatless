@@ -109,7 +109,9 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Code(t, err, "23514", "reserved item without hold")
+		requireMigration25Message(t, err,
+			"reserved EVM sweep item and active fee hold must exist together",
+			"reserved item without hold")
 	})
 
 	t.Run("active hold requires reserved item", func(t *testing.T) {
@@ -120,7 +122,9 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Code(t, err, "23514", "active hold without reserved item")
+		requireMigration25Message(t, err,
+			"reserved EVM sweep item and active fee hold must exist together",
+			"active hold without reserved item")
 	})
 
 	t.Run("partial cancellation is rejected", func(t *testing.T) {
@@ -143,7 +147,9 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Code(t, err, "23514", "partial cancellation")
+		requireMigration25Message(t, err,
+			"cancelled EVM sweep session must release holds and terminalize items atomically",
+			"partial cancellation")
 	})
 
 	t.Run("terminal evidence is immutable", func(t *testing.T) {
@@ -159,23 +165,32 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		for operation, err := range map[string]error{
-			"session mutation": fixture.db.Exec(`
+		// Three different tables, three different immutability triggers, three
+		// different messages -- a class-only check would not notice a mutation
+		// on the wrong table's guard (or no guard at all, if the assertion
+		// silently accepted any 55000 from anywhere in the transaction).
+		for operation, want := range map[string]struct {
+			err  error
+			want string
+		}{
+			"session mutation": {fixture.db.Exec(`
 				UPDATE evm_sweep_sessions SET created_by = 'changed' WHERE id = ?
-			`, fixture.item.SessionID).Error,
-			"item mutation": fixture.db.Exec(`
+			`, fixture.item.SessionID).Error, "terminal EVM sweep sessions are immutable"},
+			"item mutation": {fixture.db.Exec(`
 				UPDATE evm_sweep_items SET metadata = '{"changed":true}' WHERE id = ?
-			`, fixture.item.ID).Error,
-			"reservation mutation": fixture.db.Exec(`
+			`, fixture.item.ID).Error, "terminal EVM sweep items are immutable"},
+			"reservation mutation": {fixture.db.Exec(`
 				UPDATE evm_sweep_fee_reservations
 				   SET updated_at = updated_at + interval '1 microsecond'
 				 WHERE id = ?
-			`, fixture.reservation.ID).Error,
-			"reservation delete": fixture.db.Exec(`
+			`, fixture.reservation.ID).Error, "terminal EVM sweep fee reservations are immutable"},
+			"reservation delete": {fixture.db.Exec(`
 				DELETE FROM evm_sweep_fee_reservations WHERE id = ?
-			`, fixture.reservation.ID).Error,
+			`, fixture.reservation.ID).Error, "EVM sweep fee reservations cannot be deleted"},
 		} {
-			requireMigration25Code(t, err, "55000", operation)
+			if want.err == nil || !strings.Contains(want.err.Error(), want.want) {
+				t.Fatalf("%s error = %T %v, want %q", operation, want.err, want.err, want.want)
+			}
 		}
 	})
 }
@@ -190,7 +205,13 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
 		)
-		requireMigration25Code(t, err, "23514", "wrong native maximum fee")
+		// This is the immediate validate_new_evm_sweep_fee_reservation trigger,
+		// not the deferred assert_evm_sweep_reservation_consistency check below --
+		// it finds a plan at this exact (valid) generation but the reservation's
+		// amount does not equal that plan's maximum_fee_atomic.
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation amount does not match exact plan maximum",
+			"wrong native maximum fee")
 
 		wrongGeneration := fixture.reservation
 		wrongGeneration.ID, wrongGeneration.ReservationToken = uuid.New(), uuid.New()
@@ -198,7 +219,12 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		err = reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongGeneration,
 		)
-		requireMigration25Code(t, err, "23514", "wrong native plan generation")
+		// A generation that matches no plan row at all makes the trigger's own
+		// provenance SELECT return NOT FOUND before it ever reaches the amount
+		// comparison -- a different message from the amount-mismatch case above.
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation native plan provenance is invalid",
+			"wrong native plan generation")
 
 		if err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -218,7 +244,9 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
 		)
-		requireMigration25Code(t, err, "23514", "wrong ERC-20 aggregate fee")
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation amount does not match exact plan maximum",
+			"wrong ERC-20 aggregate fee")
 
 		wrongGeneration := fixture.reservation
 		wrongGeneration.ID, wrongGeneration.ReservationToken = uuid.New(), uuid.New()
@@ -226,7 +254,9 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		err = reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongGeneration,
 		)
-		requireMigration25Code(t, err, "23514", "wrong ERC-20 plan generation")
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation ERC-20 plan provenance is invalid",
+			"wrong ERC-20 plan generation")
 
 		if err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -267,7 +297,9 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 		quoteStartedAt := plan.PlannedAt.Add(-time.Second)
 		plan.FeeQuoteStartedAt = &quoteStartedAt
 		err := fixture.db.Omit(clause.Associations).Create(&plan).Error
-		requireMigration25Code(t, err, "23514", "newer native plan after reservation")
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation provenance conflicts with its plan",
+			"newer native plan after reservation")
 	})
 
 	t.Run("newer ERC-20 generation", func(t *testing.T) {
@@ -294,7 +326,9 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 		quoteStartedAt := plan.PlannedAt.Add(-time.Second)
 		plan.FeeQuoteStartedAt = &quoteStartedAt
 		err := fixture.db.Omit(clause.Associations).Create(&plan).Error
-		requireMigration25Code(t, err, "23514", "newer ERC-20 plan after reservation")
+		requireMigration25Message(t, err,
+			"EVM sweep fee reservation provenance conflicts with its plan",
+			"newer ERC-20 plan after reservation")
 	})
 
 	t.Run("late ERC-20 leg source", func(t *testing.T) {
@@ -402,7 +436,9 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 			"0.000005", fence, owner,
 		)
 		err := fixture.db.Omit(clause.Associations).Create(&reservation).Error
-		requireMigration25Code(t, err, "23514", "withdrawal after sweep oversubscription")
+		requireMigration25Message(t, err,
+			"insufficient confirmed project asset balance for reservation",
+			"withdrawal after sweep oversubscription")
 	})
 
 	t.Run("withdrawal then sweep cannot oversubscribe", func(t *testing.T) {
@@ -414,7 +450,9 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 		err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		)
-		requireMigration25Code(t, err, "23514", "sweep after withdrawal oversubscription")
+		requireMigration25Message(t, err,
+			"insufficient confirmed project asset balance for reservation",
+			"sweep after withdrawal oversubscription")
 		var status string
 		if scanErr := fixture.db.Raw(`
 			SELECT status FROM evm_sweep_items WHERE id = ?
@@ -1189,6 +1227,19 @@ func requireMigration25Code(t *testing.T, err error, code, operation string) {
 	t.Helper()
 	if err == nil || postgresCode(err) != code {
 		t.Fatalf("%s error = %T %v, want SQLSTATE %s", operation, err, err, code)
+	}
+}
+
+// requireMigration25Message is requireMigration25Code's sibling for the sites
+// where the refusal comes from a trigger's RAISE EXCEPTION rather than a named
+// CHECK constraint: assert_evm_sweep_reservation_consistency and its callers
+// have only four distinct messages between them, all SQLSTATE 23514, so the
+// class alone cannot tell which of the four fired -- or tell any of them apart
+// from any other 23514 elsewhere in the schema.
+func requireMigration25Message(t *testing.T, err error, message, operation string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), message) {
+		t.Fatalf("%s error = %T %v, want message %q", operation, err, err, message)
 	}
 }
 

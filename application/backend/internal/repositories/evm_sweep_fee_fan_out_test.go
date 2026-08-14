@@ -2,6 +2,7 @@ package repositories_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"fiatless/internal/confirmationworker"
@@ -93,6 +94,14 @@ func TestEVMSweepFeeSettlementRequiresItsExactPosting(t *testing.T) {
 	if err == nil {
 		t.Fatal("a leg recorded a second fee settlement")
 	}
+	// protect_evm_sweep_fee_settlement checks the hold's status before it ever
+	// looks at project_asset_posting_id, and the real settlement above already
+	// consumed this hold -- so this must be the "hold no longer active" refusal,
+	// not an FK violation on the fabricated posting id that the trigger never
+	// gets far enough to evaluate.
+	if !strings.Contains(err.Error(), "EVM sweep fee settlement requires an active fee reservation") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
+	}
 
 	// The hold is terminal now, so it can acquire no further fees at all.
 	if got := sweepScalar(t, fixture.db, `
@@ -107,27 +116,41 @@ func TestEVMSweepFeeSettlementRequiresItsExactPosting(t *testing.T) {
 // amount must equal the posting it names. A settlement free to claim any amount
 // could understate what a leg spent and leave room in the hold for a sibling
 // leg that has no room left.
+//
+// Reaching this guard specifically (rather than the earlier "hold must be
+// active" guard in TestEVMSweepFeeSettlementRequiresItsExactPosting) needs a
+// hold that is still active, which the fully-settled fixture cannot supply --
+// settlement is what consumes it. So this uses a second, independent
+// broadcast-only fixture for an active hold and cites the FIRST fixture's real,
+// already-settled posting: a posting belonging to a different hold's account
+// entirely, which the guard's account/asset/amount match rejects regardless of
+// what amount is supplied.
 func TestEVMSweepFeeSettlementRefusesAmountThatIsNotThePosting(t *testing.T) {
-	fixture, _ := newSettledSweepFixture(t)
-
-	posting, amount := onlyNativeFeePosting(t, fixture.db, fixture.account.ID)
+	settled, _ := newSettledSweepFixture(t)
+	posting, amount := onlyNativeFeePosting(t, settled.db, settled.account.ID)
 	if posting == uuid.Nil {
 		t.Fatal("the settled sweep wrote no network fee posting")
 	}
 
-	// A fresh execution row is not available here, so target the guard itself:
-	// the posting is already claimed, and the amount is wrong. Either alone is
-	// fatal, which is the point — the guard has no permissive combination.
-	err := fixture.db.Exec(`
+	fresh, freshPrepared := seedBroadcastSweep(t)
+	err := fresh.db.Exec(`
 		INSERT INTO evm_sweep_fee_settlements (
 			id, fee_reservation_id, evm_sweep_leg_execution_id,
 			project_asset_posting_id, project_id, blockchain_id, amount,
 			settled_by, settled_at, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, 'test', now(), now())
-	`, uuid.New(), fixture.reservation.ID, uuid.New(), posting,
-		fixture.item.ProjectID, fixture.asset.BlockchainID, amount+"0").Error
+	`, uuid.New(), fresh.reservation.ID, freshPrepared.ExecutionID, posting,
+		fresh.item.ProjectID, fresh.asset.BlockchainID, amount+"0").Error
 	if err == nil {
-		t.Fatal("a fee settlement recorded an amount its posting does not support")
+		t.Fatal("a fee settlement recorded against a posting it does not support")
+	}
+	// fresh's hold is still active and freshPrepared's execution is broadcast on
+	// that exact hold, so neither of the two earlier guards (hold status,
+	// execution/hold linkage) can be what fires -- only the posting match can,
+	// since "posting" belongs to settled's account, not fresh's.
+	if !strings.Contains(err.Error(),
+		"EVM sweep fee settlement requires the exact native-fee debit on its hold account") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }
 

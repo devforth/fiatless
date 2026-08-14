@@ -148,6 +148,8 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 		 WHERE blockchain_id = ? AND revision = 1
 	`, fixture.blockchainID).Error; err == nil {
 		t.Fatal("a published allowlist revision was mutable")
+	} else if !strings.Contains(err.Error(), "asset allowlist revisions are immutable") {
+		t.Fatalf("update was refused for the wrong reason: %v", err)
 	}
 }
 

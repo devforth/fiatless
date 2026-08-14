@@ -302,6 +302,14 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("a self-payment was accepted")
 	}
+	// xrplSource is a well-formed r-address, so the destination-format half of
+	// this compound CHECK is satisfied by construction; only the source<>
+	// destination half can be failing, which is what makes naming the
+	// constraint here still identify this specific rule despite the CHECK
+	// covering two conditions at once.
+	if got := postgresConstraint(err); got != "xrpl_transaction_intents_check" {
+		t.Fatalf("self-payment was refused by %q, want xrpl_transaction_intents_check: %v", got, err)
+	}
 }
 
 // ingestThrough records that this deployment has read the XRPL ledger through

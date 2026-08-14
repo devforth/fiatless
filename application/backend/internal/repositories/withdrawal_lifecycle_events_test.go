@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -193,8 +194,12 @@ func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
 		}
 		return errAbandonLifecycleTransition
 	})
-	if err == nil {
-		t.Fatal("the transition was expected to roll back")
+	// Checking identity (not just err != nil) matters here specifically: the
+	// UPDATE runs first inside the callback, so a real failure in that statement
+	// would also make err non-nil and this test would pass while never having
+	// exercised the deliberate-rollback path it claims to.
+	if !errors.Is(err, errAbandonLifecycleTransition) {
+		t.Fatalf("transaction error = %v, want errAbandonLifecycleTransition", err)
 	}
 
 	if got := withdrawalStatus(t, db, withdrawalID); got != "queued" {

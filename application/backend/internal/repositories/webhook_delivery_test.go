@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -310,5 +311,13 @@ func TestWebhookDeliveryIsolatesProjects(t *testing.T) {
 		fixture.endpoint.ID, foreignProject).Error
 	if err == nil {
 		t.Fatal("a cross-project webhook delivery was accepted")
+	}
+	// validate_new_webhook_delivery checks the event's own project before it
+	// checks the endpoint's, and the event above belongs to the original
+	// project, not foreignProject -- so this must be the event-project mismatch
+	// specifically, not, say, the composite FK on (endpoint_id, project_id)
+	// (which the trigger never lets the row reach) or the endpoint check below.
+	if !strings.Contains(err.Error(), "webhook delivery must belong to its event project") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }
