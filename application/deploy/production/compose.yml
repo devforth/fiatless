@@ -54,7 +54,6 @@ services:
       - -path=/migrations
       - -database=${FIATLESS_MIGRATION_DATABASE_URL:?supply the schema-owner DSN with sslmode=verify-full}
       - down
-      - -limit
       - ${FIATLESS_ROLLBACK_STEPS:?supply the exact number of migrations to reverse}
     volumes:
       - ${FIATLESS_MIGRATIONS_DIR:?supply the migrations directory shipped with the pinned images}:/migrations:ro

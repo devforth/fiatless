@@ -12,6 +12,7 @@
 #   PC5  mainnet transport admission is declared for ingress and every provider
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
 #   PC7  the restore contract exists and is wired to something that runs it
+#   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
 #
 # It reads files. It opens no network connection, needs no credential, starts
 # no container and touches no deployment. Everything it inspects is in this
@@ -473,6 +474,63 @@ check_restore_contract() {
     note PC7 "the restore evidence contract exists and is reachable from both the fixture and the runbook" "$entered"
 }
 
+# ---------------------------------------------------------------------------
+# PC8 — the rollback job renders an argv golang-migrate can parse
+# ---------------------------------------------------------------------------
+# The property that matters is the argv golang-migrate's CLI receives, and that
+# argv only exists after ${...} interpolation runs. Reading the YAML text is
+# not enough to see this: 'down', '-limit', '1' is a perfectly well-formed
+# three-item list, and golang-migrate v4.18.3's down subcommand only rejects
+# -limit once it tries to parse that argv. So this is the one check in this
+# file that shells out, to the same `docker compose ... config` an operator's
+# own rollback command resolves through.
+check_rollback_argv() {
+    local entered=$FAILURES
+    require_file PC8 "$PROD_COMPOSE" || return
+    require_file PC8 "$FIXTURE_ENV" || return
+
+    local rendered status
+    rendered=$(docker compose --env-file "$FIXTURE_ENV" --profile rollback -f "$PROD_COMPOSE" config --format json 2>&1)
+    status=$?
+    if [[ $status -ne 0 ]]; then
+        fail PC8 "rendering the rollback profile failed, so the operator's 'docker compose --profile
+     rollback run --rm migrate-down' would fail before golang-migrate ever runs:
+$(printf '%s\n' "$rendered" | sed 's/^/     /')"
+        return
+    fi
+
+    local command_json jq_status
+    command_json=$(printf '%s' "$rendered" | jq -ce '.services["migrate-down"].command // empty' 2>&1)
+    jq_status=$?
+    if [[ $jq_status -ne 0 || -z $command_json ]]; then
+        fail PC8 "the rendered composition has no migrate-down command array to check"
+        return
+    fi
+
+    local count path_arg db_arg down_arg step_arg
+    count=$(printf '%s' "$command_json" | jq 'length')
+    path_arg=$(printf '%s' "$command_json" | jq -r '.[0] // empty')
+    db_arg=$(printf '%s' "$command_json" | jq -r '.[1] // empty')
+    down_arg=$(printf '%s' "$command_json" | jq -r '.[2] // empty')
+    step_arg=$(printf '%s' "$command_json" | jq -r '.[3] // empty')
+
+    if [[ $count -ne 4 ]]; then
+        fail PC8 "migrate-down's rendered command is $command_json ($count element(s)). golang-migrate
+     v4.18.3's down subcommand takes exactly [-path=..., -database=..., down, <count>] -- a
+     positional count or -all, never a -limit flag"
+    elif [[ $path_arg != -path=/migrations ]]; then
+        fail PC8 "migrate-down's first argument is '$path_arg', not -path=/migrations"
+    elif [[ $db_arg != -database=* ]]; then
+        fail PC8 "migrate-down's second argument is '$db_arg', not a -database=<dsn>"
+    elif [[ $down_arg != down ]]; then
+        fail PC8 "migrate-down's third argument is '$down_arg', not the literal down subcommand"
+    elif ! [[ $step_arg =~ ^[1-9][0-9]*$ ]]; then
+        fail PC8 "migrate-down's fourth argument is '$step_arg', not a positive integer step count"
+    fi
+
+    note PC8 "the rendered rollback argv is exactly [-path=..., -database=..., down, <positive integer>]" "$entered"
+}
+
 run_checks() {
     check_migration_manifest
     check_image_hardening
@@ -481,6 +539,7 @@ run_checks() {
     check_transport_admission
     check_deploy_contract
     check_restore_contract
+    check_rollback_argv
 
     if [[ $FAILURES -gt 0 ]]; then
         printf '\n%d production contract check(s) failed.\n' "$FAILURES" >&2
@@ -543,6 +602,11 @@ self_test() {
         "PC6|the api stops waiting for the migration job|sed -i '0,/service_completed_successfully/s//service_started/' application/deploy/production/compose.yml"
         "PC6|the composition requires an undocumented input|sed -i 's|restart: unless-stopped|user: \${FIATLESS_UNDOCUMENTED:?nope}|' application/deploy/production/compose.yml"
         "PC7|the restore contract query is deleted|rm -f application/deploy/restore/restore-contract.sql"
+        "PC8|the rollback command keeps -limit|sed -i '/^      - down\$/a\      - -limit' application/deploy/production/compose.yml"
+        "PC8|the rollback step count is missing|sed -i '/\${FIATLESS_ROLLBACK_STEPS:?[^}]*}/d' application/deploy/production/compose.yml"
+        "PC8|the rollback step count is zero|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|0|' application/deploy/production/compose.yml"
+        "PC8|the rollback step count is negative|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|-3|' application/deploy/production/compose.yml"
+        "PC8|the rollback step count is not an integer|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|abc|' application/deploy/production/compose.yml"
     )
 
     local entry
