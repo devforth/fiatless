@@ -516,6 +516,59 @@ argument for it did not, and the corrected version is what the commit records.
 `.env.example` entry stated in as many words that they existed only for the
 legacy reader, so both went.
 
+### What removing the Tron balance route costs
+
+Recorded because it is a real subtraction, not only a lie removed. **Tron is now
+the only chain without a per-address balance route**, and the route's
+`include_trx` half was a working live-node read — the one of its four parameters
+that did something. Nothing consumed it (no OpenAPI path, no console call, no
+script, no test), and DoD section 2 puts legacy chain-specific money routes
+outside v1, so the removal stands. But if an operator was using it ad hoc, that
+use is gone and the replacement is not equivalent: `GET /api/v1/balances` reports
+a **project's** custody from `project_asset_postings`, not an arbitrary address's
+on-chain balance. Owner decision (e) is where the asymmetry gets resolved in
+either direction.
+
+### Fix round 1 — a live break the removal caused, and the class behind it
+
+The `transactions` screen's removal left `api/sweepingFlow.ts:90` calling
+`admin.resource("transactions")`, which AdminForth **throws** on for an
+unregistered id (`Resource with id '…' not found`,
+`node_modules/adminforth/dist/index.js:791-793`). Reachable: the sweeping
+session show page injects `@@/SweepingSessionFlow.vue`, that component fetches
+`/sweeping_session_flow`, and the lookup is guarded only by `txIds.length` —
+`sweeps.transaction_id` is `NOT NULL` (migration 5), so any session with a sweep
+row reaches it. Proven by invoking the real handler against a stub that mimics
+AdminForth's throw: `HANDLER THREW: Resource with id 'transactions' not found`.
+
+**Removed the flow rather than repairing it**, on evidence:
+
+- Every money field the panel displays — amount, fee, tx_id, to_address — comes
+  from `transactions`. Repairing it yields a money-flow screen reporting `0` for
+  every sweep: the same false capability, relocated from an API route to the
+  console.
+- `sweeping_sessions` and `sweeps` have no Go reference at all, so the panel's
+  own two tables are permanently empty too, and were before this phase.
+- The show page IS the panel (`sweeping_sessions.ts` hides every column from
+  `show` deliberately), so keeping the resource without the panel means either a
+  blank page or building a new screen for an empty table.
+
+Gone: `api/sweepingFlow.ts`, `custom/SweepingSessionFlow.vue`,
+`resources/sweeping_sessions.ts`, `resources/sweeps.ts` and their registrations.
+`api/sweeping.ts`'s containment guard (the legacy sweeping API registers
+nothing) is untouched and still tested.
+
+**The class, which is the transferable part.** AdminForth addresses resources by
+*string id*; `tsc` cannot type a string, and the existing console test only
+asserted registration-time behaviour, so neither check could see it. The
+rationale for the original removal enumerated *imports* when the idiom is string
+ids — the same over-narrow enumeration this task caught in the dispatch's writer
+list, made by the same person a day later. `api/resourceIds.test.ts` now scans
+every `.ts`/`.vue` under the console for `resource("…")` and `resourceId: "…"`
+and fails on any id with no registered resource. Restoring the broken file makes
+it red and names all three dangling ids. A repo-wide sweep found **no other**
+dangling string id.
+
 ### Task 16's gate evidence
 
 Run at `23f74d6`. This is the task-level backend gate, not a re-run of all
@@ -616,16 +669,26 @@ both modes and asserts **which** rule refused it; removing
    which entries have no resource, and why they cannot be deleted from it.
 
 7. **The legacy `transactions` ledger has no reader and no writer, and still
-   exists.** After Task 16 the table, `SQLTransactionRepository` (7 methods) and
-   `SQLWalletRepository.Balance` are all reachable only from tests. They were
-   left in place deliberately, on the same reasoning as item 3: the harm was the
-   live route and the operator screen, both now gone, and a repository method is
-   only reachable by someone writing new Go against a doc comment that now says
-   in the first line that it returns 0. Removing the table needs a version-10
-   migration; removing the Go would orphan
-   `transaction_ledger_test.go`/`transaction_dedup_test.go`, whose subject is
-   the same legacy semantics. This is a single coherent cleanup for whichever
-   task next writes a migration, not six separate ones.
+   exists — and it is not alone.** After Task 16 the table,
+   `SQLTransactionRepository` (7 methods) and `SQLWalletRepository.Balance` are
+   all reachable only from tests. They were left in place deliberately, on the
+   same reasoning as item 3: the harm was the live route and the operator
+   screen, both now gone, and a repository method is only reachable by someone
+   writing new Go against a doc comment that now says in the first line that it
+   returns 0. Removing the table needs a version-10 migration; removing the Go
+   would orphan `transaction_ledger_test.go`/`transaction_dedup_test.go`, whose
+   subject is the same legacy semantics.
+
+   Task 16's fix round found the same shape twice more. `models.SweepingSession`
+   and `models.Sweep` have **no Go reference at all** — not a writer, not a
+   reader, not a test — at HEAD *and* at `ab15757`, so `sweeping_sessions` and
+   `sweeps` are writer-less and were so before this phase. Their console screens
+   are now removed (see Task 16 below); the tables and their migration-8 grants
+   remain. So the standing cleanup is: **four tables** (`transactions`,
+   `sweeping_sessions`, `sweeps`, `wallet_sync_cursors`), their Go models and
+   repositories, and four `databaseRoleAdminReads` grants — one coherent unit for
+   whichever task next writes a migration, not eight separate ones. `utxos` is a
+   fifth, but it still has a live reader; see owner decision (e).
 
 8. **A regression got through fourteen task reviews and was found only by the
    whole-branch review.** Task 14 audited all five chain route groups — but only
@@ -815,6 +878,12 @@ claiming more than they prove:
   reviews because the one audit that walked all five chain route groups asked
   only about `create-wallet`. Found by the final whole-branch review, fixed in
   Task 16, disclosed here rather than folded in quietly.
+- **It does not claim the fix for that regression was itself clean.** Removing
+  the `transactions` console screen left a live page throwing on a dangling
+  string resource id, caught by review one round later. The rationale for the
+  removal had enumerated *imports* when the AdminForth idiom is string ids —
+  the same over-narrow enumeration this task had just caught in the dispatch's
+  own writer list. Two consecutive findings in this task have that shape.
 - **It does not claim the phase's own process held.** A controller ruling made
   during Task 3 — retire `legacyDynamicEVMMeta` — was never carried into the
   dispatch meant to execute it, and was executed ten tasks late only because a
