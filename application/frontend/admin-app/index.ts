@@ -99,7 +99,7 @@ export const admin = new AdminForth({
   // presenting a screen for a table that can never receive a row. The table
   // itself is intentionally left in place: nothing reads or writes it, so it
   // costs nothing, and a clean drop needs a version-10 migration (CHECKSUMS.txt
-  // entry, lock ordering, a down that faithfully recreates 14 columns) that
+  // entry, lock ordering, a down that faithfully recreates 17 columns) that
   // isn't worth writing on its own. Drop it as a one-line addition whenever the
   // next migration is written anyway.
   resources: [
