@@ -374,7 +374,34 @@ func (c *solanaChain) buildSweepWorker(
 // always has one. That matters because the absence is invisible: without this
 // lane every deposit wallet stays at history_sync_status = 'pending' forever and
 // any future consolidation lane silently claims nothing.
+//
+// # The retention attestation is refused on mainnet
+//
+// SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED lets an imported wallet's walk
+// be certified on the operator's say-so rather than a per-wallet floor — see
+// historybackfill/solana.Adapter.requireTrustworthyFloor. verifyLedgerFloor,
+// which still runs on every such walk's terminal page, says in its own doc
+// comment what that attestation does NOT establish: "the residual risk is a
+// wallet marked 'completed' whose oldest deposits were never indexed" by the
+// node that answered. On testnet that is an acceptable operator judgment call,
+// and the only way an imported wallet is ever certified there. On mainnet a
+// wallet wrongly marked complete becomes sweepable — 'completed' is the status
+// every sweep query requires — while carrying deposits nothing ever enumerated,
+// which is customer money. So this checks first, before this function does
+// anything else, the same way this module refuses SOLANA_SWEEP_ENABLED and
+// SOLANA_OUTBOUND_ENABLED on mainnet. See G1 in docs/V1-DEFINITION-OF-DONE.md.
 func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
+	if c.cfg.HistoryAddressIndexRetentionAttested && c.cfg.Mode == config.ModeMainnet {
+		return errors.New(
+			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet: " +
+				"it certifies an imported wallet's history from the operator's attestation " +
+				"instead of a per-wallet floor, and verifyLedgerFloor cannot prove " +
+				"getSignaturesForAddress enumerated the whole range -- its own doc comment " +
+				"concedes the residual risk is a wallet marked 'completed' whose oldest " +
+				"deposits were never indexed, and 'completed' is the status every sweep " +
+				"query requires; mainnet Solana history always demands a provable floor, " +
+				"see G1 in docs/V1-DEFINITION-OF-DONE.md")
+	}
 	snapshot, err := solanaruntimeassets.Load(ctx, c.deps.DB, networkID)
 	if err != nil {
 		return fmt.Errorf("load canonical Solana assets for history: %w", err)

@@ -291,7 +291,7 @@ func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
 	// Attested, so the imported-wallet refusal passes and this test gets the
 	// failure it is actually about: the node's BLOCK store not reaching the range.
 	// The two are different questions and this one asserts the second.
-	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, true)
+	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, true)
 	return task, walletID,
 		func() { ledgerFloor.Store(500_000_000) }, func() { ledgerFloor.Store(0) }
 }
@@ -443,15 +443,20 @@ func composedSolanaHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, true)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, true)
 	return task, walletID
 }
 
 // composedSolanaHistoryOnNode also hands back the node's block-store floor, so a
 // test can make the RPC unable to serve the wallet's range and get the adapter's
 // real refusal rather than a hand-written failure row.
+//
+// mode is a parameter (rather than hardcoded testnet) so a test can compose the
+// SAME configuration under config.ModeMainnet and get the real mainnet-retention
+// containment in composeHistory instead of a hand-written stand-in for it — see
+// TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet.
 func composedSolanaHistoryOnNode(
-	t *testing.T, db *gorm.DB, attestRetention bool,
+	t *testing.T, db *gorm.DB, mode config.Mode, attestRetention bool,
 ) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
 	t.Helper()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
@@ -479,7 +484,7 @@ func composedSolanaHistoryOnNode(
 
 	chain := &solanaChain{
 		cfg: solanaConfig{
-			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
+			Mode: mode, NodeUrl: node.URL, RPS: 50,
 			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
 			History: historybackfill.DefaultConfig(),
 			// These wallets are IMPORTED — pre-cutover addresses this deployment
@@ -1031,7 +1036,7 @@ func composedTronHistoryClaiming(
 // assumption. Unset, the honest answer is the refusal below.
 func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, false)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, false)
 
 	ctx := context.Background()
 	var lastErr error
@@ -1060,4 +1065,50 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 			"retryable answer leaves the wallet cycling instead of reaching an operator",
 			deposit.HistorySyncFailureRetryable)
 	}
+}
+
+// TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet is the mainnet
+// containment G1 in docs/V1-DEFINITION-OF-DONE.md calls for.
+//
+// TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation above already
+// shows the honest default: an imported wallet with no attestation is refused.
+// SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED is the operator's way past
+// that refusal, and requireTrustworthyFloor accepts it in place of a proof —
+// verifyLedgerFloor's own doc comment concedes it cannot show
+// getSignaturesForAddress enumerated the whole range, only that the node's BLOCK
+// store reaches far enough. "The residual risk is a wallet marked 'completed'
+// whose oldest deposits were never indexed."
+//
+// That is an acceptable operator judgment call on testnet — it is the only way
+// an imported wallet is ever certified there. On mainnet a wallet wrongly marked
+// complete becomes sweepable, because 'completed' is the status every sweep
+// query requires, while carrying deposits nothing ever enumerated: customer
+// money. So composeHistory refuses the attestation outright on mainnet, the same
+// way this module refuses SOLANA_SWEEP_ENABLED and SOLANA_OUTBOUND_ENABLED there.
+func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
+	mainnet := &solanaChain{cfg: solanaConfig{
+		Mode: config.ModeMainnet, HistoryAddressIndexRetentionAttested: true,
+	}}
+	err := mainnet.composeHistory(context.Background(), uuid.New())
+	if err == nil {
+		t.Fatal("mainnet Solana history composed with the retention attestation set")
+	}
+	for _, required := range []string{
+		"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet",
+		"verifyLedgerFloor",
+		"V1-DEFINITION-OF-DONE.md",
+	} {
+		if !strings.Contains(err.Error(), required) {
+			t.Fatalf("the mainnet refusal does not mention %q: %v", required, err)
+		}
+	}
+
+	// The unattested mainnet path is what makes this non-vacuous. Nothing else in
+	// composeHistory is mode-conditional, so with the SAME mode and a real
+	// database it must compose exactly as it does on testnet — not merely fail
+	// differently. A guard that fired on Mode alone, forgetting the attestation
+	// half, would strand every mainnet Solana deployment with no history lane at
+	// all, silently, because this lane has no on/off switch to reveal it.
+	db := testutil.NewPostgresDB(t)
+	composedSolanaHistoryOnNode(t, db, config.ModeMainnet, false)
 }
