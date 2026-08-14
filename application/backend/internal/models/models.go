@@ -165,35 +165,6 @@ type Transaction struct {
 	UpdatedAt time.Time
 }
 
-// WalletSyncCursor remembers how far the wallet history sync engine
-// (internal/walletsync) has consumed one provider stream for one wallet — and,
-// for token streams, one token contract. The ledger stays in Transaction; a
-// cursor row is engine-internal resume state: position, last error, and when
-// the wallet's initial backfill finished. Which position fields are used
-// depends on the stream: EVM streams advance by block number, Tron streams by
-// block timestamp, signature/marker-paginated chains by tx id or page token.
-type WalletSyncCursor struct {
-	ID                  uuid.UUID `gorm:"type:uuid;primary_key"`
-	Provider            string
-	Stream              string
-	BlockchainID        uuid.UUID  `gorm:"type:uuid"`
-	Blockchain          Blockchain `gorm:"foreignKey:BlockchainID"`
-	WalletID            *uuid.UUID `gorm:"type:uuid"`
-	WalletAddress       string
-	TokenID             *uuid.UUID `gorm:"type:uuid"`
-	Token               *Token     `gorm:"foreignKey:TokenID"`
-	TokenContract       *string
-	LastBlockNumber     *int64
-	LastBlockTimestamp  *int64
-	LastTxID            *string
-	LastPageToken       *string
-	BackfillCompletedAt *time.Time
-	LastSyncedAt        *time.Time
-	LastError           *string
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-}
-
 type SweepingSessionStatus string
 
 const (

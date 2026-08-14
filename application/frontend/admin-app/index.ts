@@ -12,7 +12,6 @@ import sweepingSessionsResource from "./resources/sweeping_sessions.js";
 import sweepsResource from "./resources/sweeps.js";
 import walletsResource from "./resources/wallets.js";
 import walletMetaResource from "./resources/wallet_meta.js";
-import walletSyncCursorsResource from "./resources/wallet_sync_cursors.js";
 import withdrawalsResource from "./resources/withdrawals.js";
 import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
@@ -94,6 +93,15 @@ export const admin = new AdminForth({
       url: runtimeConfig.databaseUrl,
     },
   ],
+  // No wallet_sync_cursors resource here: internal/walletsync (the engine that
+  // wrote it) was deleted, and the table has had no writer since -- Task 13
+  // removed this resource and the Go repository rather than leave the console
+  // presenting a screen for a table that can never receive a row. The table
+  // itself is intentionally left in place: nothing reads or writes it, so it
+  // costs nothing, and a clean drop needs a version-10 migration (CHECKSUMS.txt
+  // entry, lock ordering, a down that faithfully recreates 14 columns) that
+  // isn't worth writing on its own. Drop it as a one-line addition whenever the
+  // next migration is written anyway.
   resources: [
     usersResource,
     chainsResource,
@@ -107,7 +115,6 @@ export const admin = new AdminForth({
     sweepsResource,
     walletsResource,
     walletMetaResource,
-    walletSyncCursorsResource,
     withdrawalsResource,
     depositWalletsResource,
     chainSyncCheckpointsResource,
@@ -150,11 +157,6 @@ export const admin = new AdminForth({
       label: "Wallets",
       icon: "flowbite:wallet-solid",
       resourceId: "wallets",
-    },
-    {
-      label: "Wallet Sync",
-      icon: "hugeicons:refresh",
-      resourceId: "wallet_sync_cursors",
     },
     {
       label: "Withdrawals",
