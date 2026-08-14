@@ -15,6 +15,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -320,6 +321,133 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		}
 	})
 
+}
+
+// TestReadinessSchemaVersionMustMatchTheShippedHead is the version half of the
+// schema check. The four capability probes prove the SHAPE this binary needs
+// is present; they say nothing about a database sitting on a version number
+// this binary never shipped. A database one migration behind, one ahead, or
+// from a different stream entirely passed readiness before this test existed
+// -- and would keep passing under an operator's stale FIATLESS_MIGRATIONS_DIR
+// bind mount (application/deploy/production/compose.yml), since that mount,
+// not the pinned image, is what `migrate` actually applies from.
+//
+// Each arm only rewrites the recorded version in schema_migrations -- the
+// real applied schema underneath is always the one testutil migrates to, so
+// what is under test is the comparison itself, not a physically downgraded
+// database.
+func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
+	cleanup, err := testutil.StartSharedPostgres()
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	defer cleanup()
+
+	t.Run("a database recorded at the shipped head is ready", func(t *testing.T) {
+		ownerDB := testutil.NewPostgresDB(t)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version, false)
+		runtimeDB := openRuntimeDatabase(t, ownerDB)
+		router, _ := readinessFixture(t, runtimeDB)
+
+		report, code := getReadiness(t, router)
+		if code != http.StatusOK || report.Status != readinessReady {
+			t.Fatalf("a database at the shipped head %d was not ready: %d %+v", schemahead.Version, code, report)
+		}
+	})
+
+	t.Run("a database recorded one version behind the shipped head is not ready", func(t *testing.T) {
+		ownerDB := testutil.NewPostgresDB(t)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version-1, false)
+		runtimeDB := openRuntimeDatabase(t, ownerDB)
+		router, _ := readinessFixture(t, runtimeDB)
+
+		report, code := getReadiness(t, router)
+		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
+			t.Fatalf("a database behind the shipped head still accepted traffic: %d %+v", code, report)
+		}
+		detail := checkDetail(report, "schema")
+		if !strings.Contains(detail, "behind") {
+			t.Fatalf("schema check did not name a version mismatch: %q", detail)
+		}
+		if strings.Contains(detail, "ahead") || strings.Contains(detail, "dirty") {
+			t.Fatalf("behind-arm failure is not distinguishable from ahead/dirty: %q", detail)
+		}
+	})
+
+	t.Run("a database recorded one version ahead of the shipped head is not ready", func(t *testing.T) {
+		ownerDB := testutil.NewPostgresDB(t)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version+1, false)
+		runtimeDB := openRuntimeDatabase(t, ownerDB)
+		router, _ := readinessFixture(t, runtimeDB)
+
+		report, code := getReadiness(t, router)
+		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
+			t.Fatalf("a database ahead of the shipped head still accepted traffic: %d %+v", code, report)
+		}
+		detail := checkDetail(report, "schema")
+		if !strings.Contains(detail, "ahead") {
+			t.Fatalf("schema check did not name a version mismatch: %q", detail)
+		}
+		if strings.Contains(detail, "behind") || strings.Contains(detail, "dirty") {
+			t.Fatalf("ahead-arm failure is not distinguishable from behind/dirty: %q", detail)
+		}
+	})
+
+	// Not the version half at all -- proves the new comparison did not shadow
+	// or blend into the pre-existing dirty check it sits next to.
+	t.Run("a dirty migration stream at the shipped head is not ready", func(t *testing.T) {
+		ownerDB := testutil.NewPostgresDB(t)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version, true)
+		runtimeDB := openRuntimeDatabase(t, ownerDB)
+		router, _ := readinessFixture(t, runtimeDB)
+
+		report, code := getReadiness(t, router)
+		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
+			t.Fatalf("a dirty migration stream still accepted traffic: %d %+v", code, report)
+		}
+		detail := checkDetail(report, "schema")
+		if !strings.Contains(detail, "dirty") {
+			t.Fatalf("schema check did not name the dirty stream: %q", detail)
+		}
+		if strings.Contains(detail, "behind") || strings.Contains(detail, "ahead") {
+			t.Fatalf("dirty-arm failure is not distinguishable from a version mismatch: %q", detail)
+		}
+	})
+}
+
+// installSchemaMigrationsRow reproduces what `migrate` leaves behind: a
+// schema_migrations table holding exactly the row a binary would see after
+// migrating to version (or stopping mid-upgrade at it, if dirty). The test
+// harness applies migration files directly rather than through `migrate`
+// (see testutil's applyMigrations), so without this the table does not exist
+// at all -- exactly the "applied by something other than migrate" case
+// checkSchema already tolerates.
+//
+// The runtime role is granted SELECT explicitly here because no migration
+// file grants it: `migrate` creates this table outside the tracked schema, so
+// no migration source knows to name it in a GRANT. A real deployment needs
+// the same grant in place for checkSchema's own query to ever see a row
+// instead of a permissions error.
+func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, dirty bool) {
+	t.Helper()
+
+	if err := ownerDB.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
+		version BIGINT NOT NULL PRIMARY KEY,
+		dirty BOOLEAN NOT NULL
+	)`).Error; err != nil {
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	if err := ownerDB.Exec(
+		"GRANT SELECT ON public.schema_migrations TO " + testutil.PostgresRuntimeRole,
+	).Error; err != nil {
+		t.Fatalf("grant schema_migrations to runtime role: %v", err)
+	}
+	if err := ownerDB.Exec(
+		`INSERT INTO public.schema_migrations (version, dirty) VALUES (?, ?)`,
+		version, dirty,
+	).Error; err != nil {
+		t.Fatalf("record schema_migrations row: %v", err)
+	}
 }
 
 // readinessFixture schedules one recurring task through the real

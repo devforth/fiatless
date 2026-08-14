@@ -12,6 +12,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"gorm.io/gorm"
 
+	"fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/applog"
 	"fiatless/internal/tasks"
@@ -26,8 +27,9 @@ import (
 // that actually decide whether this process is serving:
 //
 //	database    — the pool answers.
-//	schema      — the contracts this binary compiles against exist, and the
-//	              migration stream is not stopped half-applied.
+//	schema      — the contracts this binary compiles against exist, the
+//	              migration stream is not stopped half-applied, and its
+//	              recorded version is the one this binary was built from.
 //	tasks       — every recurring lane this process scheduled is heart-beating
 //	              into task_health, has not been failing every cycle, and is not
 //	              wedged inside a run past its own timeout.
@@ -172,6 +174,15 @@ func (p *readinessProbe) checkDatabase(ctx context.Context) readinessCheckResult
 	return readinessCheckResult{Name: "database", Status: checkOK}
 }
 
+// schemaMigrationsRow is one row of golang-migrate's own bookkeeping table.
+// It holds exactly one row in every real deployment; scanned as a slice
+// because the query below runs only after confirming the table exists, and
+// this code must not assume a row is in it.
+type schemaMigrationsRow struct {
+	Version uint64 `gorm:"column:version"`
+	Dirty   bool   `gorm:"column:dirty"`
+}
+
 func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 	for _, capability := range requiredSchemaCapabilities {
 		var rows int
@@ -180,9 +191,14 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 			return logAndFail("schema", capability.name+" is missing", err)
 		}
 	}
-	// golang-migrate marks the stream dirty when a migration failed part-way.
-	// Serving from a half-applied schema is how one version number ends up
-	// meaning two different databases.
+	// golang-migrate marks the stream dirty when a migration failed part-way,
+	// and records the version it last completed. Serving from a half-applied
+	// schema, or a whole version behind or ahead of the one this binary was
+	// built from, is how one version number ends up meaning two different
+	// databases -- schemahead.Version is embedded from the same migration
+	// source that shipped in this image, not read from a path an operator
+	// could point somewhere else (see application/deploy/production/compose.yml,
+	// where `migrate` applies from a bind-mounted directory, not the image).
 	//
 	// The catalog is asked first because the table is absent when the schema
 	// was applied by something other than `migrate` — tests do exactly that —
@@ -197,17 +213,30 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 		return logAndFail("schema", "the migration stream state is unreadable", err)
 	}
 	if trackedMigrations > 0 {
-		var dirty []bool
+		var applied []schemaMigrationsRow
 		if err := p.db.WithContext(ctx).Raw(
-			`SELECT dirty FROM public.schema_migrations`,
-		).Scan(&dirty).Error; err != nil {
+			`SELECT version, dirty FROM public.schema_migrations`,
+		).Scan(&applied).Error; err != nil {
 			return logAndFail("schema", "the migration stream state is unreadable", err)
 		}
-		for _, isDirty := range dirty {
-			if isDirty {
+		for _, row := range applied {
+			if row.Dirty {
 				return readinessCheckResult{
 					Name: "schema", Status: checkFailed,
 					Detail: "migration stream is dirty; an upgrade stopped part-way",
+				}
+			}
+			if row.Version != schemahead.Version {
+				relation := "behind"
+				if row.Version > schemahead.Version {
+					relation = "ahead of"
+				}
+				return readinessCheckResult{
+					Name: "schema", Status: checkFailed,
+					Detail: fmt.Sprintf(
+						"database schema is at version %d, %s the version %d this binary expects",
+						row.Version, relation, schemahead.Version,
+					),
 				}
 			}
 		}
