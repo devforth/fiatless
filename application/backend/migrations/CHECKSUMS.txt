@@ -14,7 +14,15 @@
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
 #
-# WHAT THESE NINE VERSIONS ARE
+# WHAT THESE NINE VERSIONS ARE — EIGHT OF BASELINE, PLUS ONE REPAIR
+#
+# Versions 1-8 are the compact baseline. Version 9 is the first forward repair on
+# top of it, and is NOT part of the baseline. The distinction is load-bearing rather
+# than pedantic: the equivalence fixture
+# (internal/schemaupgrade/compact_baseline_test.go) replays the audited stream and
+# compares it against versions 1-8 ONLY, because version 9 and everything after it is
+# forward evolution that is SUPPOSED to move the schema away from what was audited.
+# Comparing all nine would fail by construction on every future migration.
 #
 # G0 replaced the 81-version, 162-file pre-v1 stream with this compact baseline.
 # It is the END STATE of that stream, not a replay of how it got there: it was
@@ -23,7 +31,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1. Every later repair starts at version 9.
+# The baseline is FROZEN as of v1, at versions 1-8. Version 9 is the first repair
+# on top of it and is already taken, so the NEXT repair starts at version 10.
+# State the next free number rather than a rule that ages: this line said "starts
+# at version 9" while version 9 was already on disk, which would have collided for
+# whoever obeyed it.
 #
 # READING A COMMENT THAT NAMES A MIGRATION NUMBER
 #

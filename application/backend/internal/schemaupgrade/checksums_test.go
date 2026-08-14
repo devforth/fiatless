@@ -86,7 +86,7 @@ func TestMigrationChecksumsAreFrozen(t *testing.T) {
 				"  on disk:  %s\n"+
 				"An applied version is immutable: `migrate up` never re-runs it, so editing this file "+
 				"gives an upgraded database a different schema from a fresh one under the same version "+
-				"number. Add a forward migration instead (see 64, 65 and 66). If this file is genuinely "+
+				"number. Add a forward migration instead, at the next free version. If this file is genuinely "+
 				"unreleased, update its line in %s in the same commit.",
 				name, want, got, checksumManifest)
 		}

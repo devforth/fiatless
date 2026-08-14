@@ -543,10 +543,24 @@ now the baseline.
 | readiness | unaffected by construction — see below |
 | rollback | `prove-reversible.sh` (4/4 phases) and `prove-evidence-guard.sh` (4/4 cases), both run against `application/backend/migrations` itself, not a scratch copy |
 
-**Readiness needed no version work, and that is a property rather than luck.**
-`internal/server/readiness.go` asks two things: whether the migration stream is
-`dirty`, and whether a handful of named relations and columns exist. Neither mentions
-a version number, so a squash cannot break it. Its four capability probes DID carry
+**Readiness needed no version work at the time, but this claim has since expired and is
+kept here with its correction rather than quietly rewritten.** As written for G0,
+`internal/server/readiness.go` asked two things: whether the migration stream is
+`dirty`, and whether a handful of named relations and columns exist. Neither mentioned
+a version number, so a squash could not break it.
+
+**That is no longer true.** G8 item 3 made readiness derive the expected schema head from
+migration source embedded in the binary and reject a database that is older, newer or
+dirty (`readiness.go`, `schemahead.Version`). A squash *would* now change what readiness
+expects. The conclusion for G0 still holds — the compact baseline and the audited stream
+record the same head — but it holds by argument now, not by construction, and anyone
+squashing again must re-derive it rather than cite this paragraph.
+
+An independent verifier also found this dimension was *argued* here rather than observed:
+the claim rested on the local volume not existing. Observed from a deleted volume, the
+stack does not come up — the runtime role has no SELECT on `schema_migrations`, so
+readiness serves 503 forever. That defect is older than G0 (the audited stream lacks the
+grant too) and is tracked as G8 item 13. Its four capability probes DID carry
 migration numbers in their operator-facing labels — "migration 89 persistent task
 health" — and those were renamed to describe the capability instead. Unlike the source
 comments, these strings are printed to an operator diagnosing an outage, and sending
@@ -560,8 +574,10 @@ audited refusals produced.
 
 ## Step 12: frozen
 
-The baseline is frozen. Later repairs begin at version 9, stated in
-`migrations/CHECKSUMS.txt` next to the rule it follows from.
+The baseline is frozen at versions 1-8. Version 9 is the first repair on top of it and
+is already taken, so the next repair begins at version 10 — stated in
+`migrations/CHECKSUMS.txt` next to the rule it follows from, as the next free number
+rather than as a rule that ages out of date.
 
 ## Known flake, not a regression
 
