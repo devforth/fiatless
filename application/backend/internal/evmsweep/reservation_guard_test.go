@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
+
+	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -398,21 +401,53 @@ func TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold(t *testing.T) {
 // Defeating this one COMMITS the reservation: the hold exists, the item is
 // reserved, and the sweep goes on to sign against a quote the policy already
 // considers expired. Nothing else in the transaction notices.
+//
+// # The insert has to be PROVEN to have happened
+//
+// Without that proof this test can pass for the wrong guard. Its window is
+// short (ProviderQuoteMaxAge is 3s), and on a loaded host -- -p 4, fourteen
+// containers -- more than that can elapse between the plan's write and the
+// FIRST revalidation. Then :548 refuses instead: same ErrReservationStale, same
+// ErrPlanningEvidenceExpired, same empty tables, and a green test that proved
+// the other guard. A later mutation run would read :571 as uncovered and nobody
+// would know why.
+//
+// A sequence is the pin. nextval survives the rollback that undoes the insert,
+// so `is_called` is durable evidence that the transaction really reached the
+// write -- which it can only do by passing :548 with a fresh quote. The trigger
+// also refuses outright if the insert begins after the window has already
+// closed, which under unmutated code means :548 let a stale plan through.
 func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 	fixture, observationID, _ := xrplGuardFixture(t, xrplGuardPolicies(t))
+	mustExecSweep(t, fixture.db, `CREATE SEQUENCE test_fee_hold_inserts`)
 	mustExecSweep(t, fixture.db, fmt.Sprintf(`
 		CREATE FUNCTION test_delay_fee_hold() RETURNS trigger
 		LANGUAGE plpgsql AS $$
+		DECLARE quoted_at TIMESTAMPTZ;
 		BEGIN
+			PERFORM nextval('test_fee_hold_inserts');
+			SELECT fee_quote_started_at INTO quoted_at
+			  FROM evm_sweep_native_plans WHERE id = NEW.native_plan_id;
+			IF clock_timestamp() > quoted_at + make_interval(secs => %0.1f) THEN
+				RAISE EXCEPTION 'the fee hold insert began after the quote window closed';
+			END IF;
 			PERFORM pg_sleep(%0.1f);
 			RETURN NEW;
-		END $$`, xrplGuardQuoteMaxAge.Seconds()+2))
+		END $$`, xrplGuardQuoteMaxAge.Seconds(), xrplGuardQuoteMaxAge.Seconds()+2))
 	mustExecSweep(t, fixture.db, `
 		CREATE TRIGGER zz_test_slow_fee_hold
 		BEFORE INSERT ON evm_sweep_fee_reservations
 		FOR EACH ROW EXECUTE FUNCTION test_delay_fee_hold()`)
 
 	outcome := awaitReservation(t, reserveInBackground(fixture, observationID))
+	// This first: an assertion about WHICH guard refused is worthless until the
+	// transaction is known to have got as far as the write.
+	if fixture.scalar(t, `SELECT is_called::int FROM test_fee_hold_inserts`) != 1 {
+		t.Fatalf("the reservation never reached the fee-hold insert (err=%v), so it "+
+			"was refused before the pre-commit revalidation -- most likely by the "+
+			"first one, on a host slow enough that %s elapsed before it ran",
+			outcome.err, xrplGuardQuoteMaxAge)
+	}
 	if !errors.Is(outcome.err, ErrReservationStale) ||
 		!errors.Is(outcome.err, ErrPlanningEvidenceExpired) {
 		t.Fatalf("got %v, want a stale-evidence refusal: the quote expired while "+
@@ -423,15 +458,164 @@ func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 		t.Fatalf("a stale plan produced reservation %s (replayed=%t)",
 			outcome.reservation.ID, outcome.replayed)
 	}
-	// The write really did happen and really was undone. A guard that fired
-	// before the insert would satisfy the assertions above too, so this is what
-	// says the transaction was rolled back rather than never started.
+	// The write really did happen and really was undone.
 	assertNoHold(t, fixture)
 }
 
-// The two remaining guards named by the audit are NOT covered here, and the
-// reason is a finding rather than an omission. Both are Go restatements of
-// rules the database already holds, so no state a test can build reaches them.
+// TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept covers the rule the
+// per-chain validate hook carries, as a pure function.
+//
+// The CALL SITE at reservation.go:504 is unreachable (see the closing comment
+// below) -- but that only relocates the exposure, it does not close it.
+// enforce_xrpl_sweep_native_plan_reserve raises on
+// `NEW.retain_amount_atomic < required_drops` and on nothing else: a retain
+// ABOVE the reserve satisfies every constraint in the schema, and a plan
+// retaining more than it should sweeps less than it should, silently and
+// forever. validXRPLNativePlan is where that rule lives, it is the ONLY place
+// it lives, and it had no test at any of its three call sites.
+//
+// It matters most on the create-in-this-call path: buildXRPLNativePlan hands
+// its plan to persistNativePlan without validating it, so for a plan written
+// during a reservation's own buildPlan, this function is the first and only
+// thing that ever checks the row.
+//
+// The base plan comes from the real builder rather than a literal, so the case
+// that must PASS is the one production actually produces; every refusal case
+// below moves exactly one number off it.
+func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
+	const (
+		ceilingDrops  = int64(100_000_000)
+		minimumDrops  = int64(1)
+		reserveDrops  = int64(1_400_000)
+		policyRetain  = int64(500_000)
+		retainDrops   = reserveDrops + policyRetain
+		feeDrops      = int64(20)
+		expectedDrops = ceilingDrops - retainDrops - feeDrops
+	)
+	deposit, treasury := newXRPLSweepKey(t), newXRPLSweepKey(t)
+	blockchainID := uuid.New()
+	blockHash := "0x" + strings.Repeat("ab", 32)
+	network, err := NewXRPLPlanningNetwork(
+		blockchainID, xrplSweepFixtureReference, xrplSweepFixtureProvider,
+		&stubXRPLNode{reference: xrplSweepFixtureReference}, feeDrops,
+	)
+	if err != nil {
+		t.Fatalf("build the XRPL planning network: %v", err)
+	}
+	claim := xrplPlanClaim{
+		nativePlanClaim: nativePlanClaim{
+			Session: planningSessionRow{
+				SessionID: uuid.New(), ProjectID: uuid.New(),
+				BlockchainID: blockchainID, ChainAssetID: uuid.New(),
+				SweepPolicyDigest: "sha256:" + strings.Repeat("cd", 32),
+				TreasuryAddress:   treasury.address,
+			},
+			Item: nativePlanItem{
+				ItemID: uuid.New(), SourceAddress: deposit.address, ChainID: 0,
+			},
+			Observation: models.EVMSweepBalanceObservation{
+				ID: uuid.New(), BlockHash: blockHash,
+			},
+			MinimumAtomic: big.NewInt(minimumDrops),
+			RetainAtomic:  big.NewInt(policyRetain),
+			CeilingAtomic: big.NewInt(ceilingDrops),
+		},
+		ReserveDrops:      reserveDrops,
+		RetainWithReserve: big.NewInt(retainDrops),
+	}
+	base := buildXRPLNativePlan(claim, network, &xrplNativeFeeEvidence{
+		maximumFeeDrops: feeDrops, quoteStartedAt: time.Now().UTC(),
+		blockHash: blockHash, blockPosition: 1,
+	})
+	base.PlanGeneration = 1
+	if base.AmountAtomic.Coefficient().Cmp(big.NewInt(expectedDrops)) != 0 {
+		t.Fatalf("the builder produced amount %s, want %d drops -- the fixture is "+
+			"wrong before any refusal is asserted",
+			base.AmountAtomic.Coefficient(), expectedDrops)
+	}
+
+	// Conservation (retain + fee + amount = ceiling) is checked at the end of
+	// the validator, and the amount is recomputed from the claim's own retain.
+	// Between them they IMPLY the exact-equality clause: a plan whose retain
+	// differs from claim.RetainWithReserve cannot satisfy both. So no case here
+	// isolates that clause, and none pretends to -- what is asserted is the
+	// PROPERTY, that such a plan is refused.
+	for _, test := range []struct {
+		name  string
+		plan  models.EVMSweepNativePlan
+		claim xrplPlanClaim
+	}{
+		{
+			// THE ONE THE SCHEMA WOULD TAKE. One drop more retained than the
+			// reserve rule allows, with the amount lowered to keep the account's
+			// arithmetic consistent, so this is a plan every CHECK and the
+			// migration-103 trigger accept.
+			name:  "one drop more retained than the rule allows",
+			claim: claim,
+			plan:  withDrops(base, retainDrops+1, expectedDrops-1),
+		},
+		{
+			// The direction the trigger does catch, stated in Go's own terms so
+			// the two never disagree about it.
+			name:  "one drop less retained than the rule allows",
+			claim: claim,
+			plan:  withDrops(base, retainDrops-1, expectedDrops+1),
+		},
+		{
+			// The reserve-floor restatement, isolated: the account acquired
+			// objects and its reserve rose past what this plan retains. Nothing
+			// else moves -- RetainWithReserve still equals the plan's retain, so
+			// the equality clause, the recomputation and conservation all still
+			// hold, and only the floor is violated. Sweeping this plan would
+			// leave the account below its reserve.
+			name: "a reserve that grew past the plan's retain",
+			claim: func() xrplPlanClaim {
+				grown := claim
+				grown.ReserveDrops = retainDrops + 1
+				return grown
+			}(),
+			plan: base,
+		},
+		{
+			// The amount recomputation: one drop more swept than the claim's own
+			// numbers allow.
+			name:  "one drop more swept than the claim allows",
+			claim: claim,
+			plan:  withDrops(base, retainDrops, expectedDrops+1),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if validXRPLNativePlan(test.plan, test.claim, network) {
+				t.Fatalf("accepted a plan retaining %s of a %d drop ceiling against "+
+					"a %d drop reserve, sweeping %s",
+					test.plan.RetainAmountAtomic.Coefficient(), ceilingDrops,
+					test.claim.ReserveDrops, test.plan.AmountAtomic.Coefficient())
+			}
+		})
+	}
+	// And the plan the builder actually produces is accepted, or every refusal
+	// above would be satisfied by a validator that refuses everything.
+	t.Run("the builder's own plan", func(t *testing.T) {
+		if !validXRPLNativePlan(base, claim, network) {
+			t.Fatal("the validator refused the plan buildXRPLNativePlan produced")
+		}
+	})
+}
+
+// withDrops restates one plan's retain and amount. Both move together because
+// the validator's conservation identity ties them to the ceiling.
+func withDrops(plan models.EVMSweepNativePlan, retain, amount int64) models.EVMSweepNativePlan {
+	plan.RetainAmountAtomic = exactAtomic(big.NewInt(retain))
+	plan.AmountAtomic = exactAtomic(big.NewInt(amount))
+	return plan
+}
+
+// The two remaining CALL SITES named by the audit are not covered here, and the
+// reason is a finding rather than an omission: no state a test can build reaches
+// either branch. That is a statement about the call sites only. The rule behind
+// one of them is NOT held by the database and is tested directly above
+// (TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept); the rule behind
+// the other is, and its function is tested in execution_types_test.go.
 //
 // reservation.go's per-chain `validate` hook compares the persisted plan
 // against a claim rebuilt under lock. Every input to that comparison is frozen
