@@ -12,11 +12,19 @@ prior agent's audit and could not be cheaply re-derived, it says so explicitly.
 
 ## Evidence block
 
+> **Amended after the final whole-branch review (Task 16).** That review found
+> two things no per-task review could see: a regression this phase caused, and a
+> ruling the controller made and never executed. Both are now fixed — see "Task
+> 16" below — and both are recorded in "Open items" as findings rather than
+> quietly folded in. The section-6 gate figures below still describe the run at
+> `9af2079`; Task 16's own gate evidence is stated in its own section.
+
 ```text
 Evidence HEAD:  9af2079f01e16fbe74a0fd3e8258bf7cb3ccdb75
-                (the gate below ran at this commit; the doc-drift fixes and
-                 this checkpoint are committed on top and touch no Go code)
-Phase range:    ab15757..9af2079 — 19 commits
+                (the section-6 gate below ran at this commit; the doc-drift
+                 fixes, this checkpoint and Task 16's two commits are on top —
+                 Task 16 DOES touch Go code and carries its own gate evidence)
+Phase range:    ab15757..23f74d6 — 24 commits (19 at the gate run, +5 since)
 Production path: unchanged. Phase 0 deleted a superseded generation, collapsed
                 duplicates, closed one live route, and added tests. The
                 canonical path App.New → chains.Init/Provision → scheduled
@@ -25,18 +33,25 @@ Production path: unchanged. Phase 0 deleted a superseded generation, collapsed
 Invariant restored: TRUTH. (1) Testnet now exercises the same ingestion
                 generation mainnet runs — the superseded one was the DEFAULT.
                 (2) A live route on all five chains that minted addresses whose
-                deposits could never be credited is gone. (3) A Back Office
-                screen for a table nothing can write is gone.
+                deposits could never be credited is gone. (3) Two Back Office
+                screens for tables nothing can write are gone
+                (wallet_sync_cursors, transactions). (4) A live route that
+                answered every TRC-20 balance query with a silent 0 is gone —
+                that one was caused by (1) and is Task 16's subject.
 GitNexus impact: re-indexed at this HEAD. Node/edge counts vary per run over an
                 unchanged tree (39,947 / 39,947 / 39,934 nodes across three
                 runs), so no single figure is quoted as authoritative.
                 detect_changes reports risk "critical", 431 changed symbols,
                 18 affected processes over the phase range — and is BLIND to
                 every deletion in it. See "Owner decision (a)".
-Tests:          74 packages ok / 49 no-test-files / 0 FAIL / 0 panic at -p=1.
-                (That run is not a -race build, so it evidences no race claim.)
+Tests:          74 packages ok / 49 no-test-files / 0 FAIL / 0 panic at -p=1,
+                at 9af2079. (Not a -race build, so it evidences no race claim.)
                 Race matrix, separately: 15/15 ok, 0 data races.
-                AdminForth: typecheck clean, 41/41 tests, bundle ok.
+                Re-run at 23f74d6 over ./internal/... at -p 4: 63 ok / 19
+                no-test-files / 0 FAIL, exit 0, no flake. The race matrix was
+                NOT re-run after Task 16.
+                AdminForth: typecheck clean, 41/41 tests, bundle ok — re-run
+                after Task 16's console change, same result.
 Commands:       all 18 of section 6 run; 15 pass, 3 fail. Verbatim in
                 "Gate result" below. THREE FAIL: the admin image build, the
                 Redocly zero-warning clause, and the clean worktree. None is
@@ -48,7 +63,9 @@ Independent verifier: every task received an independent review agent; several
                 reviews were run at the higher model tier for money-path work.
                 Two implementers corrected their reviewers; the controller
                 corrected its own ledger at least four times.
-Remaining:      NOT NONE. See "Open items" — six of them, each with a reason.
+Remaining:      NOT NONE. See "Open items" — nine of them, each with a reason.
+                Three were added by Task 16, and two of those are findings about
+                this phase's own conduct, not about the code.
 ```
 
 ---
@@ -64,21 +81,30 @@ Remaining:      NOT NONE. See "Open items" — six of them, each with a reason.
 | Go production (excl. `*_test.go`) | 75 | 1,239 | 5,783 | **−4,544** |
 | Go tests only | 52 | 1,877 | 3,087 | −1,210 |
 
-Note the test row: it is negative overall (−1,210) because **ten** test files
-went with the packages they tested (`git diff --name-status ab15757..9af2079 |
-grep '^D' | grep _test.go` → 10).
+Re-measured at `ab15757..23f74d6` after Task 16 (24 commits; the whole-phase row
+now also carries this checkpoint and the plan, which are tracked files):
+
+| Scope | Files | Insertions | Deletions | Net |
+|---|---:|---:|---:|---:|
+| Whole phase | 144 | 5,289 | 9,554 | **−4,265** |
+| Go production (excl. `*_test.go`) | 78 | 1,316 | 5,999 | **−4,683** |
+| Go tests only | 54 | 1,989 | 3,115 | −1,126 |
+
+Note the test row: it is negative overall because **ten** test files went with
+the packages they tested (`git diff --name-status ab15757..HEAD | grep '^D' |
+grep _test.go` → 10).
 
 It is still not a coverage loss, but the earlier evidence for that — "zero
 deleted test functions across the four collapse commits" — was drawn from a
 subset and cannot carry a phase-wide claim. Corrected, phase-wide:
 
-| | count |
-|---|---:|
-| `func Test` removed, phase-wide | 75 |
-| …of which sat inside the 10 deleted files | **66** |
-| …removed from files that still exist | **9** |
-| `func Test` added, phase-wide | 32 |
-| **net change in surviving files** | **+23** |
+| | at `9af2079` | at `23f74d6` |
+|---|---:|---:|
+| `func Test` removed, phase-wide | 75 | 77 |
+| …of which sat inside the 10 deleted files | **66** | **66** |
+| …removed from files that still exist | **9** | **11** |
+| `func Test` added, phase-wide | 32 | 43 |
+| **net change in surviving files** | **+23** | **+32** |
 
 All nine removed from surviving files are renames or replacements, verified
 individually: seven are Task 4's default-flip amendments (e.g.
@@ -86,9 +112,14 @@ individually: seven are Task 4's default-flip amendments (e.g.
 `…IsRefusedAndPublishesNothing`; `TestCanonicalRuntimesAreOffByDefault` split
 into `TestCanonicalEnabledIsAccepted` +
 `TestADisabledCanonicalRuntimeComposesNothing`), and two are Task 11's renames
-to what they actually prove. **No test function was silently dropped from a
-surviving package, and surviving packages ended with 23 more than they started
-with.**
+to what they actually prove. Task 16 adds the tenth and eleventh: one rename
+(`TestNonCanonicalTestnetAcceptsMetadataV1FromStagingRoute` → `TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute`)
+and one genuine deletion —
+`TestLegacyDynamicEVMRejectsSecretSelectingIndexerAndNon18Decimals`, whose
+subject was the retired legacy reader, replaced by a stricter test driving the
+same attacker-shaped input through the surviving path. **No test function was
+silently dropped from a surviving package, and surviving packages ended with 32
+more than they started with.**
 
 The five things that actually mattered, in order of weight:
 
@@ -115,9 +146,15 @@ The five things that actually mattered, in order of weight:
    3 files +478/−3 then +191/−7, tests only). Most importantly the
    **address-lane mutex — the double-spend fence** — which could be defeated
    without a single test failing.
-5. **A false Back Office capability was removed** (`a3ad0dd`): the
-   `wallet_sync_cursors` AdminForth resource, a screen for a table nothing can
-   write.
+5. **Two false Back Office capabilities were removed** (`a3ad0dd`, `1008d05`):
+   the `wallet_sync_cursors` and `transactions` AdminForth resources, screens
+   for tables nothing can write.
+6. **The regression item 1 caused was found and closed** (`1008d05`). Deleting
+   the superseded generation orphaned the `transactions` table, and a live
+   authenticated route kept summing it — returning a silent `0` for every TRC-20
+   balance. See "Task 16" below. It is worth stating plainly in this list: **the
+   most valuable change in this phase also caused its worst defect**, and no
+   per-task review saw it.
 
 ---
 
@@ -380,6 +417,147 @@ above by reading the file.) See Owner decision (a).
 
 ---
 
+## Task 16 — the two things only a whole-branch review could see
+
+Commits `1008d05` and `23f74d6`, range `81cd07f..23f74d6`: 14 files,
++193/−382. Both findings came from the final whole-branch review; neither was
+visible to any per-task review, and the second was not a review finding at all
+but a controller error.
+
+### Finding 1 — a regression this phase caused, in the phase's own defect shape
+
+Deleting the superseded ingestion generation removed every writer of the
+`transactions` table. Re-verified here from the base rather than inherited:
+
+- At `ab15757` the *scheduled* writers were `tasks/tron/blocks.go:99` (via
+  `CreateTronBlocksTask`, `app/chains/tron.go:599`),
+  `tasks/solana/transactions.go:73` (`app/chains/solana.go:661`) and
+  `walletsync/engine.go:153` (`CreateWalletSyncTask`, `evm.go:389` /
+  `tron.go:602`). `tasks/ethereum/blocks.go:158` and `tasks/solana/blocks.go:73`
+  also wrote the table but nothing ever constructed them — the whole-branch
+  review's list of three named one unreachable writer and missed two reachable
+  ones. The conclusion is unaffected.
+- All three canonical flags flipped `default=false` → `default=true` in this
+  phase, so at the base the legacy Tron parser ran in the DEFAULT configuration
+  and the table was written. This is a regression, not a pre-existing gap.
+- At HEAD nothing writes it: `CreateTransaction`, `RecordInternalTransfer` and
+  `RecordWithdrawal` have test callers only.
+
+One reader survived and it reported a number rather than an outage.
+`GET /api/v1/tron/{address}/balance?include_trc20=true`
+(`routes/tron/routes.go`, `ScopeLedgerRead` at `route_policy.go:70`) summed the
+table through `SQLWalletRepository.Balance`, so an authenticated caller got
+`COALESCE(SUM(amount), 0) = 0` for every TRC-20 token, with a 200 and no error,
+permanently. Worse than the `wallet_sync_cursors` screen this phase removed: an
+empty screen looks empty, a `0` looks like an answer.
+
+Auditing the route surface also showed the route's other three parameters were
+no better — `include_trc10` and `include_resources` satisfy the handler's "at
+least one include" gate and are then never read, so they answered 200 with an
+empty body. Only `include_trx` ever did anything.
+
+**Removed rather than repaired.** DoD section 2 says legacy chain-specific money
+routes remain absent; the route appears in no OpenAPI path, no console call, no
+script and no test; and making `include_trc20` truthful means rebuilding what
+`GET /api/v1/balances` already serves from `project_asset_postings`. The
+AdminForth `transactions` resource went with it — a console screen over a table
+that can never receive another row, the same false capability Task 13 removed
+for `wallet_sync_cursors`. `chain_transactions` (menu "Confirmations") is the
+live canonical successor and is untouched.
+
+**The five-chain audit.** Only Tron's balance route reads an orphaned table:
+
+| Chain | Balance route reads | Verdict |
+|---|---|---|
+| Bitcoin | `utxos` via `UTXO.GetBalance` | **pre-existing.** `CreateUTXO`'s only caller lived in `tasks/bitcoin/blocks.go`, and `bitcoinChain.Tasks()` returned `nil` without a canonical bundle at `ab15757`, so no configuration ever scheduled it. Confirmed, not assumed. |
+| EVM | the node, via `wallet.GetBalance` | no DB read |
+| Tron | node for TRX; `transactions` for TRC-20 | **caused by this phase** — removed |
+| Solana | the node | no DB read |
+| XRPL | the node | no DB read |
+
+The `/tokens`, `/main-wallet/address` and `/validate-address` routes in all five
+groups were checked too: `tokens`/`blockchains` have live writers
+(`constants/db_init.go`, `routes/blockchains`), and the other two touch no table.
+
+`TestTronBalanceRouteIsUnmountedAndUnclassified` follows the create-wallet
+guard. Proven non-vacuous twice: remounting the route alone yields 500 (an
+`/api/v1` route with no policy fails closed) and also reddens the policy-walk
+test; remounting route and policy together yields 200 and trips all three
+assertions.
+
+### Finding 2 — a controller ruling that was made and never executed
+
+While Task 3 ran, the controller ruled that the legacy dynamic-EVM metadata
+reader would be retired in Task 10. Task 10's dispatch carried only the
+`TaskFactory` item from that deferred list. **This is the controller's error,
+not any implementer's**, and it is recorded here because a checkpoint whose
+subject is truthful accounting does not get to omit an error in its own process.
+
+Re-verified rather than inherited: `addDynamic` calls `requireCanonicalEVM` at
+`evm_dynamic.go:86` and returns on a false `CanonicalEnabled` **before**
+`dynamicEVMSpecs` runs, so `strict := Mode == mainnet || CanonicalEnabled` was
+unconditionally true and the legacy branch could not execute in production.
+`deadcode` cannot see this because the gate is a runtime bool; the only thing
+reaching it was a test that built the struct directly.
+
+**One inherited justification did not survive checking.** The stated reason —
+that the legacy path took `APIKeyEnv` from a `blockchains.meta` row, so a row
+could name an arbitrary env var as its indexer key — was already false at HEAD:
+`validateLegacyDynamicEVMMeta` refused any non-nil `meta.Indexer` outright. What
+retiring the path actually removes is the row's ability to supply its own
+`rpc_url` and to bind `ETHEREUM_WALLET_MNEMONIC` as signer for an arbitrary
+`chain_id`. That is still a real reduction in database-row authority over a
+money path, and no guard is lost: the legacy path's only unique check was its
+refusal of the capability v1 implements properly, and it was weaker elsewhere —
+it never bounded `slip44` below 2^31, which v1 does. The conclusion stands; the
+argument for it did not, and the corrected version is what the commit records.
+
+`DYNAMIC_EVM_RPS` had no reader left afterwards. Both the config field and its
+`.env.example` entry stated in as many words that they existed only for the
+legacy reader, so both went.
+
+### Task 16's gate evidence
+
+Run at `23f74d6`. This is the task-level backend gate, not a re-run of all
+eighteen section-6 commands — those still stand as recorded at `9af2079`, and
+nothing in Task 16 touches the three that fail there.
+
+```
+go build ./...                       PASS (no output)
+go vet -p=1 ./...                    PASS (no output)
+go test -count=1 -p 4 ./internal/... 63 ok / 19 no-test-files / 0 FAIL, exit 0
+                                     every log line is "ok" or "?"; no flake,
+                                     no re-run
+go test ./internal/config -run TestEveryEnvironmentVariableIsDocumented  PASS
+git diff --check                     PASS
+migrations sha256sum -c CHECKSUMS.txt  18/18 OK, and empty-diff across
+                                       ab15757..HEAD and in the working tree
+AdminForth: npm run typecheck clean · npm test 41/41 · the section-6 bundle
+            command exit 0
+```
+
+`docker build --target admin-runtime` was deliberately not run — it has been
+broken since 2026-07-29 for the reason in "Failure 1", Task 16 touches neither
+`roles.ts` nor `consoleAudit.ts` nor the Dockerfile, and the three admin
+commands that WOULD surface a breakage in its diff all ran and passed.
+
+The single `gofmt -l` hit, `pkg/proto/tron/core/Tron.pb.go`, is a generated file
+that is empty-diff across the whole phase range.
+
+### Task 16's test accounting
+
+−2 `func Test`, +3. One removal is genuine (the legacy-path test, whose subject
+is gone); the other is a rename of
+`TestNonCanonicalTestnetAcceptsMetadataV1FromStagingRoute`, whose premise —
+`CanonicalEnabled=false` — is a configuration `addDynamic` refuses before
+decoding anything. Its assertion is kept under an accurate name. The replacement
+for the deleted test feeds the same attacker-shaped row
+(`api_key_env: DATABASE_PASSWORD`) as raw JSON through the real decode path in
+both modes and asserts **which** rule refused it; removing
+`decoder.DisallowUnknownFields()` turns it red in both subtests.
+
+---
+
 ## Open items — what is NOT done, and why each was left
 
 1. **Task 9's prepare/signing collapse — deferred to after Phase 2.** The
@@ -427,15 +605,48 @@ above by reading the file.) See Owner decision (a).
 
 6. **`TestDatabaseRoleBoundaryMatchesAdminForthResources` structurally cannot
    catch resource drift.** It compares grants against the static Go slice
-   `databaseRoleAdminReads` (`database_role_boundary_test.go:74-91`) rather than
-   the live TypeScript `resources[]`, so a resource added to or removed from the
+   `databaseRoleAdminReads` (`database_role_boundary_test.go`) rather than the
+   live TypeScript `resources[]`, so a resource added to or removed from the
    console will keep the test green. Left unfixed deliberately: remedying it
    means revoking a migration-8 grant, which needs the version-10 migration
-   ruled out of scope.
+   ruled out of scope. **Now two entries deep**: `wallet_sync_cursors` and, after
+   Task 16, `transactions` are both grants with no resource. The slice's doc
+   comment claimed to be "where the two are held together" — Task 16 replaced
+   that with a statement of what the slice actually is (the live grant set),
+   which entries have no resource, and why they cannot be deleted from it.
+
+7. **The legacy `transactions` ledger has no reader and no writer, and still
+   exists.** After Task 16 the table, `SQLTransactionRepository` (7 methods) and
+   `SQLWalletRepository.Balance` are all reachable only from tests. They were
+   left in place deliberately, on the same reasoning as item 3: the harm was the
+   live route and the operator screen, both now gone, and a repository method is
+   only reachable by someone writing new Go against a doc comment that now says
+   in the first line that it returns 0. Removing the table needs a version-10
+   migration; removing the Go would orphan
+   `transaction_ledger_test.go`/`transaction_dedup_test.go`, whose subject is
+   the same legacy semantics. This is a single coherent cleanup for whichever
+   task next writes a migration, not six separate ones.
+
+8. **A regression got through fourteen task reviews and was found only by the
+   whole-branch review.** Task 14 audited all five chain route groups — but only
+   for `create-wallet`, so nothing asked what else in those groups depended on
+   the generation Task 4 deleted. The lesson is about the audit's *question*,
+   not its diligence: "did we remove this route" does not imply "what else read
+   what this removal orphaned". A deletion task should enumerate the tables its
+   deletion orphans and grep the READ side of each, which is the standing
+   "column with no writer" hazard read in the other direction.
+
+9. **A controller ruling was made and never carried into a dispatch.** The
+   `legacyDynamicEVMMeta` retirement was ruled during Task 3 for execution in
+   Task 10; Task 10's dispatch carried only the `TaskFactory` item from that
+   list. Executed in Task 16, ten tasks late, and only because the whole-branch
+   review re-read the ledger. Deferred rulings live in prose in a 1,400-line
+   ledger with no mechanism binding them to the dispatch that is supposed to
+   execute them.
 
 ---
 
-## Four decisions for the owner
+## Five decisions for the owner
 
 **(a) The mandated pre-commit gate is blind to deletions, and DoD section 6
 lists it as acceptance evidence.**
@@ -552,7 +763,26 @@ was not being run. `verify-production-contract.sh` checks the *composition*
 thoroughly and self-tests 19 mutations, but nothing checks that the images it
 composes can be built.
 
----
+**(e) `GET /api/v1/bitcoin/{address}/balance` has the defect Task 16 just fixed
+on Tron, and it is pre-existing rather than caused here.**
+
+It reads `utxos` via `UTXO.GetBalance`, and `utxos` has no writer: `CreateUTXO`'s
+only caller lived in `tasks/bitcoin/blocks.go`, which `bitcoinChain.Tasks()`
+never scheduled at `ab15757` (it returns `nil` without a canonical bundle), and
+`CreateBitcoinBlocksTask` had zero call sites at that commit. So the route
+answers **every** Bitcoin address with `COALESCE(SUM(amount), 0) = 0`,
+authenticated under `ledger:read`, with a 200 and no error — the same
+"a 0 looks like an answer" shape, and it has been true for longer.
+
+Task 16 did not touch it: it is genuinely pre-existing, the dispatch scoped that
+task to what the phase caused, and the whole-branch review classified it the same
+way. **It should not survive into a funded soak.** The decision is whether to
+remove it alone, or to take DoD section 2 literally and remove the whole
+chain-specific route family — all five balance routes, five `tokens`, five
+`main-wallet/address` and five `validate-address`, none of which appears in
+`docs/openapi/fiatless-v1.yaml`, which contains fifteen paths and not one
+chain-specific route. That is one small task either way, and the containment-test
+pattern for it now exists twice over.
 
 ## What this checkpoint does NOT claim
 
@@ -579,6 +809,17 @@ claiming more than they prove:
 - **It does not claim its own first draft was honest.** It asserted gate
   completeness while seven commands had never been run. That was caught by
   review, not by me.
+- **It does not claim the phase was regression-free.** It was not. Deleting the
+  superseded ingestion generation left a live authenticated route answering
+  every TRC-20 balance query with a silent `0`, and it survived fourteen task
+  reviews because the one audit that walked all five chain route groups asked
+  only about `create-wallet`. Found by the final whole-branch review, fixed in
+  Task 16, disclosed here rather than folded in quietly.
+- **It does not claim the phase's own process held.** A controller ruling made
+  during Task 3 — retire `legacyDynamicEVMMeta` — was never carried into the
+  dispatch meant to execute it, and was executed ten tasks late only because a
+  reviewer re-read the ledger. Deferred rulings in this run had no mechanism
+  binding them to a task.
 
 The honest summary: Phase 0 removed a large amount of code that was lying about
 what the system does, closed one real money-loss route, and found that its own
