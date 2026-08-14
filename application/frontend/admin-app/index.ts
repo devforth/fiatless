@@ -94,10 +94,17 @@ export const admin = new AdminForth({
   // removed this resource and the Go repository rather than leave the console
   // presenting a screen for a table that can never receive a row. The table
   // itself is intentionally left in place: nothing reads or writes it, so it
-  // costs nothing, and a clean drop needs a version-10 migration (CHECKSUMS.txt
-  // entry, lock ordering, a down that faithfully recreates 17 columns) that
-  // isn't worth writing on its own. Drop it as a one-line addition whenever the
-  // next migration is written anyway.
+  // costs nothing, and a clean drop needs a whole new migration at the next
+  // free version (CHECKSUMS.txt entry, lock ordering, a down that faithfully
+  // recreates all 17 columns) that isn't worth writing on its own. Drop it as a
+  // one-line addition whenever the next migration is written anyway.
+  //
+  // "the next free version" rather than a number, deliberately. This sentence
+  // named an absolute version until 2026-08-14. It was TRUE when written that
+  // morning -- and ten hours later somebody landed a migration on that number,
+  // turning an instruction into a collision with a shipped file. The next free
+  // number lives in migrations/CHECKSUMS.txt and nowhere else, because that is
+  // the only copy a test moves forward in the same commit that consumes it.
   resources: [
     usersResource,
     chainsResource,

@@ -9,13 +9,19 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// knownRedundantIndexes are the two cases that CANNOT be fixed.
+// knownRedundantIndexes are the cases that CANNOT be fixed.
 //
-// Both live in migration 1, which is published in devforth/fiatless:latest and
+// Count-free on purpose. This read "the two cases ... Both live in ... Two
+// duplicate indexes" for as long as the map below held ONE entry: the sentence
+// was true when there were two, and nothing failed when the migration named
+// below dropped the other. A comment that counts a list it sits above is stale
+// from the first edit to the list.
+//
+// Each lives in migration 1, which is published in devforth/fiatless:latest and
 // has been applied by databases in the wild. golang-migrate stores no checksum,
 // so an already-migrated database never re-runs migration 1 — editing it would
 // give new deployments a different schema from existing ones with nothing to
-// detect the divergence. Two duplicate indexes cost far less than that.
+// detect the divergence. A duplicate index costs far less than that.
 var knownRedundantIndexes = map[string]string{
 	"idx_blockchains_chain_id": "migration 1 is published; editing it would diverge new deployments from existing ones",
 	// idx_wallets_meta_blockchain_main_wallet was here until migration 54
