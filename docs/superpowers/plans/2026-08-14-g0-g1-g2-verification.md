@@ -219,3 +219,81 @@ names nothing in the repository, and **"recovers"** has no definition. Those are
 specification. A criterion that cannot be resolved from the artifact cannot be accepted from it,
 and rewording them to match whatever the code happens to do would be the exact weakening this
 project forbids.
+
+---
+
+## G1 clause 1, settled by reading the composition path (2026-08-15, controller)
+
+Five verifiers refuted "every public capability is executable for its exact live
+configuration" and all five reached it the same way: composing
+`production.env.reference` section B yields **chains composed = 0**. Five agents
+agreeing is weaker evidence than it looks if they share an assumption, so I
+checked the mechanism directly rather than accepting the chain of reports.
+
+**The hypothesis I tested and disproved.** The admission matrix has a
+`deposit-only` arm, which suggested a chain might compose without signing
+material — in which case a mainnet deployment with no mnemonics would still
+serve deposits, and the clause would be TRUE under a reading nobody had tried.
+
+It does not. `Init` returns `(false, nil)` on an empty mnemonic in every family:
+
+- `internal/app/chains/bitcoin.go:155`
+- `internal/app/chains/tron.go:132`
+- `internal/app/chains/solana.go:625`
+- `internal/app/chains/xrpl.go:653`
+- EVM gates on `hasConfiguredBuiltins` at `internal/app/chains/evm.go:279`
+
+`deposit-only` means a chain that IS initialised but is missing a later lane —
+not a chain without keys. The five refutations were right, and the reason is
+inherent rather than incidental: deposit address derivation needs the key
+material, so a deployment that cannot sign cannot honestly hand out an address
+it may never be able to spend from.
+
+`production.env.reference` requires all six mnemonics empty on mainnet, and says
+why: "an in-process mnemonic is the custody model this deployment does not
+accept." The approved signer, its key ceremony and its runbook are human-owned
+mainnet release gates. **So the clause is unsatisfiable by repository code under
+the documented mainnet configuration, by design.** It is not a testing gap and
+no further verification round can change it.
+
+### What that leaves, and what it does not
+
+`internal/app/app.go:154` logs `Info "chain not configured, skipping"` and
+continues. With six empty mnemonics the loop skips six times, `a.Chains` is
+empty, and startup succeeds. Readiness then reports **ready**:
+`internal/server/readiness.go:391` sets the detail to "no chain is enabled" and
+returns `checkOK` regardless, and with no chains there are no scanner tasks for
+`checkTasks` to find. A mainnet deployment built exactly as the reference
+documents comes up, passes its probe, and publishes no capability.
+
+Fail-closed on money — it cannot publish a capability it cannot serve, which is
+the property that matters. But nothing distinguishes it from a working
+deployment except six Info lines.
+
+**A defect I nearly reported and withdrew.** `checkMoneyLanes` returns `checkOK`
+unconditionally, appending halted-checkpoint counts to a detail string, while
+the file header promises "`degraded` is a process whose lanes stopped". That
+reads as a check that can never fail. It is not: `scanner.go:280` `claim`
+separates "nothing to do" from "halted" on purpose — its own comment says the
+reasons "are not equally benign and the predicate above cannot tell them apart"
+— and returns `ErrHalted` on **every** subsequent cycle, so the task keeps
+failing and `checkTasks` reports un-ready at `consecutiveFailureBudget = 3`.
+The halt surfaces; money_lanes is informational and the header's promise is kept
+by a different check. Checked before reporting, which is the only reason this
+is a paragraph rather than a false finding.
+
+### Owner decision
+
+Two ways to close, and only the owner can pick:
+
+1. **Build and deploy the external signer.** Its *deployment* and key ceremony
+   are already human gates in section 9, so repository code alone still cannot
+   close the clause — this moves it, it does not remove it.
+2. **Restate the clause's subject as a custody-enabled configuration**, and make
+   a zero-chain mainnet process report un-ready rather than ready. That is not
+   the weakening section 3 forbids: it removes no capability and lowers no
+   assertion. It adds one — that a process which can serve nothing must say so —
+   and makes the remaining claim true in the sense that matters.
+
+I recommend 2, with the readiness change as the price of it, and 1 tracked where
+it already lives: a human-owned mainnet release gate.
