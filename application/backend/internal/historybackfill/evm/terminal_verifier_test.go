@@ -3,6 +3,7 @@ package evm
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"fiatless/pkg/services/etherscan"
@@ -145,5 +146,74 @@ func TestVerifyTerminalCoverageValidatesRequestAndEvidence(t *testing.T) {
 	}
 	if _, err := VerifyTerminalCoverage(context.Background(), badEvidence, terminalRequest()); err == nil {
 		t.Fatal("mismatched terminal evidence was accepted")
+	}
+}
+
+// TestAWalletWithNoRecordedFloorIsNeverCertified is the floor half of what
+// marking history terminal claims, and the half provider_boundary_block cannot
+// answer.
+//
+// Every Etherscan query here is sorted ascending from Config.StartBlock, which
+// no production caller sets — the requested floor is genesis. "This address has
+// nothing older" and "my account index does not reach genesis" then look
+// identical: rows that begin later and a short final page. Etherscan publishes
+// no index-depth number, so there is no second statement to hold it to the way
+// XRPL's searched_min, Bitcoin's tx_count or Tronscan's total hold theirs.
+//
+// A wallet THIS deployment allocated carries the checkpoint position it was
+// activated at, and nothing on chain predates an address's own creation, so the
+// range below is empty by construction. A wallet enrolled from an address that
+// already existed has no such position and no way to get one.
+//
+// The two halves below differ in exactly one field.
+func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
+	// POSITIVE CONTROL. The identical short page WITH a floor completes, so the
+	// refusal underneath is about the floor and not about an unfinished walk.
+	chain := newNodeChain(t)
+	verifier := acceptingTerminalVerifier()
+	adapter, _ := testAdapterWithVerifier(
+		t, chain, StreamTxList, 10, nativeSnapshot(), verifier,
+		func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, "[]") },
+	)
+	allocated := testJob(t, chain, StreamTxList)
+	if allocated.HistoryFloorPosition == nil {
+		t.Fatal("the allocated-wallet fixture carries no floor, so the control below " +
+			"proves nothing about the refusal")
+	}
+	page, err := adapter.FetchPage(context.Background(), allocated)
+	if err != nil || !page.Done {
+		t.Fatalf("an allocated wallet did not complete: done=%v err=%v", page.Done, err)
+	}
+	if verifier.calls.Load() != 1 {
+		t.Fatalf("terminal verifier calls = %d for the allocated wallet, want 1",
+			verifier.calls.Load())
+	}
+
+	enrolled := testJob(t, chain, StreamTxList)
+	enrolled.HistoryFloorPosition = nil
+
+	refusing := acceptingTerminalVerifier()
+	adapter2, _ := testAdapterWithVerifier(
+		t, chain, StreamTxList, 10, nativeSnapshot(), refusing,
+		func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, "[]") },
+	)
+	page, err = adapter2.FetchPage(context.Background(), enrolled)
+	if err == nil {
+		t.Fatalf("a wallet with no recorded floor was certified complete: %+v", page)
+	}
+	safe := safeFailure(t, err)
+	if safe.Retryable {
+		t.Fatalf("failure is retryable (%+v); the job would ask the same unanswerable "+
+			"question forever and sit at 'running' instead of reaching an operator", safe)
+	}
+	if safe.Code != "history_evm_untrusted_floor" {
+		t.Fatalf("failure code = %q, want history_evm_untrusted_floor", safe.Code)
+	}
+	// The refusal must come BEFORE the terminal verifier runs: proving the
+	// provider can serve block H cannot answer a question about how far back its
+	// account index goes, and spending the call implies it might.
+	if refusing.calls.Load() != 0 {
+		t.Fatalf("terminal coverage was verified %d times for a wallet that cannot be "+
+			"certified either way", refusing.calls.Load())
 	}
 }

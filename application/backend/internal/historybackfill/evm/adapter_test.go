@@ -296,13 +296,20 @@ func testBoundary(t *testing.T, chain *nodeChain) historybackfill.Boundary {
 
 func testJob(t *testing.T, chain *nodeChain, stream string) historybackfill.Job {
 	t.Helper()
+	// A wallet THIS deployment allocated, which is the ordinary case: it carries a
+	// recorded floor, so the ascending walk's lower bound is empty by construction
+	// and a terminal page may be certified. The wallet without one has its own
+	// test — a fixture that omitted the floor would make every case below assert
+	// that refusal instead of what it was written for.
+	floor := int64(0)
 	return historybackfill.Job{
 		ID: testJobID, ProjectID: testProjectID, DepositWalletID: testDepositID,
 		WalletID: testWalletID, BlockchainID: testBlockchainID,
 		Address:  strings.ToLower(chain.wallet.Hex()),
 		Provider: ProviderEtherscanV2, Stream: stream, Generation: 1,
 		FrozenUpperBoundary: testBoundary(t, chain), OpaqueCursor: json.RawMessage(`{}`),
-		AllowlistRevision: 7, CreatedAt: testNow.Add(-time.Minute),
+		HistoryFloorPosition: &floor,
+		AllowlistRevision:    7, CreatedAt: testNow.Add(-time.Minute),
 	}
 }
 

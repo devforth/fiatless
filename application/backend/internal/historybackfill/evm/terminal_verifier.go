@@ -164,6 +164,36 @@ func (v *providerBoundaryBlockVerifier) VerifyTerminal(
 	}, nil
 }
 
+// verifyTerminal answers BOTH halves of what marking history terminal claims:
+// that the range is bounded above by a block the provider can serve, and that
+// its bottom is a floor somebody can vouch for. The verifier below only ever
+// proved the first.
+//
+// # Why the floor needs its own answer
+//
+// Every account and logs query this adapter makes is sorted ascending from
+// Config.StartBlock, which no production caller ever sets — so the requested
+// floor is genesis. "This address has nothing older" and "my index does not
+// reach that far back" then produce the SAME answer: rows that simply begin
+// later, and a short final page. Etherscan publishes no index-depth statement,
+// so unlike XRPL's searched_min, Bitcoin's tx_count or Tronscan's total there is
+// no second, independent number to hold the provider to. Nothing here can close
+// that by asking harder.
+//
+// What closes it is our own allocation record. A wallet THIS deployment
+// allocated carries the checkpoint position it was activated at, and nothing on
+// chain can predate an address's own creation — the range below is empty by
+// construction, not merely unread, so an ascending walk that starts later is
+// missing nothing. That is the same evidence Solana's requireTrustworthyFloor
+// relies on, for the same reason, and it is why the write side of
+// history_floor_position is asserted in the allocation acceptance test.
+//
+// A wallet enrolled because its address ALREADY existed has no such position and
+// no way to acquire one, so it is refused. PERMANENT, not retryable: asking the
+// same provider the same unanswerable question again cannot change the answer,
+// and a job that retries forever sits at 'running' looking healthy while its
+// wallet is never swept and nothing reports it. 'failed' reaches an operator and
+// is the status `fiatless history-resume` accepts.
 func (a *Adapter) verifyTerminal(
 	ctx context.Context,
 	job historybackfill.Job,
@@ -171,6 +201,20 @@ func (a *Adapter) verifyTerminal(
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// Before the verifier, because this is the stronger question and the cheaper
+	// one: a provider that can serve block H still says nothing about how far back
+	// its account index goes, so spending the call first would imply it might.
+	if job.HistoryFloorPosition == nil {
+		return permanentFailure("history_evm_untrusted_floor", fmt.Errorf(
+			"deposit wallet %s has no recorded history floor, so an Etherscan page "+
+				"that simply begins later cannot be told apart from an account index "+
+				"that stops above this wallet's oldest activity; certifying it would "+
+				"claim coverage of a range nothing has read, and a wallet marked "+
+				"'completed' is never re-run and becomes sweepable. Let this "+
+				"deployment allocate the address: allocation records the position it "+
+				"activated at, and nothing on chain predates that",
+			job.DepositWalletID))
 	}
 	if a == nil || interfaceNil(a.verifier) {
 		return retryableFailure(

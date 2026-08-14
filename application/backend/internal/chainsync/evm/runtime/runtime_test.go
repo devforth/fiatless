@@ -1222,10 +1222,17 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 	}
 }
 
-// seedRuntimeDepositWallet creates one ACTIVE pre-cutover deposit wallet, the
-// state the canonical cutover enrollment pass walks. assetRevision <= 0 means
-// the wallet requested no assets at all, which is a deterministic enrollment
-// failure no retry can change.
+// seedRuntimeDepositWallet creates one ACTIVE deposit wallet the canonical
+// cutover enrollment pass walks. assetRevision <= 0 means the wallet requested
+// no assets at all, which is a deterministic enrollment failure no retry can
+// change.
+//
+// It carries the history floor allocation records, because the two callers are
+// about something else — an unprovable terminal verifier, and a drain that must
+// not be starved by someone else's enrollment failure — and a wallet without one
+// stops at the EVM adapter's floor refusal before it ever reaches either. The
+// refusal itself is asserted where it belongs, over real composition, in
+// TestExistingWalletsAreEnrolledByTheComposedHistoryTask/evm.
 func seedRuntimeDepositWallet(
 	t *testing.T,
 	db *gorm.DB,
@@ -1273,6 +1280,13 @@ func seedRuntimeDepositWallet(
 		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
+	}
+	// The floor allocation records. No Go model carries the column, so it is
+	// written the way allocation writes it — directly.
+	if err := db.Exec(`
+		UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?
+	`, walletID).Error; err != nil {
+		t.Fatalf("record the allocated wallet's history floor: %v", err)
 	}
 	if assetRevision > 0 {
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{

@@ -50,9 +50,23 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 		// build returns a chain module with its history lane composed for real,
 		// plus the network it was composed for and the pre-cutover wallet.
 		build func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
+		// refusalCode, when set, is the family's own permanent refusal to CERTIFY
+		// this wallet — an outcome that is still terminal, still enrolled and still
+		// reported, but not 'completed'. It is set only where the family can prove
+		// no floor for an address this deployment never allocated.
+		refusalCode string
 	}{
 		{name: "bitcoin", build: composedBitcoinHistory},
-		{name: "evm", build: composedEVMHistory},
+		// Every Etherscan query is sorted ascending from a start block no
+		// production caller sets, so the requested floor is genesis and "nothing
+		// older exists" is indistinguishable from "my account index starts later".
+		// Etherscan publishes no index-depth number to hold it to, and unlike
+		// Solana there is no operator attestation past it, so an imported EVM
+		// address is refused. The wallet ALLOCATED by this deployment carries the
+		// checkpoint position it was activated at and completes normally — that
+		// half is TestAllocatingAWalletEnqueuesAndCompletesItsHistory/evm.
+		{name: "evm", build: composedEVMHistory,
+			refusalCode: "history_evm_untrusted_floor"},
 		{name: "solana", build: composedSolanaHistory},
 		{name: "tron", build: composedTronHistory},
 		{name: "xrpl", build: composedXRPLHistory},
@@ -63,9 +77,12 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 
 			ctx := context.Background()
 			// One cycle enrolls the wallet; the next drains its single empty page.
-			// Both go through the same production closure.
+			// Both go through the same production closure. A family that refuses to
+			// certify reports that refusal from the cycle that persisted it; that is
+			// the result, not a broken test.
 			for cycle := 0; cycle < 4; cycle++ {
-				if err := task(ctx); err != nil {
+				err := task(ctx)
+				if err != nil && testCase.refusalCode == "" {
 					t.Fatalf("history cycle %d: %v", cycle, err)
 				}
 			}
@@ -74,7 +91,32 @@ func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
 				t.Fatalf("read the deposit wallet: %v", err)
 			}
-			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+			switch {
+			case testCase.refusalCode != "":
+				if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
+					t.Fatal("an imported wallet whose floor nothing can vouch for was " +
+						"certified complete; nothing ever re-runs a completed wallet, so " +
+						"deposits below the index's real floor are missed permanently")
+				}
+				if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
+					t.Fatalf("an imported wallet is %q after four history cycles; a refusal "+
+						"that never lands on the row leaves it cycling instead of reaching "+
+						"an operator", deposit.HistorySyncStatus)
+				}
+				// The reason has to be ACTIONABLE and final. An operator reading it
+				// must learn what to do, or they will retry a refusal that can never
+				// change its mind.
+				if deposit.HistorySyncFailureCode == nil ||
+					*deposit.HistorySyncFailureCode != testCase.refusalCode {
+					t.Fatalf("failure code = %v, want the adapter's own refusal %q",
+						deposit.HistorySyncFailureCode, testCase.refusalCode)
+				}
+				if deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
+					t.Fatalf("failure retryable = %v; asking the same provider the same "+
+						"unanswerable question again cannot change the answer",
+						deposit.HistorySyncFailureRetryable)
+				}
+			case deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted:
 				var jobs []models.HistoryBackfillJob
 				_ = db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error
 				t.Fatalf("a pre-cutover wallet is still %q after four history cycles "+
@@ -281,6 +323,17 @@ func faultedEVMHistory(t *testing.T, db *gorm.DB) (
 	func(context.Context) error, uuid.UUID, func(), func()) {
 	t.Helper()
 	task, walletID, rejectKey := composedEVMHistoryDisagreeing(t, db)
+	// A wallet THIS deployment allocated, which is what allocation records: the
+	// checkpoint position it activated the address at. Without it the EVM adapter
+	// refuses to certify any terminal page, and this test would assert that
+	// refusal instead of the fault it is about — an expired Etherscan key, which
+	// an operator CAN repair. The imported wallet that carries no floor has its
+	// own case in TestExistingWalletsAreEnrolledByTheComposedHistoryTask.
+	if err := db.Exec(`
+		UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?
+	`, walletID).Error; err != nil {
+		t.Fatalf("record the allocated wallet's history floor: %v", err)
+	}
 	return task, walletID,
 		func() { rejectKey.Store(true) }, func() { rejectKey.Store(false) }
 }
