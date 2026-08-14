@@ -12,5 +12,5 @@
 //
 // It contains no production code on purpose. Nothing here asserts that a
 // backup service exists or that a restore drill was performed; both remain
-// section-10 human gates.
+// human-owned mainnet release gates.
 package release

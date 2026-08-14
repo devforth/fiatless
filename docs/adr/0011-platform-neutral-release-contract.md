@@ -52,19 +52,22 @@ with `# fiatless:private-transport`, where a reviewer sees it.
 
 ### 3. The contract is executable
 
-`scripts/release/verify-production-contract.sh` checks seven properties (PC1–PC7):
-the migration manifest is frozen and complete, the production images are
-non-root with health checks, no demo credential reaches a production artifact,
-every secret is an interface, mainnet transport admission is declared for
-ingress and every provider, migration and rollback are jobs with required
-digest inputs, and the restore contract exists and is reachable.
+`scripts/release/verify-production-contract.sh` checks, in `run_checks`: the
+migration manifest is frozen and complete, the production images are non-root
+with health checks, no demo credential reaches a production artifact, every
+secret is an interface, mainnet transport admission is declared for ingress and
+every provider, migration and rollback are jobs with required digest inputs, the
+restore contract exists and is reachable, and the rollback job renders an argv
+golang-migrate's down subcommand can parse. `run_checks` is the list; this
+paragraph carries no count, for the reason recorded below.
 
 It reads files. No network, no credential, no container, no cluster.
 
 `--self-test` rebuilds the contract in a sandbox and breaks one property at a
 time, requiring the check that owns that property to be the one that fires.
-Seventeen mutations, seventeen specific failures. A verifier nobody has watched
-fail is a verifier that passes an empty repository.
+Each mutation must be caught by the check that owns it, and `--self-test` prints
+the tally it ran. A verifier nobody has watched fail is a verifier that passes an
+empty repository.
 
 ### 4. Restore correctness is evidence, not exit codes
 
@@ -103,14 +106,14 @@ without its inputs, fails loudly rather than signing nothing quietly.
 - Nothing here is release evidence. Deployment of the selected platform,
   external credentials, image signature and provenance verification, the
   measured restore drill, independent security review, the capped mainnet
-  canary and two-person approval remain section 10 human gates in
+  canary and two-person approval remain human-owned mainnet release gates in
   `docs/V1-DEFINITION-OF-DONE.md`. A green verifier means the contract is
   intact, not that a production system exists.
 
 ## Alternatives rejected
 
 **Ship Kubernetes manifests.** Picks an orchestrator, an ingress controller and
-a secret backend on the operator's behalf, and none of the three decisions is
+a secret backend on the operator's behalf, and none of those decisions is
 ours to make. Compose renders offline, which keeps the contract checkable in
 CI; the runbook states plainly that translating it is expected.
 

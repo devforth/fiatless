@@ -22,7 +22,7 @@
 #
 # That any of it was deployed. Cloud topology, registry, identity provider,
 # secret manager, KMS/HSM, backup service, image signatures and restore drills
-# are section-10 human gates; a green run here says the contract is intact, not
+# are human-owned mainnet release gates; a green run here says the contract is intact, not
 # that a production system exists.
 #
 # USAGE
@@ -546,7 +546,7 @@ run_checks() {
         return 1
     fi
     printf '\nProduction contract intact. This says the contract holds, not that anything is deployed:\n'
-    printf 'credentials, cloud topology, image signing, restore drills and human approval remain section-10 gates.\n'
+    printf 'credentials, cloud topology, image signing, restore drills and human approval remain human-owned mainnet release gates.\n'
     return 0
 }
 

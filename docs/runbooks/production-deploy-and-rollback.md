@@ -8,7 +8,7 @@ It does not describe a deployed system. No cloud, registry, identity provider,
 secret manager, KMS/HSM or ingress controller has been selected for Fiatless,
 so nothing here names one. Every one of those, plus image signature and
 provenance verification, the mainnet canary, the rollback rehearsal and
-two-person approval, is a **section 10 human gate** in
+two-person approval, is a **human-owned mainnet release gate** in
 `docs/V1-DEFINITION-OF-DONE.md`. Following this runbook produces a running
 mainnet-mode deployment; it does not produce an approved one.
 
@@ -59,8 +59,9 @@ In summary:
   as `fiatless_schema_owner`; the runtime cannot migrate and the migrator does
   not serve traffic.
 - **A TLS terminator** in front of the two loopback ports.
-- **The approved external signer.** Mainnet custody is a section 10 gate. The
-  wallet mnemonic variables in the reference exist to be left empty.
+- **The approved external signer.** Mainnet custody is a human-owned mainnet
+  release gate. The wallet mnemonic variables in the reference exist to be left
+  empty.
 
 ## Deploy
 

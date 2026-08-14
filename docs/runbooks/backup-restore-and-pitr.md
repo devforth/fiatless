@@ -6,7 +6,7 @@ produce, and how that evidence is checked.
 
 No backup service has been selected or deployed for Fiatless, so this runbook
 names none. Encrypted backups, WAL archiving, a DR topology and a **measured
-restore drill against a stated RPO/RTO** are section 10 human gates in
+restore drill against a stated RPO/RTO** are human-owned mainnet release gates in
 `docs/V1-DEFINITION-OF-DONE.md`. Nothing in this repository asserts that any of
 them exist. What this repository owns is the part that can be checked: the
 evidence query, its local fixture, and the shape of the contract below.
@@ -31,7 +31,7 @@ visible in a content digest taken before and after.
 
 An operator's backup system satisfies this contract when all of the following
 hold. The repository cannot verify them — they are properties of a platform —
-so they are stated as acceptance criteria for the section 10 gate.
+so they are stated as acceptance criteria for the human-owned mainnet release gate.
 
 | # | Requirement |
 | --- | --- |
@@ -47,7 +47,7 @@ so they are stated as acceptance criteria for the section 10 gate.
 ### RPO and RTO
 
 These are the targets the platform must be provisioned to meet, and the numbers
-the section 10 drill measures against. They are stated here so the drill has a
+the restore drill measures against. They are stated here so the drill has a
 pass/fail line rather than a vibe.
 
 | Class | RPO | RTO | Rationale |
