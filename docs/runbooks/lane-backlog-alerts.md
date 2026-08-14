@@ -194,10 +194,14 @@ SELECT history_sync_status, count(*)
 ```
 
 A chain needs four lanes, not three: scanner, outbound, consolidation **and**
-wallet history sync. A chain with no `walletsync` source leaves every wallet at
-the default status forever and therefore sweeps nothing. If a whole network is
-stuck, check that its history lane exists and is scheduled — see
-`fiatless_task_heartbeat_age_seconds{task=~"WalletSync-.*"}`.
+wallet history sync. A chain with no configured `internal/historybackfill`
+source leaves every wallet at the default status forever and therefore sweeps
+nothing. If a whole network is stuck, check that its history lane exists and is
+scheduled — see
+`fiatless_task_heartbeat_age_seconds{task=~"canonical-.*-history.*"}`. The task
+is named `canonical-evm-history-backfill` for EVM (one global task covering
+every admitted EVM network) and `canonical-<chain>-history-<network-id>` for
+Bitcoin, Solana, Tron and XRPL (one per network).
 
 ### HistoryBackfillJobsDead
 

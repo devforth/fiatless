@@ -181,53 +181,54 @@ and the
 
 ## Wallet history sync
 
-Beside the RPC block scanners, each chain can additionally sync wallet history
-from a public indexer / history API (`internal/walletsync`). This reconciles
-and backfills the `transactions` ledger and — crucially — downloads history for
-a wallet the moment it is allocated (the chain-neutral `POST /api/v1/wallets`
-enqueues its history sync) instead of rescanning old blocks. The chain-specific
-`POST /create-wallet` routes that used to schedule this were removed: they
-issued addresses canonical ingestion could never credit. The scanners keep
-running; sync is
-purely additive and `transactions` stays the balance source of truth (its
-`(tx_id, token_id, to_address, amount)` unique index absorbs any overlap).
+Beside the live node lane, every chain runs a bounded history lane
+(`internal/historybackfill`, with per-chain sources under
+`internal/historybackfill/{bitcoin,evm,solana,tron,xrpl}`). It downloads a
+wallet's history the moment that wallet is allocated — the chain-neutral
+`POST /api/v1/wallets` enqueues it — instead of rescanning old blocks. The
+chain-specific `POST /create-wallet` routes that used to schedule this were
+removed: they issued addresses canonical ingestion could never credit.
 
-Sync is off by default per chain family; enable it with the flag, and supply
-the provider's API key via env only (keys are never stored in the DB, logs, or
-AdminForth). Progress is visible read-only under AdminForth → Wallet Sync.
+The lane is neither optional nor a second ingestion path. The indexer is a
+**discovery** source only: it answers which transactions or blocks an address
+appears in, and the node then supplies every value that reaches the ledger. A
+chain whose history lane is unconfigured leaves its wallets at
+`deposit_wallets.history_sync_status = 'pending'` forever and therefore sweeps
+nothing. API keys are read from the environment only — never the database,
+logs, or AdminForth — and there is no Back Office screen for progress: the
+`wallet_sync_cursors` resource was removed because nothing writes that table.
+`.env.example` is the authoritative list of these settings (gated by
+`TestEveryEnvironmentVariableIsDocumented`), including the per-chain
+`*_HISTORY_*` and shared `HISTORY_BACKFILL_*` worker bounds. The two tables
+below cover only the indexer credentials for the two families that need them.
 
 ### EVM (Ethereum, BSC, dynamic chains) — Etherscan V2
 
 | Environment Variable | Acceptable Values | Default |
 |---|---|---|
-| `EVM_WALLET_SYNC_ENABLED` | `true`, `false` | `false` |
-| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none)_ |
+| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — required for any configured built-in EVM network; the canonical EVM runtime refuses to start without it)_ |
 | `ETHERSCAN_BASE_URL` | (V2 API base URL) | `https://api.etherscan.io/v2/api` |
 | `ETHERSCAN_RPS` | requests/sec | `2` |
-| `ETHERSCAN_PAGE_SIZE` | rows per page | `100` |
-| `ETHERSCAN_MAX_PAGES_PER_RUN` | pages per stream per run | `5` |
-| `EVM_WALLET_SYNC_CONFIRMATIONS` | block safety lag | `12` |
 
 Built-in Ethereum/BSC use these directly. A schema-v1 dynamic EVM network
 selects an `indexer_profile`; the deployment catalog owns its `etherscan_v2`
 provider, base URL, API-key environment reference, and RPS. No nested metadata
-indexer block or per-row endpoint override is accepted. If Etherscan V2 does not
-serve a chain ID, sync records an error and leaves the RPC scanner untouched.
+indexer block or per-row endpoint override is accepted. If the provider cannot
+serve a chain, that chain's history jobs exhaust their attempts and become
+`dead`; nothing retries them and their wallets never consolidate — see
+[`docs/runbooks/lane-backlog-alerts.md`](docs/runbooks/lane-backlog-alerts.md).
 
 ### Tron — Tronscan
 
 | Environment Variable | Acceptable Values | Default |
 |---|---|---|
-| `TRON_WALLET_SYNC_ENABLED` | `true`, `false` | `false` |
 | `TRONSCAN_BASE_URL` | (Tronscan API base URL) | _MODE-aware: `https://apilist.tronscanapi.com` (mainnet) / `https://nileapi.tronscan.org` (Nile testnet)_ |
-| `TRONSCAN_API_KEY` | (TronScan `TRON-PRO-API-KEY`) | _(none)_ |
+| `TRONSCAN_API_KEY` | (TronScan `TRON-PRO-API-KEY`, optional; raises rate limits) | _(none)_ |
 | `TRONSCAN_RPS` | requests/sec | `5` |
-| `TRONSCAN_PAGE_SIZE` | rows per page | `50` |
-| `TRONSCAN_MAX_PAGES_PER_RUN` | pages per stream per run | `5` |
-| `TRONSCAN_OVERLAP_MS` | timestamp re-scan overlap (ms) | `300000` |
 
-Covers native TRX and TRC20 transfers — the latter being history the RPC block
-scanner does not parse today.
+Tronscan answers which blocks an address appears in; the node supplies every
+value that reaches the ledger, because Tronscan returns neither a block hash
+nor a log index.
 
 ### Roadmap
 

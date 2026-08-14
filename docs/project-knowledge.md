@@ -15,13 +15,13 @@ PostgreSQL data model, and AdminForth BFF endpoints for operator workflows.
 | HTTP runtime | `application/backend/internal/server/router.go`, `application/backend/internal/server/server.go` |
 | Chain modules | `application/backend/internal/app/chains/chain.go` and sibling chain files |
 | Routes | `application/backend/internal/routes/*/routes.go` |
-| Data model | `application/backend/internal/models/models.go`, `application/backend/migrations/1_create_tables.up.sql`, `application/backend/migrations/2_create_wallet_sync_cursors.up.sql` |
+| Data model | `application/backend/internal/models/models.go`, `application/backend/migrations/1_networks_assets_projects_wallets.up.sql`, `application/backend/migrations/2_canonical_chain_history_discovery.up.sql` |
 | Repositories | `application/backend/internal/repositories/repositories.go` |
-| Tasks/sweeping | `application/backend/internal/tasks/task.go`, `application/backend/internal/tasks/factory.go` |
-| Wallet history sync | `application/backend/internal/walletsync/walletsync.go` (engine + `Source`); per-chain sources under `internal/walletsync/{evm,tron}`; clients `application/backend/pkg/services/{etherscan,tronscan}` |
+| Tasks/sweeping | `application/backend/internal/tasks/task.go` (`Schedule`, `Task`); tasks themselves are built by each chain in `internal/app/chains/` and by the per-chain `internal/chainsync/*/runtime` packages |
+| Wallet history sync | `application/backend/internal/historybackfill/` (worker, repository, activation); per-chain sources under `internal/historybackfill/{bitcoin,evm,solana,tron,xrpl}`; clients `application/backend/pkg/services/{esplora,etherscan,tronscan}` |
 | Admin app | `application/frontend/admin-app/index.ts` |
 | Deployment | `application/deploy/Dockerfile`, `application/deploy/supervisord.conf` |
-| Security/refactor rationale | `application/backend/AUDIT.md`, `application/backend/CLEANUP_PLAN.md`, `application/backend/COIN_ENTITY_REFACTOR_PLAN.md` |
+| Security/refactor rationale | `docs/adr/` (ADRs 0001–0012), `docs/V1-DEFINITION-OF-DONE.md` |
 
 ## Core Invariants
 
@@ -37,17 +37,16 @@ PostgreSQL data model, and AdminForth BFF endpoints for operator workflows.
   `WalletMetaRepository.IncrementLastIndex`.
 - Recurring background tasks should be scheduled through `tasks.Schedule`, which
   applies timeout, panic recovery, and singleton rescheduling.
-- Wallet history sync (`internal/walletsync`) is additive to the RPC scanners
-  and never writes the ledger directly: a per-chain `Source` yields normalized
-  `Movement`s and the engine persists them through the idempotent
-  `TransactionRepository.CreateTransaction`, so scanner/sync overlap is safe.
-  Sources must emit wallet addresses in the exact ledger form the scanner uses
-  (EIP-55 for EVM, base58 for Tron) or balances would double-count. Cursor
-  advancement is forward-only and only after a window fully persists; provider
-  errors land on `wallet_sync_cursors.last_error` without advancing. Enable per
-  family with `EVM_WALLET_SYNC_ENABLED` / `TRON_WALLET_SYNC_ENABLED`; API keys
-  come from env only. Creating a wallet schedules a one-time backfill task so a
-  pre-funded address gets its history without a block rescan.
+- Wallet history sync (`internal/historybackfill`) is a required lane, not an
+  optional extra, and the indexer behind it is a **discovery** source only: it
+  answers which transactions or blocks an address appears in, and the node then
+  supplies every value that reaches the ledger. Allocating a deposit wallet
+  enqueues its history job, so a pre-funded address gets its history without a
+  block rescan. A chain with no configured history source leaves every wallet
+  at `deposit_wallets.history_sync_status = 'pending'` forever, and every
+  candidate-selection query in the sweep lane requires `completed` — so that
+  chain sweeps nothing, silently. Jobs that exhaust their attempts become
+  `dead`, which is terminal. API keys come from the environment only.
 
 ## Current Verification
 

@@ -129,10 +129,13 @@ ADR 0005 configuration table and ADR 0006 outbound annex. At minimum:
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
   never overrides an immutable database policy and has no mainnet effect.
 
-Canonical mode does not use `EVM_WALLET_SYNC_ENABLED`,
-`ETHERSCAN_PAGE_SIZE`, `ETHERSCAN_MAX_PAGES_PER_RUN`, or
-`EVM_WALLET_SYNC_CONFIRMATIONS`. Its historical shape is fixed at page size
-`100`, start block `0`, `txlist + tokentx`, with internal traces disabled.
+`EVM_WALLET_SYNC_ENABLED`, `EVM_WALLET_SYNC_CONFIRMATIONS`,
+`ETHERSCAN_PAGE_SIZE` and `ETHERSCAN_MAX_PAGES_PER_RUN` no longer exist: they
+belonged to the superseded recurring wallet-sync engine, which has been
+deleted along with its settings. Setting them has no effect. Canonical
+history reuses only `ETHERSCAN_API_KEY`, `ETHERSCAN_BASE_URL` and
+`ETHERSCAN_RPS`; its historical shape is fixed in code at page size `100`,
+start block `0`, `txlist + tokentx`, with internal traces disabled.
 
 Application task planning is all-or-nothing. Before the first task is
 registered, a provider panic, an empty result from an enabled provider, invalid

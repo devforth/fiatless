@@ -424,6 +424,12 @@ only `ETHERSCAN_API_KEY`, `ETHERSCAN_BASE_URL`, and `ETHERSCAN_RPS` for the
 built-in bounded Etherscan client. Canonical page size `100`, historical start
 block `0`, and internal traces disabled are currently fixed in code.
 
+> Note (2026-08-14): the four settings named as ignored in the paragraph above
+> no longer exist. The superseded recurring wallet-sync engine
+> (`internal/walletsync`) and its settings were deleted; `internal/historybackfill`
+> is the only history lane. The decision recorded here is unchanged — canonical
+> mode never read them — but do not expect to find them in `.env.example`.
+
 | Setting | Environment/source | Safe development default | Validation/meaning | Mainnet approved value | Evidence/change ticket | Approver and UTC date |
 | --- | --- | ---: | --- | --- | --- | --- |
 | Application mode | `MODE` | `testnet` | Single root authority for every chain; exact `testnet|mainnet`; unknown or profile-mismatched values fail admission | `mainnet` | **TBD** | **TBD** |
