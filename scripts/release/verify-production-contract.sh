@@ -604,9 +604,9 @@ self_test() {
         "PC7|the restore contract query is deleted|rm -f application/deploy/restore/restore-contract.sql"
         "PC8|the rollback command keeps -limit|sed -i '/^      - down\$/a\      - -limit' application/deploy/production/compose.yml"
         "PC8|the rollback step count is missing|sed -i '/\${FIATLESS_ROLLBACK_STEPS:?[^}]*}/d' application/deploy/production/compose.yml"
-        "PC8|the rollback step count is zero|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|0|' application/deploy/production/compose.yml"
-        "PC8|the rollback step count is negative|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|-3|' application/deploy/production/compose.yml"
-        "PC8|the rollback step count is not an integer|sed -i 's|\${FIATLESS_ROLLBACK_STEPS:?[^}]*}|abc|' application/deploy/production/compose.yml"
+        "PC8|the rollback step count is zero|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=0|' application/deploy/production/fixture.env"
+        "PC8|the rollback step count is negative|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=-3|' application/deploy/production/fixture.env"
+        "PC8|the rollback step count is not an integer|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=abc|' application/deploy/production/fixture.env"
     )
 
     local entry
