@@ -308,21 +308,8 @@ func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error 
 // provide it or fail for a reason that has nothing to do with containment.
 func seedBitcoinSignerBinding(t *testing.T, db *gorm.DB, chain *bitcoinChain) {
 	t.Helper()
-	binding, err := chain.signerBinding()
-	if err != nil {
-		t.Fatalf("derive Bitcoin signer binding: %v", err)
-	}
-	if err := db.Exec(`
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type,
-			main_address, main_derivation_path, activated_at, created_by,
-			change_reason, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'test', ?, CURRENT_TIMESTAMP)
-	`, constants.GetBitcoinBlockchainID(models.BitcoinMainnet), binding.Profile,
-		binding.DerivationScheme, int64(binding.CoinType), binding.MainAddress,
-		binding.MainDerivationPath, binding.ChangeReason).Error; err != nil {
-		t.Fatalf("seed Bitcoin signer binding: %v", err)
-	}
+	seedSignerBinding(t, db, constants.GetBitcoinBlockchainID(models.BitcoinMainnet),
+		chain)
 }
 
 // bitcoinNodeServer answers the read methods canonical provisioning issues. It

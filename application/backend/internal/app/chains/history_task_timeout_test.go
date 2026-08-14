@@ -63,7 +63,7 @@ func TestXRPLRefusesATaskTimeoutShorterThanAnAttempt(t *testing.T) {
 	chain := &xrplChain{}
 	loadXRPLChain(t, chain, db, xrplSweepTestNode(t), map[string]string{
 		"XRPL_HISTORY_TASK_TIMEOUT": violatingTaskTimeout,
-	})
+	}, config.ModeTestnet)
 
 	err := chain.Provision(t.Context())
 	requireTaskTimeoutRefusal(t, err)
@@ -104,7 +104,7 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)
 		chain := &xrplChain{}
-		loadXRPLChain(t, chain, db, xrplSweepTestNode(t), nil)
+		loadXRPLChain(t, chain, db, xrplSweepTestNode(t), nil, config.ModeTestnet)
 		if err := chain.Provision(t.Context()); err != nil {
 			t.Fatalf("provision testnet XRPL: %v", err)
 		}

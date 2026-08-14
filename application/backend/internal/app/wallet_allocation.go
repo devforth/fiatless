@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"fiatless/internal/app/chains"
@@ -23,27 +22,12 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	if err := config.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("deposit wallet worker config: %w", err)
 	}
-	var allocators []*walletallocation.ManagerAllocator
-	for _, chain := range enabled {
-		provider, ok := chain.(chains.DepositWalletAllocatorProvider)
-		if !ok {
-			return nil, nil, fmt.Errorf("enabled chain %s has no deposit wallet allocator provider", chain.Name())
-		}
-		provided, err := provider.DepositWalletAllocators()
-		if err != nil {
-			return nil, nil, fmt.Errorf("build %s deposit wallet allocators: %w", chain.Name(), err)
-		}
-		allocators = append(allocators, provided...)
-	}
-
-	registry, err := walletallocation.NewRegistry(allocators...)
+	// The registry, and therefore the address-type map, is built by the chains
+	// package so the public API capability tests can obtain the same map from
+	// the same call instead of restating it.
+	registry, err := chains.DepositWalletAllocatorRegistry(enabled)
 	if err != nil {
-		return nil, nil, fmt.Errorf("build deposit wallet allocator registry: %w", err)
-	}
-	expected := chains.EnabledBlockchainIDs(enabled)
-	actual := registry.NetworkIDs()
-	if !slices.Equal(expected, actual) {
-		return nil, nil, fmt.Errorf("deposit wallet allocator networks %v do not match runtime-enabled networks %v", actual, expected)
+		return nil, nil, err
 	}
 	capabilities := registry.AddressTypes()
 	if !config.Enabled {

@@ -12,7 +12,6 @@ import (
 	"fiatless/internal/app/chains"
 	"fiatless/internal/apperr"
 	"fiatless/internal/config"
-	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
 	blockchain_routes "fiatless/internal/routes/blockchains"
 	chain_routes "fiatless/internal/routes/chains"
@@ -48,21 +47,10 @@ func (strictJSONBody) Encode(src any) (io.Reader, error) {
 // NewRouter builds the application's HTTP router from the wired-up app, mounting
 // the always-on routes plus the routes contributed by each enabled chain.
 func NewRouter(a *app.App) *mux.Router {
-	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
-		a.Chains,
-		a.DepositWalletAllocationTask != nil,
-	)
+	// One constructor, on the App that owns every input. See App.PublicAPIStore.
+	store, err := a.PublicAPIStore()
 	if err != nil {
-		panic(fmt.Errorf("collect chain-neutral API capabilities: %w", err))
-	}
-	store, err := repositories.NewExternalAPIStore(
-		a.Repositories.Blockchain,
-		chains.EnabledBlockchainIDs(a.Chains),
-		a.DepositWalletAddressTypes,
-		runtimeAssetCapabilities,
-	)
-	if err != nil {
-		panic(fmt.Errorf("initialize chain-neutral API store: %w", err))
+		panic(err)
 	}
 	handler := publicapi.NewHandler(store, a.Config.APICursor, a.Config.Webhooks)
 	router := newRouter(a, handler)

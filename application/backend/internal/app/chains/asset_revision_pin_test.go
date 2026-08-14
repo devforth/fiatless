@@ -45,7 +45,7 @@ func provisionedXRPLChain(
 ) *xrplChain {
 	t.Helper()
 	chain := &xrplChain{}
-	loadXRPLChain(t, chain, db, nodeURL, overrides)
+	loadXRPLChain(t, chain, db, nodeURL, overrides, config.ModeTestnet)
 	if err := chain.Provision(context.Background()); err != nil {
 		t.Fatalf("provision testnet XRPL: %v", err)
 	}
@@ -53,9 +53,13 @@ func provisionedXRPLChain(
 }
 
 // loadXRPLChain stops one step short of Provision, so a caller that expects a
-// refusal can assert which one it got rather than failing the fixture.
+// refusal can assert which one it got rather than failing the fixture. The
+// process mode is explicit because a MAINNET arm has to seed the custody binding
+// in that same gap: mainnet never invents one, and the binding is derived from
+// the wallet manager Init builds.
 func loadXRPLChain(
-	t *testing.T, chain *xrplChain, db *gorm.DB, nodeURL string, overrides map[string]string,
+	t *testing.T, chain *xrplChain, db *gorm.DB, nodeURL string,
+	overrides map[string]string, mode config.Mode,
 ) {
 	t.Helper()
 	environment := map[string]string{
@@ -75,7 +79,7 @@ func loadXRPLChain(
 		t.Fatalf("process XRPL configuration: %v", err)
 	}
 	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
+		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
 	})
 	if err != nil || !enabled {

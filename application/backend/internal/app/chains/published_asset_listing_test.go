@@ -183,20 +183,20 @@ func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
 	var solana admissionChain
-	for _, candidate := range admissionChains() {
+	for _, candidate := range adversarialAdmissionMatrix() {
 		if candidate.name == "solana" {
 			solana = candidate
 		}
 	}
 	if solana.networkID == uuid.Nil {
-		t.Fatal("admissionChains no longer describes Solana")
+		t.Fatal("adversarialAdmissionMatrix no longer describes Solana")
 	}
 	seedAdmissionNetwork(t, db, solana)
 	splAssetID := seedSolanaSPLAsset(t, db, solana.networkID)
 	requireStoredAssetCapabilities(t, db, splAssetID, true, true)
 
 	published := listPublishedAssetCapabilities(
-		t, admissionStore(t, db, solana, solana.composed))
+		t, literalAPIStore(t, db, solana.addressType, solana.composed))
 
 	native, listed := published[models.AssetStandardNative]
 	if !listed || !native.DepositEnabled {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +18,10 @@ import (
 	"fiatless/internal/bitcoinoutbound"
 	"fiatless/internal/bitcoinutxo"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
+	"fiatless/internal/chainsync/provisioning"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
+	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/ledger"
@@ -26,6 +30,21 @@ import (
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
 )
+
+// This file IS the adversarial admission matrix that docs/V1-DEFINITION-OF-DONE.md
+// names — adversarialAdmissionMatrix() below is the artefact, and
+// TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability and
+// TestTheAdversarialAdmissionMatrixOnMainnet are the two runs of it.
+//
+// The name lives here rather than only in the goal document on purpose: a
+// criterion whose subject exists solely in the document asserting the criterion
+// cannot be checked against anything.
+//
+// What makes it adversarial is that every cell is asserted in BOTH directions.
+// A capability gate that can never open is indistinguishable from one that is
+// merely closed today — the failure this codebase has shipped most often — so
+// each family is driven through the states a replica can actually be in, and the
+// ADMITTED direction is asserted first and for every family.
 
 // admissionProjectID is the default project migration 6 seeds. Every public API
 // command is project-scoped.
@@ -39,49 +58,40 @@ var admissionProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 const admissionRevision = int64(1)
 
 // admissionChain is one chain module's static identity (network, address
-// family, a valid test-network destination), plus provision: the closure that
-// drives it through the three states a replica can actually be in — before
-// Provision, provisioned deposit-only (which is what the A0 mainnet
-// containment refusals leave behind), and fully composed.
+// family, a valid destination on each network), plus the closures that drive it
+// through the states a replica can actually be in.
 //
 // # SCOPE, stated because the goal document is strict about it
 //
-// composed, depositOnly and bare are produced by provision through the real
-// envconfig -> Init -> Provision sequence a deployment actually runs, reusing
-// the fixtures already established for all four families in this package:
-// provisionTronChain (tron_real_provision_test.go), provisionSolanaChain
-// (real_provision_composition_test.go), provisionedXRPLChain/loadXRPLChain
-// (asset_revision_pin_test.go), and newBitcoinContainmentChain
+// composed, depositOnly, bare and mainnet are produced by the real
+// envconfig -> Init -> Provision sequence a deployment runs, reusing the
+// fixtures established for all five families in this package: loadTronChain /
+// provisionTronChain (tron_real_provision_test.go), loadSolanaChain /
+// provisionSolanaChain (real_provision_composition_test.go), loadXRPLChain /
+// provisionedXRPLChain (asset_revision_pin_test.go), loadEVMChain /
+// provisionEVMChain (evm_real_provision_test.go) and newBitcoinContainmentChain
 // (bitcoin_mainnet_containment_test.go). Nothing is injected: a fake node
 // answers the RPCs a real one would, and Provision decides for itself what it
 // composes.
 //
-// This closes the gap this comment used to record here: Tron and Solana had no
-// such fixture when it was written; both do now, and
-// TestTronProvisionPublishesItsTokenCapabilityHonestly /
-// TestSolanaProvisionPublishesItsTokenCapabilityHonestly in
-// token_capability_real_provision_test.go already provision both for real.
+// bare is the one arm a live replica cannot present. It comes from calling that
+// same Provision with canonical explicitly disabled, which fails closed before
+// composing anything — exactly as each module's own Provision doc says it must —
+// and internal/app/app.go:172 aborts startup the moment any chain's Provision
+// returns an error, before the router or the public API store is ever built. So
+// no running process hands this exact chain object to the store; what bare
+// proves instead is that the store's OWN intersection still fails closed if it
+// is ever handed one anyway — defence in depth for a state a correct
+// composition root never reaches. Its refusal is told apart from "no such asset"
+// (requireRuntimeRefusal insists on that) only because composed's real
+// Provision, moments earlier on this same database, already activated the asset
+// bare is refusing.
 //
-// bare is the one arm a live replica cannot actually present. It comes from
-// calling that same Provision a third time with canonical explicitly disabled,
-// which fails closed before composing anything — exactly as
-// tron.go/solana.go/xrpl.go/bitcoin.go's own Provision doc says it must — and
-// internal/app/app.go aborts startup the moment any chain's Provision returns
-// an error, before the router or the public API store is ever built. So no
-// running process hands this exact chain object to NewSQLExternalAPIStore; what
-// bare proves instead is that the store's OWN intersection still fails closed
-// if it is ever handed one anyway — defense in depth for a state a correct
-// composition root should never reach. Its refusal is told apart from "no such
-// asset" (requireRuntimeRefusal insists on that) only because composed's real
-// Provision, moments earlier on this same database, already activated the
-// asset bare is refusing.
-//
-// composed is additionally still a struct literal below, and chainCode,
-// network and decimals stay populated for every chain: all four back
-// published_asset_listing_test.go's Solana listing fixture, which reads
-// admissionChains()'s "solana" entry directly, predates this conversion, and
-// is out of its scope — its own comment records the same reason this one used
-// to.
+// composed is additionally still a struct literal for Solana, and chainCode,
+// network and decimals stay populated for the four families that have them:
+// they back published_asset_listing_test.go's Solana listing fixture, which
+// reads adversarialAdmissionMatrix()'s "solana" entry directly, predates this
+// conversion, and is out of its scope.
 type admissionChain struct {
 	name        string
 	chainCode   string
@@ -89,26 +99,44 @@ type admissionChain struct {
 	networkID   uuid.UUID
 	decimals    int
 	addressType string
-	// destination is a valid address on this chain's test network. It is
-	// canonicalized by withdrawaldestination, so a wrong one fails as an invalid
-	// destination rather than as a capability refusal.
-	destination string
+	// destination is a valid address on this chain's TEST network, and
+	// mainnetDestination one on its main network. Both are canonicalized by
+	// withdrawaldestination, so a wrong one fails as an invalid destination
+	// rather than as a capability refusal — which would pass an "it was refused"
+	// assertion while proving nothing about the capability.
+	destination        string
+	mainnetDestination string
+
+	// mainnetNetworkID is the network the same module composes with MODE=mainnet.
+	// It is a different row from networkID, with its own assets and its own
+	// capability set: that difference is the whole point of the mainnet run.
+	mainnetNetworkID uuid.UUID
 
 	// composed is read only by published_asset_listing_test.go's Solana
-	// fixture; see the SCOPE note above. The admission matrix below uses
-	// provision instead.
+	// fixture; see the SCOPE note above. The matrix below uses provision.
 	composed Chain
 
-	// provision drives a real envconfig -> Init -> Provision sequence three
-	// times against the given, already seedBuiltinBindingNetworks-seeded
-	// database, and returns the composed, deposit-only and bare chain objects
-	// that sequence actually produces, in that order — so bare's Provision call
-	// runs after composed's has already activated the native asset it refuses
-	// against. See the SCOPE note above.
+	// provision drives a real envconfig -> Init -> Provision sequence against the
+	// given, already seedBuiltinBindingNetworks-seeded database, and returns the
+	// composed, deposit-only and bare chain objects that sequence actually
+	// produces, in that order — so bare's Provision call runs after composed's
+	// has already activated the native asset it refuses against.
+	//
+	// A nil bare means this family cannot present one at all; the family's own
+	// comment says why.
 	provision func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain)
+
+	// mainnet runs the same sequence with MODE=mainnet, including whatever
+	// audited operator step that mode requires before Provision will proceed.
+	// nil means no mainnet arm exists yet and the family's comment says what
+	// blocks it.
+	mainnet func(t *testing.T, db *gorm.DB) Chain
 }
 
-func admissionChains() []admissionChain {
+// adversarialAdmissionMatrix is the artefact this file's header describes: one
+// row per canonical chain family, each row carrying the real compositions its
+// capabilities are asserted against.
+func adversarialAdmissionMatrix() []admissionChain {
 	testnet := config.ModeTestnet
 	return []admissionChain{
 		{
@@ -116,7 +144,11 @@ func admissionChains() []admissionChain {
 			network:   models.BlockchainNetwork(models.TronTestnetNile),
 			networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
 			decimals:  6, addressType: "tron_base58check",
-			destination: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+			// Base58Check is network-independent on Tron, so the same address is
+			// valid on Nile and on mainnet.
+			destination:        "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+			mainnetDestination: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+			mainnetNetworkID:   constants.GetTronBlockchainID(models.TronMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := startTronCompositionNode(t, tronruntime.NileReference)
@@ -132,13 +164,32 @@ func admissionChains() []admissionChain {
 				requireCanonicalDisabledRefusal(t, err, "TRON_CANONICAL_ENABLED")
 				return composedChain, depositOnlyChain, bareChain
 			},
+			mainnet: func(t *testing.T, db *gorm.DB) Chain {
+				t.Helper()
+				node := startTronCompositionNode(t, tronruntime.MainnetReference)
+				// Mainnet refuses to seed an immutable confirmation policy no
+				// operator restated. That approval is part of the audited mainnet
+				// step, exactly like the custody binding below.
+				chain := loadTronChain(t, db, node, map[string]string{
+					"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
+				}, config.ModeMainnet)
+				seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet),
+					chain)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("provision mainnet deposit-only Tron: %v", err)
+				}
+				return chain
+			},
 		},
 		{
 			name: "solana", chainCode: "solana",
 			network:   models.BlockchainNetwork(models.SolanaDevnet),
 			networkID: constants.GetSolanaBlockchainID(models.SolanaDevnet),
 			decimals:  9, addressType: "solana_base58",
-			destination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+			// An ed25519 pubkey is the same on every cluster.
+			destination:        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+			mainnetDestination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+			mainnetNetworkID:   constants.GetSolanaBlockchainID(models.SolanaMainnet),
 			// Kept as a struct literal: published_asset_listing_test.go's Solana
 			// listing fixture reads this field directly. See admissionChain's SCOPE
 			// note above.
@@ -162,25 +213,51 @@ func admissionChains() []admissionChain {
 				requireCanonicalDisabledRefusal(t, err, "SOLANA_CANONICAL_ENABLED")
 				return composedChain, depositOnlyChain, bareChain
 			},
+			mainnet: func(t *testing.T, db *gorm.DB) Chain {
+				t.Helper()
+				chain := loadSolanaChain(t, db, solanaMainnetCompositionNode(t), nil, config.ModeMainnet)
+				seedSignerBinding(t, db, constants.GetSolanaBlockchainID(models.SolanaMainnet),
+					chain)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("provision mainnet deposit-only Solana: %v", err)
+				}
+				return chain
+			},
 		},
 		{
 			name: "xrpl", chainCode: "xrpl",
 			network:   models.BlockchainNetwork(models.XRPLTestnet),
 			networkID: constants.GetXRPLBlockchainID(models.XRPLTestnet),
 			decimals:  6, addressType: "xrpl_classic",
-			destination: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+			// A classic address encodes an account id, not a network.
+			destination:        "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+			mainnetDestination: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
+			mainnetNetworkID:   constants.GetXRPLBlockchainID(models.XRPLMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				// XRPL_OUTBOUND_ENABLED defaults to "true" in loadXRPLChain's own
-				// environment map (unlike the other three families' outbound flags),
+				// environment map (unlike the other families' outbound flags),
 				// so composed needs no override and depositOnly needs an explicit one.
 				node := xrplSweepTestNode(t)
 				composedChain := provisionedXRPLChain(t, db, node, nil)
 				depositOnlyChain := provisionedXRPLChain(t, db, node, map[string]string{"XRPL_OUTBOUND_ENABLED": "false"})
 				bareChain := &xrplChain{}
-				loadXRPLChain(t, bareChain, db, node, map[string]string{"XRPL_CANONICAL_ENABLED": "false"})
+				loadXRPLChain(t, bareChain, db, node,
+					map[string]string{"XRPL_CANONICAL_ENABLED": "false"}, config.ModeTestnet)
 				requireCanonicalDisabledRefusal(t, bareChain.Provision(context.Background()), "XRPL_CANONICAL_ENABLED")
 				return composedChain, depositOnlyChain, bareChain
+			},
+			mainnet: func(t *testing.T, db *gorm.DB) Chain {
+				t.Helper()
+				chain := &xrplChain{}
+				loadXRPLChain(t, chain, db, xrplMainnetCompositionNode(t),
+					map[string]string{"XRPL_OUTBOUND_ENABLED": "false"}, config.ModeMainnet)
+				seedSignerBinding(t, db, constants.GetXRPLBlockchainID(models.XRPLMainnet),
+					chain)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("provision mainnet deposit-only XRPL: %v", err)
+				}
+				return chain
 			},
 		},
 		{
@@ -188,7 +265,11 @@ func admissionChains() []admissionChain {
 			network:   models.BlockchainNetwork(models.BitcoinSignet),
 			networkID: constants.GetBitcoinBlockchainID(models.BitcoinSignet),
 			decimals:  8, addressType: "p2tr",
-			destination: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+			// Bech32 carries a human-readable network prefix, so this is the one
+			// family whose two destinations genuinely differ.
+			destination:        "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+			mainnetDestination: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+			mainnetNetworkID:   constants.GetBitcoinBlockchainID(models.BitcoinMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
@@ -203,6 +284,59 @@ func admissionChains() []admissionChain {
 				bareChain := newBitcoinContainmentChain(t, db, testnet, node.URL, map[string]string{"BITCOIN_CANONICAL_ENABLED": "false"})
 				requireCanonicalDisabledRefusal(t, bareChain.Provision(context.Background()), "BITCOIN_CANONICAL_ENABLED")
 				return composedChain, depositOnlyChain, bareChain
+			},
+			mainnet: func(t *testing.T, db *gorm.DB) Chain {
+				t.Helper()
+				node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
+				chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, nil)
+				seedBitcoinSignerBinding(t, db, chain)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("provision mainnet deposit-only Bitcoin: %v", err)
+				}
+				return chain
+			},
+		},
+		{
+			// EVM publishes the largest cell count of any family — two standards
+			// (native and ERC-20) per runtime network — and until this row existed
+			// it had no store-level admission proof at all: its only store test
+			// listed assets and never issued a money command.
+			name: "evm", chainCode: "ethereum",
+			network:   models.BlockchainNetwork(models.EthereumTestnetSepolia),
+			networkID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+			decimals:  18, addressType: "evm_hex",
+			destination:        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
+			mainnetDestination: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
+			// No mainnet arm. EVM's Provision deliberately does NOT seed the
+			// canonical configuration on mainnet ("those rows are the money-safety
+			// contract and must not be created implicitly at startup", evm.go:471),
+			// so a mainnet EVM replica cannot start from composition alone: the
+			// identity row, allowlist revision, native asset and confirmation policy
+			// all come from an audited operator step this package has no fixture
+			// for. The other four families seed their own and are proved below.
+			mainnet: nil,
+			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
+				t.Helper()
+				node := evmCompositionNode(t)
+				composedChain, err := provisionEVMChain(t, db, node, map[string]string{
+					"EVM_OUTBOUND_ENABLED":       "true",
+					"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(evmSepoliaChainID) + "]",
+				})
+				if err != nil {
+					t.Fatalf("provision composed EVM: %v", err)
+				}
+				depositOnlyChain, err := provisionEVMChain(t, db, node, nil)
+				if err != nil {
+					t.Fatalf("provision deposit-only EVM: %v", err)
+				}
+				// No bare arm: EVM's canonical refusal fires in Init
+				// (requireCanonicalEVM), one step EARLIER than the other four
+				// families, which refuse in Provision. A chain that never
+				// initialized is never appended to app.App.Chains, so unlike the
+				// other four there is no bare chain object a composition root could
+				// hand the store even by mistake. That is a stronger guarantee, not
+				// a missing case, and evm_canonical tests cover the Init refusal.
+				return composedChain, depositOnlyChain, nil
 			},
 		},
 	}
@@ -222,39 +356,66 @@ func requireCanonicalDisabledRefusal(t *testing.T, err error, setting string) {
 	}
 }
 
-// TestEveryCanonicalChainAdmitsItsNativeAsset is the composition-level proof
-// that the public API can serve all five chains.
+// admissionRuntimes holds the three chain objects one family's real Provision
+// produced, so the matrix can build one store per STATE across every family
+// rather than one store per family — which is what the router does.
+type admissionRuntimes struct {
+	composed, depositOnly, bare Chain
+}
+
+// TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability is the
+// composition-level proof that the public API can serve all five families.
 //
 // Four of them could serve none of it: only evmChain implemented
 // PublicAssetCapabilityProvider, CollectPublicAssetCapabilities silently skips a
 // chain that does not, and the admission helpers then read the zero
 // RuntimeAssetCapability — so every deposit-wallet and withdrawal request for
-// Tron, Solana, XRPL and Bitcoin was refused as "runtime". On mainnet the
-// legacy per-chain routes are not mounted at all, leaving no other way in: a
-// stablecoin gateway that could not take a deposit.
+// Tron, Solana, XRPL and Bitcoin was refused as "runtime". On mainnet the legacy
+// per-chain routes are not mounted at all, leaving no other way in: a stablecoin
+// gateway that could not take a deposit.
 //
-// The ADMITTED direction is asserted first and for every chain, because a
-// capability gate that can never open is indistinguishable from one that is
-// merely closed today — the failure this codebase has shipped most often.
-//
-// Every arm below runs through real composition (see admissionChain's SCOPE
-// comment for exactly how, and for bare's one caveat): this proves not only
-// that the intersection reads the right flags, but that a real Provision
-// produces the flags it reads.
-func TestEveryCanonicalChainAdmitsItsNativeAsset(t *testing.T) {
-	for _, chain := range admissionChains() {
+// Every family is provisioned onto ONE database and the stores are built over
+// the WHOLE enabled slice, one per state, exactly as App.PublicAPIStore does.
+// Collecting a family at a time exercises every ownership, duplicate and
+// enabled-network check at length one, where a first-element bug and a
+// whole-set bug are the same program.
+func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+
+	matrix := adversarialAdmissionMatrix()
+	runtimes := make(map[string]admissionRuntimes, len(matrix))
+	var composed, depositOnly, bare []Chain
+	for _, chain := range matrix {
+		composedChain, depositOnlyChain, bareChain := chain.provision(t, db)
+		runtimes[chain.name] = admissionRuntimes{composedChain, depositOnlyChain, bareChain}
+		composed = append(composed, composedChain)
+		depositOnly = append(depositOnly, depositOnlyChain)
+		if bareChain != nil {
+			bare = append(bare, bareChain)
+		}
+	}
+
+	composedStore := publicAPIStore(t, db, true, composed)
+	depositOnlyStore := publicAPIStore(t, db, true, depositOnly)
+	bareStore := publicAPIStore(t, db, true, bare)
+	// The same composed runtimes on a replica that does not run the deposit-wallet
+	// worker. This is the one input the store cannot derive from the chains — in
+	// production it is App.DepositWalletAllocationTask != nil — and it is a real
+	// deployment shape (an API host beside a worker host), so both of its values
+	// belong in the matrix.
+	apiOnlyStore := publicAPIStore(t, db, false, composed)
+
+	for _, chain := range matrix {
 		t.Run(chain.name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			seedBuiltinBindingNetworks(t, db)
-			composed, depositOnly, bare := chain.provision(t, db)
+			state := runtimes[chain.name]
 			assetID := nativeAssetID(chain.networkID)
 
 			// Fully composed: both money paths open.
-			store := admissionStore(t, db, chain, composed)
-			if err := admitDepositWallet(t, store, chain, assetID, "composed"); err != nil {
+			if err := admitDepositWallet(t, composedStore, chain, chain.networkID, assetID, "composed"); err != nil {
 				t.Fatalf("a composed %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
-			if err := admitWithdrawal(t, store, chain, assetID, "composed"); err != nil {
+			if err := admitWithdrawal(t, composedStore, chain, assetID, chain.destination, "composed"); err != nil {
 				t.Fatalf("a composed %s withdrawal lane refused a withdrawal: %v", chain.name, err)
 			}
 
@@ -262,22 +423,123 @@ func TestEveryCanonicalChainAdmitsItsNativeAsset(t *testing.T) {
 			// containment refusals leave behind. Deposits must still work, and
 			// the capability must report the absent lane rather than restate
 			// the operator's switch.
-			store = admissionStore(t, db, chain, depositOnly)
-			if err := admitDepositWallet(t, store, chain, assetID, "deposit-only"); err != nil {
+			if err := admitDepositWallet(t, depositOnlyStore, chain, chain.networkID, assetID, "deposit-only"); err != nil {
 				t.Fatalf("a deposit-only %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
-			requireRuntimeRefusal(t, admitWithdrawal(t, store, chain, assetID, "deposit-only"),
+			requireRuntimeRefusal(t, admitWithdrawal(t, depositOnlyStore, chain, assetID, chain.destination, "deposit-only"),
 				chain.name+" withdrawal without a composed lane")
+
+			// An API-only replica advertises no deposit at all, however composed
+			// the runtime is: nothing here would ever derive the address.
+			requireRuntimeRefusal(t,
+				admitDepositWallet(t, apiOnlyStore, chain, chain.networkID, assetID, "api-only"),
+				chain.name+" deposit wallet on a replica with no allocation worker")
+			// And the withdrawal lane is untouched by that switch, which is what
+			// makes the refusal above about the deposit worker rather than about
+			// the store having failed closed on everything.
+			if err := admitWithdrawal(t, apiOnlyStore, chain, assetID, chain.destination, "api-only"); err != nil {
+				t.Fatalf("the deposit-worker switch also closed the %s withdrawal lane: %v", chain.name, err)
+			}
 
 			// Canonical disabled: Provision refused before composing anything, so
 			// this replica can neither observe a deposit nor pay one out, and it
 			// advertises neither — even though the native asset composed's real
 			// Provision, moments earlier on this same database, already activated.
-			store = admissionStore(t, db, chain, bare)
-			requireRuntimeRefusal(t, admitDepositWallet(t, store, chain, assetID, "bare"),
-				chain.name+" deposit wallet without a canonical runtime")
-			requireRuntimeRefusal(t, admitWithdrawal(t, store, chain, assetID, "bare"),
-				chain.name+" withdrawal without a canonical runtime")
+			if state.bare != nil {
+				requireRuntimeRefusal(t, admitDepositWallet(t, bareStore, chain, chain.networkID, assetID, "bare"),
+					chain.name+" deposit wallet without a canonical runtime")
+				requireRuntimeRefusal(t, admitWithdrawal(t, bareStore, chain, assetID, chain.destination, "bare"),
+					chain.name+" withdrawal without a canonical runtime")
+			}
+
+			// The sweep capability has no public command to drive — the store
+			// exposes exactly two, CreateQueuedDepositWallet and
+			// CreateQueuedWithdrawal — so what the API can get wrong about it is
+			// what it PUBLISHES. Assert that against the composed module's own
+			// policy, through the same store, so a module that advertises
+			// consolidation its policy cannot select is caught here.
+			requirePublishedSweepMatchesPolicy(t, composedStore, state.composed, chain.networkID)
+		})
+	}
+}
+
+// TestTheAdversarialAdmissionMatrixOnMainnet is the same matrix for the mode
+// that holds customer money.
+//
+// Mainnet publishes a DIFFERENT, smaller capability set: the A0 containment
+// refusals leave every family deposit-only. That set had one real-composition
+// proof (Bitcoin's) and four struct literals calling buildWithdrawalWorker
+// directly — which never run envconfig -> Init -> Provision and never touch a
+// store, so nothing showed that the smaller set is actually the one a mainnet
+// replica publishes, or that its deposits are admissible.
+//
+// Each arm here runs the audited operator step mainnet genuinely requires (the
+// custody binding row, which mainnet never invents) and then the same Provision
+// a deployment runs.
+func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+
+	matrix := adversarialAdmissionMatrix()
+	var modules []Chain
+	var families []admissionChain
+	for _, chain := range matrix {
+		if chain.mainnet == nil {
+			continue
+		}
+		modules = append(modules, chain.mainnet(t, db))
+		families = append(families, chain)
+	}
+	if len(families) == 0 {
+		t.Fatal("no family has a mainnet arm, so this test asserts nothing")
+	}
+
+	store := publicAPIStore(t, db, true, modules)
+	for index, chain := range families {
+		t.Run(chain.name, func(t *testing.T) {
+			assetID := nativeAssetID(chain.mainnetNetworkID)
+			// The ADMITTED direction first: containment must not have broken
+			// mainnet deposit ingestion, which is the whole point of containing
+			// the spend lanes rather than the chain.
+			if err := admitDepositWallet(t, store, chain, chain.mainnetNetworkID, assetID, "mainnet"); err != nil {
+				t.Fatalf("mainnet %s refused a deposit wallet: %v", chain.name, err)
+			}
+			requireRuntimeRefusal(t,
+				admitWithdrawal(t, store, chain, assetID, chain.mainnetDestination, "mainnet"),
+				"mainnet "+chain.name+" withdrawal under the A0 containment")
+
+			// And the published set really is smaller than the testnet one: no
+			// mainnet capability advertises a withdrawal or a sweep. Read from
+			// the module rather than from the store so a family that published
+			// nothing at all fails here rather than passing by absence.
+			provider, ok := modules[index].(PublicAssetCapabilityProvider)
+			if !ok {
+				t.Fatalf("mainnet %s publishes no capabilities at all", chain.name)
+			}
+			capabilities := provider.PublicAssetCapabilities()
+			if len(capabilities) == 0 {
+				t.Fatalf("mainnet %s published an empty capability set, so the deposit "+
+					"admission above cannot have come from a capability", chain.name)
+			}
+			var nativeDeposits bool
+			for _, capability := range capabilities {
+				if capability.Standard == models.AssetStandardNative {
+					nativeDeposits = capability.DepositEnabled
+				}
+				if capability.WithdrawalEnabled || capability.SweepEnabled {
+					t.Fatalf("mainnet %s advertised a money lane the A0 containment "+
+						"refuses to compose: %#v", chain.name, capability)
+				}
+			}
+			// Only the NATIVE deposit is required. A family's token standards
+			// answer for themselves and some correctly say no on every mode —
+			// Solana's SPL has no associated-token-account activation path and
+			// XRPL's issued currencies need a trust line — so requiring every
+			// standard here would demand a deposit address that rejects payments.
+			if !nativeDeposits {
+				t.Fatalf("mainnet %s stopped admitting native deposits, so the "+
+					"admission above cannot have come from its capability", chain.name)
+			}
 		})
 	}
 }
@@ -333,8 +595,8 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 //
 // SCOPE: this injects a bundle and a worker, so it checks the MAPPING from
 // composed state to published capability — independent of and narrower than
-// the admission matrix above, which now drives this same mapping through real
-// composition (see admissionChain's SCOPE comment).
+// the admission matrix above, which drives this same mapping through real
+// composition.
 func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	chain := &solanaChain{
 		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
@@ -423,47 +685,205 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	return assetID
 }
 
-// admissionStore builds the public API store exactly as NewRouter does, from the
-// capabilities one chain module publishes about itself.
-func admissionStore(t *testing.T, db *gorm.DB, chain admissionChain, module Chain) *repositories.SQLExternalAPIStore {
+// publicAPIStore builds the public API store from the same inputs
+// App.PublicAPIStore reads, through the same two production constructors:
+//
+//   - the capability set from CollectPublicAssetCapabilities over the WHOLE
+//     enabled chain slice, not one chain at a time;
+//   - the deposit-wallet address types from DepositWalletAllocatorRegistry, the
+//     one function that also produces App.DepositWalletAddressTypes — so a
+//     module whose allocator derives a different address type than the API
+//     admits fails here, which a restated fixture string cannot detect;
+//   - the store itself from repositories.NewExternalAPIStore over the
+//     repositories aggregate, not the SQL constructor beneath it.
+//
+// It differs from App.PublicAPIStore in exactly one respect: depositWorkerReady
+// is a parameter rather than App.DepositWalletAllocationTask != nil, because
+// this package cannot import internal/app (internal/app imports it). Both of its
+// values are exercised below, and internal/app's own
+// TestComposedApplicationServesItsOwnPublicAPIStore drives the live expression.
+func publicAPIStore(
+	t *testing.T, db *gorm.DB, depositWorkerReady bool, modules []Chain,
+) *repositories.SQLExternalAPIStore {
 	t.Helper()
-
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{module}, true)
+	capabilities, err := CollectPublicAssetCapabilities(modules, depositWorkerReady)
 	if err != nil {
-		t.Fatalf("collect %s capabilities: %v", chain.name, err)
+		t.Fatalf("collect public asset capabilities: %v", err)
 	}
-	networkIDs := EnabledBlockchainIDs([]Chain{module})
-	addressTypes := make(map[uuid.UUID]string, len(networkIDs))
-	for _, networkID := range networkIDs {
-		addressTypes[networkID] = chain.addressType
-	}
-	store, err := repositories.NewSQLExternalAPIStore(db, networkIDs, addressTypes, capabilities)
+	registry, err := DepositWalletAllocatorRegistry(modules)
 	if err != nil {
-		t.Fatalf("construct %s external API store: %v", chain.name, err)
+		t.Fatalf("build the deposit wallet allocator registry: %v", err)
+	}
+	store, err := repositories.NewExternalAPIStore(
+		repositories.NewRepositories(db).Blockchain,
+		EnabledBlockchainIDs(modules),
+		registry.AddressTypes(),
+		capabilities,
+	)
+	if err != nil {
+		t.Fatalf("construct the external API store: %v", err)
 	}
 	return store
 }
 
-func admitDepositWallet(t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain, assetID uuid.UUID, state string) error {
+// literalAPIStore is publicAPIStore for a chain module that is a STRUCT LITERAL
+// rather than a composed runtime. Such a module has no wallet manager, so
+// DepositWalletAllocatorRegistry cannot derive an address type from it and the
+// caller has to name one — which is the divergence from production this helper
+// exists to keep visible and confined to its one caller,
+// published_asset_listing_test.go's Solana listing fixture.
+func literalAPIStore(
+	t *testing.T, db *gorm.DB, addressType string, module Chain,
+) *repositories.SQLExternalAPIStore {
+	t.Helper()
+	capabilities, err := CollectPublicAssetCapabilities([]Chain{module}, true)
+	if err != nil {
+		t.Fatalf("collect public asset capabilities: %v", err)
+	}
+	networkIDs := EnabledBlockchainIDs([]Chain{module})
+	addressTypes := make(map[uuid.UUID]string, len(networkIDs))
+	for _, networkID := range networkIDs {
+		addressTypes[networkID] = addressType
+	}
+	store, err := repositories.NewExternalAPIStore(
+		repositories.NewRepositories(db).Blockchain, networkIDs, addressTypes, capabilities)
+	if err != nil {
+		t.Fatalf("construct the external API store: %v", err)
+	}
+	return store
+}
+
+// requirePublishedSweepMatchesPolicy checks the one thing the public API can get
+// wrong about consolidation. There is no sweep COMMAND to drive — the store
+// exposes CreateQueuedDepositWallet and CreateQueuedWithdrawal and nothing else,
+// and the executable side lives in each family's sweep lane — so the API's whole
+// contribution is the flag it publishes, which must equal the composed module's
+// own asset-exact policy.
+//
+// Publishing it for an asset the policy does not name is silent and permanent:
+// the planner resolves work by {namespace, reference, asset_key} and skips the
+// asset forever, so deposits accumulate in per-wallet addresses while the
+// merchant is told they consolidate.
+func requirePublishedSweepMatchesPolicy(
+	t *testing.T, store *repositories.SQLExternalAPIStore, module Chain, networkID uuid.UUID,
+) {
+	t.Helper()
+	provider, ok := module.(PublicAssetCapabilityProvider)
+	if !ok {
+		t.Fatal("the composed module publishes no capabilities at all")
+	}
+	var expected bool
+	var found bool
+	for _, capability := range provider.PublicAssetCapabilities() {
+		if capability.NetworkID != networkID || capability.Standard != models.AssetStandardNative {
+			continue
+		}
+		found = true
+		expected = capability.SweepEnabled && slices.Contains(capability.SweepAssetKeys, "native")
+	}
+	if !found {
+		t.Fatalf("the composed module publishes no native capability for %s", networkID)
+	}
+	records, err := store.ListAssets(
+		context.Background(), admissionProjectID, repositories.AssetListQuery{Limit: 200})
+	if err != nil {
+		t.Fatalf("list the published assets: %v", err)
+	}
+	for _, record := range records {
+		if record.NetworkID != networkID || record.Standard != models.AssetStandardNative {
+			continue
+		}
+		if record.SweepEnabled != expected {
+			t.Fatalf("the API publishes sweep=%t for the native asset on %s, but the "+
+				"composed runtime's policy says %t", record.SweepEnabled, networkID, expected)
+		}
+		return
+	}
+	t.Fatalf("the native asset on %s is missing from the public listing entirely", networkID)
+}
+
+// seedSignerBinding performs the audited operator step a MAINNET network
+// requires before it can be provisioned. chain_signer_bindings is immutable and
+// records where funds actually are, so mainnet never invents one
+// (provisioning.ErrSignerBindingRequired) — a mainnet fixture that skipped this
+// would fail for a reason that has nothing to do with the capability under test.
+func seedSignerBinding(
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, chain signerBindingProvider,
+) {
+	t.Helper()
+	binding, err := chain.signerBinding()
+	if err != nil {
+		t.Fatalf("derive the signer binding for %s: %v", networkID, err)
+	}
+	if err := db.Exec(`
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type,
+			main_address, main_derivation_path, activated_at, created_by,
+			change_reason, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'test', ?, CURRENT_TIMESTAMP)
+	`, networkID, binding.Profile, binding.DerivationScheme, int64(binding.CoinType),
+		binding.MainAddress, binding.MainDerivationPath, binding.ChangeReason).Error; err != nil {
+		t.Fatalf("seed the signer binding for %s: %v", networkID, err)
+	}
+}
+
+// signerBindingProvider is what every chain module already is: each derives its
+// custody identity from the wallet manager Init built. Naming the shape here
+// keeps one seeder for all five families instead of one per family.
+type signerBindingProvider interface {
+	signerBinding() (*provisioning.SignerBinding, error)
+}
+
+// solanaMainnetCompositionNode is solanaCompositionNode serving mainnet-beta's
+// real genesis hash. Provision refuses a node whose genesis does not start with
+// the reference this runtime serves, so a mainnet-configured composition needs a
+// node that actually claims mainnet.
+func solanaMainnetCompositionNode(t *testing.T) string {
+	t.Helper()
+	return solanaCompositionNodeServing(t, solanaMainnetGenesis)
+}
+
+// xrplMainnetCompositionNode is xrplSweepTestNode reporting mainnet's network
+// id. network_id is the only signal that names the network on XRPL, and it is
+// derived from the CAIP-2 reference the runtime serves because on this chain
+// they are the same number.
+func xrplMainnetCompositionNode(t *testing.T) string {
+	t.Helper()
+	id, err := strconv.ParseUint(xrplruntime.MainnetReference, 10, 32)
+	if err != nil {
+		t.Fatalf("parse the XRPL mainnet reference: %v", err)
+	}
+	return xrplTestNodeReporting(t, map[string]any{
+		"build_version": "2.2.0", "network_id": id,
+	})
+}
+
+func admitDepositWallet(
+	t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain,
+	networkID, assetID uuid.UUID, state string,
+) error {
 	t.Helper()
 	label := chain.name + "-deposit-" + state
 	_, err := store.CreateQueuedDepositWallet(
 		context.Background(), admissionProjectID, admissionClaim(label),
 		repositories.CreateDepositWalletParams{
-			NetworkID: chain.networkID, ExternalID: label,
+			NetworkID: networkID, ExternalID: label,
 			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "public-asset-admission-test",
 		})
 	return err
 }
 
-func admitWithdrawal(t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain, assetID uuid.UUID, state string) error {
+func admitWithdrawal(
+	t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain,
+	assetID uuid.UUID, destination, state string,
+) error {
 	t.Helper()
 	label := chain.name + "-withdrawal-" + state
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(), admissionProjectID, admissionClaim(label),
 		repositories.CreateWithdrawalParams{
 			AssetID: assetID, Amount: ledger.MustParseExactAmount("1"),
-			DestinationAddress: chain.destination,
+			DestinationAddress: destination,
 			DestinationType:    string(models.WithdrawalDestinationAddress),
 			FeePolicy:          string(models.WithdrawalFeePolicyNormal),
 			RequestedBy:        "public-asset-admission-test",

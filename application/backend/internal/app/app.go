@@ -192,6 +192,36 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	return a, nil
 }
 
+// PublicAPIStore builds the chain-neutral public API store this deployment
+// serves every merchant command from. server.NewRouter calls it and hands the
+// result to publicapi.NewHandler.
+//
+// It lives on App, and nothing may restate it, because every input is a runtime
+// fact only the composed application holds: which chain modules actually
+// initialized, whether THIS replica runs the deposit-wallet worker, and the
+// address types that worker's allocators derive. A test that rebuilds the store
+// from a fixture instead is testing its fixture — the divergence a public asset
+// admission matrix exists to rule out.
+func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
+	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
+		a.Chains,
+		a.DepositWalletAllocationTask != nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("collect chain-neutral API capabilities: %w", err)
+	}
+	store, err := repositories.NewExternalAPIStore(
+		a.Repositories.Blockchain,
+		chains.EnabledBlockchainIDs(a.Chains),
+		a.DepositWalletAddressTypes,
+		runtimeAssetCapabilities,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("initialize chain-neutral API store: %w", err)
+	}
+	return store, nil
+}
+
 // buildWithdrawalExhaustionTask composes the chain-neutral lane that closes
 // withdrawals whose attempts are spent. It returns nil when no chain is
 // enabled, which is the only configuration with nothing for it to do.

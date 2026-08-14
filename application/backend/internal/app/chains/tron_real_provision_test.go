@@ -106,6 +106,18 @@ func provisionTronChain(
 	t *testing.T, db *gorm.DB, nodeAddress string, overrides map[string]string,
 ) (*tronChain, error) {
 	t.Helper()
+	chain := loadTronChain(t, db, nodeAddress, overrides, config.ModeTestnet)
+	return chain, chain.Provision(context.Background())
+}
+
+// loadTronChain stops one step short of Provision and takes the process mode
+// explicitly, because a MAINNET arm has to seed the custody binding between Init
+// and Provision: mainnet never invents one (provisioning.ErrSignerBindingRequired)
+// and the binding is derived from the wallet manager Init builds.
+func loadTronChain(
+	t *testing.T, db *gorm.DB, nodeAddress string, overrides map[string]string, mode config.Mode,
+) *tronChain {
+	t.Helper()
 	environment := map[string]string{
 		"TRON_WALLET_MNEMONIC":        tronCompositionMnemonic,
 		"TRON_NODE_ADDRESS":           nodeAddress,
@@ -122,13 +134,13 @@ func provisionTronChain(
 		t.Fatalf("process Tron configuration: %v", err)
 	}
 	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
+		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize the Tron chain: enabled=%v err=%v", enabled, err)
 	}
-	return chain, chain.Provision(context.Background())
+	return chain
 }
 
 // TestTronProvisionComposesItsCanonicalRuntime is R0's positive composition case

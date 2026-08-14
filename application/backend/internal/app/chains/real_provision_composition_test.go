@@ -47,6 +47,15 @@ const solanaMainnetGenesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp7ozWED5nS4qk"
 // identity probe, and the slot/block reads its checkpoint anchors on.
 func solanaCompositionNode(t *testing.T) string {
 	t.Helper()
+	return solanaCompositionNodeServing(t, solanaDevnetGenesis)
+}
+
+// solanaCompositionNodeServing is the same node bound to one exact genesis hash,
+// because a mainnet-configured composition needs a node that actually claims
+// mainnet-beta: Provision refuses one whose genesis does not start with the
+// reference the runtime serves.
+func solanaCompositionNodeServing(t *testing.T, genesis string) string {
+	t.Helper()
 	const head = uint64(100)
 	blockhash := "9zt5Vw2rQ3PQ7DoTJFxMv4wcDdvfxpWt3Z9dyBnZ3XPd"
 	parenthash := "3sPCM8mM9xz1hXo1MHwHaRi9mrgD3Yr5LmHrpFwEDKfw"
@@ -59,7 +68,7 @@ func solanaCompositionNode(t *testing.T) string {
 		var result any
 		switch request.Method {
 		case "getGenesisHash":
-			result = solanaDevnetGenesis
+			result = genesis
 		case "getSlot":
 			result = head
 		case "getFirstAvailableBlock":
@@ -90,6 +99,18 @@ func provisionSolanaChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) (*solanaChain, error) {
 	t.Helper()
+	chain := loadSolanaChain(t, db, nodeURL, overrides, config.ModeTestnet)
+	return chain, chain.Provision(context.Background())
+}
+
+// loadSolanaChain stops one step short of Provision and takes the process mode
+// explicitly, because a MAINNET arm has to seed the custody binding between Init
+// and Provision: mainnet never invents one and the binding is derived from the
+// wallet manager Init builds.
+func loadSolanaChain(
+	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string, mode config.Mode,
+) *solanaChain {
+	t.Helper()
 	environment := map[string]string{
 		"SOLANA_WALLET_MNEMONIC":        solanaCompositionMnemonic,
 		"SOLANA_NODE_URL":               nodeURL,
@@ -106,13 +127,13 @@ func provisionSolanaChain(
 		t.Fatalf("process Solana configuration: %v", err)
 	}
 	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
+		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize the Solana chain: enabled=%v err=%v", enabled, err)
 	}
-	return chain, chain.Provision(context.Background())
+	return chain
 }
 
 // TestSolanaProvisionComposesItsLanesThroughRealStartup is R0's positive

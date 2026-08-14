@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -322,6 +323,46 @@ func EnabledBlockchainIDs(enabled []Chain) []uuid.UUID {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 	return ids
+}
+
+// DepositWalletAllocatorRegistry builds the one allocator registry a deployment
+// derives deposit addresses from. Its AddressTypes() map is what the public API
+// store admits POST /wallets against, so this function is the single source of
+// that map: the composition root calls it to build the allocation worker, and a
+// capability test calls it to obtain the same map rather than restating one.
+//
+// The two must not diverge. An address type the API admits but no allocator can
+// derive is a wallet request that is accepted and then never fulfilled; one an
+// allocator derives but the API rejects is a network no merchant can use at all.
+//
+// The network-set equality check is part of the contract rather than a
+// nicety: an allocator for a network the runtime did not enable would allocate
+// addresses on a chain nothing here scans.
+func DepositWalletAllocatorRegistry(enabled []Chain) (*walletallocation.Registry, error) {
+	var allocators []*walletallocation.ManagerAllocator
+	for _, chain := range enabled {
+		provider, ok := chain.(DepositWalletAllocatorProvider)
+		if !ok {
+			return nil, fmt.Errorf("enabled chain %s has no deposit wallet allocator provider", chain.Name())
+		}
+		provided, err := provider.DepositWalletAllocators()
+		if err != nil {
+			return nil, fmt.Errorf("build %s deposit wallet allocators: %w", chain.Name(), err)
+		}
+		allocators = append(allocators, provided...)
+	}
+	registry, err := walletallocation.NewRegistry(allocators...)
+	if err != nil {
+		return nil, fmt.Errorf("build deposit wallet allocator registry: %w", err)
+	}
+	expected := EnabledBlockchainIDs(enabled)
+	actual := registry.NetworkIDs()
+	if !slices.Equal(expected, actual) {
+		return nil, fmt.Errorf(
+			"deposit wallet allocator networks %v do not match runtime-enabled networks %v",
+			actual, expected)
+	}
+	return registry, nil
 }
 
 // ConfiguredBlockchainIDs returns the deterministic network catalog used by

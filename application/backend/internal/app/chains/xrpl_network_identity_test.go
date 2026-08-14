@@ -8,6 +8,7 @@ import (
 
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
+	"fiatless/internal/config"
 	"fiatless/internal/testutil"
 
 	"gorm.io/gorm"
@@ -61,7 +62,7 @@ func TestXRPLProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 			seedBuiltinBindingNetworks(t, db)
 
 			chain := &xrplChain{}
-			loadXRPLChain(t, chain, db, xrplTestNodeReporting(t, node.info), nil)
+			loadXRPLChain(t, chain, db, xrplTestNodeReporting(t, node.info), nil, config.ModeTestnet)
 
 			err := chain.Provision(context.Background())
 			if err == nil {

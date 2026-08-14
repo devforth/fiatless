@@ -214,6 +214,19 @@ func provisionEVMChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) (*evmChain, error) {
 	t.Helper()
+	chain := loadEVMChain(t, db, nodeURL, overrides, config.ModeTestnet)
+	return chain, chain.Provision(context.Background())
+}
+
+// loadEVMChain stops one step short of Provision and takes the process mode
+// explicitly. Mainnet needs both halves of that seam: the custody binding must
+// exist before Provision (admitDynamicSignerBindings refuses to create one on
+// mainnet), and so must the canonical configuration Provision deliberately does
+// NOT seed on mainnet.
+func loadEVMChain(
+	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string, mode config.Mode,
+) *evmChain {
+	t.Helper()
 	environment := map[string]string{
 		"ETHEREUM_WALLET_MNEMONIC": dynamicTestMnemonic,
 		"ETHEREUM_NODE_URL":        nodeURL,
@@ -236,14 +249,14 @@ func provisionEVMChain(
 		t.Fatalf("process EVM configuration: %v", err)
 	}
 	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
+		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
 		DynamicEVMAdmissionTimeout: 5 * time.Second,
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize the EVM chain: enabled=%v err=%v", enabled, err)
 	}
-	return chain, chain.Provision(context.Background())
+	return chain
 }
 
 // TestEVMProvisionComposesItsCanonicalRuntime is R0's positive composition case
