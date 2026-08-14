@@ -31,14 +31,15 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY application/frontend/admin-app/api ./api
 COPY application/frontend/admin-app/custom ./custom
 COPY application/frontend/admin-app/resources ./resources
-COPY application/frontend/admin-app/index.ts \
-    application/frontend/admin-app/bootstrapAdmin.ts \
-    application/frontend/admin-app/bootstrapAdmin.test.ts \
-    application/frontend/admin-app/runtimeAdmission.ts \
-    application/frontend/admin-app/runtimeAdmission.test.ts \
-    application/frontend/admin-app/roles.ts \
-    application/frontend/admin-app/consoleAudit.ts \
-    application/frontend/admin-app/tsconfig.json ./
+# A glob, not an enumerated list: package.json's "test" script runs every
+# *.test.ts at this level by explicit path, and go test -run taught this repo
+# (docs/V1-DEFINITION-OF-DONE.md, ci.yml) that a runner given an explicit path
+# that doesn't exist skips it silently rather than failing. An enumerated COPY
+# list is exactly that trap in Dockerfile form -- it previously listed source
+# files but not roles.test.ts/consoleAudit.test.ts, so the image ran 26 of the
+# 42 tests package.json declares and reported success. The glob makes the next
+# top-level *.ts file (source or test) ship without a Dockerfile edit.
+COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
 RUN npm run build
 
 # The standalone API image is the production-oriented backend target.

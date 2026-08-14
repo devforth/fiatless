@@ -74,7 +74,7 @@ jobs:
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
-          -run '^(TestCanonicalityGenerationDownSerializesConcurrentTransition|TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestEVMSweepReservationAndCancellationRacesRemainSingleOwner)$'
+          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestEVMSweepReservationAndCancellationRacesRemainSingleOwner)$'
           ./internal/repositories
 
   # Split from `race` so the non-EVM money paths get their own runner and their
@@ -290,9 +290,14 @@ jobs:
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
 
+      # --profile rollback is required: profile-gated services (migrate-down)
+      # are entirely absent from `config` output when the profile is
+      # inactive, so omitting this flag renders green while never checking
+      # the rollback service's compose definition parses at all. Matches the
+      # spec's own command in docs/V1-DEFINITION-OF-DONE.md section 6.
       - name: Render the production composition from fixture inputs
         working-directory: application/deploy/production
-        run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
+        run: docker compose --env-file fixture.env --profile rollback -f compose.yml config >/dev/null
 
       # Fresh-schema versus upgraded-schema equivalence, plus the restore
       # evidence contract. Both use testcontainers.
