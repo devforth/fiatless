@@ -77,13 +77,17 @@ var databaseRoleAdminReadsAtMigration24 = []string{
 // without its grant is a console page that throws, so adding a resource means
 // adding a line here.
 //
-// It is NOT the inverse check. Two entries are grants with no AdminForth
-// resource left: `wallet_sync_cursors` (resource removed with the wallet-sync
-// engine) and `transactions` (resource removed with the legacy ingestion
-// generation that was its only writer). Both stay listed because the GRANT is
-// still installed by a frozen migration and only a new migration can REVOKE it;
-// deleting the line here would fail this test against the live catalog rather
-// than narrow the console. Nothing binds the resource directory to this list —
+// It is NOT the inverse check. Four entries are grants with no AdminForth
+// resource left, all four over tables no Go code writes:
+// `wallet_sync_cursors` (resource removed with the wallet-sync engine),
+// `transactions` (removed with the legacy ingestion generation that was its
+// only writer), and `sweeping_sessions` + `sweeps` (removed with the sweeping
+// flow panel, which drew every money figure it displayed from `transactions`;
+// models.SweepingSession and models.Sweep have no Go reference at all). All
+// four stay listed because the GRANT is still installed by a frozen migration
+// and only a new migration can REVOKE it; deleting a line here would fail this
+// test against the live catalog rather than narrow the console. Nothing binds
+// the resource directory to this list —
 // TestDatabaseRoleBoundaryMatchesAdminForthResources compares grants to this
 // static Go slice, not to the TypeScript resources[], so it cannot catch that
 // drift and will keep passing.

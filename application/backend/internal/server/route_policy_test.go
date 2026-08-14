@@ -267,7 +267,7 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
-	// A concrete request path, not the mux template above: this asserts nothing
+	// Concrete request paths, not the mux template above: this asserts nothing
 	// answers the URL a merchant would actually call, with and without the
 	// TRC-20 selector that produced the wrong number.
 	for _, path := range []string{
@@ -282,6 +282,19 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 		if response.Code != http.StatusNotFound {
 			t.Errorf("GET %s status = %d, want 404; body=%s", path, response.Code, response.Body.String())
 		}
+	}
+
+	// Positive half, so this test is self-contained rather than leaning on a
+	// sibling to prove the fixture mounts anything at all: a surviving Tron
+	// route in the same router and under the same key must NOT 404. Without
+	// this, a registrar that mounted nothing — or a broken fixture — would
+	// satisfy every assertion above.
+	surviving := httptest.NewRequest(http.MethodGet, "/api/v1/tron/tokens", nil)
+	surviving.Header.Set("Authorization", "Bearer tron-balance-containment-secret")
+	survivingResponse := httptest.NewRecorder()
+	router.ServeHTTP(survivingResponse, surviving)
+	if survivingResponse.Code == http.StatusNotFound {
+		t.Fatalf("GET /api/v1/tron/tokens 404s, so the 404s above prove nothing about this route")
 	}
 }
 

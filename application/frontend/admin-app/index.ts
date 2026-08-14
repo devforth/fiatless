@@ -7,8 +7,6 @@ import coinsResource from "./resources/coins.js";
 import tokensResource from "./resources/tokens.js";
 import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
-import sweepingSessionsResource from "./resources/sweeping_sessions.js";
-import sweepsResource from "./resources/sweeps.js";
 import walletsResource from "./resources/wallets.js";
 import walletMetaResource from "./resources/wallet_meta.js";
 import withdrawalsResource from "./resources/withdrawals.js";
@@ -20,7 +18,6 @@ import auditEventsResource from "./resources/audit_events.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { initInternalApi } from "./api/fiatless.js";
-import { initSweepingFlowApi } from "./api/sweepingFlow.js";
 import { randomBytes } from "node:crypto";
 import {
   bootstrapAdminUser,
@@ -109,8 +106,6 @@ export const admin = new AdminForth({
     tokensResource,
     chainTransactionsResource,
     confirmationPolicyHeadsResource,
-    sweepingSessionsResource,
-    sweepsResource,
     walletsResource,
     walletMetaResource,
     withdrawalsResource,
@@ -140,11 +135,6 @@ export const admin = new AdminForth({
       label: "Confirmation Policies",
       icon: "hugeicons:settings-02",
       resourceId: "confirmation_policy_heads",
-    },
-    {
-      label: "Sweeping Sessions",
-      icon: "tdesign:swap",
-      resourceId: "sweeping_sessions",
     },
     {
       label: "Wallets",
@@ -196,7 +186,6 @@ async function startAdminApp(): Promise<void> {
   app.use(express.json());
 
   initInternalApi(app, admin);
-  initSweepingFlowApi(admin);
 
   const port = 3500;
 
