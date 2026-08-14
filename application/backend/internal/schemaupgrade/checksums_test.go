@@ -163,6 +163,91 @@ var totalVersionsClaimPattern = regexp.MustCompile(`(?i)whichever of the\s+(\d+)
 // because nothing read this one.
 var ruleNextVersionPattern = regexp.MustCompile(`(?i)forward migration at version\s+(\d+)\s+or above`)
 
+// definitionOfDoneDocPath locates docs/V1-DEFINITION-OF-DONE.md relative to
+// this package directory. Same relative-path idiom as g0EquivalenceDocPath.
+const definitionOfDoneDocPath = "../../../../docs/V1-DEFINITION-OF-DONE.md"
+
+// manifestGateCountPattern locates the automated-gate row that states how many
+// migration versions, .sql files and checksum entries this directory holds:
+// "N versions, M up/down SQL files, M matching checksums".
+//
+// This is a COUNT claim, and it is a different phrasing class from everything
+// guarded above. The two patterns above read a sentence naming the next free
+// NUMBER; a count sentence states the same disk facts in a shape neither of
+// them can see, and nothing read this class at all. What that cost is on the
+// record: an independent verifier found this row stating all three numbers one
+// short -- while both next-free-number guards passed, and while a prose line
+// in the row's own document stated the counts correctly, so the file
+// contradicted itself in public.
+//
+// Anchored on the three numbers and the words between them, not on the row: the
+// table cell around it is prose that gets rewritten, the claim is not.
+var manifestGateCountPattern = regexp.MustCompile(
+	`(?i)(\d+)\s+versions,\s+(\d+)\s+up/down SQL files,\s+(\d+)\s+matching checksums`)
+
+// TestManifestGateCountClaimMatchesDisk fails when that row's counts disagree
+// with the migrations directory.
+//
+// The row is a live claim, not a dated record: its own table preamble scopes
+// the rows marked "reverified" as rerun "at current HEAD". So it is a fact that
+// drifts on every new migration, checked nowhere -- the exact combination
+// TestChecksumsSecondaryVersionClaimsMatchDisk exists for, in the one phrasing
+// that guard cannot read.
+//
+// Two disk facts settle three numbers. TestMigrationChecksumsAreFrozen already
+// pins the manifest to the .sql files in both directions -- every file
+// recorded, every record a file -- so the checksum count IS the file count, and
+// comparing the document's third number against the same disk count is not a
+// weaker check than parsing the manifest again here.
+func TestManifestGateCountClaimMatchesDisk(t *testing.T) {
+	dir := testutil.MigrationsDir(t)
+	versionsOnDisk := highestOnDiskMigrationVersion(t, dir)
+
+	sqlFiles, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil {
+		t.Fatalf("glob migrations in %s: %v", dir, err)
+	}
+	filesOnDisk := len(sqlFiles)
+	if filesOnDisk == 0 {
+		t.Fatalf("no migration files found in %s; this guard would pass vacuously", dir)
+	}
+
+	raw, err := os.ReadFile(definitionOfDoneDocPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", definitionOfDoneDocPath, err)
+	}
+	matches := manifestGateCountPattern.FindAllSubmatch(raw, -1)
+	if len(matches) != 1 {
+		t.Fatalf("%s: expected exactly one \"N versions, M up/down SQL files, M matching "+
+			"checksums\" claim, found %d. Restate it using that phrase, or update "+
+			"manifestGateCountPattern in checksums_test.go if the wording changed on purpose.",
+			definitionOfDoneDocPath, len(matches))
+	}
+
+	// Unlike the migration-number pins, the fix for a failure here is to correct
+	// the DOCUMENT: these are counts of what is on disk, and disk is authoritative.
+	for _, claim := range []struct {
+		label string
+		got   []byte
+		want  int
+	}{
+		{"versions", matches[0][1], versionsOnDisk},
+		{"up/down SQL files", matches[0][2], filesOnDisk},
+		{"matching checksums", matches[0][3], filesOnDisk},
+	} {
+		claimed, convErr := strconv.Atoi(string(claim.got))
+		if convErr != nil {
+			t.Fatalf("%s: %s count %q is not a number: %v",
+				definitionOfDoneDocPath, claim.label, claim.got, convErr)
+		}
+		if claimed != claim.want {
+			t.Errorf("%s claims %d %s, but %s holds %d. Correct the document: the "+
+				"directory is authoritative for its own contents.",
+				definitionOfDoneDocPath, claimed, claim.label, dir, claim.want)
+		}
+	}
+}
+
 // extractVersionClaim finds pattern in the file at path and returns the
 // single captured number. label names the sentence for failure messages
 // only. It fails the test if the file cannot be read, or if the pattern does

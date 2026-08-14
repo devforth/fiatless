@@ -45,7 +45,7 @@ import (
 // This mirrors TestEveryRequiredCatalogProbeIsStillPresent, which pins a set
 // for the same reason.
 //
-// The guard has since been holed three times, on three different axes, each
+// The guard has since been holed five times, on five different axes, each
 // found by a blind verifier AFTER the previous hole was closed:
 //
 //  1. A PATH the walk missed. The walk keyed on filepath.Ext against an
@@ -63,8 +63,18 @@ import (
 //     2026-08-14, when 9 was the head, and false by that evening when
 //     migration 10 landed. Unambiguous does not mean stable. What made the
 //     other spellings look safe was that nothing was reading them.
+//  4. A SPELLING THE FIX FOR 3 STOPPED ONE WORD SHORT. Axis 3 admitted
+//     `version-N` when the word "migration" followed it IMMEDIATELY. English
+//     writes it as a compound adjective -- compact_baseline_test.go, in this
+//     very package, says "a version-9-and-above migration" -- so the rationale
+//     covered the sentence and the pattern did not.
+//  5. A NUMBER INSIDE A PARENTHETICAL. Bare `version N` opened a run on
+//     whitespace and then demanded a digit, so "at the next unused
+//     compact-stream version (9 or later)" -- an instruction in
+//     docs/V1-DEFINITION-OF-DONE.md telling an author to collide with two
+//     shipped migrations -- was invisible for the width of one bracket.
 //
-// All three were coverage, not logic, and a guard's own coverage is the part
+// All five were coverage, not logic, and a guard's own coverage is the part
 // nothing else guards: an unsearched file and a clean one produce the same
 // green. So no axis is enumerated any more. The walk reads every text file and
 // names its exclusions; the pattern accepts every separator, both words, and
@@ -326,10 +336,12 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 		Why: "META. 'migrations 1-8' names the frozen baseline range this catalog compares, and " +
 			"'Version 9 onward is forward evolution' names the first version outside it -- the same " +
 			"boundary CHECKSUMS.txt states."},
-	"application/backend/internal/schemaupgrade/compact_baseline_test.go": {Numbers: []int{1, 8, 9, 9, 10},
-		Why: "META. The 1-8 comparison range, migration 9 as the first excluded forward repair (twice, " +
-			"once as 'repairs at version 9 and above'), and 10 from 'versions 10, 11 and 12 change " +
-			"nothing here' -- an example of the range that is excluded, not an attribution."},
+	"application/backend/internal/schemaupgrade/compact_baseline_test.go": {Numbers: []int{1, 8, 9, 9, 9, 10},
+		Why: "META. The 1-8 comparison range, migration 9 as the first excluded forward repair (three " +
+			"times: 'repairs at version 9 and above', and 'a version-9-and-above migration' which was " +
+			"invisible until the trailing-word arm learned to step over a compound adjective on " +
+			"2026-08-15), and 10 from 'versions 10, 11 and 12 change nothing here' -- an example of " +
+			"the range that is excluded, not an attribution."},
 	"application/backend/internal/schemaupgrade/repaired_runtime_behaviour_test.go": {Numbers: []int{1, 9, 10, 10, 10, 10, 10, 10, 10},
 		Why: "META/LIVE. Migration 10 is the subject under test and is named seven times -- five of them " +
 			"as 'version 10', invisible until 2026-08-15. The 9 is 'carries the emptiness guard forward " +
@@ -499,12 +511,24 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 // an unrelated package's test fixtures -- and every npm install -- fail a
 // schemaupgrade guard, which is how a guard gets deleted rather than fixed.
 //
-// The line that separates them is exact in this tree, and it is the one a
-// language uses anyway: hyphen- and underscore-joined `version-N` is a TOKEN
-// (an identifier, a key version, a package name); whitespace-separated
-// `version N` is PROSE. So "version" opens a run on whitespace only -- except
-// when the word "migration" follows it, which resolves the ambiguity outright
-// and is exactly how the defect above was spelled.
+// The line that separates them is the one a language uses anyway: hyphen- and
+// underscore-joined `version-N` is a TOKEN (an identifier, a key version, a
+// package name); whitespace-separated `version N` is PROSE. So "version" opens
+// a run on whitespace only -- except when the word "migration" follows it,
+// which resolves the ambiguity outright and is exactly how the defect above was
+// spelled.
+//
+// "Follows it" first meant IMMEDIATELY follows, and that was the FOURTH hole.
+// It was found in this guard's own package, which is where the rationale for
+// excluding a spelling should be hardest to get wrong:
+// compact_baseline_test.go writes "a version-9-and-above migration" -- prose by
+// any reading, hyphen-joined, with a compound adjective between the number and
+// the trailing word. The stated rule covered it; the pattern did not. The
+// trailing-word arm now steps over up to three joining words. Measured over the
+// whole repository before and after: exactly one number changed, that one. A
+// bounded run rather than `.*` because the trailing word earns its keep by
+// disambiguating a token from prose, and a "migration" arriving a paragraph
+// later disambiguates nothing.
 //
 // It still deliberately does NOT match a path like
 // `migrations/1_networks_assets_projects_wallets.up.sql` (`/` does not open a
@@ -518,11 +542,21 @@ var migrationReferenceRun = regexp.MustCompile(
 	`(?i)(?:` +
 		// "migration 8", "migration-10", "migrations 1-8", "migration version 10".
 		`\bmigrations?[\s_#-]*(?:versions?[\s_#-]*)?` + migrationRunBody +
-		// "a version-10 migration": any separator, because the trailing word
-		// removes every other reading.
-		`|\bversions?[\s_#-]*` + migrationRunBody + `[\s_#-]*migrations?\b` +
-		// A bare "version 8", "versions 1-8". Whitespace only: see above.
-		`|\bversions?\s+` + migrationRunBody +
+		// "a version-10 migration", "a version-9-and-above migration": any
+		// separator, because the trailing word removes every other reading, and
+		// up to three joining words before it, because a compound adjective is
+		// how English writes this.
+		`|\bversions?[\s_#-]*` + migrationRunBody + `(?:[\s_#-]*[a-z]+){0,3}[\s_#-]*migrations?\b` +
+		// A bare "version 8", "versions 1-8", "version (9 or later)".
+		// Whitespace only: see above. The optional open paren is the FIFTH hole,
+		// and it is the one that hid a live wrong instruction in
+		// docs/V1-DEFINITION-OF-DONE.md -- "at the next unused compact-stream
+		// version (9 or later)" told an author to collide with two shipped
+		// migrations, and the number sat inside a parenthetical the walk read
+		// straight past. Measured over the whole repository: allowing it changed
+		// nothing else, so it costs no pin and closes a spelling any author
+		// might reach for.
+		`|\bversions?\s+\(?` + migrationRunBody +
 		`)`)
 
 // migrationRunBody is one run of numbers: "8", "1-8", "1, 2 and 3", "9/10".
@@ -593,6 +627,9 @@ func TestMigrationReferencePatternMatchesEverySpelling(t *testing.T) {
 		{"version 8's down is the first statement", []int{8}},
 		{"the baseline is frozen at versions 1-8", []int{1, 8}},
 		{"repairs land at version 9 and above", []int{9}},
+		{"a version-9-and-above migration is forward evolution", []int{9}},
+		{"version-1 keys are unrelated to any migration in this tree", nil},
+		{"at the next unused compact-stream version (9 or later)", []int{9}},
 
 		// "version" is only prose when whitespace-separated. Joined by a hyphen
 		// or nothing it is a token -- a KMS key version, a Go identifier, an npm
