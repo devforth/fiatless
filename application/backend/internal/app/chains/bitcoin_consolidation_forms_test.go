@@ -139,13 +139,20 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 }
 
 // assertBitcoinAddressForm pins an address to its encoding rather than to what
-// the configuration claimed. Testnet P2PKH starts with m or n depending on the
-// key, so it is checked by exclusion.
+// the configuration claimed. Every fixture in this package runs on signet,
+// which shares testnet's base58 prefixes (chaincfg/v2's SigNetParams sets
+// PubKeyHashAddrID: 0x6f, the same "starts with m or n" byte as
+// TestNet3Params) — so a legacy P2PKH address here is checked POSITIVELY
+// against that prefix, not by excluding the bech32 and P2SH prefixes. The old
+// exclusion check ("not tb1, not 2") would also have accepted a MAINNET
+// legacy address (PubKeyHashAddrID 0x00, "starts with 1") as a pass, which is
+// exactly the wrong-network mistake this helper exists to catch.
 func assertBitcoinAddressForm(t *testing.T, address, prefix, addressType string) {
 	t.Helper()
 	if prefix == "" {
-		if strings.HasPrefix(address, "tb1") || strings.HasPrefix(address, "2") {
-			t.Fatalf("%s allocated %q, which is not a legacy address", addressType, address)
+		if !strings.HasPrefix(address, "m") && !strings.HasPrefix(address, "n") {
+			t.Fatalf("%s allocated %q, want a testnet/signet legacy address "+
+				"(m- or n-prefixed)", addressType, address)
 		}
 		return
 	}
