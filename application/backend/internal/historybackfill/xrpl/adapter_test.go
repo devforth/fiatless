@@ -61,6 +61,10 @@ type stubDiscovery struct {
 	pages []DiscoveryPage
 	calls []discoveryCall
 	err   error
+	// cancel fires as the call fails, reproducing the production ordering: the
+	// worker shuts down WHILE the call is in flight, so what comes back is a
+	// truncated body rather than the cancellation itself.
+	cancel func()
 }
 
 func (s *stubDiscovery) LedgersForAccount(
@@ -70,6 +74,9 @@ func (s *stubDiscovery) LedgersForAccount(
 		minLedger: minLedger, maxLedger: maxLedger, marker: string(marker),
 	})
 	if s.err != nil {
+		if s.cancel != nil {
+			s.cancel()
+		}
 		return DiscoveryPage{}, s.err
 	}
 	page := DiscoveryPage{}
@@ -435,12 +442,32 @@ func TestProviderFailuresAreClassified(t *testing.T) {
 // TestCancellationDoesNotConsumeAnAttempt. A cancelled context is the worker
 // shutting down or a lease expiring; charging it to the wallet's failure budget
 // would kill healthy wallets on every deploy.
+//
+// Two cases, because the transport picks between them by race. Only "reports a
+// truncated body" is the one that used to strand the wallet: a body cut short by
+// our own shutdown reaches the JSON decoder as "unexpected end of JSON input",
+// which classifyAdapterError read as a permanent malformed observation. A
+// fixture that only ever injects context.Canceled makes the right and the wrong
+// answer identical and proves nothing.
 func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
-	adapter, blockchainID := newTestAdapter(t,
-		&stubDiscovery{err: context.Canceled}, &stubLedgers{})
-	_, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("got %v, want the cancellation to surface unclassified", err)
+	for _, testCase := range []struct {
+		name        string
+		providerErr error
+	}{
+		{"node reports the cancellation", context.Canceled},
+		{"node reports a truncated body", errors.New("xrpl account_tx: malformed response: unexpected end of JSON input")},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			adapter, blockchainID := newTestAdapter(t,
+				&stubDiscovery{err: testCase.providerErr, cancel: cancel}, &stubLedgers{})
+			_, err := adapter.FetchPage(ctx, testJob(t, blockchainID, 1000, nil))
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("got %v, want the cancellation to reach the worker's own "+
+					"errors.Is(context.Canceled) check unbroken", err)
+			}
+		})
 	}
 }
 

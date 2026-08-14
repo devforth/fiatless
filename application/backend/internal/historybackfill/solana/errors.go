@@ -19,9 +19,12 @@ import (
 // to clear. Guessing wrong in the safe-looking direction — calling everything
 // retryable — means a wallet whose provider genuinely rejects it burns its whole
 // attempt budget before anyone is told.
-func classifyAdapterError(err error) error {
+func classifyAdapterError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
+	}
+	if abandoned := historybackfill.AbandonedRead(ctx, err); abandoned != nil {
+		return abandoned
 	}
 	var safe *historybackfill.SafeError
 	if errors.As(err, &safe) {

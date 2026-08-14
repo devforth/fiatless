@@ -216,7 +216,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 		err = errors.New("unsupported EVM history stream")
 	}
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(err)
+		return historybackfill.Page{}, classifyAdapterError(ctx, err)
 	}
 	transactions, err = normalizeTransactions(transactions)
 	if err != nil {

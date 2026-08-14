@@ -12,9 +12,12 @@ import (
 	"fiatless/pkg/services/etherscan"
 )
 
-func classifyAdapterError(err error) error {
+func classifyAdapterError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
+	}
+	if abandoned := historybackfill.AbandonedRead(ctx, err); abandoned != nil {
+		return abandoned
 	}
 	var safe *historybackfill.SafeError
 	if errors.As(err, &safe) {

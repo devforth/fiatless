@@ -389,6 +389,35 @@ func (e *SafeError) Unwrap() error {
 	return e.Cause
 }
 
+// AbandonedRead attributes a failure to the caller's own cancellation, or
+// returns nil to let the family classifier judge it on its merits.
+//
+// A read WE abandoned is not evidence about the provider. A body truncated by
+// our own shutdown reaches the JSON decoder as "unexpected end of JSON input",
+// which every family classifies as a permanent malformed observation — so a
+// deploy landing mid-backfill writes history_sync_status='failed' on a healthy
+// wallet, and the seven sweep call sites that require 'completed' skip it
+// forever. Which of the two the transport surfaces is a race, so the flake
+// rate is the rate at which deploys strand wallets.
+//
+// The returned error WRAPS ctx.Err() rather than formatting it, because the
+// worker decides on errors.Is(adapterErr, context.Canceled) (worker.go
+// callFailure) and a severed chain silently consumes the attempt.
+//
+// Callers must consult this BEFORE their SafeError pass-through: the decode
+// sites in bitcoin, solana, tron and xrpl mint their own permanent SafeError,
+// so a guard placed after it would never see them. The cost of that order is
+// that a genuine permanent failure coinciding with a shutdown is retried once
+// more and then re-fails permanently on a live context — bounded and
+// self-correcting, unlike a stranded wallet.
+func AbandonedRead(ctx context.Context, err error) error {
+	ctxErr := ctx.Err()
+	if err == nil || ctxErr == nil || errors.Is(err, ctxErr) {
+		return nil
+	}
+	return fmt.Errorf("history read abandoned mid-flight (%v): %w", err, ctxErr)
+}
+
 var safeCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,99}$`)
 
 func normalizeFailure(err error) SafeError {

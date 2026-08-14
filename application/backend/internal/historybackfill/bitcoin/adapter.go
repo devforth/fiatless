@@ -267,7 +267,7 @@ func (a *Adapter) FetchPage(
 ) (historybackfill.Page, error) {
 	page, err := a.fetchPage(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(err)
+		return historybackfill.Page{}, classifyAdapterError(ctx, err)
 	}
 	return page, nil
 }

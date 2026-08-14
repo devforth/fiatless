@@ -57,6 +57,10 @@ type stubDiscovery struct {
 	walkErr  error
 	countErr error
 	tipErr   error
+	// cancel fires as the walk fails, reproducing the production ordering: the
+	// worker shuts down WHILE the call is in flight, so what comes back is a
+	// truncated body rather than the cancellation itself.
+	cancel func()
 	// indexHash is what the address index says is at the boundary height. It
 	// defaults to the same block the test boundary froze, which is the only
 	// arrangement in which this index is usable at all.
@@ -77,6 +81,9 @@ func (s *stubDiscovery) Transactions(
 	s.order = append(s.order, "transactions")
 	s.calls = append(s.calls, discoveryCall{address: address, lastSeen: lastSeenTxID})
 	if s.walkErr != nil {
+		if s.cancel != nil {
+			s.cancel()
+		}
 		return DiscoveryPage{}, s.walkErr
 	}
 	if len(s.pages) == 0 {

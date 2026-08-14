@@ -31,6 +31,10 @@ type stubDiscovery struct {
 	trxTotal *int64
 	trxCalls int
 	err      error
+	// cancel fires as the call fails, reproducing the production ordering: the
+	// worker shuts down WHILE the call is in flight, so what comes back is a
+	// truncated body rather than the cancellation itself.
+	cancel func()
 }
 
 func (s *stubDiscovery) BlocksForAddress(
@@ -38,6 +42,9 @@ func (s *stubDiscovery) BlocksForAddress(
 ) (DiscoveryPage, error) {
 	s.trxCalls++
 	if s.err != nil {
+		if s.cancel != nil {
+			s.cancel()
+		}
 		return DiscoveryPage{}, s.err
 	}
 	return stubPage(s.trx[offset], limit, reportedTotal(s.trx, s.trxTotal)), nil
