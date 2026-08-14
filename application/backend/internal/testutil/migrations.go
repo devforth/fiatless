@@ -34,6 +34,32 @@ func applyMigrations(db *gorm.DB) error {
 		return err
 	}
 
+	// golang-migrate creates its own bookkeeping table BEFORE it applies
+	// anything, so in every database this repository's scripts build, migration
+	// 1 already runs with public.schema_migrations present. This harness execs
+	// the files directly instead, and that one omission is a divergence a
+	// migration can trip over rather than a cosmetic difference: version 10
+	// GRANTs on that relation, and a GRANT naming a relation that does not
+	// exist aborts the whole template build.
+	//
+	// Two test files already hand-rolled this same CREATE to compensate
+	// (internal/release's installSchemaMigrations, internal/server's
+	// installSchemaMigrationsRow); both are CREATE ... IF NOT EXISTS and keep
+	// working unchanged. The DDL is golang-migrate's own, verbatim from its
+	// postgres driver's ensureVersionTable.
+	//
+	// No version row is inserted. `migrate` writes one per version as it goes,
+	// and the two callers above insert exactly the row their assertion needs;
+	// seeding one here would collide with them on the primary key. An empty
+	// table is a case readiness already handles explicitly — see checkSchema,
+	// which scans into a slice precisely because it must not assume a row.
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
+		version bigint NOT NULL PRIMARY KEY,
+		dirty boolean NOT NULL
+	)`).Error; err != nil {
+		return fmt.Errorf("create the golang-migrate version table: %w", err)
+	}
+
 	for _, name := range upFiles {
 		sqlBytes, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {

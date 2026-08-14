@@ -415,32 +415,25 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 	})
 }
 
-// installSchemaMigrationsRow reproduces what `migrate` leaves behind: a
-// schema_migrations table holding exactly the row a binary would see after
-// migrating to version (or stopping mid-upgrade at it, if dirty). The test
-// harness applies migration files directly rather than through `migrate`
-// (see testutil's applyMigrations), so without this the table does not exist
-// at all -- exactly the "applied by something other than migrate" case
-// checkSchema already tolerates.
+// installSchemaMigrationsRow writes the row `migrate` leaves behind: exactly
+// what a binary would see after migrating to version, or after stopping
+// mid-upgrade at it if dirty. The table itself and the runtime role's SELECT on
+// it now arrive the way production gets them -- testutil's applyMigrations
+// creates the table as golang-migrate does, and migration 10 grants it -- so
+// the CREATE and GRANT below are idempotent restatements kept for the case
+// where this helper is called against a database built some other way.
 //
-// The runtime role is granted SELECT explicitly here so this test can
-// exercise checkSchema's query at all. Production does NOT have this grant
-// today: no migration file names schema_migrations (`migrate` creates it
-// outside the tracked schema), and nothing else in this repository's
-// provisioning grants it either. Verified on a database provisioned exactly
-// as this repo's own scripts provision one -- roles created the way
-// bootstrap-db-roles.sh creates them, `migrate up` applied as the schema
-// owner: fiatless_runtime gets "ERROR: permission denied for table
-// schema_migrations", relacl is NULL, and 83 of the other 90 public tables
-// are readable while this one is not. So today readiness fails closed with a
-// 503 on every database this repo currently knows how to build --
-// checkSchema's own query never returns a row, dirty flag or version alike.
-// A PASS in this test file proves the comparison logic is correct; it does
-// NOT prove production readiness works, because production is missing this
-// grant. Fixing that is a deploy-sequencing decision with its own security
-// dimension -- a blanket default-privilege grant would also expose
-// admin_users and five evm_sweep_* tables that are deliberately unreadable --
-// and is intentionally out of scope for this task.
+// This comment used to end by recording that production was MISSING that grant,
+// so a PASS here proved the comparison logic and not production readiness:
+// checkSchema's SELECT failed with "permission denied for table
+// schema_migrations" for fiatless_runtime on every database this repository
+// knew how to build, and /readyz answered 503 forever. Version 10
+// (10_runtime_reads_the_migration_version) closed it, deliberately as one
+// GRANT on one relation -- the blanket ALTER DEFAULT PRIVILEGES alternative
+// would also have exposed admin_users and the five evm_sweep_* tables that are
+// unreadable on purpose. internal/schemaupgrade's
+// TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse asserts both
+// halves against pg_catalog on a built database.
 func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, dirty bool) {
 	t.Helper()
 

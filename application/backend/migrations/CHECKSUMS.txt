@@ -14,15 +14,15 @@
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
 #
-# WHAT THESE NINE VERSIONS ARE — EIGHT OF BASELINE, PLUS ONE REPAIR
+# WHAT THESE TEN VERSIONS ARE — EIGHT OF BASELINE, PLUS TWO REPAIRS
 #
-# Versions 1-8 are the compact baseline. Version 9 is the first forward repair on
-# top of it, and is NOT part of the baseline. The distinction is load-bearing rather
+# Versions 1-8 are the compact baseline. Versions 9 and above are forward repairs on
+# top of it, and are NOT part of the baseline. The distinction is load-bearing rather
 # than pedantic: the equivalence fixture
 # (internal/schemaupgrade/compact_baseline_test.go) replays the audited stream and
 # compares it against versions 1-8 ONLY, because version 9 and everything after it is
 # forward evolution that is SUPPOSED to move the schema away from what was audited.
-# Comparing all nine would fail by construction on every future migration.
+# Comparing all ten would fail by construction on every future migration.
 #
 # G0 replaced the 81-version, 162-file pre-v1 stream with this compact baseline.
 # It is the END STATE of that stream, not a replay of how it got there: it was
@@ -31,11 +31,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Version 9 is the first repair
-# on top of it and is already taken, so the NEXT repair starts at version 10.
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 and 10 are repairs
+# on top of it and are already taken, so the NEXT repair starts at version 11.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
-# whoever obeyed it.
+# whoever obeyed it. Move it every time a version lands, in the same commit.
 #
 # READING A COMMENT THAT NAMES A MIGRATION NUMBER
 #
@@ -82,3 +82,5 @@ c7a823669c08b2d3e497208e48e074dd0548dbdcc3aa510d835cd6a61ab4765d  7_operator_aud
 57fb3c877fb63d8f439d1fa3c91699fb01d14c422161233636e67a710b76f442  8_functions_triggers_views_constraints_grants.up.sql
 7234bb58823e1d0dd301f4d9d8185600b9aaab8db1c7fad9d2bc8510a18a6538  9_deposit_wallets_record_their_history_floor.down.sql
 ab54135a178a008b7b87236a75ad086c24c63739cebe32610fb39f12196a6d2a  9_deposit_wallets_record_their_history_floor.up.sql
+5207ec381b393a4803c15e6e8e2b06619ae08c4d76bb12602585e5e5730ec92d  10_runtime_reads_the_migration_version.down.sql
+f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
