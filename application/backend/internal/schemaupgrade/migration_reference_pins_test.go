@@ -341,8 +341,14 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	// at 8_functions_triggers_views_constraints_grants.up.sql:16891, carrying the
 	// marker `migration:8_functions_triggers_views_constraints_grants`. It is the
 	// only INSERT in any migration that is not inside a function body, and
-	// migration 6 contains zero DML of any kind. Ten of these said "migration 6"
-	// until 2026-08-14.
+	// migration 6 contains zero DML of any kind. The seed sites below said
+	// "migration 6" until 2026-08-14, because the audited stream's
+	// 6_external_api_foundation really did carry that INSERT.
+	//
+	// This sentence used to open "Ten of these", over a cluster of nine pins,
+	// one of which was already correct. Whether it meant these pins or all
+	// seed-related references repo-wide, it was a tally nothing derives — so it
+	// is gone rather than corrected, like the others.
 	"application/backend/internal/app/chains/public_asset_admission_test.go": {Numbers: []int{8},
 		Why: "LIVE. The default project 00000000-...-0001 is seeded by migration 8 line 16891."},
 	"application/backend/internal/app/public_api_store_test.go": {Numbers: []int{8},

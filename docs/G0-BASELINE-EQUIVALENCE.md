@@ -512,8 +512,11 @@ removed — and `>>` **creates** a missing file rather than failing, so the muta
 would still have "applied", the verifier would still have failed, and it would have
 been failing as the *next* case (a migration with no manifest entry). In-place-edit
 detection would have gone untested behind a green line. It now names a file that
-exists and asserts the file exists first. All 19 mutations produce their expected
-failure.
+exists and asserts the file exists first. Every mutation produces its expected
+failure — `--self-test` counts them at runtime and prints the total, so the
+number lives in the script's output rather than in this sentence. (It read
+"All 19 mutations" from 2026-07-30 until 2026-08-15, true when written and
+wrong from the moment the array grew to 24.)
 
 `rollback_lock_order_test.go` caught the missing session lock through its own
 `checked == 0` guard, described above.
