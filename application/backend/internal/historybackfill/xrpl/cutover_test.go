@@ -15,9 +15,9 @@ import (
 // TestTheCutoverLedgerItselfIsImported closes R1's H/H+1 cutover cell.
 //
 // Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go:265) — H, the last ledger the live scanner has COMMITTED.
-// History therefore owns everything up to and including H, and live scanning
-// owns H+1 onward. The seam is one comparison, adapter.go:285:
+// (activation.go enqueueHistory) — H, the last ledger the live scanner has
+// COMMITTED. History therefore owns everything up to and including H, and live
+// scanning owns H+1 onward. The seam is one comparison, adapter.go:285:
 //
 //	if ledger > 0 && ledger <= boundary.Position
 //
@@ -73,9 +73,9 @@ func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 	aboveBoundary.AffectedNodes[1] = accountRoot(walletAddress, "21000000", "26000000")
 
 	// One page offering both. A node that ignores ledger_index_max is exactly
-	// what adapter.go:283's "defence in depth" comment describes, and the stub
-	// still reports having searched [floor, boundary], so the completeness check
-	// passes and the clamp is what has to hold.
+	// what adapter.go fetchPage's "defence in depth" comment describes, and the
+	// stub still reports having searched [floor, boundary], so the completeness
+	// check passes and the clamp is what has to hold.
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
 		{Ledgers: []int64{cutoverLedger, liveLedger}},
 	}}

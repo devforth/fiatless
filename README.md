@@ -233,7 +233,10 @@ nor a log index.
 
 ### Roadmap
 
-Just an example of env var extending.
+Just an example of env var extending. Neither table below is implemented — no
+variable in them appears outside this file, and none is in `.env.example`, which
+is the authoritative list. Tron's node is selected today by `TRON_NODE_ADDRESS`
+and `TRON_API_KEY`, above.
 
 #### Custom blockchains
 
@@ -246,7 +249,7 @@ Just an example of env var extending.
 | `TRON_CUSTOM_API_KEY_HEADER`        | Tron       | (Any valid header name)                   | `Authorization`                      |  _(None, must be set)_              |
 
 
-### QuickNode
+#### QuickNode
 
 | Environment Variable                | Blockchain  | Acceptable Values                       | Example                               | Default Value           |
 |-------------------------------------|------------|------------------------------------------|---------------------------------------|-------------------------|

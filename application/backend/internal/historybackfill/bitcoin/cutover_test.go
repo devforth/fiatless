@@ -20,9 +20,9 @@ import (
 // Bitcoin.
 //
 // Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go:265) — H, the last block the live scanner has COMMITTED. History
-// owns everything up to and including H; live owns H+1 onward. The seam is one
-// comparison, adapter.go:425:
+// (activation.go enqueueHistory) — H, the last block the live scanner has
+// COMMITTED. History owns everything up to and including H; live owns H+1
+// onward. The seam is one comparison, adapter.go:425:
 //
 //	if transaction.Height <= boundary.Position
 //

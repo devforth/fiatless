@@ -19,8 +19,7 @@ type BitcoinWallet struct {
 func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *BitcoinWallet {
 	//nolint:staticcheck // stdlib PrivateKey.Bytes rejects secp256k1; btcec needs raw scalar bytes.
 	btcecPrivateKey, _ := btcec.PrivKeyFromBytes(privateKey.D.Bytes())
-	// Assuming BaseBitcoinWallet is defined in base.go or similar in same package
-	// Need to check where BaseBitcoinWallet is. It was embedded.
+	// BaseBitcoinWallet is declared in base_wallet.go, in this package.
 	return &BitcoinWallet{
 		BaseBitcoinWallet: BaseBitcoinWallet{
 			PrivateKey:  btcecPrivateKey,

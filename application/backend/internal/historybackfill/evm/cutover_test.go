@@ -15,9 +15,9 @@ import (
 // TestTheCutoverBlockItselfIsImported closes R1's H/H+1 cutover cell for EVM.
 //
 // Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go:265) — H, the last block the live scanner has COMMITTED. History
-// owns everything up to and including H; live owns H+1 onward. The seam is
-// fetch.go:386:
+// (activation.go enqueueHistory) — H, the last block the live scanner has
+// COMMITTED. History owns everything up to and including H; live owns H+1
+// onward. The seam is fetch.go:386:
 //
 //	if block < 0 || block > boundary.Position
 //

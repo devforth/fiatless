@@ -19,8 +19,8 @@ import (
 //
 // chain_signer_bindings is immutable and is what the deployment CLAIMS about
 // where its money is. The derivation scheme is a label written beside the
-// address, and nothing forced the two to agree: hardcoding
-// `scheme := "bip86"` at bitcoin.go:922 compiled and left the entire chains
+// address, and nothing forced the two to agree: hardcoding `scheme :=
+// "bip86"` in bitcoin.go signerBinding compiled and left the entire chains
 // package green, which is a deployment holding BIP-84 segwit keys while its
 // custody record says taproot. Restart drift-detection then compares the wrong
 // scheme against itself and finds no drift, and a recovery that trusted the

@@ -19,9 +19,9 @@ import (
 // TestTheCutoverSlotItselfIsImported closes R1's H/H+1 cutover cell for Solana.
 //
 // Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go:265) — H, the last slot the live scanner has COMMITTED. History
-// owns everything up to and including H; live owns H+1 onward. The seam is one
-// comparison, adapter.go:305:
+// (activation.go enqueueHistory) — H, the last slot the live scanner has
+// COMMITTED. History owns everything up to and including H; live owns H+1
+// onward. The seam is one comparison, in adapter.go fetchPage:
 //
 //	if slot >= 0 && slot <= boundary.Position
 //

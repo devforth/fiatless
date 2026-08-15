@@ -21,9 +21,9 @@ import (
 // on entry, which is not the path a shutdown mid-backfill takes.
 //
 // The assertion is errors.Is because that is the exact predicate the worker uses
-// to decide (worker.go:319). What it forbids is a path that SEVERS the unwrap
-// chain — formatting the cancellation into a fresh error instead of wrapping it —
-// which would silently turn every shutdown into a consumed attempt.
+// to decide (worker.go callFailure). What it forbids is a path that SEVERS the
+// unwrap chain — formatting the cancellation into a fresh error instead of
+// wrapping it — which would silently turn every shutdown into a consumed attempt.
 func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 	chain := newNodeChain(t)
 	ctx, cancel := context.WithCancel(context.Background())
