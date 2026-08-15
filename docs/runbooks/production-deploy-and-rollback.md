@@ -121,9 +121,14 @@ FIATLESS_ROLLBACK_STEPS=1 \
 
 Before running it:
 
-- **A down migration is not an undo.** Several migrations in this repository
-  repair state forward (64, 65 and 66 are the worked examples). Reversing them
-  restores the shape of the old schema, not the data a defect destroyed.
+- **A down migration is not an undo.** A migration that repairs state forward
+  cannot be reversed into the state it repaired: reversing it restores the shape
+  of the old schema, not the data a defect destroyed. This warning carries no
+  example migration numbers, because the ones it used to name — from the pre-v1
+  stream — no longer exist, and an operator following them mid-rollback found
+  nothing. Nothing here caught that: the pin guard enforces only IN-RANGE
+  references, so a dangling number in present-tense operator prose is invisible
+  to it by design.
 - **Prefer an application rollback.** An older binary against a newer schema is
   usually safe; a newer binary against an older schema is not. If the previous
   image works against the current schema, stop there and do not reverse

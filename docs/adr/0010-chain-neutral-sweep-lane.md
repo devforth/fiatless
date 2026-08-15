@@ -4,6 +4,14 @@ Status: accepted (schema and read path), incomplete (node adapters)
 Supersedes nothing. Extends ADR 0007 (durable EVM sweeping) and ADR 0008
 (chain-neutral canonical ingestion).
 
+> **The migration numbers in this ADR are pre-v1 and no longer resolve.** G0
+> replaced the audited stream with a compact baseline, so nothing in
+> `application/backend/migrations` carries these numbers any more. They are kept
+> rather than renumbered because this record describes what was decided against
+> the schema of its day, and rewriting the numbers would falsify that. Read them
+> as history; for the current schema, read the baseline itself. The in-tree pin
+> guard enforces only in-range references, so it does not and cannot flag these.
+
 ## Context
 
 ADR 0008 made canonical *ingestion* chain-neutral: adding a chain means writing a

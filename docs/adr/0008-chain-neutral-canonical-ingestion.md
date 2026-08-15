@@ -2,6 +2,14 @@
 
 Status: accepted — 2026-07-26
 
+> **The migration numbers in this ADR are pre-v1 and no longer resolve.** G0
+> replaced the audited stream with a compact baseline, so nothing in
+> `application/backend/migrations` carries these numbers any more. They are kept
+> rather than renumbered because this record describes what was decided against
+> the schema of its day, and rewriting the numbers would falsify that. Read them
+> as history; for the current schema, read the baseline itself. The in-tree pin
+> guard enforces only in-range references, so it does not and cannot flag these.
+
 ## Context
 
 Canonical ingestion was written for EVM and lived in `chainsync/evm/live`: the
