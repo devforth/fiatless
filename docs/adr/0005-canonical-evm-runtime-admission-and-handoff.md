@@ -489,7 +489,7 @@ that network even when another EVM network is approved:
 | Exact `MODE=mainnet`, `EVM_CANONICAL_ENABLED=true`, `EVM_OUTBOUND_ENABLED=true`, and intended built-in/dynamic network set | **TBD** |
 | Blockchain UUID and immutable `eip155:<reference>` | **TBD** |
 | For dynamic EVM: exact refs-only schema-v1 metadata hash and three profile IDs; separately review deployment-catalog endpoint/env references without secret values | **TBD or not dynamic** |
-| Immutable migration-1 signer binding for every EVM network—profile (`ethereum-env`, `bsc-env`, or approved dynamic profile), `bip44`, coin type, exact index-0 address/path, actor/reason/time—and wallet-namespace comparison | **TBD** |
+| Immutable signer binding (row created in migration 1, immutability enforced by a later trigger) for every EVM network—profile (`ethereum-env`, `bsc-env`, or approved dynamic profile), `bip44`, coin type, exact index-0 address/path, actor/reason/time—and wallet-namespace comparison | **TBD** |
 | Node provider, endpoint secret reference, chain-ID probe evidence, tag support, and actual provider provenance | **TBD** |
 | Historical provider, endpoint/key references, rate/quota/outage behavior, and actual provider provenance | **TBD** |
 | Built-in restricted-transport review: HTTP(S)-only URL, no userinfo/fragment, proxies or redirects; path/query secret redaction; ownership of any private/loopback target | **TBD or not built-in** |
@@ -517,7 +517,8 @@ that network even when another EVM network is approved:
   historical coverage, or mainnet approval.
 - A wrong immutable identity row cannot be edited in place. Operators must stop
   the network and follow the corrective procedure in the runbook.
-- A wrong migration-1 signer binding also cannot be edited or deleted. A
+- A wrong signer binding also cannot be edited or deleted; the row is created in
+  migration 1 and a later trigger refuses every mutation. A
   profile/coin-type/address/path change requires quarantine and a reviewed new
   blockchain identity or corrective migration; restart never absorbs drift.
 - An all-network bundle is deliberately unavailable at admission when one

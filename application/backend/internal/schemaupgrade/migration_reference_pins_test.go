@@ -461,10 +461,13 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	"application/backend/internal/schemaupgrade/repaired_runtime_behaviour_test.go": {Numbers: []int{1, 9, 10, 10, 10, 10, 10, 10, 10},
 		Why: "META/LIVE. Migration 10 is the subject under test and is named seven times -- five of them " +
 			"as 'version 10', invisible until 2026-08-15. The 9 is 'carries the emptiness guard forward " +
-			"from version 9', which 10's down really does. Migration 1 supplies the row the branch " +
-			"always finds."},
+			"from version 9', which 10's down really does. The 1 here is ORDINAL -- 'before " +
+			"applying migration 1' -- and not an attribution: no migration creates " +
+			"schema_migrations, golang-migrate does, as the line above already says."},
 	"application/backend/internal/schemaupgrade/view_definition_probe_test.go": {Numbers: []int{1, 10},
-		Why: "META. 'migrations 1-10 are frozen' states the boundary this guard derives from disk."},
+		Why: "META. 'migrations 1-10 are frozen' states the boundary. This file does NOT derive " +
+			"it from disk -- it performs no disk read at all -- so these words are the only thing " +
+			"holding the boundary here, which is exactly what pinning them is for."},
 	"docs/G0-BASELINE-EQUIVALENCE.md": {
 		Numbers: []int{1, 1, 1, 1, 1, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9,
 			10, 10, 10, 10, 10, 10, 10, 10},

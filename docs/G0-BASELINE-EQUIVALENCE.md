@@ -93,12 +93,24 @@ Audited schema dump: **22,155 lines**, containing
 | tables | 91 |
 | views | 3 |
 | functions | 140 |
-| triggers | 144 |
+| triggers | *see the note below — no number is written here* |
 | indexes (incl. unique) | 143 |
 | constraints added | 442 |
 | grants | 588 |
 | comments | 62 |
 | extensions, sequences, custom types | 0 |
+
+**The trigger row carries no number, deliberately.** It used to say a figure
+produced by `grep -c '^CREATE TRIGGER'`, which cannot see `CREATE CONSTRAINT
+TRIGGER` — and the audited stream has twenty-five of those. Three methods now
+give three different answers: the old grep, a statement-level recount including
+both spellings, and a blind verifier's `pg_trigger ... NOT tgisinternal` against
+a live build. Rather than pick one and be wrong a fourth way, the authority is
+named instead: `catalog.go`'s `triggers` probe, which is what the equivalence
+test actually compares, and which counts what the database has rather than what
+the text says. The row directly beneath this one already carried the lesson in
+its own label — "indexes (incl. unique)" — so the two-spelling problem was
+solved one row down and missed here.
 
 No extensions is worth noting: version 1's "extensions" responsibility in the
 plan's table has nothing to create, so that slot carries networks/assets,
@@ -192,7 +204,7 @@ the 91.
 ## Steps 4-6: the eight versions, and their reversibility
 
 `scripts/migrations/partition.py` derives the stream from the audited dump. It is a
-PARTITION, not a rewrite: every one of the 1,648 object blocks is routed to exactly
+PARTITION, not a rewrite: every object block is routed to exactly
 one version, and the script aborts if any block is unrouted, any table is
 unclassified, or the arithmetic `routed + dropped + schema != total` fails. A squash
 that silently lost an object would otherwise pass every later test that happens not

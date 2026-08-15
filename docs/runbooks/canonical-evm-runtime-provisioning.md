@@ -944,7 +944,8 @@ is complete.
 
 ### Asset allowlist
 
-Migration-1 revisions are immutable and the runtime chooses the newest active
+Allowlist revisions are immutable — the table is created in migration 1, the
+immutability is a later trigger — and the runtime chooses the newest active
 revision. Correct a bad configuration with a reviewed later revision that
 represents the intended complete allowlist. Never edit the manifest or asset
 identity in place.
