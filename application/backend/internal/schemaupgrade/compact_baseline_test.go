@@ -31,7 +31,11 @@ const auditedBaselineThroughVersion = 112
 // is the reason this test compares migrations 1-8 rather than the whole directory.
 //
 // The equivalence claim is about the BASELINE: migrations/CHECKSUMS.txt states it
-// as "the baseline is FROZEN as of v1; every later repair starts at version 11". A
+// as "the baseline is FROZEN as of v1 ... so the NEXT repair starts at version 11".
+// Quoted exactly, because this comment said "every later repair starts at" and
+// that is the phrasing CHECKSUMS.txt itself records as a past collision: a rule
+// of that form ages into an instruction to reuse a number already on disk. State
+// the next free one. A
 // version-9-and-above migration is forward schema evolution, so it MUST change the
 // schema away from the audited one -- that is what a repair is. Comparing the full
 // directory therefore reports every post-baseline migration as a divergence: at the

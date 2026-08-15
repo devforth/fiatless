@@ -82,12 +82,31 @@ import (
 //
 // All six were coverage, not logic, and a guard's own coverage is the part
 // nothing else guards: an unsearched file and a clean one produce the same
-// green. So no axis is enumerated any more. The walk reads every text file and
-// names its exclusions; the pattern accepts every separator, both words, and
+// green. The walk reads every text file and names its exclusions; the pattern
+// accepts every separator, both words, and
 // TestMigrationReferencePatternMatchesEverySpelling fails when one stops
 // matching. The pin list absorbs the false positives that buys, because a pin
 // costs one line and a reason, and a missed reference is a live defect in an
 // operator runbook.
+//
+// This paragraph used to end "so no axis is enumerated any more", and a SEVENTH
+// hole was found after it: a Go identifier, where the letter before `Migration`
+// leaves no word boundary. The claim of completeness was itself the defect --
+// it is the sentence that stops the next person looking. So the limits are
+// named here instead of asserted away, and both are demonstrated by cases in
+// the spelling table rather than argued:
+//
+//   - CLOSED: the identifier arm now reads `TestMigration25Foo`.
+//   - OPEN: a SPELLED-OUT numeral. `TestMigrationThreeStandardValues` attributed
+//     the asset-standard set to migration 3 while its own t.Fatalf twenty lines
+//     below said "migration-1-compatible", and no arm here can see the word
+//     "Three". Closing it means matching English numerals, which collides with
+//     ordinary prose ("three migrations", "two versions") -- measure the false
+//     positives before attempting it. The instance was removed by renaming the
+//     test to carry no number at all, which is the cheaper fix and the one to
+//     reach for first.
+//   - OPEN: an unhyphenated lowercase prefix, e.g. "remigration 4". No such word
+//     occurs here; see the spelling table.
 //
 // One caveat axis 3 taught, which the pin list cannot enforce: a pin's Why is
 // prose, and prose that is TRUE but answers a different question than its
@@ -708,6 +727,16 @@ var migrationReferenceRun = regexp.MustCompile(
 		// nothing else, so it costs no pin and closes a spelling any author
 		// might reach for.
 		`|` + wordStart + `versions?\s+\(?` + migrationRunBody +
+		// A Go identifier: `TestMigration25Foo`, `assertMigration11Shape`. This is
+		// the SEVENTH hole and the one that mattered most, because it is the
+		// commonest way a Go codebase writes a migration number and every arm
+		// above is blind to it -- the character before `Migration` is a letter, so
+		// there is no word boundary. The leading letter is CONSUMED rather than
+		// looked behind, because RE2 has no lookbehind; it holds no digit, so it
+		// cannot disturb the numbers read out of the match. `(?-i:...)` restores
+		// case sensitivity inside the enclosing `(?i)` so this arm requires the
+		// CamelCase capital and does not simply re-match the first arm.
+		`|` + `[a-z](?-i:Migration)s?[\s_#-]*` + migrationRunBody +
 		`)`)
 
 // wordStart opens a run at a word boundary, or immediately after a C-style
@@ -790,6 +819,22 @@ func TestMigrationReferencePatternMatchesEverySpelling(t *testing.T) {
 		{"the migration-9 and migration-10 objects", []int{9, 10}},
 		{"pre-migration-71 lane", []int{71}},
 		{"the migration-3-compatible chain asset standard", []int{3}},
+
+		// A Go identifier. The SEVENTH hole, found by a blind verifier: the
+		// character before `Migration` is a letter, so no arm above sees a word
+		// boundary and every one of them is blind to the commonest spelling in a
+		// Go codebase. It hid `TestMigrationThreeStandardValues`, whose own
+		// t.Fatalf twenty lines below already said "migration-1-compatible" --
+		// the sweep corrected the string and left the identifier.
+		{"func TestMigration3StandardValues(t *testing.T)", []int{3}},
+		{"assertMigration11Shape", []int{11}},
+		{"newMigration25NativeFixture", []int{25}},
+		// A KNOWN LIMIT, recorded rather than claimed closed: an unhyphenated
+		// lowercase prefix still hides a reference. No word boundary before
+		// `migration`, and no capital for the identifier arm. Left open because
+		// no such word occurs in this repository and widening to bare `[a-z]`
+		// would match the interior of ordinary words; measure before closing it.
+		{"remigration 4", nil},
 
 		// golang-migrate's own word for a migration. These four were the third
 		// hole: "migration version 1" and "schema version 10" were pinned at nil

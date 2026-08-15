@@ -477,7 +477,12 @@ section that certifies the proof is not vacuous.
 
 ## Step 9: the test triage
 
-32 migration-number-coupled tests, triaged against the rule:
+The migration-number-coupled tests, triaged against the rule below. This
+sentence used to open with a total. It is gone because it never agreed with the
+table underneath it: the three verdicts sum to twenty-seven, the total claimed
+thirty-two, and the five-test difference was never accounted for in either
+direction. The table is the record; a partition that does not equal its whole is
+a gap, not a rounding.
 
 > For each, is the property it asserts still asserted somewhere against the live
 > schema? If yes, the test is obsolete and its mechanism is gone. If no, the property

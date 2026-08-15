@@ -54,10 +54,13 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
 
 	// A view's BODY, which "relations" and "columns" do not compare: they see the
 	// name and the output columns, and a view whose WHERE clause changed has both
-	// of those unchanged. This schema replaces two of its views with CREATE OR
-	// REPLACE across three migrations, which is exactly the shape that hides an
-	// in-place edit — the upgraded database keeps whichever body it last ran,
-	// and nothing on either side says which one that was.
+	// of those unchanged. The AUDITED stream reached for CREATE OR REPLACE on a
+	// view, which is exactly the shape that hides an in-place edit — the upgraded
+	// database keeps whichever body it last ran, and nothing on either side says
+	// which one that was. The compact baseline does not: it declares its views
+	// once. This probe guards the shape, not a count, because the count was
+	// wrong here twice over — the comment said "two of its views across three
+	// migrations" when exactly ONE view was ever replaced, by two statements.
 	//
 	// pg_get_viewdef renders the parse tree rather than the submitted text, so
 	// two views that MEAN the same thing print identically however they were

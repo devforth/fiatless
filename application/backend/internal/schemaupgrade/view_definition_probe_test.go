@@ -12,11 +12,12 @@ import (
 //
 // The upgrade comparison already had "relations" and "columns", and neither
 // changes when a view is replaced with one that filters differently: same name,
-// same output columns, different meaning. This schema replaces two of its views
-// with CREATE OR REPLACE across three migrations, so an in-place edit to any of
-// those files leaves an upgraded database running the body it last applied while
-// a fresh install runs today's — and every sweep claim reading that view then
-// selects a different set of rows on the two deployments.
+// same output columns, different meaning. The audited stream reached for
+// CREATE OR REPLACE on a view, so an in-place edit to such a file leaves an
+// upgraded database running the body it last applied while a fresh install runs
+// today's — and every sweep claim reading that view then selects a different set
+// of rows on the two deployments. The compact baseline declares its views once,
+// which is why this probe guards the shape rather than a count.
 //
 // The probe is exercised against a replacement made here rather than against a
 // migration, because migrations 1-10 are frozen: the point is that the probe

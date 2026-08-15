@@ -384,7 +384,7 @@ func TestCanonicalKeysDoNotCollideAcrossSupportedNonNativeAssets(t *testing.T) {
 	}
 }
 
-func TestMigrationThreeStandardValues(t *testing.T) {
+func TestStandardValuesMatchTheAssetConstraint(t *testing.T) {
 	want := map[Standard]bool{
 		"native":            true,
 		"evm_erc20":         true,
