@@ -237,11 +237,11 @@ serve deposits, and the clause would be TRUE under a reading nobody had tried.
 
 It does not. `Init` returns `(false, nil)` on an empty mnemonic in every family:
 
-- `internal/app/chains/bitcoin.go:155`
-- `internal/app/chains/tron.go:132`
-- `internal/app/chains/solana.go:625`
-- `internal/app/chains/xrpl.go:653`
-- EVM gates on `hasConfiguredBuiltins` at `internal/app/chains/evm.go:279`
+- `internal/app/chains/bitcoin.go` `Init`
+- `internal/app/chains/tron.go` `Init`
+- `internal/app/chains/solana.go` `Init`
+- `internal/app/chains/xrpl.go` `Init`
+- EVM gates on `hasConfiguredBuiltins` at `internal/app/chains/evm.go` `Init`
 
 `deposit-only` means a chain that IS initialised but is missing a later lane —
 not a chain without keys. The five refutations were right, and the reason is
@@ -258,10 +258,10 @@ no further verification round can change it.
 
 ### What that leaves, and what it does not
 
-`internal/app/app.go:154` logs `Info "chain not configured, skipping"` and
+`internal/app/app.go` `New` logs `Info "chain not configured, skipping"` and
 continues. With six empty mnemonics the loop skips six times, `a.Chains` is
 empty, and startup succeeds. Readiness then reports **ready**:
-`internal/server/readiness.go:391` sets the detail to "no chain is enabled" and
+`internal/server/readiness.go` `checkMoneyLanes` sets the detail to "no chain is enabled" and
 returns `checkOK` regardless, and with no chains there are no scanner tasks for
 `checkTasks` to find. A mainnet deployment built exactly as the reference
 documents comes up, passes its probe, and publishes no capability.
@@ -273,7 +273,7 @@ deployment except six Info lines.
 **A defect I nearly reported and withdrew.** `checkMoneyLanes` returns `checkOK`
 unconditionally, appending halted-checkpoint counts to a detail string, while
 the file header promises "`degraded` is a process whose lanes stopped". That
-reads as a check that can never fail. It is not: `scanner.go:280` `claim`
+reads as a check that can never fail. It is not: `scanner.go` `claim` `claim`
 separates "nothing to do" from "halted" on purpose — its own comment says the
 reasons "are not equally benign and the predicate above cannot tell them apart"
 — and returns `ErrHalted` on **every** subsequent cycle, so the task keeps

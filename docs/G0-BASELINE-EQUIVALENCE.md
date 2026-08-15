@@ -129,10 +129,12 @@ same 91 tables disagreed with each other:
    `internal/repositories/external_api.go` (and the plan's version 6 names
    idempotency explicitly), `wallet_sync_cursors` has a repository file named
    after it.
-3. Searching for the GORM MODEL name killed a fifth: `blockchain_parses` is used
-   through `repositories.BlockchainParse` in `internal/tasks/ethereum/blocks.go`
-   and `internal/tasks/bitcoin/blocks.go`. **The table name never appears as a
-   literal anywhere**, because GORM infers it from the struct.
+3. Searching for the GORM MODEL name killed a fifth: `blockchain_parses` was
+   reached through `repositories.BlockchainParse` from the legacy per-chain block
+   tasks that existed when this pass ran. **The table name never appears as a
+   literal anywhere**, because GORM infers it from the struct. That is the
+   durable lesson and it still holds; the specific callers do not, and the
+   resolution below is superseded.
 
 So the authoritative question is not "does this string appear" but "is there a
 model, a raw query, or a non-Go consumer". A squash driven by pass 1 would have
@@ -151,23 +153,38 @@ table names are INFERRED and never appear as literals, and both are AdminForth
 resources in the frontend (8 and 13 references). Dropping them would break the console
 rather than a test.
 
-**`blockchain_parses` — RESOLVED, it is live.** Referenced-by-dead-code and
+**`blockchain_parses` — resolved as live when G0 ran; SUPERSEDED by Phase 0.**
+
+*What the analysis found at the time.* Referenced-by-dead-code and
 referenced-by-live-code look identical to every search above, so the chain was
-traced to app composition:
+traced to app composition, which then held a legacy `tasks.NewTaskFactory()` and
+per-chain `CreateEVMBlocksTask` / `CreateTronBlocksTask` /
+`CreateSolanaTransactionsTask` entries in three families' scheduled task lists.
+Those were real writers, so the table stayed. The closing note recorded that
+these pre-canonical block tasks ran BESIDE the canonical scanner, and that the
+duplication was out of scope for G0 — G0 reproduces the schema faithfully, it
+does not decide which lanes should exist.
 
-- `internal/app/app.go:120` constructs the legacy `tasks.NewTaskFactory()`.
-- `internal/app/chains/evm.go:376` puts `CreateEVMBlocksTask` in EVM's `Tasks()`.
-- `internal/app/chains/tron.go:579` does the same with `CreateTronBlocksTask`.
-- `internal/app/chains/solana.go:628` with `CreateSolanaTransactionsTask`.
+*What is true now.* **Phase 0 deleted that entire legacy ingestion fork**, which
+is the duplication the note anticipated. `internal/tasks/` holds `task.go` and
+`health.go`; every symbol named above is gone. Checked on 2026-08-15:
+`CreateBlockchainParse`, `UpdateBlockchainParse` and `GetBlockchainParse` have
+**zero callers** outside their own definition and tests. `models.BlockchainParse`
+and `internal/repositories/blockchain_parse.go` still exist and are still wired
+into `repositories.go`, and the table name still appears as a literal nowhere.
 
-Those are scheduled task lists, so the table is written in production on three
-families. It stays. (`CreateBitcoinBlocksTask` and `CreateSolanaBlocksTask` have no
-caller, but the table is shared, so that changes nothing for the schema.)
+*Why this is recorded rather than acted on.* The compact baseline creates a table
+with no writer, no reader and no non-Go consumer. That does not retroactively
+make G0's equivalence wrong — the baseline reproduces the audited schema, which
+is what G0 asserts — but it does mean the obsolete-object analysis reached the
+right answer for a reason that has since expired, and the compact baseline is
+frozen, so dropping the table needs a new migration and its own decision.
 
-Worth noting for a later unit, not for G0: these pre-canonical block tasks run
-BESIDE the canonical scanner. That duplication is pre-existing and out of scope
-here — G0 reproduces the schema faithfully, it does not decide which lanes should
-exist.
+*The methodological point, which is the part that generalises.* The test this
+document proposed — "is there a model, a raw query, or a non-Go consumer" — is a
+PROXY for liveness, and the proxy now returns the wrong answer: a model with no
+caller is dead code, not evidence of a live table. A later obsolescence pass
+should ask for a caller, not for a declaration.
 
 **Final obsolete set: one table.** `blockchain_parse_errors`, and nothing else on
 the 91.
