@@ -170,8 +170,8 @@ func persistTronSignedAttempt(
 //
 // The nonce-state id and the allocation fence were computed here and then
 // thrown away, and the caller built a PreparedSweepAttempt without them. That is
-// not cosmetic: validInitialBroadcastAttempt requires both
-// (broadcast_lifecycle.go:1512-1514), so BroadcastInitial refused EVERY freshly
+// not cosmetic: validInitialBroadcastAttempt requires both, so BroadcastInitial
+// refused EVERY freshly
 // signed Tron sweep with ErrInvalidInitialBroadcast -- before making any node
 // call, and reported as an invalid broadcast rather than as missing evidence.
 type tronSignedAttemptEvidence struct {

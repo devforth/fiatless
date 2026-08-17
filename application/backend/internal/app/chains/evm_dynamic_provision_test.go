@@ -123,9 +123,10 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 
 	// R4 item 3: the binding must PRESERVE the configured custody identity and the
 	// SLIP-44 coin type, not merely exist. Every column below is what a later
-	// component reads to decide where this network's money is, and
-	// evm_dynamic.go:249 refuses a start whose binding disagrees with any of them —
-	// so a binding that recorded the wrong one would wedge the network on the next
+	// component reads to decide where this network's money is, and admission
+	// refuses a start whose binding disagrees with any of them — "signer binding
+	// differs from configured custody identity" — so a binding that recorded the
+	// wrong one would wedge the network on the next
 	// boot rather than at admission, on a row nothing else can rewrite.
 	var binding struct {
 		SignerProfile      string `gorm:"column:signer_profile"`

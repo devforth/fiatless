@@ -276,7 +276,7 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 
 // evmCapabilityChain assembles the chain module the way
 // evm_sweep_composition_test.go does, for two dynamic networks. The second has
-// no raw node client, which is one of the three reasons buildSweepWorker skips a
+// no raw node client, which is one of the reasons buildSweepWorker skips a
 // network and the one TestOneUnreadyNetworkDoesNotSuppressTheOthers uses.
 func evmCapabilityChain(
 	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,

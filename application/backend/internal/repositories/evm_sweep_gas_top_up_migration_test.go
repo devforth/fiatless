@@ -8,10 +8,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestEVMSweepGasTopUpMigration33RoundTrip proves the two-leg execution surface
-// applies and removes cleanly while no top-up evidence exists.
-// TestEVMSweepGasTopUpAcceptsExactlyTheThreeShippedLegKinds replaces the
-// migration-33 round trip.
+// TestEVMSweepGasTopUpAcceptsExactlyTheThreeShippedLegKinds replaces a round
+// trip that proved the two-leg execution surface applied and removed cleanly
+// while no top-up evidence existed.
 //
 // That test proved the three kinds by rolling version 33 back and forward. The
 // half worth keeping is not the transition but the destination: this deployment

@@ -86,7 +86,7 @@ func hexOf(base58 string) (string, error) {
 	return "0x" + hexString(parsed.Bytes()), nil
 }
 
-// TestDecodeNativeTransferBalancesAndCharsFee proves the core money shape: a
+// TestDecodeNativeTransferBalancesAndChargesFee proves the core money shape: a
 // TRX transfer debits the sender and credits the recipient by the same exact
 // amount, and the fee is a separate debit on the payer.
 func TestDecodeNativeTransferBalancesAndChargesFee(t *testing.T) {

@@ -157,7 +157,7 @@ func TestTheNoSendProofRequiresACurrentScanner(t *testing.T) {
 	}
 }
 
-// TestTheExpiryExitExcludesTwoLegPlans pins the deliberate scope limit.
+// TestTheExpiryExitWaitsForEverySiblingLeg pins the deliberate scope limit.
 //
 // A two-leg TRC-20 plan shares ONE fee hold. If the token leg expires after the
 // gas top-up settled, part of that hold was really spent by the treasury, so
@@ -165,7 +165,6 @@ func TestTheNoSendProofRequiresACurrentScanner(t *testing.T) {
 // is designed, such rows must not be claimed at all -- selecting one would also
 // starve the lane, since the parent-consistency barrier refuses the writes at
 // COMMIT and the worker would retry the same row forever.
-// TestTheExpiryExitWaitsForEverySiblingLeg.
 //
 // This used to assert the opposite — that the expiry exit excluded ERC-20
 // plans entirely (`erc20_plan_id IS NULL`). That exclusion was the defect: a

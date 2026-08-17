@@ -944,11 +944,11 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 // TestAttemptCannotOutliveItsTaskDeadline is the ordering rule R1 requires:
 // history task timeout > attempt timeout + shutdown/lease safety budget.
 //
-// Four chains ship a 120s history task timeout against the 10m default attempt
-// timeout, so the task deadline always won and killed the attempt in the one
-// state that recorded nothing. The attempt is now clamped inside the deadline
-// with the shutdown budget left over, so it always outlives its own failure
-// record.
+// Four chains shipped a 120s history task timeout against the 10m default
+// attempt timeout, so the task deadline always won and killed the attempt in
+// the one state that recorded nothing. The attempt is now clamped inside the
+// deadline with the shutdown budget left over, so the task context always
+// outlives the attempt and the failure record is what gets written.
 func TestAttemptCannotOutliveItsTaskDeadline(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")

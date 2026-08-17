@@ -90,7 +90,7 @@ const admissionRevision = int64(1)
 // bare is refusing.
 //
 // composed is additionally still a struct literal for Solana, and chainCode,
-// network and decimals stay populated for the four families that have them:
+// network and decimals stay populated for every family in the matrix:
 // they back published_asset_listing_test.go's Solana listing fixture, which
 // reads adversarialAdmissionMatrix()'s "solana" entry directly, predates this
 // conversion, and is out of its scope.

@@ -19,10 +19,10 @@ import (
 // TestNextFreeMigrationVersionMatchesDisk and
 // TestChecksumsSecondaryVersionClaimsMatchDisk police sentences about the NEXT
 // FREE version, in two files. Nothing checked prose of the form "migration N
-// does X" -- and that is the class that actually rots here. G0 squashed an
-// 81-version stream into ten files and RE-USED the numbering, so roughly 170
-// comments naming a pre-v1 migration kept their numbers while the files under
-// those numbers became something else entirely.
+// does X" -- and that is the class that actually rots here. G0 squashed the
+// long pre-v1 stream into a short one and RE-USED the numbering from the start,
+// so roughly 170 comments naming a pre-v1 migration kept their numbers while
+// the files under those numbers became something else entirely.
 //
 // The damage is asymmetric, and that asymmetry is the whole design:
 //
@@ -76,9 +76,9 @@ import (
 //  6. A NUMBER AFTER AN ESCAPE SEQUENCE. `\b` needs a non-word character
 //     before the word, and the `n` of `\n` is a word character, so a reference
 //     opening a continuation line inside a string literal never matched. See
-//     wordStart below: the one site is a t.Fatalf in an already-pinned file,
-//     which is the shape that makes this class expensive -- the pin was green
-//     while the file held a fourth reference nothing was reading.
+//     wordStart below. A t.Fatalf is the shape that makes this class
+//     expensive: a pin reads green while the same file holds a reference in a
+//     failure message that nothing is looking at.
 //
 // All six were coverage, not logic, and a guard's own coverage is the part
 // nothing else guards: an unsearched file and a clean one produce the same
@@ -749,12 +749,10 @@ var migrationReferenceRun = regexp.MustCompile(
 // `\b` alone was the SIXTH hole, and it is the smallest one yet: a boundary
 // needs a non-word character before the word, and the `n` of `\n` is a word
 // character. So a reference written at the start of a continuation line inside
-// a string literal is invisible. Measured: exactly one site in the repository,
-// application/backend/internal/repositories/baseline_teardown_test.go, whose
-// operator-facing failure message says `...refusing: %v\nVersion 8's down must
-// take public.evm_sweep_sessions in ACCESS EXCLUSIVE...`. That file was already
-// pinned at three references and this is its fourth; edit the number in that
-// message today and the pin stays green.
+// a string literal is invisible. No live example is quoted here, deliberately:
+// the message this comment used to quote has since been rewritten to name no
+// version at all, so the quote outlived the text it claimed to be reading --
+// which is the same rot the pin list exists to stop, one level up.
 //
 // The place this hides is the place it matters most. A `t.Fatalf` is where a
 // migration number gets attributed to behaviour and then read by whoever is

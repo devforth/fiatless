@@ -334,7 +334,7 @@ func (a *Adapter) discover(
 // can return fewer rows than it holds. Both spellings of "no more" are
 // byte-identical, and accepting the wrong one marks the wallet
 // history_sync_status='completed' — permanent, since nothing re-runs a completed
-// job and all six consolidation queries treat the flag as proof the address was
+// job and every consolidation query treats the flag as proof the address was
 // read to its beginning. The oldest deposits simply never exist.
 //
 // The one thing the endpoint offers that can CONTRADICT that claim is `total`,

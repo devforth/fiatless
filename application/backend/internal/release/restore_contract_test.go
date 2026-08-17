@@ -134,10 +134,9 @@ func TestRestoreEvidenceDetectsAnEditedRow(t *testing.T) {
 	}
 }
 
-// TestRestoreEvidenceFailsLoudlyOnAMissingTable pins the failure mode for a
+// TestRestoreEvidenceDetectsAMissingTable pins the failure mode for a
 // partial restore. The query must error and name the relation, not quietly
 // return one line fewer than the capture it will be diffed against.
-// TestRestoreEvidenceDetectsAMissingTable.
 //
 // The evidence enumerates tables from the catalog, so a table lost in a partial
 // restore does not make the query error — it makes the query describe a smaller
