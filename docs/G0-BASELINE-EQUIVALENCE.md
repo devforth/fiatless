@@ -155,7 +155,7 @@ would surface as a broken page rather than a test.
 
 **Result: exactly one solid candidate.** `blockchain_parse_errors` has no
 model, no caller, and no reference of any kind outside the migrations that create
-it (1, 3 and 24). Nothing else on the list survives scrutiny as obsolete.
+it. Nothing else on the list survives scrutiny as obsolete.
 
 **Re-checked at swap time: `coins` and `tokens` are live too.** Both look obsolete —
 the compact baseline still creates them, they hold no rows on a fresh install, and no
@@ -510,9 +510,11 @@ Five "already covered elsewhere" claims were **refuted** on inspection and moved
 *rewrite* rather than being deleted on a bad claim. That is the difference between the
 rule being applied and the rule being recited.
 
-Of the 18: seven are down-refusal tests whose property the single evidence guard above
-now subsumes; seven are round-trip tests whose surviving half is a schema-shape
-assertion that needs no version boundary; four are one-offs.
+Of the 18: some are down-refusal tests whose property the single evidence guard above
+now subsumes; some are round-trip tests whose surviving half is a schema-shape
+assertion that needs no version boundary; the rest are one-offs. "What each verdict
+became" below is the enumeration — it, not a partition stated here, is what says which
+test went which way.
 
 ### What each verdict became
 
@@ -527,7 +529,7 @@ mentioned it.
 **Rewritten (18).** The mechanical part was uniform: each round-trip read
 `NewPostgresDB → ApplyDown(N) → assert absent → ApplyUp(N) → assert present`, and only
 the second half survives a squash. Cutting the block between the two calls leaves
-exactly the live-schema assertion, which is what 30 of them needed.
+exactly the live-schema assertion, which is what most of them needed.
 
 Four needed real work rather than a cut:
 
