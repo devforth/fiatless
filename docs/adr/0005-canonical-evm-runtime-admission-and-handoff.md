@@ -228,17 +228,22 @@ transitions. One confirmation invocation processes at most
 scheduler instead of monopolizing a replica. Lease contention is a normal
 observable stop; a halt or operational error is returned.
 
-For `N` networks this base is `3*N+1`. When the v1 outbound boundary in
+For `N` networks this base is three per network plus one global bounded-history
+task. When the v1 outbound boundary in
 [ADR 0006](0006-evm-outbound-execution-and-reconciliation.md) is enabled, it
-adds four global tasks—broadcast, settlement, recovery, and reconciliation—
-for an exact total of `3*N+5`. Those tasks are global because one worker is
+adds four global tasks—broadcast, settlement, recovery, and reconciliation.
+Enabling the consolidation lane adds a third group,
+`evmsweep.SweepTaskNames()`. Those extensions are global because one worker is
 bound to the complete admitted network map; they are not multiplied by `N`.
-Disabled testnet evidence must report the base count, while outbound-enabled
-evidence must report the extended count.
+`validateCanonicalEVMTasks` in
+`application/backend/internal/app/chains/evm.go` composes the exact expected
+set from all three inputs, and no arithmetic total stated here can stand in for
+it. Evidence must report the set that function computes for the deployment's
+own configuration.
 
 ADR 0006 records the reconciliation executor as an open production gate while
 it is being completed. A build that exposes only broadcast, settlement, and
-recovery (`3*N+4` total) is therefore an incomplete intermediate build, not an
+recovery is therefore an incomplete intermediate build, not an
 alternative admitted task contract and not valid mainnet evidence.
 
 ### 9. Fail startup before any partial task plan is scheduled
@@ -257,11 +262,12 @@ allowed. `StartTasks` then plans the entire task set in memory. A panic from an
 enabled task provider, an empty provider result, an invalid task name/function/
 timeout/cycle, or any duplicate task name aborts before the first job is
 registered. Canonical EVM additionally validates the conditional exact task
-set: `3*N+1` for ingestion-only testnet, or `3*N+5` when outbound is enabled.
-The latter contains one live, confirmation, and watchdog task for each
-provisioned network, one global bounded-history task, and the four global
-outbound tasks defined by ADR 0006. Mainnet EVM requires outbound enabled and
-therefore requires `3*N+5` evidence. An application with no enabled task
+set through `validateCanonicalEVMTasks`. That set contains one live,
+confirmation, and watchdog task for each provisioned network, one global
+bounded-history task, the four global outbound tasks defined by ADR 0006 when
+outbound is enabled, and `evmsweep.SweepTaskNames()` when sweeping is. Mainnet
+EVM requires outbound enabled and therefore requires evidence for the
+outbound-enabled set. An application with no enabled task
 provider may remain API-only; an enabled provider may not silently return an
 empty set.
 
@@ -504,7 +510,7 @@ that network even when another EVM network is approved:
 | Dynamic admission timeout/network cap and active-row count | **TBD or not dynamic** |
 | Planned `H`, block hash, observed/safe/finalized heads, and provision result | **TBD** |
 | Existing-wallet enrollment result with `remaining=0` | **TBD** |
-| Exact planned task set: ingestion base `3*N+1` plus four global outbound tasks, total `3*N+5`, with no legacy EVM task | **TBD** |
+| Exact planned task set as `validateCanonicalEVMTasks` composes it for the deployment's configuration, with no legacy EVM task | **TBD** |
 | Normal, race, integration, outage, policy-drift, atomic rollback, and reorg test evidence | **TBD** |
 | Alerts for stale/halted checkpoints, lag, history exhaustion, and conflicts | **TBD** |
 | Dynamic onboarding method; testnet `202 pending_restart` evidence must not be reused as mainnet approval | **TBD** |

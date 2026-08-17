@@ -35,7 +35,7 @@ the withdrawal returns to `queued`, and it may be signed again.
 
 ### One live signed transaction per withdrawal
 
-Migration 32's guard blocks a second signing while any of these is true:
+The database guard blocks a second signing while any of these is true:
 
 - a Tron intent for that withdrawal has `expiration > clock_timestamp()`
 - an `outbound_broadcast_attempts` row for it is `started`

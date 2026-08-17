@@ -20,13 +20,11 @@ public. The service configuration contains only SHA-256 key digests, key IDs,
 and explicit scopes; plaintext keys remain in caller secret stores and are
 never accepted through query parameters or custom headers.
 
-The bootstrap scopes are:
-
-- `ledger:read`
-- `wallets:write`
-- `withdrawals:write`
-- `admin:sweep`
-- `admin:chains`
+The bootstrap scopes are the `Scope` constants declared in
+`application/backend/internal/apiauth/auth.go`, and `knownScopes` in the same
+file is what a configured credential is validated against. They are not
+restated here: a hand-maintained copy drifts from the constants silently, and
+this one had.
 
 There is no wildcard, scope implication, disabled mode, default credential, or
 automatic mainnet credential generation. Local/testnet deployment automation

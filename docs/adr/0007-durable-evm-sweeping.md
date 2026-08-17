@@ -465,10 +465,14 @@ Resolution requires a later explicit, audited protocol.
 
 `EVM_SWEEP_ENABLED` defaults to `false`. Configuration is parsed during every
 EVM startup, including disabled configurations, before EVM composition begins.
-While execution gates remain incomplete, setting it to `true` fails startup;
-no sweep task or API route is composed. EVM asset capability remains false
-until every acceptance gate below is complete. Mainnet values and policy
-digests require a reviewed annex before activation.
+While execution gates remain incomplete, `Init` refuses two configurations
+outright: `true` on mainnet (`refuseMainnetEVMConsolidation`), and `true`
+without `EVM_CANONICAL_ENABLED`, since the lane observes confirmed balances and
+settles against canonical ingestion. On testnet with canonical ingestion on,
+the flag composes a real sweep worker and its tasks — no sweep API route exists
+in any configuration. EVM asset capability remains false until every acceptance
+gate below is complete. Mainnet values and policy digests require a reviewed
+annex before activation.
 
 Migrations 18-25 do not satisfy activation by themselves. Migration 24 denies
 all sweep-evidence writes to the API and AdminForth identities and gives the
@@ -755,9 +759,10 @@ sweep leg. The full backend suite is green.
   downgrade restores all four prior definitions verbatim and refuses while any
   link, consumed hold, or settled leg exists.
 
-This checkpoint does not activate sweeping. `EVM_SWEEP_ENABLED=true` still fails
-startup, no sweep task is composed, and every EIP-155 sweep capability stays
-false. The remaining gates are a canonical reorg contract for a settled sweep
+This checkpoint does not activate sweeping. `EVM_SWEEP_ENABLED=true` is still
+refused on mainnet, and refused anywhere without `EVM_CANONICAL_ENABLED`; see
+item 13 above for what the flag does where it is not refused. The remaining
+gates are a canonical reorg contract for a settled sweep
 (an orphaned inclusion must fence its accounts and reverse its exact postings),
 ERC-20 gas-top-up settlement, task composition, and the operational and mainnet
 annex gates listed above.

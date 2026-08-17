@@ -30,7 +30,7 @@ therefore cannot be a rename or thin proxy around those handlers.
 
 Fiatless will add a separate `/api/v1` chain-neutral application boundary whose
 normative contract is the OpenAPI file referenced above. The implemented
-subset has ten method/path operations:
+subset is:
 
 | Method | Path | Required scope | Meaning |
 |---|---|---|---|
@@ -39,7 +39,7 @@ subset has ten method/path operations:
 | `POST` | `/wallets` | `wallets:write` | Queue wallet allocation |
 | `GET` | `/wallets` | `ledger:read` | Filter project wallets by external ID/network/status |
 | `GET` | `/wallets/{id}` | `ledger:read` | Poll allocation and history-sync state |
-| `GET` | `/wallets/{id}/balances` | `ledger:read` | Read exact project custody balances for the wallet's network |
+| `GET` | `/balances` | `ledger:read` | Read exact project custody balances on one network |
 | `GET` | `/transactions` | `ledger:read` | Filter canonical project transactions |
 | `GET` | `/transactions/{id}` | `ledger:read` | Read one canonical chain transaction and confirmations object |
 | `POST` | `/withdrawals` | `withdrawals:write` | Queue a withdrawal intent |
@@ -58,10 +58,10 @@ Assets expose persisted lifecycle plus the effective `deposit`, `withdraw`, and
 Clients must not infer behavior from a network name, asset symbol, standard, or
 contract-address shape.
 
-Wallet asset-account provisioning, webhook endpoint/delivery management,
-sweeping/consolidation, and chain/asset administration remain
-explicitly deferred routes. Internal outbox records are part of the durability
-foundation, but this initial contract does not falsely advertise a webhook API.
+Wallet asset-account provisioning, sweeping/consolidation, and chain/asset
+administration remain explicitly deferred routes. Webhook endpoint and delivery
+management are not: they ship in the contract above, backed by the internal
+outbox that is part of the durability foundation.
 
 ## Authentication, project scope, and authorization
 
@@ -116,8 +116,8 @@ history. A PostgreSQL-clock leased worker reserves the next derivation index
 atomically, derives and persists the public address without exposing key
 material, revalidates pinned asset state under a database lock, and changes the
 wallet to `active`. Readiness and terminal failure are observable through
-`GET /wallets/{id}`. The outbox records future notification work, but webhook
-delivery is a deferred external route and is not required for polling.
+`GET /wallets/{id}`. The outbox records notification work, but webhook delivery
+is not required for polling.
 
 Allocation now enqueues a bounded historical-indexer job in the SAME transaction
 that activates the address, through the chain module's activation hook. Every
@@ -137,20 +137,18 @@ understanding that historical ledger coverage is not complete.
 
 ## Exact project custody balance projection
 
-`GET /wallets/{id}/balances` is an authenticated `ledger:read` projection. The
-wallet UUID is an ownership and concrete-network gate: a UUID outside the
-credential-bound project returns the same `404` as a missing UUID. The returned
-money is the project's canonical custody-ledger balance for that network, not
-an address-specific or node-reported wallet balance. This distinction is
-required by the current accounting model: `project_asset_accounts` are unique
-per project and chain asset, and the same account is the reservation boundary
-shared by withdrawal and sweep workers. The API and OpenAPI description must
-not imply otherwise.
+`GET /balances` is an authenticated `ledger:read` projection selected by a
+`network_id` query parameter. The returned money is the project's canonical
+custody-ledger balance for that network, not an address-specific or
+node-reported wallet balance. This distinction is required by the current
+accounting model: `project_asset_accounts` are unique per project and chain
+asset, and the same account is the reservation boundary shared by withdrawal
+and sweep workers. The API and OpenAPI description must not imply otherwise.
 
 One PostgreSQL statement returns deterministic rows ordered by chain-asset UUID.
-It includes the union of assets requested by the selected wallet and established
-project asset accounts on the selected network. A requested asset with no
-account activity is therefore represented by exact zeroes. Every row contains
+It includes the union of the project's requested assets and its established
+asset accounts on the selected network. A requested asset with no account
+activity is therefore represented by exact zeroes. Every row contains
 `network_id`, `asset_id`, and canonical decimal strings calculated as follows:
 
 ```text
@@ -179,19 +177,17 @@ statement gives each response a coherent posting/hold snapshot.
 ## Deferred route families
 
 The following plan-approved resources are deliberately outside the initial
-ten-operation subset and require their own persistence, policy, and contract
+subset above and require their own persistence, policy, and contract
 tests before being added to OpenAPI:
 
 - `POST/GET /wallets/{wallet_id}/asset-accounts` for SPL ATA/token-account and
   XRPL trust-line provisioning and readiness;
-- webhook endpoint and delivery management, signature rotation, replay, and
-  dead-letter operations;
 - `/admin/...` chain/asset registration, quarantine, sweeps, consolidations,
   and retry controls.
 
 The initial `asset_ids` wallet field pins prerequisites but does not substitute
 for the future asset-account resource or provision an ATA/trust line. No
-undocumented route is required to use the ten-operation API.
+undocumented route is required to use the API.
 
 ## Asynchronous withdrawals and the money boundary
 

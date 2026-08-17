@@ -211,7 +211,7 @@ non-canonical after settlement follows the durable reorg contract below.
 
 ### 10. Fence and reverse canonically orphaned outbound effects
 
-Migration 14 adds one durable, generation-numbered reorg case for every
+The schema holds one durable, generation-numbered reorg case for every
 withdrawal inclusion that leaves the canonical chain. A case pins the
 withdrawal, signed intent, nonce allocation, chain transaction, former block,
 former withdrawal/transaction state, affected principal and fee accounts, and
@@ -254,12 +254,12 @@ projection stays exactly once. Events and audit records contain safe IDs and
 statuses only; signed wire bytes and signer material are never emitted.
 
 Project asset accounts are durable ledger identities, not disposable balance
-rows. Migration 17 therefore prohibits creating a `closed` account and every
+rows. The schema therefore prohibits creating a `closed` account and every
 new `active`/`frozen` to `closed` transition in v1: an account that is zero
 today may still need a canonical
 reorg debit or a same-hash reappearance posting later. Operational money
 control uses `active` and `frozen` only. There is no v1 application closure
-caller. Migration 17 down is permitted solely as a controlled deployment
+caller. Rolling that guard back is permitted solely as a controlled deployment
 rollback with all money/scanner workers stopped and direct account-status SQL
 updates prohibited until the guard is restored or migration 8 removes the
 ledger schema. Any future closure workflow must first define and test a
@@ -267,8 +267,7 @@ durable drain and reorg protocol; it may not rely on a momentary zero balance.
 
 ### 11. Make task topology conditional and explicit
 
-For `N` provisioned EVM networks, canonical ingestion owns the base
-`3*N+1` tasks:
+For `N` provisioned EVM networks, canonical ingestion owns this base:
 
 - `canonical-evm-live-<uuid>`, `canonical-evm-confirmation-<uuid>`, and
   `canonical-evm-watchdog-<uuid>` for every network;
@@ -281,11 +280,15 @@ Enabling outbound adds exactly four global tasks, not four tasks per network:
 - `canonical-evm-withdrawal-recovery`;
 - `canonical-evm-withdrawal-reconciliation`.
 
-The outbound-enabled total is therefore `3*N+5`. Disabled testnet evidence
-must show `3*N+1`; enabled evidence must show `3*N+5`. Mainnet requires
-outbound enabled, so its accepted plan must be `3*N+5`. Any missing, duplicate,
-legacy, or unexpected task aborts the whole task plan before the scheduler
-registers the first job.
+Enabling the consolidation lane adds a third group, the names in
+`evmsweep.SweepTaskNames()`. There is therefore no single arithmetic total:
+`validateCanonicalEVMTasks` in `application/backend/internal/app/chains/evm.go`
+composes the exact expected set from all three inputs — the provisioned network
+IDs, whether outbound is enabled, and whether sweeping is — and that function,
+not a formula stated here, is the task contract. Accepted evidence must match
+the set it computes for the deployment's own configuration; mainnet requires
+outbound enabled. Any missing, duplicate, legacy, or unexpected task aborts the
+whole task plan before the scheduler registers the first job.
 
 ## Configuration and safe defaults
 
@@ -338,8 +341,8 @@ blocks the whole EVM bundle.
 | Lease, observation, broadcast, and retry durations | **TBD** | **TBD** | **TBD** |
 | Broadcast, settlement, recovery, and reconciliation poll intervals | **TBD** | **TBD** | **TBD** |
 | Resolved timeout relationships and scheduler timeout for each outbound task | **TBD** | **TBD** | **TBD** |
-| Exact canonical base task list (`3*N+1`) | **TBD** | **TBD** | **TBD** |
-| Exact four-task outbound extension and total task list (`3*N+5`) | **TBD** | **TBD** | **TBD** |
+| Exact canonical base task list | **TBD** | **TBD** | **TBD** |
+| Exact four-task outbound extension and total task list | **TBD** | **TBD** | **TBD** |
 | Outbound owner/replica identity policy and failover procedure | **TBD** | **TBD** | **TBD** |
 
 ### Per-network record
