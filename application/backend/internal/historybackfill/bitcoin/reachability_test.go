@@ -238,6 +238,7 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	}
 	run()
 	first := readCoins(t, db, networkID)
+	deliveredOnce := len(blocks.requested)
 
 	// Re-enqueue the same wallet, exactly as a re-enrollment would, and run the
 	// whole lane again.
@@ -253,6 +254,20 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	}
 	run()
 	second := readCoins(t, db, networkID)
+
+	// The second run really re-imported. Every claim in this lane is gated on
+	// deposit.history_sync_status IN ('pending','running') (repository.go:140),
+	// so if the reset above ever silently stopped taking — a renamed column, a
+	// status this UPDATE does not produce, a wallet id that matches nothing —
+	// run() would claim no job, read no block, and write nothing. first ==
+	// second would then hold trivially and every comparison below would pass
+	// while proving nothing about re-delivery at all.
+	if len(blocks.requested) <= deliveredOnce {
+		t.Fatalf("the restarted lane read %d blocks in total against %d after the "+
+			"first run (requested %v); it claimed no job, so the unchanged coin set "+
+			"below is what running the lane ONCE produces",
+			len(blocks.requested), deliveredOnce, blocks.requested)
+	}
 
 	if len(first) != len(second) {
 		t.Fatalf("coins %d -> %d across a restart, want the set unchanged",

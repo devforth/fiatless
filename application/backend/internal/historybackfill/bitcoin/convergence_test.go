@@ -390,13 +390,19 @@ func seedLiveBlockAt(
 // outpoint is a second spendable coin that does not exist, and the transaction
 // built over it is rejected by the network with the holds already taken.
 //
-// The five things item 6 names, in the order they happen here:
+// The things item 6 names that this test reaches, in the order they happen here:
 //
 //	same-transaction overlap   live and history both import the deposit
-//	duplicate pages            the same history page is delivered again
+//	completion holds           re-running a 'completed' wallet's lane imports
+//	                           nothing, because the claim gate refuses it
 //	outpoint identity          the coin is keyed by the stored txid spelling
 //	spent/unspent state        the spend arrives and flips exactly that coin
-//	canonical dedup            the row counts never move for a repeat delivery
+//	cursor pullback            a replay over a spent outpoint does not resurrect it
+//
+// DUPLICATE PAGES ARE NOT AMONG THEM, and were once claimed here in error. A
+// page genuinely delivered twice inside one walk needs a wallet the claim gate
+// still admits, which is not this fixture; it is proved in duplicate_page_test.go,
+// which counts the deliveries before believing its own result.
 //
 // The ingester is run to quiescence at every step rather than once, because a
 // lane that has nothing left to do and a lane that never started look identical
@@ -429,9 +435,22 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 
 	// ── the same deposit again, through history ────────────────────────────
 	//
-	// Two deliveries of one page, which is what a retried import is: the
-	// discovery stub is exhausted after the first, so the second run is a real
-	// re-delivery rather than a no-op.
+	// The FIRST call imports the deposit through the real history lane, on top of
+	// the live write above: that is the same-transaction overlap this step exists
+	// for, and it is what the coin assertion below is about.
+	//
+	// The second call is not a second delivery. Completing a job sets the wallet
+	// history_sync_status='completed' (repository.go:387) and every claim requires
+	// IN ('pending','running') (repository.go:140), so the fresh worker it builds
+	// claims nothing, RunOnce returns processed=false on its first turn, and it
+	// returns having read no block. It is kept because it is the cheap, honest
+	// proof of exactly that: a lane that re-imported a completed wallet's history
+	// on a bare restart would be a lane whose completion gate does not hold, and
+	// this call would then change the coin below.
+	//
+	// The duplicate-page case — one block genuinely delivered twice inside one
+	// walk — is not reachable this way and is proved in duplicate_page_test.go,
+	// which counts the deliveries before believing its own result.
 	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
 	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
 	confirmBitcoinTransactions(t, db, networkID)
@@ -451,18 +470,21 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 
 	// ── the funding position re-examined, after the spend ──────────────────
 	//
-	// This is the case that matters most, and re-delivering the page does not
-	// produce it: a duplicate import writes no new canonical rows, so the page
-	// writer records no replay obligation and the cursor never comes back. With
-	// the guard removed — ON CONFLICT DO UPDATE SET status = 'available' — that
-	// version of this step still passed.
+	// This is the case that matters most, and the import call below does not
+	// produce it: the wallet has been 'completed' since the first import, so this
+	// third call claims no job either and reads nothing. It is left in place so
+	// this step reads as the sequence it models and so a lane that re-imported a
+	// completed wallet would be caught here too.
 	//
-	// The reachable shape is a wallet ENROLLED after the fact, whose history
-	// covers a transaction whose coin has since been spent. Enrollment pulls the
-	// trailing cursor back through exactly this call, from inside the import's
-	// own transaction, so the creation path runs again over an already-spent
-	// outpoint. A coin restored to available there is money the deployment
-	// believes it can spend a second time.
+	// The ReplayFrom call is what actually produces the case, and it is a direct
+	// stand-in rather than a shortcut: the page writer makes exactly this call
+	// from inside a real import's own transaction, pulling the trailing cursor
+	// back to the oldest position the page touched (page_writer.go:95). The
+	// reachable shape is a wallet ENROLLED after the fact, whose history covers a
+	// transaction whose coin has since been spent — the pullback runs the coin
+	// creation path again over an already-spent outpoint. A coin restored to
+	// available there is money the deployment believes it can spend a second
+	// time.
 	//
 	// TWO layers stop it, and this step reaches both: the outpoint's uniqueness
 	// makes the re-creation a no-op, and behind that a status-transition CHECK
