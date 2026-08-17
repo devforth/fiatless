@@ -1,7 +1,10 @@
 # Runbook — money-lane backlogs and stalls
 
-Every alert in `lane-backlog-alerts.yml` links to a section here. The rules
-file is **reference configuration**: this repository defines the metrics, the
+Each alert in `lane-backlog-alerts.yml` carries a `runbook` annotation. Most
+point at a section here; `ScannerHalted` is the exception and points at
+`halted-chain-recovery.md` instead. Follow the annotation on the alert you got
+rather than assuming the section is in this file. The rules file is
+**reference configuration**: this repository defines the metrics, the
 thresholds and the procedures, and does not deploy or claim any monitoring
 platform.
 

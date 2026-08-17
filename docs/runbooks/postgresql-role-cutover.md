@@ -160,8 +160,10 @@ Retain redacted query output in the change record. Verify:
   schema, or execute public routines;
 - runtime and admin can connect and use `public`, but cannot create database or
   schema objects;
-- `fiatless_runtime` can run API read/write smoke tests but can only read the
-  seven `evm_sweep_*` planning/evidence tables;
+- `fiatless_runtime` can run API read/write smoke tests, and holds on the
+  `evm_sweep_*` planning/evidence tables exactly the privileges the migration
+  grants it — mostly `SELECT`, but not only `SELECT`, so read the GRANT
+  statements rather than assuming a read-only identity;
 - `fiatless_admin` can CRUD `admin_users` and read its reviewed Back Office
   tables, but cannot mutate application or sweep tables;
 - future owner-created tables, sequences, functions, types, and schemas are not
