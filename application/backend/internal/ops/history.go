@@ -57,7 +57,7 @@ type HistoryStatus struct {
 //
 // It exists because the failure mode of this lane is silence. A wallet whose
 // history never completes is not an error anywhere: no task looks unhealthy, no
-// log line repeats, and the only symptom is that all six consolidation queries —
+// log line repeats, and the only symptom is that the consolidation queries —
 // which require history_sync_status = 'completed' — quietly skip the address.
 // A deployment can therefore run a full sweep schedule, consolidate nothing, and
 // look entirely healthy.
