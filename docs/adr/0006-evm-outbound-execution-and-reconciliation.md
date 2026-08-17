@@ -5,6 +5,14 @@
 - Related: [ADR 0002](0002-confirmation-policy-and-progress.md), [ADR 0003](0003-chain-neutral-external-api.md), [ADR 0005](0005-canonical-evm-runtime-admission-and-handoff.md), [ADR 0007](0007-durable-evm-sweeping.md)
 - Operations: [Canonical EVM runtime provisioning runbook](../runbooks/canonical-evm-runtime-provisioning.md)
 
+> **The migration numbers in this ADR are pre-v1 and no longer resolve.** G0
+> replaced the audited stream with a compact baseline, so nothing in
+> `application/backend/migrations` carries these numbers any more. They are kept
+> rather than renumbered because this record describes what was decided against
+> the schema of its day, and rewriting the numbers would falsify that. Read them
+> as history; for the current schema, read the baseline itself. The in-tree pin
+> guard enforces only in-range references, so it does not and cannot flag these.
+
 ## Context
 
 The external API already persists project-scoped withdrawal intents. V1 needs

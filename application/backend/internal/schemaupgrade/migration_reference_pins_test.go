@@ -438,11 +438,20 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"while the sentence asks 'what did CHECKSUMS.txt wrongly say?'. The three 'version 11' " +
 			"mentions beside it are the next free number and dangle by design."},
 	"docs/adr/0006-evm-outbound-execution-and-reconciliation.md": {Numbers: []int{8},
-		Why: "PRE-V1. 'until the guard is restored or migration 8 removes the ledger schema' sits in a " +
-			"paragraph whose other references are migration 17, which has no live file; the live " +
-			"migration 8 creates no ledger schema (that is migration 3). Recorded as historical rather " +
-			"than renumbered: V1-AGENT-GOAL.md logs this passage as an unresolved owner decision, and " +
-			"an ADR is an accepted record of what was decided, not a description of today's tree."},
+		Why: "PRE-V1. 'until the guard is restored or migration 8 removes the ledger schema' is pre-v1 " +
+			"numbering: the AUDITED migration 8's down really does DROP TABLE project_asset_accounts, " +
+			"while the LIVE migration 8 creates and removes no ledger table -- migration 3 owns the " +
+			"ledger. Recorded as historical rather than renumbered, because an ADR is an accepted " +
+			"record of what was decided, not a description of today's tree.\n" +
+			"This Why previously rested on two supporting claims and BOTH became false without " +
+			"anything firing: 'a paragraph whose other references are migration 17' (398d87b rewrote " +
+			"those sentences away, and 17 is OUT OF RANGE, so the multiset never moved) and " +
+			"'V1-AGENT-GOAL.md logs this passage as an unresolved owner decision' (c4e1afb removed " +
+			"that passage, and it recorded an unresolved CLASSIFICATION, not an owner decision). The " +
+			"file was then left carrying a bare in-range 8 with nothing in its own prose marking it " +
+			"pre-v1 -- the exact misdirection this map's PRE-V1 rule exists to prevent, since that " +
+			"rule reads 'the prose says so in words, so a reader is not misdirected'. The ADR now " +
+			"carries the same explicit banner as 0007, which adds no in-range number."},
 	"docs/adr/0007-durable-evm-sweeping.md": {Numbers: []int{8},
 		Why: "PRE-V1. 'extracting the original bodies verbatim from migrations 8 and 26' is paired with " +
 			"26, which has no live file, so the whole phrase is in pre-v1 numbering. Same recording " +
@@ -474,18 +483,19 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			10, 10, 10, 10, 10, 10, 10, 10},
 		Why: "META/LIVE. Migration 9 as the first post-baseline repair, and migration 10's " +
 			"schema_migrations grant. The two 'migration 6' seed attributions here were corrected " +
-			"to name the audited file 6_external_api_foundation on 2026-08-14. The other thirty-two " +
+			"to name the audited file 6_external_api_foundation on 2026-08-14. The remainder " +
 			"arrived on 2026-08-15 with the 'version N' spelling and are this document's SUBJECT: it " +
 			"is the record of which responsibility went to which version of the compact baseline, so " +
-			"'version 1's extensions responsibility', 'versions 1-7 by the plan's responsibilities', " +
-			"'version 8's down is the first statement of every rollback' and 'the plan's version 6 " +
-			"names idempotency explicitly' (6_external_api_idempotency_webhooks) each name the live " +
-			"file that really owns the thing. A large multiset here is expected and correct; it moves " +
+			"'version 1's extensions responsibility', 'versions 1-7 by the plan's responsibilities' " +
+			"and 'the plan's version 6 names idempotency explicitly' " +
+			"(6_external_api_idempotency_webhooks) each name the live file that really owns the " +
+			"thing. The rollback sentence used to be listed here too, which contradicted this Why's " +
+			"OWN second paragraph below: it is retracted in the document, not a live attribution. A large multiset here is expected and correct; it moves " +
 			"whenever the document gains or loses a sentence about a version, which is the deliberate " +
 			"act this guard exists to make visible.\n" +
 			"Two sentences here need their frame stated, because this Why was silent on both. " +
-			"\"version 8's down is the first statement of ANY rollback\" is followed, two paragraphs " +
-			"later, by the document's own bolded 'That is no longer true' and the correction that 9 " +
+			"\"version 8's down is the first statement of ANY rollback\" is followed, in the next " +
+			"paragraph, by the document's own bolded 'That is no longer true' and the correction that 9 " +
 			"and 10 each carry their own copy -- so it is a record of what was believed, retracted in " +
 			"place, and must not be renumbered. The Step 11 paragraph on what a refused rollback " +
 			"leaves in schema_migrations was NOT retracted anywhere: it stated 'version 7, dirty ... " +
@@ -497,12 +507,24 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 	"docs/V1-AGENT-GOAL.md": {Numbers: []int{1, 4, 6, 10},
 		Why: "META. States the collision rule itself, quoting 'migration 4' as the example of a " +
 			"number that still resolves, and '6_external_api_foundation' as the example of a " +
-			"low number that is CORRECT because it describes the audited stream. Do not edit " +
-			"this file to satisfy this guard; update the pin."},
+			"low number that is CORRECT because it describes the audited stream. " +
+			"The 1 and the 10 are a separate sentence in a separate section -- 'Migrations 1-10 are " +
+			"frozen. migrations/CHECKSUMS.txt covers both directions of each' -- true today " +
+			"(the manifest lists an up and a down for each of the ten) and named here because this " +
+			"Why was silent on it. Note what the guard cannot do for that sentence: when a new " +
+			"migration lands the multiset stays [1 4 6 10] and stays green while the claim silently " +
+			"understates the frozen range, so this one is held by the words, not by the pin. " +
+			"Do not edit this file to satisfy this guard; update the pin."},
 	"docs/V1-DEFINITION-OF-DONE.md": {
 		Numbers: []int{1, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10},
 		Why: "META. The 1-8 baseline range, migration 9 and 10 as forward repairs, and migration 8's " +
-			"GRANT inventory. The seven remaining 9s are each a DIFFERENT kind of statement, and " +
+			"GRANT inventory. The THIRD 8 is 'Emptiness guards on version 8's down and on every " +
+			"later down replace them', which is true -- 8, 9 and 10's downs each carry the guard, " +
+			"and at head the reachable one is 10's. It is named here because this Why was silent on " +
+			"it, and because that sentence's earlier form ('ONE emptiness guard on version 8's down') " +
+			"was the same defect corrected in four other files; a Why silent on it leaves no record " +
+			"that the class was swept here at all. " +
+			"The seven remaining 9s are each a DIFFERENT kind of statement, and " +
 			"lumping them together is what hid a defect here:\n" +
 			"  - the PLAN AS WRITTEN ('with the proposed eight-version layout, all later repairs " +
 			"    start at version 9', and item 12's 'if eight versions are used'). True of the plan, " +
