@@ -18,18 +18,6 @@ Start the server:
 npm run dev
 ```
 
-## Changing schema
-
-Open `schema.prisma` and change schema as needed: add new tables, columns, etc (See [Prisma schema reference](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-schema)).
-
-Run the following command to generate a new migration and apply it instantly in local database:
-
-```bash
-npm run makemigration -- --name <name_of_changes>
-```
-
-Your colleagues will need to pull the changes and run `npm run migrateLocal` to apply the migration in their local database.
-
 ## Deployment tips
 
 You have Dockerfile ready for production deployment. You can test the build with:

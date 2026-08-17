@@ -12,7 +12,7 @@
  * The database is the outer boundary, not this file. AdminForth connects as
  * `fiatless_admin`, which holds SELECT on the operator read model, CRUD on
  * `admin_users`, and INSERT on `audit_events` restricted to the
- * `admin_console.` namespace (migration 107). No role defined here can widen
+ * `admin_console.` namespace. No role defined here can widen
  * that: a route bug cannot make the console write a withdrawal, because the
  * grant does not exist.
  */
@@ -64,8 +64,9 @@ export function isAdminRole(value: unknown): value is AdminRole {
 
 /**
  * Fail closed. An unrecognised role string — a legacy `superadmin` row, a typo,
- * a null — grants nothing rather than everything. Migration 108 makes such a
- * row impossible to write; this makes one that somehow exists harmless.
+ * a null — grants nothing rather than everything. The `ck_admin_users_role`
+ * CHECK makes such a row impossible to write; this makes one that somehow
+ * exists harmless.
  */
 export function can(role: unknown, action: AdminAction): boolean {
   if (!isAdminRole(role)) return false;

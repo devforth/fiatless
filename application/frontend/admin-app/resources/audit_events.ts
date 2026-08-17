@@ -2,8 +2,10 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
 // Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and nothing else on this table (migration 55), so the read-only
-// options below are a UI courtesy — the database is what enforces it.
+// SELECT and INSERT on this table — the console writes its own evidence here.
+// Nothing can edit or delete a row: the audit_events_append_only trigger
+// rejects UPDATE and DELETE outright, so the read-only options below are a UI
+// courtesy — the database is what enforces it.
 export default {
   dataSource: "maindb",
   table: "audit_events",

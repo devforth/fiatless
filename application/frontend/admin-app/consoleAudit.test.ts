@@ -49,8 +49,8 @@ test("a console audit row names the human, not the service key", () => {
   assert.equal(row.before_state, null);
   assert.deepEqual(row.metadata, { actor_role: "operator" });
 
-  // The database stamps the time for this identity (migration 107). Sending one
-  // would let a skewed admin container reorder the trail.
+  // The database stamps the time for this identity. Sending one would let a
+  // skewed admin container reorder the trail.
   assert.ok(!("occurred_at" in row), "the console must not stamp occurred_at");
 });
 

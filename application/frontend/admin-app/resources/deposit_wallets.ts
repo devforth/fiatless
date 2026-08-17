@@ -2,8 +2,8 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
 // Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and nothing else on this table (migration 55), so the read-only
-// options below are a UI courtesy — the database is what enforces it.
+// SELECT and nothing else on this table, so the read-only options below are a
+// UI courtesy — the database is what enforces it.
 export default {
   dataSource: "maindb",
   table: "deposit_wallets",

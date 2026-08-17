@@ -6,7 +6,7 @@ import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
 const VALID_TESTNET_URL =
   "postgresql://fiatless_admin:secret@database.example/fiatless";
 const VALID_MAINNET_URL = `${VALID_TESTNET_URL}?sslmode=verify-full`;
-// 44 characters, high variety, no placeholder marker.
+// Comfortably over the length floor, high variety, no placeholder marker.
 const STRONG_SECRET = "Zq7Bn2Vk9Wr4Xd6Hy1Pu3Ls8Ct5Mj0Ge7Af2Nb4Kv6R";
 const environment = (extra: Record<string, string | undefined>) => ({
   ADMINFORTH_SECRET: STRONG_SECRET,

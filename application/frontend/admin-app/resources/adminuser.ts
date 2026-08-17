@@ -78,9 +78,9 @@ export default {
       fillOnCreate: ({ initialRecord, adminUser }) => new Date().toISOString(),
     },
     {
-      // The three roles of migration 108. The database holds the same closed
-      // set in a CHECK constraint, so a role this list does not offer cannot be
-      // stored by anything that bypasses the form either.
+      // The three roles. The database holds the same closed set in the
+      // `ck_admin_users_role` CHECK constraint, so a role this list does not
+      // offer cannot be stored by anything that bypasses the form either.
       name: "role",
       type: AdminForthDataTypes.STRING,
       enum: ADMIN_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] })),

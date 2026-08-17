@@ -17,13 +17,14 @@ import { randomUUID } from "node:crypto";
  * question an operator can answer, an unrecorded change is not.
  *
  * `audit_events` is append-only in the database -- a migration 8 trigger on the
- * migration 7 table -- and migration 107 restricts what this identity may
- * insert, so a row written here cannot later be edited away, and the console
- * cannot forge evidence for a worker or for an action outside its own
- * namespace.
+ * migration 7 table -- and a second trigger,
+ * `enforce_console_audit_namespace`, restricts what this identity may insert,
+ * so a row written here cannot later be edited away, and the console cannot
+ * forge evidence for a worker or for an action outside its own namespace.
  */
 
-/** Every action written from here starts with this. Migration 107 enforces it. */
+/** Every action written from here starts with this. The database enforces it:
+ * `enforce_console_audit_namespace` rejects any other action from this identity. */
 export const CONSOLE_AUDIT_ACTION_PREFIX = "admin_console.";
 
 export interface ConsoleAuditSink {
@@ -81,9 +82,10 @@ export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
  * Builds the row. Exported so the tests can assert its exact shape without a
  * database, and so the shape is defined in one place rather than at each call.
  *
- * `occurred_at` is absent on purpose. Migration 107 stamps it from
- * clock_timestamp() for this identity, so the recorded time is the database's
- * and an admin container with a skewed clock cannot reorder the trail.
+ * `occurred_at` is absent on purpose. `enforce_console_audit_namespace` stamps
+ * it from clock_timestamp() for this identity, so the recorded time is the
+ * database's and an admin container with a skewed clock cannot reorder the
+ * trail.
  */
 export function buildConsoleAuditRow(
   entry: ConsoleAuditEntry,

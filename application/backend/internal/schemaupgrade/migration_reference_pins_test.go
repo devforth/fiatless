@@ -306,8 +306,9 @@ var pinnedMigrationReferences = map[string]migrationReferencePin{
 			"trigger audit_events_append_only over reject_audit_event_mutation, migration 8 line 10620. " +
 			"This read 'append-only in the database (migration 7)' until 2026-08-14 -- the same " +
 			"CREATE-vs-trigger conflation the .env.example fix drew, in the file the console's own " +
-			"evidence guarantee is documented in. The companion '107' dangles above the boundary and " +
-			"is left as history."},
+			"evidence guarantee is documented in. Three companion '107' citations were deleted rather " +
+			"than renumbered -- the namespace fence and the clock_timestamp() stamp are both trigger " +
+			"enforce_console_audit_namespace, which the prose now names, so no number is left to rot."},
 
 	// --- LIVE: migration 8 owns every function, trigger, view, constraint and grant ---
 	"application/backend/internal/app/chains/history_existing_wallet_test.go": {Numbers: []int{8},
