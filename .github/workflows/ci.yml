@@ -194,7 +194,7 @@ jobs:
 
       # SBOM generation. Retaining, publishing and verifying these against the
       # released digests is release evidence, and release evidence is a
-      # section-10 human gate: nothing here signs or publishes anything.
+      # human-owned mainnet release gate: nothing here signs or publishes anything.
       - name: Generate SBOMs
         env:
           SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:latest' }}
@@ -214,7 +214,7 @@ jobs:
             echo '```'
             echo
             echo "Not signed, not published, not verified against a released digest."
-            echo "Those are section-10 human gates."
+            echo "Those are human-owned mainnet release gates."
           } >> "$GITHUB_STEP_SUMMARY"
 
   supply-chain:
@@ -255,8 +255,8 @@ jobs:
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
       # Recorded, not gating, per the owner's explicit deferral in
-      # docs/V1-DEFINITION-OF-DONE.md section 7. The debt does not disappear
-      # from the eventual mainnet risk sign-off.
+      # docs/V1-DEFINITION-OF-DONE.md. The debt does not disappear from the
+      # eventual mainnet risk sign-off.
       - name: Record admin dependency findings
         working-directory: application/frontend/admin-app
         continue-on-error: true
@@ -311,7 +311,7 @@ jobs:
     # Disabled until an operator selects a registry and an identity provider
     # and sets RELEASE_SIGNING_ENABLED. While this job is skipped, CI signs
     # nothing and attests nothing, and no run of this workflow may be cited as
-    # release evidence. Actual artifact signing is a section-10 human gate.
+    # release evidence. Actual artifact signing is a human-owned mainnet release gate.
     if: ${{ vars.RELEASE_SIGNING_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

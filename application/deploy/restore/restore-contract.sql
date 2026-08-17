@@ -23,7 +23,8 @@
 --
 -- It does not claim a drill happened, and it cannot. It is the checkable half
 -- of the restore contract; performing a real restore against a real backup
--- service and measuring it against a stated RPO/RTO is a section-10 human gate.
+-- service and measuring it against a stated RPO/RTO is a human-owned mainnet
+-- release gate.
 -- See docs/runbooks/backup-restore-and-pitr.md.
 --
 -- Failure is loud by construction: a restore that is missing a money-state
