@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"fiatless/pkg/httpclient"
@@ -54,6 +55,35 @@ type TokenInfo struct {
 	TokenDecimal int `json:"tokenDecimal"`
 }
 
+// FlexBool is a JSON boolean that Tronscan spells inconsistently.
+//
+// The SAME deployment answers /api/token_trc20/transfers with
+// "confirmed": true and /api/transfer/trx with "confirmed": 1, for identically
+// named fields. Declaring plain bool made every TRX-phase page fail to decode
+// with "cannot unmarshal number into Go struct field ... of type bool" -- and
+// because that error is not a provider call failure it fell through to the
+// history classifier's PERMANENT arm, so on Nile no wallet could ever finish
+// its history walk and every one of them became unsweepable. Observed live on
+// 2026-08-18; see docs/testnet/2026-08-18-tron-nile-run.md.
+//
+// The struct comments already anticipated that field NAMES vary between
+// deployments. Their TYPES vary too, between endpoints of one deployment.
+type FlexBool bool
+
+func (b *FlexBool) UnmarshalJSON(data []byte) error {
+	switch strings.TrimSpace(string(data)) {
+	case "null":
+		return nil
+	case "true", "1", `"true"`, `"1"`:
+		*b = true
+		return nil
+	case "false", "0", `"false"`, `"0"`:
+		*b = false
+		return nil
+	}
+	return fmt.Errorf("tronscan: cannot read %s as a boolean", data)
+}
+
 // TRC20Transfer is one row of /api/token_trc20/transfers.
 type TRC20Transfer struct {
 	TransactionID   string    `json:"transaction_id"`
@@ -63,8 +93,8 @@ type TRC20Transfer struct {
 	ToAddress       string    `json:"to_address"`
 	Quant           string    `json:"quant"` // raw integer amount
 	ContractAddress string    `json:"contract_address"`
-	Confirmed       bool      `json:"confirmed"`
-	Revert          bool      `json:"revert"`
+	Confirmed       FlexBool  `json:"confirmed"`
+	Revert          FlexBool  `json:"revert"`
 	ContractRet     string    `json:"contractRet"`
 	FinalResult     string    `json:"finalResult"`
 	EventType       string    `json:"event_type"`
@@ -125,8 +155,8 @@ type TRXTransfer struct {
 	LegacyFrom     string      `json:"transferFromAddress"`
 	LegacyTo       string      `json:"transferToAddress"`
 	Amount         json.Number `json:"amount"` // SUN (10^-6 TRX)
-	Confirmed      bool        `json:"confirmed"`
-	Revert         bool        `json:"revert"`
+	Confirmed      FlexBool    `json:"confirmed"`
+	Revert         FlexBool    `json:"revert"`
 	ContractRet    string      `json:"contract_ret"`
 	ContractType   string      `json:"contract_type"`
 	Direction      int         `json:"direction"`

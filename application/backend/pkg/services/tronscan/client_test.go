@@ -2,6 +2,7 @@ package tronscan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -128,5 +129,56 @@ func TestBothListersAskForTheirTotal(t *testing.T) {
 					"coverage proof reads", asked)
 			}
 		})
+	}
+}
+
+// TestBothEndpointSpellingsOfConfirmedDecode pins a defect that made every Tron
+// wallet on Nile permanently unsweepable.
+//
+// One Tronscan deployment answers /api/token_trc20/transfers with
+// "confirmed": true and /api/transfer/trx with "confirmed": 1, for identically
+// named fields. Both structs declared plain bool, so every TRX-phase page
+// failed to decode. That error is not a provider call failure, so the history
+// classifier's fallback arm made it PERMANENT and non-retryable -- and seven
+// sweep sites require history_sync_status='completed'.
+//
+// The payloads below are the shapes observed live on nileapi.tronscan.org on
+// 2026-08-18, not invented ones: the int spelling on the TRX endpoint is the
+// whole point, and a fixture using true/false on both would pass against the
+// defect.
+func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"trx endpoint spells it as an integer", `{"confirmed":1,"revert":0}`, true},
+		{"trc20 endpoint spells it as a boolean", `{"confirmed":true,"revert":false}`, true},
+		{"integer zero is false", `{"confirmed":0,"revert":1}`, false},
+		{"absent field stays false", `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var trx TRXTransfer
+			if err := json.Unmarshal([]byte(tc.body), &trx); err != nil {
+				t.Fatalf("TRXTransfer: %v", err)
+			}
+			if bool(trx.Confirmed) != tc.want {
+				t.Fatalf("TRXTransfer.Confirmed = %v, want %v", bool(trx.Confirmed), tc.want)
+			}
+			var trc20 TRC20Transfer
+			if err := json.Unmarshal([]byte(tc.body), &trc20); err != nil {
+				t.Fatalf("TRC20Transfer: %v", err)
+			}
+			if bool(trc20.Confirmed) != tc.want {
+				t.Fatalf("TRC20Transfer.Confirmed = %v, want %v", bool(trc20.Confirmed), tc.want)
+			}
+		})
+	}
+
+	// A value that is neither spelling must still be refused rather than
+	// silently read as false.
+	var trx TRXTransfer
+	if err := json.Unmarshal([]byte(`{"confirmed":"maybe"}`), &trx); err == nil {
+		t.Fatal("an unreadable boolean was accepted; it must be refused, not defaulted")
 	}
 }
