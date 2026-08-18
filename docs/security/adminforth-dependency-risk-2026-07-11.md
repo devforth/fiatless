@@ -10,6 +10,21 @@
 > current exposure. Re-run the audit and re-triage before any release decision
 > that cites this file.
 >
+> **Upgrading does NOT clear them.** On 2026-08-18 the graph was moved to the
+> latest published releases — `adminforth` 3.12.0 → **3.16.4**,
+> `@adminforth/connector-postgres` 1.0.5 → 1.0.6,
+> `@adminforth/foreign-inline-list` 1.11.3 → 1.11.4, `@dotenvx/dotenvx` 2.18.0 →
+> 2.21.0 — and `npm audit --omit=dev` reports **the same 8 high and 2 moderate,
+> in the same packages**. `private-ip` and `sanitize-html` still arrive through
+> AdminForth's own graph; `fast-uri`, `nanoid`, `postcss` and `undici` are
+> independent of it. So this is an upstream exposure to accept or mitigate, not
+> something a version bump resolves.
+>
+> **Do not run `npm audit fix --force` here.** npm's own suggested remedy is
+> `@adminforth/foreign-inline-list@1.10.4`, which is a DOWNGRADE from the
+> installed 1.11.4 and is flagged as a major change. Taking it would move the
+> console backwards to satisfy a resolver heuristic.
+>
 > This document sits in `docs/security/`, which fell into no slice of the Phase 1
 > prose sweep — a coverage gap that sweep's own completeness critic named. It was
 > never audited, and the first look at it found the numbers had drifted.

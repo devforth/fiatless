@@ -27,18 +27,18 @@
   },
   "packageManager": "npm@10.9.7",
   "dependencies": {
-    "@adminforth/connector-postgres": "1.0.5",
-    "@adminforth/foreign-inline-list": "1.11.3",
-    "@dotenvx/dotenvx": "2.18.0",
-    "adminforth": "3.12.0",
+    "@adminforth/connector-postgres": "1.0.6",
+    "@adminforth/foreign-inline-list": "1.11.4",
+    "@dotenvx/dotenvx": "2.21.0",
+    "adminforth": "3.16.4",
     "express": "5.2.1"
   },
   "devDependencies": {
-    "@prisma/client": "7.9.0",
+    "@prisma/client": "7.9.1",
     "@types/express": "5.0.6",
     "@types/node": "22.20.1",
-    "prisma": "7.9.0",
-    "tsx": "4.23.1",
+    "prisma": "7.9.1",
+    "tsx": "4.23.12",
     "typescript": "7.0.2"
   }
 }
