@@ -2,6 +2,19 @@
 
 ## Current state
 
+> **RE-MEASURED 2026-08-18, and this review is STALE.** `npm audit --omit=dev`
+> now reports **8 high and 2 moderate**, against the "seven high … zero critical,
+> moderate, low, or informational" recorded below. Both the count and the
+> "zero moderate" claim have moved. The paragraphs that follow are the
+> 2026-07-25 review and are kept as the dated record they are; they are not the
+> current exposure. Re-run the audit and re-triage before any release decision
+> that cites this file.
+>
+> This document sits in `docs/security/`, which fell into no slice of the Phase 1
+> prose sweep — a coverage gap that sweep's own completeness critic named. It was
+> never audited, and the first look at it found the numbers had drifted.
+
+
 The AdminForth application has been upgraded to the current registry releases:
 
 - `adminforth` 3.12.0
