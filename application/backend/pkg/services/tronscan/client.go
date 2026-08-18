@@ -84,6 +84,20 @@ func (b *FlexBool) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("tronscan: cannot read %s as a boolean", data)
 }
 
+// reportedTotal prefers the uncapped count.
+//
+// Tronscan caps `total` at 10000 and reports the true figure in `rangeTotal`.
+// Taking the LARGER is deliberate: a walk must never be told it has fewer rows
+// to read than it really has, because verifyWalkCoverage reads this as proof
+// the address was read to its beginning. Under-reporting here marks an
+// incomplete history 'completed' and hands an unread wallet to the sweep.
+func reportedTotal(total, rangeTotal int64) int64 {
+	if rangeTotal > total {
+		return rangeTotal
+	}
+	return total
+}
+
 // TRC20Transfer is one row of /api/token_trc20/transfers.
 type TRC20Transfer struct {
 	TransactionID   string    `json:"transaction_id"`
@@ -128,6 +142,15 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 
 	var envelope struct {
 		Total int64 `json:"total"`
+		// RangeTotal is the row count that is NOT capped. Tronscan pins `total`
+		// at 10000 on mainnet for every busy address while `rangeTotal` reports
+		// the real figure -- measured 2026-08-18: three mainnet addresses all
+		// returned total=10000 against rangeTotal of 237,965 / 930,188 /
+		// 2,688,980. Believing `total` would let a walk that consumed 10000 rows
+		// declare a 230,000-row history complete, and history_sync_status
+		// 'completed' is what seven sweep sites read as "this address was read
+		// to its beginning". On small addresses the two agree exactly.
+		RangeTotal int64 `json:"rangeTotal"`
 		// The documented field is token_transfers; some deployments answer
 		// with data. Accept either.
 		TokenTransfers []TRC20Transfer `json:"token_transfers"`
@@ -140,7 +163,7 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 	if len(transfers) == 0 {
 		transfers = envelope.Data
 	}
-	return TRC20Page{Total: envelope.Total, Transfers: transfers}, nil
+	return TRC20Page{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Transfers: transfers}, nil
 }
 
 // TRXTransfer is one row of /api/transfer/trx. Older deployments name a few
@@ -219,13 +242,14 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 	}
 
 	var envelope struct {
-		Total int64         `json:"total"`
-		Data  []TRXTransfer `json:"data"`
+		Total      int64         `json:"total"`
+		RangeTotal int64         `json:"rangeTotal"` // see TRC-20 note: `total` is capped
+		Data       []TRXTransfer `json:"data"`
 	}
 	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {
 		return TRXPage{}, err
 	}
-	return TRXPage{Total: envelope.Total, Transfers: envelope.Data}, nil
+	return TRXPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Transfers: envelope.Data}, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {

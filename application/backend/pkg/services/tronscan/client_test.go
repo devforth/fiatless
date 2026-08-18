@@ -182,3 +182,53 @@ func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
 		t.Fatal("an unreadable boolean was accepted; it must be refused, not defaulted")
 	}
 }
+
+// TestTheUncappedRowCountWins pins a false-completeness defect on the money path.
+//
+// Tronscan caps `total` at 10000 and reports the real figure in `rangeTotal`.
+// Measured against apilist.tronscanapi.com on 2026-08-18: three busy mainnet
+// addresses all returned total=10000 while rangeTotal read 237,965 / 930,188 /
+// 2,688,980. verifyWalkCoverage compares consumed rows against this number and
+// treats agreement as proof the address was read to its beginning, so believing
+// `total` lets a walk stop at 10000 rows and mark a 230,000-row history
+// 'completed' -- the exact status seven sweep sites read before spending.
+//
+// The numbers below are the observed pair, not round ones: the defect is
+// invisible unless total sits at the cap while rangeTotal exceeds it.
+func TestTheUncappedRowCountWins(t *testing.T) {
+	body := `{"total":10000,"rangeTotal":237965,"data":[],"token_transfers":[]}`
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+	defer server.Close()
+	client := NewClient(server.URL, "", 0, nil)
+
+	trx, err := client.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+	if err != nil {
+		t.Fatalf("ListTRXTransfers: %v", err)
+	}
+	if trx.Total != 237965 {
+		t.Fatalf("TRX total = %d, want the uncapped 237965; a capped 10000 marks an "+
+			"incomplete history complete", trx.Total)
+	}
+
+	trc20, err := client.ListTRC20Transfers(context.Background(), "TTest", "TContract", 0, 0, 0, 10)
+	if err != nil {
+		t.Fatalf("ListTRC20Transfers: %v", err)
+	}
+	if trc20.Total != 237965 {
+		t.Fatalf("TRC-20 total = %d, want the uncapped 237965", trc20.Total)
+	}
+
+	// When Tronscan reports no rangeTotal at all, total stands -- small
+	// addresses report the two identically and must not regress.
+	plain := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"total":24,"data":[]}`)) }))
+	defer plain.Close()
+	small, err := NewClient(plain.URL, "", 0, nil).ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+	if err != nil {
+		t.Fatalf("small ListTRXTransfers: %v", err)
+	}
+	if small.Total != 24 {
+		t.Fatalf("small total = %d, want 24", small.Total)
+	}
+}
