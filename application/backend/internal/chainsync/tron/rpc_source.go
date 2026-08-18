@@ -13,8 +13,9 @@ import (
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
 
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 // RPC is the node-only subset the canonical Tron scanner uses. A public
@@ -311,27 +312,44 @@ func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 	if contract == nil || contract.Parameter == nil {
 		return "", errors.New("contract has no parameter")
 	}
-	body := contract.Parameter.GetValue()
-	for len(body) > 0 {
-		number, wireType, headerLength := protowire.ConsumeTag(body)
-		if headerLength < 0 {
-			return "", errors.New("contract body is not valid protobuf")
-		}
-		body = body[headerLength:]
-		if number == 1 && wireType == protowire.BytesType {
-			value, valueLength := protowire.ConsumeBytes(body)
-			if valueLength < 0 {
-				return "", errors.New("owner address field is malformed")
-			}
-			return NormalizeAddress(hex.EncodeToString(value))
-		}
-		skipped := protowire.ConsumeFieldValue(number, wireType, body)
-		if skipped < 0 {
-			return "", errors.New("contract body is not valid protobuf")
-		}
-		body = body[skipped:]
+	// Resolve the concrete contract message and read owner_address BY NAME.
+	//
+	// This used to scan the wire format for field NUMBER 1, on the stated
+	// assumption that "Tron puts owner_address first in every contract body".
+	// TransferAssetContract -- an ordinary TRC-10 transfer -- does not: its
+	// asset_name is field 1 and owner_address is field 2
+	// (pkg/proto/tron/core/asset_issue_contract.pb.go). The scan therefore
+	// returned the ASSET ID as the fee payer, and because that id is an ASCII
+	// string such as "1005416" it failed NormalizeAddress at 7 bytes. One such
+	// transfer, by anyone, in any block, permanently stalled the live scanner
+	// for the whole chain: observed on Nile at block 70185733, where the lane
+	// sat still while the chain advanced 94 blocks.
+	//
+	// The length check is what made it loud. An asset name that happened to be
+	// 20 or 21 bytes would have PARSED, silently attributing the fee to an
+	// address that never paid it, which is the worse failure this replaces.
+	// The concrete message is resolved from the contract's TYPE ENUM, not from
+	// the Any's type_url: Tron's enum values are named exactly after the
+	// messages they carry, and the enum is always populated, while a type_url
+	// is not something this code should require a node -- or a fixture -- to
+	// set.
+	name := protoreflect.FullName("protocol." + contract.Type.String())
+	messageType, err := protoregistry.GlobalTypes.FindMessageByName(name)
+	if err != nil {
+		return "", fmt.Errorf("resolve contract type %s: %w", name, err)
 	}
-	return "", errors.New("contract body has no owner address")
+	message := messageType.New().Interface()
+	if err := proto.Unmarshal(contract.Parameter.GetValue(), message); err != nil {
+		return "", fmt.Errorf("decode %s body: %w", name, err)
+	}
+	field := message.ProtoReflect().Descriptor().Fields().ByName("owner_address")
+	if field == nil {
+		return "", errors.New("contract body has no owner address")
+	}
+	if field.Kind() != protoreflect.BytesKind {
+		return "", fmt.Errorf("owner address field is %s, want bytes", field.Kind())
+	}
+	return NormalizeAddress(hex.EncodeToString(message.ProtoReflect().Get(field).Bytes()))
 }
 
 // transactionSucceeded requires agreement from both the transaction's own

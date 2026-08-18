@@ -310,3 +310,63 @@ func TestSourceReportsObservedHeadOnly(t *testing.T) {
 		t.Fatal("heads carry no observation time")
 	}
 }
+
+// TestTheFeePayerIsReadByNameNotByFieldNumber pins the fix for a defect that
+// stalled an entire chain.
+//
+// ownerAddressOf used to scan the wire format for field NUMBER 1, on the stated
+// assumption that Tron puts owner_address first in every contract body.
+// TransferAssetContract -- an ordinary TRC-10 transfer -- puts asset_name there
+// and owner_address at field 2, so the scan returned the asset id. Observed on
+// Nile: transaction 7d1d0c55... in block 70185733 carries asset_name "1005416",
+// seven ASCII bytes, which failed the 20-or-21-byte address check and stalled
+// the live scanner for the whole chain while it advanced 94 blocks.
+//
+// The asset name here is DELIBERATELY 21 bytes rather than the 7 seen on Nile.
+// Seven bytes fails the length check by accident; twenty-one bytes PARSES, and
+// the old code would have returned it as a perfectly well-formed address that
+// never paid the fee. A fixture using the real 7-byte name would pass against a
+// silent misattribution, which is the more dangerous half of this defect.
+func TestTheFeePayerIsReadByNameNotByFieldNumber(t *testing.T) {
+	owner := make([]byte, 21)
+	owner[0] = 0x41
+	for i := 1; i < len(owner); i++ {
+		owner[i] = byte(i)
+	}
+	decoyAssetName := make([]byte, 21)
+	decoyAssetName[0] = 0x41
+	for i := 1; i < len(decoyAssetName); i++ {
+		decoyAssetName[i] = byte(0xF0 - i)
+	}
+
+	body, err := anypb.New(&core.TransferAssetContract{
+		AssetName:    decoyAssetName,
+		OwnerAddress: owner,
+		ToAddress:    owner,
+		Amount:       1,
+	})
+	if err != nil {
+		t.Fatalf("build contract body: %v", err)
+	}
+
+	got, err := ownerAddressOf(&core.Transaction_Contract{
+		Type:      core.Transaction_Contract_TransferAssetContract,
+		Parameter: body,
+	})
+	if err != nil {
+		t.Fatalf("ownerAddressOf on a TRC-10 transfer: %v", err)
+	}
+
+	want, err := NormalizeAddress(hex.EncodeToString(owner))
+	if err != nil {
+		t.Fatalf("normalize expected owner: %v", err)
+	}
+	if got != want {
+		decoy, _ := NormalizeAddress(hex.EncodeToString(decoyAssetName))
+		if got == decoy {
+			t.Fatalf("fee payer was read from asset_name (field 1), not owner_address: "+
+				"got %s, want %s -- this is the silent misattribution the fix removes", got, want)
+		}
+		t.Fatalf("fee payer = %s, want %s", got, want)
+	}
+}
