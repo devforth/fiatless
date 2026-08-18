@@ -10,13 +10,13 @@ import (
 // stubTronscan answers with exactly what the real client decodes out of the
 // endpoint envelope: a row slice and the `total` the endpoint reported.
 type stubTronscan struct {
-	trx   tronscan.TRXPage
+	trx   tronscan.TransactionPage
 	trc20 tronscan.TRC20Page
 }
 
-func (s *stubTronscan) ListTRXTransfers(
+func (s *stubTronscan) ListTransactions(
 	context.Context, string, int64, int64, int, int,
-) (tronscan.TRXPage, error) {
+) (tronscan.TransactionPage, error) {
 	return s.trx, nil
 }
 
@@ -47,7 +47,7 @@ func (s *stubTronscan) ListTRC20Transfers(
 // which 2 carry a block, out of a reported total of 9.
 func TestDiscoveryReportsRowsAndTotalUnjudged(t *testing.T) {
 	client := &stubTronscan{
-		trx: tronscan.TRXPage{Total: 9, Transfers: []tronscan.TRXTransfer{
+		trx: tronscan.TransactionPage{Total: 9, Rows: []tronscan.TransactionRow{
 			{Block: 11}, {Block: 0}, {Block: 12},
 		}},
 		trc20: tronscan.TRC20Page{Total: 9, Transfers: []tronscan.TRC20Transfer{

@@ -10,7 +10,7 @@ import (
 
 // TronscanClient is the discovery surface this adapter needs.
 type TronscanClient interface {
-	ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (tronscan.TRXPage, error)
+	ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (tronscan.TransactionPage, error)
 	ListTRC20Transfers(ctx context.Context, address, contract string, startTS, endTS int64, start, limit int) (tronscan.TRC20Page, error)
 }
 
@@ -50,12 +50,16 @@ func (d *TronscanDiscovery) BlocksForAddress(
 	if strings.TrimSpace(address) == "" {
 		return DiscoveryPage{}, errors.New("Tron history discovery requires an address")
 	}
-	page, err := d.client.ListTRXTransfers(ctx, address, 0, 0, offset, limit)
+	// /api/transaction, not /api/transfer/trx: the transfer endpoint reports no
+	// row count on any network, so verifyWalkCoverage refused every native walk
+	// as unproven and no Tron wallet could reach 'completed'. It also omits
+	// every contract type that is not a TRX transfer. See ListTransactions.
+	page, err := d.client.ListTransactions(ctx, address, 0, 0, offset, limit)
 	if err != nil {
 		return DiscoveryPage{}, err
 	}
-	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRXTransfer) int64 { return t.Block }),
-		len(page.Transfers), page.Total, limit), nil
+	return discoveryPage(blocksOf(page.Rows, func(t tronscan.TransactionRow) int64 { return t.Block }),
+		len(page.Rows), page.Total, limit), nil
 }
 
 // BlocksForToken is the same walk for one TRC-20 contract.

@@ -211,6 +211,64 @@ func (t TRXTransfer) Recipient() string {
 	return t.LegacyTo
 }
 
+// TransactionRow is one row of /api/transaction. Only the block number is read:
+// discovery answers WHICH blocks touched an address, and the node supplies every
+// value that reaches the ledger.
+type TransactionRow struct {
+	Block int64 `json:"block"`
+}
+
+// TransactionPage is one page of /api/transaction plus its row count.
+type TransactionPage struct {
+	Total int64
+	Rows  []TransactionRow
+}
+
+// ListTransactions returns one page of EVERY transaction touching the address,
+// whatever contract type it carries.
+//
+// This replaces /api/transfer/trx for the native phase, for two measured
+// reasons (2026-08-18, both nileapi.tronscan.org and apilist.tronscanapi.com):
+//
+//   - /api/transfer/trx reports NO row count. Not capped -- absent, with
+//     `count=true` and `db_version=1` on the query exactly as this client sends
+//     them. Its response keys are code, contractMap, data, page_size,
+//     tokenInfo. verifyWalkCoverage therefore refused every native walk as
+//     unproven, so no Tron wallet could ever reach history_sync_status
+//     'completed' on any network, and none could be swept.
+//   - /api/transfer/trx only reports TRX transfers. A wallet whose activity is a
+//     TRC-10 receive, a freeze, or a delegation had those blocks discovered by
+//     nothing, so history could not see them even had the count existed.
+//
+// /api/transaction answers both: it reports rangeTotal, and it covers every
+// contract type. Discovering additional blocks is safe by construction --
+// importBlocks keeps only transactions that touch the wallet -- and costs node
+// reads, not correctness.
+func (c *Client) ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TransactionPage, error) {
+	q := url.Values{
+		"address": {address},
+		"start":   {strconv.Itoa(start)},
+		"limit":   {strconv.Itoa(limit)},
+		"count":   {"true"},
+		"sort":    {"-timestamp"},
+	}
+	if startTS > 0 {
+		q.Set("start_timestamp", strconv.FormatInt(startTS, 10))
+	}
+	if endTS > 0 {
+		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
+	}
+	var envelope struct {
+		Total      int64            `json:"total"`
+		RangeTotal int64            `json:"rangeTotal"`
+		Data       []TransactionRow `json:"data"`
+	}
+	if err := c.get(ctx, "/api/transaction", q, &envelope); err != nil {
+		return TransactionPage{}, err
+	}
+	return TransactionPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Rows: envelope.Data}, nil
+}
+
 // TRXPage is one page of native TRX transfers plus the total row count.
 type TRXPage struct {
 	Total     int64
