@@ -253,6 +253,14 @@ func TestBuildRefusesUnsafeRequests(t *testing.T) {
 		}, ErrInvalidRequest},
 		{"recipient equals sender", func(r *Request) { r.To = signer.Address() }, ErrInvalidRequest},
 		{"unparsable recipient", func(r *Request) { r.To = "not-an-address" }, ErrInvalidRequest},
+		{"recipient is the burn address", func(r *Request) {
+			r.To = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+		}, ErrInvalidRequest},
+		{"contract is the burn address", func(r *Request) {
+			burn := "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
+			r.Contract = &burn
+			r.FeeLimitSun = 1
+		}, ErrInvalidRequest},
 		{"zero amount", func(r *Request) { r.AmountSun = big.NewInt(0) }, ErrInvalidRequest},
 		{"negative amount", func(r *Request) { r.AmountSun = big.NewInt(-1) }, ErrInvalidRequest},
 		{"missing amount", func(r *Request) { r.AmountSun = nil }, ErrInvalidRequest},

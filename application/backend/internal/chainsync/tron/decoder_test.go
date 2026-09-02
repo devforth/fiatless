@@ -284,6 +284,9 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		{"leading-zero value", func(o *Observation) { o.ValueSun = "0100" }},
 		{"non-numeric fee", func(o *Observation) { o.FeeSun = "1e3" }},
 		{"unparsable sender", func(o *Observation) { o.From = "not-an-address" }},
+		{"zero sender", func(o *Observation) {
+			o.From = "410000000000000000000000000000000000000000"
+		}},
 		{"self transfer", func(o *Observation) { o.To = &o.From }},
 		{"value without recipient", func(o *Observation) { o.To = nil }},
 		{"logs on a failed transaction", func(o *Observation) {
@@ -328,5 +331,71 @@ func TestNewDecoderRejectsAmbiguousAllowlists(t *testing.T) {
 		"not-an-address": {ChainAssetID: uuid.New(), Decimals: 6},
 	}); !errors.Is(err, ErrInvalidConfiguration) {
 		t.Fatalf("invalid contract error = %v", err)
+	}
+}
+
+// TestDecodeAcceptsTheBurnAddressAsCounterparty pins a live Nile observation.
+// Block 70199763 carries 8ecabf42..., a TransferContract to Tron's black-hole
+// account. NormalizeAddress used to refuse every all-zero address, and because
+// one unreadable transaction fails its whole block, that one stranger's burn
+// froze ingestion for the entire chain for eight days. The zero address is a
+// legitimate counterparty: TRX burns are sent to it, and TRC-20 mints and
+// burns log it as sender or recipient. Only a zero SENDER stays impossible.
+func TestDecodeAcceptsTheBurnAddressAsCounterparty(t *testing.T) {
+	decoder, nativeID, tokenID := testDecoder(t)
+	const (
+		// Observed values, not tidy ones: the transaction that stalled Nile.
+		burnTx    = "0x8ecabf42c12f2a2ebc31030808ee39e2c236e09115a5e2b455192cfa9b8fa7e0"
+		burnOwner = "41362c7de9830d138943f2f1236cd4b44b2d7bf621"
+		zeroHex   = "410000000000000000000000000000000000000000"
+	)
+	to := zeroHex
+	decoded, err := decoder.Decode(Observation{
+		TxHash: burnTx, BlockHash: testTxHash(12), BlockNumber: 70199763,
+		ContractType: ContractTypeTransfer, From: burnOwner, To: &to,
+		ValueSun: "1000000", FeeSun: "1000000", Succeeded: true,
+	})
+	if err != nil {
+		t.Fatalf("decode a TRX burn: %v", err)
+	}
+	if decoded.RecipientAddress == nil || *decoded.RecipientAddress != ZeroAddress {
+		t.Fatalf("recipient = %v, want the burn address %s", decoded.RecipientAddress, ZeroAddress)
+	}
+	if len(decoded.Events) != 2 || decoded.Events[0].EventKind != EventKindNativeTransfer {
+		t.Fatalf("events = %#v, want native transfer + fee", decoded.Events)
+	}
+	credit := decoded.Events[0].Effects[1]
+	if credit.Address != ZeroAddress || credit.ChainAssetID != nativeID || credit.RawAmount != "1000000" {
+		t.Fatalf("burn credit = %#v", credit)
+	}
+
+	// A TRC-20 mint logs the zero address as its sender.
+	contract := usdtContract
+	minted, err := decoder.Decode(Observation{
+		TxHash: testTxHash(13), BlockHash: testTxHash(12), BlockNumber: 70199763,
+		ContractType: ContractTypeTriggerSmart, From: senderBase58, To: &contract,
+		ValueSun: "0", FeeSun: "0", Succeeded: true,
+		Logs: []LogObservation{{
+			ContractAddress: usdtContract, LogIndex: 0,
+			Data: "0x" + strings.Repeat("0", 58) + "0f4240",
+			Topics: []string{
+				TRC20TransferTopic,
+				"0x" + strings.Repeat("0", 64),
+				topicAddress(t, payeeBase58),
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("decode a TRC-20 mint: %v", err)
+	}
+	if len(minted.Events) != 1 || minted.Events[0].Effects[0].Address != ZeroAddress ||
+		minted.Events[0].Effects[0].ChainAssetID != tokenID {
+		t.Fatalf("mint events = %#v", minted.Events)
+	}
+
+	// The spelling must be the one the schema's burn exclusions name, or the
+	// ledger would hold a second identity for the same account.
+	if got, err := NormalizeAddress(zeroHex); err != nil || got != "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb" {
+		t.Fatalf("NormalizeAddress(zero) = %q, %v", got, err)
 	}
 }

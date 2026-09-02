@@ -187,6 +187,10 @@ func validate(signer Signer, request Request) (validatedRequest, error) {
 	if err != nil {
 		return validatedRequest{}, fmt.Errorf("%w: recipient: %v", ErrInvalidRequest, err)
 	}
+	if to == chaintron.ZeroAddress {
+		return validatedRequest{}, fmt.Errorf(
+			"%w: recipient is the burn address", ErrInvalidRequest)
+	}
 	if to == from {
 		return validatedRequest{}, fmt.Errorf(
 			"%w: recipient must differ from the sender", ErrInvalidRequest)
@@ -198,6 +202,10 @@ func validate(signer Signer, request Request) (validatedRequest, error) {
 		if contractErr != nil {
 			return validatedRequest{}, fmt.Errorf(
 				"%w: contract: %v", ErrInvalidRequest, contractErr)
+		}
+		if normalized == chaintron.ZeroAddress {
+			return validatedRequest{}, fmt.Errorf(
+				"%w: contract is the burn address", ErrInvalidRequest)
 		}
 		if normalized == from {
 			return validatedRequest{}, fmt.Errorf(

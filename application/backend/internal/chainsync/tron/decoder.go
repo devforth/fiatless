@@ -37,6 +37,13 @@ const (
 	ContractTypeTransfer      = "TransferContract"
 	ContractTypeTriggerSmart  = "TriggerSmartContract"
 	ContractTypeTransferAsset = "TransferAssetContract"
+
+	// ZeroAddress is Tron's black-hole account, the base58check spelling of
+	// 0x41 followed by twenty zero bytes. It is a real counterparty on chain:
+	// TRX burns are transfers to it, and TRC-20 mints and burns log it as the
+	// sender or recipient. It can never sign, so it is refused only as a
+	// sender. The schema's burn exclusions name this exact spelling.
+	ZeroAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 )
 
 var (
@@ -158,6 +165,10 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	if err != nil {
 		return scan.DecodedTransaction{}, observationError(
 			fmt.Errorf("sender address: %w", err))
+	}
+	if from == ZeroAddress {
+		return scan.DecodedTransaction{}, observationError(
+			errors.New("sender address cannot be zero"))
 	}
 	var to *string
 	if observation.To != nil {
@@ -390,6 +401,11 @@ func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]s
 // is not: it encodes the raw bytes with no checksum, producing a string that
 // cannot be parsed back. Deposit wallets are stored with String(), so emitting
 // anything else here would make every Tron deposit fail to match its wallet.
+//
+// The all-zero account normalizes like any other, to ZeroAddress. Whether a
+// zero address is acceptable is the caller's question: a burn observed on
+// chain must be read, a withdrawal to it must be refused. Refusing it here
+// once froze a whole chain on one stranger's burn (Nile block 70199763).
 func NormalizeAddress(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -419,9 +435,6 @@ func NormalizeAddress(value string) (string, error) {
 		raw = append([]byte{0x41}, raw...)
 	default:
 		return "", fmt.Errorf("hex address must be 20 or 21 bytes, got %d", len(raw))
-	}
-	if allZero(raw[1:]) {
-		return "", errors.New("address cannot be zero")
 	}
 	parsed, err := tronaddress.NewTronAddressFromBytes(raw)
 	if err != nil {

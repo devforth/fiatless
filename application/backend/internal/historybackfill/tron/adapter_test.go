@@ -18,9 +18,12 @@ import (
 
 const (
 	walletAddress = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
-	otherAddress  = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
-	thirdAddress  = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
-	usdtContract  = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	// A real counterparty, 0x41 followed by twenty 0x0d bytes. It used to be
+	// the burn address, which cannot sign and so cannot be a sender, and the
+	// decoder now refuses a zero sender as the EVM decoder always has.
+	otherAddress = "TBADRMJNrGMqCN8EC9FN5kBTqjgyzaXmpH"
+	thirdAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	usdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 )
 
 type stubDiscovery struct {

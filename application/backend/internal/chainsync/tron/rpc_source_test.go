@@ -370,3 +370,23 @@ func TestTheFeePayerIsReadByNameNotByFieldNumber(t *testing.T) {
 		t.Fatalf("fee payer = %s, want %s", got, want)
 	}
 }
+
+// TestSourceReadsATransferToTheBurnAddress pins the live path that froze Nile:
+// a TransferContract whose recipient is the all-zero account is an ordinary TRX
+// burn, and refusing it fails the whole block, which stops the chain.
+func TestSourceReadsATransferToTheBurnAddress(t *testing.T) {
+	rpc := &fakeTronRPC{
+		blocks: map[int64]*api.BlockExtention{
+			7: testBlock(7, 7, 6, transferTransaction(t, 0x31, 0x11, 0x00, 1_000_000)),
+		},
+		infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 1_000_000)}},
+	}
+	envelope, err := newTestSource(t, rpc).Block(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("a burn in the block failed the whole block: %v", err)
+	}
+	if len(envelope.Observations) != 1 || envelope.Observations[0].To == nil ||
+		*envelope.Observations[0].To != ZeroAddress {
+		t.Fatalf("observations = %#v", envelope.Observations)
+	}
+}
