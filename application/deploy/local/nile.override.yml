@@ -1,0 +1,13 @@
+# Tron Nile testnet run on top of compose.yml. The mnemonic comes from
+# application/deploy/local/.env (gitignored), never from this file:
+#   docker compose -p nile2 -f compose.yml -f nile.override.yml up -d --wait
+services:
+  fiatless:
+    environment:
+      TRON_WALLET_MNEMONIC: ${TRON_WALLET_MNEMONIC:?put TRON_WALLET_MNEMONIC in application/deploy/local/.env}
+      TRON_CANONICAL_ENABLED: "true"
+      TRON_NODE_TLS: "false"
+      TRON_OUTBOUND_ENABLED: "true"
+      TRON_SWEEP_ENABLED: "false"
+      DEPOSIT_WALLET_WORKER_ENABLED: "true"
+      HISTORY_BACKFILL_WORKER_ENABLED: "true"
