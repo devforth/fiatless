@@ -60,6 +60,14 @@ func (s *adoptionSigner) Sign(digest []byte) ([]byte, error) {
 
 func newAdoptionFixture(t *testing.T) adoptionFixture {
 	t.Helper()
+	return newAdoptionFixtureFor(t, "")
+}
+
+// newAdoptionFixtureFor seeds the withdrawal to destinationAddress; "" picks a
+// valid, unremarkable one. The column is immutable once the row exists, so a
+// test that needs a particular destination has to ask for it here.
+func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixture {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 
 	key, err := crypto.GenerateKey()
@@ -128,11 +136,14 @@ func newAdoptionFixture(t *testing.T) adoptionFixture {
 			'operator_adjustment', ?, 'tron-adoption-test', now(), now())`,
 		uuid.New(), accountID, adoptionProjectID, blockchainID, assetID, auditID)
 
-	destination := make([]byte, 21)
-	destination[0], destination[20] = 0x41, 0x22
-	destinationAddress, err := tronaddress.NewTronAddressFromBytes(destination)
-	if err != nil {
-		t.Fatal(err)
+	if destinationAddress == "" {
+		destination := make([]byte, 21)
+		destination[0], destination[20] = 0x41, 0x22
+		parsedDestination, err := tronaddress.NewTronAddressFromBytes(destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		destinationAddress = parsedDestination.String()
 	}
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
@@ -141,7 +152,7 @@ func newAdoptionFixture(t *testing.T) adoptionFixture {
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-adoption-test', now(), now())`,
-		withdrawalID, adoptionProjectID, blockchainID, assetID, destinationAddress.String())
+		withdrawalID, adoptionProjectID, blockchainID, assetID, destinationAddress)
 
 	// Migration 31's spend gate refuses a reservation without a healthy canonical
 	// checkpoint, so signing is unreachable until one exists.
@@ -237,7 +248,14 @@ func (f adoptionFixture) signAmbiguously(
 
 func (f adoptionFixture) worker(t *testing.T) *Worker {
 	t.Helper()
-	worker, err := NewWorker(f.store, stubNode{}, f.signer, WorkerConfig{
+	return f.workerWith(t, stubNode{})
+}
+
+// workerWith builds the lane's worker over a caller-chosen node, which is how a
+// test makes the network misbehave in one specific way.
+func (f adoptionFixture) workerWith(t *testing.T, node Node) *Worker {
+	t.Helper()
+	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
 		Owner: "tron-recovery", NetworkIDs: f.networks(),
 		LeaseDuration: 2 * time.Minute, ExpirationWindow: time.Minute,
 		MaximumFeeSun: big.NewInt(1_100_000), RetryDelay: 0,

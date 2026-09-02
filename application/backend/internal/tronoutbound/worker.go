@@ -100,13 +100,19 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
+	// From here until the intent is written, every failure must give the claim
+	// back. Claim moved the row to `signing`, which only Broadcast, adoption or
+	// the expiry proof ever leave — and the last two need an intent to find.
 	block, err := w.node.NowBlock(ctx)
 	if err != nil {
-		return fmt.Errorf("read Tron reference block: %w", err)
+		return errors.Join(
+			fmt.Errorf("read Tron reference block: %w", err),
+			w.release(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 	reference, err := ReferenceBlockOf(block)
 	if err != nil {
-		return err
+		return errors.Join(err,
+			w.release(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 
 	request := SigningRequest{
@@ -117,7 +123,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	prepared, err := w.store.PrepareSignedTransaction(
 		ctx, execution.Lease, w.signer, request)
 	if err != nil {
-		return err
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 
 	_, err = w.store.Broadcast(ctx, prepared,
@@ -134,6 +140,21 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return SendRejected, providerReference, nil
 		})
 	return err
+}
+
+// release returns a claim to the queue.
+//
+// It cannot be left to RecoverExpired: both of its endings start from
+// tron_transaction_intents, and a claim that failed before an intent was written
+// has no row there. Claim matches only `queued`, the reaper only `queued`, and
+// migration 8 refuses a `signing` lease to any other worker — so without this
+// the withdrawal sat in `signing` with an expired lease, invisible to every
+// loop, until someone ran SQL by hand.
+func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
+	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
+		return fmt.Errorf("release the claim after %s: %w", code, err)
+	}
+	return nil
 }
 
 // RecoverExpired resolves one withdrawal left in signing by a send whose outcome

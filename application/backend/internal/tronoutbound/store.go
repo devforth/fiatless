@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -524,4 +525,60 @@ func databaseTime(tx *gorm.DB) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("read database time: %w", err)
 	}
 	return now.UTC(), nil
+}
+
+// ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
+// produced no signed transaction, recording why in a safe code.
+//
+// It refuses while THIS claim has an intent. PrepareSignedTransaction commits
+// the intent, both holds and the started attempt together, so an error after
+// that commit (an acknowledgement lost on the wire) means a transaction may be
+// includable and money is held against it. Requeueing then would let a second
+// signing run alongside the first on a chain with no nonce, and would move the
+// row out of the one state where the expiry proof — which owns releasing those
+// holds — can find it. That case belongs to the recovery loop.
+//
+// The check is scoped to the lease's fence, not the withdrawal. An earlier
+// episode's intent is already resolved (that is how the row got back to
+// `queued`), and counting it would strand every withdrawal whose retry hit an
+// outage: refused here, and unresolvable by recovery, whose release of the
+// holds keys on the current fence and would find none.
+func (s *Store) ReleaseClaim(
+	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
+) error {
+	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil ||
+		retryDelay < 0 {
+		return ErrInvalidStore
+	}
+	if strings.TrimSpace(code) == "" {
+		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var intents int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM signed_transaction_intents
+			 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
+		`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
+			return fmt.Errorf("count this claim's signed Tron intents: %w", err)
+		}
+		if intents > 0 {
+			return ErrStillLive
+		}
+		result := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued',
+			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       last_error = ?, last_error_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, retryDelay.Microseconds(), code, lease.WithdrawalID, lease.FencingToken)
+		if result.Error != nil {
+			return fmt.Errorf("release the Tron withdrawal claim: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
+	})
 }
