@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,9 +26,6 @@ var (
 	// The three ways a delivery fails verification, kept distinct so a receiver
 	// can act on them differently: a mismatch is a wrong secret or a tampered
 	// body, an expiry is a stale or replayed delivery.
-	ErrSignatureMalformed = errors.New("malformed webhook signature")
-	ErrSignatureMismatch  = errors.New("webhook signature does not match the body")
-	ErrSignatureExpired   = errors.New("webhook signature is outside its freshness window")
 )
 
 // Signer derives per-endpoint secrets from one deployment key. Nothing secret
@@ -101,45 +97,6 @@ func (s *Signer) Sign(
 		hex.EncodeToString(signatureMAC(secret, timestamp, window, body))), nil
 }
 
-// VerifySignature is the check an integrator performs, expressed once, here, so
-// the documented scheme has an executable definition rather than a paragraph of
-// prose an SDK author reimplements from memory.
-//
-// `receivedAt` is the RECEIVER's clock at the moment the request arrived — not
-// the signing time, which the receiver does not know and must not be told out of
-// band. The window comes from the signature itself.
-//
-// The error says which check failed. "It did not verify" is the same answer for
-// a wrong secret and for a replay, and a receiver that cannot tell them apart
-// cannot alert on the one that matters.
-func VerifySignature(secret string, signature string, receivedAt time.Time, body []byte) error {
-	timestamp, window, provided, ok := parseSignature(signature)
-	if !ok {
-		return ErrSignatureMalformed
-	}
-	// Constant-time comparison first: a caller must not learn from timing
-	// whether a forged signature was merely stale.
-	authentic := hmac.Equal(provided, signatureMAC(
-		secret,
-		strconv.FormatInt(timestamp, 10),
-		strconv.FormatInt(window, 10),
-		body,
-	))
-	if !authentic {
-		return ErrSignatureMismatch
-	}
-	// Symmetric: a receiver whose clock runs slightly ahead of ours must not
-	// reject every delivery, and one running behind must not accept forever.
-	skew := receivedAt.UTC().Unix() - timestamp
-	if skew < 0 {
-		skew = -skew
-	}
-	if skew > window {
-		return ErrSignatureExpired
-	}
-	return nil
-}
-
 func signatureMAC(secret, timestamp, window string, body []byte) []byte {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestamp))
@@ -148,39 +105,4 @@ func signatureMAC(secret, timestamp, window string, body []byte) []byte {
 	mac.Write([]byte("."))
 	mac.Write(body)
 	return mac.Sum(nil)
-}
-
-func parseSignature(signature string) (int64, int64, []byte, bool) {
-	var timestamp, window int64
-	var digest []byte
-	for _, part := range strings.Split(signature, ",") {
-		name, value, found := strings.Cut(strings.TrimSpace(part), "=")
-		if !found {
-			return 0, 0, nil, false
-		}
-		switch name {
-		case "t":
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err != nil {
-				return 0, 0, nil, false
-			}
-			timestamp = parsed
-		case "w":
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || parsed <= 0 {
-				return 0, 0, nil, false
-			}
-			window = parsed
-		case "v1":
-			decoded, err := hex.DecodeString(value)
-			if err != nil || len(decoded) != sha256.Size {
-				return 0, 0, nil, false
-			}
-			digest = decoded
-		}
-	}
-	if timestamp <= 0 || window <= 0 || len(digest) != sha256.Size {
-		return 0, 0, nil, false
-	}
-	return timestamp, window, digest, true
 }

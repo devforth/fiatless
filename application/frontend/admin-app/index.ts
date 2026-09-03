@@ -8,7 +8,6 @@ import tokensResource from "./resources/tokens.js";
 import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import walletsResource from "./resources/wallets.js";
-import walletMetaResource from "./resources/wallet_meta.js";
 import withdrawalsResource from "./resources/withdrawals.js";
 import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
@@ -114,7 +113,6 @@ export const admin = new AdminForth({
     chainTransactionsResource,
     confirmationPolicyHeadsResource,
     walletsResource,
-    walletMetaResource,
     withdrawalsResource,
     depositWalletsResource,
     chainSyncCheckpointsResource,

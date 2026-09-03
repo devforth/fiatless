@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"fiatless/internal/confirmationworker"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -71,7 +71,7 @@ func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t
 		t, fixture, models.WithdrawalStatusConfirming,
 		models.WithdrawalReservationStatusActive,
 		models.WithdrawalReservationStatusActive,
-		models.EVMNonceAllocationStatusBroadcast,
+		EVMNonceAllocationStatusBroadcast,
 	)
 
 	if got := canonicalReorgCount(t, fixture.broadcast.db, "project_asset_postings", "withdrawal_id = ? AND source_type IN ('withdrawal_settlement', 'reversal')", fixture.broadcast.prepared.WithdrawalID); got != 0 {
@@ -102,7 +102,7 @@ func TestReverseReorgTxSettledSuccessFreezesAndExactlyReversesOnce(t *testing.T)
 		t, fixture, models.WithdrawalStatusConfirmed,
 		models.WithdrawalReservationStatusConsumed,
 		models.WithdrawalReservationStatusConsumed,
-		models.EVMNonceAllocationStatusConfirmed,
+		EVMNonceAllocationStatusConfirmed,
 	)
 	assertCanonicalReorgAccountFences(t, fixture, caseRow.ID, 2)
 	assertCanonicalReorgExactPostingPairs(t, fixture, caseRow.ID, 2)
@@ -128,7 +128,7 @@ func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T)
 		t, fixture, models.WithdrawalStatusFailed,
 		models.WithdrawalReservationStatusReleased,
 		models.WithdrawalReservationStatusConsumed,
-		models.EVMNonceAllocationStatusConfirmed,
+		EVMNonceAllocationStatusConfirmed,
 	)
 	assertCanonicalReorgAccountFences(t, fixture, caseRow.ID, 2)
 	assertCanonicalReorgExactPostingPairs(t, fixture, caseRow.ID, 1)
@@ -471,7 +471,7 @@ func assertResolvedCanonicalReorg(
 		t, fixture, models.WithdrawalStatusConfirmed,
 		models.WithdrawalReservationStatusConsumed,
 		models.WithdrawalReservationStatusConsumed,
-		models.EVMNonceAllocationStatusConfirmed,
+		EVMNonceAllocationStatusConfirmed,
 	)
 
 	var activeAccounts int64
@@ -637,7 +637,7 @@ func assertRepeatedCanonicalReorg(
 		t, fixture, models.WithdrawalStatusConfirmed,
 		models.WithdrawalReservationStatusConsumed,
 		models.WithdrawalReservationStatusConsumed,
-		models.EVMNonceAllocationStatusConfirmed,
+		EVMNonceAllocationStatusConfirmed,
 	)
 }
 
@@ -842,7 +842,7 @@ func assertCanonicalReorgReservationState(
 	fixture canonicalSettlementFixture,
 	withdrawalStatus models.WithdrawalStatus,
 	principalStatus, feeStatus models.WithdrawalReservationStatus,
-	nonceStatus models.EVMNonceAllocationStatus,
+	nonceStatus EVMNonceAllocationStatus,
 ) {
 	t.Helper()
 	var withdrawal models.Withdrawal
@@ -853,7 +853,7 @@ func assertCanonicalReorgReservationState(
 		*withdrawal.ChainTransactionID != fixture.transaction.ID {
 		t.Fatalf("reorg changed durable withdrawal terminal/link state: %#v", withdrawal)
 	}
-	var reservations []models.WithdrawalReservation
+	var reservations []WithdrawalReservation
 	if err := fixture.broadcast.db.Where("withdrawal_id = ?", withdrawal.ID).Order("purpose").Find(&reservations).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +868,7 @@ func assertCanonicalReorgReservationState(
 		statusByPurpose[models.WithdrawalReservationPurposeNetworkFee] != feeStatus {
 		t.Fatalf("reorg reservation states = %#v, want principal=%s fee=%s", statusByPurpose, principalStatus, feeStatus)
 	}
-	var allocation models.EVMNonceAllocation
+	var allocation EVMNonceAllocation
 	if err := fixture.broadcast.db.First(&allocation, "id = ?", fixture.broadcast.prepared.NonceAllocationID).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1057,7 +1057,7 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 	}
 	createModel(t, broadcast.db, &block)
 	current, remaining, progress, processed := int64(1), int64(0), int16(100), position
-	fee := ledger.MustParseExactAmount(settlementFeeAmount)
+	fee := testutil.MustParseExactAmount(settlementFeeAmount)
 	recipient := strings.ToLower(storeDestination)
 	transaction := models.ChainTransaction{
 		ID: uuid.New(), BlockchainID: preparation.blockchainID, TxHash: prepared.TxHash,
@@ -1102,7 +1102,7 @@ func seedNativeCanonicalSettlementEvents(
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
 	createModel(t, broadcast.db, &principalEvent)
-	principal := ledger.MustParseExactAmount(broadcast.prepared.PrincipalAmount)
+	principal := testutil.MustParseExactAmount(broadcast.prepared.PrincipalAmount)
 	assetID := canonicalSettlementAssetID(t, broadcast.db, broadcast.prepared.WithdrawalID)
 	createModel(t, broadcast.db, &[]models.ChainEffect{
 		{
@@ -1134,7 +1134,7 @@ func seedNativeCanonicalSettlementEvents(
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
 	createModel(t, broadcast.db, &feeEvent)
-	fee := ledger.MustParseExactAmount(settlementFeeAmount)
+	fee := testutil.MustParseExactAmount(settlementFeeAmount)
 	createModel(t, broadcast.db, &models.ChainEffect{
 		ID: uuid.New(), BlockchainID: transaction.BlockchainID, EventID: feeEvent.ID,
 		EffectKey: "payer:" + sender, EffectIndex: 0,

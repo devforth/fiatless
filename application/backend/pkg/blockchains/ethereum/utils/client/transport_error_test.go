@@ -12,17 +12,6 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-func TestNewEthereumClientRedactsEndpointErrors(t *testing.T) {
-	secret := "never-log-this-rpc-secret"
-	_, err := NewEthereumClient("http://[::1/"+secret, 1)
-	if err == nil {
-		t.Fatal("invalid endpoint returned nil")
-	}
-	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "[::1") {
-		t.Fatalf("RPC constructor leaked endpoint: %v", err)
-	}
-}
-
 func TestRestrictedEthereumClientRedirectErrorRedactsSourceAndTargetCredentials(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Location", "http://operator:redirect-secret@127.0.0.1/private?token=redirect-token")

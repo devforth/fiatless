@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
@@ -108,7 +108,7 @@ func TestEVMSweepNativeBalanceObservationRejectsDifferentCheckpointReplay(t *tes
 	if err := fixture.db.Omit(clause.Associations).Create(&otherCheckpoint).Error; err != nil {
 		t.Fatalf("create alternate checkpoint: %v", err)
 	}
-	atomic := ledger.MustParseExactAmount("1")
+	atomic := testutil.MustParseExactAmount("1")
 	forged := models.EVMSweepBalanceObservation{
 		ID: nativeObservationTestID(
 			fixture.item.ID, fixture.block.ID, fixture.policyID, 1,
@@ -119,7 +119,7 @@ func TestEVMSweepNativeBalanceObservationRejectsDifferentCheckpointReplay(t *tes
 		BlockID: fixture.block.ID, BlockPosition: fixture.block.Position,
 		BlockHash:     strings.ToLower(*fixture.block.BlockHash),
 		SourceAddress: strings.ToLower(*fixture.wallet.Address),
-		EIP155ChainID: models.EIP155Fence(8453), Provider: "alternate-checkpoint-rpc",
+		EIP155ChainID: eip155Fence(8453), Provider: "alternate-checkpoint-rpc",
 		ConfirmedEffectsBalanceAtomic: atomic, NodeBalanceAtomic: atomic,
 		ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}

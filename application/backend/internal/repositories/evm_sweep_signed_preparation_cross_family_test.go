@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -230,10 +228,10 @@ func createCrossFamilyNonceState(
 	t *testing.T,
 	fixture preparedFixture,
 	nextNonce string,
-) models.EVMAccountNonceState {
+) EVMAccountNonceState {
 	t.Helper()
-	nonce := ledger.MustParseExactAmount(nextNonce)
-	state := models.EVMAccountNonceState{
+	nonce := testutil.MustParseExactAmount(nextNonce)
+	state := EVMAccountNonceState{
 		ID:                   uuid.New(),
 		BlockchainID:         fixture.asset.BlockchainID,
 		Address:              fixture.lease.SourceAddress,

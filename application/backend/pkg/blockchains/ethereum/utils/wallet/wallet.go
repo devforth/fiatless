@@ -5,8 +5,6 @@ import (
 	"fiatless/pkg/blockchains/ethereum"
 	"fiatless/pkg/blockchains/ethereum/models"
 	"fiatless/pkg/blockchains/ethereum/utils/address"
-
-	"github.com/shopspring/decimal"
 )
 
 type EthereumWallet struct {
@@ -29,17 +27,4 @@ func (w *EthereumWallet) GetBalance(includeETH bool, erc20Tokens []address.Ether
 		return models.EthereumWalletBalance{}, err
 	}
 	return balance, nil
-}
-
-func (w *EthereumWallet) Withdraw(toAddress *address.EthereumAddress, amount decimal.Decimal, tokenAddress *address.EthereumAddress) (models.EthereumWithdrawResponse, error) {
-	withdrawResponse, err := w.EthClient.Withdrawal(&w.BaseEthereumWallet, toAddress, amount, tokenAddress)
-	if err != nil {
-		return models.EthereumWithdrawResponse{}, err
-	}
-	return withdrawResponse, nil
-}
-
-// SweepNative moves the wallet's entire native balance (minus fee) to toAddress.
-func (w *EthereumWallet) SweepNative(toAddress *address.EthereumAddress) (models.EthereumWithdrawResponse, error) {
-	return w.EthClient.SweepNative(&w.BaseEthereumWallet, toAddress)
 }

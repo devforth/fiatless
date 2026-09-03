@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"runtime/debug"
 	"strings"
 
 	"fiatless/internal/app/chains"
@@ -30,10 +29,7 @@ func (a *App) StartTasks() error {
 		if !ok {
 			continue
 		}
-		provided, err := safeProviderTasks(provider)
-		if err != nil {
-			return fmt.Errorf("load %s tasks: %w", chain.Name(), err)
-		}
+		provided := provider.Tasks()
 		if validator, ok := chain.(chains.TaskSetValidator); ok {
 			if err := validator.ValidateTasks(provided); err != nil {
 				return fmt.Errorf("validate %s tasks: %w", chain.Name(), err)
@@ -55,16 +51,6 @@ func (a *App) StartTasks() error {
 
 	a.Scheduler.Start()
 	return nil
-}
-
-func safeProviderTasks(provider chains.TaskProvider) (out []tasks.Task, err error) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			out = nil
-			err = fmt.Errorf("task provider panic: %v\n%s", rec, debug.Stack())
-		}
-	}()
-	return provider.Tasks(), nil
 }
 
 func validatePlannedTasks(planned []tasks.Task) error {

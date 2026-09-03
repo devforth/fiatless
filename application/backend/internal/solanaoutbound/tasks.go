@@ -26,7 +26,6 @@ type TaskConfig struct {
 	// most of every window.
 	RecoveryPollInterval   time.Duration `env:"SOLANA_OUTBOUND_RECOVERY_POLL_INTERVAL, default=10s"`
 	SettlementPollInterval time.Duration `env:"SOLANA_OUTBOUND_SETTLEMENT_POLL_INTERVAL, default=10s"`
-	BroadcastTimeout       time.Duration `env:"SOLANA_OUTBOUND_BROADCAST_TIMEOUT, default=30s"`
 }
 
 // Tasks returns the three durable loops: sign-and-send, recovery, and settlement.
@@ -48,7 +47,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	return []tasks.Task{
 		{
 			Name:       "canonical-solana-withdrawal-broadcast",
-			Timeout:    config.LeaseDuration + config.BroadcastTimeout,
+			Timeout:    config.LeaseDuration,
 			CycleDelay: &broadcast, Do: w.ProcessNext,
 		},
 		{

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,14 +32,6 @@ func validTask(name string) tasks.Task {
 	return tasks.Task{
 		Name: name, Timeout: time.Second, CycleDelay: &delay,
 		Do: func(context.Context) error { return nil },
-	}
-}
-
-func TestSafeProviderTasksReturnsPanicAsError(t *testing.T) {
-	chain := taskTestChain{name: "panic", tasks: func() []tasks.Task { panic("boom") }}
-	got, err := safeProviderTasks(chain)
-	if err == nil || !strings.Contains(err.Error(), "boom") || got != nil {
-		t.Fatalf("safeProviderTasks = %#v, %v; want nil panic error", got, err)
 	}
 }
 
@@ -76,12 +67,6 @@ func TestStartTasksPlansBeforeScheduling(t *testing.T) {
 		name   string
 		chains []chains.Chain
 	}{
-		{
-			name: "provider panic",
-			chains: []chains.Chain{taskTestChain{
-				name: "panic", tasks: func() []tasks.Task { panic("boom") },
-			}},
-		},
 		{
 			name: "empty provider",
 			chains: []chains.Chain{taskTestChain{

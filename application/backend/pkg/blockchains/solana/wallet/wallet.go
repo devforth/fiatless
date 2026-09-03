@@ -3,11 +3,8 @@ package wallet
 import (
 	"context"
 	"crypto/ed25519"
-	"fiatless/pkg/blockchains/solana/address"
 	"fiatless/pkg/blockchains/solana/client"
 	"fiatless/pkg/blockchains/solana/models"
-
-	"github.com/shopspring/decimal"
 )
 
 type SolanaWallet struct {
@@ -32,16 +29,5 @@ func (w *SolanaWallet) GetBalance() (*models.SolanaWalletBalance, error) {
 	balance := w.client.LamportsToSOL(lamports)
 	return &models.SolanaWalletBalance{
 		SOLBalance: balance,
-	}, nil
-}
-
-func (w *SolanaWallet) Withdraw(toAddress *address.SolanaAddress, amount decimal.Decimal) (models.SolanaWithdrawResponse, error) {
-	// Encode private key to string for TransferSOL
-	res, err := w.client.TransferSOL(context.Background(), w.GetExpandedPrivateKey(), *toAddress, amount)
-	if err != nil {
-		return models.SolanaWithdrawResponse{}, err
-	}
-	return models.SolanaWithdrawResponse{
-		TransactionID: res["transaction_id"],
 	}, nil
 }

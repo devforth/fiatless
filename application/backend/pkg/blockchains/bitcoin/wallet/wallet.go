@@ -8,7 +8,6 @@ import (
 	"fiatless/pkg/blockchains/kernel"
 
 	"github.com/btcsuite/btcd/btcec/v2"
-	"github.com/shopspring/decimal"
 )
 
 type BitcoinWallet struct {
@@ -40,10 +39,4 @@ func (w *BitcoinWallet) GetBalance() (*bitcoin_models.BitcoinWalletBalance, erro
 	return &bitcoin_models.BitcoinWalletBalance{
 		Balance: balance,
 	}, nil
-}
-
-func (w *BitcoinWallet) Withdraw(toAddress *address.BitcoinAddress, amount decimal.Decimal, utxos []bitcoin_models.UTXO) (bitcoin_models.BitcoinWithdrawResponse, error) {
-	// Bitcoin client Withdraw signature: (to *address.BitcoinAddress, amount decimal.Decimal, utxos []models.UTXO)
-	// Wait, Bitcoin.Withdraw uses []bitcoin_models.UTXO? Yes, from bitcoin.go view.
-	return w.client.Withdraw(toAddress, amount, utxos)
 }

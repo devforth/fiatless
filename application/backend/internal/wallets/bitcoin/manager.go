@@ -1,32 +1,22 @@
 package bitcoin
 
 import (
-	"context"
-
 	"fiatless/internal/constants"
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
 	"fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/blockchains/bitcoin/client"
-	bitcoin_models "fiatless/pkg/blockchains/bitcoin/models"
 	"fiatless/pkg/blockchains/bitcoin/wallet"
 	"fiatless/pkg/blockchains/kernel"
 	"fiatless/pkg/utils"
 	wallet_types "fiatless/pkg/wallet"
-
-	"github.com/btcsuite/btcd/address/v2/base58"
-	"github.com/shopspring/decimal"
 )
 
 // WalletManager is the Bitcoin wallet manager. The generic core.Manager (embedded)
-// provides wallet/address/index behavior; this type adds the Bitcoin-specific
-// surface: the RPC client (used by the block-scan task) and the UTXO-based
-// Withdraw.
+// provides wallet/address/index behavior; this type adds the RPC client.
 type WalletManager struct {
 	*core.Manager[*wallet.BitcoinWallet, address.BitcoinAddress]
-	Client       *client.Bitcoin
-	repositories *repositories.Repositories
-	network      kernel.BitcoinNetwork
+	Client *client.Bitcoin
 }
 
 // NewWalletManager creates a new Bitcoin wallet manager.
@@ -52,46 +42,6 @@ func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *client.Bit
 				return *a, nil
 			},
 		}),
-		Client:       client,
-		repositories: repositories,
-		network:      network,
+		Client: client,
 	}
-}
-
-// Withdraw spends the wallet's UTXOs to the destination. It is Bitcoin-specific
-// (UTXO model) so it lives here rather than in the generic core.
-func (m *WalletManager) Withdraw(to *address.BitcoinAddress, amount decimal.Decimal) (bitcoin_models.BitcoinWithdrawResponse, error) {
-	addresses, err := m.GetAllAddresses()
-	if err != nil {
-		return bitcoin_models.BitcoinWithdrawResponse{}, err
-	}
-	var addressesStrings []string
-	for _, a := range addresses {
-		addressesStrings = append(addressesStrings, a.String())
-	}
-	utxos, err := m.repositories.UTXO.GetUTXOsByWalletAddresses(context.Background(), addressesStrings)
-	if err != nil {
-		return bitcoin_models.BitcoinWithdrawResponse{}, err
-	}
-	var utxosBp []bitcoin_models.UTXO
-	for _, utxo := range utxos {
-		utxoAddress, err := address.NewBitcoinAddressFromString(utxo.Address, m.network)
-		if err != nil {
-			return bitcoin_models.BitcoinWithdrawResponse{}, err
-		}
-		w, err := m.GetWallet(utxoAddress.String())
-		if err != nil {
-			return bitcoin_models.BitcoinWithdrawResponse{}, err
-		}
-		privBytes := w.GetPrivateKey().Key.Bytes()
-		privBase58 := base58.Encode(privBytes[:])
-		utxosBp = append(utxosBp, bitcoin_models.UTXO{
-			TransactionID:     utxo.Transaction.TxID,
-			Vout:              utxo.Vout,
-			PrivateKey:        privBase58,
-			Amount:            utxo.Amount,
-			ScriptPubKeyBytes: utxo.ScriptPubKeyBytes,
-		})
-	}
-	return m.Client.Withdraw(to, amount, utxosBp)
 }

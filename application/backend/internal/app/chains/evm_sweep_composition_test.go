@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/evm/provisioning"
+	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
@@ -268,7 +269,7 @@ func operatorEnableEVMSweepAsset(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
-	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
+	assetID := chainprovisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	if err := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'awaiting_validation',

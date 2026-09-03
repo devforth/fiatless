@@ -29,7 +29,6 @@ type TaskConfig struct {
 
 	BroadcastPollInterval  time.Duration `env:"BITCOIN_OUTBOUND_BROADCAST_POLL_INTERVAL, default=15s"`
 	SettlementPollInterval time.Duration `env:"BITCOIN_OUTBOUND_SETTLEMENT_POLL_INTERVAL, default=30s"`
-	BroadcastTimeout       time.Duration `env:"BITCOIN_OUTBOUND_BROADCAST_TIMEOUT, default=45s"`
 }
 
 // Tasks returns the two durable loops: sign-and-send, and settlement.
@@ -54,7 +53,7 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	return []tasks.Task{
 		{
 			Name:       "canonical-bitcoin-withdrawal-broadcast",
-			Timeout:    config.LeaseDuration + config.BroadcastTimeout,
+			Timeout:    config.LeaseDuration,
 			CycleDelay: &broadcast, Do: w.ProcessNext,
 		},
 		{

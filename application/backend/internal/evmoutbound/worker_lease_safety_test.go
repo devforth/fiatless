@@ -83,19 +83,19 @@ func TestWorkerDoesNotSendAfterPostPrepareLeaseLossAndRoutesEvidence(t *testing.
 	if withdrawalRow.Status != models.WithdrawalStatusSigning {
 		t.Fatalf("post-prepare lease-loss withdrawal status = %s, want signing for reconciliation", withdrawalRow.Status)
 	}
-	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("signed intents after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'ambiguous'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'ambiguous'", withdrawalID); got != 1 {
 		t.Fatalf("ambiguous attempts after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation cases after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.EVMNonceAllocation{}, "withdrawal_id = ? AND status = 'reconciliation_required'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &EVMNonceAllocation{}, "withdrawal_id = ? AND status = 'reconciliation_required'", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation nonce allocations after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.WithdrawalReservation{}, "withdrawal_id = ? AND status = 'active'", withdrawalID); got != 2 {
+	if got := count(t, fixture, &WithdrawalReservation{}, "withdrawal_id = ? AND status = 'active'", withdrawalID); got != 2 {
 		t.Fatalf("active holds after lease loss = %d, want 2", got)
 	}
 	var safeCode string
@@ -144,12 +144,12 @@ func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T)
 	if !checkpoint.ScannerStale || checkpoint.LastError == nil || *checkpoint.LastError != "reorg_projection_pending" {
 		t.Fatalf("queued scanner fence checkpoint = %#v", checkpoint)
 	}
-	if got := count(t, fixture, &models.OutboundBroadcastAttempt{},
+	if got := count(t, fixture, &OutboundBroadcastAttempt{},
 		"withdrawal_id = ? AND status = 'rejected' AND safe_error_code = ?",
 		withdrawalID, canonicalSendDeferredCode); got != 1 {
 		t.Fatalf("checkpoint-fenced no-send attempts = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
 		t.Fatalf("checkpoint-fenced reconciliation cases = %d, want 1", got)
 	}
 }
@@ -164,7 +164,7 @@ func TestWorkerCanceledPrepareUsesFreshPersistenceContext(t *testing.T) {
 		TransactionSigner: testWallet(t, "1111111111111111111111111111111111111111111111111111111111111111"),
 		cancel:            cancel,
 	}
-	worker, err := NewWorker(fixture.store, "canceled-prepare-worker", 2*time.Minute, time.Second,
+	worker, err := newWorker(fixture.store, "canceled-prepare-worker", 2*time.Minute, time.Second,
 		map[uuid.UUID]Network{
 			fixture.blockchainID: {
 				Provider: preparationProviderID, Node: node,
@@ -192,10 +192,10 @@ func TestWorkerCanceledPrepareUsesFreshPersistenceContext(t *testing.T) {
 		*withdrawalRow.FailureCode != "signing_failed" {
 		t.Fatalf("canceled-prepare state = %s/%v, want failed/signing_failed", withdrawalRow.Status, withdrawalRow.FailureCode)
 	}
-	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 		t.Fatalf("signed intents after canceled prepare = %d, want 0", got)
 	}
-	if got := count(t, fixture, &models.WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+	if got := count(t, fixture, &WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 		t.Fatalf("reservations after canceled prepare = %d, want 0", got)
 	}
 }

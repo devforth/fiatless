@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -325,12 +323,12 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 	fixture, prepared := seedPreparedReconciliationBase(t)
 	originalWire := prepared.SignedTransactionBytes()
 	now := databaseTime(t, fixture.db)
-	row := models.OutboundReconciliationCase{
+	row := OutboundReconciliationCase{
 		ID: uuid.New(), ProjectID: testProjectID, BlockchainID: fixture.blockchainID,
 		WithdrawalID:              prepared.WithdrawalID,
 		SignedTransactionIntentID: prepared.SignedTransactionIntentID,
 		Generation:                1, ReasonCode: "malformed_test_fixture",
-		Status:      models.OutboundReconciliationStatusPending,
+		Status:      OutboundReconciliationStatusPending,
 		MaxAttempts: 20, NextAttemptAt: &now,
 		SafeContext: datatypes.JSON([]byte(`{"redacted":true}`)),
 		CreatedBy:   "malformed-reconciler", CreatedAt: now, UpdatedAt: now,
@@ -447,7 +445,7 @@ func assertReconciliationEvidenceAndHoldsUnchanged(
 		t.Fatal("operator attention changed immutable signed bytes")
 	}
 	var activeHolds int64
-	if err := fixture.db.Model(&models.WithdrawalReservation{}).
+	if err := fixture.db.Model(&WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'active'", fixture.prepared.WithdrawalID).
 		Count(&activeHolds).Error; err != nil {
 		t.Fatalf("count active holds after attention: %v", err)

@@ -124,7 +124,7 @@ func createPreparationWithdrawal(
 ) uuid.UUID {
 	t.Helper()
 	readyAt := databaseTime(t, fixture.db).Add(-time.Minute)
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	row := models.Withdrawal{
 		ID: uuid.New(), ProjectID: testProjectID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
@@ -160,7 +160,7 @@ func fundPreparationAccount(
 		OccurredAt: now,
 	}
 	createModel(t, fixture.db, &audit)
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		ProjectID: testProjectID, BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
@@ -232,7 +232,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 			prepared.SignedAt, prepared.BroadcastStartedAt, before, after)
 	}
 
-	var reservations []models.WithdrawalReservation
+	var reservations []WithdrawalReservation
 	if err := fixture.db.Where("withdrawal_id = ?", withdrawalID).
 		Order("purpose").Find(&reservations).Error; err != nil {
 		t.Fatalf("load prepared reservations: %v", err)
@@ -240,7 +240,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	if len(reservations) != 2 {
 		t.Fatalf("reservation count = %d, want 2", len(reservations))
 	}
-	reservationByPurpose := make(map[models.WithdrawalReservationPurpose]models.WithdrawalReservation)
+	reservationByPurpose := make(map[models.WithdrawalReservationPurpose]WithdrawalReservation)
 	for _, reservation := range reservations {
 		reservationByPurpose[reservation.Purpose] = reservation
 		if reservation.Status != models.WithdrawalReservationStatusActive ||
@@ -262,7 +262,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		t.Fatalf("fee reservation = %+v", fee)
 	}
 
-	var state models.EVMAccountNonceState
+	var state EVMAccountNonceState
 	if err := fixture.db.First(&state, "id = ?", prepared.NonceStateID).Error; err != nil {
 		t.Fatalf("load nonce state: %v", err)
 	}
@@ -271,17 +271,17 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		state.ObservedBlockPosition == nil || *state.ObservedBlockPosition != position {
 		t.Fatalf("nonce state = %+v", state)
 	}
-	var allocation models.EVMNonceAllocation
+	var allocation EVMNonceAllocation
 	if err := fixture.db.First(&allocation, "id = ?", prepared.NonceAllocationID).Error; err != nil {
 		t.Fatalf("load nonce allocation: %v", err)
 	}
 	if allocation.NonceStateID != state.ID || allocation.Nonce.String() != "7" ||
-		allocation.AllocationFencingToken != 1 || allocation.Status != models.EVMNonceAllocationStatusSigned ||
+		allocation.AllocationFencingToken != 1 || allocation.Status != EVMNonceAllocationStatusSigned ||
 		allocation.SignedAt == nil || !allocation.SignedAt.Equal(prepared.SignedAt) {
 		t.Fatalf("nonce allocation = %+v", allocation)
 	}
 
-	var intent models.SignedTransactionIntent
+	var intent SignedTransactionIntent
 	if err := fixture.db.First(&intent, "id = ?", prepared.SignedTransactionIntentID).Error; err != nil {
 		t.Fatalf("load signed intent: %v", err)
 	}
@@ -315,13 +315,13 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		t.Fatalf("persisted transaction = type=%d nonce=%d to=%v", transaction.Type(), transaction.Nonce(), transaction.To())
 	}
 
-	var attempt models.OutboundBroadcastAttempt
+	var attempt OutboundBroadcastAttempt
 	if err := fixture.db.First(&attempt, "id = ?", prepared.BroadcastAttemptID).Error; err != nil {
 		t.Fatalf("load broadcast attempt: %v", err)
 	}
 	if attempt.SignedTransactionIntentID != intent.ID || attempt.AttemptToken != prepared.BroadcastAttemptToken ||
 		attempt.AttemptNumber != 1 || attempt.Provider != preparationProviderID ||
-		attempt.WorkerID != execution.Lease.Owner || attempt.Status != models.OutboundBroadcastAttemptStatusStarted ||
+		attempt.WorkerID != execution.Lease.Owner || attempt.Status != OutboundBroadcastAttemptStatusStarted ||
 		attempt.CompletedAt != nil || !attempt.StartedAt.Equal(prepared.BroadcastStartedAt) {
 		t.Fatalf("broadcast attempt = %+v", attempt)
 	}
@@ -339,9 +339,9 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 	accountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
 	now := databaseTime(t, fixture.db)
 	oldPosition := int64(200)
-	state := models.EVMAccountNonceState{
+	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Address: fixture.signerAddress,
-		NextNonce: ledger.MustParseExactAmount("9"), ObservedPendingNonce: ledger.MustParseExactAmount("9"),
+		NextNonce: testutil.MustParseExactAmount("9"), ObservedPendingNonce: testutil.MustParseExactAmount("9"),
 		ObservedAt: now.Add(-time.Minute), ObservedBlockPosition: &oldPosition,
 		Metadata: datatypes.JSON([]byte(`{"source":"older"}`)),
 	}
@@ -363,7 +363,7 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 		prepared.MaximumFeeAtomic != "21000000000000" || prepared.MaximumFeeAmount != "0.000021" {
 		t.Fatalf("native prepared identity = %+v", prepared)
 	}
-	var reloaded models.EVMAccountNonceState
+	var reloaded EVMAccountNonceState
 	if err := fixture.db.First(&reloaded, "id = ?", state.ID).Error; err != nil {
 		t.Fatalf("reload conservative nonce state: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 		reloaded.ObservedBlockPosition == nil || *reloaded.ObservedBlockPosition != oldPosition {
 		t.Fatalf("conservative nonce state = %+v", reloaded)
 	}
-	var reservations []models.WithdrawalReservation
+	var reservations []WithdrawalReservation
 	if err := fixture.db.Where("withdrawal_id = ?", withdrawalID).Find(&reservations).Error; err != nil {
 		t.Fatalf("load same-account reservations: %v", err)
 	}

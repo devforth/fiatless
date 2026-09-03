@@ -243,7 +243,7 @@ func holdParityWithdrawalPrincipal(
 	db *gorm.DB,
 	account models.ProjectAssetAccount,
 	withdrawal models.Withdrawal,
-) models.WithdrawalReservation {
+) WithdrawalReservation {
 	t.Helper()
 	fence := claimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-parity-fixture")
 	reservation := newOutboundReservation(
@@ -273,7 +273,7 @@ func settleParityWithdrawal(
 	db *gorm.DB,
 	account models.ProjectAssetAccount,
 	withdrawal models.Withdrawal,
-	reservation models.WithdrawalReservation,
+	reservation WithdrawalReservation,
 	transactionID uuid.UUID,
 	txHash string,
 ) {
@@ -304,7 +304,7 @@ func settleParityWithdrawal(
 		if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.WithdrawalReservation{}).
+		return tx.Model(&WithdrawalReservation{}).
 			Where("id = ?", reservation.ID).Updates(map[string]any{
 			"status":                models.WithdrawalReservationStatusConsumed,
 			"settlement_posting_id": posting.ID, "terminal_at": now, "updated_at": now,

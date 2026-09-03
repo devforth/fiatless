@@ -91,7 +91,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 			defaultExternalProjectID,
 			externalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
-				AssetID: assetID, Amount: ledger.MustParseExactAmount("1"),
+				AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
 				DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 				DestinationType:    "address", FeePolicy: "normal",
 				RequestedBy: "runtime-capability-test",
@@ -150,7 +150,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 
 	withdrawalClaim := externalClaim("runtime-disable-withdrawal-" + uuid.NewString())
 	withdrawalParams := repositories.CreateWithdrawalParams{
-		AssetID: fixture.AssetID, Amount: ledger.MustParseExactAmount("1"),
+		AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 		DestinationType:    "address", FeePolicy: "normal",
 		RequestedBy: "runtime-capability-test",
@@ -250,7 +250,7 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 		context.Background(), defaultExternalProjectID,
 		externalClaim("stale-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: ledger.MustParseExactAmount("1"),
+			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 			DestinationType:    "address", FeePolicy: "normal",
 			RequestedBy: "revision-gate-test",

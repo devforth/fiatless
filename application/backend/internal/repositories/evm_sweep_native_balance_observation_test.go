@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -498,7 +497,7 @@ func seedConfirmedNativeObservationEffect(
 	if err := db.Omit(clause.Associations).Create(&event).Error; err != nil {
 		t.Fatalf("create native observation event: %v", err)
 	}
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	rawAtomic, err := exact.AtomicUnits(18)
 	if err != nil {
 		t.Fatalf("native observation atomic amount: %v", err)

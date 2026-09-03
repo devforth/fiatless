@@ -102,7 +102,7 @@ func TestScopedEVMOutboundStoresRejectInvalidNetworkAllowlists(t *testing.T) {
 
 func newNetworkScopedWorker(t *testing.T, store *Store, networkID uuid.UUID, owner string) *Worker {
 	t.Helper()
-	worker, err := NewWorker(
+	worker, err := newWorker(
 		store,
 		owner,
 		2*time.Minute,

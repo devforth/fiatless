@@ -32,7 +32,7 @@ type webhookFixture struct {
 	store    *webhooks.Store
 	signer   *webhooks.Signer
 	worker   *webhooks.Worker
-	endpoint models.WebhookEndpoint
+	endpoint WebhookEndpoint
 	server   *httptest.Server
 
 	mu       sync.Mutex
@@ -72,7 +72,7 @@ func newWebhookFixture(t *testing.T, status func() int) *webhookFixture {
 	))
 	t.Cleanup(fixture.server.Close)
 
-	endpoint := models.WebhookEndpoint{
+	endpoint := WebhookEndpoint{
 		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
 		URL: fixture.server.URL, SecretVersion: 1,
 		Status: models.WebhookEndpointStatusActive, CreatedBy: "webhook-test",
@@ -157,7 +157,7 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	// Verified the way a receiver verifies: against its OWN clock at the moment
 	// the request arrived, with the freshness window read out of the signature.
 	arrived := time.Now().UTC()
-	if err := webhooks.VerifySignature(
+	if err := testutil.VerifyWebhookSignature(
 		secret, received[0].signature, arrived, received[0].body,
 	); err != nil {
 		t.Fatalf("integrator verification rejected our signature: %v", err)
@@ -165,11 +165,11 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	// The same captured request, replayed past the window, is refused — which is
 	// what makes the window enforceable by the receiver rather than asserted by
 	// us. Nothing about the request changes; only the receiver's clock does.
-	if err := webhooks.VerifySignature(
+	if err := testutil.VerifyWebhookSignature(
 		secret, received[0].signature,
 		arrived.Add(webhooks.FreshnessWindow+time.Minute), received[0].body,
-	); !errors.Is(err, webhooks.ErrSignatureExpired) {
-		t.Fatalf("replayed delivery error = %v, want ErrSignatureExpired", err)
+	); !errors.Is(err, testutil.ErrWebhookSignatureExpired) {
+		t.Fatalf("replayed delivery error = %v, want testutil.ErrWebhookSignatureExpired", err)
 	}
 
 	if got := webhookScalar(t, fixture.db, `

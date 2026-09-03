@@ -163,7 +163,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		t.Fatalf("create event: %v", err)
 	}
 
-	want := ledger.MustParseExactAmount("-12345678901234567890.12345678901234567890123456789")
+	want := testutil.MustParseExactAmount("-12345678901234567890.12345678901234567890123456789")
 	effectID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.ChainEffect{
 		ID:           effectID,
@@ -221,7 +221,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		EffectIndex:  1,
 		ChainAssetID: assetID,
 		Address:      "rTrackedAccount",
-		Amount:       ledger.MustParseExactAmount("1"),
+		Amount:       testutil.MustParseExactAmount("1"),
 		RawAmount:    "1",
 		Kind:         models.ChainEffectKindBalanceDelta,
 		Metadata:     datatypes.JSON([]byte(`{}`)),

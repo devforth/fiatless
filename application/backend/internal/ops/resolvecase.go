@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,10 +98,10 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		return result, fmt.Errorf("resolve case outcome must be %q or %q, got %q",
 			CaseResolved, CaseCancelled, request.Outcome)
 	}
-	if trimmed(request.Code) == "" {
+	if strings.TrimSpace(request.Code) == "" {
 		return result, errors.New("resolve case requires a resolution code")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("resolve case requires both an operator and a reason")
 	}
 
@@ -148,8 +149,8 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			// Idempotent replay: the same conclusion by the same operator is the
 			// command having already run, not a conflict.
 			if current.Status == request.Outcome &&
-				derefString(current.ResolutionCode) == trimmed(request.Code) &&
-				derefString(current.ResolutionActorID) == trimmed(request.Operator) {
+				derefString(current.ResolutionCode) == strings.TrimSpace(request.Code) &&
+				derefString(current.ResolutionActorID) == strings.TrimSpace(request.Operator) {
 				result = ResolveCaseResult{
 					CaseID: current.ID, ProjectID: current.ProjectID,
 					BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
@@ -175,7 +176,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		}
 
 		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   trimmed(request.Operator),
+			Operator:   strings.TrimSpace(request.Operator),
 			Action:     "outbound_reconciliation_case." + request.Outcome,
 			ProjectID:  &current.ProjectID,
 			TargetType: "outbound_reconciliation_case",
@@ -189,10 +190,10 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			},
 			After: map[string]any{
 				"status":          request.Outcome,
-				"resolution_code": trimmed(request.Code),
+				"resolution_code": strings.TrimSpace(request.Code),
 			},
 			Metadata: map[string]any{
-				"reason":                       trimmed(request.Reason),
+				"reason":                       strings.TrimSpace(request.Reason),
 				"blockchain_id":                current.BlockchainID.String(),
 				"withdrawal_id":                current.WithdrawalID.String(),
 				"signed_transaction_intent_id": current.IntentID.String(),
@@ -215,7 +216,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			       resolved_at = clock_timestamp(),
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'operator_attention'
-		`, request.Outcome, trimmed(request.Code), trimmed(request.Operator),
+		`, request.Outcome, strings.TrimSpace(request.Code), strings.TrimSpace(request.Operator),
 			auditID, current.ID)
 		if resolved.Error != nil {
 			return fmt.Errorf("resolve reconciliation case: %w", resolved.Error)
@@ -227,7 +228,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		result = ResolveCaseResult{
 			CaseID: current.ID, ProjectID: current.ProjectID,
 			BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
-			Status: request.Outcome, ResolutionCode: trimmed(request.Code),
+			Status: request.Outcome, ResolutionCode: strings.TrimSpace(request.Code),
 			AttentionReason: derefString(current.AttentionReasonCode),
 			AuditEventID:    auditID,
 		}

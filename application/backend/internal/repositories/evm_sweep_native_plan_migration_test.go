@@ -32,16 +32,16 @@ func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
 		mutate func(*models.EVMSweepNativePlan)
 	}{
 		{name: "fractional balance ceiling", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.BalanceCeilingAtomic = ledger.MustParseExactAmount("0.5")
+			plan.BalanceCeilingAtomic = testutil.MustParseExactAmount("0.5")
 		}},
 		{name: "zero minimum", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.MinimumSweepAmountAtomic = ledger.ExactAmount{}
 		}},
 		{name: "negative retain", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.RetainAmountAtomic = ledger.MustParseExactAmount("-1")
+			plan.RetainAmountAtomic = testutil.MustParseExactAmount("-1")
 		}},
 		{name: "uint256 fee overflow", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.MaximumFeeAtomic = ledger.MustParseExactAmount(uint256Overflow)
+			plan.MaximumFeeAtomic = testutil.MustParseExactAmount(uint256Overflow)
 		}},
 		{name: "negative gas limit", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.GasLimit = -1
@@ -65,23 +65,23 @@ func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
 			plan.FeeObservedBlockHash = "0x" + strings.Repeat("0", 64)
 		}},
 		{name: "negative observed base fee", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount("-1")
+			plan.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount("-1")
 		}},
 		{name: "fractional observed base fee", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount("0.5")
+			plan.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount("0.5")
 		}},
 		{name: "uint256 observed base fee overflow", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount(uint256Overflow)
+			plan.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount(uint256Overflow)
 		}},
 		{name: "legacy with observed base fee", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount("1")
+			plan.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount("1")
 		}},
 		{name: "invalid eip1559 ordering", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.FeeMode = models.EVMSweepFeeModeEIP1559
 			plan.LegacyGasPriceAtomic = ledger.ExactAmount{}
-			plan.MaxPriorityFeeAtomic = ledger.MustParseExactAmount("2")
-			plan.MaxFeePerGasAtomic = ledger.MustParseExactAmount("1")
-			plan.MaximumFeeAtomic = ledger.MustParseExactAmount("21000")
+			plan.MaxPriorityFeeAtomic = testutil.MustParseExactAmount("2")
+			plan.MaxFeePerGasAtomic = testutil.MustParseExactAmount("1")
+			plan.MaximumFeeAtomic = testutil.MustParseExactAmount("21000")
 		}},
 		{name: "zero outcome with positive balance", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.Outcome = models.EVMSweepNativePlanOutcomeZeroBalance
@@ -99,7 +99,7 @@ func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
 			plan.DestinationAddress = plan.SourceAddress
 		}},
 		{name: "broken transfer equation", mutate: func(plan *models.EVMSweepNativePlan) {
-			plan.AmountAtomic = ledger.MustParseExactAmount("1")
+			plan.AmountAtomic = testutil.MustParseExactAmount("1")
 		}},
 	}
 	for _, testCase := range tests {
@@ -200,11 +200,11 @@ func newValidNativePlanForMigrationTest(fixture nativePlanMigrationFixture) mode
 		BlockchainID:         fixture.asset.BlockchainID, ChainAssetID: fixture.asset.NativeAssetID,
 		Outcome:            models.EVMSweepNativePlanOutcomeTransfer,
 		SourceAddress:      strings.ToLower(*fixture.wallet.Address),
-		DestinationAddress: sweepTreasuryAddress, EIP155ChainID: models.EIP155Fence(8453),
+		DestinationAddress: sweepTreasuryAddress, EIP155ChainID: eip155Fence(8453),
 		SweepPolicyDigest:        fixture.session.SweepPolicyDigest,
-		BalanceCeilingAtomic:     ledger.MustParseExactAmount("1000000000000000000"),
-		MinimumSweepAmountAtomic: ledger.MustParseExactAmount("10000000000000000"),
-		RetainAmountAtomic:       ledger.MustParseExactAmount("10000000000000000"),
+		BalanceCeilingAtomic:     testutil.MustParseExactAmount("1000000000000000000"),
+		MinimumSweepAmountAtomic: testutil.MustParseExactAmount("10000000000000000"),
+		RetainAmountAtomic:       testutil.MustParseExactAmount("10000000000000000"),
 		FeePolicy:                "normal", FeeMode: models.EVMSweepFeeModeLegacy,
 		FeePolicyDigest:          "sha256:" + strings.Repeat("a", 64),
 		FeeProvider:              "primary-rpc",
@@ -212,10 +212,10 @@ func newValidNativePlanForMigrationTest(fixture nativePlanMigrationFixture) mode
 		FeeObservedBlockHash:     strings.ToLower(*fixture.block.BlockHash),
 		FeeObservedBaseFeeAtomic: ledger.ExactAmount{},
 		GasLimit:                 21000,
-		LegacyGasPriceAtomic:     ledger.MustParseExactAmount("1000000000"),
+		LegacyGasPriceAtomic:     testutil.MustParseExactAmount("1000000000"),
 		MaxPriorityFeeAtomic:     ledger.ExactAmount{}, MaxFeePerGasAtomic: ledger.ExactAmount{},
-		MaximumFeeAtomic:  ledger.MustParseExactAmount("21000000000000"),
-		AmountAtomic:      ledger.MustParseExactAmount("989979000000000000"),
+		MaximumFeeAtomic:  testutil.MustParseExactAmount("21000000000000"),
+		AmountAtomic:      testutil.MustParseExactAmount("989979000000000000"),
 		PlanGeneration:    1,
 		FeeQuoteStartedAt: &quoteStartedAt,
 		PlannedAt:         plannedAt,

@@ -4,8 +4,6 @@ import (
 	"fiatless/pkg/blockchains/xrpl/client"
 	xrpl_models "fiatless/pkg/blockchains/xrpl/models"
 
-	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
-	"github.com/shopspring/decimal"
 	"github.com/tyler-smith/go-bip32"
 )
 
@@ -24,8 +22,4 @@ func (w *XRPLWallet) GetBalance() (*xrpl_models.XRPLWalletBalance, error) {
 		return nil, err
 	}
 	return balance, nil
-}
-
-func (w *XRPLWallet) Withdraw(toAddress xrpl_types.Address, amount decimal.Decimal) (xrpl_models.XRPLWithdrawResponse, error) {
-	return w.client.Withdraw(w.wallet, toAddress, amount)
 }

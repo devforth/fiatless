@@ -6,18 +6,13 @@ import (
 	"fiatless/pkg/blockchains/ethereum/models"
 	"fiatless/pkg/blockchains/ethereum/utils/address"
 	"fiatless/pkg/blockchains/ethereum/utils/contract"
-	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
 	"fiatless/pkg/httpclient"
 	"fmt"
-	"math"
 	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/shopspring/decimal"
@@ -106,24 +101,6 @@ func (e *RPCTransportError) Unwrap() error {
 	return e.cause
 }
 
-// if rps > 0, the client will be rate limited
-func NewEthereumClient(url string, rps float64) (*EthereumClient, error) {
-	rateTransport := httpclient.NewRateLimitedTransport(rps, nil)
-	rpcClient, err := rpc.DialOptions(context.Background(), url, rpc.WithHTTPClient(&http.Client{Transport: rateTransport}))
-
-	if err != nil {
-		return nil, &RPCTransportError{cause: err}
-	}
-	// Create ethclient
-	ethClient := ethclient.NewClient(rpcClient)
-
-	return &EthereumClient{
-		rpcClient:     rpcClient,
-		ethClient:     ethClient,
-		rateTransport: rateTransport,
-	}, nil
-}
-
 // NewRestrictedEthereumClient keeps the real endpoint below the public error
 // boundary while enforcing a connection-time DNS policy, disabling environment
 // proxies, and refusing all redirects. Dynamic profiles normally disallow
@@ -162,131 +139,6 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 
 func (c *EthereumClient) BlockNumber(ctx context.Context) (uint64, error) {
 	return c.ethClient.BlockNumber(ctx)
-}
-
-func (c *EthereumClient) GetBlocksRange(ctx context.Context, startBlock, endBlock *big.Int) ([]*types.Block, error) {
-	if startBlock == nil || endBlock == nil {
-		return nil, fmt.Errorf("startBlock and endBlock must be non-nil")
-	}
-	if endBlock.Cmp(startBlock) < 0 {
-		return nil, fmt.Errorf("endBlock must be >= startBlock")
-	}
-
-	diff := new(big.Int).Sub(endBlock, startBlock)
-	diff.Add(diff, big.NewInt(1))
-	if !diff.IsInt64() {
-		return nil, fmt.Errorf("block range too large")
-	}
-	total := int(diff.Int64())
-	if total <= 0 {
-		return nil, fmt.Errorf("invalid block range")
-	}
-
-	const chunkSize = 100
-
-	const maxTotal = 100000
-	if total > maxTotal {
-		return nil, fmt.Errorf("requested range too large: %d blocks (max %d)", total, maxTotal)
-	}
-
-	results := make([]*types.Block, total)
-
-	// Process range in chunks
-	for offset := 0; offset < total; offset += chunkSize {
-		endOffset := int(math.Min(float64(offset+chunkSize), float64(total)))
-		chunkLen := endOffset - offset
-
-		batch := make([]rpc.BatchElem, chunkLen)
-		for i := range batch {
-			blockNum := new(big.Int).Add(startBlock, big.NewInt(int64(offset+i)))
-			batch[i] = rpc.BatchElem{
-				Method: "eth_getBlockByNumber",
-				Args:   []any{fmt.Sprintf("0x%x", blockNum), true},
-				Result: new(types.Block),
-			}
-		}
-
-		// Execute batch
-		if err := c.rpcClient.BatchCallContext(ctx, batch); err != nil {
-			return nil, fmt.Errorf("batch call failed for chunk starting at %d: %w", offset, err)
-		}
-
-		// Unpack results into the global slice, preserving order (nil on error)
-		for i, elem := range batch {
-			idx := offset + i
-			if elem.Error != nil {
-				results[idx] = nil
-				continue
-			}
-			blk, ok := elem.Result.(*types.Block)
-			if !ok || blk == nil {
-				results[idx] = nil
-				continue
-			}
-			results[idx] = blk
-		}
-	}
-
-	return results, nil
-}
-
-func (c *EthereumClient) GetReceiptsByTxHashes(ctx context.Context, txHashes []common.Hash) ([]*types.Receipt, error) {
-	// Quick return for empty input
-	n := len(txHashes)
-	if n == 0 {
-		return []*types.Receipt{}, nil
-	}
-
-	const chunkSize = 100
-	const maxTotal = 100000
-	if n > maxTotal {
-		return nil, fmt.Errorf("requested receipts too many: %d (max %d)", n, maxTotal)
-	}
-
-	results := make([]*types.Receipt, n)
-
-	// helper min using math.Min for readability
-	min := func(a, b int) int {
-		if a < b {
-			return a
-		}
-		return b
-	}
-
-	for offset := 0; offset < n; offset += chunkSize {
-		end := min(offset+chunkSize, n)
-		chunkLen := end - offset
-
-		batch := make([]rpc.BatchElem, chunkLen)
-		for i := range batch {
-			idx := offset + i
-			batch[i] = rpc.BatchElem{
-				Method: "eth_getTransactionReceipt",
-				Args:   []any{txHashes[idx].Hex()},
-				Result: new(types.Receipt),
-			}
-		}
-
-		if err := c.rpcClient.BatchCallContext(ctx, batch); err != nil {
-			return nil, fmt.Errorf("batch call failed for receipts chunk starting at %d: %w", offset, err)
-		}
-
-		for i, elem := range batch {
-			target := offset + i
-			if elem.Error != nil {
-				results[target] = nil
-				continue
-			}
-			rcpt, ok := elem.Result.(*types.Receipt)
-			if !ok || rcpt == nil {
-				results[target] = nil
-				continue
-			}
-			results[target] = rcpt
-		}
-	}
-
-	return results, nil
 }
 
 // Client returns the underlying ethclient for direct use
@@ -353,42 +205,6 @@ func (c *EthereumClient) getERC20Balance(ctx context.Context, address address.Et
 	return *balance, nil
 }
 
-func (c *EthereumClient) Withdraw(ctx context.Context, wallet withdrawal.TransactionSigner, toAddress address.EthereumAddress, amount *decimal.Decimal, tokenAddress *address.EthereumAddress, chainID *big.Int) (models.EthereumWithdrawResponse, error) {
-	var tx *types.Transaction
-	processor := withdrawal.NewWithdrawalProcessor(c.ethClient, wallet, chainID)
-	var transferErr error
-
-	if tokenAddress != nil {
-		contract, err := contract.NewERC20Contract(c.ethClient, *tokenAddress)
-		if err != nil {
-			return models.EthereumWithdrawResponse{}, fmt.Errorf("failed to create contract: %w", err)
-		}
-		tx, transferErr = processor.TransferToken(ctx, contract, common.HexToAddress(toAddress.String()), amount)
-	} else {
-		tx, transferErr = processor.TransferETH(ctx, common.HexToAddress(toAddress.String()), amount)
-	}
-
-	if transferErr != nil {
-		return models.EthereumWithdrawResponse{}, fmt.Errorf("failed to transfer: %w", transferErr)
-	}
-
-	return models.EthereumWithdrawResponse{
-		TransactionID: tx.Hash().Hex(),
-	}, nil
-}
-
-// SweepNative sends the entire native balance (minus the network fee) to
-// toAddress. It exists because a normal Withdraw of the full balance can never
-// succeed: the fee is charged on top of the amount.
-func (c *EthereumClient) SweepNative(ctx context.Context, wallet withdrawal.TransactionSigner, toAddress address.EthereumAddress, chainID *big.Int) (models.EthereumWithdrawResponse, error) {
-	processor := withdrawal.NewWithdrawalProcessor(c.ethClient, wallet, chainID)
-	tx, err := processor.TransferETHMax(ctx, common.HexToAddress(toAddress.String()))
-	if err != nil {
-		return models.EthereumWithdrawResponse{}, fmt.Errorf("failed to sweep native balance: %w", err)
-	}
-	return models.EthereumWithdrawResponse{TransactionID: tx.Hash().Hex()}, nil
-}
-
 func (c *EthereumClient) GetDecimals(ctx context.Context, tokenAddress address.EthereumAddress) (uint8, error) {
 	contract, err := contract.NewERC20Contract(c.ethClient, tokenAddress)
 	if err != nil {
@@ -413,20 +229,6 @@ func (c *EthereumClient) GetDecimals(ctx context.Context, tokenAddress address.E
 		return 0, fmt.Errorf("unexpected decimals type %T", decimalsResult[0])
 	}
 	return decimalsValue, nil
-}
-
-func (c *EthereumClient) GetLogs(ctx context.Context, startBlock big.Int, endBlock *big.Int) ([]types.Log, error) {
-	filter := ethereum.FilterQuery{
-		FromBlock: &startBlock,
-		ToBlock:   endBlock,
-	}
-
-	logs, err := c.ethClient.FilterLogs(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get logs: %w", err)
-	}
-
-	return logs, nil
 }
 
 // Close closes the RPC client connection

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -397,14 +396,14 @@ func insertNativeFreshnessObservation(
 	if err := fixture.db.First(&checkpoint, "id = ?", fixture.checkpoint.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	atomic := ledger.MustParseExactAmount(fixture.confirmedRaw)
+	atomic := testutil.MustParseExactAmount(fixture.confirmedRaw)
 	observation := models.EVMSweepBalanceObservation{
 		ID: uuid.New(), EVMSweepItemID: fixture.item.ID,
 		BlockchainID: fixture.asset.BlockchainID,
 		CheckpointID: checkpoint.ID, CheckpointVersion: checkpoint.Version,
 		ConfirmationPolicyID: fixture.policyID, ConfirmationPolicyVersion: 1,
 		BlockID: block.ID, BlockPosition: block.Position, BlockHash: *block.BlockHash,
-		SourceAddress: fixture.item.SourceAddress, EIP155ChainID: models.EIP155Fence(8453),
+		SourceAddress: fixture.item.SourceAddress, EIP155ChainID: eip155Fence(8453),
 		Provider: "freshness-rpc", ConfirmedEffectsBalanceAtomic: atomic,
 		NodeBalanceAtomic: atomic, ObservedAt: observedAt.UTC().Truncate(time.Microsecond),
 	}

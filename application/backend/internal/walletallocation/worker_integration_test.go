@@ -287,7 +287,7 @@ func TestWorkerCompletesAllocationWithLeaseAndOutbox(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	now := databaseTime(time.Now())
 	jobID := fixture.seedJob(t, "test_address", 3, now)
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "worker-complete"
 	worker, _ := newFixtureWorker(t, fixture, "test_address", config, managerCreate(fixture.manager))
 	processed, err := worker.RunOnce(context.Background())
@@ -402,7 +402,7 @@ func TestWorkerRecoversExpiredLeaseAfterWalletInsert(t *testing.T) {
 		t.Fatalf("expire crashed lease: %v", err)
 	}
 
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "replacement-replica"
 	worker, _ := newFixtureWorker(t, fixture, "test_address", config, managerCreate(fixture.manager))
 	processed, err := worker.RunOnce(context.Background())
@@ -494,7 +494,7 @@ func TestWorkerSchedulesDeterministicRetryThenFailsTerminally(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	now := databaseTime(time.Now())
 	jobID := fixture.seedJob(t, "test_address", 2, now)
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "retry-worker"
 	config.RetryBaseDelay = 7 * time.Second
 	config.RetryMaximumDelay = time.Minute
@@ -549,7 +549,7 @@ func TestWorkerFailsClosedOnAddressTypeMismatch(t *testing.T) {
 	fixture := newWorkerFixture(t)
 	now := databaseTime(time.Now())
 	jobID := fixture.seedJob(t, "p2pkh", 3, now)
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "address-type-worker"
 	var createCalls int
 	worker, _ := newFixtureWorker(t, fixture, "p2tr", config, func(context.Context, uuid.UUID) (string, error) {
@@ -597,7 +597,7 @@ func TestWorkerLeavesDisabledNetworkJobQueued(t *testing.T) {
 	if err := fixture.db.Omit(clause.Associations).Create(&job).Error; err != nil {
 		t.Fatalf("seed disabled network job: %v", err)
 	}
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "enabled-network-only"
 	worker, _ := newFixtureWorker(t, fixture, "test_address", config, managerCreate(fixture.manager))
 	processed, err := worker.RunOnce(context.Background())
@@ -624,7 +624,7 @@ func TestCompletionRevalidatesPinnedAssetAndRecoversWhenRestored(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("quarantine requested asset: %v", err)
 	}
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "asset-revalidation-worker"
 	worker, _ := newFixtureWorker(t, fixture, "test_address", config, managerCreate(fixture.manager))
 	processed, err := worker.RunOnce(context.Background())
@@ -731,7 +731,7 @@ func TestCompletionBlocksUnimplementedAssetAccountActivation(t *testing.T) {
 			now := databaseTime(time.Now())
 			jobID := fixture.seedJob(t, "test_address", 3, now)
 			fixture.seedRequestedAsset(t, jobID, standard)
-			config := DefaultConfig()
+			config := defaultConfig()
 			config.WorkerID = "asset-account-gate-" + string(standard)
 			worker, _ := newFixtureWorker(t, fixture, "test_address", config, managerCreate(fixture.manager))
 			processed, err := worker.RunOnce(context.Background())
@@ -765,7 +765,7 @@ func TestWorkerFinalizesExpiredExhaustedLeaseWithoutAnotherAttempt(t *testing.T)
 	}).Error; err != nil {
 		t.Fatalf("seed expired final lease: %v", err)
 	}
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "lease-reaper"
 	var createCalls int
 	worker, _ := newFixtureWorker(t, fixture, "test_address", config, func(context.Context, uuid.UUID) (string, error) {
@@ -787,7 +787,7 @@ func TestWorkerFinalizesExpiredExhaustedLeaseWithoutAnotherAttempt(t *testing.T)
 }
 
 func TestConfigRegistryAndRetryBounds(t *testing.T) {
-	config := DefaultConfig()
+	config := defaultConfig()
 	config.WorkerID = "bounds-worker"
 	networkA, networkB := uuid.New(), uuid.New()
 	a, _ := NewManagerAllocator(networkA, "a", func(context.Context, uuid.UUID) (string, error) { return "a", nil })
@@ -865,5 +865,17 @@ func assertEventTypes(t *testing.T, db *gorm.DB, walletID uuid.UUID, want ...str
 		if count != 0 {
 			t.Fatalf("outbox event types = %v, want %v (difference %s=%d)", got, want, eventType, count)
 		}
+	}
+}
+
+func defaultConfig() Config {
+	return Config{
+		Enabled:           true,
+		LeaseDuration:     DefaultLeaseDuration,
+		HeartbeatPeriod:   DefaultHeartbeatPeriod,
+		PollPeriod:        DefaultPollPeriod,
+		RetryBaseDelay:    DefaultRetryBaseDelay,
+		RetryMaximumDelay: DefaultRetryMaximumDelay,
+		AttemptTimeout:    DefaultAttemptTimeout,
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -68,7 +69,7 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 	if request.CheckpointID == uuid.Nil {
 		return result, errors.New("clear halt requires a checkpoint id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("clear halt requires both an operator and a reason")
 	}
 
@@ -122,30 +123,21 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 			return fmt.Errorf("%w: %s", ErrNotHalted, request.CheckpointID)
 		}
 
-		auditID := uuid.New()
 		// Same transaction as the clear: evidence that can be lost while the
 		// effect survives is not evidence.
-		recorded := tx.Exec(`
-			INSERT INTO audit_events (
-				id, actor_type, actor_id, action, target_type, target_id,
-				before_state, after_state, metadata, occurred_at
-			) VALUES (
-				?, 'admin_user', ?, 'chain_sync_checkpoint.clear_halt',
-				'chain_sync_checkpoint', ?,
-				jsonb_build_object(
-					'halted_at', ?::timestamptz,
-					'halt_reason', ?::text,
-					'last_error', ?::text
-				),
-				jsonb_build_object('halted_at', NULL, 'halt_reason', NULL, 'last_error', NULL),
-				jsonb_build_object('reason', ?::text, 'blockchain_id', ?::text),
-				clock_timestamp()
-			)
-		`, auditID, request.Operator, request.CheckpointID.String(),
-			current.HaltedAt, current.HaltReason, current.LastError,
-			request.Reason, current.BlockchainID.String())
-		if recorded.Error != nil {
-			return fmt.Errorf("record audit event: %w", recorded.Error)
+		auditID, err := recordAuditTx(tx, auditEntry{
+			Operator:   request.Operator,
+			Action:     "chain_sync_checkpoint.clear_halt",
+			TargetType: "chain_sync_checkpoint",
+			TargetID:   request.CheckpointID.String(),
+			Before: map[string]any{
+				"halted_at": current.HaltedAt, "halt_reason": current.HaltReason, "last_error": current.LastError,
+			},
+			After:    map[string]any{"halted_at": nil, "halt_reason": nil, "last_error": nil},
+			Metadata: map[string]any{"reason": request.Reason, "blockchain_id": current.BlockchainID.String()},
+		})
+		if err != nil {
+			return err
 		}
 
 		result = ClearHaltResult{
@@ -169,15 +161,4 @@ func derefString(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-func trimmed(value string) string {
-	start, end := 0, len(value)
-	for start < end && (value[start] == ' ' || value[start] == '\t' || value[start] == '\n') {
-		start++
-	}
-	for end > start && (value[end-1] == ' ' || value[end-1] == '\t' || value[end-1] == '\n') {
-		end--
-	}
-	return value[start:end]
 }

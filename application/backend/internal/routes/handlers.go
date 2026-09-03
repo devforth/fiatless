@@ -10,7 +10,6 @@ import (
 	"fiatless/pkg/utils"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 )
 
 // ToTokenResponse maps a token model to the wire response shape shared by every
@@ -73,19 +72,4 @@ func RespondValidateAddress(w http.ResponseWriter, body *ValidateAddressRequestB
 		return utils.RespondWithJSON(w, http.StatusOK, ValidateAddressResponse{Valid: false, Error: "invalid address"})
 	}
 	return utils.RespondWithJSON(w, http.StatusOK, ValidateAddressResponse{Valid: true})
-}
-
-// ValidateAmount rejects non-positive, over-precision, or absurdly large amounts
-// before they reach money math. The exponent bounds keep every realistic amount
-// while capping pathological input such as scientific-notation blowups
-// ("1e100000") that decimal.NewFromString accepts but which explode on conversion
-// to a big integer.
-func ValidateAmount(amount decimal.Decimal) error {
-	if amount.LessThanOrEqual(decimal.Zero) {
-		return apperr.E(apperr.Invalid, "amount must be greater than 0", nil)
-	}
-	if amount.Exponent() < -18 || amount.Exponent() > 30 {
-		return apperr.E(apperr.Invalid, "amount out of range", nil)
-	}
-	return nil
 }

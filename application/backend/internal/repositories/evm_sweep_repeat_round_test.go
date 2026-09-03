@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -346,12 +347,12 @@ func newSecondRoundNativePlan(
 		Outcome:              models.EVMSweepNativePlanOutcomeTransfer,
 		SourceAddress:        strings.ToLower(*fixture.wallet.Address),
 		DestinationAddress:   sweepTreasuryAddress,
-		EIP155ChainID:        models.EIP155Fence(8453),
+		EIP155ChainID:        eip155Fence(8453),
 		SweepPolicyDigest:    fixture.session.SweepPolicyDigest,
 		// ceiling = retain + maximum fee + amount, which the schema checks.
-		BalanceCeilingAtomic:     ledger.MustParseExactAmount("100000000000000000"),
-		MinimumSweepAmountAtomic: ledger.MustParseExactAmount("10000000000000000"),
-		RetainAmountAtomic:       ledger.MustParseExactAmount("10000000000000000"),
+		BalanceCeilingAtomic:     testutil.MustParseExactAmount("100000000000000000"),
+		MinimumSweepAmountAtomic: testutil.MustParseExactAmount("10000000000000000"),
+		RetainAmountAtomic:       testutil.MustParseExactAmount("10000000000000000"),
 		FeePolicy:                "normal", FeeMode: models.EVMSweepFeeModeLegacy,
 		FeePolicyDigest:          "sha256:" + strings.Repeat("a", 64),
 		FeeProvider:              "primary-rpc",
@@ -359,11 +360,11 @@ func newSecondRoundNativePlan(
 		FeeObservedBlockHash:     strings.ToLower(*block.BlockHash),
 		FeeObservedBaseFeeAtomic: ledger.ExactAmount{},
 		GasLimit:                 21000,
-		LegacyGasPriceAtomic:     ledger.MustParseExactAmount("1000000000"),
+		LegacyGasPriceAtomic:     testutil.MustParseExactAmount("1000000000"),
 		MaxPriorityFeeAtomic:     ledger.ExactAmount{},
 		MaxFeePerGasAtomic:       ledger.ExactAmount{},
-		MaximumFeeAtomic:         ledger.MustParseExactAmount(sweepRoundFeeAtomic),
-		AmountAtomic:             ledger.MustParseExactAmount(sweepRoundTwoPrincipalAtomic),
+		MaximumFeeAtomic:         testutil.MustParseExactAmount(sweepRoundFeeAtomic),
+		AmountAtomic:             testutil.MustParseExactAmount(sweepRoundTwoPrincipalAtomic),
 		PlanGeneration:           1,
 		FeeQuoteStartedAt:        &quoteStartedAt,
 		PlannedAt:                plannedAt,

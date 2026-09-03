@@ -132,28 +132,14 @@ func TestValidateEVMFamiliesAndChecksumPolicies(t *testing.T) {
 		t.Fatalf("checksum-required lowercase error = %v, want ErrInvalidChecksum", err)
 	}
 
-	compat := strict
-	compat.EVMChecksumPolicy = EVMChecksumWhenMixed
-	for _, input := range []string{evmLower, "0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED", evmChecksummed} {
-		compat.Address = input
-		got, err := Validate(compat)
-		if err != nil {
-			t.Fatalf("compatibility Validate(%q) error = %v", input, err)
-		}
-		if got.CanonicalAddress != evmChecksummed {
-			t.Fatalf("compatibility Validate(%q) address = %q, want %q", input, got.CanonicalAddress, evmChecksummed)
-		}
-	}
-
-	compat.Address = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAED"
-	if _, err := Validate(compat); !errors.Is(err, ErrInvalidChecksum) || !errors.Is(err, ErrInvalidAddress) {
+	strict.Address = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAED"
+	if _, err := Validate(strict); !errors.Is(err, ErrInvalidChecksum) || !errors.Is(err, ErrInvalidAddress) {
 		t.Fatalf("invalid mixed checksum error = %v, want ErrInvalidChecksum and ErrInvalidAddress", err)
 	}
 }
 
 func TestValidateEVMRequiresStrictTwentyByteHex(t *testing.T) {
 	config := baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, "")
-	config.EVMChecksumPolicy = EVMChecksumWhenMixed
 	invalid := []string{
 		"",
 		" " + evmChecksummed,
@@ -290,12 +276,6 @@ func TestValidateXRPLClassicAddressAndDestinationTag(t *testing.T) {
 		}
 	}
 
-	config.Tag = nil
-	config.RequireXRPLDestinationTag = true
-	if _, err := Validate(config); !errors.Is(err, ErrTagRequired) {
-		t.Fatalf("required tag error = %v, want ErrTagRequired", err)
-	}
-	config.RequireXRPLDestinationTag = false
 	for _, tag := range []int64{-1, int64(math.MaxUint32) + 1} {
 		config.Tag = &tag
 		_, err := Validate(config)
@@ -400,21 +380,6 @@ func TestValidateRejectsUnknownOrMismatchedChainConfiguration(t *testing.T) {
 		{"TRON devnet", baseConfig("tron", "DEVNET", models.AssetStandardNative, models.WithdrawalDestinationAddress, tronUSDT), ErrInvalidConfiguration},
 		{"unknown asset standard", baseConfig("ethereum", models.EthereumMainnet, "evm_erc721", models.WithdrawalDestinationAddress, evmChecksummed), ErrInvalidConfiguration},
 		{"empty destination type", baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardNative, "", evmChecksummed), ErrDestinationType},
-		{"unsupported EVM checksum policy", func() Config {
-			c := baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, evmChecksummed)
-			c.EVMChecksumPolicy = 99
-			return c
-		}(), ErrInvalidConfiguration},
-		{"EVM policy on TRON", func() Config {
-			c := baseConfig("tron", models.TronMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, tronUSDT)
-			c.EVMChecksumPolicy = EVMChecksumWhenMixed
-			return c
-		}(), ErrInvalidConfiguration},
-		{"XRPL tag policy on EVM", func() Config {
-			c := baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, evmChecksummed)
-			c.RequireXRPLDestinationTag = true
-			return c
-		}(), ErrInvalidConfiguration},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

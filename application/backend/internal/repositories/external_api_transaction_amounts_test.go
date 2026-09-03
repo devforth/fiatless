@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
@@ -252,7 +251,7 @@ func seedAmountsEffectOfKind(
 	}).Error; err != nil {
 		t.Fatalf("seed chain event: %v", err)
 	}
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	if err := db.Omit(clause.Associations).Create(&models.ChainEffect{
 		ID: uuid.New(), BlockchainID: blockchainID, EventID: eventID,
 		EffectKey: "amounts:" + key + ":0", EffectIndex: 0,

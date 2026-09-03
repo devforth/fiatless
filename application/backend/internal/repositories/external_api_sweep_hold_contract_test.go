@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -18,7 +17,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		t, db, defaultExternalProjectID, fixture.BlockchainID, fixture.NativeAssetID,
 	)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	creditOutboundAccount(t, db, account, ledger.MustParseExactAmount("10"))
+	creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
 
 	// Migration tests prove the real union view and reservation lifecycle. This
 	// isolated replacement keeps this package-boundary test about the Go query

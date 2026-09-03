@@ -28,18 +28,6 @@ const (
 	AddressTypeXRPLClassic   AddressType = "xrpl_classic"
 )
 
-// EVMChecksumPolicy controls how EIP-55 casing is enforced. The zero value is
-// deliberately the safer checksum-required policy.
-type EVMChecksumPolicy uint8
-
-const (
-	// EVMChecksumRequired accepts only the exact EIP-55 representation.
-	EVMChecksumRequired EVMChecksumPolicy = iota
-	// EVMChecksumWhenMixed permits wholly lowercase or uppercase input, but any
-	// mixed-case input must carry a valid EIP-55 checksum.
-	EVMChecksumWhenMixed
-)
-
 var (
 	ErrInvalidConfiguration = errors.New("invalid withdrawal destination configuration")
 	ErrUnsupportedChain     = errors.New("unsupported withdrawal destination chain")
@@ -51,7 +39,6 @@ var (
 	ErrAssetNotAllowed      = errors.New("asset standard is not allowed on this chain")
 	ErrDestinationType      = errors.New("destination type is not allowed for this asset")
 	ErrTagNotAllowed        = errors.New("destination tag is not allowed for this chain")
-	ErrTagRequired          = errors.New("destination tag is required")
 	ErrInvalidTag           = errors.New("invalid destination tag")
 	ErrMemoNotAllowed       = errors.New("destination memo is not supported")
 )
@@ -70,19 +57,17 @@ func allZero(value []byte) bool {
 // and DestinationType come from the selected asset and request respectively.
 //
 // Ethereum, BSC, and strict evm-<positive-int64> dynamic chain codes share the
-// EVM codec. EVMChecksumPolicy defaults to checksum-required. Memo is carried
+// EVM codec. Memo is carried
 // so v1 can reject it fail-closed until a chain worker implements its exact
 // byte encoding and signing semantics.
 type Config struct {
-	ChainCode                 string
-	Network                   models.BlockchainNetwork
-	AssetStandard             models.AssetStandard
-	DestinationType           models.WithdrawalDestinationType
-	Address                   string
-	Tag                       *int64
-	Memo                      *string
-	EVMChecksumPolicy         EVMChecksumPolicy
-	RequireXRPLDestinationTag bool
+	ChainCode       string
+	Network         models.BlockchainNetwork
+	AssetStandard   models.AssetStandard
+	DestinationType models.WithdrawalDestinationType
+	Address         string
+	Tag             *int64
+	Memo            *string
 }
 
 // Result is the canonical signer input. Tag and Memo, when supported, are
@@ -126,9 +111,6 @@ func Validate(config Config) (Result, error) {
 		return Result{}, ErrTagNotAllowed
 	}
 	if chainFamily == familyXRPL {
-		if config.Tag == nil && config.RequireXRPLDestinationTag {
-			return Result{}, ErrTagRequired
-		}
 		if config.Tag != nil && (*config.Tag < 0 || *config.Tag > math.MaxUint32) {
 			return Result{}, fmt.Errorf("%w: expected an unsigned 32-bit integer", ErrInvalidTag)
 		}
@@ -142,7 +124,7 @@ func Validate(config Config) (Result, error) {
 	case familyBitcoin:
 		canonical, kind, err = validateBitcoin(config.Address, models.BitcoinNetwork(config.Network))
 	case familyEVM:
-		canonical, err = validateEVM(config.Address, config.EVMChecksumPolicy)
+		canonical, err = validateEVM(config.Address)
 		kind = AddressTypeEVMHex
 	case familyTron:
 		canonical, err = validateTron(config.Address)
@@ -178,16 +160,6 @@ func validateConfig(config Config) (family, error) {
 	}
 	if !config.DestinationType.Valid() {
 		return 0, fmt.Errorf("%w: %q", ErrDestinationType, config.DestinationType)
-	}
-	if config.RequireXRPLDestinationTag && chainFamily != familyXRPL {
-		return 0, fmt.Errorf("%w: XRPL tag policy configured for %q", ErrInvalidConfiguration, config.ChainCode)
-	}
-	if chainFamily == familyEVM {
-		if config.EVMChecksumPolicy != EVMChecksumRequired && config.EVMChecksumPolicy != EVMChecksumWhenMixed {
-			return 0, fmt.Errorf("%w: unsupported EVM checksum policy %d", ErrInvalidConfiguration, config.EVMChecksumPolicy)
-		}
-	} else if config.EVMChecksumPolicy != EVMChecksumRequired {
-		return 0, fmt.Errorf("%w: EVM checksum policy configured for %q", ErrInvalidConfiguration, config.ChainCode)
 	}
 	if err := validateNetwork(config.ChainCode, chainFamily, config.Network); err != nil {
 		return 0, err

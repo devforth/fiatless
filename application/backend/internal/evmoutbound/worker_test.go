@@ -101,7 +101,7 @@ func testOutboundPolicy() NetworkPolicy {
 
 func nativeWorker(t *testing.T, fixture preparationFixture, node NodeRPC) *Worker {
 	t.Helper()
-	worker, err := NewWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
+	worker, err := newWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
 		map[uuid.UUID]Network{
 			fixture.blockchainID: {
 				Provider: preparationProviderID,
@@ -146,13 +146,13 @@ func TestWorkerProcessNextBroadcastsNativeWithdrawal(t *testing.T) {
 	if len(node.sent) != 1 {
 		t.Fatalf("node broadcasts = %d, want 1", len(node.sent))
 	}
-	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("signed intents = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.EVMNonceAllocation{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &EVMNonceAllocation{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("nonce allocations = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID); got != 1 {
 		t.Fatalf("accepted broadcast attempts = %d, want 1", got)
 	}
 }
@@ -173,7 +173,7 @@ func TestWorkerProcessNextDoesNotClaimUnwiredNetwork(t *testing.T) {
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
 	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
-	worker, err := NewWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
+	worker, err := newWorker(fixture.store, "evm-outbound-worker", 2*time.Minute, time.Second,
 		map[uuid.UUID]Network{
 			uuid.New(): {
 				Provider: preparationProviderID,
@@ -277,10 +277,23 @@ func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing
 	if len(node.sent) != 1 {
 		t.Fatalf("send attempts = %d, want 1", len(node.sent))
 	}
-	if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("signed intents = %d, want 1 (evidence must survive a failed send)", got)
 	}
-	if got := count(t, fixture, &models.OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation cases = %d, want 1", got)
 	}
+}
+
+// newWorker composes a worker from the lease/retry pair the tests have always
+// used; production composes through NewWorkerWithConfig.
+func newWorker(store *Store, owner string, leaseDuration, retryDelay time.Duration, networks map[uuid.UUID]Network) (*Worker, error) {
+	observationTimeout := defaultOutboundObservationTimeout
+	if halfLease := leaseDuration / 2; halfLease < observationTimeout {
+		observationTimeout = halfLease
+	}
+	return NewWorkerWithConfig(store, WorkerConfig{
+		Owner: owner, LeaseDuration: leaseDuration, ObservationTimeout: observationTimeout,
+		BroadcastTimeout: defaultOutboundBroadcastTimeout, RetryDelay: retryDelay,
+	}, networks)
 }

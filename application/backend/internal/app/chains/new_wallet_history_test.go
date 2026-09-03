@@ -79,7 +79,15 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 				t.Fatalf("compose the allocator registry: %v", err)
 			}
 			worker, err := walletallocation.NewWorker(
-				store, registry, walletallocation.DefaultConfig())
+				store, registry, walletallocation.Config{
+					Enabled:           true,
+					LeaseDuration:     walletallocation.DefaultLeaseDuration,
+					HeartbeatPeriod:   walletallocation.DefaultHeartbeatPeriod,
+					PollPeriod:        walletallocation.DefaultPollPeriod,
+					RetryBaseDelay:    walletallocation.DefaultRetryBaseDelay,
+					RetryMaximumDelay: walletallocation.DefaultRetryMaximumDelay,
+					AttemptTimeout:    walletallocation.DefaultAttemptTimeout,
+				})
 			if err != nil {
 				t.Fatalf("compose the allocation worker: %v", err)
 			}

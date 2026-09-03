@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -174,7 +174,7 @@ func seedProjectionFailureBalance(
 	if err := fixture.db.Omit(clause.Associations).Create(&audit).Error; err != nil {
 		t.Fatalf("seed projection failure audit: %v", err)
 	}
-	amount := ledger.MustParseExactAmount("1")
+	amount := testutil.MustParseExactAmount("1")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		ProjectID: projectID, BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID,

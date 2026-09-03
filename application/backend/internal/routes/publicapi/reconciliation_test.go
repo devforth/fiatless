@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -31,11 +31,11 @@ func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 		Amounts: []repositories.ExternalTransactionAmountRecord{
 			{
 				ChainTransactionID: transactionID, ChainAssetID: tokenAssetID,
-				Amount: ledger.MustParseExactAmount("100.123456"),
+				Amount: testutil.MustParseExactAmount("100.123456"),
 			},
 			{
 				ChainTransactionID: transactionID, ChainAssetID: nativeAssetID,
-				Amount: ledger.MustParseExactAmount("-0.000021"),
+				Amount: testutil.MustParseExactAmount("-0.000021"),
 			},
 		},
 		ConfirmationMode: models.ConfirmationPolicyModeCount, EffectivePolicyID: uuid.New(),

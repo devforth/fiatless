@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -193,7 +193,7 @@ func seedCanonicalSettlementFixture(
 	}
 	createModel(t, broadcast.db, &block)
 
-	fee := ledger.MustParseExactAmount(settlementFeeAmount)
+	fee := testutil.MustParseExactAmount(settlementFeeAmount)
 	current, remaining := int64(0), int64(1)
 	progress := int16(0)
 	processed := position - 1
@@ -258,7 +258,7 @@ func seedCanonicalSettlementEvents(
 			EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 		}
 		createModel(t, broadcast.db, &event)
-		principal := ledger.MustParseExactAmount(broadcast.prepared.PrincipalAmount)
+		principal := testutil.MustParseExactAmount(broadcast.prepared.PrincipalAmount)
 		effects := []models.ChainEffect{
 			{
 				ID: uuid.New(), BlockchainID: transaction.BlockchainID, EventID: event.ID,
@@ -290,7 +290,7 @@ func seedCanonicalSettlementEvents(
 			EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 		}
 		createModel(t, broadcast.db, &event)
-		fee := ledger.MustParseExactAmount(settlementFeeAmount)
+		fee := testutil.MustParseExactAmount(settlementFeeAmount)
 		effect := models.ChainEffect{
 			ID: uuid.New(), BlockchainID: transaction.BlockchainID, EventID: event.ID,
 			EffectKey: "payer:" + testSignerAddress, EffectIndex: 0,
@@ -352,9 +352,9 @@ func assertCanonicalSettlementState(
 		}
 	}
 	var gotConsumed, gotReleased, gotPostings int64
-	fixture.broadcast.db.Model(&models.WithdrawalReservation{}).
+	fixture.broadcast.db.Model(&WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'consumed'", withdrawal.ID).Count(&gotConsumed)
-	fixture.broadcast.db.Model(&models.WithdrawalReservation{}).
+	fixture.broadcast.db.Model(&WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'released'", withdrawal.ID).Count(&gotReleased)
 	fixture.broadcast.db.Model(&models.ProjectAssetPosting{}).
 		Where("withdrawal_id = ? AND source_type = 'withdrawal_settlement'", withdrawal.ID).Count(&gotPostings)

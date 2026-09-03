@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -31,8 +31,8 @@ func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *test
 		withdrawalAmount, withdrawalFence, withdrawalOwner,
 	)
 
-	balance := ledger.MustParseExactAmount(accountBalance)
-	withdrawalHold := ledger.MustParseExactAmount(withdrawalAmount)
+	balance := testutil.MustParseExactAmount(accountBalance)
+	withdrawalHold := testutil.MustParseExactAmount(withdrawalAmount)
 	jointHold, err := withdrawalHold.Add(fixture.reservation.Amount)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *test
 	}
 
 	var withdrawalCount, sweepCount int64
-	if err := fixture.db.Model(&models.WithdrawalReservation{}).
+	if err := fixture.db.Model(&WithdrawalReservation{}).
 		Where("project_asset_account_id = ? AND status = 'active'", fixture.account.ID).
 		Count(&withdrawalCount).Error; err != nil {
 		t.Fatalf("count active withdrawal holds: %v", err)
@@ -228,8 +228,8 @@ func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *test
 	`, fixture.account.ID, fixture.account.ID).Scan(&totals).Error; err != nil {
 		t.Fatalf("load final mixed-solvency totals: %v", err)
 	}
-	posted := ledger.MustParseExactAmount(totals.Posted)
-	held := ledger.MustParseExactAmount(totals.Held)
+	posted := testutil.MustParseExactAmount(totals.Posted)
+	held := testutil.MustParseExactAmount(totals.Held)
 	if posted.Cmp(balance) != 0 || held.Cmp(posted) > 0 {
 		t.Fatalf("final active holds %s exceed posted balance %s", held, posted)
 	}

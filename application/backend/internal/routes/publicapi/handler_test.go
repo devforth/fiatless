@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -282,7 +283,7 @@ func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
 			store := &fakePublicAPIStore{
 				wallet:      &repositories.DepositWalletRecord{ID: resourceID, ProjectID: projectID, NetworkID: networkID, ExternalID: "order-1", CreatedAt: now, UpdatedAt: now},
 				transaction: &repositories.ExternalTransactionRecord{ID: resourceID, NetworkID: networkID, TxHash: "hash", EffectivePolicyID: uuid.New(), ConfirmationCalculatedAt: now, CreatedAt: now, UpdatedAt: now},
-				withdrawal:  &repositories.WithdrawalRecord{ID: resourceID, ProjectID: projectID, NetworkID: networkID, AssetID: assetID, Amount: ledger.MustParseExactAmount("1.25"), CreatedAt: now, UpdatedAt: now},
+				withdrawal:  &repositories.WithdrawalRecord{ID: resourceID, ProjectID: projectID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"), CreatedAt: now, UpdatedAt: now},
 				stored:      queuedStoredResponse(resourceID, false),
 				withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
 					ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet), AssetStandard: models.AssetStandardNative,
@@ -325,15 +326,15 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{
 		{
 			NetworkID: networkID, ChainAssetID: assetA,
-			Confirmed: ledger.MustParseExactAmount("90071992547409931234567890.123456789"),
-			Held:      ledger.MustParseExactAmount("0.000000001"),
-			Available: ledger.MustParseExactAmount("90071992547409931234567890.123456788"),
+			Confirmed: testutil.MustParseExactAmount("90071992547409931234567890.123456789"),
+			Held:      testutil.MustParseExactAmount("0.000000001"),
+			Available: testutil.MustParseExactAmount("90071992547409931234567890.123456788"),
 		},
 		{
 			NetworkID: networkID, ChainAssetID: assetB,
-			Confirmed: ledger.MustParseExactAmount("-2.5"),
-			Held:      ledger.MustParseExactAmount("0"),
-			Available: ledger.MustParseExactAmount("-2.5"),
+			Confirmed: testutil.MustParseExactAmount("-2.5"),
+			Held:      testutil.MustParseExactAmount("0"),
+			Available: testutil.MustParseExactAmount("-2.5"),
 		},
 	}}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
@@ -449,7 +450,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 	transactionID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
 	policyID := uuid.MustParse("60000000-0000-0000-0000-000000000006")
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
-	fee := ledger.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
+	fee := testutil.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
 
 	t.Run("count snapshot", func(t *testing.T) {
 		current, required, remaining := int64(5), int64(19), int64(14)
@@ -514,7 +515,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 	})
 
 	t.Run("withdrawal amount and linked confirmation", func(t *testing.T) {
-		amount := ledger.MustParseExactAmount("99999999999999999999.00000000000000000001")
+		amount := testutil.MustParseExactAmount("99999999999999999999.00000000000000000001")
 		linked := repositories.ExternalTransactionRecord{
 			ID: transactionID, NetworkID: networkID, TxHash: "linked", State: models.ChainTransactionStateDetected,
 			ConfirmationMode: models.ConfirmationPolicyModeCount, EffectivePolicyID: policyID,
@@ -575,7 +576,7 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 		completedAt := now.Add(time.Minute)
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 			ID: resourceID, ProjectID: projectID, NetworkID: networkID, AssetID: uuid.New(),
-			Amount: ledger.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: "destination",
+			Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: "destination",
 			DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusFailed,
 			FailureMessage: &rawFailure,
 			Failure: &repositories.ExternalFailure{

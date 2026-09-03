@@ -8,6 +8,7 @@ import (
 
 	"fiatless/internal/chainsync/evm/provisioning"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -70,7 +71,7 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 		if snapshot.Assets.Revision != 1 {
 			t.Fatalf("allowlist revision = %d, want 1", snapshot.Assets.Revision)
 		}
-		wantAsset := provisioning.DeriveCanonicalAssetID(network.BlockchainID, "native")
+		wantAsset := chainprovisioning.DeriveCanonicalAssetID(network.BlockchainID, "native")
 		if snapshot.Assets.Native.ChainAssetID != wantAsset {
 			t.Fatalf("native asset id = %s, want deterministic %s", snapshot.Assets.Native.ChainAssetID, wantAsset)
 		}

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -13,7 +13,7 @@ import (
 func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) {
 	record := WithdrawalRecord{
 		ID: uuid.New(), NetworkID: uuid.New(), AssetID: uuid.New(),
-		Amount:             ledger.MustParseExactAmount("1"),
+		Amount:             testutil.MustParseExactAmount("1"),
 		Status:             models.WithdrawalStatusConfirmed,
 		EffectiveStatus:    "operator_attention",
 		LastSettledStatus:  models.WithdrawalStatusConfirmed,

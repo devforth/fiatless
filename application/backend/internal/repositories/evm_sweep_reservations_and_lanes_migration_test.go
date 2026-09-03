@@ -195,7 +195,7 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		fixture := newMigration25NativeFixture(t, "1")
 		wrongAmount := fixture.reservation
 		wrongAmount.ID, wrongAmount.ReservationToken = uuid.New(), uuid.New()
-		wrongAmount.Amount = ledger.MustParseExactAmount("0.000022")
+		wrongAmount.Amount = testutil.MustParseExactAmount("0.000022")
 		wrongAmount.RawAmount = wrongAmount.Amount.String()
 		err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
@@ -234,7 +234,7 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 		fixture := newMigration25ERC20Fixture(t, "1")
 		wrongAmount := fixture.reservation
 		wrongAmount.ID, wrongAmount.ReservationToken = uuid.New(), uuid.New()
-		wrongAmount.Amount = ledger.MustParseExactAmount("0.000000000000106")
+		wrongAmount.Amount = testutil.MustParseExactAmount("0.000000000000106")
 		wrongAmount.RawAmount = wrongAmount.Amount.String()
 		err := reserveMigration25(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
@@ -335,7 +335,7 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan := newValidERC20PlanForMigrationTest(base)
-		plan.AggregateMaximumFeeAtomic = ledger.MustParseExactAmount("42000")
+		plan.AggregateMaximumFeeAtomic = testutil.MustParseExactAmount("42000")
 		if err := base.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +344,7 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		account := createOutboundAccount(t, base.db, base.asset, base.asset.NativeAssetID)
-		creditOutboundAccount(t, base.db, account, ledger.MustParseExactAmount("1"))
+		creditOutboundAccount(t, base.db, account, testutil.MustParseExactAmount("1"))
 		amount, err := ledger.ExactAmountFromAtomic(
 			plan.AggregateMaximumFeeAtomic.Coefficient(), 18,
 		)
@@ -471,24 +471,24 @@ func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
 	)
 	fence := claimOutboundWithdrawal(t, fixture.db, withdrawal.ID, owner)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	nonceState := models.EVMAccountNonceState{
+	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.asset.BlockchainID,
 		Address:              "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		NextNonce:            ledger.MustParseExactAmount("7"),
-		ObservedPendingNonce: ledger.MustParseExactAmount("7"),
+		NextNonce:            testutil.MustParseExactAmount("7"),
+		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
 		ObservedAt:           now,
 		Metadata:             datatypes.JSON([]byte(`{"migration25":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
 		t.Fatal(err)
 	}
-	allocation := models.EVMNonceAllocation{
+	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID,
 		BlockchainID: fixture.asset.BlockchainID, Address: nonceState.Address,
 		WithdrawalID: withdrawal.ID, Generation: 1,
-		Nonce: ledger.MustParseExactAmount("0"), AllocationFencingToken: 1,
+		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: fence, AllocatedBy: owner,
-		Status:   models.EVMNonceAllocationStatusAllocated,
+		Status:   EVMNonceAllocationStatusAllocated,
 		Metadata: datatypes.JSON([]byte(`{"migration25":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&allocation).Error; err != nil {
@@ -686,7 +686,7 @@ func TestEVMSweepReservationMigration25GoOwnerRunsAsWriter(t *testing.T) {
 		account := createOutboundAccount(
 			t, fixture.db, fixture.asset, fixture.asset.NativeAssetID,
 		)
-		creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+		creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 		observation := observeNativePlanningBalance(
 			t, fixture, big.NewInt(1_500_000_000_000_000_000),
 		)
@@ -734,7 +734,7 @@ func TestEVMSweepReservationMigration25GoOwnerRunsAsWriter(t *testing.T) {
 		account := createOutboundAccount(
 			t, fixture.db, fixture.asset, fixture.asset.NativeAssetID,
 		)
-		creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+		creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 		observation := observeERC20PlanningBalances(
 			t, fixture, big.NewInt(2_000_000), big.NewInt(40_000),
 		)
@@ -784,7 +784,7 @@ func newMigration25NativeFixture(t *testing.T, credit string) migration25NativeF
 		t.Fatalf("seed migration 25 native plan: %v", err)
 	}
 	account := createOutboundAccount(t, base.db, base.asset, base.asset.NativeAssetID)
-	creditOutboundAccount(t, base.db, account, ledger.MustParseExactAmount(credit))
+	creditOutboundAccount(t, base.db, account, testutil.MustParseExactAmount(credit))
 	amount, err := ledger.ExactAmountFromAtomic(plan.MaximumFeeAtomic.Coefficient(), 18)
 	if err != nil {
 		t.Fatal(err)
@@ -821,7 +821,7 @@ func newMigration25ERC20Fixture(t *testing.T, credit string) migration25ERC20Fix
 		t.Fatalf("seed migration 25 ERC-20 transfer leg: %v", err)
 	}
 	account := createOutboundAccount(t, base.db, base.asset, base.asset.NativeAssetID)
-	creditOutboundAccount(t, base.db, account, ledger.MustParseExactAmount(credit))
+	creditOutboundAccount(t, base.db, account, testutil.MustParseExactAmount(credit))
 	amount, err := ledger.ExactAmountFromAtomic(
 		plan.AggregateMaximumFeeAtomic.Coefficient(), 18,
 	)
@@ -950,7 +950,7 @@ func seedMigration25WithdrawalHold(
 	asset outboundAssetFixture,
 	account models.ProjectAssetAccount,
 	amount, owner string,
-) (models.Withdrawal, models.WithdrawalReservation) {
+) (models.Withdrawal, WithdrawalReservation) {
 	t.Helper()
 	withdrawal := createOutboundWithdrawal(t, db, asset, account.ChainAssetID, amount)
 	fence := claimOutboundWithdrawal(t, db, withdrawal.ID, owner)

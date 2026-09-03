@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fiatless/internal/testutil"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifySignature(secret, signature, signedAt, body); err != nil {
+	if err := testutil.VerifyWebhookSignature(secret, signature, signedAt, body); err != nil {
 		t.Fatalf("a correctly signed body failed verification: %v", err)
 	}
 
@@ -95,14 +96,14 @@ func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 		body       []byte
 		want       error
 	}{
-		{"tampered body", secret, signature, signedAt, append(body, ' '), ErrSignatureMismatch},
-		{"wrong secret", "whsec_deadbeef", signature, signedAt, body, ErrSignatureMismatch},
-		{"garbage signature", secret, "t=1,w=300,v1=zz", signedAt, body, ErrSignatureMalformed},
-		{"missing digest", secret, "t=1700000000,w=300", signedAt, body, ErrSignatureMalformed},
-		{"missing window", secret, "t=1700000000,v1=" + strings.Repeat("ab", 32), signedAt, body, ErrSignatureMalformed},
+		{"tampered body", secret, signature, signedAt, append(body, ' '), testutil.ErrWebhookSignatureMismatch},
+		{"wrong secret", "whsec_deadbeef", signature, signedAt, body, testutil.ErrWebhookSignatureMismatch},
+		{"garbage signature", secret, "t=1,w=300,v1=zz", signedAt, body, testutil.ErrWebhookSignatureMalformed},
+		{"missing digest", secret, "t=1700000000,w=300", signedAt, body, testutil.ErrWebhookSignatureMalformed},
+		{"missing window", secret, "t=1700000000,v1=" + strings.Repeat("ab", 32), signedAt, body, testutil.ErrWebhookSignatureMalformed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := VerifySignature(
+			if err := testutil.VerifyWebhookSignature(
 				test.secret, test.signature, test.receivedAt, test.body,
 			); !errors.Is(err, test.want) {
 				t.Fatalf("verification error = %v, want %v", err, test.want)
@@ -145,12 +146,12 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 		{"delivered now", signedAt, nil},
 		{"inside the window", signedAt.Add(FreshnessWindow - time.Second), nil},
 		{"receiver clock is ahead", signedAt.Add(-FreshnessWindow + time.Second), nil},
-		{"replayed after the window", signedAt.Add(FreshnessWindow + time.Second), ErrSignatureExpired},
-		{"replayed hours later", signedAt.Add(6 * time.Hour), ErrSignatureExpired},
-		{"predated far ahead", signedAt.Add(-6 * time.Hour), ErrSignatureExpired},
+		{"replayed after the window", signedAt.Add(FreshnessWindow + time.Second), testutil.ErrWebhookSignatureExpired},
+		{"replayed hours later", signedAt.Add(6 * time.Hour), testutil.ErrWebhookSignatureExpired},
+		{"predated far ahead", signedAt.Add(-6 * time.Hour), testutil.ErrWebhookSignatureExpired},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := VerifySignature(secret, signature, test.receivedAt, body); !errors.Is(err, test.want) {
+			if err := testutil.VerifyWebhookSignature(secret, signature, test.receivedAt, body); !errors.Is(err, test.want) {
 				t.Fatalf("verification error = %v, want %v", err, test.want)
 			}
 		})
@@ -164,10 +165,10 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 		if stretched == signature {
 			t.Fatal("the window was not rewritten; the test proves nothing")
 		}
-		if err := VerifySignature(
+		if err := testutil.VerifyWebhookSignature(
 			secret, stretched, signedAt.Add(6*time.Hour), body,
-		); !errors.Is(err, ErrSignatureMismatch) {
-			t.Fatalf("stretched-window error = %v, want ErrSignatureMismatch", err)
+		); !errors.Is(err, testutil.ErrWebhookSignatureMismatch) {
+			t.Fatalf("stretched-window error = %v, want testutil.ErrWebhookSignatureMismatch", err)
 		}
 	})
 }
@@ -196,7 +197,7 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 		}
 		// Each attempt is signed at its own time, so each is fresh on arrival:
 		// a retry must not be mistaken for a replay.
-		if err := VerifySignature(secret, signature, attempt, body); err != nil {
+		if err := testutil.VerifyWebhookSignature(secret, signature, attempt, body); err != nil {
 			t.Fatalf("delivery attempt at %s failed verification: %v", attempt, err)
 		}
 		var envelope struct {
@@ -217,10 +218,10 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifySignature(
+	if err := testutil.VerifyWebhookSignature(
 		secret, stale, first.Add(FreshnessWindow+time.Second), body,
-	); !errors.Is(err, ErrSignatureExpired) {
-		t.Fatalf("replayed first attempt error = %v, want ErrSignatureExpired", err)
+	); !errors.Is(err, testutil.ErrWebhookSignatureExpired) {
+		t.Fatalf("replayed first attempt error = %v, want testutil.ErrWebhookSignatureExpired", err)
 	}
 }
 

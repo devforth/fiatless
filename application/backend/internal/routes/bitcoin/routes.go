@@ -8,7 +8,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
 	"fiatless/pkg/blockchains/bitcoin/address"
-	bitcoin_models "fiatless/pkg/blockchains/bitcoin/models"
 	bitcoin_wallet "fiatless/pkg/blockchains/bitcoin/wallet"
 	"fiatless/pkg/utils"
 	"net/http"
@@ -24,7 +23,6 @@ import (
 type walletManager interface {
 	GetMainWallet() (*bitcoin_wallet.BitcoinWallet, error)
 	GetAllAddresses() ([]address.BitcoinAddress, error)
-	Withdraw(to *address.BitcoinAddress, amount decimal.Decimal) (bitcoin_models.BitcoinWithdrawResponse, error)
 }
 
 // Handler serves the Bitcoin endpoints with explicitly injected dependencies.

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -586,7 +585,7 @@ func seedERC20ObservationEffect(
 	if err := fixture.db.Omit(clause.Associations).Create(&event).Error; err != nil {
 		t.Fatalf("create ERC-20 observation event: %v", err)
 	}
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	rawAtomic, err := exact.AtomicUnits(decimals)
 	if err != nil {
 		t.Fatalf("ERC-20 observation atomic amount: %v", err)

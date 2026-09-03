@@ -35,7 +35,7 @@ func TestWorkerReconcileNextResolvesExactObservedTransactionWithoutSend(t *testi
 	assertWorkerReconciliationState(
 		t, fixture, "resolved", observedReconciliationResolutionCode, "broadcast", fixture.prepared.TxHash,
 	)
-	if attempts := count(t, fixture.preparationFixture, &models.OutboundBroadcastAttempt{},
+	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
 		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 1 {
 		t.Fatalf("broadcast attempts after observed resolution = %d, want original attempt only", attempts)
 	}
@@ -56,7 +56,7 @@ func TestWorkerReconcileNextRebroadcastsOnlyExactPersistedBytes(t *testing.T) {
 		t, fixture, "resolved", reconciliationRebroadcastResolutionCode,
 		"broadcast", fixture.prepared.TxHash,
 	)
-	if attempts := count(t, fixture.preparationFixture, &models.OutboundBroadcastAttempt{},
+	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
 		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 2 {
 		t.Fatalf("broadcast attempts after exact rebroadcast = %d, want original plus reconciliation", attempts)
 	}
@@ -89,7 +89,7 @@ func TestWorkerReconcileNextDoesNotRebroadcastAfterCheckpointFence(t *testing.T)
 	if attemptCount != 0 {
 		t.Fatalf("checkpoint deferral consumed reconciliation budget: %d", attemptCount)
 	}
-	if attempts := count(t, fixture.preparationFixture, &models.OutboundBroadcastAttempt{},
+	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
 		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 2 {
 		t.Fatalf("checkpoint-fenced attempts = %d, want original plus preserved rebroadcast attempt", attempts)
 	}
@@ -142,7 +142,7 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 				t.Fatal("unclassified outcome reached network send")
 			}
 			assertWorkerRetryCode(t, fixture, test.wantCode)
-			if attempts := count(t, fixture.preparationFixture, &models.OutboundBroadcastAttempt{},
+			if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
 				"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 1 {
 				t.Fatalf("broadcast attempts after unclassified outcome = %d, want original only", attempts)
 			}
@@ -185,7 +185,7 @@ func TestWorkerReconcileNextPersistsAmbiguousExactRebroadcast(t *testing.T) {
 func TestWorkerReconcileNextDoesNotClaimUnwiredNetwork(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
 	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)}
-	worker, err := NewWorker(
+	worker, err := newWorker(
 		fixture.store, "evm-outbound-worker", 2*defaultOutboundBroadcastTimeout+defaultOutboundObservationTimeout,
 		0, map[uuid.UUID]Network{
 			uuid.New(): {

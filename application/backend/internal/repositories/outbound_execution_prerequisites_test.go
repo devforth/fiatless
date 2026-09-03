@@ -23,8 +23,8 @@ type outboundSettlementScenario struct {
 	principalAccount     models.ProjectAssetAccount
 	nativeAccount        models.ProjectAssetAccount
 	withdrawal           models.Withdrawal
-	principalReservation models.WithdrawalReservation
-	feeReservation       models.WithdrawalReservation
+	principalReservation WithdrawalReservation
+	feeReservation       WithdrawalReservation
 	transaction          models.ChainTransaction
 	block                models.ChainBlock
 	principalRawAtomic   string
@@ -194,7 +194,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 				t.Fatalf("settle exact principal and fee: %v", err)
 			}
 			var active int64
-			if err := db.Model(&models.WithdrawalReservation{}).
+			if err := db.Model(&WithdrawalReservation{}).
 				Where("withdrawal_id = ? AND status = 'active'", scenario.withdrawal.ID).
 				Count(&active).Error; err != nil {
 				t.Fatalf("count active holds: %v", err)
@@ -209,7 +209,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 			`, scenario.nativeAccount.ID).Row().Scan(&feeBalance); err != nil {
 				t.Fatalf("read native balance after fee settlement: %v", err)
 			}
-			want, err := ledger.MustParseExactAmount("10").Sub(scenario.fee)
+			want, err := testutil.MustParseExactAmount("10").Sub(scenario.fee)
 			if err != nil {
 				t.Fatalf("subtract settled fee: %v", err)
 			}
@@ -249,7 +249,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 				t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
 				test.fee, test.feeRaw, test.feeHold, true, test.transferEvidence, test.feeEvidence,
 			)
-			postingFee := ledger.MustParseExactAmount(test.postingFee)
+			postingFee := testutil.MustParseExactAmount(test.postingFee)
 			err := settleOutboundScenario(db, scenario, true, true,
 				scenario.nativeAccount, fixture.NativeAssetID, postingFee,
 			)
@@ -268,7 +268,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 		"0.000021", "21000000000000", "0.001", false, false, true,
 	)
 	now := time.Now().UTC()
-	if err := db.Model(&models.WithdrawalReservation{}).
+	if err := db.Model(&WithdrawalReservation{}).
 		Where("id = ?", scenario.principalReservation.ID).Updates(map[string]any{
 		"status":              models.WithdrawalReservationStatusReleased,
 		"release_reason_code": "protocol_execution_failed",
@@ -296,7 +296,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 	if feeCount != 1 || principalCount != 0 {
 		t.Fatalf("failed receipt postings fee/principal = %d/%d, want 1/0", feeCount, principalCount)
 	}
-	var principalReservation, feeReservation models.WithdrawalReservation
+	var principalReservation, feeReservation WithdrawalReservation
 	if err := db.First(&principalReservation, "id = ?", scenario.principalReservation.ID).Error; err != nil {
 		t.Fatalf("reload released principal reservation: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	now := time.Now().UTC()
 	createdAt := now.Add(-time.Hour)
 	nextAttemptAt := createdAt.Add(time.Minute)
-	amount := ledger.MustParseExactAmount("1")
+	amount := testutil.MustParseExactAmount("1")
 	withdrawal := models.Withdrawal{
 		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
@@ -391,23 +391,23 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("claim withdrawal with short live lease: %v", err)
 	}
 
-	nonceState := models.EVMAccountNonceState{
+	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		Address:              outboundSettlementSigner,
-		NextNonce:            ledger.MustParseExactAmount("7"),
-		ObservedPendingNonce: ledger.MustParseExactAmount("7"),
+		NextNonce:            testutil.MustParseExactAmount("7"),
+		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
 		ObservedAt:           now, Metadata: datatypes.JSON([]byte(`{}`)),
 	}
 	if err := db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
 		t.Fatalf("create expired-lease nonce state: %v", err)
 	}
-	allocation := models.EVMNonceAllocation{
+	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID,
 		BlockchainID: fixture.BlockchainID, Address: nonceState.Address,
 		WithdrawalID: withdrawal.ID, Generation: 1,
-		Nonce: ledger.MustParseExactAmount("0"), AllocationFencingToken: 1,
+		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: 1, AllocatedBy: owner,
-		Status:   models.EVMNonceAllocationStatusAllocated,
+		Status:   EVMNonceAllocationStatusAllocated,
 		Metadata: datatypes.JSON([]byte(`{}`)),
 	}
 	if err := db.Omit(clause.Associations).Create(&allocation).Error; err != nil {
@@ -415,11 +415,11 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	}
 	signedBytes := []byte{0x02, 0x01, 0x07}
 	digest := sha256.Sum256(signedBytes)
-	intent := models.SignedTransactionIntent{
+	intent := SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
 		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 1,
-		WithdrawalFencingToken: 1, Protocol: models.OutboundProtocolEVM,
+		WithdrawalFencingToken: 1, Protocol: OutboundProtocolEVM,
 		ProtocolIdentity:       datatypes.JSON([]byte(`{"nonce":"7","from_address":"` + outboundSettlementSigner + `"}`)),
 		EVMNonceAllocationID:   &allocation.ID,
 		TxHash:                 "0x" + strings.Repeat("d", 64),
@@ -434,23 +434,23 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("cross pre-broadcast lease boundary: %v", err)
 	}
 
-	initialAttempt := models.OutboundBroadcastAttempt{
+	initialAttempt := OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(), WithdrawalFencingToken: 1,
 		Provider: "evm-json-rpc", WorkerID: owner,
-		Status:      models.OutboundBroadcastAttemptStatusStarted,
+		Status:      OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{}`)), StartedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&initialAttempt).Error; err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("expired signing lease attempt error = %v, want DB-time rejection", err)
 	}
 
-	reconciliation := models.OutboundReconciliationCase{
+	reconciliation := OutboundReconciliationCase{
 		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
 		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
 		SignedTransactionIntentID: intent.ID, Generation: 1,
-		ReasonCode: "expired_lease_test", Status: models.OutboundReconciliationStatusPending,
+		ReasonCode: "expired_lease_test", Status: OutboundReconciliationStatusPending,
 		MaxAttempts: 20, NextAttemptAt: &nextAttemptAt,
 		SafeContext: datatypes.JSON([]byte(`{}`)), CreatedBy: owner,
 		CreatedAt: createdAt, UpdatedAt: createdAt,
@@ -459,7 +459,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("create expired-lease reconciliation case: %v", err)
 	}
 	if err := db.Table("outbound_reconciliation_cases").Where("id = ?", reconciliation.ID).Updates(map[string]any{
-		"status":        models.OutboundReconciliationStatusRunning,
+		"status":        OutboundReconciliationStatusRunning,
 		"attempt_count": 1, "next_attempt_at": nil, "last_attempt_at": leaseAcquiredAt,
 		"lease_owner": "expired-reconciler", "lease_acquired_at": leaseAcquiredAt,
 		"lease_expires_at": leaseExpiresAt, "lease_fencing_token": 1,
@@ -525,11 +525,11 @@ func seedOutboundSettlementScenario(
 	}
 
 	nativeAccount := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	creditOutboundAccount(t, db, nativeAccount, ledger.MustParseExactAmount("10"))
+	creditOutboundAccount(t, db, nativeAccount, testutil.MustParseExactAmount("10"))
 	principalAccount := nativeAccount
 	if principalAssetID != fixture.NativeAssetID {
 		principalAccount = createOutboundAccount(t, db, fixture, principalAssetID)
-		creditOutboundAccount(t, db, principalAccount, ledger.MustParseExactAmount("100"))
+		creditOutboundAccount(t, db, principalAccount, testutil.MustParseExactAmount("100"))
 	}
 	withdrawal := createOutboundWithdrawal(t, db, fixture, principalAssetID, principalAmount)
 	const owner = "evm-outbound-worker"
@@ -563,7 +563,7 @@ func seedOutboundSettlementScenario(
 		withdrawal: withdrawal, principalReservation: principalReservation,
 		feeReservation: feeReservation, transaction: transaction, block: block,
 		principalRawAtomic: principalRawAtomic,
-		fee:                ledger.MustParseExactAmount(feeAmount), feeRawAtomic: feeRawAtomic,
+		fee:                testutil.MustParseExactAmount(feeAmount), feeRawAtomic: feeRawAtomic,
 	}
 	insertOutboundCanonicalEvidence(t, db, scenario, includeTransfer, includeFee)
 	if err := finishOutboundWithdrawal(db, withdrawal.ID, transaction, succeeded); err != nil {
@@ -595,7 +595,7 @@ func createConfirmedOutboundTransaction(
 	if err := db.Omit(clause.Associations).Create(&block).Error; err != nil {
 		t.Fatalf("create settlement inclusion block: %v", err)
 	}
-	fee := ledger.MustParseExactAmount(feeAmount)
+	fee := testutil.MustParseExactAmount(feeAmount)
 	remaining := int64(0)
 	progress := int16(100)
 	mainAddress := outboundSettlementSigner
@@ -743,7 +743,7 @@ func settleOutboundScenario(
 			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&models.WithdrawalReservation{}).
+			if err := tx.Model(&WithdrawalReservation{}).
 				Where("id = ?", scenario.principalReservation.ID).Updates(map[string]any{
 				"status":                models.WithdrawalReservationStatusConsumed,
 				"settlement_posting_id": posting.ID, "terminal_at": now, "updated_at": now,
@@ -760,7 +760,7 @@ func settleOutboundScenario(
 			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&models.WithdrawalReservation{}).
+			if err := tx.Model(&WithdrawalReservation{}).
 				Where("id = ?", scenario.feeReservation.ID).Updates(map[string]any{
 				"status":                models.WithdrawalReservationStatusConsumed,
 				"settlement_posting_id": posting.ID, "terminal_at": now, "updated_at": now,

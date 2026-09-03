@@ -7,7 +7,6 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/confirmationworker"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -80,7 +79,7 @@ func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	auditID := createOutboundAudit(t, db, "zero-balance-before-reorg")
-	spent := ledger.MustParseExactAmount("2")
+	spent := testutil.MustParseExactAmount("2")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		ProjectID: projectID, BlockchainID: network.blockchainID, ChainAssetID: network.assetID,

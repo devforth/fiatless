@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -33,7 +32,7 @@ func TestEVMSweepBalanceObservationMigrationRejectsInvalidAtomicValues(t *testin
 	maximumObservation := observed
 	maximumObservation.ID = uuid.New()
 	maximumObservation.ConfirmationPolicyID = maximumPolicyID
-	maximumObservation.NodeBalanceAtomic = ledger.MustParseExactAmount(maximum)
+	maximumObservation.NodeBalanceAtomic = testutil.MustParseExactAmount(maximum)
 	if err := fixture.db.Omit(clause.Associations).Create(&maximumObservation).Error; err != nil {
 		t.Fatalf("store uint256 maximum: %v", err)
 	}

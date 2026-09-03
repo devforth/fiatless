@@ -86,14 +86,3 @@ func (row EVMSweepNativePlan) ReplayFence() (int64, bool) {
 	}
 	return *row.EIP155ChainID, true
 }
-
-// EIP155Fence returns a pointer to an EIP-155 chain id.
-//
-// It exists because Go has no address-of for a literal, and the alternative --
-// declaring a local variable at each call site -- is how two rows end up sharing
-// one variable, so that mutating the fence for one silently changes the other.
-//
-// Off EIP-155 the correct value is nil, not EIP155Fence(0): the column keeps its
-// `> 0` CHECK, so zero is a write the database refuses, and
-// assert_sweep_chain_identity_pairing keys on IS NULL.
-func EIP155Fence(chainID int64) *int64 { return &chainID }

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/ledger"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -26,7 +25,7 @@ func TestReservationDisplayAmountUsesConfiguredDecimals(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			amount, err := reservationDisplayAmount(
-				ledger.MustParseExactAmount(test.atomic),
+				testutil.MustParseExactAmount(test.atomic),
 				test.decimals,
 			)
 			if err != nil || amount.String() != test.want {

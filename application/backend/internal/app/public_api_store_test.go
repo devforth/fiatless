@@ -13,9 +13,9 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 )
 
 // storeProjectID is the default project migration 8 seeds. Every public API
@@ -155,7 +155,7 @@ func createWithdrawal(
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(), storeProjectID, storeClaim("withdrawal-"+label),
 		repositories.CreateWithdrawalParams{
-			AssetID: assetID, Amount: ledger.MustParseExactAmount("1"),
+			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
 			// A valid signet address, so a wrong one cannot masquerade as a
 			// capability refusal.
 			DestinationAddress: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",

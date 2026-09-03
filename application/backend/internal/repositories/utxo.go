@@ -9,7 +9,6 @@ import (
 )
 
 type UTXORepository interface {
-	GetUTXOsByWalletAddresses(ctx context.Context, walletAddresses []string) ([]models.UTXO, error)
 	DeleteUTXOByTxIDWithVout(ctx context.Context, txID string, vout int) error
 	CreateUTXO(ctx context.Context, utxo *models.UTXO) error
 	GetBalance(ctx context.Context, address string) (*decimal.Decimal, error)
@@ -21,15 +20,6 @@ type SQLUTXORepository struct {
 
 func NewSQLUTXORepository(db *gorm.DB) UTXORepository {
 	return &SQLUTXORepository{db: db}
-}
-
-func (r *SQLUTXORepository) GetUTXOsByWalletAddresses(ctx context.Context, walletAddresses []string) ([]models.UTXO, error) {
-	var utxos []models.UTXO
-	result := r.db.WithContext(ctx).Model(&models.UTXO{}).Preload("Transaction").Where("address IN ?", walletAddresses).Find(&utxos)
-	if result.Error != nil {
-		return nil, wrap("get utxos by wallet addresses", result.Error)
-	}
-	return utxos, nil
 }
 
 func (r *SQLUTXORepository) DeleteUTXOByTxIDWithVout(ctx context.Context, txID string, vout int) error {

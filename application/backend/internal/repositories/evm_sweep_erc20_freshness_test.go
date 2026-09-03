@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -272,8 +271,8 @@ func insertERC20FreshnessObservation(
 	if err := fixture.db.First(&checkpoint, "id = ?", fixture.checkpoint.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	token := ledger.MustParseExactAmount(fixture.confirmedTokenRaw)
-	native := ledger.MustParseExactAmount(fixture.confirmedNativeRaw)
+	token := testutil.MustParseExactAmount(fixture.confirmedTokenRaw)
+	native := testutil.MustParseExactAmount(fixture.confirmedNativeRaw)
 	observation := models.EVMSweepERC20BalanceObservation{
 		ID: uuid.New(), EVMSweepItemID: fixture.item.ID,
 		BlockchainID:       fixture.asset.BlockchainID,
@@ -283,7 +282,7 @@ func insertERC20FreshnessObservation(
 		ConfirmationPolicyID: fixture.policyID, ConfirmationPolicyVersion: 1,
 		BlockID: block.ID, BlockPosition: block.Position, BlockHash: *block.BlockHash,
 		SourceAddress: fixture.item.SourceAddress, TokenContractAddress: erc20ObservationContract,
-		EIP155ChainID: models.EIP155Fence(8453), Provider: "freshness-rpc",
+		EIP155ChainID: eip155Fence(8453), Provider: "freshness-rpc",
 		ConfirmedEffectsTokenBalanceAtomic: token, NodeTokenBalanceAtomic: token,
 		ConfirmedEffectsNativeBalanceAtomic: native, NodeNativeBalanceAtomic: native,
 		ObservedAt: observedAt.UTC().Truncate(time.Microsecond),

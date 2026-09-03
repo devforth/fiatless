@@ -107,7 +107,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 			closePrepared()
 			return fmt.Errorf("verify dynamic EVM node identity for %s: %w", item.runtime.blockchainID, &dynamicNodeAdmissionError{cause: err})
 		}
-		ethClient := ethereum.NewEthereum(item.rpc, nil, item.runtime.chainID)
+		ethClient := ethereum.NewEthereum(item.rpc, item.runtime.chainID)
 		generator := wallet.NewBIP44KeyGenerator(item.runtime.signer.mnemonic, item.runtime.signer.passphrase)
 		item.manager = evm_wallet.NewWalletManager(
 			generator, ethClient, d.Repos, item.runtime.blockchainID, item.runtime.slip44,

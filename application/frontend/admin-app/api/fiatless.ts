@@ -7,20 +7,11 @@ const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:808
 
 /**
  * The console-to-backend proxy carries a static service key, so nothing the
- * backend records about a call through it can name a person. Two things change
- * that here, and they are not alternatives:
- *
- *  - the console writes its own append-only `audit_events` row naming the
- *    authenticated human BEFORE the call goes out, so the attempt is attributed
- *    whatever the backend does with it;
- *  - the actor travels on `X-Fiatless-Admin-Actor`, so a backend that starts
- *    recording it needs no console change.
- *
- * Only the first is evidence. The header is a claim by a trusted internal
- * caller, and the backend must treat it as one — never as authentication.
+ * backend records about a call through it can name a person. The console
+ * therefore writes its own append-only `audit_events` row naming the
+ * authenticated human BEFORE the call goes out, so the attempt is attributed
+ * whatever the backend does with it.
  */
-export const ACTOR_HEADER = "X-Fiatless-Admin-Actor";
-
 /** Fields of a network-configuration request that are safe to keep forever. */
 export const AUDITED_BLOCKCHAIN_FIELDS = [
   "name",
@@ -127,8 +118,6 @@ async function proxyToFiatless(
     return;
   }
 
-  const actor = req.adminUser?.dbUser?.email ?? req.adminUser?.pk ?? "";
-
   let response: Response;
   try {
     response = await fetch(`${FIATLESS_BASE_URL}${path}`, {
@@ -136,7 +125,6 @@ async function proxyToFiatless(
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
-        ...(actor ? { [ACTOR_HEADER]: String(actor) } : {}),
       },
       body: method === "POST" ? JSON.stringify(req.body) : undefined,
     });

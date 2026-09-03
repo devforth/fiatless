@@ -77,17 +77,6 @@ type Worker struct {
 	retryDelay         time.Duration
 }
 
-func NewWorker(store *Store, owner string, leaseDuration, retryDelay time.Duration, networks map[uuid.UUID]Network) (*Worker, error) {
-	observationTimeout := defaultOutboundObservationTimeout
-	if halfLease := leaseDuration / 2; halfLease < observationTimeout {
-		observationTimeout = halfLease
-	}
-	return NewWorkerWithConfig(store, WorkerConfig{
-		Owner: owner, LeaseDuration: leaseDuration, ObservationTimeout: observationTimeout,
-		BroadcastTimeout: defaultOutboundBroadcastTimeout, RetryDelay: retryDelay,
-	}, networks)
-}
-
 func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UUID]Network) (*Worker, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
 	if store == nil || !validReconciliationOwner(config.Owner) ||

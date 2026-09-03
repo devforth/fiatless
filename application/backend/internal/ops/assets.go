@@ -98,7 +98,7 @@ func ApproveXRPLIssuer(
 	if request.BlockchainID == uuid.Nil {
 		return errors.New("approve XRPL issuer requires a blockchain id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return errors.New("approve XRPL issuer requires both an operator and a reason")
 	}
 	// Validated through the SAME constructor that builds an admitted asset's
@@ -172,7 +172,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	if request.BlockchainID == uuid.Nil {
 		return empty, errors.New("admit asset requires a blockchain id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return empty, errors.New("admit asset requires both an operator and a reason")
 	}
 	asset, binding, err := canonicalAssetFor(request)
@@ -268,8 +268,8 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 	if request.ChainAssetID == uuid.Nil || request.BlockchainID == uuid.Nil {
 		return result, errors.New("enable asset requires a blockchain id and a chain asset id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" ||
-		trimmed(request.VerificationSource) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" ||
+		strings.TrimSpace(request.VerificationSource) == "" {
 		return result, errors.New("enable asset requires an operator, a reason and a verification source")
 	}
 	if !request.Deposit && !request.Withdraw && !request.Sweep {
@@ -409,7 +409,7 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 		asset, err := assets.NewTronTRC20(request.Contract)
 		return asset, tronassets.Binding(), err
 	case models.AssetStandardSolanaSPL:
-		if trimmed(request.TokenProgram) == "" {
+		if strings.TrimSpace(request.TokenProgram) == "" {
 			return empty, binding, errors.New("a Solana asset requires its token program id")
 		}
 		asset, err := assets.NewSolanaFungible(request.TokenProgram, request.Contract)
@@ -427,7 +427,7 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 		}
 		return asset, solanaassets.Binding(), nil
 	case models.AssetStandardXRPLIssued:
-		if trimmed(request.Issuer) == "" {
+		if strings.TrimSpace(request.Issuer) == "" {
 			return empty, binding, errors.New(
 				"an XRPL issued currency requires its issuer: the currency code alone names no asset")
 		}
@@ -453,7 +453,7 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 }
 
 func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (uuid.UUID, error) {
-	value := trimmed(coin)
+	value := strings.TrimSpace(coin)
 	if value == "" {
 		return uuid.Nil, errors.New("admit asset requires the ledger coin it settles as")
 	}

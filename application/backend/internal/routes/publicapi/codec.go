@@ -382,16 +382,6 @@ func writeStoredCommand(w http.ResponseWriter, stored repositories.StoredCommand
 	if stored.StatusCode != http.StatusAccepted || !json.Valid(stored.Body) {
 		return errors.New("store returned an invalid durable command response")
 	}
-	var command struct {
-		ID     uuid.UUID `json:"id"`
-		Status string    `json:"status"`
-	}
-	if err := json.Unmarshal(stored.Body, &command); err != nil ||
-		stored.ResourceID == uuid.Nil ||
-		command.ID != stored.ResourceID ||
-		command.Status != "queued" {
-		return errors.New("store returned a non-queued or mismatched durable command response")
-	}
 	for key, value := range stored.Headers {
 		switch http.CanonicalHeaderKey(key) {
 		case "Content-Type", "Location", "Cache-Control":

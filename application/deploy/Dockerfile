@@ -3,7 +3,6 @@
 ARG GO_VERSION=1.26.4
 ARG NODE_VERSION=22.22.2
 ARG ALPINE_VERSION=3.23
-ARG POSTGRES_IMAGE_TAG=18.4-alpine3.23
 
 FROM golang:${GO_VERSION}-alpine3.23 AS backend-builder
 
@@ -81,39 +80,3 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:3500/admin || exit 1
 ENTRYPOINT ["/usr/local/bin/admin-start"]
 
-FROM migrate/migrate:v4.18.3 AS migrate-cli
-
-# Development/demo convenience image: PostgreSQL, API and admin under
-# Supervisor. Production deployments should use api-runtime and admin-runtime
-# with PostgreSQL as a separate service.
-FROM postgres:${POSTGRES_IMAGE_TAG} AS demo
-
-RUN apk add --no-cache ca-certificates curl libgcc libstdc++ supervisor tzdata \
-    && addgroup -S fiatless \
-    && adduser -S -G fiatless -h /home/fiatless fiatless \
-    && addgroup -S adminforth \
-    && adduser -S -G adminforth -h /home/adminforth adminforth
-
-# Keep the demo runtime on the same pinned Node toolchain as the admin build.
-COPY --from=admin-builder /usr/local/ /usr/local/
-COPY --from=migrate-cli /usr/local/bin/migrate /usr/local/bin/migrate
-
-WORKDIR /app
-COPY --from=backend-builder --chown=fiatless:fiatless /out/fiatless ./fiatless
-COPY --from=backend-builder --chown=fiatless:fiatless /src/static ./static
-COPY --from=backend-builder /src/migrations ./migrations
-COPY --from=admin-builder --chown=adminforth:adminforth /code/ /code/
-
-COPY application/deploy/run.sh /run.sh
-COPY application/deploy/init-db.sh /init-db.sh
-COPY application/deploy/bootstrap-db-roles.sh /bootstrap-db-roles.sh
-COPY application/deploy/admin-start.sh /admin-start.sh
-COPY application/deploy/supervisord.conf /etc/supervisor/supervisord.conf
-RUN chmod +x /run.sh /init-db.sh /bootstrap-db-roles.sh /admin-start.sh
-
-VOLUME ["/var/lib/postgresql", "/var/secrets"]
-
-ENV WORKER_COUNT=1
-EXPOSE 8080 3500
-
-CMD ["/run.sh"]

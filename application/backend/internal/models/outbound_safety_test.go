@@ -74,82 +74,12 @@ func TestOutboundSafetyEnums(t *testing.T) {
 		t.Fatal("withdrawal reservation terminal classification is incorrect")
 	}
 
-	for _, status := range []EVMNonceAllocationStatus{
-		EVMNonceAllocationStatusAllocated,
-		EVMNonceAllocationStatusSigned,
-		EVMNonceAllocationStatusBroadcast,
-		EVMNonceAllocationStatusReconciliationRequired,
-		EVMNonceAllocationStatusConfirmed,
-		EVMNonceAllocationStatusReplaced,
-	} {
-		if !status.Valid() {
-			t.Fatalf("nonce allocation status %q reported invalid", status)
-		}
-	}
-	if EVMNonceAllocationStatusAllocated.Terminal() ||
-		!EVMNonceAllocationStatusConfirmed.Terminal() ||
-		!EVMNonceAllocationStatusReplaced.Terminal() {
-		t.Fatal("nonce allocation terminal classification is incorrect")
-	}
-
-	for _, protocol := range []OutboundProtocol{
-		OutboundProtocolEVM,
-		OutboundProtocolTron,
-		OutboundProtocolSolana,
-		OutboundProtocolXRPL,
-		OutboundProtocolBitcoin,
-	} {
-		if !protocol.Valid() {
-			t.Fatalf("outbound protocol %q reported invalid", protocol)
-		}
-	}
-
-	for _, status := range []OutboundBroadcastAttemptStatus{
-		OutboundBroadcastAttemptStatusStarted,
-		OutboundBroadcastAttemptStatusAccepted,
-		OutboundBroadcastAttemptStatusRejected,
-		OutboundBroadcastAttemptStatusAmbiguous,
-	} {
-		if !status.Valid() {
-			t.Fatalf("broadcast status %q reported invalid", status)
-		}
-	}
-	if OutboundBroadcastAttemptStatusStarted.Terminal() ||
-		!OutboundBroadcastAttemptStatusAccepted.Terminal() ||
-		!OutboundBroadcastAttemptStatusRejected.Terminal() ||
-		!OutboundBroadcastAttemptStatusAmbiguous.Terminal() {
-		t.Fatal("broadcast terminal classification is incorrect")
-	}
-
-	for _, status := range []OutboundReconciliationStatus{
-		OutboundReconciliationStatusPending,
-		OutboundReconciliationStatusRunning,
-		OutboundReconciliationStatusRetry,
-		OutboundReconciliationStatusOperatorAttention,
-		OutboundReconciliationStatusResolved,
-		OutboundReconciliationStatusCancelled,
-	} {
-		if !status.Valid() {
-			t.Fatalf("reconciliation status %q reported invalid", status)
-		}
-	}
-	if OutboundReconciliationStatusPending.Terminal() ||
-		OutboundReconciliationStatusOperatorAttention.Terminal() ||
-		!OutboundReconciliationStatusResolved.Terminal() ||
-		!OutboundReconciliationStatusCancelled.Terminal() {
-		t.Fatal("reconciliation terminal classification is incorrect")
-	}
-
 	if ProjectAssetAccountStatus("invalid").Valid() ||
 		ProjectAssetPostingDirection("invalid").Valid() ||
 		ProjectAssetPostingRole("invalid").Valid() ||
 		ProjectAssetPostingSource("invalid").Valid() ||
 		WithdrawalReservationPurpose("invalid").Valid() ||
-		WithdrawalReservationStatus("invalid").Valid() ||
-		EVMNonceAllocationStatus("invalid").Valid() ||
-		OutboundProtocol("invalid").Valid() ||
-		OutboundBroadcastAttemptStatus("invalid").Valid() ||
-		OutboundReconciliationStatus("invalid").Valid() {
+		WithdrawalReservationStatus("invalid").Valid() {
 		t.Fatal("an invalid outbound safety enum was accepted")
 	}
 }

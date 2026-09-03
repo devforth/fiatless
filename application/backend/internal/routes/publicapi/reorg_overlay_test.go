@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -19,7 +19,7 @@ func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
 	now := time.Date(2026, time.July, 18, 10, 0, 0, 0, time.UTC)
 	store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 		ID: withdrawalID, ProjectID: projectID, NetworkID: uuid.New(), AssetID: uuid.New(),
-		Amount: ledger.MustParseExactAmount("1"), Status: models.WithdrawalStatusConfirmed,
+		Amount: testutil.MustParseExactAmount("1"), Status: models.WithdrawalStatusConfirmed,
 		EffectiveStatus: "operator_attention", LastSettledStatus: models.WithdrawalStatusConfirmed,
 		CreatedAt: now, UpdatedAt: now,
 	}}
@@ -46,9 +46,9 @@ func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 	assetID := uuid.New()
 	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{{
 		NetworkID: networkID, ChainAssetID: assetID,
-		Confirmed: ledger.MustParseExactAmount("123.456"),
-		Held:      ledger.MustParseExactAmount("23.456"),
-		Available: ledger.MustParseExactAmount("0"),
+		Confirmed: testutil.MustParseExactAmount("123.456"),
+		Held:      testutil.MustParseExactAmount("23.456"),
+		Available: testutil.MustParseExactAmount("0"),
 		Spendable: false,
 	}}}
 

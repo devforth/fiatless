@@ -44,18 +44,6 @@ type Config struct {
 	AttemptTimeout    time.Duration `env:"DEPOSIT_WALLET_ATTEMPT_TIMEOUT, default=10m"`
 }
 
-func DefaultConfig() Config {
-	return Config{
-		Enabled:           true,
-		LeaseDuration:     DefaultLeaseDuration,
-		HeartbeatPeriod:   DefaultHeartbeatPeriod,
-		PollPeriod:        DefaultPollPeriod,
-		RetryBaseDelay:    DefaultRetryBaseDelay,
-		RetryMaximumDelay: DefaultRetryMaximumDelay,
-		AttemptTimeout:    DefaultAttemptTimeout,
-	}
-}
-
 func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil

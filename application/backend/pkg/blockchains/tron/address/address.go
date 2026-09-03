@@ -76,10 +76,6 @@ func (a *TronAddress) Bytes() []byte {
 	return a.raw
 }
 
-func (a *TronAddress) Base58() string {
-	return base58.Encode(a.raw)
-}
-
 func (a *TronAddress) Hex() string {
 	return hex.EncodeToString(a.raw)
 }

@@ -73,8 +73,8 @@ The API key bundled in that compose file carries `ledger:read`, `wallets:write`,
 locally generated credential from moving money). Submitting withdrawals or
 managing webhooks needs a dedicated key configured with those scopes.
 
-The local Compose stack and all-in-one `demo` image are deliberately testnet
-only. The role-bootstrap script refuses to run without its internal local/demo
+The local Compose stack is deliberately testnet only; the former all-in-one
+`demo` image was removed. The role-bootstrap script refuses to run without its internal local/demo
 guard and is not a production ownership-cutover procedure. Provision production
 roles and transfer reviewed object ownership through an operator runbook before
 running migrations as `fiatless_schema_owner`.

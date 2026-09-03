@@ -478,7 +478,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err := c.validateDynamicNativeDecimals(ctx); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
 	}
-	bundle, err := evmruntime.NewBundle(ctx, c.deps.DB, networks, c.canonicalRuntimeConfig())
+	bundle, err := evmruntime.NewBundle(ctx, c.deps.DB, networks, c.cfg.CanonicalRuntime)
 	if err != nil {
 		return fmt.Errorf("compose canonical EVM runtime: %w", err)
 	}
@@ -1214,13 +1214,6 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 	return etherscan.NewClient(baseURL, apiKey, rps, nil), nil
 }
 
-// canonicalRuntimeConfig returns the env-loaded runtime configuration. Runtime
-// construction applies audited safe defaults to zero fields and rejects unsafe
-// relationships before it performs any startup write.
-func (c *evmChain) canonicalRuntimeConfig() evmruntime.Config {
-	return c.cfg.CanonicalRuntime
-}
-
 // selectCanonicalTerminalVerifier resolves the operator-approved terminal
 // verifier. An empty selection is refused rather than defaulting to any
 // verifier: marking history terminal is a money-safety decision the v1 plan
@@ -1297,11 +1290,7 @@ func (c *evmChain) addEthereum(d Deps) error {
 	if err != nil {
 		return fmt.Errorf("verify ethereum node identity: %w", &builtinEVMNodeAdmissionError{cause: err})
 	}
-	// The scanner's internal-transaction enrichment goes through the same
-	// Etherscan V2 API as the wallet history sync; pinning chainID here also
-	// makes testnet mode stop querying the mainnet endpoint (a V1 leftover).
-	etherscanClient := etherscan.NewClient(c.cfg.EtherscanBaseURL, c.cfg.EtherscanAPIKey, c.cfg.EtherscanRPS, nil)
-	ethClient := ethereum.NewEthereum(rpcClient, ethereum.NewEtherscanInternalTxProvider(etherscanClient, chainID), chainID)
+	ethClient := ethereum.NewEthereum(rpcClient, chainID)
 
 	generator := wallet.NewBIP44KeyGenerator(c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase)
 	manager := evm_wallet.NewWalletManager(generator, ethClient, d.Repos, blockchainID, utils.EthereumCoinType)
@@ -1361,7 +1350,7 @@ func (c *evmChain) addBSC(d Deps) error {
 	if err != nil {
 		return fmt.Errorf("verify bsc node identity: %w", &builtinEVMNodeAdmissionError{cause: err})
 	}
-	bscClient := ethereum.NewEthereum(rpcClient, nil, chainID)
+	bscClient := ethereum.NewEthereum(rpcClient, chainID)
 
 	generator := wallet.NewBIP44KeyGenerator(c.cfg.BSCMnemonic, c.cfg.BSCPassphrase)
 	manager := evm_wallet.NewWalletManager(generator, bscClient, d.Repos, blockchainID, utils.EthereumCoinType)

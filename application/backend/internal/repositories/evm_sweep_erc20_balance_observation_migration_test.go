@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -175,11 +174,11 @@ func newERC20ObservationMigrationFixture(t *testing.T) erc20ObservationMigration
 			ConfirmationPolicyID: policyID, ConfirmationPolicyVersion: 1,
 			BlockID: block.ID, BlockPosition: block.Position,
 			BlockHash: strings.ToLower(*block.BlockHash), SourceAddress: strings.ToLower(item.SourceAddress),
-			TokenContractAddress: erc20ObservationContract, EIP155ChainID: models.EIP155Fence(8453),
-			Provider: "primary-rpc", ConfirmedEffectsTokenBalanceAtomic: ledger.MustParseExactAmount("1"),
-			NodeTokenBalanceAtomic:              ledger.MustParseExactAmount("2"),
-			ConfirmedEffectsNativeBalanceAtomic: ledger.MustParseExactAmount("3"),
-			NodeNativeBalanceAtomic:             ledger.MustParseExactAmount("4"),
+			TokenContractAddress: erc20ObservationContract, EIP155ChainID: eip155Fence(8453),
+			Provider: "primary-rpc", ConfirmedEffectsTokenBalanceAtomic: testutil.MustParseExactAmount("1"),
+			NodeTokenBalanceAtomic:              testutil.MustParseExactAmount("2"),
+			ConfirmedEffectsNativeBalanceAtomic: testutil.MustParseExactAmount("3"),
+			NodeNativeBalanceAtomic:             testutil.MustParseExactAmount("4"),
 			ObservedAt:                          time.Now().UTC().Truncate(time.Microsecond),
 		},
 	}

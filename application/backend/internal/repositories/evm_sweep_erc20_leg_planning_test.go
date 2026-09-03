@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -632,16 +633,16 @@ func TestEVMSweepERC20LegPlanningRejectsPoisonedPersistedPlanWithoutRPC(t *testi
 		NativeChainAssetID:   fixture.asset.NativeAssetID,
 		TokenContractAddress: erc20ObservationContract,
 		SourceAddress:        observation.SourceAddress, TreasuryAddress: sweepTreasuryAddress,
-		EIP155ChainID: models.EIP155Fence(8453), SweepPolicyDigest: session.SweepPolicyDigest,
-		TokenBalanceCeilingAtomic:  ledger.MustParseExactAmount("2000000"),
-		NativeBalanceCeilingAtomic: ledger.MustParseExactAmount("1000000000000000000"),
-		MinimumSweepAmountAtomic:   ledger.MustParseExactAmount("1000000"),
+		EIP155ChainID: eip155Fence(8453), SweepPolicyDigest: session.SweepPolicyDigest,
+		TokenBalanceCeilingAtomic:  testutil.MustParseExactAmount("2000000"),
+		NativeBalanceCeilingAtomic: testutil.MustParseExactAmount("1000000000000000000"),
+		MinimumSweepAmountAtomic:   testutil.MustParseExactAmount("1000000"),
 		RetainAmountAtomic:         ledger.ExactAmount{},
-		TokenAmountAtomic:          ledger.MustParseExactAmount("2000000"),
+		TokenAmountAtomic:          testutil.MustParseExactAmount("2000000"),
 		FeePolicy:                  string(models.WithdrawalFeePolicyNormal),
 		FeePolicyDigest:            "sha256:" + strings.Repeat("a", 64),
 		Outcome:                    models.EVMSweepERC20PlanOutcomeTransfer,
-		AggregateMaximumFeeAtomic:  ledger.MustParseExactAmount("1"),
+		AggregateMaximumFeeAtomic:  testutil.MustParseExactAmount("1"),
 		PlanGeneration:             1,
 		FeeQuoteStartedAt:          &plannedAt,
 		PlannedAt:                  plannedAt,

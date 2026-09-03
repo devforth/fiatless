@@ -268,7 +268,7 @@ func debitOutboundAdjustment(
 ) models.ProjectAssetPosting {
 	t.Helper()
 	now := time.Now().UTC()
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	auditID := createOutboundAudit(t, db, "outbound.balance.debit")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
@@ -305,7 +305,7 @@ func consumeBalanceReservation(
 	}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	if err := db.Omit(clause.Associations).Create(&models.ChainSignerBinding{
 		BlockchainID: fixture.BlockchainID, SignerProfile: "external-balance-test",
 		DerivationScheme: "bip44", CoinType: 60, MainAddress: outboundSettlementSigner,
@@ -315,7 +315,7 @@ func consumeBalanceReservation(
 		t.Fatalf("create balance settlement signer binding: %v", err)
 	}
 	txHash := "0x" + strings.Repeat("c", 64)
-	if err := db.Model(&models.OutboundWithdrawalLease{}).Where("id = ?", withdrawal.ID).Updates(map[string]any{
+	if err := db.Model(&OutboundWithdrawalLease{}).Where("id = ?", withdrawal.ID).Updates(map[string]any{
 		"status":            models.WithdrawalStatusBroadcast,
 		"tx_hash":           txHash,
 		"broadcast_at":      now,
@@ -410,7 +410,7 @@ func consumeBalanceReservation(
 	if err := db.Omit(clause.Associations).Create(&effects).Error; err != nil {
 		t.Fatalf("create consumed-reservation transfer effects: %v", err)
 	}
-	if err := db.Model(&models.OutboundWithdrawalLease{}).Where("id = ?", withdrawal.ID).Updates(map[string]any{
+	if err := db.Model(&OutboundWithdrawalLease{}).Where("id = ?", withdrawal.ID).Updates(map[string]any{
 		"status":               models.WithdrawalStatusConfirmed,
 		"chain_transaction_id": transaction.ID,
 		"completed_at":         now,
@@ -433,7 +433,7 @@ func consumeBalanceReservation(
 		if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.WithdrawalReservation{}).Where("id = ?", reservation.ID).Updates(map[string]any{
+		return tx.Model(&WithdrawalReservation{}).Where("id = ?", reservation.ID).Updates(map[string]any{
 			"status":                models.WithdrawalReservationStatusConsumed,
 			"settlement_posting_id": posting.ID,
 			"terminal_at":           now,
@@ -604,7 +604,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	)
 
 	tokenAccount := createOutboundAccount(t, db, fixture, fixture.TokenAssetID)
-	creditOutboundAccount(t, db, tokenAccount, ledger.MustParseExactAmount("100.123456"))
+	creditOutboundAccount(t, db, tokenAccount, testutil.MustParseExactAmount("100.123456"))
 	debitOutboundAdjustment(t, db, tokenAccount, "10")
 
 	const activeOwner = "external-balance-active"
@@ -629,7 +629,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 		t.Fatalf("create balance hold to release: %v", err)
 	}
 	releasedAt := time.Now().UTC()
-	if err := db.Model(&models.WithdrawalReservation{}).Where("id = ?", released.ID).Updates(map[string]any{
+	if err := db.Model(&WithdrawalReservation{}).Where("id = ?", released.ID).Updates(map[string]any{
 		"status":              models.WithdrawalReservationStatusReleased,
 		"release_reason_code": "request_cancelled",
 		"released_by":         releasedOwner,
@@ -707,7 +707,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
-	amount := ledger.MustParseExactAmount("1.23000000")
+	amount := testutil.MustParseExactAmount("1.23000000")
 	claim := externalClaim("withdrawal-" + uuid.NewString())
 
 	response, err := store.CreateQueuedWithdrawal(context.Background(), defaultExternalProjectID, claim, repositories.CreateWithdrawalParams{
@@ -747,7 +747,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 
 	precisionClaim := externalClaim("withdrawal-precision-" + uuid.NewString())
 	if _, err := store.CreateQueuedWithdrawal(context.Background(), defaultExternalProjectID, precisionClaim, repositories.CreateWithdrawalParams{
-		AssetID: fixture.AssetID, Amount: ledger.MustParseExactAmount("0.000000001"),
+		AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
 		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 		FeePolicy: "normal", RequestedBy: "bootstrap-key",
 	}); !errors.Is(err, repositories.ErrAmountPrecision) {
@@ -775,7 +775,7 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 		defaultExternalProjectID,
 		externalClaim("invalid-destination-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: fixture.AssetID, Amount: ledger.MustParseExactAmount("1"),
+			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "bc1p-not-a-valid-address", DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "bootstrap-key",
 		},
@@ -835,7 +835,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	failedWithdrawal := models.Withdrawal{
 		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
-		Amount: ledger.MustParseExactAmount("1"), RawAmount: "1",
+		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusFailed,
 		MaxAttempts: 10, LastError: &rawError, LastErrorAt: &now,
@@ -927,7 +927,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	invalidWithdrawalLease := models.Withdrawal{
 		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
-		Amount: ledger.MustParseExactAmount("1"), RawAmount: "1",
+		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &now,
@@ -956,7 +956,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	valid := models.Withdrawal{
 		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
-		Amount: ledger.MustParseExactAmount("1"), RawAmount: "1",
+		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusConfirming,
 		ChainTransactionID: &chainTransaction.ID, TxHash: durablePtr(chainTransaction.TxHash),
@@ -1176,7 +1176,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		context.Background(), defaultExternalProjectID,
 		externalClaim("disabled-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
-			AssetID: disabled.AssetID, Amount: ledger.MustParseExactAmount("1"),
+			AssetID: disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "TDisabledRuntimeAddress", DestinationType: "address",
 			FeePolicy: "normal", RequestedBy: "boundary-test",
 		},

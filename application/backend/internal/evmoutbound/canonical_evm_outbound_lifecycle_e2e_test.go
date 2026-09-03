@@ -537,8 +537,8 @@ func assertOutboundLifecycleReplay(
 	}
 	for name, got := range map[string]int64{
 		"withdrawals":         count(t, fixture, &models.Withdrawal{}, "id = ?", withdrawalID),
-		"signed intents":      count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID),
-		"accepted broadcasts": count(t, fixture, &models.OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID),
+		"signed intents":      count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID),
+		"accepted broadcasts": count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID),
 		"chain transactions":  count(t, fixture, &models.ChainTransaction{}, "blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, strings.ToLower(txHash)),
 		"settlement postings": count(t, fixture, &models.ProjectAssetPosting{}, "withdrawal_id = ? AND source_type = 'withdrawal_settlement'", withdrawalID),
 		"confirmed events":    count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'withdrawal.confirmed'", withdrawalID.String()),

@@ -23,7 +23,7 @@ type erc20PlanMigrationFixture struct {
 func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 	fixture := newERC20PlanMigrationFixture(t)
 	valid := newValidERC20PlanForMigrationTest(fixture)
-	overflow := ledger.MustParseExactAmount(
+	overflow := testutil.MustParseExactAmount(
 		"115792089237316195423570985008687907853269984665640564039457584007913129639936",
 	)
 
@@ -32,10 +32,10 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 		mutate func(*models.EVMSweepERC20Plan)
 	}{
 		{name: "negative token ceiling", mutate: func(plan *models.EVMSweepERC20Plan) {
-			plan.TokenBalanceCeilingAtomic = ledger.MustParseExactAmount("-1")
+			plan.TokenBalanceCeilingAtomic = testutil.MustParseExactAmount("-1")
 		}},
 		{name: "fractional native ceiling", mutate: func(plan *models.EVMSweepERC20Plan) {
-			plan.NativeBalanceCeilingAtomic = ledger.MustParseExactAmount("0.1")
+			plan.NativeBalanceCeilingAtomic = testutil.MustParseExactAmount("0.1")
 		}},
 		{name: "zero minimum", mutate: func(plan *models.EVMSweepERC20Plan) {
 			plan.MinimumSweepAmountAtomic = ledger.ExactAmount{}
@@ -44,7 +44,7 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 			plan.RetainAmountAtomic = overflow
 		}},
 		{name: "fractional token amount", mutate: func(plan *models.EVMSweepERC20Plan) {
-			plan.TokenAmountAtomic = ledger.MustParseExactAmount("0.5")
+			plan.TokenAmountAtomic = testutil.MustParseExactAmount("0.5")
 		}},
 		{name: "overflow aggregate fee", mutate: func(plan *models.EVMSweepERC20Plan) {
 			plan.AggregateMaximumFeeAtomic = overflow
@@ -53,7 +53,7 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 			plan.FeePolicyDigest = "sha256:ABC"
 		}},
 		{name: "broken token equation", mutate: func(plan *models.EVMSweepERC20Plan) {
-			plan.TokenAmountAtomic = ledger.MustParseExactAmount("1")
+			plan.TokenAmountAtomic = testutil.MustParseExactAmount("1")
 		}},
 		{name: "uppercase contract", mutate: func(plan *models.EVMSweepERC20Plan) {
 			plan.TokenContractAddress = strings.ToUpper(plan.TokenContractAddress)
@@ -94,7 +94,7 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 		t.Fatalf("create ERC-20 plan: %v", err)
 	}
 	topUp, transfer := newValidERC20LegsForMigrationTest(fixture, plan)
-	overflow := ledger.MustParseExactAmount(
+	overflow := testutil.MustParseExactAmount(
 		"115792089237316195423570985008687907853269984665640564039457584007913129639936",
 	)
 
@@ -104,7 +104,7 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 		mutate    func(*models.EVMSweepERC20PlanLeg)
 	}{
 		{name: "fractional top-up value", candidate: topUp, mutate: func(leg *models.EVMSweepERC20PlanLeg) {
-			leg.ValueAtomic = ledger.MustParseExactAmount("0.5")
+			leg.ValueAtomic = testutil.MustParseExactAmount("0.5")
 		}},
 		{name: "top-up calldata", candidate: topUp, mutate: func(leg *models.EVMSweepERC20PlanLeg) {
 			leg.Calldata = []byte{1}
@@ -116,7 +116,7 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 			leg.Calldata = make([]byte, 67)
 		}},
 		{name: "transfer carries native value", candidate: transfer, mutate: func(leg *models.EVMSweepERC20PlanLeg) {
-			leg.ValueAtomic = ledger.MustParseExactAmount("1")
+			leg.ValueAtomic = testutil.MustParseExactAmount("1")
 		}},
 		{name: "dependent transfer missing dependency", candidate: transfer, mutate: func(leg *models.EVMSweepERC20PlanLeg) {
 			leg.DependsOnLegID = nil
@@ -134,7 +134,7 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 			leg.MaximumFeeAtomic = overflow
 		}},
 		{name: "legacy base fee", candidate: transfer, mutate: func(leg *models.EVMSweepERC20PlanLeg) {
-			leg.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount("1")
+			leg.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount("1")
 		}},
 	}
 	for _, testCase := range tests {
@@ -246,8 +246,8 @@ func TestEVMSweepERC20PlanMigrationAcceptsSkipWithoutLegs(t *testing.T) {
 func TestEVMSweepERC20PlanMigrationAcceptsSingleEIP1559TokenLeg(t *testing.T) {
 	fixture := newERC20PlanMigrationFixture(t)
 	plan := newValidERC20PlanForMigrationTest(fixture)
-	plan.NativeBalanceCeilingAtomic = ledger.MustParseExactAmount("780000")
-	plan.AggregateMaximumFeeAtomic = ledger.MustParseExactAmount("780000")
+	plan.NativeBalanceCeilingAtomic = testutil.MustParseExactAmount("780000")
+	plan.AggregateMaximumFeeAtomic = testutil.MustParseExactAmount("780000")
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("create single-leg ERC-20 plan: %v", err)
 	}
@@ -255,11 +255,11 @@ func TestEVMSweepERC20PlanMigrationAcceptsSingleEIP1559TokenLeg(t *testing.T) {
 	transfer.Ordinal = 0
 	transfer.DependsOnLegID = nil
 	transfer.FeeMode = models.EVMSweepFeeModeEIP1559
-	transfer.FeeObservedBaseFeeAtomic = ledger.MustParseExactAmount("10")
+	transfer.FeeObservedBaseFeeAtomic = testutil.MustParseExactAmount("10")
 	transfer.LegacyGasPriceAtomic = ledger.ExactAmount{}
-	transfer.MaxPriorityFeeAtomic = ledger.MustParseExactAmount("2")
-	transfer.MaxFeePerGasAtomic = ledger.MustParseExactAmount("12")
-	transfer.MaximumFeeAtomic = ledger.MustParseExactAmount("780000")
+	transfer.MaxPriorityFeeAtomic = testutil.MustParseExactAmount("2")
+	transfer.MaxFeePerGasAtomic = testutil.MustParseExactAmount("12")
+	transfer.MaximumFeeAtomic = testutil.MustParseExactAmount("780000")
 	if err := fixture.db.Omit(clause.Associations).Create(&transfer).Error; err != nil {
 		t.Fatalf("create single EIP-1559 token leg: %v", err)
 	}
@@ -298,14 +298,14 @@ func newValidERC20PlanForMigrationTest(fixture erc20PlanMigrationFixture) models
 		TreasuryAddress:            strings.ToLower(fixture.session.TreasuryAddress),
 		EIP155ChainID:              fixture.observation.EIP155ChainID,
 		SweepPolicyDigest:          fixture.session.SweepPolicyDigest,
-		TokenBalanceCeilingAtomic:  ledger.MustParseExactAmount("1000"),
-		NativeBalanceCeilingAtomic: ledger.MustParseExactAmount("10000"),
-		MinimumSweepAmountAtomic:   ledger.MustParseExactAmount("100"),
-		RetainAmountAtomic:         ledger.MustParseExactAmount("100"),
-		TokenAmountAtomic:          ledger.MustParseExactAmount("900"),
+		TokenBalanceCeilingAtomic:  testutil.MustParseExactAmount("1000"),
+		NativeBalanceCeilingAtomic: testutil.MustParseExactAmount("10000"),
+		MinimumSweepAmountAtomic:   testutil.MustParseExactAmount("100"),
+		RetainAmountAtomic:         testutil.MustParseExactAmount("100"),
+		TokenAmountAtomic:          testutil.MustParseExactAmount("900"),
 		FeePolicy:                  "normal", FeePolicyDigest: "sha256:" + strings.Repeat("a", 64),
 		Outcome:                   models.EVMSweepERC20PlanOutcomeTransfer,
-		AggregateMaximumFeeAtomic: ledger.MustParseExactAmount("107000"),
+		AggregateMaximumFeeAtomic: testutil.MustParseExactAmount("107000"),
 		PlanGeneration:            1,
 		FeeQuoteStartedAt:         &quoteStartedAt,
 		PlannedAt:                 plannedAt,
@@ -330,12 +330,12 @@ func newValidERC20LegsForMigrationTest(
 	topUp.Kind = models.EVMSweepERC20PlanLegKindGasTopUp
 	topUp.FromAddress = plan.TreasuryAddress
 	topUp.ToAddress = plan.SourceAddress
-	topUp.ValueAtomic = ledger.MustParseExactAmount("55000")
+	topUp.ValueAtomic = testutil.MustParseExactAmount("55000")
 	topUp.Calldata = []byte{}
 	topUp.CalldataDigest = "sha256:" + strings.Repeat("b", 64)
 	topUp.GasLimit = 21000
-	topUp.LegacyGasPriceAtomic = ledger.MustParseExactAmount("2")
-	topUp.MaximumFeeAtomic = ledger.MustParseExactAmount("42000")
+	topUp.LegacyGasPriceAtomic = testutil.MustParseExactAmount("2")
+	topUp.MaximumFeeAtomic = testutil.MustParseExactAmount("42000")
 
 	transfer := base
 	transfer.ID = uuid.New()
@@ -348,8 +348,8 @@ func newValidERC20LegsForMigrationTest(
 	transfer.Calldata = make([]byte, 68)
 	transfer.CalldataDigest = "sha256:" + strings.Repeat("c", 64)
 	transfer.GasLimit = 65000
-	transfer.LegacyGasPriceAtomic = ledger.MustParseExactAmount("1")
-	transfer.MaximumFeeAtomic = ledger.MustParseExactAmount("65000")
+	transfer.LegacyGasPriceAtomic = testutil.MustParseExactAmount("1")
+	transfer.MaximumFeeAtomic = testutil.MustParseExactAmount("65000")
 	return topUp, transfer
 }
 

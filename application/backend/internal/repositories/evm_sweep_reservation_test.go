@@ -12,7 +12,6 @@ import (
 
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -31,7 +30,7 @@ type sweepLaneRow struct {
 func TestEVMSweepReserveLatestNativePlanHoldsExactFeeAndReplaysWithoutRPC(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "2")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-	creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 	observation := observeNativePlanningBalance(
 		t, fixture, big.NewInt(1_500_000_000_000_000_000),
 	)
@@ -157,7 +156,7 @@ func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T
 		t.Run(testCase.name, func(t *testing.T) {
 			fixture := newERC20ObservationFixture(t, "2", testCase.confirmedNative)
 			account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-			creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+			creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 			observation := observeERC20PlanningBalances(
 				t, fixture, big.NewInt(2_000_000), testCase.nativeCeiling,
 			)
@@ -212,7 +211,7 @@ func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T
 func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testing.T) {
 	fixture := newERC20ObservationFixture(t, "2", "0.00000000000004")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-	creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(40_000),
 	)
@@ -236,7 +235,7 @@ func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testin
 	}
 
 	now := time.Now().UTC()
-	withdrawalAmount := ledger.MustParseExactAmount("1")
+	withdrawalAmount := testutil.MustParseExactAmount("1")
 	withdrawal := models.Withdrawal{
 		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
 		BlockchainID:      fixture.asset.BlockchainID,
@@ -553,7 +552,7 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 		}
 		fixture := newERC20FreshnessFixture(t, "2", "1", policy)
 		account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-		creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+		creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 		observation := observeERC20PlanningBalances(
 			t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
 		)
@@ -1038,7 +1037,7 @@ func reserveRequest(itemID, observationID uuid.UUID) evmsweep.ReservePlanRequest
 func fundSweepNativeAccount(t *testing.T, fixture nativeObservationFixture) models.ProjectAssetAccount {
 	t.Helper()
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-	creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 	return account
 }
 

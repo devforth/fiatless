@@ -125,14 +125,6 @@ type Blockchain struct {
 	Chain       Chain   `gorm:"foreignKey:ChainID"`
 }
 
-type BlockchainParse struct {
-	BlockchainID    uuid.UUID  `gorm:"type:uuid;primary_key"`
-	Blockchain      Blockchain `gorm:"foreignKey:BlockchainID"`
-	LastBlockNumber *uint64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
-
 type Wallet struct {
 	ID             uuid.UUID `gorm:"type:uuid;primary_key"`
 	Address        string
@@ -163,34 +155,6 @@ type Transaction struct {
 	Type      TransactionType
 	CreatedAt time.Time
 	UpdatedAt time.Time
-}
-
-type SweepingSessionStatus string
-
-const (
-	SweepingSessionStatusPending   SweepingSessionStatus = "PENDING"
-	SweepingSessionStatusRunning   SweepingSessionStatus = "RUNNING"
-	SweepingSessionStatusCompleted SweepingSessionStatus = "COMPLETED"
-	SweepingSessionStatusFailed    SweepingSessionStatus = "FAILED"
-	SweepingSessionStatusCancelled SweepingSessionStatus = "CANCELLED"
-)
-
-type SweepingSession struct {
-	ID                 uuid.UUID `gorm:"type:uuid;primary_key"`
-	WalletMetaID       uuid.UUID `gorm:"type:uuid"`
-	TokenID            uuid.UUID `gorm:"type:uuid"`
-	MinAmountThreshold decimal.Decimal
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	Status             SweepingSessionStatus
-	Meta               *datatypes.JSON `gorm:"type:jsonb"`
-}
-
-type Sweep struct {
-	TransactionID     uuid.UUID `gorm:"type:uuid"`
-	SweepingSessionID uuid.UUID `gorm:"type:uuid"`
-	ErrorMessage      *string
-	CreatedAt         time.Time
 }
 
 type UTXO struct {

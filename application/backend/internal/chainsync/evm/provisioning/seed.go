@@ -31,12 +31,6 @@ type Network struct {
 	RequiredConfirmations int64
 }
 
-// DeriveCanonicalAssetID returns the deterministic id of a network's canonical
-// asset for a stable asset key ("native", or an ERC-20 contract address).
-func DeriveCanonicalAssetID(blockchainID uuid.UUID, assetKey string) uuid.UUID {
-	return shared.DeriveCanonicalAssetID(blockchainID, assetKey)
-}
-
 // SeedEVMCanonical provisions the canonical config rows for every network in one
 // transaction. It is idempotent and returns an error only on a genuine failure;
 // rows that already exist are left untouched.

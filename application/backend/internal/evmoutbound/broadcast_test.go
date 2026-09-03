@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -236,18 +236,18 @@ func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	)
 
 	now := databaseTime(t, base.db)
-	nonceState := models.EVMAccountNonceState{
+	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: base.blockchainID, Address: testSignerAddress,
-		NextNonce: ledger.MustParseExactAmount("7"), ObservedPendingNonce: ledger.MustParseExactAmount("7"),
+		NextNonce: testutil.MustParseExactAmount("7"), ObservedPendingNonce: testutil.MustParseExactAmount("7"),
 		ObservedAt: now, Metadata: datatypes.JSON([]byte(`{"provider_id":"provider-primary"}`)),
 	}
 	createModel(t, base.db, &nonceState)
-	allocation := models.EVMNonceAllocation{
+	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID, BlockchainID: base.blockchainID,
 		Address: testSignerAddress, WithdrawalID: execution.Lease.WithdrawalID,
-		Generation: int64(execution.Lease.AttemptCount), Nonce: ledger.MustParseExactAmount("0"),
+		Generation: int64(execution.Lease.AttemptCount), Nonce: testutil.MustParseExactAmount("0"),
 		AllocationFencingToken: 1, WithdrawalFencingToken: execution.Lease.FencingToken,
-		AllocatedBy: execution.Lease.Owner, Status: models.EVMNonceAllocationStatusAllocated,
+		AllocatedBy: execution.Lease.Owner, Status: EVMNonceAllocationStatusAllocated,
 		Metadata: datatypes.JSON([]byte(`{"source":"broadcast_test"}`)),
 	}
 	createModel(t, base.db, &allocation)
@@ -259,12 +259,12 @@ func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	wire := []byte(broadcastSignedSecret)
 	digest := sha256.Sum256(wire)
 	txHash := "0x" + strings.Repeat("a", 64)
-	intent := models.SignedTransactionIntent{
+	intent := SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: execution.Lease.WithdrawalID, ProjectID: testProjectID,
 		BlockchainID: base.blockchainID, ChainAssetID: base.tokenAssetID,
 		SigningGeneration:      int64(execution.Lease.AttemptCount),
 		WithdrawalFencingToken: execution.Lease.FencingToken,
-		Protocol:               models.OutboundProtocolEVM,
+		Protocol:               OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON([]byte(`{"nonce":"7","from_address":"` +
 			testSignerAddress + `"}`)),
 		EVMNonceAllocationID: &allocation.ID, TxHash: txHash,
@@ -283,13 +283,13 @@ func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	}
 
 	startedAt := databaseTime(t, base.db)
-	attempt := models.OutboundBroadcastAttempt{
+	attempt := OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: execution.Lease.WithdrawalID, BlockchainID: base.blockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(),
 		WithdrawalFencingToken: execution.Lease.FencingToken,
 		Provider:               "provider-primary", WorkerID: execution.Lease.Owner,
-		Status:      models.OutboundBroadcastAttemptStatusStarted,
+		Status:      OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(broadcastAttemptInitialSafeContext)),
 		StartedAt:   startedAt,
 	}
@@ -335,7 +335,7 @@ func seedBroadcastAccount(
 		OccurredAt: now,
 	}
 	createModel(t, db, &audit)
-	amount := ledger.MustParseExactAmount(credit)
+	amount := testutil.MustParseExactAmount(credit)
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID, ProjectID: testProjectID,
 		BlockchainID: blockchainID, ChainAssetID: assetID,
@@ -355,10 +355,10 @@ func seedBroadcastReservation(
 	lease Lease,
 	purpose models.WithdrawalReservationPurpose,
 	value string,
-) models.WithdrawalReservation {
+) WithdrawalReservation {
 	t.Helper()
-	amount := ledger.MustParseExactAmount(value)
-	reservation := models.WithdrawalReservation{
+	amount := testutil.MustParseExactAmount(value)
+	reservation := WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectAssetAccountID: account.ID,
 		ProjectID: testProjectID, BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount, RawAmount: amount.String(),
@@ -401,12 +401,12 @@ func loadBroadcastSnapshot(t *testing.T, fixture broadcastFixture) broadcastSnap
 		Scan(&snapshot).Error; err != nil {
 		t.Fatalf("load broadcast snapshot: %v", err)
 	}
-	if err := fixture.db.Model(&models.WithdrawalReservation{}).
+	if err := fixture.db.Model(&WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'active'", fixture.prepared.WithdrawalID).
 		Count(&snapshot.ActiveReservations).Error; err != nil {
 		t.Fatalf("count active broadcast reservations: %v", err)
 	}
-	if err := fixture.db.Model(&models.OutboundReconciliationCase{}).
+	if err := fixture.db.Model(&OutboundReconciliationCase{}).
 		Where("broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID).
 		Count(&snapshot.ReconciliationCases).Error; err != nil {
 		t.Fatalf("count broadcast reconciliation cases: %v", err)

@@ -200,7 +200,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 		ID: uuid.New(), ProjectID: testProjectID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		AllowlistRevision: 1, Source: "treasury",
-		Amount: ledger.MustParseExactAmount("1.25"), RawAmount: "1.25",
+		Amount: testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: storeDestination,
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -671,19 +671,19 @@ func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
 func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UUID {
 	t.Helper()
 	now := databaseTime(t, fixture.db)
-	state := models.EVMAccountNonceState{
+	state := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Address: testSignerAddress,
-		NextNonce:            ledger.MustParseExactAmount("0"),
-		ObservedPendingNonce: ledger.MustParseExactAmount("0"), ObservedAt: now,
+		NextNonce:            testutil.MustParseExactAmount("0"),
+		ObservedPendingNonce: testutil.MustParseExactAmount("0"), ObservedAt: now,
 		Metadata: datatypes.JSON([]byte(`{}`)),
 	}
 	createModel(t, fixture.db, &state)
-	allocation := models.EVMNonceAllocation{
+	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: state.ID, BlockchainID: fixture.blockchainID,
 		Address: testSignerAddress, WithdrawalID: lease.WithdrawalID, Generation: 1,
-		Nonce: ledger.MustParseExactAmount("0"), AllocationFencingToken: 1,
+		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: lease.FencingToken, AllocatedBy: lease.Owner,
-		Status:   models.EVMNonceAllocationStatusAllocated,
+		Status:   EVMNonceAllocationStatusAllocated,
 		Metadata: datatypes.JSON([]byte(`{}`)),
 	}
 	createModel(t, fixture.db, &allocation)
@@ -709,11 +709,11 @@ func addSignedIntent(t *testing.T, fixture storeFixture, lease Lease, allocation
 	t.Helper()
 	wire := []byte{0x01, 0x02, 0x03}
 	digest := sha256.Sum256(wire)
-	intent := models.SignedTransactionIntent{
+	intent := SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectID: testProjectID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		SigningGeneration: 1, WithdrawalFencingToken: lease.FencingToken,
-		Protocol:               models.OutboundProtocolEVM,
+		Protocol:               OutboundProtocolEVM,
 		ProtocolIdentity:       datatypes.JSON([]byte(`{"nonce":"0","from_address":"` + testSignerAddress + `"}`)),
 		EVMNonceAllocationID:   &allocationID,
 		TxHash:                 "0x" + fmt.Sprintf("%064x", 1),

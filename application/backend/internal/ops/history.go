@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -158,7 +159,7 @@ func ResumeWalletHistory(
 	if request.DepositWalletID == uuid.Nil {
 		return result, errors.New("resume wallet history requires a deposit wallet id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("resume wallet history requires both an operator and a reason")
 	}
 
@@ -272,7 +273,7 @@ wallet is ever consolidated.
 		fmt.Fprintf(output, "  %s  %s\n    %s: %s\n",
 			failure.DepositWalletID, failure.Address,
 			failure.FailureCode, failure.FailureMessage)
-		if failure.LastError != nil && trimmed(*failure.LastError) != "" {
+		if failure.LastError != nil && strings.TrimSpace(*failure.LastError) != "" {
 			fmt.Fprintf(output, "    last job error: %s\n", *failure.LastError)
 		}
 	}

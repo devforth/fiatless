@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/ledger"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
@@ -18,7 +19,7 @@ import (
 func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-	creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
 	)

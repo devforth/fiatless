@@ -124,15 +124,6 @@ func ParseExactAmount(value string) (ExactAmount, error) {
 	return NewExactAmount(coefficient, int32(exponent))
 }
 
-// MustParseExactAmount is intended for constants and tests.
-func MustParseExactAmount(value string) ExactAmount {
-	amount, err := ParseExactAmount(value)
-	if err != nil {
-		panic(err)
-	}
-	return amount
-}
-
 // Valid reports whether m is a supported on-chain amount model.
 func (m AmountModel) Valid() bool {
 	return m == AmountModelAtomicInteger || m == AmountModelXRPLDecimal

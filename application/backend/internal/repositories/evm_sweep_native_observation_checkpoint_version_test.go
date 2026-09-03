@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"gorm.io/gorm/clause"
@@ -15,7 +15,7 @@ import (
 
 func TestEVMSweepNativeBalanceObservationRejectsFutureCheckpointVersionReplay(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
-	atomic := ledger.MustParseExactAmount(fixture.confirmedRaw)
+	atomic := testutil.MustParseExactAmount(fixture.confirmedRaw)
 	forged := models.EVMSweepBalanceObservation{
 		ID:             nativeObservationTestID(fixture.item.ID, fixture.block.ID, fixture.policyID, 1),
 		EVMSweepItemID: fixture.item.ID, BlockchainID: fixture.asset.BlockchainID,
@@ -24,7 +24,7 @@ func TestEVMSweepNativeBalanceObservationRejectsFutureCheckpointVersionReplay(t 
 		ConfirmationPolicyID: fixture.policyID, ConfirmationPolicyVersion: 1,
 		BlockID: fixture.block.ID, BlockPosition: fixture.block.Position,
 		BlockHash: *fixture.block.BlockHash, SourceAddress: fixture.item.SourceAddress,
-		EIP155ChainID: models.EIP155Fence(8453), Provider: "future-checkpoint-rpc",
+		EIP155ChainID: eip155Fence(8453), Provider: "future-checkpoint-rpc",
 		ConfirmedEffectsBalanceAtomic: atomic, NodeBalanceAtomic: atomic,
 		ObservedAt: databaseClock(t, fixture.db),
 	}

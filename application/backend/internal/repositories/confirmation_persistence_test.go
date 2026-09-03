@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -177,7 +176,7 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 		t.Fatalf("create Tron inclusion block: %v", err)
 	}
 
-	fee := ledger.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
+	fee := testutil.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
 	rawFee := fee.String()
 	sender := "TConfirmationSender"
 	recipient := "TConfirmationRecipient"

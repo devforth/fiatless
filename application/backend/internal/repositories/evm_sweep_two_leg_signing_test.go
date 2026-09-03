@@ -88,7 +88,7 @@ func newTwoLegSigningFixture(t *testing.T) twoLegSigningFixture {
 	t.Helper()
 	fixture := newERC20ObservationFixture(t, "2", "1")
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
-	creditOutboundAccount(t, fixture.db, account, ledger.MustParseExactAmount("1"))
+	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 
 	// A token balance to sweep, and ZERO native gas. That zero is what forces
 	// the planner to add a treasury top-up leg; with any meaningful native

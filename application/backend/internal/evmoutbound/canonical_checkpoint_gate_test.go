@@ -119,12 +119,12 @@ func TestInitialCanonicalSendDeferralIsExactIdempotent(t *testing.T) {
 			t.Fatalf("defer initial canonical send replay %d: %v", attempt, err)
 		}
 	}
-	if got := count(t, fixture, &models.OutboundBroadcastAttempt{},
+	if got := count(t, fixture, &OutboundBroadcastAttempt{},
 		"id = ? AND status = 'rejected' AND safe_error_code = ?",
 		prepared.BroadcastAttemptID, canonicalSendDeferredCode); got != 1 {
 		t.Fatalf("exact deferred initial attempts = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.OutboundReconciliationCase{},
+	if got := count(t, fixture, &OutboundReconciliationCase{},
 		"withdrawal_id = ? AND reason_code = 'canonical_admission_deferred' AND attempt_count = 0",
 		prepared.WithdrawalID); got != 1 {
 		t.Fatalf("exact deferred initial reconciliation cases = %d, want 1", got)

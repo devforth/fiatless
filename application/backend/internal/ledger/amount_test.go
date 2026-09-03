@@ -53,7 +53,7 @@ func TestParseExactAmountRejectsInvalidValues(t *testing.T) {
 func TestExactAmountAtomicUnitsRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	amount := MustParseExactAmount("125.500001")
+	amount := mustParseExactAmount("125.500001")
 	units, err := amount.AtomicUnits(6)
 	if err != nil {
 		t.Fatalf("AtomicUnits: %v", err)
@@ -74,7 +74,7 @@ func TestExactAmountAtomicUnitsRoundTrip(t *testing.T) {
 func TestExactAmountAtomicUnitsRejectsExcessPrecision(t *testing.T) {
 	t.Parallel()
 
-	_, err := MustParseExactAmount("0.0000001").AtomicUnits(6)
+	_, err := mustParseExactAmount("0.0000001").AtomicUnits(6)
 	if !errors.Is(err, ErrExcessPrecision) {
 		t.Fatalf("AtomicUnits error = %v, want ErrExcessPrecision", err)
 	}
@@ -83,7 +83,7 @@ func TestExactAmountAtomicUnitsRejectsExcessPrecision(t *testing.T) {
 func TestExactAmountArithmetic(t *testing.T) {
 	t.Parallel()
 
-	sum, err := MustParseExactAmount("1.25").Add(MustParseExactAmount("0.005"))
+	sum, err := mustParseExactAmount("1.25").Add(mustParseExactAmount("0.005"))
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
@@ -91,14 +91,14 @@ func TestExactAmountArithmetic(t *testing.T) {
 		t.Fatalf("sum = %s, want %s", got, want)
 	}
 
-	difference, err := sum.Sub(MustParseExactAmount("1.255"))
+	difference, err := sum.Sub(mustParseExactAmount("1.255"))
 	if err != nil {
 		t.Fatalf("Sub: %v", err)
 	}
 	if !difference.IsZero() {
 		t.Fatalf("difference = %s, want zero", difference)
 	}
-	if MustParseExactAmount("-2").Cmp(MustParseExactAmount("-1.99")) >= 0 {
+	if mustParseExactAmount("-2").Cmp(mustParseExactAmount("-1.99")) >= 0 {
 		t.Fatal("-2 should compare lower than -1.99")
 	}
 }
@@ -106,7 +106,7 @@ func TestExactAmountArithmetic(t *testing.T) {
 func TestExactAmountCoefficientIsDefensiveCopy(t *testing.T) {
 	t.Parallel()
 
-	amount := MustParseExactAmount("12.34")
+	amount := mustParseExactAmount("12.34")
 	copy := amount.Coefficient()
 	copy.SetInt64(0)
 	if got := amount.String(); got != "12.34" {
@@ -117,7 +117,7 @@ func TestExactAmountCoefficientIsDefensiveCopy(t *testing.T) {
 func TestExactAmountJSONUsesStrings(t *testing.T) {
 	t.Parallel()
 
-	amount := MustParseExactAmount("9007199254740993.01")
+	amount := mustParseExactAmount("9007199254740993.01")
 	encoded, err := json.Marshal(amount)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
@@ -141,7 +141,7 @@ func TestExactAmountJSONUsesStrings(t *testing.T) {
 func TestExactAmountDatabaseValueAndScan(t *testing.T) {
 	t.Parallel()
 
-	amount := MustParseExactAmount("-0.000001")
+	amount := mustParseExactAmount("-0.000001")
 	value, err := amount.Value()
 	if err != nil {
 		t.Fatalf("Value: %v", err)
@@ -185,4 +185,12 @@ func TestAmountModelValid(t *testing.T) {
 	if AmountModel("float").Valid() {
 		t.Fatal("unsupported amount model reported valid")
 	}
+}
+
+func mustParseExactAmount(value string) ExactAmount {
+	amount, err := ParseExactAmount(value)
+	if err != nil {
+		panic(err)
+	}
+	return amount
 }

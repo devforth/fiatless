@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -94,11 +92,11 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("accepted withdrawal recovery: %v", err)
 		}
-		var attempt models.OutboundBroadcastAttempt
+		var attempt OutboundBroadcastAttempt
 		if err := fixture.db.First(&attempt, "id = ?", fixture.prepared.BroadcastAttemptID).Error; err != nil {
 			t.Fatalf("load accepted attempt: %v", err)
 		}
-		if attempt.Status != models.OutboundBroadcastAttemptStatusAccepted {
+		if attempt.Status != OutboundBroadcastAttemptStatusAccepted {
 			t.Fatalf("accepted attempt status = %q", attempt.Status)
 		}
 		assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 0)
@@ -111,7 +109,7 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		); err != nil {
 			t.Fatalf("mark initial attempt ambiguous: %v", err)
 		}
-		var reconciliation models.OutboundReconciliationCase
+		var reconciliation OutboundReconciliationCase
 		if err := fixture.db.First(
 			&reconciliation, "broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID,
 		).Error; err != nil {
@@ -130,14 +128,14 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 			t.Fatalf("claim reconciliation case rows=%d err=%v", result.RowsAffected, result.Error)
 		}
 		fence := int64(1)
-		attempt := models.OutboundBroadcastAttempt{
+		attempt := OutboundBroadcastAttempt{
 			ID: uuid.New(), SignedTransactionIntentID: fixture.prepared.SignedTransactionIntentID,
 			WithdrawalID: fixture.prepared.WithdrawalID,
 			BlockchainID: fixture.blockchainID, AttemptNumber: 2, AttemptToken: uuid.New(),
 			WithdrawalFencingToken: fixture.execution.Lease.FencingToken,
 			ReconciliationCaseID:   &reconciliation.ID, ReconciliationFencingToken: &fence,
 			Provider: "evm-json-rpc-primary", WorkerID: "reconciliation-worker",
-			Status: models.OutboundBroadcastAttemptStatusStarted,
+			Status: OutboundBroadcastAttemptStatusStarted,
 			SafeContext: datatypes.JSON([]byte(
 				`{"exact_persisted_bytes":true,"phase":"reconciliation_rebroadcast"}`,
 			)),
@@ -149,11 +147,11 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("reconciliation-owned recovery: %v", err)
 		}
-		var reloaded models.OutboundBroadcastAttempt
+		var reloaded OutboundBroadcastAttempt
 		if err := fixture.db.First(&reloaded, "id = ?", attempt.ID).Error; err != nil {
 			t.Fatalf("reload reconciliation attempt: %v", err)
 		}
-		if reloaded.Status != models.OutboundBroadcastAttemptStatusStarted ||
+		if reloaded.Status != OutboundBroadcastAttemptStatusStarted ||
 			reloaded.ReconciliationCaseID == nil || *reloaded.ReconciliationCaseID != reconciliation.ID {
 			t.Fatalf("reconciliation-owned attempt changed: %+v", reloaded)
 		}
@@ -352,16 +350,16 @@ func assertRecoveryDurableState(
 		t.Fatalf("durable recovery state = %+v", snapshot)
 	}
 
-	var reconciliation models.OutboundReconciliationCase
+	var reconciliation OutboundReconciliationCase
 	if err := fixture.db.First(
 		&reconciliation, "broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID,
 	).Error; err != nil {
 		t.Fatalf("load recovery reconciliation case: %v", err)
 	}
-	wantStatus := models.OutboundReconciliationStatusPending
+	wantStatus := OutboundReconciliationStatusPending
 	wantReason, wantContext := "crash_after_prepare", recoveryExpiredCaseContext
 	if operatorAttention {
-		wantStatus = models.OutboundReconciliationStatusOperatorAttention
+		wantStatus = OutboundReconciliationStatusOperatorAttention
 		wantReason, wantContext = "invalid_prepared_evidence", recoveryInvalidCaseContext
 	}
 	expectedID := uuid.NewSHA1(
@@ -394,7 +392,7 @@ func assertRecoveryDurableState(
 func assertRecoveryCaseCount(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, want int64) {
 	t.Helper()
 	var count int64
-	if err := db.Model(&models.OutboundReconciliationCase{}).
+	if err := db.Model(&OutboundReconciliationCase{}).
 		Where("withdrawal_id = ?", withdrawalID).Count(&count).Error; err != nil {
 		t.Fatalf("count recovery cases: %v", err)
 	}

@@ -213,7 +213,7 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 
 	// A fence appearing on a Tron plan must be rejected in that direction too.
 	withFence := plan
-	withFence.EIP155ChainID = models.EIP155Fence(56)
+	withFence.EIP155ChainID = eip155Fence(56)
 	if validTronNativePlan(withFence, claim, network) {
 		t.Fatal("a Tron plan carrying an EIP-155 fence was accepted")
 	}

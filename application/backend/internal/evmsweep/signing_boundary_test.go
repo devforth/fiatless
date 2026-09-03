@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 	ethaddress "fiatless/pkg/blockchains/ethereum/utils/address"
 	"fiatless/pkg/blockchains/ethereum/utils/wallet"
 	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
@@ -630,7 +631,7 @@ func boundaryNativeInput(
 		Outcome:              models.EVMSweepNativePlanOutcomeTransfer,
 		SourceAddress:        identity.SourceAddress,
 		DestinationAddress:   signingDestinationLower,
-		EIP155ChainID:        models.EIP155Fence(56),
+		EIP155ChainID:        eip155Fence(56),
 		GasLimit:             21_000,
 		AmountAtomic:         boundaryAtomic("12345"),
 		FeeMode:              mode,
@@ -671,7 +672,7 @@ func boundaryERC20Input(
 		TokenContractAddress:      signingContractLower,
 		SourceAddress:             identity.SourceAddress,
 		TreasuryAddress:           signingTreasuryLower,
-		EIP155ChainID:             models.EIP155Fence(56),
+		EIP155ChainID:             eip155Fence(56),
 		TokenAmountAtomic:         boundaryAtomic("9876"),
 		Outcome:                   models.EVMSweepERC20PlanOutcomeTransfer,
 	}
@@ -727,5 +728,7 @@ func boundaryERC20Calldata(t *testing.T) []byte {
 }
 
 func boundaryAtomic(value string) ledger.ExactAmount {
-	return ledger.MustParseExactAmount(value)
+	return testutil.MustParseExactAmount(value)
 }
+
+func eip155Fence(chainID int64) *int64 { return &chainID }

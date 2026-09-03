@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
@@ -113,9 +113,9 @@ func seedNativeSweepReservationPlan(
 		CheckpointID: anchor.CheckpointID, CheckpointVersion: anchor.CheckpointVersion,
 		ConfirmationPolicyID: policy.ID, ConfirmationPolicyVersion: policy.Version,
 		BlockID: anchor.BlockID, BlockPosition: anchor.BlockPosition, BlockHash: anchor.BlockHash,
-		SourceAddress: sourceAddress, EIP155ChainID: models.EIP155Fence(8453), Provider: "sweep-integration",
-		ConfirmedEffectsBalanceAtomic: ledger.MustParseExactAmount("1000000000000000001"),
-		NodeBalanceAtomic:             ledger.MustParseExactAmount("1000000000000000001"),
+		SourceAddress: sourceAddress, EIP155ChainID: eip155Fence(8453), Provider: "sweep-integration",
+		ConfirmedEffectsBalanceAtomic: testutil.MustParseExactAmount("1000000000000000001"),
+		NodeBalanceAtomic:             testutil.MustParseExactAmount("1000000000000000001"),
 		ObservedAt:                    now,
 	}
 	createModel(t, db, &observation)
@@ -126,19 +126,19 @@ func seedNativeSweepReservationPlan(
 		BlockchainID: blockchainID, ChainAssetID: nativeAssetID,
 		Outcome:       models.EVMSweepNativePlanOutcomeTransfer,
 		SourceAddress: sourceAddress, DestinationAddress: testSweepLaneDestination,
-		EIP155ChainID: models.EIP155Fence(8453), SweepPolicyDigest: session.SweepPolicyDigest,
-		BalanceCeilingAtomic:     ledger.MustParseExactAmount("1000000000000000001"),
-		MinimumSweepAmountAtomic: ledger.MustParseExactAmount("1"),
-		RetainAmountAtomic:       ledger.MustParseExactAmount("0"),
+		EIP155ChainID: eip155Fence(8453), SweepPolicyDigest: session.SweepPolicyDigest,
+		BalanceCeilingAtomic:     testutil.MustParseExactAmount("1000000000000000001"),
+		MinimumSweepAmountAtomic: testutil.MustParseExactAmount("1"),
+		RetainAmountAtomic:       testutil.MustParseExactAmount("0"),
 		FeePolicy:                "normal", FeeMode: models.EVMSweepFeeModeLegacy,
 		FeePolicyDigest: feeDigest, FeeProvider: "sweep-integration",
 		FeeObservedBlockPosition: anchor.BlockPosition, FeeObservedBlockHash: anchor.BlockHash,
-		FeeObservedBaseFeeAtomic: ledger.MustParseExactAmount("0"),
-		GasLimit:                 1, LegacyGasPriceAtomic: ledger.MustParseExactAmount(testSweepHoldAtomic),
-		MaxPriorityFeeAtomic: ledger.MustParseExactAmount("0"),
-		MaxFeePerGasAtomic:   ledger.MustParseExactAmount("0"),
-		MaximumFeeAtomic:     ledger.MustParseExactAmount(testSweepHoldAtomic),
-		AmountAtomic:         ledger.MustParseExactAmount("1"), PlanGeneration: 1,
+		FeeObservedBaseFeeAtomic: testutil.MustParseExactAmount("0"),
+		GasLimit:                 1, LegacyGasPriceAtomic: testutil.MustParseExactAmount(testSweepHoldAtomic),
+		MaxPriorityFeeAtomic: testutil.MustParseExactAmount("0"),
+		MaxFeePerGasAtomic:   testutil.MustParseExactAmount("0"),
+		MaximumFeeAtomic:     testutil.MustParseExactAmount(testSweepHoldAtomic),
+		AmountAtomic:         testutil.MustParseExactAmount("1"), PlanGeneration: 1,
 		FeeQuoteStartedAt: &now, PlannedAt: now,
 	}
 	createModel(t, db, &plan)
@@ -237,7 +237,7 @@ func postSweepHoldAdjustment(
 		OccurredAt: now,
 	}
 	createModel(t, db, &audit)
-	exact := ledger.MustParseExactAmount(amount)
+	exact := testutil.MustParseExactAmount(amount)
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: accountID,
 		ProjectID: projectID, BlockchainID: blockchainID, ChainAssetID: assetID,
@@ -590,3 +590,5 @@ func TestCanonicalSendAuthorizationDeniesCombinedSweepAndWithdrawalHolds(t *test
 		t.Fatalf("combined sweep/withdrawal holds = callback:%t err:%v", invoked, err)
 	}
 }
+
+func eip155Fence(chainID int64) *int64 { return &chainID }

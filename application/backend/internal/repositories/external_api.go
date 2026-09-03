@@ -1781,14 +1781,13 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 
 func validateWithdrawalDestination(asset withdrawalAsset, params CreateWithdrawalParams) (withdrawaldestination.Result, error) {
 	validated, err := withdrawaldestination.Validate(withdrawaldestination.Config{
-		ChainCode:         asset.ChainCode,
-		Network:           asset.Network,
-		AssetStandard:     asset.Standard,
-		DestinationType:   models.WithdrawalDestinationType(params.DestinationType),
-		Address:           params.DestinationAddress,
-		Tag:               params.DestinationTag,
-		Memo:              params.DestinationMemo,
-		EVMChecksumPolicy: withdrawaldestination.EVMChecksumRequired,
+		ChainCode:       asset.ChainCode,
+		Network:         asset.Network,
+		AssetStandard:   asset.Standard,
+		DestinationType: models.WithdrawalDestinationType(params.DestinationType),
+		Address:         params.DestinationAddress,
+		Tag:             params.DestinationTag,
+		Memo:            params.DestinationMemo,
 	})
 	if err != nil {
 		return withdrawaldestination.Result{}, fmt.Errorf("%w: invalid withdrawal destination: %v", ErrExternalAPIInvalid, err)

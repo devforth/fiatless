@@ -502,14 +502,13 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	validatedDestination, err := withdrawaldestination.Validate(withdrawaldestination.Config{
-		ChainCode:         descriptor.ChainCode,
-		Network:           descriptor.Network,
-		AssetStandard:     descriptor.AssetStandard,
-		DestinationType:   models.WithdrawalDestinationType(request.Destination.Type),
-		Address:           request.Destination.Address,
-		Tag:               request.Destination.Tag,
-		Memo:              request.Destination.Memo,
-		EVMChecksumPolicy: withdrawaldestination.EVMChecksumRequired,
+		ChainCode:       descriptor.ChainCode,
+		Network:         descriptor.Network,
+		AssetStandard:   descriptor.AssetStandard,
+		DestinationType: models.WithdrawalDestinationType(request.Destination.Type),
+		Address:         request.Destination.Address,
+		Tag:             request.Destination.Tag,
+		Memo:            request.Destination.Memo,
 	})
 	if err != nil {
 		return invalidField("destination", err)
@@ -676,14 +675,7 @@ func newPageEnvelope[T any](data []T, nextCursor *string) pageEnvelope[T] {
 }
 
 func pathID(r *http.Request) (uuid.UUID, error) {
-	raw := mux.Vars(r)["id"]
-	if raw == "" {
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) > 0 {
-			raw = parts[len(parts)-1]
-		}
-	}
-	id, err := parseNonzeroUUID(raw)
+	id, err := parseNonzeroUUID(mux.Vars(r)["id"])
 	if err != nil {
 		return uuid.Nil, invalidField("id", err)
 	}

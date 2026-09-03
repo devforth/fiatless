@@ -78,10 +78,10 @@ func TestWorkerEIP1559RejectsCapsBeforeSend(t *testing.T) {
 			if len(node.sent) != 0 {
 				t.Fatal("fee-capped EIP-1559 withdrawal reached network send")
 			}
-			if got := count(t, fixture, &models.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+			if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 				t.Fatalf("signed intents = %d, want 0", got)
 			}
-			if got := count(t, fixture, &models.WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+			if got := count(t, fixture, &WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 				t.Fatalf("reservations = %d, want 0", got)
 			}
 
@@ -122,7 +122,7 @@ func workerWithEIP1559Policy(
 	policy NetworkPolicy,
 ) *Worker {
 	t.Helper()
-	worker, err := NewWorker(
+	worker, err := newWorker(
 		fixture.store,
 		"evm-outbound-eip1559-test",
 		2*time.Minute,

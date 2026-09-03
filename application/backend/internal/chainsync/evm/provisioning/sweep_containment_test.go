@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/chainsync/evm/provisioning"
+	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 )
@@ -23,7 +24,7 @@ func TestSeedEVMCanonicalKeepsSweepingDisabled(t *testing.T) {
 		}
 
 		var state models.ChainAssetState
-		assetID := provisioning.DeriveCanonicalAssetID(sepolia, "native")
+		assetID := chainprovisioning.DeriveCanonicalAssetID(sepolia, "native")
 		if err := db.First(&state, "chain_asset_id = ?", assetID).Error; err != nil {
 			t.Fatalf("load asset state after attempt %d: %v", attempt, err)
 		}

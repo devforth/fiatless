@@ -83,7 +83,7 @@ var databaseRoleAdminReadsAtMigration24 = []string{
 // `transactions` (removed with the legacy ingestion generation that was its
 // only writer), and `sweeping_sessions` + `sweeps` (removed with the sweeping
 // flow panel, which drew every money figure it displayed from `transactions`;
-// models.SweepingSession and models.Sweep have no Go reference at all). All
+// their Go models were deleted with them). All
 // four stay listed because the GRANT is still installed by a frozen migration
 // and only a new migration can REVOKE it; deleting a line here would fail this
 // test against the live catalog rather than narrow the console. Nothing binds

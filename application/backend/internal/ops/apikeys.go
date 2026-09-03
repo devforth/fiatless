@@ -90,10 +90,10 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 	if request.ProjectID == uuid.Nil {
 		return result, errors.New("create api key requires a project id")
 	}
-	if trimmed(request.Name) == "" {
+	if strings.TrimSpace(request.Name) == "" {
 		return result, errors.New("create api key requires a key name")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("create api key requires both an operator and a reason")
 	}
 	if len(request.Scopes) == 0 {
@@ -150,7 +150,7 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 				     ELSE NULL END,
 				?
 			)
-		`, keyID, request.ProjectID, trimmed(request.Name), result.KeyPrefix,
+		`, keyID, request.ProjectID, strings.TrimSpace(request.Name), result.KeyPrefix,
 			digest, apiKeyHashAlgorithm, scopeJSON(scopes),
 			request.ExpiresIn.Seconds(), request.ExpiresIn.Seconds(), limit)
 		if insert.Error != nil {
@@ -174,7 +174,7 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 		result.ExpiresAt = expiresAt
 
 		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   trimmed(request.Operator),
+			Operator:   strings.TrimSpace(request.Operator),
 			Action:     "api_key.create",
 			TargetType: "api_key",
 			TargetID:   keyID.String(),
@@ -189,7 +189,7 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 				"key_prefix":            result.KeyPrefix,
 				"adopted_digest":        adopted,
 				"rate_limit_per_minute": limit,
-				"reason":                trimmed(request.Reason),
+				"reason":                strings.TrimSpace(request.Reason),
 			},
 		})
 		if err != nil {
@@ -236,13 +236,13 @@ func RevokeAPIKey(ctx context.Context, db *gorm.DB, request RevokeAPIKeyRequest)
 	if request.KeyID == uuid.Nil {
 		return result, errors.New("revoke api key requires a key id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("revoke api key requires both an operator and a reason")
 	}
 
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		revoked, err := revokeAPIKeyTx(tx, request.KeyID,
-			trimmed(request.Operator), trimmed(request.Reason), nil)
+			strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason), nil)
 		if err != nil {
 			return err
 		}
@@ -285,11 +285,11 @@ func RotateAPIKey(ctx context.Context, db *gorm.DB, request RotateAPIKeyRequest)
 	if request.KeyID == uuid.Nil {
 		return result, errors.New("rotate api key requires a key id")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("rotate api key requires both an operator and a reason")
 	}
 
-	operator, reason := trimmed(request.Operator), trimmed(request.Reason)
+	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	newKeyID := uuid.New()
 	secret, digest := newAPIKeySecret()
 
@@ -434,7 +434,7 @@ func SetAPIRateLimit(ctx context.Context, db *gorm.DB, request SetAPIRateLimitRe
 	if request.RequestsPerMin <= 0 {
 		return result, errors.New("set api rate limit requires a positive requests-per-minute value")
 	}
-	if trimmed(request.Operator) == "" || trimmed(request.Reason) == "" {
+	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("set api rate limit requires both an operator and a reason")
 	}
 
@@ -475,13 +475,13 @@ func SetAPIRateLimit(ctx context.Context, db *gorm.DB, request SetAPIRateLimitRe
 		}
 
 		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   trimmed(request.Operator),
+			Operator:   strings.TrimSpace(request.Operator),
 			Action:     subject + ".rate_limit",
 			TargetType: subject,
 			TargetID:   id.String(),
 			Before:     map[string]any{"rate_limit_per_minute": current.RateLimit},
 			After:      map[string]any{"rate_limit_per_minute": request.RequestsPerMin},
-			Metadata:   map[string]any{"reason": trimmed(request.Reason)},
+			Metadata:   map[string]any{"reason": strings.TrimSpace(request.Reason)},
 		})
 		if err != nil {
 			return err
@@ -632,12 +632,12 @@ func ensureProject(tx *gorm.DB, projectID uuid.UUID, name string) (bool, error) 
 	if len(exists) > 0 {
 		return false, nil
 	}
-	if trimmed(name) == "" {
+	if strings.TrimSpace(name) == "" {
 		return false, fmt.Errorf("project %s does not exist; pass -project-name to create it", projectID)
 	}
 	slug := slugify(name) + "-" + projectID.String()[:8]
 	if err := tx.Exec(`INSERT INTO projects (id, slug, name) VALUES (?, ?, ?)`,
-		projectID, slug, trimmed(name)).Error; err != nil {
+		projectID, slug, strings.TrimSpace(name)).Error; err != nil {
 		return false, fmt.Errorf("insert project: %w", err)
 	}
 	return true, nil
@@ -656,7 +656,7 @@ func readKeyExpiry(tx *gorm.DB, keyID uuid.UUID) (*time.Time, error) {
 // resolveKeyMaterial either generates a new secret or adopts a digest that
 // already exists elsewhere — in API_AUTH_KEYS_JSON, specifically.
 func resolveKeyMaterial(presented string) (digest []byte, secret string, adopted bool, err error) {
-	if trimmed(presented) == "" {
+	if strings.TrimSpace(presented) == "" {
 		secret, digest = newAPIKeySecret()
 		return digest, secret, false, nil
 	}
@@ -689,7 +689,7 @@ func keyPrefixFor(digest []byte) string {
 var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 
 func slugify(name string) string {
-	slug := strings.Trim(slugUnsafe.ReplaceAllString(strings.ToLower(trimmed(name)), "-"), "-")
+	slug := strings.Trim(slugUnsafe.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-")
 	if len(slug) > 80 {
 		slug = strings.Trim(slug[:80], "-")
 	}
