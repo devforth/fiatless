@@ -14,14 +14,16 @@ type scriptedRunner struct {
 	calls        int
 	blockchainID uuid.UUID
 	stream       string
+	skips        [][]uuid.UUID
 	onCall       func(int)
 }
 
-func (r *scriptedRunner) ProcessNext(_ context.Context, blockchainID uuid.UUID, stream string) error {
+func (r *scriptedRunner) ProcessNext(_ context.Context, blockchainID uuid.UUID, stream string, skip ...uuid.UUID) error {
 	call := r.calls
 	r.calls++
 	r.blockchainID = blockchainID
 	r.stream = stream
+	r.skips = append(r.skips, append([]uuid.UUID(nil), skip...))
 	if r.onCall != nil {
 		r.onCall(call)
 	}
@@ -98,6 +100,35 @@ func TestDrainPropagatesOperationalError(t *testing.T) {
 	}
 	if result.Processed != 1 || runner.calls != 2 {
 		t.Fatalf("failed call must not consume work: result=%+v calls=%d", result, runner.calls)
+	}
+}
+
+// A transaction whose decision fails is parked for the rest of the cycle: the
+// runner is told not to claim it again, the cycle carries on, and the failure
+// still reaches the scheduler once the cycle ends.
+func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
+	stuck := uuid.New()
+	failure := &TransactionError{TransactionID: stuck, Err: errors.New("project asset account is closed")}
+	runner := &scriptedRunner{errors: []error{failure, nil, ErrNoTransaction}}
+
+	result, err := Drain(context.Background(), runner, uuid.New(), "live", 10)
+	if !errors.Is(err, failure) {
+		t.Fatalf("parked failure must be reported at the end, got %v", err)
+	}
+	if result.Disposition != DrainCaughtUp || result.Processed != 1 || runner.calls != 3 {
+		t.Fatalf("cycle after the failure: result=%+v calls=%d", result, runner.calls)
+	}
+	if len(runner.skips[0]) != 0 || len(runner.skips[1]) != 1 || runner.skips[1][0] != stuck ||
+		len(runner.skips[2]) != 1 || runner.skips[2][0] != stuck {
+		t.Fatalf("skip lists per call = %v, want the stuck id on every call after the failure", runner.skips)
+	}
+
+	// A parked failure spends budget, so a row that fails on every call cannot
+	// spin the cycle.
+	runner = &scriptedRunner{errors: []error{failure, failure, failure}}
+	result, err = Drain(context.Background(), runner, uuid.New(), "live", 2)
+	if !errors.Is(err, failure) || result.Disposition != DrainLimitReached || runner.calls != 2 {
+		t.Fatalf("budgeted failures: result=%+v calls=%d err=%v", result, runner.calls, err)
 	}
 }
 

@@ -38,11 +38,17 @@ func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 
 // ProcessNext locks and advances one transaction. SKIP LOCKED makes concurrent
 // replicas cooperate without an external queue.
-func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string) error {
+//
+// Work that follows the scanner's cursor runs under the checkpoint lock, in
+// one transaction. A confirmed transaction whose ownership link arrived late
+// is looked for only when that finds nothing, in a transaction of its own:
+// that search reads the chain's whole ownership history, needs nothing from
+// the checkpoint, and must not hold it while it runs.
+func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
 	}
-	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checkpoint, err := loadCheckpoint(tx, blockchainID, checkpointStream)
 		if err != nil {
 			return err
@@ -51,74 +57,148 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-
-		var transaction models.ChainTransaction
-		query := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("blockchain_id = ?", blockchainID).
-			Where(fmt.Sprintf(`
-				(
-					state IN ('detected', 'confirming') AND (
-						processed_position IS DISTINCT FROM ? OR
-						scanner_stale IS DISTINCT FROM ? OR
-						scanner_lag IS DISTINCT FROM ? OR
-						confirmation_calculated_at < ?
-					)
-				) OR (
-					state = 'reverted' AND EXISTS (
-						SELECT 1
-						FROM project_asset_postings posting
-						JOIN chain_effects effect ON effect.id = posting.chain_effect_id
-						JOIN chain_events event ON event.id = effect.event_id
-						WHERE event.chain_transaction_id = chain_transactions.id
-						  AND NOT EXISTS (
-							SELECT 1 FROM project_asset_postings reversal
-							WHERE reversal.reverses_posting_id = posting.id
-						  )
-					)
-				) OR (
-					-- An ownership link may arrive after the transaction
-					-- confirmed: the linking lane can be down for exactly the
-					-- window in which materialization ran. Nothing else ever
-					-- revisits a confirmed transaction, so without this arm the
-					-- effect it could not attribute is dropped permanently and
-					-- silently.
-					--
-					-- ponytail: evaluates the ownership union per confirmed row
-					-- of the blockchain on every claim. Upgrade path when the
-					-- table is large enough to notice is a materialization
-					-- watermark column invalidated by triggers on the link
-					-- tables, not a time bound — a time bound reintroduces the
-					-- silent drop for anything older than it.
-					state = 'confirmed' AND EXISTS (
-						SELECT 1
-						FROM (%s) AS owned
-						WHERE NOT EXISTS (
-							SELECT 1 FROM project_asset_postings posting
-							WHERE posting.chain_effect_id = owned.effect_id
-						)
-					)
-				)
-			`, ownedConfirmedEffectsQuery("chain_transactions.id")),
-				continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag, checkpoint.NodeHeadsObservedAt).
-			Order("created_at, id").Limit(1)
-		if err := query.First(&transaction).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNoTransaction
-			}
-			return fmt.Errorf("claim chain transaction confirmation: %w", err)
+		transaction, err := claimTransaction(tx, skip, cursorClaims(blockchainID, checkpoint, continuousPosition)...)
+		if err != nil {
+			return err
 		}
 		now, err := databaseTime(tx)
 		if err != nil {
 			return err
 		}
-		switch transaction.State {
-		case models.ChainTransactionStateReverted:
-			return p.ReverseReorgTx(ctx, tx, transaction.ID, now)
-		case models.ChainTransactionStateConfirmed:
-			return p.materializeConfirmedEffects(ctx, tx, &transaction, now)
+		if transaction.State == models.ChainTransactionStateReverted {
+			return decisionError(transaction.ID, p.ReverseReorgTx(ctx, tx, transaction.ID, now))
 		}
-		return p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now)
+		return decisionError(transaction.ID, p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now))
 	})
+	if !errors.Is(err, ErrNoTransaction) {
+		return err
+	}
+	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID))
+		if err != nil {
+			return err
+		}
+		now, err := databaseTime(tx)
+		if err != nil {
+			return err
+		}
+		return decisionError(transaction.ID, p.materializeConfirmedEffects(ctx, tx, &transaction, now))
+	})
+}
+
+func decisionError(transactionID uuid.UUID, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &TransactionError{TransactionID: transactionID, Err: err}
+}
+
+// claim is one candidate predicate over chain_transactions. Each one is its
+// own statement, keyed on the state column, so idx_chain_transactions_state
+// bounds it to the rows in that state. Folded into one OR they were unbounded:
+// an OR across states is the whole chain, and the correlated ownership union
+// then ran once per confirmed row on every cycle, under the checkpoint lock.
+type claim struct {
+	sql  string
+	args []any
+}
+
+// The skipped ids are bound last, after the arm's own arguments.
+const claimSelect = `
+	SELECT * FROM chain_transactions
+	 WHERE blockchain_id = ? AND (%s)
+	   AND NOT (id = ANY(?::uuid[]))
+	 ORDER BY created_at, id
+	 LIMIT 1
+	 FOR UPDATE SKIP LOCKED`
+
+// cursorClaims are the transactions the checkpoint has moved past, in the
+// order they are served: a transaction still counting confirmations, then a
+// reverted one whose postings were never reversed.
+func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continuousPosition int64) []claim {
+	return []claim{
+		{
+			sql: fmt.Sprintf(claimSelect, `
+				state IN ('detected', 'confirming') AND (
+					processed_position IS DISTINCT FROM ? OR
+					scanner_stale IS DISTINCT FROM ? OR
+					scanner_lag IS DISTINCT FROM ? OR
+					confirmation_calculated_at < ?
+				)`),
+			args: []any{blockchainID, continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag, checkpoint.NodeHeadsObservedAt},
+		},
+		{
+			sql: fmt.Sprintf(claimSelect, `
+				state = 'reverted' AND EXISTS (
+					SELECT 1
+					FROM project_asset_postings posting
+					JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+					JOIN chain_events event ON event.id = effect.event_id
+					WHERE event.chain_transaction_id = chain_transactions.id
+					  AND NOT EXISTS (
+						SELECT 1 FROM project_asset_postings reversal
+						WHERE reversal.reverses_posting_id = posting.id
+					  )
+				)`),
+			args: []any{blockchainID},
+		},
+	}
+}
+
+// lateLinkClaim finds a confirmed transaction with an owned effect nobody has
+// posted. An ownership link may arrive after the transaction confirmed — sweep
+// settlement links the treasury leg once the sweep has landed — and nothing
+// else ever revisits a confirmed transaction, so without this the effect it
+// could not attribute is dropped permanently and silently.
+//
+// The ownership union is scoped to the chain, not correlated to the row, so
+// it is evaluated once per claim as a set and the row scan is a membership
+// test against its result. That is one pass over the chain's history per
+// caught-up cycle rather than one per confirmed row.
+//
+// ponytail: still O(history) when caught up. The upgrade path, when a chain is
+// large enough to notice, is a materialization watermark column invalidated
+// by triggers on the link tables (a migration), not a time bound — a time
+// bound reintroduces the silent drop for anything older than it.
+func lateLinkClaim(blockchainID uuid.UUID) claim {
+	return claim{
+		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
+			state = 'confirmed' AND id IN (
+				SELECT owned.chain_transaction_id
+				  FROM (%s) AS owned
+				 WHERE NOT EXISTS (
+					SELECT 1 FROM project_asset_postings posting
+					WHERE posting.chain_effect_id = owned.effect_id
+				 )
+			)`, ownedConfirmedEffectsQuery("event.blockchain_id = ?"))),
+		args: []any{blockchainID, blockchainID, blockchainID, blockchainID},
+	}
+}
+
+// skipArray renders the parked ids as a uuid[] literal. A Go slice cannot be
+// bound: GORM expands it into a value list, and an empty one into (NULL),
+// which filters every row out.
+func skipArray(skip []uuid.UUID) string {
+	ids := make([]string, 0, len(skip))
+	for _, id := range skip {
+		ids = append(ids, id.String())
+	}
+	return "{" + strings.Join(ids, ",") + "}"
+}
+
+func claimTransaction(tx *gorm.DB, skip []uuid.UUID, claims ...claim) (models.ChainTransaction, error) {
+	skipped := skipArray(skip)
+	for _, candidate := range claims {
+		var transaction models.ChainTransaction
+		result := tx.Raw(candidate.sql, append(candidate.args, skipped)...).Scan(&transaction)
+		if result.Error != nil {
+			return models.ChainTransaction{}, fmt.Errorf("claim chain transaction confirmation: %w", result.Error)
+		}
+		if result.RowsAffected == 1 {
+			return transaction, nil
+		}
+	}
+	return models.ChainTransaction{}, ErrNoTransaction
 }
 
 type checkpointSnapshot struct {
@@ -131,6 +211,15 @@ type checkpointSnapshot struct {
 	HaltedAt            *time.Time `gorm:"column:halted_at"`
 }
 
+// loadCheckpoint reads the cursor a decision is computed from and holds it
+// for the rest of the transaction. The lock is KEY SHARE, the weakest there
+// is, and that is exactly enough: the scanner rewinds and commits blocks under
+// lockLease's FOR UPDATE, which KEY SHARE refuses, so neither can land under a
+// decision computed from the old cursor. What it must NOT refuse is the
+// scanner's lease claim — an UPDATE of non-key columns, taken SKIP LOCKED —
+// because a claim that finds this row locked reads it as another replica's
+// lease and drains nothing. FOR SHARE did refuse it, and with a backlog the
+// worker held it almost continuously.
 func loadCheckpoint(tx *gorm.DB, blockchainID uuid.UUID, stream string) (checkpointSnapshot, error) {
 	var checkpoint checkpointSnapshot
 	result := tx.Raw(`
@@ -138,7 +227,7 @@ func loadCheckpoint(tx *gorm.DB, blockchainID uuid.UUID, stream string) (checkpo
 		       node_heads_observed_at, scanner_stale, scanner_lag, halted_at
 		FROM chain_sync_checkpoints
 		WHERE blockchain_id = ? AND stream = ?
-		FOR SHARE
+		FOR KEY SHARE
 	`, blockchainID, stream).Scan(&checkpoint)
 	if result.Error != nil {
 		return checkpointSnapshot{}, fmt.Errorf("load confirmation checkpoint: %w", result.Error)
@@ -315,13 +404,12 @@ type confirmedEffectRow struct {
 	EffectIndex  int                    `gorm:"column:effect_index"`
 }
 
-// ownedConfirmedEffectsQuery resolves which effects of one chain transaction a
-// project owns. transactionRef names that transaction: materialization binds a
-// parameter, the claim predicate correlates on chain_transactions.id. Both
-// render the same text because they must agree exactly — a claim predicate
-// wider than materialization re-claims a transaction whose remaining effects
-// nobody owns, forever, and a narrower one never reaches the effect it would
-// have posted.
+// ownedConfirmedEffectsQuery resolves which effects a project owns. scope is
+// the predicate on `event` that picks the transactions: materialization binds
+// one transaction, the late-link claim binds the whole chain. Both render the
+// same text because they must agree exactly — a claim predicate wider than
+// materialization re-claims a transaction whose remaining effects nobody owns,
+// forever, and a narrower one never reaches the effect it would have posted.
 //
 // Ownership is the union of three disjoint sources. The first is ordinary
 // deposit-wallet custody. The second and third admit the counterparty side of
@@ -350,7 +438,7 @@ func ownedTransactionAmounts(
 	// The ownership query is a UNION of three branches and names the
 	// transaction once per branch, so the id is bound as many times as the
 	// template actually asks for it rather than as many as it looks like.
-	inner := ownedConfirmedEffectsQuery("?")
+	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
 	arguments := make([]any, 0, strings.Count(inner, "?")+1)
 	for range strings.Count(inner, "?") {
 		arguments = append(arguments, transactionID)
@@ -377,14 +465,14 @@ func ownedTransactionAmounts(
 	return amounts, nil
 }
 
-func ownedConfirmedEffectsQuery(transactionRef string) string {
+func ownedConfirmedEffectsQuery(scope string) string {
 	return fmt.Sprintf(`
 		SELECT effect.id AS effect_id, deposit.project_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
 		       effect.kind,
 		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index
+		       effect.effect_index, event.chain_transaction_id
 		FROM chain_effects effect
 		JOIN chain_events event
 		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
@@ -396,7 +484,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		  ON visibility.project_id = deposit.project_id
 		 AND visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE event.chain_transaction_id = %[1]s
+		WHERE %[1]s
 		  AND event.status = 'canonical'
 		  AND event.finality IN ('confirmed', 'finalized')
 		  AND effect.wallet_id IS NOT NULL
@@ -406,7 +494,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		       effect.amount::text AS amount,
 		       effect.kind,
 		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index
+		       effect.effect_index, event.chain_transaction_id
 		FROM chain_effects effect
 		JOIN chain_events event
 		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
@@ -417,7 +505,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		  ON visibility.project_id = link.project_id
 		 AND visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE event.chain_transaction_id = %[1]s
+		WHERE %[1]s
 		  AND event.status = 'canonical'
 		  AND event.finality IN ('confirmed', 'finalized')
 		  AND effect.wallet_id IS NULL
@@ -450,7 +538,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		       effect.amount::text AS amount,
 		       effect.kind,
 		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index
+		       effect.effect_index, event.chain_transaction_id
 		FROM chain_effects effect
 		JOIN chain_events event
 		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
@@ -462,7 +550,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		  ON visibility.project_id = bitcoin_link.project_id
 		 AND visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE event.chain_transaction_id = %[1]s
+		WHERE %[1]s
 		  AND event.status = 'canonical'
 		  AND event.finality IN ('confirmed', 'finalized')
 		  AND effect.wallet_id IS NULL
@@ -470,7 +558,7 @@ func ownedConfirmedEffectsQuery(transactionRef string) string {
 		  -- Bitcoin addresses are bech32 or base58check, both case
 		  -- significant, and neither survives folding.
 		  AND btrim(effect.address) = bitcoin_link.address
-	`, transactionRef)
+	`, scope)
 }
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
@@ -480,7 +568,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		       amount, kind, effective_at, effect_index
 		  FROM (%s) AS owned
 		 ORDER BY project_id, effect_index, effect_id
-	`, ownedConfirmedEffectsQuery("?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
+	`, ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
 	reapplicationAudits := make(map[uuid.UUID]uuid.UUID)

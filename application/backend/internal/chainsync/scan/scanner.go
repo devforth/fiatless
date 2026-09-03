@@ -282,6 +282,11 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	return result, nil
 }
 
+// claim takes the lease. The candidate is locked NO KEY UPDATE, the strength
+// the UPDATE itself takes (no key column changes), so a confirmation decision
+// in flight — which holds the row KEY SHARE — does not make the claim skip it
+// as another replica's lease. A rewind or block commit still cannot overlap a
+// decision: those go through lockLease's FOR UPDATE, which KEY SHARE refuses.
 func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, error) {
 	leaseMicros := s.config.LeaseDuration.Microseconds()
 	var checkpoint models.ChainSyncCheckpoint
@@ -302,7 +307,7 @@ func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, err
 		              candidate.lease_owner IS NULL OR
 		              candidate.lease_expires_at <= CURRENT_TIMESTAMP
 		          )
-		        FOR UPDATE SKIP LOCKED
+		        FOR NO KEY UPDATE SKIP LOCKED
 		        LIMIT 1
 		 )
 		RETURNING checkpoint.*
