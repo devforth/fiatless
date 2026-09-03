@@ -32,7 +32,7 @@ import (
 func (a *Adapter) fetchNormal(
 	ctx context.Context,
 	job historybackfill.Job,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 	state cursor,
 	snapshot AssetSnapshot,
 ) ([]canonical.Transaction, int, error) {
@@ -40,7 +40,7 @@ func (a *Adapter) fetchNormal(
 		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
 	)
 	if err != nil {
-		return nil, 0, providerCall(err)
+		return nil, 0, err
 	}
 	if len(rows) > a.config.PageSize {
 		return nil, 0, errors.New("provider returned more normal transactions than requested")
@@ -56,13 +56,14 @@ func (a *Adapter) fetchNormal(
 func (a *Adapter) fetchTokenLogs(
 	ctx context.Context,
 	job historybackfill.Job,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 	state cursor,
 	snapshot AssetSnapshot,
 ) ([]canonical.Transaction, int, error) {
 	contracts := sortedContracts(snapshot.Tokens)
 	if state.AssetIndex >= len(contracts) {
-		return nil, 0, errors.New("token cursor asset index exceeds immutable snapshot")
+		return nil, 0, historybackfill.PermanentFailure("history_evm_invalid_cursor",
+			errors.New("token cursor asset index exceeds immutable snapshot"))
 	}
 	contract := contracts[state.AssetIndex]
 	outgoing := state.Direction == "outgoing"
@@ -71,7 +72,7 @@ func (a *Adapter) fetchTokenLogs(
 		a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
 	)
 	if err != nil {
-		return nil, 0, providerCall(err)
+		return nil, 0, err
 	}
 	if len(logs) > a.config.PageSize {
 		return nil, 0, errors.New("provider returned more token logs than requested")
@@ -99,12 +100,12 @@ func (a *Adapter) fetchTokenLogs(
 func (a *Adapter) fetchInternal(
 	ctx context.Context,
 	job historybackfill.Job,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 	state cursor,
 	snapshot AssetSnapshot,
 ) ([]canonical.Transaction, int, error) {
 	if interfaceNil(a.traces) {
-		return nil, 0, permanentFailure(
+		return nil, 0, historybackfill.PermanentFailure(
 			"history_evm_trace_source_unconfigured",
 			errors.New("internal transfer history requires a canonical trace-capable node"),
 		)
@@ -113,7 +114,7 @@ func (a *Adapter) fetchInternal(
 		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
 	)
 	if err != nil {
-		return nil, 0, providerCall(err)
+		return nil, 0, err
 	}
 	if len(rows) > a.config.PageSize {
 		return nil, 0, errors.New("provider returned more internal transactions than requested")
@@ -124,7 +125,7 @@ func (a *Adapter) fetchInternal(
 	}
 	wallet, err := fixedHex("history wallet", job.Address, 20)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, historybackfill.PermanentFailure("history_evm_invalid_wallet", err)
 	}
 
 	var transactions []canonical.Transaction
@@ -138,7 +139,7 @@ func (a *Adapter) fetchInternal(
 		}
 		traces, traceErr := a.traces.NativeTraces(ctx, hash)
 		if traceErr != nil {
-			return nil, 0, providerCall(traceErr)
+			return nil, 0, traceErr
 		}
 		for _, trace := range traces {
 			decoded, decodeErr := chainevm.DecodeTraceTransfer(*snapshot.Native, chainevm.TraceObservation{
@@ -156,7 +157,7 @@ func (a *Adapter) fetchInternal(
 				decoded, nil, &eventTime, StreamTxListInternal,
 			)
 			if canonicalErr != nil {
-				return nil, 0, canonicalErr
+				return nil, 0, historybackfill.PermanentFailure("history_evm_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 		}
@@ -175,7 +176,7 @@ func (a *Adapter) fetchInternal(
 func (a *Adapter) importCandidates(
 	ctx context.Context,
 	job historybackfill.Job,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 	snapshot AssetSnapshot,
 	hashes []string,
 	stream string,
@@ -189,7 +190,7 @@ func (a *Adapter) importCandidates(
 	}
 	wallet, err := fixedHex("history wallet", job.Address, 20)
 	if err != nil {
-		return nil, err
+		return nil, historybackfill.PermanentFailure("history_evm_invalid_wallet", err)
 	}
 
 	var transactions []canonical.Transaction
@@ -211,7 +212,7 @@ func (a *Adapter) importCandidates(
 		eventTime := evidence.BlockTime
 		transaction, err := chainevm.CanonicalTransaction(decoded, nil, &eventTime, stream)
 		if err != nil {
-			return nil, err
+			return nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 		}
 		transactions = append(transactions, transaction)
 	}
@@ -225,28 +226,33 @@ func (a *Adapter) importCandidates(
 func (a *Adapter) canonicalEvidence(
 	ctx context.Context,
 	hash string,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 ) (chainevm.CanonicalTransactionEvidence, error) {
 	evidence, err := a.node.TransactionByHash(ctx, hash)
 	if err != nil {
-		return chainevm.CanonicalTransactionEvidence{}, providerCall(err)
-	}
-	observation := evidence.Observation
-	if observation.TxHash != hash {
-		return chainevm.CanonicalTransactionEvidence{}, fmt.Errorf(
-			"canonical node returned transaction %s for requested %s", observation.TxHash, hash,
-		)
-	}
-	if observation.BlockNumber > uint64(boundary.Position) {
-		return chainevm.CanonicalTransactionEvidence{}, fmt.Errorf(
-			"provider returned block %d outside frozen boundary %d", observation.BlockNumber, boundary.Position,
-		)
-	}
-	if err := withinBoundary(int64(observation.BlockNumber), observation.BlockHash, boundary); err != nil {
 		return chainevm.CanonicalTransactionEvidence{}, err
 	}
+	// Evidence the node did return but that contradicts the request or the
+	// frozen boundary is permanent: the node's placement is canonical, so
+	// re-asking yields the same contradiction.
+	observation := evidence.Observation
+	if observation.TxHash != hash {
+		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
+			"history_evm_malformed_observation", fmt.Errorf(
+				"canonical node returned transaction %s for requested %s", observation.TxHash, hash))
+	}
+	if observation.BlockNumber > uint64(boundary.Position) {
+		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
+			"history_evm_conflicting_observation", fmt.Errorf(
+				"provider returned block %d outside frozen boundary %d", observation.BlockNumber, boundary.Position))
+	}
+	if err := withinBoundary(int64(observation.BlockNumber), observation.BlockHash, boundary); err != nil {
+		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
+			"history_evm_conflicting_observation", err)
+	}
 	if evidence.BlockTime.IsZero() {
-		return chainevm.CanonicalTransactionEvidence{}, errors.New("canonical transaction evidence has no block time")
+		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
+			"history_evm_malformed_observation", errors.New("canonical transaction evidence has no block time"))
 	}
 	return evidence, nil
 }
@@ -254,7 +260,7 @@ func (a *Adapter) canonicalEvidence(
 func (a *Adapter) canonicalParent(
 	ctx context.Context,
 	hash string,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 ) (chainevm.CanonicalTransactionEvidence, chainevm.ParentTransaction, error) {
 	evidence, err := a.canonicalEvidence(ctx, hash, boundary)
 	if err != nil {
@@ -382,7 +388,7 @@ func sortedContracts(tokens map[string]chainevm.Asset) []string {
 	return contracts
 }
 
-func withinBoundary(block int64, blockHash string, boundary frozenBoundary) error {
+func withinBoundary(block int64, blockHash string, boundary historybackfill.FrozenBoundary) error {
 	if block < 0 || block > boundary.Position {
 		return fmt.Errorf("provider returned block %d outside frozen boundary %d", block, boundary.Position)
 	}

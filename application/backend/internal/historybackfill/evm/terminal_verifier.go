@@ -197,7 +197,7 @@ func (v *providerBoundaryBlockVerifier) VerifyTerminal(
 func (a *Adapter) verifyTerminal(
 	ctx context.Context,
 	job historybackfill.Job,
-	boundary frozenBoundary,
+	boundary historybackfill.FrozenBoundary,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -206,7 +206,7 @@ func (a *Adapter) verifyTerminal(
 	// one: a provider that can serve block H still says nothing about how far back
 	// its account index goes, so spending the call first would imply it might.
 	if job.HistoryFloorPosition == nil {
-		return permanentFailure("history_evm_untrusted_floor", fmt.Errorf(
+		return historybackfill.PermanentFailure("history_evm_untrusted_floor", fmt.Errorf(
 			"deposit wallet %s has no recorded history floor, so an Etherscan page "+
 				"that simply begins later cannot be told apart from an account index "+
 				"that stops above this wallet's oldest activity; certifying it would "+
@@ -217,7 +217,7 @@ func (a *Adapter) verifyTerminal(
 			job.DepositWalletID))
 	}
 	if a == nil || interfaceNil(a.verifier) {
-		return retryableFailure(
+		return historybackfill.RetryableFailure(
 			"history_evm_terminal_verifier_unconfigured",
 			errors.New("historical provider has no configured terminal coverage verifier"),
 		)
@@ -243,9 +243,9 @@ func (a *Adapter) verifyTerminal(
 		// operable one: it is the status the resume command accepts, so an operator
 		// who configures a verifier that CAN prove the range can restart the job.
 		if errors.Is(err, ErrTerminalCoverageUnprovable) {
-			return permanentFailure("history_evm_terminal_coverage_unprovable", err)
+			return historybackfill.PermanentFailure("history_evm_terminal_coverage_unprovable", err)
 		}
-		return retryableFailure("history_evm_terminal_evidence_unavailable", err)
+		return historybackfill.RetryableFailure("history_evm_terminal_evidence_unavailable", err)
 	}
 	return nil
 }

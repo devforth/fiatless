@@ -482,8 +482,8 @@ func TestProviderFailuresAreClassified(t *testing.T) {
 		cause     error
 		retryable bool
 	}{
-		{"rate limited", &statusError{Code: 429, Err: errors.New("too many requests")}, true},
-		{"node rejected", &statusError{Code: 400, Err: errors.New("bad request")}, false},
+		{"rate limited", &historybackfill.StatusError{Code: 429, Err: errors.New("too many requests")}, true},
+		{"node rejected", &historybackfill.StatusError{Code: 400, Err: errors.New("bad request")}, false},
 		{"pruned slot", chainsolana.ErrSlotSkipped, true},
 		{"malformed observation", chainsolana.ErrInvalidObservation, false},
 	}

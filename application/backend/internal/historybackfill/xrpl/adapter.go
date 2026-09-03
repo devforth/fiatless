@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,8 +44,17 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
+	xrpllive "fiatless/internal/chainsync/xrpl/live"
 	"fiatless/internal/historybackfill"
 )
+
+// sentinels are the proven conditions Classify may call permanent: a decoder
+// complaint about the data, and rippled refusing the account itself.
+var sentinels = []historybackfill.Sentinel{
+	{Err: chainxrpl.ErrInvalidObservation, Code: "history_xrpl_malformed_observation"},
+	{Err: chainxrpl.ErrInvalidConfiguration, Code: "history_xrpl_malformed_observation"},
+	{Err: ErrAccountRejected, Code: "history_xrpl_provider_rejected"},
+}
 
 const (
 	// ProviderRippled names the discovery source. It names the node's wire
@@ -233,7 +243,7 @@ func (a *Adapter) FetchPage(
 ) (historybackfill.Page, error) {
 	page, err := a.fetchPage(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(ctx, err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_xrpl", err, sentinels...)
 	}
 	return page, nil
 }
@@ -242,37 +252,37 @@ func (a *Adapter) fetchPage(
 	ctx context.Context, job historybackfill.Job,
 ) (historybackfill.Page, error) {
 	if job.Stream != StreamHistory || job.Provider != ProviderRippled {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_xrpl_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := parseBoundary(json.RawMessage(job.FrozenUpperBoundary))
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), xrpllive.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_boundary_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_boundary_invalid", err)
 	}
 	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_cursor_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_invalid", err)
 	}
 	// The frozen boundary is the ONLY ceiling this adapter ever queries. A cursor
 	// carrying a different one holds a marker issued against a range that is not
 	// this job's, and sending it would ask the node to resume a walk it never
 	// started.
 	if state.Max != 0 && state.Max != boundary.Position {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_cursor_range_drift",
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_range_drift",
 			fmt.Errorf("cursor ceiling %d is not the frozen boundary %d",
 				state.Max, boundary.Position))
 	}
 
 	if a.config.FloorLedger > boundary.Position {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_floor_above_boundary",
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_floor_above_boundary",
 			fmt.Errorf("configured floor ledger %d is above the frozen boundary %d",
 				a.config.FloorLedger, boundary.Position))
 	}
 	discovered, err := a.discovery.LedgersForAccount(
 		ctx, job.Address, a.config.FloorLedger, boundary.Position, state.Marker, a.config.PageSize)
 	if err != nil {
-		return historybackfill.Page{}, providerCall(err)
+		return historybackfill.Page{}, err
 	}
 	if err := verifySearchedRange(discovered, a.config.FloorLedger, boundary.Position); err != nil {
 		return historybackfill.Page{}, err
@@ -292,9 +302,9 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, err
 	}
 
-	batch, err := newBatch(job, boundary, transactions, a.now().UTC())
+	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_batch_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_batch_invalid", err)
 	}
 	// rippled omits the marker on the last page of a range, but nothing stops a
 	// node or a proxy from spelling it as an explicit JSON null, and encoding/json
@@ -313,14 +323,14 @@ func (a *Adapter) fetchPage(
 	if bytes.Equal(discovered.Marker, state.Marker) {
 		// The node handed back the marker it was given. Accepting it walks one
 		// page until the attempt budget is gone; refusing says so once.
-		return historybackfill.Page{}, permanentFailure("history_xrpl_cursor_stalled",
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_stalled",
 			errors.New("XRPL account_tx returned the marker it was resumed from"))
 	}
 	encoded, err := json.Marshal(cursor{
 		Version: cursorVersion, Max: boundary.Position, Marker: discovered.Marker,
 	})
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_xrpl_cursor_encoding_failed", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_encoding_failed", err)
 	}
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
 }
@@ -341,11 +351,11 @@ func (a *Adapter) fetchPage(
 // not read as "told us it was fine".
 func verifySearchedRange(page DiscoveryPage, floor, boundary int64) error {
 	if page.SearchedMin <= 0 || page.SearchedMax <= 0 {
-		return permanentFailure("history_xrpl_range_unproven",
+		return historybackfill.PermanentFailure("history_xrpl_range_unproven",
 			fmt.Errorf("XRPL account_tx reported no searched range for [%d, %d]", floor, boundary))
 	}
 	if page.SearchedMin > floor || page.SearchedMax < boundary {
-		return permanentFailure("history_xrpl_range_incomplete",
+		return historybackfill.PermanentFailure("history_xrpl_range_incomplete",
 			fmt.Errorf(
 				"XRPL node searched ledgers [%d, %d] but this wallet's history needs [%d, %d]; "+
 					"the node does not hold the whole range",
@@ -391,21 +401,28 @@ func (a *Adapter) importLedgers(
 
 		envelope, err := a.ledgers.Block(ctx, uint64(position))
 		if err != nil {
-			return nil, providerCall(err)
+			return nil, err
 		}
 		eventTime := envelope.BlockTime
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				return nil, permanentFailure("history_xrpl_malformed_observation", decodeErr)
+				// A stranger's transaction is not this wallet's problem, however
+				// it is shaped. Only one whose raw accounts name this wallet can
+				// fail the job, and that one is permanent: the same ledger
+				// decodes the same way on every retry.
+				if !observationNames(observation, job.Address) {
+					continue
+				}
+				return nil, historybackfill.PermanentFailure("history_xrpl_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !touchesAddress(decoded, job.Address) {
+			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
 			}
 			transaction, canonicalErr := scan.CanonicalTransaction(
 				decoded, nil, &eventTime, ProviderRippled+":ledger:"+envelope.Hash)
 			if canonicalErr != nil {
-				return nil, permanentFailure("history_xrpl_batch_invalid", canonicalErr)
+				return nil, historybackfill.PermanentFailure("history_xrpl_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 		}
@@ -413,18 +430,22 @@ func (a *Adapter) importLedgers(
 	return transactions, nil
 }
 
-// touchesAddress reports whether any decoded effect names this wallet.
-//
-// Compared EXACTLY. XRPL classic addresses are base58check on the ripple
-// alphabet and are case significant, so folding here would produce a string no
-// valid address equals — a funded wallet's entire history would import as empty,
-// with no error, indistinguishable from a wallet that has never been used.
-func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
-	for _, event := range decoded.Events {
-		for _, effect := range event.Effects {
-			if effect.Address == address {
-				return true
-			}
+// observationNames reports whether the RAW observation could involve this
+// wallet: signer, destination, or any affected AccountRoot or trust line. It
+// is consulted only when decoding failed, so it must be a superset of what
+// the decoder would have attributed. rippled spells every account in
+// canonical classic form, so an exact comparison is the decoder's own.
+func observationNames(observation chainxrpl.Observation, address string) bool {
+	candidates := []string{observation.Account}
+	if observation.Destination != nil {
+		candidates = append(candidates, *observation.Destination)
+	}
+	for _, node := range observation.AffectedNodes {
+		candidates = append(candidates, node.Account, node.LowAccount, node.HighAccount)
+	}
+	for _, raw := range candidates {
+		if strings.TrimSpace(raw) == address {
+			return true
 		}
 	}
 	return false

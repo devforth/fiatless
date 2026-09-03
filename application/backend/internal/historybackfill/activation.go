@@ -141,31 +141,6 @@ func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, m
 	}
 }
 
-// TronActivationPlan enqueues Tron's single history stream.
-//
-// One stream, unlike EVM's two. Etherscan exposes native and token history as
-// separate endpoints with separate shapes, so EVM walks them independently;
-// Tron's adapter imports whole blocks from the node, and a decoded block yields
-// both TRX and TRC-20 at once. Splitting it would import every block twice.
-//
-// Both standards are therefore listed on the one stream, which is what makes
-// history_backfill_job_assets freeze the TRC-20 contracts the adapter's token
-// discovery walks.
-func TronActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) ActivationPlan {
-	return ActivationPlan{
-		BlockchainID: blockchainID, CheckpointStream: "live:tron:canonical:v1",
-		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
-		Streams: []StreamPlan{
-			{
-				Provider: "tronscan", Stream: "tron_history",
-				AssetStandards: []models.AssetStandard{
-					models.AssetStandardNative, models.AssetStandardTronTRC20,
-				},
-			},
-		},
-	}
-}
-
 type activationCheckpoint struct {
 	ID                   uuid.UUID  `gorm:"column:id"`
 	NextPosition         int64      `gorm:"column:next_position"`

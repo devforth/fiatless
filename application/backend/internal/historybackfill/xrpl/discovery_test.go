@@ -2,6 +2,7 @@ package xrpl
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -123,8 +124,8 @@ func TestDiscoverySurfacesACommandFailure(t *testing.T) {
 		t.Fatalf("compose discovery: %v", err)
 	}
 	if _, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); err == nil {
-		t.Fatal("a rejected account_tx read as an empty page, which ends the walk")
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); !errors.Is(err, ErrAccountRejected) {
+		t.Fatalf("actMalformed surfaced as %v, want ErrAccountRejected: an empty page would end the walk and a bare error would be retried", err)
 	}
 }
 

@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -47,8 +48,18 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
+	solanalive "fiatless/internal/chainsync/solana/live"
 	"fiatless/internal/historybackfill"
 )
+
+// sentinels are the proven conditions Classify may call permanent, plus the
+// one pruned-backend answer that is retryable because another backend behind
+// the same URL may still hold the slot.
+var sentinels = []historybackfill.Sentinel{
+	{Err: chainsolana.ErrInvalidObservation, Code: "history_solana_malformed_observation"},
+	{Err: chainsolana.ErrInvalidConfiguration, Code: "history_solana_malformed_observation"},
+	{Err: chainsolana.ErrSlotSkipped, Code: "history_solana_slot_unavailable", Retryable: true},
+}
 
 const (
 	// ProviderSolanaRPC names the discovery source. It names the node's own wire
@@ -263,7 +274,7 @@ func (a *Adapter) FetchPage(
 ) (historybackfill.Page, error) {
 	page, err := a.fetchPage(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(ctx, err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_solana", err, sentinels...)
 	}
 	return page, nil
 }
@@ -272,17 +283,17 @@ func (a *Adapter) fetchPage(
 	ctx context.Context, job historybackfill.Job,
 ) (historybackfill.Page, error) {
 	if job.Stream != StreamHistory || job.Provider != ProviderSolanaRPC {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_solana_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := parseBoundary(json.RawMessage(job.FrozenUpperBoundary))
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), solanalive.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_solana_boundary_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_boundary_invalid", err)
 	}
 	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_solana_cursor_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_cursor_invalid", err)
 	}
 	snapshot, err := a.assets.LoadHistoryAssets(ctx, job)
 	if err != nil {
@@ -295,7 +306,7 @@ func (a *Adapter) fetchPage(
 	// snapshot from job.AllowlistRevision and validates every row against it —
 	// so this fires only for a future or substituted loader.
 	if snapshot.Revision != job.AllowlistRevision {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_solana_allowlist_drift",
 			fmt.Errorf("job froze revision %d but the snapshot is %d",
 				job.AllowlistRevision, snapshot.Revision))
@@ -321,22 +332,34 @@ func (a *Adapter) fetchPage(
 		}
 	}
 
-	transactions, err := a.importSlots(ctx, job, kept)
+	// The wallet and its associated token account per mint: the raw account
+	// keys of an SPL transfer name the token ACCOUNT, and the owner only
+	// appears in balance metadata that old ledger data omits.
+	watched := []string{job.Address}
+	for _, mint := range mints {
+		tokenAccount, err := associatedTokenAccount(job.Address, mint)
+		if err != nil {
+			return historybackfill.Page{}, historybackfill.PermanentFailure(
+				"history_solana_token_account_invalid", err)
+		}
+		watched = append(watched, tokenAccount)
+	}
+	transactions, err := a.importSlots(ctx, job, kept, watched)
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
 
 	next, done, err := advanceCursor(state, len(mints), discovered)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_solana_cursor_stalled", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_cursor_stalled", err)
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_solana_cursor_encoding_failed", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_cursor_encoding_failed", err)
 	}
-	batch, err := newBatch(job, boundary, transactions, a.now().UTC())
+	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_solana_batch_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_batch_invalid", err)
 	}
 	if done {
 		if err := a.requireTrustworthyFloor(job); err != nil {
@@ -395,7 +418,7 @@ func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 	if a.config.AddressIndexRetentionAttested {
 		return nil
 	}
-	return permanentFailure("history_solana_untrusted_floor", fmt.Errorf(
+	return historybackfill.PermanentFailure("history_solana_untrusted_floor", fmt.Errorf(
 		"deposit wallet %s has no recorded history floor, so a short "+
 			"getSignaturesForAddress page cannot be told apart from an address index "+
 			"that stops above this wallet's oldest activity; certifying it would "+
@@ -439,14 +462,14 @@ func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 func (a *Adapter) verifyLedgerFloor(ctx context.Context) error {
 	first, err := a.discovery.FirstAvailableSlot(ctx)
 	if err != nil {
-		return providerCall(err)
+		return err
 	}
 	if first < 0 {
-		return permanentFailure("history_solana_ledger_floor_unproven",
+		return historybackfill.PermanentFailure("history_solana_ledger_floor_unproven",
 			fmt.Errorf("Solana node reported first available block %d", first))
 	}
 	if first > a.config.FloorSlot {
-		return permanentFailure("history_solana_ledger_floor_incomplete",
+		return historybackfill.PermanentFailure("history_solana_ledger_floor_incomplete",
 			fmt.Errorf(
 				"Solana node serves blocks only from slot %d but this lane must read "+
 					"from slot %d, so this walk cannot have covered its range; note that "+
@@ -465,7 +488,7 @@ func (a *Adapter) discover(
 	switch state.Phase {
 	case phaseNative:
 		page, err := a.discovery.SlotsForAddress(ctx, address, state.Before, a.config.PageSize)
-		return page, providerCall(err)
+		return page, err
 	case phaseSPL:
 		if state.AssetIndex >= len(mints) {
 			// Nothing left to walk. Not an error: an allowlist with no SPL assets
@@ -474,12 +497,12 @@ func (a *Adapter) discover(
 		}
 		tokenAccount, err := associatedTokenAccount(address, mints[state.AssetIndex])
 		if err != nil {
-			return DiscoveryPage{}, permanentFailure("history_solana_token_account_invalid", err)
+			return DiscoveryPage{}, historybackfill.PermanentFailure("history_solana_token_account_invalid", err)
 		}
 		page, err := a.discovery.SlotsForAddress(ctx, tokenAccount, state.Before, a.config.PageSize)
-		return page, providerCall(err)
+		return page, err
 	default:
-		return DiscoveryPage{}, permanentFailure("history_solana_cursor_invalid",
+		return DiscoveryPage{}, historybackfill.PermanentFailure("history_solana_cursor_invalid",
 			fmt.Errorf("unknown phase %q", state.Phase))
 	}
 }
@@ -524,7 +547,7 @@ func advanceCursor(state cursor, mints int, page DiscoveryPage) (cursor, bool, e
 // what makes one filter cover both native movements and SPL movements, whose
 // effects the decoder attributes to the token account's OWNER.
 func (a *Adapter) importSlots(
-	ctx context.Context, job historybackfill.Job, slots []int64,
+	ctx context.Context, job historybackfill.Job, slots []int64, watched []string,
 ) ([]canonical.Transaction, error) {
 	if len(slots) == 0 {
 		return nil, nil
@@ -546,21 +569,28 @@ func (a *Adapter) importSlots(
 
 		envelope, err := a.blocks.Block(ctx, uint64(slot))
 		if err != nil {
-			return nil, providerCall(err)
+			return nil, err
 		}
 		eventTime := envelope.BlockTime
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				return nil, permanentFailure("history_solana_malformed_observation", decodeErr)
+				// A stranger's transaction is not this wallet's problem, however
+				// it is shaped. Only one whose raw account keys name this wallet
+				// or its token accounts can fail the job, and that one is
+				// permanent: the same slot decodes the same way on every retry.
+				if !observationNames(observation, watched) {
+					continue
+				}
+				return nil, historybackfill.PermanentFailure("history_solana_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !touchesAddress(decoded, job.Address) {
+			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
 			}
 			transaction, canonicalErr := scan.CanonicalTransaction(
 				decoded, nil, &eventTime, ProviderSolanaRPC+":block:"+envelope.Hash)
 			if canonicalErr != nil {
-				return nil, permanentFailure("history_solana_batch_invalid", canonicalErr)
+				return nil, historybackfill.PermanentFailure("history_solana_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 		}
@@ -568,18 +598,27 @@ func (a *Adapter) importSlots(
 	return transactions, nil
 }
 
-// touchesAddress reports whether any decoded effect names this wallet.
-//
-// Compared EXACTLY. Solana addresses are base58 and case significant, so folding
-// here would match nothing at all — the failure mode being that a funded
-// wallet's entire history imports as empty, with no error, which is
-// indistinguishable from a wallet that has never been used.
-func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
-	for _, event := range decoded.Events {
-		for _, effect := range event.Effects {
-			if effect.Address == address {
-				return true
+// observationNames reports whether the RAW observation could involve any
+// watched account: a message account key or a token balance owner. It is
+// consulted only when decoding failed, so it must be a superset of what the
+// decoder would have attributed — a key that cannot be read counts as a
+// match, because skipping a wallet's own malformed transaction is silent and
+// failing a stranger's is visible.
+func observationNames(observation chainsolana.Observation, watched []string) bool {
+	candidates := append([]string(nil), observation.AccountKeys...)
+	for _, balances := range [][]chainsolana.TokenBalance{
+		observation.PreTokenBalances, observation.PostTokenBalances,
+	} {
+		for _, balance := range balances {
+			if balance.Owner != nil {
+				candidates = append(candidates, *balance.Owner)
 			}
+		}
+	}
+	for _, raw := range candidates {
+		normalized, err := chainsolana.NormalizeAddress(raw)
+		if err != nil || slices.Contains(watched, normalized) {
+			return true
 		}
 	}
 	return false

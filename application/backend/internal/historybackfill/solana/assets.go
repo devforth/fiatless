@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"fiatless/internal/assets"
@@ -34,50 +32,19 @@ func NewSQLAssetLoader(db *gorm.DB) (*SQLAssetLoader, error) {
 	return &SQLAssetLoader{db: db}, nil
 }
 
-type historyAssetRow struct {
-	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
-	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
-	AssetKey          string               `gorm:"column:asset_key"`
-	Standard          models.AssetStandard `gorm:"column:standard"`
-	Identity          datatypes.JSON       `gorm:"column:identity"`
-}
-
 func (l *SQLAssetLoader) LoadHistoryAssets(
 	ctx context.Context, job historybackfill.Job,
 ) (AssetSnapshot, error) {
-	if l == nil || l.db == nil || job.ID == uuid.Nil ||
-		job.BlockchainID == uuid.Nil || job.AllowlistRevision <= 0 {
-		return AssetSnapshot{}, errors.New("invalid Solana history asset snapshot request")
+	if l == nil {
+		return AssetSnapshot{}, errors.New("Solana history asset loader is not composed")
 	}
-	var rows []historyAssetRow
-	err := l.db.WithContext(ctx).Raw(`
-		SELECT snapshot.chain_asset_id, snapshot.allowlist_revision,
-		       asset.asset_key, asset.standard, asset.identity
-		  FROM history_backfill_job_assets AS snapshot
-		  JOIN chain_assets AS asset
-		    ON asset.id = snapshot.chain_asset_id
-		   AND asset.blockchain_id = snapshot.blockchain_id
-		 WHERE snapshot.history_backfill_job_id = ?
-		   AND snapshot.blockchain_id = ?
-		 ORDER BY asset.asset_key, asset.id
-	`, job.ID, job.BlockchainID).Scan(&rows).Error
+	rows, err := historybackfill.LoadHistoryAssetRows(ctx, l.db, job)
 	if err != nil {
-		return AssetSnapshot{}, fmt.Errorf("load Solana history asset snapshot: %w", err)
+		return AssetSnapshot{}, err
 	}
-	if len(rows) == 0 {
-		// A job with no frozen assets would walk nothing and complete, marking the
-		// wallet's history synchronised without having read any. Refusing is the
-		// only way that does not look like success.
-		return AssetSnapshot{}, errors.New("Solana history job has no immutable assets")
-	}
-
 	snapshot := AssetSnapshot{Revision: job.AllowlistRevision}
 	native := false
 	for _, row := range rows {
-		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision != job.AllowlistRevision {
-			return AssetSnapshot{}, errors.New(
-				"Solana history asset row has an invalid identity or revision")
-		}
 		switch row.Standard {
 		case models.AssetStandardNative:
 			if row.AssetKey != "native" || native {

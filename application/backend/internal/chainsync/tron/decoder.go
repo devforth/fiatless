@@ -326,11 +326,11 @@ func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event
 	if len(log.topics) != 3 || log.topics[0] != TRC20TransferTopic {
 		return scan.Event{}, false, nil
 	}
-	from, err := addressFromTopic(log.topics[1])
+	from, err := AddressFromTopic(log.topics[1])
 	if err != nil {
 		return scan.Event{}, false, observationError(fmt.Errorf("log sender: %w", err))
 	}
-	to, err := addressFromTopic(log.topics[2])
+	to, err := AddressFromTopic(log.topics[2])
 	if err != nil {
 		return scan.Event{}, false, observationError(fmt.Errorf("log recipient: %w", err))
 	}
@@ -443,8 +443,8 @@ func NormalizeAddress(value string) (string, error) {
 	return parsed.String(), nil
 }
 
-// addressFromTopic reads the low 20 bytes of a 32-byte topic word.
-func addressFromTopic(topic string) (string, error) {
+// AddressFromTopic reads the low 20 bytes of a 32-byte topic word.
+func AddressFromTopic(topic string) (string, error) {
 	raw, err := hex.DecodeString(strings.TrimPrefix(topic, "0x"))
 	if err != nil || len(raw) != 32 {
 		return "", errors.New("topic is not a 32-byte word")

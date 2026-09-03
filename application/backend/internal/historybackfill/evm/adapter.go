@@ -8,19 +8,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
+	evmlive "fiatless/internal/chainsync/evm/live"
 	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
 	"fiatless/pkg/services/etherscan"
 
 	"github.com/google/uuid"
 )
+
+// sentinels are the proven conditions Classify may call permanent, and the
+// indexer's own rate limit.
+var sentinels = []historybackfill.Sentinel{
+	{Err: etherscan.ErrRateLimited, Code: "history_evm_rate_limited", Retryable: true},
+	{Err: etherscan.ErrInvalidAPIKey, Code: "history_evm_credentials_invalid"},
+	{Err: etherscan.ErrUnsupportedChain, Code: "history_evm_chain_unsupported"},
+	{Err: etherscan.ErrProxyResultNotFound, Code: "history_evm_identity_unproven"},
+	{Err: chainevm.ErrInvalidObservation, Code: "history_evm_malformed_observation"},
+	{Err: chainevm.ErrInvalidConfiguration, Code: "history_evm_malformed_observation"},
+}
 
 const (
 	ProviderEtherscanV2  = "etherscan_v2"
@@ -175,30 +185,33 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 		return historybackfill.Page{}, err
 	}
 	if a == nil || job.Key() != a.key {
-		return historybackfill.Page{}, permanentFailure("history_evm_capability_mismatch", errors.New("claimed job does not match EVM adapter"))
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_capability_mismatch", errors.New("claimed job does not match EVM adapter"))
 	}
-	boundary, err := parseBoundary(json.RawMessage(job.FrozenUpperBoundary))
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), evmlive.Stream)
+	if err == nil {
+		_, err = fixedHex("boundary block hash", boundary.BlockHash, 32)
+	}
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_invalid_boundary", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_invalid_boundary", err)
 	}
 	state, err := parseCursor(job.OpaqueCursor, job.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_invalid_cursor", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_invalid_cursor", err)
 	}
 	snapshot, err := a.assets.LoadHistoryAssets(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyProviderError("history_evm_asset_snapshot_unavailable", err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
 	}
 	if err := validateSnapshot(snapshot, job); err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_asset_snapshot_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_asset_snapshot_invalid", err)
 	}
 	if state.Complete {
 		if err := a.verifyTerminal(ctx, job, boundary); err != nil {
 			return historybackfill.Page{}, err
 		}
-		batch, batchErr := newBatch(job, boundary, nil, a.observedAt())
+		batch, batchErr := historybackfill.NewBatch(job, boundary, nil, a.observedAt())
 		if batchErr != nil {
-			return historybackfill.Page{}, permanentFailure("history_evm_batch_invalid", batchErr)
+			return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", batchErr)
 		}
 		return historybackfill.Page{OpaqueCursor: append(json.RawMessage(nil), job.OpaqueCursor...), Payload: batch, Done: true}, nil
 	}
@@ -213,14 +226,15 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	case StreamTokenTx:
 		transactions, rowCount, err = a.fetchTokenLogs(ctx, job, boundary, state, snapshot)
 	default:
-		err = errors.New("unsupported EVM history stream")
+		err = historybackfill.PermanentFailure(
+			"history_evm_capability_mismatch", errors.New("unsupported EVM history stream"))
 	}
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(ctx, err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
 	}
 	transactions, err = normalizeTransactions(transactions)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_conflicting_observation", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_conflicting_observation", err)
 	}
 	// A short page is a provider assertion that this query has been exhausted.
 	// Never advance past that assertion until an explicitly configured verifier
@@ -233,41 +247,13 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	next, done := advanceCursor(state, job.Stream, rowCount, a.config.PageSize, len(snapshot.Tokens))
 	encodedCursor, err := marshalCursor(next, job.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_cursor_encoding_failed", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_cursor_encoding_failed", err)
 	}
-	batch, err := newBatch(job, boundary, transactions, a.observedAt())
+	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.observedAt())
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_evm_batch_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 	}
 	return historybackfill.Page{OpaqueCursor: encodedCursor, Payload: batch, Done: done}, nil
-}
-
-type frozenBoundary struct {
-	Position          int64     `json:"position"`
-	BlockHash         string    `json:"block_hash"`
-	CheckpointID      uuid.UUID `json:"checkpoint_id"`
-	CheckpointVersion int64     `json:"checkpoint_version"`
-	CheckpointStream  string    `json:"checkpoint_stream"`
-}
-
-func parseBoundary(raw json.RawMessage) (frozenBoundary, error) {
-	var boundary frozenBoundary
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&boundary); err != nil {
-		return frozenBoundary{}, fmt.Errorf("decode frozen boundary: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return frozenBoundary{}, errors.New("frozen boundary contains trailing JSON")
-	}
-	if boundary.Position < 0 || boundary.CheckpointID == uuid.Nil || boundary.CheckpointVersion <= 0 ||
-		boundary.CheckpointStream != "live:evm:canonical:v1" {
-		return frozenBoundary{}, errors.New("frozen boundary identity is invalid")
-	}
-	if _, err := fixedHex("boundary block hash", boundary.BlockHash, 32); err != nil {
-		return frozenBoundary{}, err
-	}
-	return boundary, nil
 }
 
 type cursor struct {
@@ -340,30 +326,6 @@ func advanceCursor(state cursor, stream string, rows, pageSize, tokenCount int) 
 		return state, true
 	}
 	return state, false
-}
-
-func newBatch(
-	job historybackfill.Job,
-	boundary frozenBoundary,
-	transactions []canonical.Transaction,
-	observedAt time.Time,
-) (canonical.Batch, error) {
-	if observedAt.IsZero() {
-		return canonical.Batch{}, errors.New("history observation time is missing")
-	}
-	metadata, err := json.Marshal(struct {
-		Stream         string `json:"stream"`
-		FrozenPosition int64  `json:"frozen_position"`
-	}{Stream: job.Stream, FrozenPosition: boundary.Position})
-	if err != nil {
-		return canonical.Batch{}, err
-	}
-	return canonical.Batch{
-		BlockchainID: job.BlockchainID, AllowlistRevision: job.AllowlistRevision,
-		Source: models.ChainEventSourceIndexer, Provider: ProviderEtherscanV2,
-		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: observedAt.UTC(), ObservationMeta: metadata, Transactions: transactions,
-	}, nil
 }
 
 func (a *Adapter) observedAt() time.Time {

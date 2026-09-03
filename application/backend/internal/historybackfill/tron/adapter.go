@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,8 +44,17 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
+	tronlive "fiatless/internal/chainsync/tron/live"
 	"fiatless/internal/historybackfill"
 )
+
+// sentinels are the proven conditions Classify may call permanent. A decoder
+// complaint is about the DATA, not the transport: re-reading the block
+// produces the same complaint forever.
+var sentinels = []historybackfill.Sentinel{
+	{Err: chaintron.ErrInvalidObservation, Code: "history_tron_malformed_observation"},
+	{Err: chaintron.ErrInvalidConfiguration, Code: "history_tron_malformed_observation"},
+}
 
 const (
 	// ProviderTronscan names the discovery source. The node is not a second
@@ -216,7 +226,7 @@ func (a *Adapter) FetchPage(
 ) (historybackfill.Page, error) {
 	page, err := a.fetchPage(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(ctx, err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_tron", err, sentinels...)
 	}
 	return page, nil
 }
@@ -225,24 +235,24 @@ func (a *Adapter) fetchPage(
 	ctx context.Context, job historybackfill.Job,
 ) (historybackfill.Page, error) {
 	if job.Stream != StreamHistory || job.Provider != ProviderTronscan {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_tron_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := parseBoundary(json.RawMessage(job.FrozenUpperBoundary))
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), tronlive.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_tron_boundary_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_boundary_invalid", err)
 	}
 	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_tron_cursor_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_invalid", err)
 	}
 	snapshot, err := a.assets.LoadHistoryAssets(ctx, job)
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
 	if snapshot.Revision != job.AllowlistRevision {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_tron_allowlist_drift",
 			fmt.Errorf("job froze revision %d but the snapshot is %d",
 				job.AllowlistRevision, snapshot.Revision))
@@ -282,11 +292,11 @@ func (a *Adapter) fetchPage(
 	next, done := advanceCursor(state, len(contracts), a.config.PageSize, discovered.Exhausted)
 	encoded, err := json.Marshal(next)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_tron_cursor_encoding_failed", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_encoding_failed", err)
 	}
-	batch, err := newBatch(job, boundary, transactions, a.now().UTC())
+	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_tron_batch_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_batch_invalid", err)
 	}
 	if done {
 		// A terminal page must not advance the cursor — the worker compares it
@@ -307,7 +317,7 @@ func (a *Adapter) discover(
 	case phaseTRX:
 		page, err := a.discovery.BlocksForAddress(
 			ctx, address, state.Offset, a.config.PageSize)
-		return page, providerCall(err)
+		return page, err
 	case phaseTRC20:
 		if state.AssetIndex >= len(contracts) {
 			// Nothing left to walk. Not an error: an allowlist with no TRC-20
@@ -317,9 +327,9 @@ func (a *Adapter) discover(
 		}
 		page, err := a.discovery.BlocksForToken(
 			ctx, address, contracts[state.AssetIndex], state.Offset, a.config.PageSize)
-		return page, providerCall(err)
+		return page, err
 	default:
-		return DiscoveryPage{Exhausted: true}, permanentFailure("history_tron_cursor_invalid",
+		return DiscoveryPage{Exhausted: true}, historybackfill.PermanentFailure("history_tron_cursor_invalid",
 			fmt.Errorf("unknown phase %q", state.Phase))
 	}
 }
@@ -352,14 +362,14 @@ func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 	// understate coverage against `total`.
 	consumed := int64(state.Offset) + int64(page.Rows)
 	if page.Total < 0 || (consumed > 0 && page.Total == 0) {
-		return permanentFailure("history_tron_coverage_unproven",
+		return historybackfill.PermanentFailure("history_tron_coverage_unproven",
 			fmt.Errorf(
 				"Tronscan ended the %s walk after %d row(s) but reported a total of %d; "+
 					"without a row count this walk cannot be told apart from a truncated one",
 				state.Phase, consumed, page.Total))
 	}
 	if consumed < page.Total {
-		return permanentFailure("history_tron_coverage_incomplete",
+		return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
 			fmt.Errorf(
 				"Tronscan reports %d row(s) for this %s walk but ended it at row %d; "+
 					"the remaining history was never offered, so this wallet has not been read",
@@ -420,21 +430,28 @@ func (a *Adapter) importBlocks(
 
 		envelope, err := a.blocks.Block(ctx, uint64(position))
 		if err != nil {
-			return nil, providerCall(err)
+			return nil, err
 		}
 		eventTime := envelope.BlockTime
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				return nil, permanentFailure("history_tron_malformed_observation", decodeErr)
+				// A stranger's transaction is not this wallet's problem, however
+				// it is shaped. Only one the raw fields name this wallet can fail
+				// the job, and that one is permanent: the same block decodes the
+				// same way on every retry.
+				if !observationNames(observation, job.Address) {
+					continue
+				}
+				return nil, historybackfill.PermanentFailure("history_tron_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !touchesAddress(decoded, job.Address) {
+			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
 			}
 			transaction, canonicalErr := scan.CanonicalTransaction(
 				decoded, nil, &eventTime, ProviderTronscan+":block:"+envelope.Hash)
 			if canonicalErr != nil {
-				return nil, permanentFailure("history_tron_batch_invalid", canonicalErr)
+				return nil, historybackfill.PermanentFailure("history_tron_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 		}
@@ -442,19 +459,39 @@ func (a *Adapter) importBlocks(
 	return transactions, nil
 }
 
-// touchesAddress reports whether any decoded effect names this wallet.
-//
-// Compared EXACTLY. Tron addresses are base58check and case significant, so
-// folding here would match nothing at all — the failure mode being that a
-// funded wallet's entire history imports as empty, with no error, which is
-// indistinguishable from a wallet that has never been used.
-func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
-	for _, event := range decoded.Events {
-		for _, effect := range event.Effects {
-			if effect.Address == address {
+// observationNames reports whether the RAW observation could involve this
+// wallet: sender, recipient, or a Transfer log topic. It is consulted only
+// when decoding failed, so it must be a superset of what the decoder would
+// have attributed — a field that cannot be read counts as naming the wallet,
+// because skipping a wallet's own malformed transaction is silent and
+// failing a stranger's is visible.
+func observationNames(observation chaintron.Observation, address string) bool {
+	for _, raw := range []string{observation.From, derefString(observation.To)} {
+		if raw == "" {
+			continue
+		}
+		normalized, err := chaintron.NormalizeAddress(raw)
+		if err != nil || normalized == address {
+			return true
+		}
+	}
+	for _, log := range observation.Logs {
+		transfer := len(log.Topics) == 3 && strings.EqualFold(
+			strings.TrimPrefix(log.Topics[0], "0x"),
+			strings.TrimPrefix(chaintron.TRC20TransferTopic, "0x"))
+		for _, topic := range log.Topics[min(1, len(log.Topics)):] {
+			normalized, err := chaintron.AddressFromTopic(topic)
+			if (err != nil && transfer) || normalized == address {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

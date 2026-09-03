@@ -308,7 +308,7 @@ func activateTronWallet(
 ) {
 	t.Helper()
 	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.TronActivationPlan(networkID, time.Minute, 5))
+		ActivationPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
@@ -333,14 +333,24 @@ func newTronConvergenceWorker(
 	discovery Discovery, blocks BlockSource,
 ) *historybackfill.Worker {
 	t.Helper()
+	loader, err := NewSQLAssetLoader(db)
+	if err != nil {
+		t.Fatalf("compose the asset loader: %v", err)
+	}
+	return newTronWorker(t, db, networkID, assetID, discovery, blocks, loader,
+		historybackfill.DefaultConfig())
+}
+
+func newTronWorker(
+	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
+	discovery Discovery, blocks BlockSource, loader AssetLoader,
+	config historybackfill.Config,
+) *historybackfill.Worker {
+	t.Helper()
 	decoder, err := chaintron.NewDecoder(
 		chaintron.Asset{ChainAssetID: assetID, Decimals: 6}, nil)
 	if err != nil {
 		t.Fatalf("compose a decoder: %v", err)
-	}
-	loader, err := NewSQLAssetLoader(db)
-	if err != nil {
-		t.Fatalf("compose the asset loader: %v", err)
 	}
 	adapter, err := NewAdapter(networkID, discovery, blocks, decoder, loader, Config{})
 	if err != nil {
@@ -363,7 +373,7 @@ func newTronConvergenceWorker(
 	if err != nil {
 		t.Fatalf("compose the history store: %v", err)
 	}
-	worker, err := historybackfill.NewWorker(store, registry, historybackfill.DefaultConfig())
+	worker, err := historybackfill.NewWorker(store, registry, config)
 	if err != nil {
 		t.Fatalf("compose the history worker: %v", err)
 	}

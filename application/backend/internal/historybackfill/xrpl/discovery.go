@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"fiatless/internal/historybackfill"
 )
 
 // NodeDiscovery answers "which ledgers has this account appeared in".
@@ -39,6 +41,9 @@ func NewNodeDiscovery(nodeURL string, client *http.Client) (*NodeDiscovery, erro
 	}
 	return &NodeDiscovery{url: strings.TrimSpace(nodeURL), client: client}, nil
 }
+
+// ErrAccountRejected marks rippled refusing the account_tx request itself.
+var ErrAccountRejected = errors.New("XRPL node rejected the account_tx request")
 
 // maximumResponseBytes bounds one account_tx body. It matches the Tronscan
 // client's ceiling and is orders of magnitude above the largest page this
@@ -132,8 +137,15 @@ func (d *NodeDiscovery) LedgersForAccount(
 		return DiscoveryPage{}, err
 	}
 	if result.Error != "" || result.Status == "error" {
-		return DiscoveryPage{}, fmt.Errorf("XRPL node rejected account_tx: %s %s",
-			result.Error, result.ErrorMessage)
+		err := fmt.Errorf("XRPL node rejected account_tx: %s %s", result.Error, result.ErrorMessage)
+		// These two are rippled refusing the request itself, and the request is
+		// this deployment's own derived address: retrying re-asks the same
+		// question. Everything else (lgrNotFound, noNetwork, a load-balanced
+		// backend that did not issue the marker) may pass on another attempt.
+		if result.Error == "actMalformed" || result.Error == "invalidParams" {
+			return DiscoveryPage{}, fmt.Errorf("%w: %w", ErrAccountRejected, err)
+		}
+		return DiscoveryPage{}, err
 	}
 	page := DiscoveryPage{
 		Ledgers:     make([]int64, 0, len(result.Transactions)),
@@ -175,7 +187,7 @@ func (d *NodeDiscovery) call(ctx context.Context, method string, params map[stri
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return &statusError{
+		return &historybackfill.StatusError{
 			Code: response.StatusCode,
 			Err:  fmt.Errorf("XRPL node returned HTTP %d for %s", response.StatusCode, method),
 		}

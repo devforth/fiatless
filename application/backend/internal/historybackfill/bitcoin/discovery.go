@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/pkg/httpclient"
+	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/esplora"
 )
 
@@ -141,7 +142,7 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 	case response.StatusCode == http.StatusNotFound:
 		return 0, esplora.ErrNotFound
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return 0, &statusError{
+		return 0, &historybackfill.StatusError{
 			Code: response.StatusCode,
 			Err:  fmt.Errorf("esplora address stats: http %d", response.StatusCode),
 		}
@@ -204,7 +205,7 @@ func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (strin
 	case response.StatusCode == http.StatusNotFound:
 		return "", esplora.ErrNotFound
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return "", &statusError{
+		return "", &historybackfill.StatusError{
 			Code: response.StatusCode,
 			Err:  fmt.Errorf("esplora block hash: http %d", response.StatusCode),
 		}

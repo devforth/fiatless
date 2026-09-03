@@ -452,7 +452,7 @@ func (b *Bundle) composeHistory(decoder *tron.Decoder) error {
 	if err != nil {
 		return fmt.Errorf("compose Tron history worker: %w", err)
 	}
-	activation, err := historybackfill.NewActivationEnqueuer(historybackfill.TronActivationPlan(
+	activation, err := historybackfill.NewActivationEnqueuer(historytron.ActivationPlan(
 		b.network.BlockchainID, b.config.CheckpointMaximumAge, b.config.HistoryMaximumAttempts,
 	))
 	if err != nil {

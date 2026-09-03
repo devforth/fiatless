@@ -31,6 +31,10 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("etherscan %s: HTTP %d", e.Action, e.StatusCode)
 }
 
+// HTTPStatusCode lets the history classifier read the status without
+// importing this package.
+func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
+
 // TransferLog is the canonical identity supplied by Etherscan's logs API.
 // Numeric fields are hex quantities, exactly as returned by JSON-RPC-style
 // log endpoints.

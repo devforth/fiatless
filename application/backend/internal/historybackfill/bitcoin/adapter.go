@@ -62,10 +62,25 @@ import (
 	"github.com/google/uuid"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/services/esplora"
 )
+
+// sentinels are the proven conditions Classify may call permanent, and the
+// index's own rate limit. A node without input prevouts cannot describe a
+// spend at all — every debit would be dropped and every fee wrong — and the
+// one fix is Bitcoin Core >= 25.0, unpruned over the scan range. A 404 from
+// the address index is a claim about coverage, not an empty wallet.
+var sentinels = []historybackfill.Sentinel{
+	{Err: chainbitcoin.ErrInvalidObservation, Code: "history_bitcoin_malformed_observation"},
+	{Err: chainbitcoin.ErrInvalidConfiguration, Code: "history_bitcoin_malformed_observation"},
+	{Err: chainbitcoin.ErrPrevoutUnavailable, Code: "history_bitcoin_prevouts_unavailable"},
+	{Err: esplora.ErrRateLimited, Code: "history_bitcoin_provider_unavailable", Retryable: true},
+	{Err: esplora.ErrNotFound, Code: "history_bitcoin_provider_rejected"},
+}
 
 const (
 	// ProviderEsplora names the discovery source. It names the index rather than
@@ -267,7 +282,7 @@ func (a *Adapter) FetchPage(
 ) (historybackfill.Page, error) {
 	page, err := a.fetchPage(ctx, job)
 	if err != nil {
-		return historybackfill.Page{}, classifyAdapterError(ctx, err)
+		return historybackfill.Page{}, historybackfill.Classify(ctx, "history_bitcoin", err, sentinels...)
 	}
 	return page, nil
 }
@@ -276,17 +291,17 @@ func (a *Adapter) fetchPage(
 	ctx context.Context, job historybackfill.Job,
 ) (historybackfill.Page, error) {
 	if job.Stream != StreamHistory || job.Provider != ProviderEsplora {
-		return historybackfill.Page{}, permanentFailure(
+		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_bitcoin_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := parseBoundary(json.RawMessage(job.FrozenUpperBoundary))
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), bitcoinlive.Stream)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_bitcoin_boundary_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_boundary_invalid", err)
 	}
 	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_bitcoin_cursor_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_cursor_invalid", err)
 	}
 	// Captured on the FIRST page and never again. Taking it at the start is the
 	// sound direction: the count only grows, so a walk that enumerates at least
@@ -298,10 +313,10 @@ func (a *Adapter) fetchPage(
 		}
 		claimed, countErr := a.discovery.ConfirmedCount(ctx, job.Address)
 		if countErr != nil {
-			return historybackfill.Page{}, providerCall(countErr)
+			return historybackfill.Page{}, countErr
 		}
 		if claimed < 0 {
-			return historybackfill.Page{}, permanentFailure("history_bitcoin_provider_rejected",
+			return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_provider_rejected",
 				fmt.Errorf("address index reported %d confirmed transactions", claimed))
 		}
 		state.Claimed = &claimed
@@ -309,7 +324,7 @@ func (a *Adapter) fetchPage(
 
 	discovered, err := a.discovery.Transactions(ctx, job.Address, state.LastSeen)
 	if err != nil {
-		return historybackfill.Page{}, providerCall(err)
+		return historybackfill.Page{}, err
 	}
 
 	heights, next, err := a.consume(state, boundary, discovered)
@@ -321,9 +336,9 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
-	batch, err := newBatch(job, boundary, transactions, a.now().UTC())
+	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_bitcoin_batch_invalid", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_batch_invalid", err)
 	}
 	payload := ImportedPage{Batch: batch, Blocks: blocks}
 
@@ -340,7 +355,7 @@ func (a *Adapter) fetchPage(
 	}
 	encoded, err := json.Marshal(next)
 	if err != nil {
-		return historybackfill.Page{}, permanentFailure("history_bitcoin_cursor_encoding_failed", err)
+		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_cursor_encoding_failed", err)
 	}
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: payload, Done: false}, nil
 }
@@ -355,7 +370,7 @@ func (a *Adapter) fetchPage(
 // a wallet with post-activation traffic is entirely above H, and stopping there
 // would import nothing while reporting success.
 func (a *Adapter) consume(
-	state cursor, boundary frozenBoundary, page DiscoveryPage,
+	state cursor, boundary historybackfill.FrozenBoundary, page DiscoveryPage,
 ) ([]int64, cursor, error) {
 	next := state
 	heights := make([]int64, 0, len(page.Transactions))
@@ -364,14 +379,14 @@ func (a *Adapter) consume(
 			// An empty id cannot become the resume point, and a page that ended
 			// on one would leave last_seen unset — the walk would re-read the
 			// head of the index until the attempt budget ran out.
-			return nil, cursor{}, permanentFailure("history_bitcoin_malformed_observation",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_malformed_observation",
 				errors.New("address index listed a transaction with no id"))
 		}
 		if !transaction.Confirmed {
 			// The /chain/ endpoint excludes the mempool by contract. An
 			// unconfirmed row here means the contract changed, and importing one
 			// that later vanishes would leave a credit with no chain behind it.
-			return nil, cursor{}, permanentFailure("history_bitcoin_unconfirmed_history",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_unconfirmed_history",
 				fmt.Errorf("address index returned unconfirmed transaction %s on its confirmed-history endpoint",
 					transaction.TxID))
 		}
@@ -380,14 +395,14 @@ func (a *Adapter) consume(
 			// outright because it carries no parent hash; a negative height is
 			// the index's spelling of "not mined". Neither can be imported, and
 			// skipping either silently would drop real history.
-			return nil, cursor{}, permanentFailure("history_bitcoin_malformed_observation",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_malformed_observation",
 				fmt.Errorf("address index reported height %d for transaction %s",
 					transaction.Height, transaction.TxID))
 		}
 		if next.FloorHeight > 0 && transaction.Height > next.FloorHeight {
 			// A newest-first walk descends. An ascent means the index re-served an
 			// earlier window, and every row of it would be counted a second time.
-			return nil, cursor{}, permanentFailure("history_bitcoin_walk_ascended",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_walk_ascended",
 				fmt.Errorf("address index returned height %d after descending to %d",
 					transaction.Height, next.FloorHeight))
 		}
@@ -405,7 +420,7 @@ func (a *Adapter) consume(
 			}
 			if !duplicate {
 				if len(next.FloorTxIDs) >= maximumFloorTxIDs {
-					return nil, cursor{}, permanentFailure("history_bitcoin_height_too_wide",
+					return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_height_too_wide",
 						fmt.Errorf("address has more than %d confirmed transactions at height %d, "+
 							"which is more than this walk can prove unique",
 							maximumFloorTxIDs, transaction.Height))
@@ -428,13 +443,13 @@ func (a *Adapter) consume(
 	}
 	if !page.Exhausted {
 		if next.LastSeen == "" {
-			return nil, cursor{}, permanentFailure("history_bitcoin_cursor_stalled",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_cursor_stalled",
 				errors.New("address index returned a full page with no resume point"))
 		}
 		if next.LastSeen == state.LastSeen {
 			// The index returned the page last_seen was supposed to start below.
 			// Accepting it loops on one page until the attempt budget is gone.
-			return nil, cursor{}, permanentFailure("history_bitcoin_cursor_stalled",
+			return nil, cursor{}, historybackfill.PermanentFailure("history_bitcoin_cursor_stalled",
 				fmt.Errorf("address index walk did not descend past %s", state.LastSeen))
 		}
 	}
@@ -470,21 +485,21 @@ func (a *Adapter) consume(
 // why Esplora is here — and it is bounded by running Esplora against the same
 // deployment's own node rather than a third party's.
 func (a *Adapter) verifyCompleteness(
-	ctx context.Context, boundary frozenBoundary, state cursor,
+	ctx context.Context, boundary historybackfill.FrozenBoundary, state cursor,
 ) error {
 	tip, err := a.discovery.TipHeight(ctx)
 	if err != nil {
-		return providerCall(err)
+		return err
 	}
 	if tip < boundary.Position {
-		return retryableFailure("history_bitcoin_index_behind_boundary",
+		return historybackfill.RetryableFailure("history_bitcoin_index_behind_boundary",
 			fmt.Errorf(
 				"address index has read to height %d but this job's frozen boundary is %d, "+
 					"so a short page cannot mean this address has no more history",
 				tip, boundary.Position))
 	}
 	if state.Claimed != nil && state.Enumerated < *state.Claimed {
-		return permanentFailure("history_bitcoin_incomplete_enumeration",
+		return historybackfill.PermanentFailure("history_bitcoin_incomplete_enumeration",
 			fmt.Errorf(
 				"address index reported %d confirmed transactions for this address but "+
 					"ended the walk after serving %d",
@@ -536,22 +551,29 @@ func (a *Adapter) importHeights(
 
 		envelope, err := a.blocks.Block(ctx, uint64(height))
 		if err != nil {
-			return nil, nil, providerCall(err)
+			return nil, nil, err
 		}
 		eventTime := envelope.BlockTime
 		kept := 0
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				return nil, nil, providerCall(decodeErr)
+				// A stranger's transaction is not this wallet's problem, however
+				// it is shaped. Only one whose raw inputs or outputs name this
+				// wallet can fail the job, and that one is permanent: the same
+				// block decodes the same way on every retry.
+				if !observationNames(observation, job.Address) {
+					continue
+				}
+				return nil, nil, historybackfill.PermanentFailure("history_bitcoin_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !touchesAddress(decoded, job.Address) {
+			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
 			}
 			transaction, canonicalErr := scan.CanonicalTransaction(
 				decoded, nil, &eventTime, ProviderEsplora+":block:"+envelope.Hash)
 			if canonicalErr != nil {
-				return nil, nil, permanentFailure("history_bitcoin_batch_invalid", canonicalErr)
+				return nil, nil, historybackfill.PermanentFailure("history_bitcoin_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 			kept++
@@ -567,7 +589,7 @@ func (a *Adapter) importHeights(
 			// and a row with a missing parent hash is one the live scanner would
 			// later reject as differing from the node envelope — halting
 			// ingestion on a block this lane wrote.
-			return nil, nil, permanentFailure("history_bitcoin_malformed_observation",
+			return nil, nil, historybackfill.PermanentFailure("history_bitcoin_malformed_observation",
 				fmt.Errorf("node block %d carries an incomplete identity", height))
 		}
 		blocks = append(blocks, ImportedBlock{
@@ -578,19 +600,20 @@ func (a *Adapter) importHeights(
 	return transactions, blocks, nil
 }
 
-// touchesAddress reports whether any decoded effect names this wallet.
-//
-// Compared EXACTLY. base58check is mixed-case by construction and bech32
-// checksums over the lowercase form, so folding here produces a string no real
-// address equals — the failure mode being that a funded wallet's entire history
-// imports as empty, with no error, which is indistinguishable from a wallet that
-// has never been used.
-func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
-	for _, event := range decoded.Events {
-		for _, effect := range event.Effects {
-			if effect.Address == address {
-				return true
-			}
+// observationNames reports whether the RAW observation could involve this
+// wallet: a spent input or a created output. It is consulted only when
+// decoding failed, so it must be a superset of what the decoder would have
+// attributed; the decoder does nothing to an address but trim it, so neither
+// does this.
+func observationNames(observation chainbitcoin.Observation, address string) bool {
+	for _, input := range observation.Inputs {
+		if strings.TrimSpace(input.Address) == address {
+			return true
+		}
+	}
+	for _, output := range observation.Outputs {
+		if strings.TrimSpace(output.Address) == address {
+			return true
 		}
 	}
 	return false
@@ -608,13 +631,13 @@ func touchesAddress(decoded scan.DecodedTransaction, address string) bool {
 // It runs once per job, on the first page, beside the confirmed count — before
 // any walk, because a walk against the wrong index returns a short page
 // immediately and that short page is what marks the wallet complete.
-func (a *Adapter) verifyIndexNetwork(ctx context.Context, boundary frozenBoundary) error {
+func (a *Adapter) verifyIndexNetwork(ctx context.Context, boundary historybackfill.FrozenBoundary) error {
 	indexed, err := a.discovery.BlockHashAt(ctx, boundary.Position)
 	if err != nil {
-		return providerCall(err)
+		return err
 	}
 	if bareHash(indexed) == "" {
-		return permanentFailure("history_bitcoin_index_network_unproven",
+		return historybackfill.PermanentFailure("history_bitcoin_index_network_unproven",
 			fmt.Errorf(
 				"address index returned no block hash for height %d, so it cannot be shown "+
 					"to index the same chain as this deployment's node; a walk against another "+
@@ -622,7 +645,7 @@ func (a *Adapter) verifyIndexNetwork(ctx context.Context, boundary frozenBoundar
 				boundary.Position))
 	}
 	if bareHash(indexed) != bareHash(boundary.BlockHash) {
-		return permanentFailure("history_bitcoin_index_network_mismatch",
+		return historybackfill.PermanentFailure("history_bitcoin_index_network_mismatch",
 			fmt.Errorf(
 				"address index has block %s at height %d but this deployment's node froze %s "+
 					"there; the index is serving a different Bitcoin network",

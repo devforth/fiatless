@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
@@ -415,10 +417,11 @@ func TestProviderFailuresAreClassified(t *testing.T) {
 		cause     error
 		retryable bool
 	}{
-		{"rate limited", &statusError{Code: 429, Err: errors.New("too many requests")}, true},
-		{"node rejected", &statusError{Code: 400, Err: errors.New("bad request")}, false},
-		{"account malformed", errors.New("XRPL node rejected account_tx: actMalformed"), false},
+		{"rate limited", &historybackfill.StatusError{Code: 429, Err: errors.New("too many requests")}, true},
+		{"node rejected", &historybackfill.StatusError{Code: 400, Err: errors.New("bad request")}, false},
+		{"account malformed", fmt.Errorf("%w: actMalformed", ErrAccountRejected), false},
 		{"ledger pruned", errors.New("XRPL node rejected account_tx: lgrNotFound"), true},
+		{"database error", &pgconn.PgError{Code: "57P01"}, true},
 		{"malformed observation", chainxrpl.ErrInvalidObservation, false},
 	}
 	for _, testCase := range cases {

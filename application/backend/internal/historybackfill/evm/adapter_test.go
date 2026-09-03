@@ -636,9 +636,10 @@ func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 			},
 			retryable: true,
 		},
-		// Evidence that exists but cannot be proven canonical is permanent: the
-		// node answered, and its answer places the transaction in a block that
-		// is not the chain.
+		// A receipt in a block that is not canonical at its height is what the
+		// node answers mid-reorg, when the receipt and the header were read
+		// either side of the switch. Retried against the attempt budget it
+		// self-heals, and if it does not it ends in the same terminal state.
 		{
 			name: "receipt block is not canonical at that height",
 			break_: func(chain *nodeChain, hash common.Hash) {
@@ -646,6 +647,7 @@ func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 				orphaned.BlockHash = common.HexToHash("0xdead")
 				chain.rpc.receipts[hash] = &orphaned
 			},
+			retryable: true,
 		},
 	}
 	for _, test := range tests {
@@ -915,8 +917,12 @@ func TestProviderFailureClassificationIsRedactedAndDeterministic(t *testing.T) {
 				http.Error(w, "private upstream body", http.StatusServiceUnavailable)
 			},
 		},
+		// A malformed page is retried against the attempt budget, not written as
+		// a permanent wallet failure: a maintenance page or a provider glitch
+		// looks the same as a contract change, and only the budget tells them
+		// apart without stranding a healthy wallet.
 		{
-			name: "malformed permanent", retryable: false,
+			name: "malformed page retried", retryable: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, `{}`) },
 		},
 	}

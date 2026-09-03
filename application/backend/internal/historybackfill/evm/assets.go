@@ -16,7 +16,6 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -31,44 +30,18 @@ func NewSQLAssetLoader(db *gorm.DB) (*SQLAssetLoader, error) {
 	return &SQLAssetLoader{db: db}, nil
 }
 
-type historyAssetRow struct {
-	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
-	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
-	AssetKey          string               `gorm:"column:asset_key"`
-	Standard          models.AssetStandard `gorm:"column:standard"`
-	AmountModel       ledger.AmountModel   `gorm:"column:amount_model"`
-	Decimals          *int                 `gorm:"column:decimals"`
-	Identity          datatypes.JSON       `gorm:"column:identity"`
-}
-
 func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackfill.Job) (AssetSnapshot, error) {
-	if l == nil || l.db == nil || job.ID == uuid.Nil || job.BlockchainID == uuid.Nil || job.AllowlistRevision <= 0 {
-		return AssetSnapshot{}, errors.New("invalid EVM history asset snapshot request")
+	if l == nil {
+		return AssetSnapshot{}, errors.New("EVM history asset loader is not composed")
 	}
-	var rows []historyAssetRow
-	err := l.db.WithContext(ctx).Raw(`
-		SELECT snapshot.chain_asset_id, snapshot.allowlist_revision,
-			asset.asset_key, asset.standard, asset.amount_model,
-			asset.decimals, asset.identity
-		FROM history_backfill_job_assets AS snapshot
-		JOIN chain_assets AS asset
-		  ON asset.id = snapshot.chain_asset_id
-		 AND asset.blockchain_id = snapshot.blockchain_id
-		WHERE snapshot.history_backfill_job_id = ?
-		  AND snapshot.blockchain_id = ?
-		ORDER BY asset.asset_key, asset.id
-	`, job.ID, job.BlockchainID).Scan(&rows).Error
+	rows, err := historybackfill.LoadHistoryAssetRows(ctx, l.db, job)
 	if err != nil {
-		return AssetSnapshot{}, fmt.Errorf("load EVM history asset snapshot: %w", err)
-	}
-	if len(rows) == 0 {
-		return AssetSnapshot{}, errors.New("EVM history job has no immutable assets")
+		return AssetSnapshot{}, err
 	}
 
 	snapshot := AssetSnapshot{Revision: job.AllowlistRevision, Tokens: make(map[string]chainevm.Asset)}
 	for _, row := range rows {
-		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision != job.AllowlistRevision ||
-			row.AmountModel != ledger.AmountModelAtomicInteger || row.Decimals == nil ||
+		if row.AmountModel != ledger.AmountModelAtomicInteger || row.Decimals == nil ||
 			*row.Decimals < 0 || *row.Decimals > 255 {
 			return AssetSnapshot{}, errors.New("EVM history asset row has invalid identity, revision, or decimals")
 		}
@@ -112,7 +85,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 		// the parent transaction's receipt-proven fee. The native asset is a
 		// structural decoding dependency, not an extra requested deposit asset;
 		// its identity is pinned by the same immutable allowlist revision.
-		var nativeRows []historyAssetRow
+		var nativeRows []historybackfill.HistoryAssetRow
 		if err := l.db.WithContext(ctx).Raw(`
 			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision,
 				asset.asset_key, asset.standard, asset.amount_model,
