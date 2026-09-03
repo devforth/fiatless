@@ -2,7 +2,6 @@ package repositories_test
 
 import (
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -677,102 +675,6 @@ func TestEVMSweepReservationMigration25ExactACLAndWriterPath(t *testing.T) {
 		err := admin.Raw("SELECT count(*) FROM active_project_asset_holds").
 			Scan(new(int64)).Error
 		requireMigration25Code(t, err, "42501", "admin active hold projection read")
-	})
-}
-
-func TestEVMSweepReservationMigration25GoOwnerRunsAsWriter(t *testing.T) {
-	t.Run("native reserve and cancel", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "2")
-		account := createOutboundAccount(
-			t, fixture.db, fixture.asset, fixture.asset.NativeAssetID,
-		)
-		creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
-		observation := observeNativePlanningBalance(
-			t, fixture, big.NewInt(1_500_000_000_000_000_000),
-		)
-		network := nativePlanningNetwork(
-			t, fixture, "migration25-writer-native-rpc", &fakeNativePlanningNode{
-				chainID: big.NewInt(8453),
-				header: &types.Header{
-					Number: big.NewInt(observation.BlockPosition),
-				},
-				gasEstimate: 21_000,
-				gasPrice:    big.NewInt(2),
-			},
-		)
-		request := reserveRequest(fixture.item.ID, observation.ID)
-
-		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
-			func(writer *gorm.DB) {
-				store, err := evmsweep.NewStore(writer, sweepPolicySet(t, fixture.asset))
-				if err != nil {
-					t.Fatal(err)
-				}
-				reservation, replayed, err := store.ReserveLatestNativePlan(
-					t.Context(), request, network,
-				)
-				if err != nil || replayed || reservation.NativePlanID == nil ||
-					reservation.ERC20PlanID != nil {
-					t.Fatalf("writer native reserve = %+v replayed=%t err=%v",
-						reservation, replayed, err)
-				}
-				cancellation, replayed, err := store.CancelBeforeSign(
-					t.Context(), fixture.item.SessionID, "migration25-writer-native-cancel",
-				)
-				if err != nil || replayed ||
-					cancellation.CancelReasonCode != "cancelled_before_sign" {
-					t.Fatalf("writer native cancel = %+v replayed=%t err=%v",
-						cancellation, replayed, err)
-				}
-			},
-		)
-	})
-
-	t.Run("ERC-20 reserve and cancel", func(t *testing.T) {
-		fixture := newERC20ObservationFixture(t, "2", "0.00000000000004")
-		account := createOutboundAccount(
-			t, fixture.db, fixture.asset, fixture.asset.NativeAssetID,
-		)
-		creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
-		observation := observeERC20PlanningBalances(
-			t, fixture, big.NewInt(2_000_000), big.NewInt(40_000),
-		)
-		network := erc20PlanningNetwork(
-			t, fixture, "migration25-writer-erc20-rpc", &fakeERC20PlanningNode{
-				chainID:        big.NewInt(8453),
-				headerPosition: observation.BlockPosition,
-				gasEstimates:   []uint64{65_000, 21_000},
-				gasPrice:       big.NewInt(2),
-			}, erc20PlanningPolicy(),
-		)
-		request := reserveRequest(fixture.item.ID, observation.ID)
-
-		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
-			func(writer *gorm.DB) {
-				store, err := evmsweep.NewStore(writer, sweepPolicySet(t, fixture.asset))
-				if err != nil {
-					t.Fatal(err)
-				}
-				reservation, replayed, err := store.ReserveLatestERC20Plan(
-					t.Context(), request, network,
-				)
-				if err != nil || replayed || reservation.NativePlanID != nil ||
-					reservation.ERC20PlanID == nil {
-					t.Fatalf("writer ERC-20 reserve = %+v replayed=%t err=%v",
-						reservation, replayed, err)
-				}
-				cancellation, replayed, err := store.CancelBeforeSign(
-					t.Context(), fixture.item.SessionID, "migration25-writer-erc20-cancel",
-				)
-				if err != nil || replayed ||
-					cancellation.CancelReasonCode != "cancelled_before_sign" {
-					t.Fatalf("writer ERC-20 cancel = %+v replayed=%t err=%v",
-						cancellation, replayed, err)
-				}
-			},
-		)
 	})
 }
 

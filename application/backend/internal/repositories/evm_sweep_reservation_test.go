@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
