@@ -747,8 +747,17 @@ func markSweepExecutionSettled(
 const sweepFeeCeilingMessage = "consumed EVM sweep fee reservation requires " +
 	"its own fee settlements within the reserved maximum"
 
+// sweepFeeSettlementCeilingMessage is the settlement-time trigger's wording
+// (protect_evm_sweep_fee_settlement); the consume-time trigger says
+// sweepFeeCeilingMessage. Both are the same overrun.
+const sweepFeeSettlementCeilingMessage = "exceed their reserved maximum"
+
 func isSweepFeeCeilingViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), sweepFeeCeilingMessage)
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), sweepFeeCeilingMessage) ||
+		strings.Contains(err.Error(), sweepFeeSettlementCeilingMessage)
 }
 
 func normalizeSweepSettlementError(err error) error {
