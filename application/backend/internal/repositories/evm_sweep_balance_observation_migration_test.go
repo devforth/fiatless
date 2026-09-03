@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
