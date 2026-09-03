@@ -52,6 +52,11 @@ func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.headerCalls[position]++
+	// Header and Block share one answer per position, as the real Solana
+	// source's blockAt does: a skipped slot has no header either.
+	if err := s.blockErrors[position]; err != nil {
+		return BlockHeader{}, err
+	}
 	block, ok := s.blocks[position]
 	if !ok {
 		return BlockHeader{}, errors.New("missing block header")
@@ -692,17 +697,74 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 	}
 }
 
-func TestNodeHeadHashMismatchHaltsWithoutAdvance(t *testing.T) {
+// TestAStaleHeadHashIsRetriedNotHalted pins brief P1 item 7. Heads() and
+// Block() are two reads, and an RPC pool or a lagging BSC/Tron/Bitcoin tip
+// answers them a block apart routinely: the head says H1 at P, the block read
+// at P is H2 — a good child of the anchor. That used to set halted_at, close
+// the spend gate and wait for clear-halt. It is a retryable failure: the next
+// cycle reads consistent heads and commits without an operator.
+func TestAStaleHeadHashIsRetriedNotHalted(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
-	fixture.source.setHeads(2, testHash(60))
-	fixture.source.setBlock(emptyBlock(2, testHash(61), testHash(1)))
+	hash1, staleHead, hash2 := testHash(1), testHash(60), testHash(61)
+	fixture.source.setHeads(2, staleHead)
+	fixture.source.setBlock(emptyBlock(2, hash2, hash1))
 
-	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
-		t.Fatalf("head hash mismatch error = %v", err)
+	_, err := fixture.scanner.RunOnce(context.Background())
+	if err == nil {
+		t.Fatal("a head/block disagreement was committed without a consistent read")
+	}
+	if errors.Is(err, ErrHalted) {
+		t.Fatalf("a stale tip halted the chain: %v", err)
 	}
 	checkpoint := fixture.checkpoint(t)
-	if checkpoint.NextPosition != 2 || checkpoint.HaltReason == nil || *checkpoint.HaltReason != "node_head_hash_mismatch" {
-		t.Fatalf("head mismatch checkpoint = %#v", checkpoint)
+	if checkpoint.HaltedAt != nil || checkpoint.HaltReason != nil {
+		t.Fatalf("checkpoint halted on a stale tip: %#v", checkpoint)
+	}
+	if checkpoint.NextPosition != 2 || checkpoint.LastError == nil ||
+		*checkpoint.LastError != "node_head_hash_mismatch" || checkpoint.LeaseOwner != nil {
+		t.Fatalf("stale-tip checkpoint = %#v", checkpoint)
+	}
+
+	fixture.source.setHeads(2, hash2)
+	result, err := fixture.scanner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("the cycle after a stale tip failed: %v", err)
+	}
+	if result.Outcome != OutcomeBlock || result.Position == nil || *result.Position != 2 {
+		t.Fatalf("post-stale-tip result = %#v", result)
+	}
+	checkpoint = fixture.checkpoint(t)
+	if checkpoint.NextPosition != 3 || checkpoint.LastBlockHash == nil ||
+		*checkpoint.LastBlockHash != hash2 || checkpoint.ScannerStale || checkpoint.LastError != nil {
+		t.Fatalf("checkpoint after the consistent read = %#v", checkpoint)
+	}
+}
+
+// TestBrokenAncestryStillHaltsWhenTheHeadDisagrees is the other half: a
+// retryable stale tip must not swallow a real inconsistency. A block at P
+// whose parent this deployment never stored, with no common ancestor within
+// MaxReorgDepth, still halts — through the reorg walk, which is the check
+// that can actually tell a fork from a lagging tip.
+func TestBrokenAncestryStillHaltsWhenTheHeadDisagrees(t *testing.T) {
+	fixture := newScannerFixture(t, 1, nil)
+	hash1, hash2 := testHash(1), testHash(62)
+	fixture.source.setBlock(emptyBlock(2, hash2, hash1))
+	fixture.source.setHeads(2, hash2)
+	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The node disowns everything: block 1 under a hash never stored here,
+	// block 3 with an unknown parent, and a head that disagrees with it.
+	fixture.source.setBlock(emptyBlock(1, testHash(63), testHash(0)))
+	fixture.source.setBlock(emptyBlock(3, testHash(64), testHash(65)))
+	fixture.source.setHeads(3, testHash(66))
+
+	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
+		t.Fatalf("broken ancestry error = %v, want a halt", err)
+	}
+	checkpoint := fixture.checkpoint(t)
+	if checkpoint.NextPosition != 3 || checkpoint.HaltReason == nil || *checkpoint.HaltReason != "reorg_depth_exceeded" {
+		t.Fatalf("broken ancestry checkpoint = %#v", checkpoint)
 	}
 }
 
@@ -1099,5 +1161,58 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 		t.Fatalf("the cumulative rewind reverted a confirmed transaction with %d "+
 			"projections; its credit would stay on the books with no chain "+
 			"transaction behind it", projections)
+	}
+}
+
+// TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas is the confirmed-
+// commitment Solana case. A block stored at slot S can be dropped by the
+// cluster later — at `confirmed` a slot is not final — and the node then
+// answers Header(S) with ErrSlotSkipped. The walk treated that as a read
+// failure and failed with read_reorg_ancestor_failed on every cycle, forever,
+// because the slot never gets a block again. "No block here" is the node
+// disagreeing with the stored block, and the walk keeps descending, just as
+// the forward path skips such a slot.
+func TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	hash1, old2, old3 := testHash(1), testHash(90), testHash(91)
+	fixture.source.setBlock(emptyBlock(2, old2, hash1))
+	fixture.source.setHeads(2, old2)
+	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	fixture.source.setBlock(emptyBlock(3, old3, old2))
+	fixture.source.setHeads(3, old3)
+	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// The fork: slot 2 is now empty, the new block 3 names block 1 as its
+	// parent, and block 4 builds on it.
+	new3, hash4 := testHash(92), testHash(93)
+	fixture.source.setBlockError(2, ErrNoBlockAtPosition)
+	fixture.source.setBlock(emptyBlock(3, new3, hash1))
+	fixture.source.setBlock(emptyBlock(4, hash4, new3))
+	fixture.source.setHeads(4, hash4)
+
+	rewind, err := fixture.scanner.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("rewind across a slot the node no longer has: %v", err)
+	}
+	if rewind.Outcome != OutcomeRewound || rewind.ReorgDepth != 2 || rewind.NextPosition != 2 {
+		t.Fatalf("rewind = %#v, want two blocks walked back to block 1", rewind)
+	}
+	// The chain resumes on its own: skip the empty slot, commit the new 3.
+	for step, want := range []Outcome{OutcomeSkipped, OutcomeBlock} {
+		result, err := fixture.scanner.RunOnce(context.Background())
+		if err != nil {
+			t.Fatalf("post-rewind step %d: %v", step, err)
+		}
+		if result.Outcome != want {
+			t.Fatalf("post-rewind step %d outcome = %s, want %s", step, result.Outcome, want)
+		}
+	}
+	checkpoint := fixture.checkpoint(t)
+	if checkpoint.NextPosition != 4 || checkpoint.LastBlockHash == nil || *checkpoint.LastBlockHash != new3 {
+		t.Fatalf("checkpoint after resuming = %#v", checkpoint)
 	}
 }

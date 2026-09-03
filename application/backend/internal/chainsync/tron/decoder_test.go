@@ -399,3 +399,55 @@ func TestDecodeAcceptsTheBurnAddressAsCounterparty(t *testing.T) {
 		t.Fatalf("NormalizeAddress(zero) = %q, %v", got, err)
 	}
 }
+
+// TestDecodeAcceptsATRC20SelfTransfer pins Nile block 70617189, transaction
+// af2c7e05...: Nile USDT (TXYZopYR...) logging Transfer(A, A, 4 USDT), for
+// which Tron charged 0.345 TRX of bandwidth. The contract allows it, so it is
+// valid traffic, and transferEffects refused it — failing the whole block for
+// every wallet on the chain. A self-transfer moves nothing, so it decodes like
+// a zero-value transfer: no balance event, the fee still paid. Every value
+// below is the node's own spelling, including the bare-hex topics.
+func TestDecodeAcceptsATRC20SelfTransfer(t *testing.T) {
+	const (
+		selfTx     = "0xaf2c7e054a1a0c467d4007735f7bbd516c55ad663cabc0be506f1fbc0e8dbf9f"
+		blockID    = "0x00000000043588650a1b4b830f66df524d6f335c3d3a463b5990f057d5497280"
+		owner      = "41c33dbbab563b706a02a45c3fdd0fdd056bb22daf"
+		nileUSDT   = "41eca9bc828a3005b9a3b909f2cc5c2a54794de05f"
+		ownerTopic = "000000000000000000000000c33dbbab563b706a02a45c3fdd0fdd056bb22daf"
+	)
+	nativeID, tokenID := uuid.New(), uuid.New()
+	decoder, err := NewDecoder(
+		Asset{ChainAssetID: nativeID, Decimals: 6},
+		map[string]Asset{nileUSDT: {ChainAssetID: tokenID, Decimals: 6}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract := nileUSDT
+	decoded, err := decoder.Decode(Observation{
+		TxHash: selfTx, BlockHash: blockID, BlockNumber: 70617189,
+		ContractType: ContractTypeTriggerSmart, From: owner, To: &contract,
+		ValueSun: "0", FeeSun: "345000", Succeeded: true,
+		Logs: []LogObservation{{
+			ContractAddress: "eca9bc828a3005b9a3b909f2cc5c2a54794de05f", LogIndex: 0,
+			Topics: []string{
+				"ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+				ownerTopic, ownerTopic,
+			},
+			Data: "00000000000000000000000000000000000000000000000000000000003d0900",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("decode a TRC-20 self-transfer: %v", err)
+	}
+	if len(decoded.Events) != 1 || decoded.Events[0].EventKind != EventKindTransactionFee {
+		t.Fatalf("events = %#v, want only the fee", decoded.Events)
+	}
+	fee := decoded.Events[0].Effects[0]
+	if fee.ChainAssetID != nativeID || fee.RawAmount != "-345000" || fee.Kind != models.ChainEffectKindFee {
+		t.Fatalf("fee effect = %#v", fee)
+	}
+	if decoded.RawFee == nil || *decoded.RawFee != "345000" || !decoded.Succeeded {
+		t.Fatalf("transaction = %#v", decoded)
+	}
+}

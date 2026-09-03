@@ -229,11 +229,16 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if envelope.Position != uint64(position) {
 		return Result{}, s.halt(ctx, lease, heads, "node_block_position_mismatch", errors.New("node block position differs from checkpoint"))
 	}
-	if uint64(position) == heads.Observed.Position && envelope.Hash != heads.Observed.Hash {
-		return Result{}, s.halt(ctx, lease, heads, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
-	}
 	if lease.LastBlockHash == nil || envelope.ParentHash != *lease.LastBlockHash {
 		return s.handleReorg(ctx, lease, heads, envelope.ParentHash)
+	}
+	if uint64(position) == heads.Observed.Position && envelope.Hash != heads.Observed.Hash {
+		// Heads and Block are two reads, and an RPC pool or a lagging tip
+		// answers them a block apart routinely. The block is a good child of
+		// the anchor (checked above), so this is a stale tip, not a fault:
+		// release the lease and read again. A real fork shows in the parent
+		// hash and takes the reorg path above.
+		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
 	}
 
 	blockID := uuid.New()
@@ -574,6 +579,13 @@ func (s *Scanner[O]) findCommonAncestor(
 			// had to find it rather than compute it: a skipped slot has no
 			// header to read and the node would answer with nothing.
 			header, err := s.source.Header(ctx, uint64(stored.Position))
+			if errors.Is(err, ErrNoBlockAtPosition) {
+				// The node has no block where one was stored — at `confirmed`
+				// commitment a Solana slot can lose its block. That is the node
+				// disagreeing with the stored block, not a read failure: keep
+				// descending, as the forward path skips such a slot.
+				continue
+			}
 			if err != nil {
 				return blockAnchor{}, depth, "", fmt.Errorf(
 					"read reorg candidate %d: %w", stored.Position, err)

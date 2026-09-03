@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/models"
 )
 
 // v1Transaction and v2Transaction are the same transaction as rippled spells it
@@ -262,3 +263,213 @@ func TestNewSourceRequiresEndpointAndClient(t *testing.T) {
 		t.Fatal("source accepted a nil HTTP client")
 	}
 }
+
+// TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode pins XRPL testnet
+// ledger 20443073, transaction 30F3CD0E...: an OfferCreate by rJAboiBd... that
+// crossed a resting bid and took back exactly its 12-drop fee, so the signer's
+// XRP balance ended where it started. rippled lists only the fields a
+// transaction changed in PreviousFields, so the signer's AccountRoot carries a
+// final Balance and no previous one. The decoder read that as "the fee payer's
+// delta is missing" and refused the whole ledger. No delta reported IS no
+// delta: the node is present, the fee is recorded from the Fee field, and the
+// only XRP that moved is the counterparty's 12 drops.
+func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
+	const (
+		issuer = "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw"
+		taker  = "rGYkKg6S3v8e32dPG1Eg37WEsFbrcw1sSZ"
+		txHash = "30F3CD0E2EBD8851F05079D2A17677BCCABFC86AC6B98744DA0BA8AF1369F7CA"
+	)
+	header := scan.BlockHeader{
+		Position:   20443073,
+		Hash:       "0x810cdaa27c5e473baa5153cf608b5affa3e4fd283fec9b5457fc95a83b46e809",
+		ParentHash: "0xc20bc4652712ac890be7c4e2b11971a3c681905862bd8a8c52a2e67b30f24751",
+		BlockTime:  time.Unix(841729922+rippleEpochOffset, 0).UTC(),
+	}
+	observations, err := observationsOf(header, []json.RawMessage{json.RawMessage(feeReturnedOfferCreate)})
+	if err != nil {
+		t.Fatalf("parse the ledger: %v", err)
+	}
+	if len(observations) != 1 {
+		t.Fatalf("observations = %#v", observations)
+	}
+	observation := observations[0]
+	if observation.TxHash != txHash || observation.Account != issuer ||
+		observation.FeeDrops != "12" || observation.TransactionIndex != 2 {
+		t.Fatalf("observation = %#v", observation)
+	}
+
+	decoder, nativeID := testDecoder(t)
+	decoded, err := decoder.Decode(observation)
+	if err != nil {
+		t.Fatalf("decode a fee paid straight back by an offer crossing: %v", err)
+	}
+	if decoded.RawFee == nil || *decoded.RawFee != "12" || !decoded.Succeeded {
+		t.Fatalf("transaction = %#v", decoded)
+	}
+	if len(decoded.Events) != 1 || len(decoded.Events[0].Effects) != 1 {
+		t.Fatalf("events = %#v, want the taker's 12 drops alone", decoded.Events)
+	}
+	debit := decoded.Events[0].Effects[0]
+	if debit.Address != taker || debit.RawAmount != "-12" || debit.ChainAssetID != nativeID ||
+		debit.Kind != models.ChainEffectKindBalanceDelta {
+		t.Fatalf("taker debit = %#v", debit)
+	}
+}
+
+// feeReturnedOfferCreate is testnet transaction 30F3CD0E... exactly as rippled
+// (API v1 layout) expands it inside ledger 20443073.
+const feeReturnedOfferCreate = `{
+ "Account": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+ "Fee": "12",
+ "Flags": 0,
+ "LastLedgerSequence": 20443091,
+ "Sequence": 20443065,
+ "SigningPubKey": "ED8E3DCE6846EB74C0A81C73FBABD95218F03B3025A6991F711B583DB3139D3805",
+ "TakerGets": {
+  "currency": "USD",
+  "issuer": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+  "value": "1"
+ },
+ "TakerPays": "12",
+ "TransactionType": "OfferCreate",
+ "TxnSignature": "C91D8ACF0A94D3DEA2D327C1718C653DADE220EF1CD531924CF26A091CC513AE93B7B0B59EC1FD25C418981F9506CF6A903C93C1D3587691ED0BD53A656BFA07",
+ "hash": "30F3CD0E2EBD8851F05079D2A17677BCCABFC86AC6B98744DA0BA8AF1369F7CA",
+ "metaData": {
+  "AffectedNodes": [
+   {
+    "ModifiedNode": {
+     "FinalFields": {
+      "Balance": {
+       "currency": "USD",
+       "issuer": "rrrrrrrrrrrrrrrrrrrrBZbvji",
+       "value": "1"
+      },
+      "Flags": 2162688,
+      "HighLimit": {
+       "currency": "USD",
+       "issuer": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+       "value": "0"
+      },
+      "HighNode": "0",
+      "LowLimit": {
+       "currency": "USD",
+       "issuer": "rGYkKg6S3v8e32dPG1Eg37WEsFbrcw1sSZ",
+       "value": "1000"
+      },
+      "LowNode": "0"
+     },
+     "LedgerEntryType": "RippleState",
+     "LedgerIndex": "29E36BFDDB30505183501C926BD18D1507DD7D7509B65A2AFE8B49943D9ED4FE",
+     "PreviousFields": {
+      "Balance": {
+       "currency": "USD",
+       "issuer": "rrrrrrrrrrrrrrrrrrrrBZbvji",
+       "value": "0"
+      }
+     },
+     "PreviousTxnID": "CDA6C31A10CABBF270E9EE584602E1D80768A76CE4AFDF204947476BBE720D5A",
+     "PreviousTxnLgrSeq": 20443069
+    }
+   },
+   {
+    "ModifiedNode": {
+     "FinalFields": {
+      "Flags": 0,
+      "Owner": "rGYkKg6S3v8e32dPG1Eg37WEsFbrcw1sSZ",
+      "RootIndex": "31A94100532E139E2F223D0363C2EAC0863B03199FBCA4E3C8C0EF9B60DFEE64"
+     },
+     "LedgerEntryType": "DirectoryNode",
+     "LedgerIndex": "31A94100532E139E2F223D0363C2EAC0863B03199FBCA4E3C8C0EF9B60DFEE64",
+     "PreviousTxnID": "EB41B34FAE97E017E31792BA41CA31E5A8C2032669B9B7A95231307978C3146B",
+     "PreviousTxnLgrSeq": 20443071
+    }
+   },
+   {
+    "DeletedNode": {
+     "FinalFields": {
+      "ExchangeRate": "531d9b1f5d20d556",
+      "Flags": 0,
+      "PreviousTxnID": "EB41B34FAE97E017E31792BA41CA31E5A8C2032669B9B7A95231307978C3146B",
+      "PreviousTxnLgrSeq": 20443071,
+      "RootIndex": "585D9EB4948FAF49FC5A6098605C1399B49E625BB75AB26C531D9B1F5D20D556",
+      "TakerGetsCurrency": "0000000000000000000000000000000000000000",
+      "TakerGetsIssuer": "0000000000000000000000000000000000000000",
+      "TakerPaysCurrency": "0000000000000000000000005553440000000000",
+      "TakerPaysIssuer": "C4CDA80253624126E0CF55A7218CF8B1431A673A"
+     },
+     "LedgerEntryType": "DirectoryNode",
+     "LedgerIndex": "585D9EB4948FAF49FC5A6098605C1399B49E625BB75AB26C531D9B1F5D20D556"
+    }
+   },
+   {
+    "DeletedNode": {
+     "FinalFields": {
+      "Account": "rGYkKg6S3v8e32dPG1Eg37WEsFbrcw1sSZ",
+      "BookDirectory": "585D9EB4948FAF49FC5A6098605C1399B49E625BB75AB26C531D9B1F5D20D556",
+      "BookNode": "0",
+      "Flags": 0,
+      "OwnerNode": "0",
+      "PreviousTxnID": "EB41B34FAE97E017E31792BA41CA31E5A8C2032669B9B7A95231307978C3146B",
+      "PreviousTxnLgrSeq": 20443071,
+      "Sequence": 20443068,
+      "TakerGets": "0",
+      "TakerPays": {
+       "currency": "USD",
+       "issuer": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+       "value": "0"
+      }
+     },
+     "LedgerEntryType": "Offer",
+     "LedgerIndex": "5A629CAC622B7C0302DAC3CCECA4950956D3ABC27F2E82491849800AB9B685E9",
+     "PreviousFields": {
+      "TakerGets": "12",
+      "TakerPays": {
+       "currency": "USD",
+       "issuer": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+       "value": "1"
+      }
+     }
+    }
+   },
+   {
+    "ModifiedNode": {
+     "FinalFields": {
+      "Account": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
+      "Balance": "100000000",
+      "Flags": 0,
+      "OwnerCount": 0,
+      "Sequence": 20443066
+     },
+     "LedgerEntryType": "AccountRoot",
+     "LedgerIndex": "60F8747E39518E843706E0ABB324C44FD21941DB0C09B02C673FBF1504C02A04",
+     "PreviousFields": {
+      "Sequence": 20443065
+     },
+     "PreviousTxnID": "CDA6C31A10CABBF270E9EE584602E1D80768A76CE4AFDF204947476BBE720D5A",
+     "PreviousTxnLgrSeq": 20443069
+    }
+   },
+   {
+    "ModifiedNode": {
+     "FinalFields": {
+      "Account": "rGYkKg6S3v8e32dPG1Eg37WEsFbrcw1sSZ",
+      "Balance": "99999964",
+      "Flags": 0,
+      "OwnerCount": 1,
+      "Sequence": 20443069
+     },
+     "LedgerEntryType": "AccountRoot",
+     "LedgerIndex": "81C515E678F61EE3EA0F220925EB00435FD7112CB8FD32CE75A77056C9FDAE83",
+     "PreviousFields": {
+      "Balance": "99999976",
+      "OwnerCount": 2
+     },
+     "PreviousTxnID": "EB41B34FAE97E017E31792BA41CA31E5A8C2032669B9B7A95231307978C3146B",
+     "PreviousTxnLgrSeq": 20443071
+    }
+   }
+  ],
+  "TransactionIndex": 2,
+  "TransactionResult": "tesSUCCESS"
+ }
+}`

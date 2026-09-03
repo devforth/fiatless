@@ -142,12 +142,11 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 		return DecodedTransaction{}, observationError(errors.New("transaction index exceeds persistence range"))
 	}
 
-	from, fromBytes, err := normalizeFixedHex("sender address", observation.From, 20)
+	// The zero address is a legitimate sender: bor's state-sync transactions
+	// (Polygon block 93117280) deliver every PoS-bridge deposit from it.
+	from, _, err := normalizeFixedHex("sender address", observation.From, 20)
 	if err != nil {
 		return DecodedTransaction{}, observationError(err)
-	}
-	if allZero(fromBytes) {
-		return DecodedTransaction{}, observationError(errors.New("sender address cannot be zero"))
 	}
 	var to *string
 	if observation.To != nil {
@@ -295,11 +294,10 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
-	if !allowlisted || len(log.topics) == 0 || log.topics[0] != ERC20TransferTopic {
+	// Three topics or it is not an ERC-20 Transfer: ERC-721 shares the
+	// signature with the tokenId as a fourth topic (Ethereum block 25894766).
+	if !allowlisted || len(log.topics) != 3 || log.topics[0] != ERC20TransferTopic {
 		return Event{}, false, nil
-	}
-	if len(log.topics) != 3 {
-		return Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d has %d topics, want 3", log.index, len(log.topics)))
 	}
 
 	from, err := addressFromTopic(log.topics[1])

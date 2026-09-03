@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -334,33 +335,19 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		decoded.RawFee = &rawFee
 	}
 
-	// THE FEE PAYER SPECIFICALLY must have a recorded balance change.
-	//
-	// Checking only `len(effects) == 0` was far too weak: it fired only when
-	// NOTHING moved, so a transaction where some other account moved but the
-	// signer's own debit was missing passed silently. Every XRPL transaction
-	// charges its fee to Account, so the absence of that account's delta means
-	// the metadata we decoded is incomplete — and committing it would record
-	// everyone else's movement while quietly losing the payer's.
-	//
-	// The NATIVE asset specifically, not merely "an effect at this address". A
-	// transaction that moved the payer's issued currency but recorded no XRP
-	// delta for it is missing the fee debit just as surely, and matching on
-	// address alone would let a trust-line effect vouch for an AccountRoot
-	// reading that never arrived.
-	if fee.Sign() > 0 {
-		payerMoved := false
-		for _, effect := range effects {
-			if effect.Address == account && effect.ChainAssetID == d.native.ChainAssetID {
-				payerMoved = true
-				break
-			}
-		}
-		if !payerMoved {
-			return scan.DecodedTransaction{}, observationError(fmt.Errorf(
-				"transaction %s charges %s drops to %s but records no balance change for it",
-				txHash, fee.String(), account))
-		}
+	// Every XRPL transaction charges its fee to Account, so metadata that never
+	// reports the payer's XRP balance is incomplete, and committing it would
+	// record everyone else's movement while losing the payer's. The AccountRoot
+	// must be PRESENT, not necessarily changed: rippled lists only changed
+	// fields in PreviousFields, and an offer crossing that returns exactly the
+	// fee leaves the balance where it was (testnet ledger 20443073). Only an
+	// AccountRoot with an XRP balance counts; a trust-line effect cannot vouch.
+	if fee.Sign() > 0 && !slices.ContainsFunc(observation.AffectedNodes, func(node AffectedNode) bool {
+		return node.EntryType == EntryTypeAccountRoot && node.Balance != nil && node.Account == account
+	}) {
+		return scan.DecodedTransaction{}, observationError(fmt.Errorf(
+			"transaction %s charges %s drops to %s but records no balance change for it",
+			txHash, fee.String(), account))
 	}
 
 	if len(effects) == 0 {

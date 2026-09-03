@@ -174,11 +174,8 @@ func decodeParent(parent ParentTransaction, native Asset) (DecodedTransaction, e
 	if parent.BlockNumber > math.MaxInt64 || parent.TransactionIndex > math.MaxInt64 {
 		return DecodedTransaction{}, observationError(errors.New("parent transaction position exceeds persistence range"))
 	}
-	from, fromBytes, err := normalizeFixedHex("sender address", parent.From, 20)
-	if err != nil || allZero(fromBytes) {
-		if err == nil {
-			err = errors.New("sender address cannot be zero")
-		}
+	from, _, err := normalizeFixedHex("sender address", parent.From, 20)
+	if err != nil {
 		return DecodedTransaction{}, observationError(err)
 	}
 	var to *string

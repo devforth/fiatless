@@ -338,7 +338,9 @@ func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event
 	if err != nil {
 		return scan.Event{}, false, observationError(err)
 	}
-	if value.Sign() == 0 {
+	if value.Sign() == 0 || from == to {
+		// A self-transfer moves nothing, and TRC-20 contracts log it all the
+		// same (Nile block 70617189). No balance event; the fee is separate.
 		return scan.Event{}, false, nil
 	}
 	effects, err := transferEffects(asset, from, to, value)
