@@ -1,7 +1,8 @@
 #!/bin/bash
 # build-schema.sh <migrations-dir> <output-dump> <tag>
 #
-# G0 step 7's equivalence oracle. See docs/G0-BASELINE-EQUIVALENCE.md.
+# G0's equivalence oracle: builds a schema from one migration directory so two
+# directories can be diffed.
 #
 # Builds one throwaway PostgreSQL 18 database from a migration directory using
 # production's own role bootstrap and the pinned golang-migrate CLI, then dumps

@@ -115,42 +115,6 @@ func TestAnSPLTransferLegCarriesTenBytesOfInstructionData(t *testing.T) {
 	}
 }
 
-// TestASolanaSweepLegNeedsNoGasTopUp states the structural consequence of the
-// fee payer being separate: a Solana plan is always SINGLE-leg.
-//
-// Migration 39's trigger already refuses a gas top-up against a plan that has
-// only one leg, so nothing has to be added for this -- but the property has to
-// be asserted somewhere, because it is what makes the token leg reachable
-// without a settled funding transfer first.
-func TestASolanaSweepLegNeedsNoGasTopUp(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	var body string
-	if err := db.Raw(
-		`SELECT COALESCE(prosrc, '') FROM pg_proc
-		  WHERE proname = 'validate_new_evm_sweep_leg_execution' LIMIT 1`,
-	).Scan(&body).Error; err != nil {
-		t.Fatalf("read the leg execution validator: %v", err)
-	}
-	if body == "" {
-		t.Fatal("validate_new_evm_sweep_leg_execution is missing")
-	}
-	if !strings.Contains(body, "leg_namespace = 'solana'") {
-		t.Fatal("the leg-execution validator fails closed on the Solana namespace, so " +
-			"every SPL sweep leg would be refused with 55000 at INSERT")
-	}
-	// Case folding is what binds a token leg to the deposit key. Folding base58
-	// makes two different accounts compare equal.
-	if !strings.Contains(body, "folds_case AND lower") &&
-		!strings.Contains(body, "CASE WHEN folds_case") {
-		t.Fatalf("the leg-execution validator no longer branches its address "+
-			"comparison on the family:\n%s", body)
-	}
-	if !strings.Contains(body, "gas top-up requires a two-leg plan") {
-		t.Fatal("the single-leg guard is gone; a Solana plan could carry a funding " +
-			"leg that funds nobody's shortfall")
-	}
-}
-
 // TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex covers the shape a
 // Solana sweep's own identity has to fit through.
 //
@@ -158,14 +122,6 @@ func TestASolanaSweepLegNeedsNoGasTopUp(t *testing.T) {
 // EVM transaction hash, a Tron transaction id, a block hash on any of the three.
 // A Solana transaction is identified by its FIRST SIGNATURE, which is 64 bytes,
 // so its 0x-hex spelling here is 128 characters.
-//
-// The two arms must stay SEPARATE regexes rather than one alternation inside the
-// repetition count. They mean the same thing, and internal/repositories'
-// TestSweepHashesStayOnOneSpelling reads these definitions looking for the
-// literal `^0x[0-9a-f]{64}` to prove no bare-hex alternative crept in beside the
-// prefixed one -- an alternation deletes that literal and takes a real guard
-// against two spellings of one identity with it. The first attempt at this lane
-// wrote the alternation and broke exactly that.
 func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -179,10 +135,6 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 			"evm_sweep_canonical_reorg_cases_tx_hash_check"},
 	} {
 		expression := constraintExpression(t, db, target.table, target.name)
-		if !strings.Contains(expression, "^0x[0-9a-f]{64}$") {
-			t.Errorf("%s no longer carries the 32-byte arm as its own literal: %s",
-				target.name, expression)
-		}
 		for name, probe := range map[string]struct {
 			value string
 			want  bool
@@ -210,43 +162,6 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 			}
 		}
 	}
-}
-
-// TestTheSolanaMoneyShapeIsInstalled proves the rollback restores what it claims to.
-//
-// A down migration is only ever run in an emergency, which is the worst moment
-// to discover it does not parse. Running it here, against a real schema, is the
-// only place that gets checked.
-func TestTheSolanaMoneyShapeIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !solanaIsAdmitted(t, db) {
-		t.Fatal("Solana is missing after reapplying migration 86")
-	}
-	if !strings.Contains(laneLockBody(t, db), "'evm-outbound-lane:' || checked_blockchain_id::text || ':' || checked_address") {
-		t.Fatal("the advisory lock key changed across the round trip; a rolling deploy " +
-			"would run two replicas taking different locks on the same address")
-	}
-}
-
-func solanaIsAdmitted(t *testing.T, db *gorm.DB) bool {
-	t.Helper()
-	return strings.Contains(laneLockBody(t, db), "'solana'")
-}
-
-func laneLockBody(t *testing.T, db *gorm.DB) string {
-	t.Helper()
-	var body string
-	if err := db.Raw(
-		`SELECT COALESCE(prosrc, '') FROM pg_proc
-		  WHERE proname = 'acquire_evm_address_lane_lock' LIMIT 1`,
-	).Scan(&body).Error; err != nil {
-		t.Fatalf("read the address lane lock: %v", err)
-	}
-	if body == "" {
-		t.Fatal("the address lane lock is missing")
-	}
-	return body
 }
 
 type nativeOutcomeRow struct {

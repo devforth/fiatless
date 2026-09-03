@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -365,5 +366,49 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 		 WHERE reservation.id = ?
 	`, fixture.reservation.ID); got != 1 {
 		t.Fatalf("fee settlements = %d, want exactly 1", got)
+	}
+}
+
+// TestEVMSweepSettlementRefusesAFeeAboveTheHold drives a confirmed fee one wei
+// over the reserved maximum through the real settlement path and requires the
+// refusal to surface as ErrSweepFeeExceedsHold.
+//
+// The guard raises plain 23514, which every other CHECK also raises, so the Go
+// side classifies it by message text. The two disagreed once: two migrations
+// reworded the guard and a real fee overrun degraded into a generic conflict,
+// indistinguishable from a transient fault. Asserting the sentinel here is what
+// keeps the classifier and the SQL agreeing.
+func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
+	fixture, prepared := seedBroadcastSweep(t)
+
+	// The hold is exactly the plan's maximum fee; one wei more than it covers.
+	overrun := new(big.Int).Add(fixture.plan.MaximumFeeAtomic.Coefficient(), big.NewInt(1))
+	writeSweepCanonicalTransfer(
+		t, fixture, prepared.TxHash, "500000000000000000", overrun.String(),
+	)
+
+	advanceConfirmationCheckpoint(
+		t, fixture.db, fixture.checkpoint.ID,
+		fixture.block.Position+2, fixture.block.Position+2,
+	)
+	processor, err := confirmationworker.NewProcessor(
+		fixture.db, "fee-ceiling-confirmation-worker",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.ProcessNext(
+		context.Background(), fixture.asset.BlockchainID, confirmationTestStream,
+	); err != nil {
+		t.Fatalf("confirm the sweep transfer: %v", err)
+	}
+
+	if _, err := settleSweepOnce(t, fixture); !errors.Is(err, evmsweep.ErrSweepFeeExceedsHold) {
+		t.Fatalf("settling a fee one wei above the hold returned %v, want ErrSweepFeeExceedsHold", err)
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_fee_reservations WHERE id = ? AND status = 'consumed'
+	`, fixture.reservation.ID); got != 0 {
+		t.Fatal("the hold was consumed by a fee it could not cover")
 	}
 }

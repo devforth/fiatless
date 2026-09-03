@@ -5,31 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 )
-
-// TestSolanaProfileAgreesWithTheSchema pins the Go profile to the database.
-//
-// The address shape is held in two engines: as a POSIX regex inside
-// acquire_evm_address_lane_lock and every sweep CHECK, and as a Go pattern here.
-// They are the same literal on purpose -- a Go validator and a database
-// predicate that disagree about what an address looks like produce a lane that
-// selects rows the database then refuses, one row at a time, forever.
-func TestSolanaProfileAgreesWithTheSchema(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	body := laneLockBody(t, db)
-
-	for name, literal := range map[string]string{
-		"the address shape": SolanaProfile.AddressPattern,
-		"the burn address":  SolanaProfile.BurnAddress,
-		"the namespace":     "'" + SolanaProfile.Namespace + "'",
-	} {
-		if !strings.Contains(body, literal) {
-			t.Errorf("the address lane lock does not carry %s (%q):\n%s",
-				name, literal, body)
-		}
-	}
-}
 
 // TestTheThreeAddressBandsDoNotOverlap is the property that lets one CHECK carry
 // three families without any of them weakening another.

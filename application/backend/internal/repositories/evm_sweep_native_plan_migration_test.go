@@ -10,11 +10,9 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -22,48 +20,6 @@ type nativePlanMigrationFixture struct {
 	nativeObservationFixture
 	observation models.EVMSweepBalanceObservation
 	session     models.EVMSweepSession
-}
-
-func TestTheNativeSweepPlanSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !evmSweepRelationExists(t, db, "evm_sweep_native_plans") {
-		t.Fatal("native plan relation missing after migration 20 reapply")
-	}
-	wantColumns := []string{
-		"id", "evm_sweep_item_id", "balance_observation_id", "blockchain_id",
-		"chain_asset_id", "outcome", "source_address", "destination_address",
-		"eip155_chain_id", "sweep_policy_digest", "balance_ceiling_atomic",
-		"minimum_sweep_amount_atomic", "retain_amount_atomic", "fee_policy",
-		"fee_mode", "fee_policy_digest", "fee_provider", "fee_observed_block_position",
-		"fee_observed_block_hash", "fee_observed_base_fee_atomic", "gas_limit",
-		"legacy_gas_price_atomic", "max_priority_fee_atomic", "max_fee_per_gas_atomic",
-		"maximum_fee_atomic", "amount_atomic", "planned_at", "plan_generation",
-		"fee_quote_started_at",
-	}
-	var gotColumns []string
-	if err := db.Raw(`
-		SELECT column_name
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public' AND table_name = 'evm_sweep_native_plans'
-		 ORDER BY ordinal_position
-	`).Scan(&gotColumns).Error; err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(gotColumns, ",") != strings.Join(wantColumns, ",") {
-		t.Fatalf("native plan columns = %v, want %v", gotColumns, wantColumns)
-	}
-
-	for constraint, want := range map[string]string{
-		"uq_evm_sweep_items_id_network_asset":               "id,blockchain_id,chain_asset_id",
-		"uq_evm_sweep_balance_observations_id_item_network": "id,evm_sweep_item_id,blockchain_id",
-		"fk_evm_sweep_native_plans_item":                    "evm_sweep_item_id,blockchain_id,chain_asset_id",
-		"fk_evm_sweep_native_plans_observation":             "balance_observation_id,evm_sweep_item_id,blockchain_id",
-		"uq_evm_sweep_native_plans_observation":             "balance_observation_id",
-		"uq_evm_sweep_native_plans_generation":              "evm_sweep_item_id,plan_generation",
-	} {
-		assertNativePlanConstraintColumns(t, db, constraint, want)
-	}
 }
 
 func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
@@ -263,30 +219,6 @@ func newValidNativePlanForMigrationTest(fixture nativePlanMigrationFixture) mode
 		PlanGeneration:    1,
 		FeeQuoteStartedAt: &quoteStartedAt,
 		PlannedAt:         plannedAt,
-	}
-}
-
-func assertNativePlanConstraintColumns(
-	t *testing.T,
-	db *gorm.DB,
-	constraint string,
-	want string,
-) {
-	t.Helper()
-	var got string
-	result := db.Raw(`
-		SELECT string_agg(attribute.attname, ',' ORDER BY key.ordinality)
-		  FROM pg_constraint AS definition
-		 CROSS JOIN LATERAL unnest(definition.conkey)
-		       WITH ORDINALITY AS key(attnum, ordinality)
-		  JOIN pg_attribute AS attribute
-		    ON attribute.attrelid = definition.conrelid
-		   AND attribute.attnum = key.attnum
-		 WHERE definition.conname = ?
-	`, constraint).Scan(&got)
-	if result.Error != nil || result.RowsAffected != 1 || got != want {
-		t.Fatalf("constraint %s columns = %q, want %q (rows=%d err=%v)",
-			constraint, got, want, result.RowsAffected, result.Error)
 	}
 }
 

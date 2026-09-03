@@ -457,8 +457,8 @@ func externalPtr[T any](value T) *T { return &value }
 // consumer is that migration's own rollback, which uses it to delete just its own
 // row. G0 moved the seed from migration 6 to baseline version 8, so the marker moved
 // with it — a marker naming a migration that no longer exists would make that
-// rollback guarantee unmatchable. This is the declared data difference recorded in
-// docs/G0-BASELINE-EQUIVALENCE.md.
+// rollback guarantee unmatchable. This was the one declared data difference
+// between the audited stream and the compact baseline.
 func TestTheExternalAPISchemaAndDefaultProjectAreInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 

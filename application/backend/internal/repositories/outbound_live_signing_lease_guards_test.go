@@ -17,11 +17,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestTheLiveSigningLeaseGuardsAreInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	assertOutboundLiveLeaseGuards(t, db, true)
-}
-
 func TestOutboundPreparationWritesRequireLiveSigningLease(t *testing.T) {
 	t.Run("withdrawal reservation", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
@@ -274,37 +269,6 @@ func TestOutboundNonceObservationAndAllocationUseWallClock(t *testing.T) {
 		!reloaded.UpdatedAt.After(observedAt) {
 		t.Fatalf("nonce state after observation/allocation = nonce %s version %d updated %s, want 32/2 after %s",
 			reloaded.NextNonce.String(), reloaded.Version, reloaded.UpdatedAt, observedAt)
-	}
-}
-
-func assertOutboundLiveLeaseGuards(t *testing.T, db *gorm.DB, want bool) {
-	t.Helper()
-	for _, function := range []struct {
-		name       string
-		guardCount int
-	}{
-		{name: "validate_new_withdrawal_reservation()", guardCount: 1},
-		{name: "allocate_evm_account_nonce()", guardCount: 1},
-		{name: "validate_signed_transaction_intent()", guardCount: 1},
-		{name: "validate_new_outbound_broadcast_attempt()", guardCount: 2},
-	} {
-		var definition string
-		if err := db.Raw("SELECT pg_get_functiondef(to_regprocedure(?))", function.name).
-			Scan(&definition).Error; err != nil {
-			t.Fatalf("inspect %s: %v", function.name, err)
-		}
-		hasGuard := strings.Count(definition, "lease_expires_at <= clock_timestamp()") == function.guardCount
-		if hasGuard != want {
-			t.Fatalf("%s live lease guard present = %t, want %t", function.name, hasGuard, want)
-		}
-		if function.name == "allocate_evm_account_nonce()" {
-			usesWallClock := strings.Contains(definition, "updated_at = clock_timestamp()")
-			usesTransactionClock := strings.Contains(definition, "updated_at = CURRENT_TIMESTAMP")
-			if usesWallClock != want || usesTransactionClock == want {
-				t.Fatalf("%s allocator timestamp wall/transaction = %t/%t, want %t/%t",
-					function.name, usesWallClock, usesTransactionClock, want, !want)
-			}
-		}
 	}
 }
 

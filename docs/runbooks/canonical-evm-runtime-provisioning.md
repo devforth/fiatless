@@ -154,86 +154,9 @@ reconciliation executor and fourth global task are complete.
 
 ## Dynamic EVM metadata schema v1
 
-Canonical mode and mainnet strictly decode every active dynamic EVM row. Store
-only the exact public admission fields and profile IDs in `blockchains.meta`,
-for example:
-
-```json
-{
-  "schema_version": 1,
-  "environment": "mainnet",
-  "chain_id": 8453,
-  "signer_profile": "base-treasury",
-  "node_profile": "base-node",
-  "indexer_profile": "base-indexer",
-  "slip44": 60,
-  "native_decimals": 18
-}
-```
-
-The catalog shapes are deployment configuration, not database metadata. Use
-approved profile names and secret-reference names in the real manifest:
-
-```sh
-EVM_DYNAMIC_SIGNER_PROFILES_JSON='[{"id":"base-treasury","environment":"mainnet","mnemonic_env":"BASE_EVM_WALLET_MNEMONIC","passphrase_env":"BASE_EVM_WALLET_PASSPHRASE"}]'
-EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chain_id":8453,"provider":"approved-rpc-provider","rpc_url_env":"BASE_EVM_RPC_URL","rps":10}]'
-EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
-```
-
-The deployment-owned `EVM_DYNAMIC_SIGNER_PROFILES_JSON`,
-`EVM_DYNAMIC_NODE_PROFILES_JSON`, and `EVM_DYNAMIC_INDEXER_PROFILES_JSON`
-catalogs bind the selected IDs to an environment, EIP-155 chain identity,
-provider, rate, and mnemonic/passphrase/RPC/API-key environment-variable names.
-They—not the database row—own endpoint selection, environment references,
-provider, and RPS. The referenced values must resolve from the deployment secret
-store. Do not put the catalogs or their values in database metadata and never
-put secret values in a change ticket or repository. Dynamic node profiles
-support HTTP(S) only and mainnet requires HTTPS for both node and indexer URLs;
-WS/WSS is refused until an equivalent restricted dialer exists.
-
-Built-in Ethereum and BSC node endpoints also use a restricted HTTP transport.
-They accept only HTTP(S) URLs, reject URL userinfo and fragments, and
-never follow redirects or use environment-configured proxies. Provider secrets
-may be supplied through the deployment secret store in an endpoint path or
-query, but endpoint details—including those path/query values—are redacted from
-surfaced transport and admission errors. Unlike dynamic endpoints, built-ins
-deliberately allow deployment-owned private, loopback, and special-use targets
-without `EVM_DYNAMIC_ALLOW_PRIVATE_RPC`; operators own the network boundary for
-those endpoints. This exception does not permit another URL scheme, user
-userinfo, fragments, proxies, or redirects.
-
-Schema v1 supports exactly `native_decimals=18`. Chain IDs `1`, `56`, `97`,
-and `11155111` are reserved for built-in Ethereum/BSC identities and cannot be
-staged or loaded dynamically even when a built-in manager is disabled. Verify
-the active row count is at most the approved `EVM_DYNAMIC_MAX_NETWORKS` value.
-
-Keep `EVM_DYNAMIC_ALLOW_PRIVATE_RPC=false` unless an explicit
-environment-specific exception is approved. Every connection resolves and
-checks all DNS answers before dialing an IP literal; one private, loopback,
-link-local, non-public, or special-use answer rejects the whole response.
-Environment proxies and redirects are always disabled, and externally visible
-transport/admission errors redact endpoint details. The private exception
-permits those address classes for both dynamic nodes and indexers despite its
-historical variable name, but does not disable the other controls.
-
-Admission is one fail-closed set: unknown/trailing metadata, unsupported schema,
-identity or chain-ID mismatch, collision, unresolved reference, invalid signer,
-unsafe URL syntax, bad decimal/SLIP-44/rate value, node-chain-ID mismatch, or
-manager initialization failure in any active row aborts startup before the
-dynamic registry is published. No row may be skipped to produce a partial set.
-
-Migration 1 creates the audited public custody namespace for each dynamic
-blockchain: signer-profile ID, `bip44`, SLIP-44 coin type, exact derived
-index-0 address/path, actor, reason, and timestamps. A database trigger rejects
-update and delete, so the binding is immutable. Startup preflights all
-active dynamic nodes and signers before admitting bindings. A testnet missing
-binding is created for the exact derived identity in one whole-set transaction;
-an existing exact row is idempotent. Wallet namespace drift, binding drift, or
-one bad network rolls back every new binding. Mainnet never auto-creates a
-binding and refuses a missing row. Admission sorts blockchain UUIDs, acquires a
-transaction advisory lock per UUID, reads `CURRENT_TIMESTAMP` once, uses that
-database time for testnet activation, and refuses an existing future-dated
-binding. This makes concurrent replica replay deterministic and idempotent.
+The schema-v1 record, the three profile catalogs, the admission limits and the
+transport rules are documented once, in the README section "Dynamic EVM schema
+v1"; this runbook does not restate them.
 
 ### Testnet Back Office staging
 

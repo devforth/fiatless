@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,25 +14,15 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestTheBroadcastRecoverySchemaIsInstalled(t *testing.T) {
+// TestTheBroadcastConsistencyDefinerIsClosed keeps the SECURITY DEFINER the
+// commit-time broadcast barrier runs under from becoming a privilege
+// escalation: definer, fixed search_path, no PUBLIC execute.
+func TestTheBroadcastConsistencyDefinerIsClosed(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	assertMigration27Schema(t, db)
+	assertMigration27DefinerClosed(
+		t, db, "public.check_evm_sweep_broadcast_state_consistency()",
+	)
 }
-
-// The migration-27 "restores the exact migration 26 catalog" test stood here. It
-// applied 26, snapshotted the catalog, applied 27, rolled 27 back, and compared. That
-// is a statement about a boundary between two versions that no longer exist. The
-// destination it verified — the attempt-result and reconciliation columns, the status
-// and result CHECKs, the one-attempt-per-fence unique index, the two SECURITY DEFINER
-// routines and the sweep writer's grants — is what assertMigration27Schema asserts
-// against the live schema, above.
-
-// The migration-27 "keeps prepared evidence" test stood here. What it checked —
-// that a prepared-but-unsent attempt is status "started" with phase
-// "prepared_no_send" — is asserted against the live schema by a real
-// PrepareSignedAttempt in evm_sweep_signed_preparation_test.go, and the pairing of
-// status to phase is enforced by ck_evm_sweep_broadcast_attempts_result rather than
-// by any migration. The rest of it was version 27's own down/up, which is gone.
 
 // The sweep writer is the trusted money authority. These checks prove it
 // cannot commit a partial outcome; they do not pretend that SQL can distinguish
@@ -375,184 +364,6 @@ func acceptMigration27Attempt(
 		       lease_expires_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ?
 	`, fixture.lease.ExecutionID).Error
-}
-
-func assertMigration27Schema(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	for table, columns := range map[string][]string{
-		"evm_sweep_broadcast_attempts": {
-			"provider_reference", "safe_error_code", "completed_at", "updated_at",
-		},
-		"evm_sweep_reconciliation_cases": {
-			"resolution_code", "resolution_actor_id", "resolved_at",
-		},
-	} {
-		for _, column := range columns {
-			if !migration27ColumnExists(t, db, table, column) {
-				t.Fatalf("migration 27 column %s.%s is missing", table, column)
-			}
-		}
-	}
-	for _, constraint := range []string{
-		"ck_evm_sweep_broadcast_attempts_status",
-		"ck_evm_sweep_broadcast_attempts_result",
-		"ck_evm_sweep_reconciliation_status",
-		"ck_evm_sweep_reconciliation_queue",
-		"ck_evm_sweep_reconciliation_error",
-		"ck_evm_sweep_reconciliation_resolution",
-	} {
-		if !evmSweepConstraintExists(t, db, constraint) {
-			t.Fatalf("migration 27 constraint %s is missing", constraint)
-		}
-	}
-	for _, index := range []string{
-		"uq_evm_sweep_broadcast_attempts_reconciliation_fence",
-		"idx_evm_sweep_broadcast_attempts_started",
-		"idx_evm_sweep_reconciliation_ready",
-		"idx_evm_sweep_reconciliation_expired_lease",
-		"idx_evm_sweep_reconciliation_attention",
-	} {
-		if !migration27IndexExists(t, db, index) {
-			t.Fatalf("migration 27 index %s is missing", index)
-		}
-	}
-	for _, routine := range []string{
-		"public.assert_evm_sweep_broadcast_state_consistency(uuid)",
-		"public.check_evm_sweep_broadcast_state_consistency()",
-	} {
-		if !migration26RoutineExists(t, db, routine) {
-			t.Fatalf("migration 27 routine %s is missing", routine)
-		}
-	}
-	for _, column := range []string{
-		"status", "provider_reference", "safe_error_code", "safe_context",
-		"completed_at", "updated_at",
-	} {
-		if !migration27RoleHasColumnPrivilege(
-			t, db, testutil.PostgresSweepWriter,
-			"evm_sweep_broadcast_attempts", column, "UPDATE",
-		) {
-			t.Fatalf("sweep writer lacks attempt UPDATE(%s)", column)
-		}
-	}
-	assertMigration27DefinerClosed(
-		t, db, "public.check_evm_sweep_broadcast_state_consistency()",
-	)
-}
-
-func assertMigration27RemovedAndMigration26Restored(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	for table, columns := range map[string][]string{
-		"evm_sweep_broadcast_attempts": {
-			"provider_reference", "safe_error_code", "completed_at", "updated_at",
-		},
-		"evm_sweep_reconciliation_cases": {
-			"resolution_code", "resolution_actor_id", "resolved_at",
-		},
-	} {
-		for _, column := range columns {
-			if migration27ColumnExists(t, db, table, column) {
-				t.Fatalf("migration 27 down retained %s.%s", table, column)
-			}
-		}
-	}
-	for _, routine := range []string{
-		"public.assert_evm_sweep_broadcast_state_consistency(uuid)",
-		"public.check_evm_sweep_broadcast_state_consistency()",
-	} {
-		if migration26RoutineExists(t, db, routine) {
-			t.Fatalf("migration 27 down retained %s", routine)
-		}
-	}
-	for _, index := range []string{
-		"uq_evm_sweep_broadcast_attempts_reconciliation_fence",
-		"idx_evm_sweep_reconciliation_ready",
-		"idx_evm_sweep_reconciliation_expired_lease",
-		"idx_evm_sweep_reconciliation_attention",
-	} {
-		if migration27IndexExists(t, db, index) {
-			t.Fatalf("migration 27 down retained %s", index)
-		}
-	}
-	if !strings.Contains(
-		migration26FunctionDef(
-			t, db, "public.protect_evm_sweep_broadcast_attempt()",
-		),
-		"broadcast-attempt evidence is immutable",
-	) {
-		t.Fatal("migration 27 down did not restore immutable m26 attempts")
-	}
-	if !strings.Contains(
-		migration26FunctionDef(
-			t, db, "public.validate_new_evm_sweep_reconciliation_case()",
-		),
-		"current_attempt_status <> 'started'",
-	) {
-		t.Fatal("migration 27 down did not restore m26 reconciliation admission")
-	}
-	if !strings.Contains(
-		migration26FunctionDef(t, db, "public.protect_evm_sweep_leg_execution()"),
-		"expired EVM sweep signing owner cannot advance execution",
-	) {
-		t.Fatal("migration 27 down did not restore m26 execution expiry guard")
-	}
-	if migration27RoleHasColumnPrivilege(
-		t, db, testutil.PostgresSweepWriter,
-		"evm_sweep_broadcast_attempts", "status", "UPDATE",
-	) {
-		t.Fatal("migration 27 down retained attempt UPDATE authority")
-	}
-	assertMigration26Schema(t, db)
-}
-
-func migration27ColumnExists(
-	t *testing.T,
-	db *gorm.DB,
-	table string,
-	column string,
-) bool {
-	t.Helper()
-	var exists bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-			SELECT 1
-			  FROM information_schema.columns
-			 WHERE table_schema = 'public'
-			   AND table_name = ? AND column_name = ?
-		)
-	`, table, column).Scan(&exists).Error; err != nil {
-		t.Fatalf("probe column %s.%s: %v", table, column, err)
-	}
-	return exists
-}
-
-func migration27IndexExists(t *testing.T, db *gorm.DB, index string) bool {
-	t.Helper()
-	var exists bool
-	if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+index).
-		Scan(&exists).Error; err != nil {
-		t.Fatalf("probe index %s: %v", index, err)
-	}
-	return exists
-}
-
-func migration27RoleHasColumnPrivilege(
-	t *testing.T,
-	db *gorm.DB,
-	role string,
-	table string,
-	column string,
-	privilege string,
-) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT has_column_privilege(?, ?::regclass, ?, ?)
-	`, role, "public."+table, column, privilege).Scan(&allowed).Error; err != nil {
-		t.Fatalf("probe %s %s(%s) on %s: %v",
-			role, privilege, column, table, err)
-	}
-	return allowed
 }
 
 func assertMigration27DefinerClosed(

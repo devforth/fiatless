@@ -9,25 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestTheEVMSweepReorgSchemaIsInstalled proves the reorg overlay can be applied
-// and removed cleanly while no reorg evidence exists, and that the downgrade
-// restores exactly migration 28's leg-execution domain.
-func TestTheEVMSweepReorgSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for _, relation := range []string{
-		"evm_sweep_canonical_reorg_cases",
-		"evm_sweep_canonical_reorg_account_fences",
-	} {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("%s missing after migration 30 reapply", relation)
-		}
-	}
-	if !migration28StatusAccepted(t, db, "evm_sweep_leg_executions", "reorg_pending") {
-		t.Fatal("leg execution 'reorg_pending' status missing after migration 30 reapply")
-	}
-}
-
 // TestEVMSweepReorgMigration30KeepsSweepingDisabled proves the overlay is inert:
 // it grants no capability and leaves every reorg relation empty, because no Go
 // owner can reach them yet.

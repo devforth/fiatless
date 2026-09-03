@@ -9,7 +9,7 @@
 # it, because a fresh install builds from the edited file. That is defect audit
 # finding P0.11, and in the pre-v1 stream it had happened three times.
 #
-# "Frozen" as a code comment is not enforceable. This is: TestMigrationChecksums
+# "Frozen" as a code comment is not enforceable. This is: TestMigrationChecksumsAreFrozen
 # in internal/schemaupgrade fails when a listed file's content changes, and fails
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
@@ -17,12 +17,8 @@
 # WHAT THESE TEN VERSIONS ARE — EIGHT OF BASELINE, PLUS TWO REPAIRS
 #
 # Versions 1-8 are the compact baseline. Versions 9 and above are forward repairs on
-# top of it, and are NOT part of the baseline. The distinction is load-bearing rather
-# than pedantic: the equivalence fixture
-# (internal/schemaupgrade/compact_baseline_test.go) replays the audited stream and
-# compares it against versions 1-8 ONLY, because version 9 and everything after it is
-# forward evolution that is SUPPOSED to move the schema away from what was audited.
-# Comparing all ten would fail by construction on every future migration.
+# top of it, and are NOT part of the baseline: they are SUPPOSED to move the schema
+# away from what was audited.
 #
 # G0 replaced the 81-version, 162-file pre-v1 stream with this compact baseline.
 # It is the END STATE of that stream, not a replay of how it got there: it was
@@ -59,14 +55,14 @@
 #
 # Read a historical (11+) reference as history. The migration that INTRODUCED
 # the rule is at tag `legacy-migration-baseline-v0`; the rule ITSELF is in this
-# directory, in whichever of the 10 versions owns that object. `git show
+# directory, in whichever version owns that object. `git show
 # legacy-migration-baseline-v0 -- application/backend/migrations` is the
 # archive.
 #
 # THE RULE
 #
 #   * An applied version is immutable. To change what a migration DID, add a new
-#     forward migration at version 11 or above.
+#     forward migration at the next free version stated above.
 #   * A line here may only move when the file it names is genuinely new, or when
 #     the change is provably not yet applied anywhere.
 #

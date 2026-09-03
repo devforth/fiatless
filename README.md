@@ -10,8 +10,9 @@ You are responsible for generating and storing securely seed phrases for your wa
 docker run --rm python:3-alpine sh -c "pip install mnemonic && python -c 'from mnemonic import Mnemonic; print(Mnemonic(\"english\").generate())'"
 ```
 
-Then you need to set seed phrase in environment variable:
-
+Then you need to set seed phrase in environment variable. The API also refuses
+to start without `API_AUTH_KEYS_JSON` and `API_CURSOR_HMAC_KEY`; generate both
+as described under [API authentication](#api-authentication).
 
 ```
 docker run -d --name fiatless \
@@ -19,6 +20,8 @@ docker run -d --name fiatless \
   --restart always \
   -e MODE=testnet \
   -e TRON_WALLET_MNEMONIC="your-seed-phrase-here" \
+  -e API_AUTH_KEYS_JSON='[{"id":"backend","project_id":"00000000-0000-0000-0000-000000000001","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]' \
+  -e API_CURSOR_HMAC_KEY="<32 random bytes, unpadded base64url>" \
   devforth/fiatless:latest
 ```
 
@@ -35,6 +38,8 @@ services:
     environment:
       MODE: testnet
       TRON_WALLET_MNEMONIC: "your-seed-phrase-here"
+      API_AUTH_KEYS_JSON: '[{"id":"backend","project_id":"00000000-0000-0000-0000-000000000001","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]'
+      API_CURSOR_HMAC_KEY: "<32 random bytes, unpadded base64url>"
     ports:
       - "8080:8080"
 ```
@@ -48,7 +53,7 @@ docker compose -f application/deploy/local/compose.yml up --build
 ```
 
 The admin console listens on http://127.0.0.1:3500. On first boot — when
-`admin_users` is still empty — it mints a superadmin credential and prints it
+`admin_users` is still empty — it mints a `security_admin` credential and prints it
 once, in a banner in the `admin` service's logs. Store it then: only its hash
 is kept. Set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD`
 together to own that credential yourself instead; a mainnet deployment must,
@@ -61,6 +66,12 @@ capability is `NOLOGIN`. The PostgreSQL bootstrap credential is not passed to
 the API or AdminForth services. Local role-password overrides must use only
 RFC 3986 unreserved characters because Compose interpolates them into database
 URLs.
+
+The API key bundled in that compose file carries `ledger:read`, `wallets:write`,
+`admin:sweep` and `admin:chains` only: it has no `withdrawals:write` and no
+`webhooks:manage`, by design (`docs/adr/0001-bootstrap-api-auth.md` forbids a
+locally generated credential from moving money). Submitting withdrawals or
+managing webhooks needs a dedicated key configured with those scopes.
 
 The local Compose stack and all-in-one `demo` image are deliberately testnet
 only. The role-bootstrap script refuses to run without its internal local/demo

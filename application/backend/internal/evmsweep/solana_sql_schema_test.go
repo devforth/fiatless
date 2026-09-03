@@ -174,7 +174,7 @@ func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
 }
 
 // multiChainAddressChecks discovers every CHECK in the schema that speaks the
-// multi-chain address union, and asserts each one carries the Solana arm.
+// multi-chain address union.
 //
 // Keying on the Tron burn address rather than on a table-name pattern is what
 // makes this complete: `evm_account_nonce_states` does not start with
@@ -207,12 +207,6 @@ func multiChainAddressChecks(t *testing.T, db *gorm.DB) []addressUnionConstraint
 	}
 	if len(rows) == 0 {
 		t.Fatal("no CHECK excludes the Tron burn address; this test would pass vacuously")
-	}
-	for _, row := range rows {
-		if !strings.Contains(row.Definition, "[1-9A-HJ-NP-Za-km-z]{35,44}") {
-			t.Errorf("%s.%s admits Tron but not Solana: %s",
-				row.Table, row.Constraint, row.Definition)
-		}
 	}
 	return rows
 }

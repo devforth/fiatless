@@ -53,8 +53,10 @@ In summary:
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
-- **Database roles** — provision them first with
-  `docs/runbooks/postgresql-role-cutover.md`. The API connects only as
+- **Database roles** — create `fiatless_schema_owner`, `fiatless_runtime`,
+  `fiatless_admin` and `fiatless_sweep_writer` before the first migration;
+  `application/deploy/bootstrap-db-roles.sh` shows the exact role and grant set
+  but is guarded to local/demo use. The API connects only as
   `fiatless_runtime`, AdminForth only as `fiatless_admin`, and migrations only
   as `fiatless_schema_owner`; the runtime cannot migrate and the migrator does
   not serve traffic.

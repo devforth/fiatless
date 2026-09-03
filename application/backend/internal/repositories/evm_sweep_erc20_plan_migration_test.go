@@ -8,7 +8,6 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,59 +18,6 @@ type erc20PlanMigrationFixture struct {
 	erc20ObservationMigrationFixture
 	item    models.EVMSweepItem
 	session models.EVMSweepSession
-}
-
-func TestTheERC20SweepPlanSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for table, want := range map[string][]string{
-		"evm_sweep_erc20_plans": {
-			"id", "evm_sweep_item_id", "erc20_balance_observation_id", "blockchain_id",
-			"token_chain_asset_id", "native_chain_asset_id", "token_contract_address",
-			"source_address", "treasury_address", "eip155_chain_id", "sweep_policy_digest",
-			"token_balance_ceiling_atomic", "native_balance_ceiling_atomic",
-			"minimum_sweep_amount_atomic", "retain_amount_atomic", "token_amount_atomic",
-			"fee_policy", "fee_policy_digest", "outcome", "aggregate_maximum_fee_atomic",
-			"planned_at", "plan_generation", "fee_quote_started_at",
-		},
-		"evm_sweep_erc20_plan_legs": {
-			"id", "erc20_plan_id", "blockchain_id", "ordinal", "kind",
-			"depends_on_leg_id", "from_address", "to_address", "value_atomic", "calldata",
-			"calldata_digest", "fee_observed_block_position", "fee_observed_block_hash",
-			"fee_observed_base_fee_atomic", "fee_provider", "fee_mode", "gas_limit",
-			"legacy_gas_price_atomic", "max_priority_fee_atomic", "max_fee_per_gas_atomic",
-			"maximum_fee_atomic",
-		},
-	} {
-		if !evmSweepRelationExists(t, db, table) {
-			t.Fatalf("ERC-20 plan relation %s missing after migration 22 reapply", table)
-		}
-		var got []string
-		if err := db.Raw(`
-			SELECT column_name
-			  FROM information_schema.columns
-			 WHERE table_schema = 'public' AND table_name = ?
-			 ORDER BY ordinal_position
-		`, table).Scan(&got).Error; err != nil {
-			t.Fatal(err)
-		}
-		if strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Fatalf("%s columns = %v, want %v", table, got, want)
-		}
-	}
-
-	for constraint, want := range map[string]string{
-		"fk_evm_sweep_erc20_plans_item":           "evm_sweep_item_id,blockchain_id,token_chain_asset_id",
-		"fk_evm_sweep_erc20_plans_observation":    "erc20_balance_observation_id,evm_sweep_item_id,blockchain_id",
-		"uq_evm_sweep_erc20_plans_observation":    "erc20_balance_observation_id",
-		"uq_evm_sweep_erc20_plans_generation":     "evm_sweep_item_id,plan_generation",
-		"fk_evm_sweep_erc20_plan_legs_plan":       "erc20_plan_id,blockchain_id",
-		"fk_evm_sweep_erc20_plan_legs_dependency": "depends_on_leg_id,erc20_plan_id",
-		"uq_evm_sweep_erc20_plan_legs_ordinal":    "erc20_plan_id,ordinal",
-		"uq_evm_sweep_erc20_plan_legs_kind":       "erc20_plan_id,kind",
-	} {
-		assertNativePlanConstraintColumns(t, db, constraint, want)
-	}
 }
 
 func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {

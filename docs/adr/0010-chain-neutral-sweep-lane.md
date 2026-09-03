@@ -428,11 +428,8 @@ whole function family-aware. EVM behaviour is byte-for-byte identical, because
 
 ## 9. What the adversarial audit found
 
-The lane was audited by an 18-agent fan-out before any funded soak, on the
-grounds that ~4,000 lines of money-path code had been written and reviewed by
-reading only. It reported 24 findings; 12 were adversarially verified and 10
-survived refutation; the remaining 12 were reviewed by hand afterwards. **Fifteen
-were real**, and every one was in code that had already been read and reviewed.
+An adversarial audit before any funded soak found **fifteen real defects**, every
+one in code that had already been read and reviewed.
 
 They fell into three groups, and the grouping is the useful part.
 

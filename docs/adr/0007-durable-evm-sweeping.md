@@ -5,13 +5,9 @@
 - Updated: 2026-07-25
 - Related: [ADR 0003](0003-chain-neutral-external-api.md), [ADR 0005](0005-canonical-evm-runtime-admission-and-handoff.md), [ADR 0006](0006-evm-outbound-execution-and-reconciliation.md)
 
-> **The migration numbers in this ADR are pre-v1 and no longer resolve.** G0
-> replaced the audited stream with a compact baseline, so nothing in
-> `application/backend/migrations` carries these numbers any more. They are kept
-> rather than renumbered because this record describes what was decided against
-> the schema of its day, and rewriting the numbers would falsify that. Read them
-> as history; for the current schema, read the baseline itself. The in-tree pin
-> guard enforces only in-range references, so it does not and cannot flag these.
+> Migration numbers in this ADR are from the pre-v1 stream (tag
+> `legacy-migration-baseline-v0`) and do not resolve against the current baseline;
+> read them as history.
 
 ## Context
 

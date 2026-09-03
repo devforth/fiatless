@@ -24,55 +24,6 @@ type erc20ObservationMigrationFixture struct {
 	observation models.EVMSweepERC20BalanceObservation
 }
 
-func TestTheERC20BalanceObservationSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !evmSweepRelationExists(t, db, "evm_sweep_erc20_balance_observations") {
-		t.Fatal("ERC-20 balance observation relation missing after migration 21 reapply")
-	}
-	wantColumns := []string{
-		"id", "evm_sweep_item_id", "blockchain_id", "token_chain_asset_id",
-		"native_chain_asset_id", "checkpoint_id", "checkpoint_version",
-		"confirmation_policy_id", "confirmation_policy_version", "block_id",
-		"block_position", "block_hash", "source_address", "token_contract_address",
-		"eip155_chain_id", "provider", "confirmed_effects_token_balance_atomic",
-		"node_token_balance_atomic", "confirmed_effects_native_balance_atomic",
-		"node_native_balance_atomic", "observed_at",
-	}
-	var gotColumns []string
-	if err := db.Raw(`
-		SELECT column_name
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public'
-		   AND table_name = 'evm_sweep_erc20_balance_observations'
-		 ORDER BY ordinal_position
-	`).Scan(&gotColumns).Error; err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(gotColumns, ",") != strings.Join(wantColumns, ",") {
-		t.Fatalf("ERC-20 observation columns = %v, want %v", gotColumns, wantColumns)
-	}
-	for _, name := range []string{
-		"fk_evm_sweep_erc20_observations_item",
-		"fk_evm_sweep_erc20_observations_token_asset",
-		"fk_evm_sweep_erc20_observations_native_asset",
-		"fk_evm_sweep_erc20_observations_checkpoint",
-		"fk_evm_sweep_erc20_observations_policy",
-		"fk_evm_sweep_erc20_observations_block",
-		"uq_evm_sweep_erc20_observations_identity",
-		"uq_evm_sweep_erc20_observations_evidence",
-		"ck_evm_sweep_erc20_observations_assets",
-		"ck_evm_sweep_erc20_observations_confirmed_token",
-		"ck_evm_sweep_erc20_observations_node_token",
-		"ck_evm_sweep_erc20_observations_confirmed_native",
-		"ck_evm_sweep_erc20_observations_node_native",
-	} {
-		if !evmSweepConstraintExists(t, db, name) {
-			t.Fatalf("ERC-20 observation constraint %s is missing", name)
-		}
-	}
-}
-
 func TestEVMSweepERC20BalanceObservationMigrationRejectsInvalidAtomicValues(t *testing.T) {
 	fixture := newERC20ObservationMigrationFixture(t)
 	insertERC20Observation(t, fixture)

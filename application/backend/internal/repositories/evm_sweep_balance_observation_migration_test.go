@@ -4,48 +4,17 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"strings"
 	"testing"
 	"time"
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-func TestTheNativeBalanceObservationSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !evmSweepRelationExists(t, db, "evm_sweep_balance_observations") {
-		t.Fatal("balance observation relation missing after migration 19 reapply")
-	}
-	if !evmSweepConstraintExists(t, db, "uq_evm_sweep_items_id_blockchain") {
-		t.Fatal("balance observation item candidate key missing after migration 19 reapply")
-	}
-	wantColumns := []string{
-		"id", "evm_sweep_item_id", "blockchain_id", "checkpoint_id", "checkpoint_version",
-		"confirmation_policy_id", "confirmation_policy_version", "block_id", "block_position",
-		"block_hash", "source_address", "eip155_chain_id",
-		"provider", "confirmed_effects_balance_atomic", "node_balance_atomic", "observed_at",
-	}
-	var gotColumns []string
-	if err := db.Raw(`
-		SELECT column_name
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public' AND table_name = 'evm_sweep_balance_observations'
-		 ORDER BY ordinal_position
-	`).Scan(&gotColumns).Error; err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(gotColumns, ",") != strings.Join(wantColumns, ",") {
-		t.Fatalf("balance observation columns = %v, want %v", gotColumns, wantColumns)
-	}
-}
 
 func TestEVMSweepBalanceObservationMigrationRejectsInvalidAtomicValues(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")

@@ -89,7 +89,7 @@ TABLE_VERSION = {
 }
 
 # The one obsolete object: no model, no caller, no reference outside the migrations
-# that create it. See docs/G0-BASELINE-EQUIVALENCE.md.
+# that create it.
 DROP_TABLES = {"blockchain_parse_errors"}
 
 # golang-migrate owns this table; it must not appear in the baseline.

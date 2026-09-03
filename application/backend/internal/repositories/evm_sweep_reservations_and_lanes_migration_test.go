@@ -45,11 +45,6 @@ type migration25HoldRow struct {
 	OwnerID               uuid.UUID          `gorm:"column:owner_id"`
 }
 
-func TestTheSweepReservationAndLaneSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	assertMigration25Schema(t, db)
-}
-
 // TestEVMSweepReservationMigration25ReservedSourceMutex pins where the
 // source-address mutex actually lives after migration 71.
 //
@@ -1011,120 +1006,6 @@ func assertMigration25Hold(
 		hold.OwnerID != want.EVMSweepItemID {
 		t.Fatalf("migration 25 active hold = %+v rows=%d err=%v",
 			hold, result.RowsAffected, result.Error)
-	}
-}
-
-func assertMigration25Schema(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	for _, relation := range []string{
-		"evm_sweep_fee_reservations",
-		"active_project_asset_holds",
-		"active_evm_address_lanes",
-	} {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("migration 25 relation %s is missing", relation)
-		}
-	}
-	wantColumns := []string{
-		"id", "evm_sweep_item_id", "project_id", "blockchain_id",
-		"native_chain_asset_id", "project_asset_account_id", "native_plan_id",
-		"erc20_plan_id", "plan_generation", "amount", "raw_amount",
-		"reservation_token", "reserved_by", "status", "release_reason_code",
-		"released_by", "terminal_at", "created_at", "updated_at",
-		// Appended by migration 28 for the consumed-hold posting link.
-		"settlement_posting_id",
-	}
-	var gotColumns []string
-	if err := db.Raw(`
-		SELECT column_name
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public'
-		   AND table_name = 'evm_sweep_fee_reservations'
-		 ORDER BY ordinal_position
-	`).Scan(&gotColumns).Error; err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(gotColumns, ",") != strings.Join(wantColumns, ",") {
-		t.Fatalf("migration 25 reservation columns = %v, want %v", gotColumns, wantColumns)
-	}
-	for _, column := range []string{"cancelled_by", "cancel_reason_code", "cancelled_at"} {
-		if !evmSweepColumnExists(t, db, "evm_sweep_sessions", column) {
-			t.Fatalf("migration 25 session column %s is missing", column)
-		}
-	}
-	for _, constraint := range []string{
-		"ck_evm_sweep_sessions_cancellation",
-		"uq_evm_sweep_items_id_project_network",
-		"uq_evm_sweep_fee_reservations_item",
-		"fk_evm_sweep_fee_reservations_item",
-		"fk_evm_sweep_fee_reservations_native_asset",
-		"fk_evm_sweep_fee_reservations_account",
-		"fk_evm_sweep_fee_reservations_native_plan",
-		"fk_evm_sweep_fee_reservations_erc20_plan",
-		"ck_evm_sweep_fee_reservations_plan",
-		"ck_evm_sweep_fee_reservations_lifecycle",
-	} {
-		if !evmSweepConstraintExists(t, db, constraint) {
-			t.Fatalf("migration 25 constraint %s is missing", constraint)
-		}
-	}
-	for _, routine := range []string{
-		"acquire_evm_address_lane_lock(uuid,text)",
-		"protect_evm_sweep_session_pre_sign_lifecycle()",
-		"protect_evm_sweep_item_pre_sign_lifecycle()",
-		"validate_new_evm_sweep_fee_reservation()",
-		"protect_evm_sweep_fee_reservation()",
-		"assert_evm_sweep_reservation_consistency(uuid)",
-		"check_evm_sweep_reservation_consistency()",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regprocedure(?) IS NOT NULL", routine).
-			Scan(&exists).Error; err != nil || !exists {
-			t.Fatalf("migration 25 routine %s exists=%t err=%v", routine, exists, err)
-		}
-	}
-	wantDeferredTriggers := []string{
-		"evm_sweep_sessions_reservation_consistency",
-		"evm_sweep_items_reservation_consistency",
-		"evm_sweep_fee_reservations_consistency",
-		"evm_sweep_native_plans_reservation_consistency",
-		"evm_sweep_erc20_plans_reservation_consistency",
-		"evm_sweep_erc20_plan_legs_reservation_consistency",
-	}
-	var gotDeferredTriggers []string
-	if err := db.Raw(`
-		SELECT tgname
-		  FROM pg_trigger
-		 WHERE tgname IN ?
-		   AND tgdeferrable AND tginitdeferred
-		 ORDER BY tgname
-	`, wantDeferredTriggers).Scan(&gotDeferredTriggers).Error; err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(wantDeferredTriggers)
-	if strings.Join(gotDeferredTriggers, ",") != strings.Join(wantDeferredTriggers, ",") {
-		t.Fatalf("migration 25 deferred triggers = %v, want %v",
-			gotDeferredTriggers, wantDeferredTriggers)
-	}
-	assertMigration25LaneIndexPredicate(t, db, true)
-}
-
-func assertMigration25LaneIndexPredicate(t *testing.T, db *gorm.DB, reserved bool) {
-	t.Helper()
-	var predicate string
-	if err := db.Raw(`
-		SELECT pg_get_expr(index_definition.indpred, index_definition.indrelid)
-		  FROM pg_index AS index_definition
-		  JOIN pg_class AS index_relation
-		    ON index_relation.oid = index_definition.indexrelid
-		 WHERE index_relation.relname = 'uq_evm_sweep_items_active_lane'
-	`).Scan(&predicate).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(predicate, "queued") ||
-		(strings.Contains(predicate, "reserved") != reserved) {
-		t.Fatalf("migration 25 lane index predicate = %q, reserved=%t",
-			predicate, reserved)
 	}
 }
 

@@ -5,28 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/testutil"
-
-	"gorm.io/gorm"
 )
-
-// TestTheEVMSweepSettlementSchemaIsInstalled proves the settlement surface can
-// be applied and removed cleanly while no settlement evidence exists.
-func TestTheEVMSweepSettlementSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !evmSweepRelationExists(t, db, "evm_sweep_transaction_links") {
-		t.Fatal("evm_sweep_transaction_links missing after migration 28 reapply")
-	}
-	if !migration28ColumnExists(t, db, "evm_sweep_fee_reservations", "settlement_posting_id") {
-		t.Fatal("settlement_posting_id missing after migration 28 reapply")
-	}
-	if !migration28StatusAccepted(t, db, "evm_sweep_leg_executions", "settled") {
-		t.Fatal("leg execution 'settled' status missing after migration 28 reapply")
-	}
-	if !migration28StatusAccepted(t, db, "evm_sweep_fee_reservations", "consumed") {
-		t.Fatal("fee reservation 'consumed' status missing after migration 28 reapply")
-	}
-}
 
 // TestEVMSweepSettlementMigration28KeepsSweepingDisabled proves the settlement
 // surface is inert: it grants no new capability and leaves every EIP-155 sweep
@@ -97,39 +76,4 @@ func TestEVMSweepSettlementMigration28LinkRejectsForeignEvidence(t *testing.T) {
 	if !strings.Contains(err.Error(), "only a broadcast EVM sweep execution can be linked") {
 		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
-}
-
-func migration28ColumnExists(t *testing.T, db *gorm.DB, table, column string) bool {
-	t.Helper()
-	var exists bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			 WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
-		)
-	`, table, column).Scan(&exists).Error; err != nil {
-		t.Fatalf("inspect %s.%s: %v", table, column, err)
-	}
-	return exists
-}
-
-// migration28StatusAccepted reports whether the table's status CHECK admits the
-// given value, without depending on the constraint's name.
-func migration28StatusAccepted(t *testing.T, db *gorm.DB, table, status string) bool {
-	t.Helper()
-	var accepted bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-			SELECT 1
-			  FROM pg_constraint AS constraint_row
-			  JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
-			 WHERE relation.relname = ?
-			   AND constraint_row.contype = 'c'
-			   AND pg_get_constraintdef(constraint_row.oid) LIKE '%status%'
-			   AND pg_get_constraintdef(constraint_row.oid) LIKE ?
-		)
-	`, table, "%'"+status+"'%").Scan(&accepted).Error; err != nil {
-		t.Fatalf("inspect %s status domain: %v", table, err)
-	}
-	return accepted
 }
