@@ -244,16 +244,16 @@ func lockSequenceLane(tx *gorm.DB, blockchainID uuid.UUID, signerAddress string)
 //     exclusive on chain, which is what makes a retry or a fee bump free, and it
 //     is the only sequence migration 44 will admit while that window is open.
 //
-//  3. Otherwise the account's next free sequence — the node's, or one past the
-//     highest another withdrawal still has in flight, whichever is greater.
-//     Skipping a live neighbour's sequence is what stops the collision; taking
-//     the greater of the two is what stops a gap, because a transaction at a
-//     sequence the account has not reached yet sits in the queue until the hole
-//     ahead of it is filled.
-//
-// "In flight" is the absence proof, not a timer: an intent whose window has
-// closed with nothing on chain never consumed anything, so its sequence is the
-// account's again and the node will say so.
+//  3. Otherwise the LOWEST sequence, from the node's up, that no other
+//     withdrawal's transaction holds. A transaction holds its sequence while
+//     its window is still open as far as this deployment has ingested, or once
+//     it is on chain; a closed window with nothing on chain consumed nothing.
+//     Skipping a held sequence is what stops the collision. Taking the lowest
+//     free one, rather than one past the highest held, is what keeps the
+//     account moving: rippled applies transactions in sequence order, so a
+//     signing that steps over a hole waits on the hole, and a lane where each
+//     retry stepped over the other's live sequence burned every attempt with
+//     the account's sequence never advancing.
 func allocateAccountSequence(
 	tx *gorm.DB, execution Execution, nodeSequence uint32,
 ) (uint32, error) {
@@ -261,6 +261,28 @@ func allocateAccountSequence(
 		Sequence int64 `gorm:"column:account_sequence"`
 	}
 	result := tx.Raw(`
+		WITH held AS (
+		    SELECT DISTINCT other.account_sequence AS sequence
+		      FROM xrpl_transaction_intents AS other
+		     WHERE other.blockchain_id = @blockchain
+		       AND other.source_address = @source
+		       AND other.withdrawal_id <> @withdrawal
+		       AND other.account_sequence >= @node
+		       AND (NOT EXISTS (
+		                SELECT 1
+		                  FROM chain_sync_checkpoints AS checkpoint
+		                 WHERE checkpoint.blockchain_id = other.blockchain_id
+		                   AND checkpoint.stream = 'live:xrpl:canonical:v1'
+		                   AND checkpoint.next_position > other.last_ledger_sequence)
+		            OR EXISTS (
+		                SELECT 1
+		                  FROM signed_transaction_intents AS signed
+		                  JOIN chain_transactions AS landed
+		                    ON landed.blockchain_id = signed.blockchain_id
+		                   AND landed.tx_hash = signed.tx_hash
+		                   AND landed.state <> 'reverted'
+		                 WHERE signed.id = other.signed_transaction_intent_id))
+		)
 		SELECT COALESCE(
 		    (SELECT mine.account_sequence
 		       FROM xrpl_transaction_intents AS mine
@@ -279,17 +301,12 @@ func allocateAccountSequence(
 		        AND NOT xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
 		      ORDER BY mine.account_sequence DESC
 		      LIMIT 1),
-		    GREATEST(
-		        @node,
-		        COALESCE(
-		            (SELECT max(other.account_sequence) + 1
-		               FROM xrpl_transaction_intents AS other
-		              WHERE other.blockchain_id = @blockchain
-		                AND other.source_address = @source
-		                AND other.withdrawal_id <> @withdrawal
-		                AND NOT xrpl_signed_send_is_provably_absent(
-		                        other.withdrawal_id, other.blockchain_id)),
-		            @node))
+		    (SELECT min(candidate.sequence)
+		       FROM (SELECT @node AS sequence
+		             UNION ALL
+		             SELECT held.sequence + 1 FROM held) AS candidate
+		      WHERE NOT EXISTS (
+		          SELECT 1 FROM held WHERE held.sequence = candidate.sequence))
 		) AS account_sequence
 	`, map[string]any{
 		"withdrawal": execution.Lease.WithdrawalID,

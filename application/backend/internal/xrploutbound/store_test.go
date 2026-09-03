@@ -368,14 +368,23 @@ func (f *fixture) observeOutcome(
 	t *testing.T, txHash string, feeDrops int64, succeeded bool,
 ) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("7a", 32)
+	f.observeOutcomeAt(t, txHash, feeDrops, succeeded, 7)
+}
+
+// observeOutcomeAt is observeOutcome at a chosen ledger position, for a test
+// that lands more than one transaction: canonical block positions are unique.
+func (f *fixture) observeOutcomeAt(
+	t *testing.T, txHash string, feeDrops int64, succeeded bool, position int64,
+) {
+	t.Helper()
+	blockHash := "0x" + strings.Repeat("7a", 28) + fmt.Sprintf("%08x", position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
-		) VALUES (?, ?, 7, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("7b", 32))
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7b", 32))
 
 	var policyID uuid.UUID
 	var required, version int
@@ -396,8 +405,8 @@ func (f *fixture) observeOutcome(
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		uuid.New(), f.blockchainID, txHash, blockID, blockHash, succeeded, treasuryAddress,
+		uuid.New(), f.blockchainID, txHash, blockID, position, blockHash, succeeded, treasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 }

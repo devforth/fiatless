@@ -300,6 +300,40 @@ func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
 	}
 }
 
+// TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo.
+//
+// The neighbour's transaction is on this deployment's ingested chain, its window
+// has closed, and a lagging node still reports the sequence it consumed. That
+// sequence is gone whatever the node says: signing it again is refused by the
+// network and parks the withdrawal for a whole window for nothing.
+func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) {
+	f := newFixture(t)
+	neighbour := f.seedWithdrawal(t)
+
+	first := f.claim(t)
+	landed, err := f.store.PrepareSignedTransaction(
+		context.Background(), first.Lease, f.signer, f.request(7, 1000))
+	if err != nil {
+		t.Fatalf("prepare the neighbour: %v", err)
+	}
+	f.observeInclusion(t, landed.TxHash, landed.FeeDrops)
+	f.ingestThrough(t, 1020)
+
+	second := f.claim(t)
+	if second.Lease.WithdrawalID != neighbour {
+		t.Fatalf("claimed %v second, want %v", second.Lease.WithdrawalID, neighbour)
+	}
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), second.Lease, f.signer, f.request(7, 1021))
+	if err != nil {
+		t.Fatalf("prepare beside a landed neighbour: %v", err)
+	}
+	if prepared.AccountSequence != 8 {
+		t.Fatalf("signed sequence %d, want 8 — sequence 7 is on chain, however "+
+			"far behind the node is", prepared.AccountSequence)
+	}
+}
+
 // TestALandedTransactionLeavesTheRefusalToTheDatabase.
 //
 // When one of this withdrawal's own transactions is on chain, the allocator
