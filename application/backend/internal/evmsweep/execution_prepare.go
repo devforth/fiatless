@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -187,6 +188,13 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 			policy,
 		); err != nil {
 			return err
+		}
+		// The dependent token leg's ceiling is the one number its evidence
+		// cannot refresh; whether the chain has moved past it is decided here,
+		// before any nonce is allocated or byte signed.
+		if leg := evidence.erc20Leg; leg != nil && leg.DependsOnLegID != nil &&
+			!feeCeilingAdmits(*leg, observation.HeadBaseFeeAtomic) {
+			return ErrExecutionConflict
 		}
 		if err := validatePendingNonceObservationAuthority(
 			observation,
@@ -462,11 +470,16 @@ func validatePreparationPlanFreshness(
 // this leg's `maximum_fee_atomic` and the fee hold was sized to the plan's
 // aggregate, so a re-quote is bounded above by the original in both directions —
 // a higher one is unpayable and unheld, a lower one changes nothing that is
-// actually charged. If the base fee has risen through the ceiling the node
-// refuses the send and the leg reaches reconciliation and then the
-// expired-unsent reaper, which releases the hold and skips the item; a later
-// session re-plans the address from scratch. That is the correct outcome and it
-// needs no new fee numbers.
+// actually charged. What CAN have changed is whether the chain still admits the
+// ceiling at all: an EIP-1559 node refuses bytes whose max_fee_per_gas is below
+// the head's base fee, and an EVM leg has no expiry exit -- a signed EVM
+// transaction is valid forever, so the expired-unsent reaper can never fire on
+// it and the exhausted-preparation exit requires that nothing was signed. So
+// PrepareSignedAttempt compares the ceiling against the head base fee the
+// worker read with the pending nonce (feeCeilingAdmits) BEFORE signing: a leg
+// the chain has moved past burns a preparation attempt, not bytes, and once its
+// budget is spent TerminaliseExhaustedPreparation releases the hold and skips
+// the item, so a later session re-plans the address at today's prices.
 //
 // What genuinely may have changed is whether the money is still there. So this
 // requires a NEWER observation of the same address, inside the ordinary
@@ -549,6 +562,30 @@ func validateDependentTokenLegEvidence(
 		return ErrExecutionConflict
 	}
 	return nil
+}
+
+// feeCeilingAdmits reports whether the network would still admit a leg's signed
+// bytes at the head base fee: an EIP-1559 node refuses a transaction whose
+// max_fee_per_gas is below the block's base fee, and a legacy-priced one whose
+// gas_price is. The ceiling is the plan's own number and is never recomputed
+// here; the only question is whether the chain has moved past it.
+//
+// No reading is not a zero reading. A caller that could not observe the head
+// has no evidence the bytes are admissible, and a leg signed on none is exactly
+// the wedge this exists to prevent. An EVM leg prices by gas or it is not an
+// EVM leg, so any other fee mode is refused too.
+func feeCeilingAdmits(leg models.EVMSweepERC20PlanLeg, headBaseFee *big.Int) bool {
+	var ceiling *big.Int
+	switch leg.FeeMode {
+	case models.EVMSweepFeeModeEIP1559:
+		ceiling = leg.MaxFeePerGasAtomic.Coefficient()
+	case models.EVMSweepFeeModeLegacy:
+		ceiling = leg.LegacyGasPriceAtomic.Coefficient()
+	default:
+		return false
+	}
+	return headBaseFee != nil && headBaseFee.Sign() >= 0 &&
+		ceiling.Cmp(headBaseFee) >= 0
 }
 
 func validateCanonicalPreparationObservation(
@@ -1166,6 +1203,10 @@ func insertPreparationNonceAllocation(
 func pendingNonceObservationMetadata(
 	observation PendingNonceObservation,
 ) (string, error) {
+	headBaseFee := ""
+	if observation.HeadBaseFeeAtomic != nil {
+		headBaseFee = observation.HeadBaseFeeAtomic.String()
+	}
 	encoded, err := json.Marshal(struct {
 		Source                 string `json:"source"`
 		BlockParameter         string `json:"block_parameter"`
@@ -1180,6 +1221,7 @@ func pendingNonceObservationMetadata(
 		ReferenceBlockID       string `json:"reference_block_id"`
 		ReferenceBlockPosition int64  `json:"reference_block_position"`
 		ReferenceBlockHash     string `json:"reference_block_hash"`
+		HeadBaseFeeAtomic      string `json:"head_base_fee_atomic,omitempty"`
 	}{
 		Source:                 "eth_getTransactionCount",
 		BlockParameter:         "pending",
@@ -1194,6 +1236,7 @@ func pendingNonceObservationMetadata(
 		ReferenceBlockID:       observation.ReferenceBlockID.String(),
 		ReferenceBlockPosition: observation.ReferenceBlockPosition,
 		ReferenceBlockHash:     observation.ReferenceBlockHash,
+		HeadBaseFeeAtomic:      headBaseFee,
 	})
 	if err != nil {
 		return "", ErrExecutionConflict

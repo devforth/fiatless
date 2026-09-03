@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"reflect"
 	"strings"
 	"time"
@@ -215,6 +216,11 @@ type PendingNonceObservation struct {
 	ReferenceBlockHash     string
 	ObservedAt             time.Time
 	ProviderID             string
+	// HeadBaseFeeAtomic is the base fee of the node's head block when the
+	// pending nonce was read; zero on a chain that has none, nil when it was
+	// not observed. It decides whether a leg's fee ceiling can still be
+	// admitted -- see feeCeilingAdmits.
+	HeadBaseFeeAtomic *big.Int
 }
 
 // PreparedSweepAttempt is the durable no-send result. Bytes are copied at the
@@ -476,6 +482,11 @@ func normalizeExecutionError(err error) error {
 		ErrExecutionSigning,
 		ErrExecutionRecovery,
 		ErrDependentTopUpDeferred,
+		// "Nothing to release" is an idle tick, not a conflict. Without these
+		// two every idle expiry and unpreparable tick reported
+		// ErrExecutionConflict, so a healthy lane failed every poll.
+		ErrNoExpiredUnsentExecution,
+		ErrNoExhaustedPreparation,
 		// Replica-local policy absence and transient checkpoint
 		// unavailability are retryable and must not be reported as durable
 		// evidence conflicts.

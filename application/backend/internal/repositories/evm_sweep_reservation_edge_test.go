@@ -54,35 +54,6 @@ func TestEVMSweepReservationActiveReplayRejectsReservedByConflict(t *testing.T) 
 	}
 }
 
-func TestEVMSweepReservationReleasedReplayNeedsNoRPC(t *testing.T) {
-	edge := newActiveNativeReservationEdgeFixture(
-		t, uuid.New(), "released-replay-owner",
-	)
-	const cancelledBy = "released-replay-canceller"
-	if _, replayed, err := edge.fixture.store.CancelBeforeSign(
-		t.Context(), edge.fixture.item.SessionID, cancelledBy,
-	); err != nil || replayed {
-		t.Fatalf("cancel before released replay = replayed:%t err:%v", replayed, err)
-	}
-
-	calls := nativePlanningEdgeRPCCalls(edge.node)
-	edge.node.chainErr = errors.New("released durable replay must not call RPC")
-	released, replayed, err := edge.fixture.store.ReserveLatestNativePlan(
-		t.Context(), edge.request, edge.network,
-	)
-	if err != nil || !replayed || released.ID != edge.reservation.ID ||
-		released.Status != evmsweep.EVMSweepFeeReservationStatusReleased ||
-		released.ReleaseReasonCode == nil || *released.ReleaseReasonCode != "session_cancelled" ||
-		released.ReleasedBy == nil || *released.ReleasedBy != cancelledBy ||
-		released.TerminalAt == nil || released.TerminalAt.IsZero() {
-		t.Fatalf("released durable replay = %+v replayed:%t err:%v",
-			released, replayed, err)
-	}
-	if got := nativePlanningEdgeRPCCalls(edge.node); got != calls {
-		t.Fatalf("released durable replay made RPC calls: before=%d after=%d", calls, got)
-	}
-}
-
 func TestEVMSweepReservationTokenCollisionIsGlobalAcrossItems(t *testing.T) {
 	edge := newActiveNativeReservationEdgeFixture(
 		t, uuid.New(), "global-token-native-owner",

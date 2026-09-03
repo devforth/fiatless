@@ -13,7 +13,6 @@ import (
 	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/evmoutbound"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/tasks"
@@ -150,8 +149,9 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	// not name, so a loop missing from either side stops the whole chain.
 	chain.sweepWorker = worker
 	emitted := worker.Tasks(chain.sweepTaskConfig())
-	if len(emitted) != len(evmsweep.SweepTaskNames()) {
-		t.Fatalf("sweep tasks = %d, want %d", len(emitted), len(evmsweep.SweepTaskNames()))
+	sweepNames := worker.TaskNames(chain.sweepTaskConfig())
+	if len(emitted) != len(sweepNames) {
+		t.Fatalf("sweep tasks = %d, want %d", len(emitted), len(sweepNames))
 	}
 	provided := append([]tasks.Task{
 		{Name: "canonical-evm-live-" + blockchainID.String()},
@@ -160,7 +160,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 		{Name: "canonical-evm-history-backfill"},
 	}, emitted...)
 	if err := validateCanonicalEVMTasks(
-		[]uuid.UUID{blockchainID}, false, true, provided); err != nil {
+		[]uuid.UUID{blockchainID}, false, sweepNames, provided); err != nil {
 		t.Fatalf("the composed sweep schedule is not accepted: %v", err)
 	}
 }

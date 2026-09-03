@@ -47,7 +47,23 @@ type chainLane interface {
 	// against, which is always this lane's OWN hash, never the network's raw
 	// reply -- see broadcastTronSweep for why.
 	broadcast(ctx context.Context, wire []byte, expectedHash string) (string, error)
+	// provesExpiryUnsent reports whether protect_evm_sweep_leg_execution
+	// (migration 8) can prove a no-send for this family. The trigger reads
+	// tron_sweep_transaction_intents by name and compares its expiration to
+	// the clock, so today only Tron can reach `expired_unsent`; Solana's
+	// blockhash horizon and XRPL's last ledger are recorded in their own
+	// sidecars but no frozen migration reads them. sweepTasks schedules the
+	// expiry loop only where this is true, because a loop the trigger always
+	// refuses would park every candidate as expiry_proof_refused -- a terminal,
+	// immutable status -- and turn a recoverable wedge into a permanent one.
+	provesExpiryUnsent() bool
 }
+
+// ErrExpiryProofUnavailable reports a lane whose family has no schema-backed
+// no-send proof, so nothing can release its wedged fee holds yet.
+var ErrExpiryProofUnavailable = errors.New(
+	"the schema cannot yet prove a no-send for this sweep family",
+)
 
 // WorkerConfig bounds one chainSweepWorker. Every per-chain
 // {Tron,Solana,XRPL}SweepWorkerConfig projects onto this one at construction,
@@ -193,6 +209,23 @@ func (w *chainSweepWorker) nextReservableItem(
 	)
 }
 
+// reservationToken derives the idempotency key of one item's reservation.
+//
+// ReservePlanRequest.ReservationToken is what makes a reservation replayable. A
+// random one per attempt would make two workers racing the same item produce
+// two DIFFERENT commands, and the second would be refused as a conflict after
+// its node calls had already been spent. Deriving it from the item makes the
+// race converge: both workers issue the same command, and the loser replays
+// the winner's reservation.
+//
+// The salt must never change for a family: a different salt for the same item
+// is a different command, so an in-flight reservation would stop replaying and
+// be refused as a conflict for as long as the item lives. The three salts in
+// use are pinned by TestSweepReservationTokensAreDerivedFromTheItemAndFamily.
+func (w *chainSweepWorker) reservationToken(itemID uuid.UUID) uuid.UUID {
+	return sweepReservationToken(itemID, w.lane.Namespace()+"-sweep-reservation:1")
+}
+
 // ReserveNext takes one queued item through balance observation, planning and
 // the fee hold.
 //
@@ -287,6 +320,26 @@ func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 	}
 	_, err := w.executions.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoSweepSettlement) {
+		return nil
+	}
+	return err
+}
+
+// TerminaliseExpired releases one sweep whose signed bytes provably expired
+// without inclusion. It is the account-model chains' reconciliation, and the
+// task that returns a wedged fee hold to the project -- on the one family
+// whose proof the schema can read. Every other family gets
+// ErrExpiryProofUnavailable rather than a silent no-op, so a caller can never
+// mistake "nothing to release" for "nothing can be released".
+func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	if !w.lane.provesExpiryUnsent() {
+		return ErrExpiryProofUnavailable
+	}
+	_, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
+	if errors.Is(err, ErrNoExpiredUnsentExecution) {
 		return nil
 	}
 	return err
@@ -421,7 +474,7 @@ func (w *TronSweepWorker) reserve(
 	request := ReservePlanRequest{
 		ItemID:           candidate.ItemID,
 		ObservationID:    observationID,
-		ReservationToken: tronSweepReservationToken(candidate.ItemID),
+		ReservationToken: w.reservationToken(candidate.ItemID),
 		ReservedBy:       w.owner,
 	}
 	if candidate.Standard == models.AssetStandardNative {
@@ -472,25 +525,9 @@ func (w *TronSweepWorker) broadcastTronSweep(
 	return expectedHash, nil
 }
 
-// TerminaliseExpired releases one sweep whose signed bytes provably expired
-// without inclusion. This is Tron's reconciliation, and it is the task that
-// returns a wedged fee hold to the project.
-//
-// It stays Tron-only. The trigger-backed proof that no send occurred --
-// protect_evm_sweep_leg_execution -- reads tron_sweep_transaction_intents by
-// name, so Solana and XRPL cannot reach this terminal until that trigger
-// learns their own family's proof; their task files document the absence of
-// an expiry loop rather than approximate one.
-func (w *TronSweepWorker) TerminaliseExpired(ctx context.Context) error {
-	if w == nil || ctx == nil {
-		return ErrInvalidSweepWorker
-	}
-	_, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
-	if errors.Is(err, ErrNoExpiredUnsentExecution) {
-		return nil
-	}
-	return err
-}
+// provesExpiryUnsent is true for Tron alone: the expiration is inside the
+// signed bytes and migration 8's trigger reads it.
+func (w *TronSweepWorker) provesExpiryUnsent() bool { return true }
 
 // observeForStandard reads the balances this item's plan will be built from
 // and returns the observation's id.
@@ -542,16 +579,4 @@ func (w *TronSweepWorker) observeForStandard(
 var tronSweepStandards = []models.AssetStandard{
 	models.AssetStandardNative,
 	models.AssetStandardTronTRC20,
-}
-
-// tronSweepReservationToken derives the idempotency key from the item.
-//
-// ReservePlanRequest.ReservationToken is what makes a reservation replayable. A
-// random one per attempt would make two workers racing the same item produce two
-// DIFFERENT commands, and the second would be refused as a conflict after its
-// node calls had already been spent. Deriving it from the item makes the race
-// converge instead: both workers issue the same command, and the loser replays
-// the winner's reservation.
-func tronSweepReservationToken(itemID uuid.UUID) uuid.UUID {
-	return sweepReservationToken(itemID, "tron-sweep-reservation:1")
 }

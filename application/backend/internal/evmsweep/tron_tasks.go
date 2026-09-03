@@ -80,9 +80,7 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	expiry := config.ExpiryPollInterval
-
-	scheduled := sweepTasks("tron", w, LaneTaskConfig{
+	return sweepTasks("tron", w, LaneTaskConfig{
 		LeaseDuration:     config.LeaseDuration,
 		NodeTimeout:       config.NodeTimeout,
 		BroadcastTimeout:  config.BroadcastTimeout,
@@ -92,31 +90,12 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 		BroadcastInterval: config.BroadcastPollInterval,
 		SettleInterval:    config.SettlementPollInterval,
 		RecoveryInterval:  config.RecoveryPollInterval,
-	})
-	return append(scheduled, tasks.Task{
-		// The task that returns a wedged fee hold to the project. It is
-		// separate from recovery because the two answer different questions:
-		// recovery asks "did this worker crash mid-send", expiry asks "can
-		// these bytes still be included at all". Only Tron schedules it: the
-		// trigger-backed proof that no send occurred reads
-		// tron_sweep_transaction_intents by name, so no other chain can reach
-		// this terminal yet.
-		Name: "canonical-tron-sweep-expiry", Timeout: time.Minute,
-		CycleDelay: &expiry, Do: w.TerminaliseExpired,
+		ExpiryInterval:    config.ExpiryPollInterval,
 	})
 }
 
-// TronSweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses
-// it so the expected set is stated once rather than restated at the call site,
-// where a name could drift and a missing loop would go unnoticed.
-func TronSweepTaskNames() []string {
-	return []string{
-		"canonical-tron-sweep-session",
-		"canonical-tron-sweep-planning",
-		"canonical-tron-sweep-reserve",
-		"canonical-tron-sweep-broadcast",
-		"canonical-tron-sweep-settlement",
-		"canonical-tron-sweep-recovery",
-		"canonical-tron-sweep-expiry",
-	}
+// TaskNames is what this lane schedules, derived from Tasks rather than
+// restated beside it -- see SweepWorker.TaskNames for why.
+func (w *TronSweepWorker) TaskNames(config TronSweepTaskConfig) []string {
+	return taskNames(w.Tasks(config))
 }

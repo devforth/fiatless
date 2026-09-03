@@ -2,12 +2,10 @@ package evmsweep
 
 import (
 	"context"
-	"errors"
 
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // ReserveLatestTronNativePlan fixes one TRX sweep plan and takes its fee hold.
@@ -72,131 +70,19 @@ func (s *Store) ReserveLatestTronTRC20Plan(
 	request ReservePlanRequest,
 	network TronPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || s == nil || s.db == nil || ctx == nil ||
-		!validTronReservationNetwork(network) {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid Tron TRC-20 sweep reservation request")
-	}
-
-	reservation, found, err := s.findERC20Reservation(
-		ctx, request, network.blockchainID, 0,
+	return reserveLatestERC20Plan(
+		s, ctx, request, network.blockchainID, TronProfile,
+		func() bool { return validTronReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepERC20Plan, []models.EVMSweepERC20PlanLeg, error) {
+			plan, legs, _, err := s.PlanTronTRC20Legs(ctx, itemID, observationID, network)
+			return plan, legs, err
+		},
+		func(persisted erc20PlanEvidence, claim erc20PlanClaim) bool {
+			return validTronTRC20Plan(persisted, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, legs, _, err := s.PlanTronTRC20Legs(
-		ctx, request.ItemID, request.ObservationID, network,
-	)
-	if err != nil {
-		if reservation, found, replayErr := s.findERC20Reservation(
-			ctx, request, network.blockchainID, 0,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-	preflight := erc20PlanEvidence{plan: plan, legs: legs}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadERC20Reservation(
-			tx, request, network.blockchainID, 0, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareERC20Plan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil ||
-			persisted.plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer ||
-			!sameERC20PlanEvidence(*persisted, preflight) ||
-			!samePlanningEvidenceTimes(
-				persisted.plan.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.plan.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := erc20PlanQuoteFreshness(*persisted, claim); err != nil {
-			return err
-		}
-		if !validTronTRC20Plan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		// Every leg's source address takes a lane. On a two-leg plan that is the
-		// treasury and the deposit address; on a one-leg plan just the deposit
-		// address.
-		from := make([]string, 0, len(persisted.legs))
-		for _, leg := range persisted.legs {
-			from = append(from, leg.FromAddress)
-		}
-		addresses, err := reservationAddresses(tx, plan.BlockchainID, from)
-		if err != nil {
-			return err
-		}
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(
-			tx, session, plan.NativeChainAssetID,
-		)
-		if err != nil {
-			return err
-		}
-		// The hold is denominated in the NATIVE asset, because fees are paid in
-		// TRX regardless of which token is being swept.
-		amount, err := reservationDisplayAmount(
-			plan.AggregateMaximumFeeAtomic, account.Decimals,
-		)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertERC20FeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadERC20Reservation(
-			tx, request, network.blockchainID, 0, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 func validTronReservationNetwork(network TronPlanningNetwork) bool {

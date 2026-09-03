@@ -841,7 +841,7 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	reservation, _, err := fixture.store.ReserveLatestXRPLNativePlan(ctx, ReservePlanRequest{
 		ItemID:           fixture.itemID,
 		ObservationID:    observed.Observation.ID,
-		ReservationToken: xrplSweepReservationToken(fixture.itemID),
+		ReservationToken: sweepReservationToken(fixture.itemID, "xrpl-sweep-reservation:1"),
 		ReservedBy:       xrplSweepFixtureOwner,
 	}, fixture.planning)
 	if err != nil {

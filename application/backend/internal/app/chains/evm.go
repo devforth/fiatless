@@ -317,13 +317,13 @@ func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
 // mainnet until G3 makes it meet acceptance.
 //
 // The lane composes and its unit fixtures pass, which is exactly why the
-// refusal is needed: what fails is production behaviour. A settled item never
-// leaves `reserved`, so migration 25's unique active address lane locks that
-// address — and every other asset at it — out of all later sessions; the ERC-20
-// leg reuses a fee quote its own gas top-up outlived; and real dynamic-EVM
+// refusal is needed: what fails is production behaviour. Real dynamic-EVM
 // composition drops the signer and SLIP-44 data buildSweepWorker derives from,
 // so the only mainnet-shaped configuration that has ever composed is one
-// production cannot produce.
+// production cannot produce. Two earlier reasons no longer hold and are not
+// cited: a settled item now settles (migration 8's settled arm), and the ERC-20
+// token leg is re-proved from a fresh observation and checked against the head
+// base fee before it signs.
 //
 // It refuses in Init, before any wallet manager, custody binding, asset
 // admission or task exists. Mainnet deposit ingestion is untouched: leaving
@@ -338,10 +338,8 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 	}
 	return errors.New(
 		"EVM_SWEEP_ENABLED=true is refused on mainnet: the consolidation lane cannot " +
-			"meet acceptance — a settled item never leaves reserved so an address sweeps " +
-			"only once, the ERC-20 leg reuses a fee quote expired by its own gas top-up, " +
-			"and real dynamic-EVM composition drops the signer data the lane derives " +
-			"from. G3 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
+			"meet acceptance — real dynamic-EVM composition drops the signer data the " +
+			"lane derives from. G3 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
 			"acceptance fixtures pass through real composition; until then run mainnet " +
 			"EVM deposit-only: unset EVM_SWEEP_ENABLED, and EVM_OUTBOUND_ENABLED with " +
 			"it, because mainnet outbound is refused without a consolidation lane")
@@ -389,12 +387,16 @@ func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 	if c.bundle == nil || !c.bundle.Ready() {
 		return errors.New("canonical EVM runtime is not provisioned")
 	}
+	var sweepTasks []string
+	if c.sweepWorker != nil {
+		sweepTasks = c.sweepWorker.TaskNames(c.sweepTaskConfig())
+	}
 	return validateCanonicalEVMTasks(
-		c.bundle.NetworkIDs(), c.withdrawalWorker != nil, c.sweepWorker != nil, provided)
+		c.bundle.NetworkIDs(), c.withdrawalWorker != nil, sweepTasks, provided)
 }
 
 func validateCanonicalEVMTasks(
-	networkIDs []uuid.UUID, outbound, sweep bool, provided []tasks.Task,
+	networkIDs []uuid.UUID, outbound bool, sweepTasks []string, provided []tasks.Task,
 ) error {
 	expected := make(map[string]struct{}, len(networkIDs)*3+12)
 	for _, networkID := range networkIDs {
@@ -412,10 +414,8 @@ func validateCanonicalEVMTasks(
 	// The lane names its own loops. Restating them here is how one goes missing:
 	// a loop added to Tasks and forgotten here refuses every canonical EVM start
 	// the moment sweeping is switched on.
-	if sweep {
-		for _, name := range evmsweep.SweepTaskNames() {
-			expected[name] = struct{}{}
-		}
+	for _, name := range sweepTasks {
+		expected[name] = struct{}{}
 	}
 	if len(provided) != len(expected) {
 		return fmt.Errorf("canonical EVM task coverage = %d, want %d", len(provided), len(expected))

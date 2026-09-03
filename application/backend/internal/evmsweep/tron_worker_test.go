@@ -87,6 +87,7 @@ type stubLane struct{ namespace string }
 
 func (l stubLane) Namespace() string                 { return l.namespace }
 func (l stubLane) Standards() []models.AssetStandard { return nil }
+func (l stubLane) provesExpiryUnsent() bool          { return false }
 
 func (l stubLane) reserve(context.Context, sweepReservationCandidate) error {
 	panic("stubLane.reserve must never run")
@@ -349,47 +350,63 @@ func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
 	}
 }
 
-// TestTronSweepReservationTokenIsDerivedFromTheItem proves two workers racing the
+// TestSweepReservationTokensAreDerivedFromTheItemAndFamily proves two workers racing the
 // same item converge instead of colliding.
 //
 // ReservationToken is the idempotency key. A random one per attempt would make
 // the two workers issue two DIFFERENT commands for one item, and the loser would
 // be refused as a conflict after its node calls were already spent.
-func TestTronSweepReservationTokenIsDerivedFromTheItem(t *testing.T) {
+func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 	item := uuid.New()
-	if tronSweepReservationToken(item) != tronSweepReservationToken(item) {
+	tron := &chainSweepWorker{lane: stubLane{namespace: TronProfile.Namespace}}
+	if tron.reservationToken(item) != tron.reservationToken(item) {
 		t.Fatal("the reservation token is not a function of the item")
 	}
-	if tronSweepReservationToken(item) == tronSweepReservationToken(uuid.New()) {
+	if tron.reservationToken(item) == tron.reservationToken(uuid.New()) {
 		t.Fatal("two different items derived the same reservation token")
 	}
-	if tronSweepReservationToken(item) == uuid.Nil {
+	if tron.reservationToken(item) == uuid.Nil {
 		t.Fatal("the reservation token derived to the nil UUID")
 	}
 	// It must also not collide with the plan id derived from the same item, which
 	// is a different identity in the same table family.
-	if tronSweepReservationToken(item) == nativePlanID(item, item) {
+	if tron.reservationToken(item) == nativePlanID(item, item) {
 		t.Fatal("the reservation token collides with a plan id")
+	}
+	// The salts are load-bearing and pinned literally: a changed salt is a
+	// different command for the same item, so every in-flight reservation on
+	// that family would stop replaying and be refused as a conflict.
+	for namespace, salt := range map[string]string{
+		TronProfile.Namespace:   "tron-sweep-reservation:1",
+		SolanaProfile.Namespace: "solana-sweep-reservation:1",
+		XRPLProfile.Namespace:   "xrpl-sweep-reservation:1",
+	} {
+		worker := &chainSweepWorker{lane: stubLane{namespace: namespace}}
+		if worker.reservationToken(item) != sweepReservationToken(item, salt) {
+			t.Fatalf("the %s reservation salt drifted from %q", namespace, salt)
+		}
 	}
 }
 
 // TestTronSweepTaskNamesCoverEveryTask is the guard on ValidateTasks.
+// TestTronSweepTaskNamesCoverEveryTask is the guard on ValidateTasks.
 //
-// ValidateTasks compares the scheduled set against TronSweepTaskNames. If Tasks
+// ValidateTasks compares the scheduled set against TaskNames. If Tasks
 // grew a loop that the name list did not, coverage would still pass and the new
 // loop would be reported as unexpected — but if the list grew and Tasks did not,
 // startup would fail with a missing task nobody wrote. Either drift is caught
 // here rather than at boot.
 func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
 	worker, _ := tronWorkerFixture(t)
-	scheduled := worker.Tasks(TronSweepTaskConfig{
+	config := TronSweepTaskConfig{
 		SessionPollInterval: time.Minute, PlanningPollInterval: time.Minute,
 		ReservePollInterval: time.Minute, BroadcastPollInterval: time.Minute,
 		SettlementPollInterval: time.Minute, RecoveryPollInterval: time.Minute,
 		ExpiryPollInterval: time.Minute, LeaseDuration: time.Minute,
 		BroadcastTimeout: time.Second, NodeTimeout: time.Second,
-	})
-	names := TronSweepTaskNames()
+	}
+	scheduled := worker.Tasks(config)
+	names := worker.TaskNames(config)
 	if len(scheduled) != len(names) {
 		t.Fatalf("scheduled %d tasks, named %d", len(scheduled), len(names))
 	}

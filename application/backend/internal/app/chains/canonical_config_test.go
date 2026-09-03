@@ -158,10 +158,10 @@ func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
 	for _, name := range names {
 		provided = append(provided, tasks.Task{Name: name})
 	}
-	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, false, provided); err != nil {
+	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, nil, provided); err != nil {
 		t.Fatalf("validate canonical EVM tasks: %v", err)
 	}
-	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, false, provided[:len(provided)-1]); err == nil {
+	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, nil, provided[:len(provided)-1]); err == nil {
 		t.Fatal("canonical EVM task validation admitted a missing withdrawal reconciliation worker")
 	}
 }

@@ -118,6 +118,11 @@ func (w *XRPLSweepWorker) Namespace() string { return XRPLProfile.Namespace }
 
 func (w *XRPLSweepWorker) Standards() []models.AssetStandard { return xrplSweepStandards }
 
+// provesExpiryUnsent is false: the sidecar records last_ledger_sequence, which
+// the scanner's validated-ledger position could prove against, but migration
+// 8's no-send proof reads only Tron's expiration.
+func (w *XRPLSweepWorker) provesExpiryUnsent() bool { return false }
+
 // reserve is XRPL's ReserveNext body. Unlike Tron and Solana it does not go
 // through a shared observeForStandard: XRPL's plan needs the account reserve
 // alongside the balance, so ObserveXRPLNativeBalance is called directly here
@@ -153,7 +158,7 @@ func (w *XRPLSweepWorker) reserve(
 	_, _, err = w.store.ReserveLatestXRPLNativePlan(planningContext, ReservePlanRequest{
 		ItemID:           candidate.ItemID,
 		ObservationID:    observed.Observation.ID,
-		ReservationToken: xrplSweepReservationToken(candidate.ItemID),
+		ReservationToken: w.reservationToken(candidate.ItemID),
 		ReservedBy:       w.owner,
 	}, w.planning)
 	return err

@@ -61,9 +61,6 @@ func TestEVMSweepPlanningStoreClaimsOnceAndFencesReclaim(t *testing.T) {
 	if winner == nil || winner.FencingToken != 1 || winner.AttemptCount != 1 {
 		t.Fatalf("first planning lease = %+v", winner)
 	}
-	if _, err := store.HeartbeatPlanning(context.Background(), *winner, 100*time.Millisecond); err != nil {
-		t.Fatalf("heartbeat live planning lease: %v", err)
-	}
 	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", winner.SessionID).
 		Update("lease_expires_at", gorm.Expr("lease_acquired_at + INTERVAL '1 microsecond'")); result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("expire planning lease: rows=%d err=%v", result.RowsAffected, result.Error)
@@ -77,9 +74,6 @@ func TestEVMSweepPlanningStoreClaimsOnceAndFencesReclaim(t *testing.T) {
 	if reclaimed.SessionID != winner.SessionID || reclaimed.FencingToken != 2 ||
 		reclaimed.AttemptCount != 2 || reclaimed.Owner != "planner-recovery" {
 		t.Fatalf("reclaimed planning lease = %+v, prior=%+v", reclaimed, winner)
-	}
-	if _, err := store.HeartbeatPlanning(context.Background(), *winner, time.Minute); !errors.Is(err, evmsweep.ErrLeaseLost) {
-		t.Fatalf("stale planning heartbeat error = %v, want lease lost", err)
 	}
 	if _, err := store.AdvancePlanningPage(context.Background(), *winner, 10); !errors.Is(err, evmsweep.ErrLeaseLost) {
 		t.Fatalf("stale planning page error = %v, want lease lost", err)
@@ -123,9 +117,6 @@ func TestEVMSweepPlanningStoreTransitionsCompletedPlanningToPlanned(t *testing.T
 		context.Background(), "handoff-planner-b", time.Minute, []uuid.UUID{fixture.BlockchainID},
 	); !errors.Is(err, evmsweep.ErrNoPlanningSession) {
 		t.Fatalf("planned session reclaim error = %v, want no planning session", err)
-	}
-	if _, err := store.HeartbeatPlanning(context.Background(), *first, time.Minute); !errors.Is(err, evmsweep.ErrLeaseLost) {
-		t.Fatalf("planned session heartbeat error = %v, want lease lost", err)
 	}
 	if _, err := store.AdvancePlanningPage(context.Background(), *first, 10); !errors.Is(err, evmsweep.ErrLeaseLost) {
 		t.Fatalf("planned session page replay error = %v, want lease lost", err)
@@ -742,7 +733,7 @@ func TestEVMSweepPlanningStoreAllowlistDriftFailsQueuedSession(t *testing.T) {
 	}
 }
 
-func TestEVMSweepPlanningStoreBoundsAndNeverShortensLease(t *testing.T) {
+func TestEVMSweepPlanningStoreBoundsTheLease(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	newQueuedSweepSession(t, db, fixture)
@@ -757,20 +748,8 @@ func TestEVMSweepPlanningStoreBoundsAndNeverShortensLease(t *testing.T) {
 	lease, err := store.ClaimPlanningForNetworks(
 		context.Background(), "bounded-planner", 4*time.Minute, []uuid.UUID{fixture.BlockchainID},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	extended, err := store.HeartbeatPlanning(context.Background(), *lease, time.Microsecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !extended.Equal(lease.ExpiresAt) {
-		t.Fatalf("short heartbeat changed expiry from %s to %s", lease.ExpiresAt, extended)
-	}
-	if _, err := store.HeartbeatPlanning(
-		context.Background(), *lease, 5*time.Minute+time.Microsecond,
-	); err == nil {
-		t.Fatal("expected overlong planning heartbeat to be rejected")
+	if err != nil || lease == nil {
+		t.Fatalf("bounded planning lease = %+v err:%v", lease, err)
 	}
 }
 

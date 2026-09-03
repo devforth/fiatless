@@ -36,11 +36,9 @@ var ErrNoExhaustedPreparation = errors.New("no exhausted-preparation sweep execu
 // # What this exists to prevent
 //
 // Before migration 112 an EVM sweep fee reservation could leave 'active' only by
-// SUCCEEDING. Settlement consumes it; Tron's expired-unsent exit releases it but
-// is Tron-only and unportable, because its proof reads an expiration from inside
-// the signed bytes and an EVM transaction has none; and CancelBeforeSign releases
-// it but has no production caller and is by contract unavailable once anything is
-// signed.
+// SUCCEEDING. Settlement consumes it, and Tron's expired-unsent exit releases it
+// but is Tron-only and unportable, because its proof reads an expiration from
+// inside the signed bytes and an EVM transaction has none.
 //
 // So a leg that could never be prepared held its reservation forever. That is not
 // merely a stuck row. An active hold feeds the customer's available-balance

@@ -90,14 +90,7 @@ func (config SolanaSweepTaskConfig) WorkerConfig() SolanaSweepWorkerConfig {
 // transactions already confirmed, and a wedged reservation must not stop
 // recovery from routing a crashed send.
 //
-// There is no expiry loop here, and that absence is deliberate rather than
-// forgotten — see docs/V1-DEFINITION-OF-DONE.md. The Tron lane's
-// `expired_unsent` exit is gated by protect_evm_sweep_leg_execution, whose
-// no-send proof reads tron_sweep_transaction_intents by name, so a Solana leg
-// cannot reach that terminal until that trigger learns this family's proof (a
-// blockhash horizon compared against an observed cluster height, which no clock
-// and no slot number can supply). Scheduling a loop that could only ever be
-// refused would spin on rows it can never terminalise.
+// There is no expiry loop here: see SolanaSweepWorker.provesExpiryUnsent.
 func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
@@ -123,10 +116,5 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 // from its own name list — and the coverage check reading that list would then
 // refuse every start with no clue why.
 func (w *SolanaSweepWorker) TaskNames(config SolanaSweepTaskConfig) []string {
-	scheduled := w.Tasks(config)
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
+	return taskNames(w.Tasks(config))
 }

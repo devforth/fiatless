@@ -119,6 +119,12 @@ func (w *SolanaSweepWorker) Namespace() string { return SolanaProfile.Namespace 
 
 func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSweepStandards }
 
+// provesExpiryUnsent is false: the sidecar records the blockhash horizon
+// (last_valid_block_height) but migration 8's no-send proof reads only Tron's
+// expiration, and no column holds an observed cluster block height for the
+// trigger to compare against -- chain_sync_checkpoints positions are SLOTS.
+func (w *SolanaSweepWorker) provesExpiryUnsent() bool { return false }
+
 // reserve is Solana's ReserveNext body: observe the standard the item carries,
 // then reserve the matching plan.
 //
@@ -138,7 +144,7 @@ func (w *SolanaSweepWorker) reserve(
 	request := ReservePlanRequest{
 		ItemID:           candidate.ItemID,
 		ObservationID:    observationID,
-		ReservationToken: solanaSweepReservationToken(candidate.ItemID),
+		ReservationToken: w.reservationToken(candidate.ItemID),
 		ReservedBy:       w.owner,
 	}
 	if candidate.Standard == models.AssetStandardNative {
@@ -259,11 +265,4 @@ func (w *SolanaSweepWorker) observeForStandard(
 		return uuid.Nil, ErrSolanaObservationNode
 	}
 	return observation.ID, nil
-}
-
-// solanaSweepReservationToken derives the idempotency key from the item, so two
-// workers racing one item issue the SAME command and the loser replays the
-// winner's reservation instead of being refused after spending its node calls.
-func solanaSweepReservationToken(itemID uuid.UUID) uuid.UUID {
-	return sweepReservationToken(itemID, "solana-sweep-reservation:1")
 }

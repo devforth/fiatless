@@ -45,9 +45,11 @@ func (config SweepTaskConfig) WorkerConfig() SweepWorkerConfig {
 	}
 }
 
-// Tasks returns the durable loops that make an EVM sweep lane run.
+// Tasks returns the durable loops that make an EVM sweep lane run: the six
+// every sweep lane runs (sweepLoopTasks) plus the three only EVM needs --
+// node-polling reconciliation, reorg escalation and the unpreparable-leg exit.
 //
-// Eight names, one per stage, rather than one loop calling eight functions in
+// Nine names, one per stage, rather than one loop calling nine functions in
 // order. The stages progress at different rates and fail independently: a node
 // that is slow to answer a balance read must not stop settlement from closing
 // legs whose transactions already confirmed, and a wedged reservation must not
@@ -64,51 +66,49 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 	if fast <= 0 {
 		fast = config.PollInterval
 	}
-	// Each node-touching task is allowed to outlive its own lease plus the call
-	// it makes; otherwise a slow node reads as a hung task and the supervisor
-	// restarts work that was progressing.
 	worker := config.WorkerConfig()
-	broadcastTimeout := config.LeaseDuration + worker.BroadcastTimeout + 10*time.Second
-	reserveTimeout := config.LeaseDuration + 2*worker.ObservationTimeout
-
-	return []tasks.Task{
-		{
-			Name: "canonical-evm-sweep-session", Timeout: time.Minute,
-			CycleDelay: &poll, Do: w.QueueSessions,
-		},
-		{
-			Name: "canonical-evm-sweep-planning", Timeout: 2 * time.Minute,
-			CycleDelay: &poll, Do: w.PlanNext,
-		},
-		{
-			Name: "canonical-evm-sweep-reserve", Timeout: reserveTimeout,
-			CycleDelay: &fast, Do: w.ReserveNext,
-		},
-		{
-			Name: "canonical-evm-sweep-broadcast", Timeout: broadcastTimeout,
-			CycleDelay: &fast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-evm-sweep-settlement", Timeout: time.Minute,
-			CycleDelay: &poll, Do: w.SettleNext,
-		},
-		{
-			Name: "canonical-evm-sweep-recovery", Timeout: time.Minute,
-			CycleDelay: &poll, Do: w.RecoverExpired,
-		},
-		{
-			Name: "canonical-evm-sweep-reconciliation", Timeout: broadcastTimeout,
+	// Ten seconds on top of the send budget: an EVM send is one JSON-RPC hop
+	// that hosted providers occasionally stall on, and a slow node must read as
+	// slow rather than as a hung task the supervisor restarts mid-send.
+	broadcastTimeout := worker.BroadcastTimeout + 10*time.Second
+	scheduled := sweepLoopTasks("canonical-evm-sweep-", w, LaneTaskConfig{
+		LeaseDuration: config.LeaseDuration, NodeTimeout: worker.ObservationTimeout,
+		BroadcastTimeout: broadcastTimeout,
+		SessionInterval:  poll, PlanInterval: poll, ReserveInterval: fast,
+		BroadcastInterval: fast, SettleInterval: poll, RecoveryInterval: poll,
+	})
+	return append(scheduled,
+		tasks.Task{
+			Name:       "canonical-evm-sweep-reconciliation",
+			Timeout:    config.LeaseDuration + broadcastTimeout,
 			CycleDelay: &poll, Do: w.ReconcileNext,
 		},
-		{
+		tasks.Task{
 			Name: "canonical-evm-sweep-reorg-escalation", Timeout: time.Minute,
 			CycleDelay: &poll, Do: w.ParkStaleReorgs,
 		},
-		{
+		tasks.Task{
 			Name: "canonical-evm-sweep-unpreparable", Timeout: time.Minute,
 			CycleDelay: &poll, Do: w.ReleaseUnpreparableSweeps,
 		},
+	)
+}
+
+// TaskNames is what this lane schedules, derived from Tasks rather than
+// restated beside it. A hand-maintained list falls behind the lane it
+// describes -- this project shipped a withdrawal lane whose settlement loop was
+// missing from its own name list -- and the coverage check reading that list
+// would then refuse every start with no clue why.
+func (w *SweepWorker) TaskNames(config SweepTaskConfig) []string {
+	return taskNames(w.Tasks(config))
+}
+
+func taskNames(scheduled []tasks.Task) []string {
+	names := make([]string, 0, len(scheduled))
+	for _, task := range scheduled {
+		names = append(names, task.Name)
 	}
+	return names
 }
 
 // staleReorgReappearanceWindow is how long an orphaned sweep transaction is
@@ -169,23 +169,6 @@ func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	return err
 }
 
-// SweepTaskNames lists every task Tasks emits, in order. ValidateTasks uses it so
-// the expected set is stated once rather than restated at the call site, where a
-// name could drift and a missing loop would go unnoticed.
-func SweepTaskNames() []string {
-	return []string{
-		"canonical-evm-sweep-session",
-		"canonical-evm-sweep-planning",
-		"canonical-evm-sweep-reserve",
-		"canonical-evm-sweep-broadcast",
-		"canonical-evm-sweep-settlement",
-		"canonical-evm-sweep-recovery",
-		"canonical-evm-sweep-reconciliation",
-		"canonical-evm-sweep-reorg-escalation",
-		"canonical-evm-sweep-unpreparable",
-	}
-}
-
 // LaneTaskConfig is the slice of a chain's task config that sweepTasks needs:
 // one poll interval per stage, plus the three durations LeaseDuration,
 // NodeTimeout and BroadcastTimeout derive the two node-touching timeouts
@@ -209,13 +192,14 @@ type LaneTaskConfig struct {
 	BroadcastInterval time.Duration
 	SettleInterval    time.Duration
 	RecoveryInterval  time.Duration
+	// ExpiryInterval paces the expiry loop; unused on a lane whose family the
+	// schema cannot prove a no-send for.
+	ExpiryInterval time.Duration
 }
 
-// laneWorker is the six-method handle sweepTasks needs from an account-model
-// sweep worker. *TronSweepWorker, *SolanaSweepWorker and *XRPLSweepWorker all
-// satisfy it directly, by embedding the shared chainSweepWorker that defines
-// every one of these six methods once.
-type laneWorker interface {
+// sweepLoops are the six loops every sweep lane runs. *SweepWorker (EVM) and
+// the account-model workers all have them.
+type sweepLoops interface {
 	QueueSessions(context.Context) error
 	ReserveNext(context.Context) error
 	PlanNext(context.Context) error
@@ -224,12 +208,37 @@ type laneWorker interface {
 	RecoverExpired(context.Context) error
 }
 
-// sweepTasks builds the six lane loops every account-model sweep registers.
-// The three per-chain builders it replaces differed only in the chain segment
-// of each name; Tron's expiry loop is appended by its caller because only Tron
-// has a trigger-backed proof that no send occurred.
+// laneWorker is the handle sweepTasks needs from an account-model sweep
+// worker: the six loops from the embedded chainSweepWorker, plus the expiry
+// exit and whether the lane's family can prove one.
+type laneWorker interface {
+	sweepLoops
+	TerminaliseExpired(context.Context) error
+	provesExpiryUnsent() bool
+}
+
+// sweepTasks builds the lane loops every account-model sweep registers: six
+// always, plus the expiry loop on a family whose no-send proof the schema can
+// read (see chainLane.provesExpiryUnsent).
 func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
+	scheduled := sweepLoopTasks(prefix, w, cfg)
+	if !w.provesExpiryUnsent() {
+		return scheduled
+	}
+	expiry := cfg.ExpiryInterval
+	return append(scheduled, tasks.Task{
+		// The task that returns a wedged fee hold to the project. It is
+		// separate from recovery because the two answer different questions:
+		// recovery asks "did this worker crash mid-send", expiry asks "can
+		// these bytes still be included at all".
+		Name: prefix + "expiry", Timeout: time.Minute,
+		CycleDelay: &expiry, Do: w.TerminaliseExpired,
+	})
+}
+
+// sweepLoopTasks builds the six loops under one name prefix.
+func sweepLoopTasks(prefix string, w sweepLoops, cfg LaneTaskConfig) []tasks.Task {
 	session := cfg.SessionInterval
 	planning := cfg.PlanInterval
 	reserve := cfg.ReserveInterval

@@ -57,11 +57,6 @@ type TronSweepRPC interface {
 	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
 	// TRC20BalanceAtHead reads a TRC-20 balance via a constant-call.
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
-	// AccountResourceAtHead reads the free and staked bandwidth and energy an
-	// address currently has. Tron charges a transaction against these first and
-	// burns TRX only for the shortfall, so a fee estimate that ignored them
-	// would over-reserve on every sweep from a staked address.
-	AccountResourceAtHead(context.Context, string) (TronAccountResource, error)
 	// EstimateEnergyAtHead runs a constant-call to price a TRC-20 transfer.
 	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (int64, error)
 	// ReferenceBlockAtHead reads the block a signature will commit to. Tron
@@ -97,36 +92,6 @@ type TronFeePrices struct {
 	// shipped withdrawal path prices it (pkg/blockchains/tron/utils/withdraw.go);
 	// the sweep planner did not, and under-quoted its own top-up by roughly 1 TRX.
 	AccountCreationSun int64
-}
-
-// TronAccountResource is what an address can spend before it burns TRX.
-type TronAccountResource struct {
-	// FreeBandwidth is the daily free allowance still unspent.
-	FreeBandwidth int64
-	// StakedBandwidth is bandwidth from frozen TRX still unspent.
-	StakedBandwidth int64
-	// StakedEnergy is energy from frozen TRX still unspent.
-	StakedEnergy int64
-}
-
-// AvailableBandwidth is the total bandwidth spendable without burning TRX.
-func (resource TronAccountResource) AvailableBandwidth() int64 {
-	total := resource.FreeBandwidth + resource.StakedBandwidth
-	// Both come from a node and are int64 on the wire. A negative or overflowed
-	// sum must read as "no free resource" rather than as a huge allowance, since
-	// a huge allowance would price the sweep's fee at zero.
-	if total < 0 || resource.FreeBandwidth < 0 || resource.StakedBandwidth < 0 {
-		return 0
-	}
-	return total
-}
-
-// AvailableEnergy is energy spendable without burning TRX.
-func (resource TronAccountResource) AvailableEnergy() int64 {
-	if resource.StakedEnergy < 0 {
-		return 0
-	}
-	return resource.StakedEnergy
 }
 
 // TronSweepNode adapts the Tron gRPC client to TronSweepRPC.
@@ -203,37 +168,6 @@ func (node *TronSweepNode) AccountBalanceAtHead(
 		return nil, fmt.Errorf("Tron account balance is negative: %d", account.Balance)
 	}
 	return big.NewInt(account.Balance), nil
-}
-
-// AccountResourceAtHead reads the spendable bandwidth and energy.
-func (node *TronSweepNode) AccountResourceAtHead(
-	ctx context.Context, address string,
-) (TronAccountResource, error) {
-	decoded, err := decodeTronSweepAddress(address)
-	if err != nil {
-		return TronAccountResource{}, err
-	}
-	resource, err := node.client.GetAccountResource(
-		ctx, &core_tronpb.Account{Address: decoded.Bytes()},
-	)
-	if err != nil {
-		return TronAccountResource{}, &TronSweepRPCError{cause: err}
-	}
-	if resource == nil {
-		return TronAccountResource{}, nil
-	}
-	// The node reports limits and used amounts separately. What a fee estimate
-	// needs is the remainder, and it must floor at zero: `used` can exceed
-	// `limit` momentarily after a stake change, and a negative remainder would
-	// read as a credit.
-	return TronAccountResource{
-		FreeBandwidth: nonNegativeRemainder(
-			resource.FreeNetLimit, resource.FreeNetUsed),
-		StakedBandwidth: nonNegativeRemainder(
-			resource.NetLimit, resource.NetUsed),
-		StakedEnergy: nonNegativeRemainder(
-			resource.EnergyLimit, resource.EnergyUsed),
-	}, nil
 }
 
 // TRC20BalanceAtHead reads a token balance through a constant-call.
@@ -433,13 +367,6 @@ func decodeTronSweepAddress(address string) (*tronaddress.TronAddress, error) {
 		return nil, fmt.Errorf("Tron address %q did not round-trip", address)
 	}
 	return decoded, nil
-}
-
-func nonNegativeRemainder(limit, used int64) int64 {
-	if limit <= 0 || used < 0 || used >= limit {
-		return 0
-	}
-	return limit - used
 }
 
 // FeePricesAtHead reads both prices fresh on every call.

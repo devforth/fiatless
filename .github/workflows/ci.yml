@@ -74,7 +74,7 @@ jobs:
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
-          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles|TestEVMSweepReservationAndCancellationRacesRemainSingleOwner)$'
+          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount|TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles)$'
           ./internal/repositories
 
   # Split from `race` so the non-EVM money paths get their own runner and their

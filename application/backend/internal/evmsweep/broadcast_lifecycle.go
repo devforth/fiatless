@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -1606,20 +1607,10 @@ func validSweepBroadcastActor(value string) bool {
 	return value != "" && value == strings.TrimSpace(value) && len(value) <= 255
 }
 
+var sweepBroadcastCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
+
 func validSweepBroadcastCode(value string) bool {
-	if value == "" || len(value) > 100 ||
-		value[0] < 'a' || value[0] > 'z' {
-		return false
-	}
-	for _, character := range value {
-		if character >= 'a' && character <= 'z' ||
-			character >= '0' && character <= '9' ||
-			character == '_' {
-			continue
-		}
-		return false
-	}
-	return true
+	return sweepBroadcastCodePattern.MatchString(value)
 }
 
 func deterministicInitialBroadcastCaseID(intentID uuid.UUID) uuid.UUID {

@@ -438,7 +438,7 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
 	if c.sweepWorker != nil {
-		expected = append(expected, evmsweep.TronSweepTaskNames()...)
+		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)
 	}
 	return validateCanonicalTaskCoverage("Tron", provided, expected)
 }

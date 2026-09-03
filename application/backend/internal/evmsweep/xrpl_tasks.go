@@ -87,15 +87,7 @@ func (config XRPLSweepTaskConfig) WorkerConfig() XRPLSweepWorkerConfig {
 // transactions already validated, and a wedged reservation must not stop
 // recovery from routing a crashed send.
 //
-// There is no expiry loop here, and that absence is deliberate rather than
-// forgotten -- see docs/V1-DEFINITION-OF-DONE.md. The Tron lane's
-// `expired_unsent` exit is gated by protect_evm_sweep_leg_execution, whose
-// no-send proof reads tron_sweep_transaction_intents BY NAME, so an XRPL leg
-// cannot reach that terminal until that trigger learns this family's proof --
-// last_ledger_sequence compared against the validated head this deployment has
-// ingested, which migration 103's sidecar now records as an integer for exactly
-// that purpose. Scheduling a loop that could only ever be refused would spin on
-// rows it can never terminalise.
+// There is no expiry loop here: see XRPLSweepWorker.provesExpiryUnsent.
 func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
@@ -121,10 +113,5 @@ func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 // from its own name list -- and the coverage check reading that list would then
 // refuse every start with no clue why.
 func (w *XRPLSweepWorker) TaskNames(config XRPLSweepTaskConfig) []string {
-	scheduled := w.Tasks(config)
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
+	return taskNames(w.Tasks(config))
 }

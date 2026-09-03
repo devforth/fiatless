@@ -144,7 +144,7 @@ func (profile ProtocolProfile) canonicalAssetKey(assetKey string) bool {
 	); isToken {
 		return profile.canonicalStoredAddress(remainder)
 	}
-	return assetKey == lowerASCII(assetKey)
+	return assetKey == strings.ToLower(assetKey)
 }
 
 // EIP155Profile is the EVM family: a positive decimal chain id, a 20-byte hex
@@ -366,23 +366,12 @@ func (profile ProtocolProfile) sameAddress(left, right string) bool {
 // a bound parameter matches what addressExpression produces for its column.
 func (profile ProtocolProfile) comparableAddress(address string) string {
 	if profile.FoldAddressCase {
-		return lowerASCII(address)
+		// strings.ToLower, like the lower() the SQL side applies: a non-ASCII
+		// value is not an address on any folding chain, so what it folds to
+		// cannot matter -- it matches nothing either way.
+		return strings.ToLower(address)
 	}
 	return address
-}
-
-// lowerASCII folds only ASCII letters. strings.ToLower applies Unicode case
-// folding, which can change a string's byte length -- on an address that would
-// silently produce a value of the wrong length that the shape regex then
-// rejects for a reason unrelated to the real fault.
-func lowerASCII(value string) string {
-	folded := []byte(value)
-	for index, character := range folded {
-		if character >= 'A' && character <= 'Z' {
-			folded[index] = character + ('a' - 'A')
-		}
-	}
-	return string(folded)
 }
 
 // reference is the runtime reference this policy's network is identified by.

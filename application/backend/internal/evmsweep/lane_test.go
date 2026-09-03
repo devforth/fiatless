@@ -274,7 +274,19 @@ func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
 	}
 
 	emitted := worker.Tasks(config)
-	names := SweepTaskNames()
+	// Pinned literally, in order. Task names are the scheduler's identity and
+	// appear in task_health rows and readiness; renaming one silently retires a
+	// loop, and TaskNames is derived from Tasks so it cannot catch that itself.
+	names := []string{
+		"canonical-evm-sweep-session", "canonical-evm-sweep-planning",
+		"canonical-evm-sweep-reserve", "canonical-evm-sweep-broadcast",
+		"canonical-evm-sweep-settlement", "canonical-evm-sweep-recovery",
+		"canonical-evm-sweep-reconciliation", "canonical-evm-sweep-reorg-escalation",
+		"canonical-evm-sweep-unpreparable",
+	}
+	if derived := worker.TaskNames(config); len(derived) != len(emitted) {
+		t.Fatalf("TaskNames derived %d names from %d tasks", len(derived), len(emitted))
+	}
 	if len(emitted) != len(names) {
 		t.Fatalf("emitted %d tasks, want %d", len(emitted), len(names))
 	}

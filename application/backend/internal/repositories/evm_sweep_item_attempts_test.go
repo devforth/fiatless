@@ -182,8 +182,8 @@ func newSweepWorkerOverNode(
 		evmsweep.SweepWorkerConfig{
 			Owner: "attempt-bound-worker", LeaseDuration: time.Minute,
 			ObservationTimeout: 5 * time.Second, BroadcastTimeout: 5 * time.Second,
-			// Zero so the fixture is not a sleep. intervalLiteral clamps it to one
-			// microsecond, so the durable backoff is still exercised.
+			// Zero so the fixture is not a sleep; a zero interval still exercises
+			// the durable backoff predicate.
 			RetryDelay: 0, PlanningPageSize: 100,
 		},
 		[]evmsweep.SweepWorkerNetwork{network},

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -824,72 +825,6 @@ func sweepReconciliationIdentityMatchesLease(
 	return err == nil && nonce == lease.Nonce
 }
 
-// RenewSweepReconciliation extends only the same live owner/fence and reloads
-// exact evidence instead of trusting caller-held bytes or status.
-func (s *ExecutionStore) RenewSweepReconciliation(
-	ctx context.Context,
-	lease SweepReconciliationLease,
-	leaseDuration time.Duration,
-) (*SweepReconciliationLease, error) {
-	if s == nil || s.db == nil || ctx == nil ||
-		!validSweepReconciliationLease(lease) ||
-		!validSweepReconciliationLeaseDuration(leaseDuration) {
-		return nil, ErrInvalidSweepReconciliation
-	}
-	var renewed SweepReconciliationLease
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locator, err := locateSweepBroadcast(
-			tx,
-			sweepReconciliationLocatorFromLease(lease),
-		)
-		if err != nil {
-			return err
-		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
-		if err != nil {
-			return err
-		}
-		if !sweepReconciliationStateMatchesLease(state, lease) ||
-			verifySweepBroadcastEvidence(state) != nil ||
-			state.Reconciliation.Status != "running" ||
-			state.Reconciliation.LeaseOwner == nil ||
-			*state.Reconciliation.LeaseOwner != lease.Owner ||
-			state.Reconciliation.LeaseFence != lease.FencingToken {
-			return ErrSweepReconciliationLeaseLost
-		}
-		result := tx.Exec(`
-			UPDATE evm_sweep_reconciliation_cases
-			   SET lease_expires_at = GREATEST(
-			           lease_expires_at,
-			           clock_timestamp() + (? * INTERVAL '1 microsecond')
-			       ),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'running'
-			   AND lease_owner = ? AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, leaseDuration.Microseconds(), lease.CaseID,
-			lease.Owner, lease.FencingToken)
-		if err := requireSweepReconciliationRow(result); err != nil {
-			return err
-		}
-		reconciliation, err := lockSweepBroadcastReconciliation(
-			tx,
-			lease.CaseID,
-			locator,
-		)
-		if err != nil {
-			return err
-		}
-		state.Reconciliation = &reconciliation
-		renewed, err = sweepReconciliationLeaseFromState(state)
-		return err
-	})
-	if err != nil {
-		return nil, normalizeSweepReconciliationError(err)
-	}
-	return &renewed, nil
-}
-
 // RetrySweepReconciliation records only a bounded, secret-free
 // classification. The final allowed attempt escalates instead of creating an
 // unclaimable retry row.
@@ -1115,20 +1050,10 @@ func classifySweepReconciliationObservation(
 		sweepReconciliationNonceBehindCode
 }
 
+var sweepReconciliationOwnerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
+
 func validSweepReconciliationOwner(owner string) bool {
-	if owner == "" || owner != strings.TrimSpace(owner) || len(owner) > 255 {
-		return false
-	}
-	for index, character := range owner {
-		if (character >= 'a' && character <= 'z') ||
-			(character >= 'A' && character <= 'Z') ||
-			(character >= '0' && character <= '9') ||
-			(index > 0 && (character == '.' || character == '_' || character == '-')) {
-			continue
-		}
-		return false
-	}
-	return true
+	return sweepReconciliationOwnerPattern.MatchString(owner)
 }
 
 func validSweepReconciliationLeaseDuration(duration time.Duration) bool {

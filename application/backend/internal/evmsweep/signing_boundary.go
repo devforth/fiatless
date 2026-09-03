@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -324,55 +325,33 @@ func validSignerKeyVersion(value string) bool {
 	return len(value) <= 64 && validSignerEvidenceComponent(value)
 }
 
+// signerEvidenceComponentPattern is the shape of a key reference component or
+// key version: lowercase alphanumerics with '.', '_' and '-' inside, one to
+// 64 characters, never starting or ending with punctuation (so never "." or
+// ".."). A component that looks like a bare secret -- 32+ hex characters or
+// 48+ base64url characters -- is refused: key evidence names a key, it must
+// never BE one.
+var (
+	signerEvidenceComponentPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$`)
+	signerEvidenceHexPattern       = regexp.MustCompile(`^[0-9a-f]{32,}$`)
+	signerEvidenceBase64URLPattern = regexp.MustCompile(`^[a-z0-9_-]{48,}$`)
+)
+
 func validSignerEvidenceComponent(value string) bool {
-	if value == "" || len(value) > 64 || value == "." || value == ".." ||
-		!asciiAlphaNumeric(value[0]) || !asciiAlphaNumeric(value[len(value)-1]) {
+	if !signerEvidenceComponentPattern.MatchString(value) {
 		return false
 	}
-	for index := range len(value) {
-		character := value[index]
-		if !asciiAlphaNumeric(character) && character != '-' &&
-			character != '_' && character != '.' {
-			return false
-		}
-	}
-	lower := strings.ToLower(value)
 	for _, marker := range []string{
 		"secret", "private-key", "privatekey", "mnemonic", "seed-phrase",
 		"seedphrase", "passphrase", "password", "credential", "api-key",
 		"apikey", "access-token",
 	} {
-		if strings.Contains(lower, marker) {
+		if strings.Contains(value, marker) {
 			return false
 		}
 	}
-	if len(value) >= 32 && allASCII(value, asciiHexadecimal) {
-		return false
-	}
-	return len(value) < 48 || !allASCII(value, asciiBase64URL)
-}
-
-func asciiAlphaNumeric(character byte) bool {
-	return character >= 'a' && character <= 'z' ||
-		character >= '0' && character <= '9'
-}
-
-func asciiHexadecimal(character byte) bool {
-	return character >= '0' && character <= '9' ||
-		character >= 'a' && character <= 'f'
-}
-
-func asciiBase64URL(character byte) bool {
-	return asciiAlphaNumeric(character) || character == '-' || character == '_'
-}
-
-func allASCII(value string, allowed func(byte) bool) bool {
-	for index := range len(value) {
-		if !allowed(value[index]) {
-			return false
-		}
-	}
-	return true
+	return !signerEvidenceHexPattern.MatchString(value) &&
+		!signerEvidenceBase64URLPattern.MatchString(value)
 }
 
 func persistedTransferRequest(

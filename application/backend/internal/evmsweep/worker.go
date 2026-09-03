@@ -877,8 +877,15 @@ func observeSweepPendingNonce(
 	if err != nil {
 		return PendingNonceObservation{}, &SweepWorkerNodeError{cause: err}
 	}
+	// Zero, not nil, on a chain without a base fee: there is nothing to move
+	// past. Nil is reserved for "not observed", which refuses to sign.
+	headBaseFee := new(big.Int)
+	if head.BaseFee != nil {
+		headBaseFee.Set(head.BaseFee)
+	}
 	return PendingNonceObservation{
 		PendingNonce:           pendingNonce,
+		HeadBaseFeeAtomic:      headBaseFee,
 		BlockchainID:           authority.BlockchainID,
 		EIP155ChainID:          authority.EIP155ChainID,
 		SourceAddress:          authority.SourceAddress,

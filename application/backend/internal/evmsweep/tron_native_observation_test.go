@@ -15,7 +15,6 @@ import (
 type stubTronNode struct {
 	reference      string
 	balance        *big.Int
-	resource       TronAccountResource
 	prices         TronFeePrices
 	referenceBlock tronoutbound.ReferenceBlock
 }
@@ -30,12 +29,6 @@ func (node stubTronNode) AccountBalanceAtHead(context.Context, string) (*big.Int
 
 func (node stubTronNode) TRC20BalanceAtHead(context.Context, string, string) (*big.Int, error) {
 	return node.balance, nil
-}
-
-func (node stubTronNode) AccountResourceAtHead(
-	context.Context, string,
-) (TronAccountResource, error) {
-	return node.resource, nil
 }
 
 func (node stubTronNode) EstimateEnergyAtHead(

@@ -100,52 +100,6 @@ func TestAddressDecodeRoundTripsBecauseBase58HasNoChecksumCheck(t *testing.T) {
 	}
 }
 
-// TestResourceRemaindersFloorAtZero covers the clamping.
-//
-// These numbers price the sweep's fee. A negative remainder read as a credit, or
-// an overflowed sum read as a huge allowance, would price the fee at ZERO -- so
-// the plan would reserve nothing, the transaction would burn TRX the plan never
-// held, and the conservation CHECK would either refuse the plan or the sweep
-// would spend money outside its reservation.
-func TestResourceRemaindersFloorAtZero(t *testing.T) {
-	for name, testCase := range map[string]struct {
-		limit, used, want int64
-	}{
-		"normal":         {limit: 1500, used: 500, want: 1000},
-		"fully used":     {limit: 1500, used: 1500, want: 0},
-		"over used":      {limit: 1500, used: 2000, want: 0},
-		"negative used":  {limit: 1500, used: -1, want: 0},
-		"no limit":       {limit: 0, used: 0, want: 0},
-		"negative limit": {limit: -5, used: 0, want: 0},
-	} {
-		if got := nonNegativeRemainder(testCase.limit, testCase.used); got != testCase.want {
-			t.Fatalf("%s: remainder = %d, want %d", name, got, testCase.want)
-		}
-	}
-
-	// And the aggregate must clamp too, including on overflow.
-	overflowing := TronAccountResource{
-		FreeBandwidth:   1 << 62,
-		StakedBandwidth: 1 << 62,
-	}
-	if got := overflowing.AvailableBandwidth(); got != 0 {
-		t.Fatalf("an overflowing bandwidth sum = %d, want 0", got)
-	}
-	negative := TronAccountResource{FreeBandwidth: -1, StakedBandwidth: 10}
-	if got := negative.AvailableBandwidth(); got != 0 {
-		t.Fatalf("a negative bandwidth component = %d, want 0", got)
-	}
-	if got := (TronAccountResource{StakedEnergy: -1}).AvailableEnergy(); got != 0 {
-		t.Fatalf("negative energy = %d, want 0", got)
-	}
-	usable := TronAccountResource{
-		FreeBandwidth: 600, StakedBandwidth: 400, StakedEnergy: 10_000,
-	}
-	if usable.AvailableBandwidth() != 1000 || usable.AvailableEnergy() != 10_000 {
-		t.Fatalf("usable resource read wrong: %+v", usable)
-	}
-}
-
 // TestConstantCallOutcomeRefusesAFailedCall proves revert data is never read as a
 // balance.
 //

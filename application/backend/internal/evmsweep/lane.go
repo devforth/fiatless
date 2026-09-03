@@ -293,7 +293,7 @@ func nextReservableSweepItem(
 		  ) AS candidate
 		 ORDER BY random()
 		 LIMIT 1
-	`, standards, namespace, blockchainIDs, intervalLiteral(retryDelay),
+	`, standards, namespace, blockchainIDs, retryDelay,
 		sweepReservationCandidateWindow,
 	).Scan(&candidate)
 	if result.Error != nil {

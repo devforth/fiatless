@@ -370,6 +370,7 @@ func currentReferenceNonceObservation(
 		ReferenceBlockHash: strings.ToLower(row.BlockHash),
 		ObservedAt:         databaseClock(t, fixture.db),
 		ProviderID:         preparationProviderID,
+		HeadBaseFeeAtomic:  big.NewInt(0),
 	}
 }
 

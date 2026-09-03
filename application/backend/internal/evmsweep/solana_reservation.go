@@ -2,12 +2,10 @@ package evmsweep
 
 import (
 	"context"
-	"errors"
 
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // ReserveLatestSolanaNativePlan fixes one SOL consolidation plan and takes its
@@ -59,138 +57,28 @@ func (s *Store) ReserveLatestSolanaNativePlan(
 // that covers its single leg.
 //
 // One leg means the hold and the leg's ceiling are the same number, which is why
-// there is no aggregate to reconcile here. The hold is still denominated in the
-// NATIVE asset, because fees and rent are paid in lamports whichever token is
-// being consolidated.
+// there is no aggregate to reconcile here. One leg also means one lane: the
+// deposit address. The treasury signs nothing of its own on this chain, so its
+// lane is not held -- see ReserveLatestSolanaNativePlan for why holding it would
+// serialise every concurrent consolidation for no safety gain.
 func (s *Store) ReserveLatestSolanaSPLPlan(
 	ctx context.Context,
 	request ReservePlanRequest,
 	network SolanaPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || s == nil || s.db == nil || ctx == nil ||
-		!validSolanaReservationNetwork(network) {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid Solana SPL sweep reservation request")
-	}
-
-	reservation, found, err := s.findERC20Reservation(
-		ctx, request, network.blockchainID, 0,
+	return reserveLatestERC20Plan(
+		s, ctx, request, network.blockchainID, SolanaProfile,
+		func() bool { return validSolanaReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepERC20Plan, []models.EVMSweepERC20PlanLeg, error) {
+			plan, legs, _, err := s.PlanSolanaSPLLegs(ctx, itemID, observationID, network)
+			return plan, legs, err
+		},
+		func(persisted erc20PlanEvidence, claim erc20PlanClaim) bool {
+			return validSolanaSPLPlan(persisted, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, legs, _, err := s.PlanSolanaSPLLegs(
-		ctx, request.ItemID, request.ObservationID, network,
-	)
-	if err != nil {
-		if reservation, found, replayErr := s.findERC20Reservation(
-			ctx, request, network.blockchainID, 0,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-	preflight := erc20PlanEvidence{plan: plan, legs: legs}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadERC20Reservation(
-			tx, request, network.blockchainID, 0, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareERC20Plan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil ||
-			persisted.plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer ||
-			!sameERC20PlanEvidence(*persisted, preflight) ||
-			!samePlanningEvidenceTimes(
-				persisted.plan.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.plan.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := erc20PlanQuoteFreshness(*persisted, claim); err != nil {
-			return err
-		}
-		if !validSolanaSPLPlan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		// One leg, so one lane: the deposit address. The treasury signs nothing
-		// of its own on this chain, so its lane is not held — see
-		// ReserveLatestSolanaNativePlan for why holding it would serialise every
-		// concurrent consolidation for no safety gain.
-		from := make([]string, 0, len(persisted.legs))
-		for _, leg := range persisted.legs {
-			from = append(from, leg.FromAddress)
-		}
-		addresses, err := reservationAddresses(tx, plan.BlockchainID, from)
-		if err != nil {
-			return err
-		}
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(
-			tx, session, plan.NativeChainAssetID,
-		)
-		if err != nil {
-			return err
-		}
-		amount, err := reservationDisplayAmount(
-			plan.AggregateMaximumFeeAtomic, account.Decimals,
-		)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertERC20FeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadERC20Reservation(
-			tx, request, network.blockchainID, 0, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 func validSolanaReservationNetwork(network SolanaPlanningNetwork) bool {

@@ -13,7 +13,6 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
-	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -90,40 +89,6 @@ func TestEVMSweepReserveLatestNativePlanHoldsExactFeeAndReplaysWithoutRPC(t *tes
 	}
 	assertSweepReservationCount(t, fixture, 1)
 
-	cancellation, replayed, err := fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, " cancellation-worker ",
-	)
-	if err != nil || replayed || cancellation.SessionID != fixture.item.SessionID ||
-		cancellation.CancelledBy != "cancellation-worker" ||
-		cancellation.CancelReasonCode != "cancelled_before_sign" || cancellation.CancelledAt.IsZero() {
-		t.Fatalf("cancel native reservation = %+v replayed:%t err:%v", cancellation, replayed, err)
-	}
-	assertSweepItemStatus(t, fixture.db, fixture.item.ID, models.EVMSweepItemStatusCancelled)
-	assertSweepLanes(t, fixture.db, fixture.asset.BlockchainID, fixture.item.ID, nil)
-	var released evmsweep.EVMSweepFeeReservation
-	if err := fixture.db.Raw(`
-		SELECT * FROM evm_sweep_fee_reservations WHERE id = ?
-	`, reserved.ID).Scan(&released).Error; err != nil {
-		t.Fatal(err)
-	}
-	if released.Status != evmsweep.EVMSweepFeeReservationStatusReleased ||
-		released.ReleaseReasonCode == nil || *released.ReleaseReasonCode != "session_cancelled" ||
-		released.ReleasedBy == nil || *released.ReleasedBy != "cancellation-worker" ||
-		released.TerminalAt == nil || released.TerminalAt.IsZero() {
-		t.Fatalf("released native fee reservation = %+v", released)
-	}
-	replayedCancellation, replayed, err := fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, "cancellation-worker",
-	)
-	if err != nil || !replayed || replayedCancellation != cancellation {
-		t.Fatalf("replay cancellation = %+v replayed:%t err:%v",
-			replayedCancellation, replayed, err)
-	}
-	if _, replayed, err = fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, "different-worker",
-	); !errors.Is(err, evmsweep.ErrCancellationConflict) || replayed {
-		t.Fatalf("conflicting cancellation = replayed:%t err:%v", replayed, err)
-	}
 	assertSweepReservationContainment(t, fixture)
 }
 
@@ -294,68 +259,6 @@ func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testin
 	assertReservationRejected(t, nativeObservationFixture{
 		db: fixture.db, asset: fixture.asset, item: fixture.item,
 	})
-}
-
-func TestEVMSweepCancelBeforeSignAcceptsQueuedAndPlanningSessions(t *testing.T) {
-	for _, testCase := range []struct {
-		name  string
-		claim bool
-	}{
-		{name: "queued"},
-		{name: "planning", claim: true},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			asset := seedOutboundAssetFixture(t, db)
-			ensureSweepFixtureEnabled(t, db, asset)
-			store, err := evmsweep.NewStore(db, sweepPolicySet(t, asset))
-			if err != nil {
-				t.Fatal(err)
-			}
-			session, err := store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-				ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
-				ChainAssetID: asset.NativeAssetID, RequestToken: uuid.New(),
-				CreatedBy: "cancellation-state-test",
-			})
-			if err != nil {
-				t.Fatalf("queue cancellation session: %v", err)
-			}
-			if testCase.claim {
-				lease, err := store.ClaimPlanningForNetworks(
-					t.Context(), "cancellation-state-planner", time.Minute,
-					[]uuid.UUID{asset.BlockchainID},
-				)
-				if err != nil || lease == nil || lease.SessionID != session.ID {
-					t.Fatalf("claim cancellation session = %+v err:%v", lease, err)
-				}
-			}
-
-			cancellation, replayed, err := store.CancelBeforeSign(
-				t.Context(), session.ID, "cancellation-state-worker",
-			)
-			if err != nil || replayed || cancellation.SessionID != session.ID ||
-				cancellation.CancelledBy != "cancellation-state-worker" ||
-				cancellation.CancelReasonCode != "cancelled_before_sign" ||
-				cancellation.CancelledAt.IsZero() {
-				t.Fatalf("cancel %s session = %+v replayed:%t err:%v",
-					testCase.name, cancellation, replayed, err)
-			}
-			var persisted models.EVMSweepSession
-			if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil {
-				t.Fatal(err)
-			}
-			if persisted.Status != models.EVMSweepSessionStatusCancelled ||
-				persisted.LeaseOwner != nil || persisted.LeaseAcquiredAt != nil ||
-				persisted.LeaseExpiresAt != nil || persisted.CancelledBy == nil ||
-				*persisted.CancelledBy != cancellation.CancelledBy ||
-				persisted.CancelReasonCode == nil ||
-				*persisted.CancelReasonCode != cancellation.CancelReasonCode ||
-				persisted.CancelledAt == nil || persisted.CancelledAt.IsZero() {
-				t.Fatalf("cancelled %s session = %+v", testCase.name, persisted)
-			}
-			assertSweepReservationContainment(t, nativeObservationFixture{db: db})
-		})
-	}
 }
 
 func TestEVMSweepReservationAdmissionFailsClosedWithoutMutation(t *testing.T) {
@@ -664,95 +567,6 @@ func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *t
 	`, fixture.asset.BlockchainID, source); got != 1 {
 		t.Fatalf("sweep-owned address lanes = %d while a hold is active, want 1", got)
 	}
-	if _, _, err := fixture.store.CancelBeforeSign(
-		t.Context(), blocked.ID, "reserved-lane-blocked-canceller",
-	); err != nil {
-		t.Fatalf("cancel blocked cross-asset session: %v", err)
-	}
-	if _, _, err := fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, "reserved-lane-owner-canceller",
-	); err != nil {
-		t.Fatalf("cancel reserved source owner: %v", err)
-	}
-
-	replacement, err := fixture.store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.asset.BlockchainID,
-		ChainAssetID: fixture.asset.TokenAssetID, RequestToken: uuid.New(),
-		CreatedBy: "reserved-lane-replacement-session",
-	})
-	if err != nil {
-		t.Fatalf("queue cross-asset replacement: %v", err)
-	}
-	replacementLease, err := fixture.store.ClaimPlanningForNetworks(
-		t.Context(), "reserved-lane-replacement-planner", time.Minute,
-		[]uuid.UUID{fixture.asset.BlockchainID},
-	)
-	if err != nil || replacementLease == nil || replacementLease.SessionID != replacement.ID {
-		t.Fatalf("claim cross-asset replacement = %+v err:%v", replacementLease, err)
-	}
-	replacementPage, err := fixture.store.AdvancePlanningPage(
-		t.Context(), *replacementLease, 10,
-	)
-	if err != nil || !replacementPage.Completed ||
-		replacementPage.Enrolled != 1 || replacementPage.Skipped != 0 {
-		t.Fatalf("plan after reserved source cancellation = %+v err:%v", replacementPage, err)
-	}
-	if got := sweepScalar(t, fixture.db, `
-		SELECT count(*) FROM active_evm_address_lanes
-		 WHERE blockchain_id = ? AND address = ?
-	`, fixture.asset.BlockchainID, source); got != 0 {
-		t.Fatalf("address lanes after cancellation = %d, want 0", got)
-	}
-}
-
-func TestEVMSweepCancellationReplayRejectsCorruptTerminalState(t *testing.T) {
-	fixture := newNativeObservationFixture(t, "2")
-	fundSweepNativeAccount(t, fixture)
-	observation := observeNativePlanningBalance(
-		t, fixture, big.NewInt(1_000_000_000_000_000_000),
-	)
-	_, replayed, err := fixture.store.ReserveLatestNativePlan(
-		t.Context(), reserveRequest(fixture.item.ID, observation.ID),
-		nativePlanningNetwork(t, fixture, "reservation-cancel-corruption-rpc", &fakeNativePlanningNode{
-			chainID:     big.NewInt(8453),
-			header:      &types.Header{Number: big.NewInt(observation.BlockPosition)},
-			gasEstimate: 21_000, gasPrice: big.NewInt(2),
-		}),
-	)
-	if err != nil || replayed {
-		t.Fatalf("reserve before cancellation corruption = replayed:%t err:%v", replayed, err)
-	}
-	const actor = "cancellation-corruption-worker"
-	if _, replayed, err = fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, actor,
-	); err != nil || replayed {
-		t.Fatalf("cancel before corruption = replayed:%t err:%v", replayed, err)
-	}
-
-	if err := fixture.db.Exec(`ALTER TABLE evm_sweep_items DISABLE TRIGGER USER`).Error; err != nil {
-		t.Fatalf("disable item terminal guards: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = fixture.db.Exec(`ALTER TABLE evm_sweep_items ENABLE TRIGGER USER`).Error
-	})
-	result := fixture.db.Exec(`
-		UPDATE evm_sweep_items
-		   SET status = 'queued', updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'cancelled'
-	`, fixture.item.ID)
-	if result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("create corrupt cancellation evidence: rows=%d err:%v",
-			result.RowsAffected, result.Error)
-	}
-	if err := fixture.db.Exec(`ALTER TABLE evm_sweep_items ENABLE TRIGGER USER`).Error; err != nil {
-		t.Fatalf("restore item terminal guards: %v", err)
-	}
-
-	if _, replayed, err = fixture.store.CancelBeforeSign(
-		t.Context(), fixture.item.SessionID, actor,
-	); !errors.Is(err, evmsweep.ErrCancellationConflict) || replayed {
-		t.Fatalf("corrupt cancellation replay = replayed:%t err:%v", replayed, err)
-	}
 }
 
 func TestEVMSweepReservationReplayLocksSessionRelationBeforeItem(t *testing.T) {
@@ -809,112 +623,6 @@ func TestEVMSweepReservationReplayLocksSessionRelationBeforeItem(t *testing.T) {
 	if result.err != nil || !result.replayed || result.reservation.ID != reserved.ID {
 		t.Fatalf("relation-order replay = %+v", result)
 	}
-}
-
-func TestEVMSweepReservationAndCancellationRacesRemainSingleOwner(t *testing.T) {
-	t.Run("same token replay", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "2")
-		fundSweepNativeAccount(t, fixture)
-		observation := observeNativePlanningBalance(t, fixture, big.NewInt(1_000_000_000_000_000_000))
-		request := reserveRequest(fixture.item.ID, observation.ID)
-		results := runConcurrentNativeReservations(t, fixture, observation, []evmsweep.ReservePlanRequest{
-			request, request,
-		})
-		var fresh, replay int
-		for _, result := range results {
-			if result.err != nil {
-				t.Fatalf("same-token concurrent reservation: %v", result.err)
-			}
-			if result.replayed {
-				replay++
-			} else {
-				fresh++
-			}
-		}
-		if fresh != 1 || replay != 1 || results[0].reservation.ID != results[1].reservation.ID {
-			t.Fatalf("same-token results = fresh:%d replay:%d %#v", fresh, replay, results)
-		}
-		assertSweepReservationCount(t, fixture, 1)
-	})
-
-	t.Run("different token conflict", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "2")
-		fundSweepNativeAccount(t, fixture)
-		observation := observeNativePlanningBalance(t, fixture, big.NewInt(1_000_000_000_000_000_000))
-		results := runConcurrentNativeReservations(t, fixture, observation, []evmsweep.ReservePlanRequest{
-			reserveRequest(fixture.item.ID, observation.ID),
-			reserveRequest(fixture.item.ID, observation.ID),
-		})
-		var succeeded, conflicted int
-		for _, result := range results {
-			switch {
-			case result.err == nil && !result.replayed:
-				succeeded++
-			case errors.Is(result.err, evmsweep.ErrReservationConflict) && !result.replayed:
-				conflicted++
-			default:
-				t.Fatalf(
-					"different-token concurrent result: err=%T %v replayed=%v reservation=%+v",
-					result.err, result.err, result.replayed, result.reservation,
-				)
-			}
-		}
-		if succeeded != 1 || conflicted != 1 {
-			t.Fatalf("different-token results = success:%d conflict:%d", succeeded, conflicted)
-		}
-		assertSweepReservationCount(t, fixture, 1)
-	})
-
-	t.Run("reserve versus cancel", func(t *testing.T) {
-		fixture := newNativeObservationFixture(t, "2")
-		fundSweepNativeAccount(t, fixture)
-		observation := observeNativePlanningBalance(t, fixture, big.NewInt(1_000_000_000_000_000_000))
-		node := &fakeNativePlanningNode{
-			chainID: big.NewInt(8453), header: &types.Header{Number: big.NewInt(observation.BlockPosition)},
-			gasEstimate: 21_000, gasPrice: big.NewInt(2),
-		}
-		start := make(chan struct{})
-		reserveErr := make(chan error, 1)
-		cancelErr := make(chan error, 1)
-		go func() {
-			<-start
-			_, _, err := fixture.store.ReserveLatestNativePlan(
-				context.Background(), reserveRequest(fixture.item.ID, observation.ID),
-				nativePlanningNetwork(t, fixture, "reservation-cancel-race-rpc", node),
-			)
-			reserveErr <- err
-		}()
-		go func() {
-			<-start
-			_, _, err := fixture.store.CancelBeforeSign(
-				context.Background(), fixture.item.SessionID, "race-canceller",
-			)
-			cancelErr <- err
-		}()
-		close(start)
-		if err := <-cancelErr; err != nil {
-			t.Fatalf("race cancellation: %v", err)
-		}
-		if err := <-reserveErr; err != nil &&
-			!errors.Is(err, evmsweep.ErrNoReservablePlan) {
-			t.Fatalf("race reservation: %T %v", err, err)
-		}
-		var session models.EVMSweepSession
-		if err := fixture.db.First(&session, "id = ?", fixture.item.SessionID).Error; err != nil {
-			t.Fatal(err)
-		}
-		if session.Status != models.EVMSweepSessionStatusCancelled {
-			t.Fatalf("reserve/cancel race session = %+v", session)
-		}
-		var active int64
-		if err := fixture.db.Raw(`
-			SELECT count(*) FROM evm_sweep_fee_reservations
-			 WHERE evm_sweep_item_id = ? AND status = 'active'
-		`, fixture.item.ID).Scan(&active).Error; err != nil || active != 0 {
-			t.Fatalf("reserve/cancel active holds = %d err:%v", active, err)
-		}
-		assertSweepLanes(t, fixture.db, fixture.asset.BlockchainID, fixture.item.ID, nil)
-	})
 }
 
 type nativeReservationResult struct {

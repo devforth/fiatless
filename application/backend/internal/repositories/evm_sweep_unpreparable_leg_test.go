@@ -17,9 +17,9 @@ import (
 // # What was wrong
 //
 // An EVM sweep fee reservation could leave 'active' only by SUCCEEDING. Settlement
-// consumes it; Tron's expired-unsent exit releases it but is Tron-only, because its
-// proof reads an expiration from inside the signed bytes and an EVM transaction has
-// none; and CancelBeforeSign releases it but has no production caller.
+// consumes it, and Tron's expired-unsent exit releases it but is Tron-only,
+// because its proof reads an expiration from inside the signed bytes and an EVM
+// transaction has none.
 //
 // So a token leg that could never be prepared held its hold forever. That is not
 // just a stuck row. An active hold feeds the customer's available-balance
@@ -54,7 +54,9 @@ func TestAnUnpreparableTokenLegGivesItsFeeHoldBack(t *testing.T) {
 		nativeBalance: new(big.Int).SetUint64(1_000_000_000_000_000_000),
 	}
 
-	executionID := driveTokenLegToItsAttemptCeiling(t, fixture, drained, networks)
+	executionID := driveTokenLegToItsAttemptCeiling(
+		t, fixture, drained, networks, big.NewInt(0),
+	)
 
 	// THE WEDGE, before the fix runs: the leg is unclaimable, and the hold is still
 	// active. Without both of these the assertions afterwards prove nothing.
@@ -161,6 +163,7 @@ func driveTokenLegToItsAttemptCeiling(
 	fixture twoLegSigningFixture,
 	node *fakeERC20BalanceNode,
 	networks []uuid.UUID,
+	headBaseFee *big.Int,
 ) uuid.UUID {
 	t.Helper()
 	const lease = 60 * time.Millisecond
@@ -181,11 +184,12 @@ func driveTokenLegToItsAttemptCeiling(
 		); err != nil {
 			t.Fatalf("attempt %d: re-observe the drained source: %v", attempt, err)
 		}
+		observation := currentReferenceNonceObservation(t, fixture, *claimed, 0)
+		observation.HeadBaseFeeAtomic = headBaseFee
 		if _, err := fixture.store.PrepareSignedAttempt(
-			t.Context(), *claimed,
-			currentReferenceNonceObservation(t, fixture, *claimed, 0),
+			t.Context(), *claimed, observation,
 		); err == nil {
-			t.Fatalf("attempt %d: the token leg signed although its tokens are gone",
+			t.Fatalf("attempt %d: the token leg signed although it must be refused",
 				attempt)
 		}
 		// Let the lease lapse so the reclaim arm can take it and burn the next
@@ -217,7 +221,9 @@ func TestTheUnpreparableExitRefusesAMismatchedReasonCode(t *testing.T) {
 		tokenBalance:  big.NewInt(0),
 		nativeBalance: new(big.Int).SetUint64(1_000_000_000_000_000_000),
 	}
-	executionID := driveTokenLegToItsAttemptCeiling(t, fixture, drained, networks)
+	executionID := driveTokenLegToItsAttemptCeiling(
+		t, fixture, drained, networks, big.NewInt(0),
+	)
 
 	// The exit's own first write, made here so the proof exists and only the
 	// reason code is in question.

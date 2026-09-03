@@ -85,7 +85,7 @@ func reserveInBackground(
 			context.Background(), ReservePlanRequest{
 				ItemID:           fixture.itemID,
 				ObservationID:    observationID,
-				ReservationToken: xrplSweepReservationToken(fixture.itemID),
+				ReservationToken: sweepReservationToken(fixture.itemID, "xrpl-sweep-reservation:1"),
 				ReservedBy:       xrplSweepFixtureOwner,
 			}, fixture.planning,
 		)

@@ -74,21 +74,6 @@ func (s *Store) ReserveLatestXRPLNativePlan(
 	)
 }
 
-// xrplSweepReservationSalt makes a reservation command a function of its item,
-// so two workers racing one item issue the SAME command and the loser replays
-// the winner's reservation instead of being refused after spending its node
-// calls.
-//
-// It must never change for this family: a different salt for the same item is a
-// different command, so an in-flight reservation would stop replaying and be
-// refused as a conflict for as long as the item lives.
-const xrplSweepReservationSalt = "xrpl-sweep-reservation:1"
-
-// xrplSweepReservationToken derives that idempotency key.
-func xrplSweepReservationToken(itemID uuid.UUID) uuid.UUID {
-	return sweepReservationToken(itemID, xrplSweepReservationSalt)
-}
-
 func validXRPLReservationNetwork(network XRPLPlanningNetwork) bool {
 	return network.blockchainID != uuid.Nil && !nilInterface(network.node) &&
 		validObservationProvider(network.provider) &&

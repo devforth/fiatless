@@ -252,11 +252,6 @@ func (n tronObservationNode) TRC20BalanceAtHead(
 ) (*big.Int, error) {
 	return big.NewInt(0), nil
 }
-func (n tronObservationNode) AccountResourceAtHead(
-	context.Context, string,
-) (evmsweep.TronAccountResource, error) {
-	return evmsweep.TronAccountResource{}, nil
-}
 func (n tronObservationNode) EstimateEnergyAtHead(
 	context.Context, string, string, []byte,
 ) (int64, error) {

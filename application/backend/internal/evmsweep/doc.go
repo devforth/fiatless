@@ -15,19 +15,19 @@
 // and every candidate-selection query. Adding a family means adding a
 // ProtocolProfile, not editing nine queries.
 //
-// NOT neutral: the node interfaces. NativeBalanceRPC, ERC20BalanceRPC and the
-// planning networks all require ChainID(context.Context) (*big.Int, error) and
-// compare the node's answer against the configured chain id. Tron has no
-// eth_chainId and binds a transaction to a fork through its reference block
-// instead, so a Tron sweep needs a per-family node adapter, a TRC-20 transfer
-// encoder, and a writer for tron_sweep_transaction_intents before it can run.
+// NOT neutral: the node adapters and the signing paths. The EVM interfaces
+// require ChainID(context.Context) (*big.Int, error) and compare the node's
+// answer against the configured chain id; Tron binds a transaction to a fork
+// through its reference block, Solana through a recent blockhash and XRPL
+// through a ledger window, so each family has its own node adapter
+// (tron_node.go, solana_node.go, xrpl_node.go), its own signing path and its
+// own intent sidecar. All four lanes run; Tron's is enabled in the local stack.
 //
-// Until that sidecar writer exists, migration 36's expired_unsent exit must not
-// be enabled for Tron: the exit's no-send proof reads the sidecar's typed
-// expiration, so without a writer a Tron sweep could reach 'signing' with no
-// legitimate terminal and wedge its fee hold active forever -- and that hold
-// feeds both the customer's available-balance projection and the outbound
-// solvency gate.
+// What is still Tron-only is the exit for a signed sweep the network never
+// included: protect_evm_sweep_leg_execution proves a no-send from
+// tron_sweep_transaction_intents' expiration alone, so only Tron schedules the
+// expiry loop (see chainLane.provesExpiryUnsent). A Solana or XRPL sweep whose
+// send is refused keeps its fee hold until that trigger learns their proofs.
 //
 // # Two rules worth reading before adding a query here
 //

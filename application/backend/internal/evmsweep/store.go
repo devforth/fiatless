@@ -532,45 +532,6 @@ func failPlanningSession(tx *gorm.DB, sessionID uuid.UUID, failureCode string) e
 	return nil
 }
 
-// HeartbeatPlanning extends only the exact live owner/fence lease.
-func (s *Store) HeartbeatPlanning(
-	ctx context.Context,
-	lease PlanningLease,
-	extension time.Duration,
-) (time.Time, error) {
-	micros := extension.Microseconds()
-	if !validPlanningLease(lease) || micros <= 0 || extension > maxPlanningLeaseDuration {
-		return time.Time{}, errors.New("invalid EVM sweep planning heartbeat")
-	}
-	var row struct {
-		ExpiresAt time.Time `gorm:"column:lease_expires_at"`
-	}
-	result := s.db.WithContext(ctx).Raw(`
-		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
-		UPDATE evm_sweep_sessions AS session
-		   SET lease_expires_at = GREATEST(
-		           session.lease_expires_at,
-		           db_time.now + (? * INTERVAL '1 microsecond')
-		       ),
-		       updated_at = db_time.now
-		  FROM db_time
-		 WHERE session.id = ? AND session.project_id = ?
-		   AND session.blockchain_id = ? AND session.chain_asset_id = ?
-		   AND session.status = 'planning'
-		   AND session.lease_owner = ? AND session.lease_fencing_token = ?
-		   AND session.lease_expires_at > db_time.now
-		 RETURNING session.lease_expires_at
-	`, micros, lease.SessionID, lease.ProjectID, lease.BlockchainID,
-		lease.ChainAssetID, lease.Owner, lease.FencingToken).Scan(&row)
-	if result.Error != nil {
-		return time.Time{}, fmt.Errorf("heartbeat EVM sweep planning lease: %w", result.Error)
-	}
-	if result.RowsAffected != 1 || row.ExpiresAt.IsZero() {
-		return time.Time{}, ErrLeaseLost
-	}
-	return row.ExpiresAt.UTC(), nil
-}
-
 type planningSessionRow struct {
 	SessionID         uuid.UUID  `gorm:"column:session_id"`
 	ProjectID         uuid.UUID  `gorm:"column:project_id"`

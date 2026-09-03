@@ -224,6 +224,9 @@ func nativeNonceObservation(
 		ReferenceBlockHash:     row.ReferenceBlockHash,
 		ObservedAt:             row.ObservedAt.UTC(),
 		ProviderID:             preparationProviderID,
+		// A chain whose base fee is zero admits every ceiling; the ceiling
+		// tests set their own.
+		HeadBaseFeeAtomic: big.NewInt(0),
 	}
 }
 

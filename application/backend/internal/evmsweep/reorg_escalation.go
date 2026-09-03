@@ -71,7 +71,7 @@ func ParkStaleReorgCases(
 		   AND detected_at <= clock_timestamp() - CAST(? AS INTERVAL)
 		 ORDER BY detected_at, id
 		 LIMIT ?
-	`, allowed, intervalLiteral(olderThan), limit).Scan(&candidates).Error; err != nil {
+	`, allowed, olderThan, limit).Scan(&candidates).Error; err != nil {
 		return 0, fmt.Errorf("load stale EVM sweep reorg cases: %w", err)
 	}
 
@@ -190,15 +190,4 @@ func appendStaleReorgEscalationEvent(
 		return fmt.Errorf("append stale EVM sweep reorg event: %w", err)
 	}
 	return nil
-}
-
-// intervalLiteral renders a duration as a Postgres interval used through a
-// parameterised cast. Microsecond resolution matches the column's precision and
-// keeps short windows expressible, which tests rely on and production does not.
-func intervalLiteral(duration time.Duration) string {
-	microseconds := int64(duration / time.Microsecond)
-	if microseconds < 1 {
-		microseconds = 1
-	}
-	return fmt.Sprintf("%d microseconds", microseconds)
 }

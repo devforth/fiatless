@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 
 	"fiatless/internal/ledger"
@@ -685,18 +686,11 @@ func nativeObservationID(
 	return uuid.NewSHA1(itemID, name)
 }
 
+// observationProviderPattern is the same literal the fee_provider CHECKs carry.
+var observationProviderPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
+
 func validObservationProvider(provider string) bool {
-	if provider == "" || len(provider) > 100 {
-		return false
-	}
-	for index, character := range provider {
-		if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' ||
-			index > 0 && (character == '.' || character == '_' || character == '-') {
-			continue
-		}
-		return false
-	}
-	return true
+	return observationProviderPattern.MatchString(provider)
 }
 
 // headBalanceIsConsistent reports whether a node's head-of-chain balance can

@@ -135,8 +135,6 @@ func TronTRC20TransferRequirement(energy int64) TronFeeRequirement {
 // address, which is safe and self-correcting: the hold's unused portion is never
 // spent, because evm_sweep_fee_settlements records what was actually charged and
 // the hold is consumed against those records rather than against the ceiling.
-// AccountResourceAtHead remains on the node interface for observability and for
-// the skip decision, not for this.
 func tronMaximumFeeSun(
 	requirement TronFeeRequirement,
 	prices TronFeePrices,
