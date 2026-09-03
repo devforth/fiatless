@@ -151,9 +151,7 @@ func (c *Client) ListERC20TransferLogs(
 			strings.EqualFold(strings.TrimSpace(envelope.Message), "No transactions found") {
 			return nil, nil
 		}
-		var detail string
-		_ = json.Unmarshal(envelope.Result, &detail)
-		return nil, classifyError("getLogs", envelope.Message, detail)
+		return nil, notOKError("getLogs", envelope.Message, envelope.Result)
 	}
 	var logs []TransferLog
 	if err := json.Unmarshal(envelope.Result, &logs); err != nil {

@@ -62,9 +62,11 @@ const (
 // query, and a flapping readiness probe is worse than a slow one.
 const minimumHeartbeatBudget = 60 * time.Second
 
-// consecutiveFailureBudget is how many failed cycles in a row make a lane
-// un-ready. A task that fails every cycle heart-beats perfectly and does no
-// work at all; freshness alone would call that healthy.
+// consecutiveFailureBudget is how many failed cycles without two clean cycles
+// in a row make a lane un-ready (internal/tasks/health.go writes the count). A
+// task that fails every cycle heart-beats perfectly and does no work at all;
+// freshness alone would call that healthy, and a plain reset-on-success count
+// called a lane failing every other cycle healthy too.
 const consecutiveFailureBudget = 3
 
 type readinessCheckResult struct {
@@ -346,7 +348,7 @@ func unhealthyTask(row taskHealthRow) string {
 	if row.ConsecutiveFailures >= consecutiveFailureBudget {
 		// The reason lives in task_health.last_error, one query away, and is not
 		// repeated here: it is provider text on an unauthenticated endpoint.
-		return fmt.Sprintf("failed %d cycles in a row (see task_health.last_error)",
+		return fmt.Sprintf("failed %d cycles without two clean cycles in a row (see task_health.last_error)",
 			row.ConsecutiveFailures)
 	}
 	budget := 3*row.CycleDelaySeconds + row.TimeoutSeconds

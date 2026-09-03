@@ -155,10 +155,7 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 		if strings.EqualFold(strings.TrimSpace(envelope.Message), "No transactions found") {
 			return nil, nil
 		}
-		// On NOTOK the result is usually a human-readable string.
-		var detail string
-		_ = json.Unmarshal(envelope.Result, &detail)
-		return nil, classifyError(action, envelope.Message, detail)
+		return nil, notOKError(action, envelope.Message, envelope.Result)
 	}
 
 	var rows []Transaction
@@ -170,6 +167,24 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 
 // classifyError maps Etherscan's NOTOK detail strings onto the typed errors.
 // The API key never appears in these messages.
+// notOKError classifies a NOTOK envelope. The result is usually a
+// human-readable string; when the provider sends something else, the decode
+// failure is joined to the provider error rather than dropped, so the error
+// names both what the provider said and why its detail could not be read. An
+// absent result is not a decode failure.
+func notOKError(action, message string, result json.RawMessage) error {
+	var detail string
+	var decodeErr error
+	if len(result) > 0 {
+		decodeErr = json.Unmarshal(result, &detail)
+	}
+	classified := classifyError(action, message, detail)
+	if decodeErr != nil {
+		return errors.Join(classified, fmt.Errorf("etherscan %s: decode NOTOK result: %w", action, decodeErr))
+	}
+	return classified
+}
+
 func classifyError(action, message, detail string) error {
 	lowered := strings.ToLower(detail + " " + message)
 	switch {

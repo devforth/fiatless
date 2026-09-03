@@ -321,7 +321,7 @@ func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSamp
 			},
 			metricsSample{
 				name: "fiatless_task_consecutive_failures", kind: "gauge",
-				help:   "Failed cycles since the last success; a lane failing every cycle still heart-beats.",
+				help:   "Failed cycles since the lane last completed two clean cycles in a row; a lane failing every cycle still heart-beats.",
 				labels: labels, value: row.ConsecutiveFailures,
 			},
 		)

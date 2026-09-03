@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
-	"github.com/mr-tron/base58"
 )
 
 const tronAccountVersion byte = 0x41
@@ -31,9 +30,10 @@ func validateTron(input string) (string, error) {
 }
 
 func validateSolana(input string) (string, error) {
-	decoded, err := base58.Decode(input)
-	if err != nil {
-		return "", fmt.Errorf("%w: Solana base58: %v", ErrInvalidAddress, err)
+	// btcd's Decode reports an invalid or empty string as an empty result.
+	decoded := btcbase58.Decode(input)
+	if len(decoded) == 0 {
+		return "", fmt.Errorf("%w: Solana base58: invalid or empty", ErrInvalidAddress)
 	}
 	if len(decoded) != 32 {
 		return "", fmt.Errorf("%w: Solana public key has %d bytes, expected 32", ErrInvalidAddress, len(decoded))
@@ -41,7 +41,7 @@ func validateSolana(input string) (string, error) {
 	if allZero(decoded) {
 		return "", fmt.Errorf("%w: Solana System Program", ErrUnsafeDestination)
 	}
-	canonical := base58.Encode(decoded)
+	canonical := btcbase58.Encode(decoded)
 	if canonical != input {
 		return "", fmt.Errorf("%w: non-canonical Solana base58 encoding", ErrInvalidAddress)
 	}

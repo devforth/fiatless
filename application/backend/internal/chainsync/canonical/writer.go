@@ -58,6 +58,21 @@ func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	}
 }
 
+// WithClock replaces the process clock behind the GORM-conventional
+// created_at/updated_at/confirmation_calculated_at stamps. Observation and
+// detection times never come from it: they are read from the database inside
+// the writing transaction or statement, which is what a test injecting a
+// skewed clock proves.
+func WithClock(now func() time.Time) Option {
+	return func(writer *Writer) error {
+		if now == nil {
+			return errors.New("canonical writer clock cannot be nil")
+		}
+		writer.now = func() time.Time { return now().UTC() }
+		return nil
+	}
+}
+
 // WithExpectedConfirmationPolicy pins one network to the immutable policy
 // version admitted by its runtime preflight. Every batch, including an empty
 // block/page, verifies that the mutable policy head still selects this exact
@@ -215,10 +230,12 @@ func (w *Writer) PersistConflict(ctx context.Context, conflict *ContentConflictE
 		ObservedContentHash:  append([]byte(nil), conflict.ObservedContentHash[:]...),
 		Status:               models.ChainIngestConflictStatusOpen,
 		Details:              datatypes.JSON(details),
-		DetectedAt:           w.now(),
 	}
+	// detected_at is left to its column default so the database clock stamps
+	// it, as it does the sibling columns; a Go-stamped time compared to
+	// clock_timestamp() is the two-clock bug.
 	return w.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		Omit(clause.Associations).Create(&record).Error
+		Omit(clause.Associations, "detected_at").Create(&record).Error
 }
 
 type preparedBatch struct {
@@ -240,9 +257,9 @@ func (w *Writer) prepare(batch Batch) (preparedBatch, error) {
 	if batch.Source == models.ChainEventSourceIndexer && batch.Status != models.ChainEventStatusObserved {
 		return preparedBatch{}, fmt.Errorf("%w: an indexer cannot assert canonical event status", ErrInvalidBatch)
 	}
-	if batch.ObservedAt.IsZero() {
-		batch.ObservedAt = w.now().Truncate(time.Microsecond)
-	} else {
+	// An unset ObservedAt is stamped by writePrepared from the database clock,
+	// inside the writing transaction.
+	if !batch.ObservedAt.IsZero() {
 		batch.ObservedAt = batch.ObservedAt.UTC().Truncate(time.Microsecond)
 	}
 	meta, err := canonicalObject(batch.ObservationMeta)
@@ -455,6 +472,17 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	}
 	if len(batch.Transactions) == 0 {
 		return Result{}, nil
+	}
+	if batch.ObservedAt.IsZero() {
+		// Unset means "now", and now is the database's: the observation
+		// columns' siblings default to its clock, and a Go-stamped time
+		// compared to clock_timestamp() is the two-clock bug. Read once, inside
+		// the transaction, so every observation in the batch carries one instant.
+		var now time.Time
+		if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+			return Result{}, fmt.Errorf("read database clock: %w", err)
+		}
+		batch.ObservedAt = now.UTC().Truncate(time.Microsecond)
 	}
 
 	var result Result

@@ -114,8 +114,14 @@ func recordTaskStarted(ctx context.Context, task Task) {
 }
 
 // recordTaskFinished closes this task's cycle with its outcome. A nil taskErr
-// is a success, which also clears the consecutive-failure count that alerting
-// pages on.
+// is a success. Two successes in a row clear the consecutive-failure count
+// that /readyz pages on; one does not, because a lane alternating pass and
+// fail would otherwise never cross the budget while doing half its work.
+//
+// ponytail: "two clean cycles" is the window the existing columns can express
+// without a migration (ck_task_health_consecutive bounds the column by
+// failure_count, so it cannot hold a score); a lane failing one cycle in three
+// is not caught. A ring of recent outcomes would be, if that ever matters.
 func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
 	db := healthDB.Load()
 	if db == nil || !recordsHealth(task) {
@@ -139,7 +145,14 @@ func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
 		       last_success_at = statement_timestamp(),
 		       success_count = success_count + 1,
 		       run_count = greatest(run_count, success_count + failure_count + 1),
-		       consecutive_failures = 0,
+		       -- SET reads the old row, so a newer last_success_at than
+		       -- last_failure_at means the previous cycle also succeeded.
+		       consecutive_failures = CASE
+		           WHEN last_success_at IS NOT NULL
+		            AND (last_failure_at IS NULL OR last_success_at > last_failure_at)
+		           THEN 0
+		           ELSE consecutive_failures
+		       END,
 		       updated_at = statement_timestamp()
 		 WHERE task_name = ?`
 	arguments := []any{task.Name}

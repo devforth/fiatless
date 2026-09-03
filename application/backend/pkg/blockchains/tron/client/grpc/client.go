@@ -20,8 +20,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// callTimeout bounds gRPC calls that don't receive a context from their caller,
-// so a hung node can't block a withdrawal/scan goroutine indefinitely.
+// callTimeout bounds each helper RPC beneath the caller's own deadline, so a
+// hung node can't block a withdrawal/scan goroutine indefinitely.
 const callTimeout = 30 * time.Second
 
 // apiKeyHeader is the gRPC metadata key TronGrid (and compatible authenticated
@@ -103,50 +103,71 @@ func (c *TronClient) Close() error {
 	return c.conn.Close()
 }
 
+// The helpers below build one request and issue one RPC. The ...Context forms
+// derive their per-call timeout from the caller, so a shutdown or a lane
+// deadline reaches the node call. The ctx-less forms open a fresh background
+// context and exist only for their current callers —
+// pkg/blockchains/tron/client/client.go and internal/evmsweep/tron_node.go
+// (which wraps TriggerContract in a goroutine it cannot abort); switch those to
+// the ...Context forms rather than adding new callers here.
+
 func (c *TronClient) Transfer(from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
-	contract := &core_tronpb.TransferContract{
+	return c.TransferContext(context.Background(), from, to, amount)
+}
+
+func (c *TronClient) TransferContext(ctx context.Context, from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return c.client.CreateTransaction2(ctx, &core_tronpb.TransferContract{
 		OwnerAddress: from.Bytes(),
 		ToAddress:    to.Bytes(),
 		Amount:       amount,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	return c.client.CreateTransaction2(ctx, contract)
+	})
 }
 
 func (c *TronClient) TriggerContract(owner, contract *address.TronAddress, data string, feeLimit, callValue int64, tokenId int64) (*api_tronpb.TransactionExtention, error) {
-	dataBytes, _ := hex.DecodeString(data)
+	return c.TriggerContractContext(context.Background(), owner, contract, data, feeLimit, callValue, tokenId)
+}
 
-	contractDetails := &core_tronpb.TriggerSmartContract{
+func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract *address.TronAddress, data string, feeLimit, callValue int64, tokenId int64) (*api_tronpb.TransactionExtention, error) {
+	dataBytes, _ := hex.DecodeString(data)
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return c.client.TriggerContract(ctx, &core_tronpb.TriggerSmartContract{
 		OwnerAddress:    owner.Bytes(),
 		ContractAddress: contract.Bytes(),
 		Data:            dataBytes,
 		CallValue:       callValue,
 		TokenId:         tokenId,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	return c.client.TriggerContract(ctx, contractDetails)
+	})
 }
 
 func (c *TronClient) GetNowBlock() *api_tronpb.BlockExtention {
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	block, err := c.client.GetNowBlock2(ctx, &api_tronpb.EmptyMessage{})
+	block, err := c.GetNowBlockContext(context.Background())
 	if err != nil {
 		return nil
 	}
 	return block
 }
 
-func (c *TronClient) GetBlockByNum(num int64) *api_tronpb.BlockExtention {
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+func (c *TronClient) GetNowBlockContext(ctx context.Context) (*api_tronpb.BlockExtention, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	block, err := c.client.GetBlockByNum2(ctx, &api_tronpb.NumberMessage{Num: num})
+	return c.client.GetNowBlock2(ctx, &api_tronpb.EmptyMessage{})
+}
+
+func (c *TronClient) GetBlockByNum(num int64) *api_tronpb.BlockExtention {
+	block, err := c.GetBlockByNumContext(context.Background(), num)
 	if err != nil {
 		return nil
 	}
 	return block
+}
+
+func (c *TronClient) GetBlockByNumContext(ctx context.Context, num int64) (*api_tronpb.BlockExtention, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return c.client.GetBlockByNum2(ctx, &api_tronpb.NumberMessage{Num: num})
 }
 
 func SignTx(tx *core_tronpb.Transaction, key *ecdsa.PrivateKey) (*core_tronpb.Transaction, error) {

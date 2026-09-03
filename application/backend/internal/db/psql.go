@@ -52,7 +52,7 @@ func Connect(ctx context.Context, dsn string) (*gorm.DB, error) {
 }
 
 func openAndPing(ctx context.Context, dsn string) (*gorm.DB, error) {
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: newLogger()})
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

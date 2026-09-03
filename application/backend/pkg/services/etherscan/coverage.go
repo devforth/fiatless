@@ -58,9 +58,7 @@ func (c *Client) GetBlockByNumber(
 		return BlockIdentity{}, classifyError(action, "NOTOK", envelope.Error.Message)
 	}
 	if envelope.Status != "" && envelope.Status != "1" {
-		var detail string
-		_ = json.Unmarshal(envelope.Result, &detail)
-		return BlockIdentity{}, classifyError(action, envelope.Message, detail)
+		return BlockIdentity{}, notOKError(action, envelope.Message, envelope.Result)
 	}
 	trimmed := strings.TrimSpace(string(envelope.Result))
 	if trimmed == "" || trimmed == "null" {

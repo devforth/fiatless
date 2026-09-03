@@ -140,12 +140,19 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatal("a panicking cycle recorded no message")
 	}
 
-	// A success clears the streak; otherwise a lane that recovered would page
-	// forever.
+	// Two clean cycles in a row clear the streak; one does not, or a lane
+	// alternating pass and fail would never page (see
+	// TestTaskHealthCountsFailuresUntilTwoCleanCycles). A lane that recovered
+	// still stops paging on its second clean cycle.
+	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
+	row, _ = readHealth(t, runtimeDB, lane)
+	if row.State != "succeeded" || row.ConsecutiveFailures != 3 {
+		t.Fatalf("one success after a streak should keep the count: %+v", row)
+	}
 	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	row, _ = readHealth(t, runtimeDB, lane)
 	if row.State != "succeeded" || row.ConsecutiveFailures != 0 {
-		t.Fatalf("a success did not clear the failure streak: %+v", row)
+		t.Fatalf("two clean cycles did not clear the failure streak: %+v", row)
 	}
 
 	// Survives the process. The point of the table is that the first question
