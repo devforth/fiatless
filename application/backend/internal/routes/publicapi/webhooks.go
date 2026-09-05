@@ -7,7 +7,6 @@ import (
 	"fiatless/internal/repositories"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 )
 
 const (
@@ -130,7 +129,7 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	endpointID, err := parseNonzeroUUID(mux.Vars(r)["id"])
+	endpointID, err := parseNonzeroUUID(r.PathValue("id"))
 	if err != nil {
 		return invalidField("id", err)
 	}
@@ -158,7 +157,7 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 	if err := h.requireWebhookSigner(); err != nil {
 		return err
 	}
-	endpointID, err := parseNonzeroUUID(mux.Vars(r)["id"])
+	endpointID, err := parseNonzeroUUID(r.PathValue("id"))
 	if err != nil {
 		return invalidField("id", err)
 	}
@@ -298,7 +297,7 @@ func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) 
 	if err := h.requireWebhookSigner(); err != nil {
 		return err
 	}
-	deliveryID, err := parseNonzeroUUID(mux.Vars(r)["id"])
+	deliveryID, err := parseNonzeroUUID(r.PathValue("id"))
 	if err != nil {
 		return invalidField("id", err)
 	}

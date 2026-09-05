@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 
 	"fiatless/internal/apiauth"
@@ -22,6 +21,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 )
@@ -210,7 +210,7 @@ func TestDurableAPIKeyLifecycleAtTheHTTPBoundary(t *testing.T) {
 // carries, standing in for a deployment that has not migrated yet.
 const bootstrapSecret = "bootstrap-metrics-secret"
 
-func mainnetRouter(t *testing.T, db *gorm.DB) *mux.Router {
+func mainnetRouter(t *testing.T, db *gorm.DB) *routes.Router {
 	t.Helper()
 	digest := sha256.Sum256([]byte(bootstrapSecret))
 	keysJSON := fmt.Sprintf(
@@ -282,7 +282,7 @@ func waitForExpiry(t *testing.T, db *gorm.DB, keyID uuid.UUID) {
 	}
 }
 
-func call(t *testing.T, router *mux.Router, method, path, secret string) (int, *httptest.ResponseRecorder) {
+func call(t *testing.T, router *routes.Router, method, path, secret string) (int, *httptest.ResponseRecorder) {
 	t.Helper()
 	request := httptest.NewRequest(method, path, nil)
 	request.Header.Set("Authorization", "Bearer "+secret)

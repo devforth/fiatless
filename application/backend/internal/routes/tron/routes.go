@@ -11,10 +11,7 @@ import (
 	"fiatless/pkg/utils"
 	"net/http"
 
-	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // walletManager is the subset of *tron.WalletManager the handlers depend on.
@@ -41,12 +38,11 @@ func NewHandler(wallets walletManager, repos *repositories.Repositories, network
 	}
 }
 
-// Register mounts the Tron subrouter on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	s := router.PathPrefix("/api/v1/tron").Subrouter()
-	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
-	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetTronTokens))).Methods("GET")
-	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
+// Register mounts the Tron routes on the given router.
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/tron/main-wallet/address", apperr.Wrap(h.GetMainWalletAddress))
+	router.Handle("GET /api/v1/tron/tokens", apperr.Wrap(h.GetTronTokens))
+	router.Handle("POST /api/v1/tron/validate-address", apperr.Wrap(h.ValidateAddress))
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {
@@ -58,8 +54,11 @@ func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) e
 }
 
 func (h *Handler) GetTronTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.GetTokensRequest)
-	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetTronBlockchainID(h.network), request.IncludeInactive)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
+	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetTronBlockchainID(h.network), includeInactive)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not load tokens", err)
 	}
@@ -67,8 +66,7 @@ func (h *Handler) GetTronTokens(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ValidateAddress(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.ValidateAddressRequest)
-	return routes.RespondValidateAddress(w, request.Payload, func(addr string) error {
+	return routes.RespondValidateAddress(w, r, func(addr string) error {
 		_, err := address.NewTronAddressFromBase58(addr)
 		return err
 	})

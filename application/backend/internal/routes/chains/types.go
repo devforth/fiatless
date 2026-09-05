@@ -6,19 +6,6 @@ import (
 	"github.com/google/uuid"
 )
 
-type GetChainsRequest struct {
-	IncludeInactive bool `in:"query=includeInactive"`
-}
-
-type GetChainRequest struct {
-	ChainID string `in:"path=chain_id"`
-}
-
-type GetChainNetworksRequest struct {
-	ChainID         string `in:"path=chain_id"`
-	IncludeInactive bool   `in:"query=includeInactive"`
-}
-
 type GetChainResponse struct {
 	ID           uuid.UUID  `json:"id"`
 	Code         string     `json:"code"`

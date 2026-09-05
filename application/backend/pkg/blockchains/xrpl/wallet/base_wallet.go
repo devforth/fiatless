@@ -8,7 +8,7 @@ import (
 	"github.com/Peersyst/xrpl-go/keypairs"
 	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
 	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
-	"github.com/tyler-smith/go-bip32"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 
 type BaseXRPLWallet struct {
@@ -38,9 +38,13 @@ func (w *BaseXRPLWallet) SDKWallet() *xrpl_wallet.Wallet {
 	return w.wallet
 }
 
-func FromBip32Key(bip32Key *bip32.Key) *xrpl_wallet.Wallet {
-	privKey := strings.ToUpper(hex.EncodeToString(bip32Key.Key))
-	pubKey := strings.ToUpper(hex.EncodeToString(bip32Key.PublicKey().Key))
+// FromBip32Key builds the SDK wallet from a derived private extended key. Both
+// accessors fail only for a public-only key, which nothing here derives.
+func FromBip32Key(key *hdkeychain.ExtendedKey) *xrpl_wallet.Wallet {
+	priv, _ := key.ECPrivKey()
+	pub, _ := key.ECPubKey()
+	privKey := strings.ToUpper(hex.EncodeToString(priv.Serialize()))
+	pubKey := strings.ToUpper(hex.EncodeToString(pub.SerializeCompressed()))
 	classicAddr, _ := keypairs.DeriveClassicAddress(pubKey)
 	return &xrpl_wallet.Wallet{
 		PrivateKey:     fmt.Sprintf("00%s", privKey),

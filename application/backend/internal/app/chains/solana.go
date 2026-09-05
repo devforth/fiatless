@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
@@ -25,6 +24,7 @@ import (
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	solana_routes "fiatless/internal/routes/solana"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
@@ -639,7 +639,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-func (c *solanaChain) RegisterRoutes(router *mux.Router) {
+func (c *solanaChain) RegisterRoutes(router *routes.Router) {
 	solana_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 

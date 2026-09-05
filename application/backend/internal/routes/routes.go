@@ -7,10 +7,7 @@ import (
 	"fiatless/pkg/utils"
 	"net/http"
 
-	"github.com/ggicci/httpin"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // Handler serves the cross-chain token endpoints. blockchainIDs is the set of
@@ -25,17 +22,19 @@ func NewHandler(repos *repositories.Repositories, blockchainIDs []uuid.UUID) *Ha
 }
 
 // Register mounts the cross-chain token endpoints on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	router.Handle("/api/v1/tokens", alice.New(httpin.NewInput(GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetTokens))).Methods("GET")
-	router.Handle("/api/v1/tokens/{token_id}", alice.New(httpin.NewInput(GetTokenRequest{})).ThenFunc(apperr.Wrap(h.GetToken))).Methods("GET")
+func (h *Handler) Register(router *Router) {
+	router.Handle("GET /api/v1/tokens", apperr.Wrap(h.GetTokens))
+	router.Handle("GET /api/v1/tokens/{token_id}", apperr.Wrap(h.GetToken))
 }
 
 func (h *Handler) GetTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetTokensRequest)
+	includeInactive, err := QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
 	token := &models.Token{}
 	var tokens []models.Token
-	var err error
-	if !request.IncludeInactive {
+	if !includeInactive {
 		tokens, err = h.repos.Token.GetActiveTokensByBlockchains(r.Context(), token, h.blockchainIDs)
 	} else {
 		tokens, err = h.repos.Token.GetTokensByBlockchains(r.Context(), token, h.blockchainIDs)
@@ -48,8 +47,7 @@ func (h *Handler) GetTokens(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetToken(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetTokenRequest)
-	tokenID, err := uuid.Parse(request.TokenID)
+	tokenID, err := uuid.Parse(r.PathValue("token_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid token ID", err)
 	}

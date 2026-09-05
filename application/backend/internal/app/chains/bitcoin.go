@@ -11,7 +11,6 @@ import (
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 
 	"fiatless/internal/bitcoinoutbound"
 	"fiatless/internal/bitcoinutxo"
@@ -26,6 +25,7 @@ import (
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	bitcoin_routes "fiatless/internal/routes/bitcoin"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
@@ -177,7 +177,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-func (c *bitcoinChain) RegisterRoutes(router *mux.Router) {
+func (c *bitcoinChain) RegisterRoutes(router *routes.Router) {
 	bitcoin_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 

@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
-	"github.com/gorilla/mux"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	schemahead "fiatless"
 	"fiatless/internal/app"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 )
@@ -307,7 +307,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 
 	t.Run("a process with no scheduler fails closed", func(t *testing.T) {
 		runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
-		router := mux.NewRouter()
+		router := routes.NewRouter()
 		registerHealthRoutes(router, newReadinessProbe(&app.App{
 			Repositories: repositories.NewRepositories(runtimeDB),
 		}))
@@ -459,7 +459,7 @@ func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, 
 // readinessFixture schedules one recurring task through the real
 // tasks.Schedule path, runs it to a first success, and returns a router whose
 // /readyz is wired exactly as NewRouter wires it.
-func readinessFixture(t *testing.T, runtimeDB *gorm.DB) (*mux.Router, gocron.Scheduler) {
+func readinessFixture(t *testing.T, runtimeDB *gorm.DB) (*routes.Router, gocron.Scheduler) {
 	t.Helper()
 
 	tasks.UseHeartbeats(runtimeDB)
@@ -490,7 +490,7 @@ func readinessFixture(t *testing.T, runtimeDB *gorm.DB) (*mux.Router, gocron.Sch
 		Repositories: repositories.NewRepositories(runtimeDB),
 		Scheduler:    scheduler,
 	}
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	registerHealthRoutes(router, newReadinessProbe(a))
 	return router, scheduler
 }
@@ -525,7 +525,7 @@ func waitForConsecutiveFailures(t *testing.T, db *gorm.DB, name string, want int
 	t.Fatalf("task %s never reached %d consecutive failures", name, want)
 }
 
-func getReadiness(t *testing.T, router *mux.Router) (readinessReport, int) {
+func getReadiness(t *testing.T, router *routes.Router) (readinessReport, int) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -533,7 +533,7 @@ func getReadiness(t *testing.T, router *mux.Router) (readinessReport, int) {
 }
 
 // reportBody is the raw response an unauthenticated caller receives.
-func reportBody(t *testing.T, router *mux.Router) string {
+func reportBody(t *testing.T, router *routes.Router) string {
 	t.Helper()
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))

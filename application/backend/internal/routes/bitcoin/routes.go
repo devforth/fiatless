@@ -12,9 +12,6 @@ import (
 	"fiatless/pkg/utils"
 	"net/http"
 
-	"github.com/ggicci/httpin"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 	"github.com/shopspring/decimal"
 )
 
@@ -36,13 +33,12 @@ func NewHandler(wallets walletManager, repos *repositories.Repositories, network
 	return &Handler{wallets: wallets, repos: repos, network: network}
 }
 
-// Register mounts the Bitcoin subrouter on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	s := router.PathPrefix("/api/v1/bitcoin").Subrouter()
-	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetBitcoinTokens))).Methods("GET")
-	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
-	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
+// Register mounts the Bitcoin routes on the given router.
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/bitcoin/{address}/balance", apperr.Wrap(h.GetBalance))
+	router.Handle("GET /api/v1/bitcoin/tokens", apperr.Wrap(h.GetBitcoinTokens))
+	router.Handle("GET /api/v1/bitcoin/main-wallet/address", apperr.Wrap(h.GetMainWalletAddress))
+	router.Handle("POST /api/v1/bitcoin/validate-address", apperr.Wrap(h.ValidateAddress))
 }
 
 func (h *Handler) getBalance(ctx context.Context, address *address.BitcoinAddress) (*decimal.Decimal, error) {
@@ -55,9 +51,7 @@ func (h *Handler) getBalance(ctx context.Context, address *address.BitcoinAddres
 }
 
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetBalanceRequest)
-
-	bitcoinAddress, err := address.NewBitcoinAddressFromString(request.Address, h.network)
+	bitcoinAddress, err := address.NewBitcoinAddressFromString(r.PathValue("address"), h.network)
 	if err != nil {
 		return apperr.E(apperr.Invalid, "invalid bitcoin address", err)
 	}
@@ -81,8 +75,11 @@ func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) e
 }
 
 func (h *Handler) GetBitcoinTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.GetTokensRequest)
-	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetBitcoinBlockchainID(h.network), request.IncludeInactive)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
+	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetBitcoinBlockchainID(h.network), includeInactive)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list tokens", err)
 	}
@@ -90,8 +87,7 @@ func (h *Handler) GetBitcoinTokens(w http.ResponseWriter, r *http.Request) error
 }
 
 func (h *Handler) ValidateAddress(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.ValidateAddressRequest)
-	return routes.RespondValidateAddress(w, request.Payload, func(addr string) error {
+	return routes.RespondValidateAddress(w, r, func(addr string) error {
 		_, err := address.NewBitcoinAddressFromString(addr, h.network)
 		return err
 	})

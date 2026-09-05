@@ -5,22 +5,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-type GetBalanceRequest struct {
-	ChainID      int64  `in:"path=chain_id"`
-	Address      string `in:"path=address"`
-	IncludeERC20 bool   `in:"query=include_erc20"`
-	IncludeETH   bool   `in:"query=include_eth"`
-}
-
-type GetTokensRequest struct {
-	ChainID         int64 `in:"path=chain_id"`
-	IncludeInactive bool  `in:"query=includeInactive"`
-}
-
-type GetMainWalletAddressRequest struct {
-	ChainID int64 `in:"path=chain_id"`
-}
-
 type ERC20Balance struct {
 	TokenID uuid.UUID       `json:"token_id"`
 	Balance decimal.Decimal `json:"balance"`

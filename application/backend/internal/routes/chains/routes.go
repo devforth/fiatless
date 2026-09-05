@@ -6,12 +6,10 @@ import (
 	"fiatless/internal/apperr"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
-	"github.com/ggicci/httpin"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // Handler serves the logical-chain endpoints: the chain family identity and its
@@ -26,10 +24,10 @@ func NewHandler(repos *repositories.Repositories) *Handler {
 }
 
 // Register mounts the chain endpoints on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	router.Handle("/api/v1/chains", alice.New(httpin.NewInput(GetChainsRequest{})).ThenFunc(apperr.Wrap(h.GetChains))).Methods("GET")
-	router.Handle("/api/v1/chains/{chain_id}", alice.New(httpin.NewInput(GetChainRequest{})).ThenFunc(apperr.Wrap(h.GetChain))).Methods("GET")
-	router.Handle("/api/v1/chains/{chain_id}/networks", alice.New(httpin.NewInput(GetChainNetworksRequest{})).ThenFunc(apperr.Wrap(h.GetChainNetworks))).Methods("GET")
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/chains", apperr.Wrap(h.GetChains))
+	router.Handle("GET /api/v1/chains/{chain_id}", apperr.Wrap(h.GetChain))
+	router.Handle("GET /api/v1/chains/{chain_id}/networks", apperr.Wrap(h.GetChainNetworks))
 }
 
 func toChainResponse(c models.Chain) GetChainResponse {
@@ -57,9 +55,12 @@ func toNetworkResponse(b models.Blockchain, chainActive bool) GetNetworkResponse
 }
 
 func (h *Handler) GetChains(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetChainsRequest)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
 	filter := &models.Chain{}
-	if !request.IncludeInactive {
+	if !includeInactive {
 		filter.IsActive = true
 	}
 	chainRows, err := h.repos.Chain.GetChains(r.Context(), filter)
@@ -74,8 +75,7 @@ func (h *Handler) GetChains(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetChain(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetChainRequest)
-	chainID, err := uuid.Parse(request.ChainID)
+	chainID, err := uuid.Parse(r.PathValue("chain_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid chain ID", err)
 	}
@@ -89,8 +89,11 @@ func (h *Handler) GetChain(w http.ResponseWriter, r *http.Request) error {
 // GetChainNetworks returns the chain's concrete networks (active-only unless
 // includeInactive).
 func (h *Handler) GetChainNetworks(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetChainNetworksRequest)
-	chainID, err := uuid.Parse(request.ChainID)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
+	chainID, err := uuid.Parse(r.PathValue("chain_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid chain ID", err)
 	}
@@ -99,7 +102,7 @@ func (h *Handler) GetChainNetworks(w http.ResponseWriter, r *http.Request) error
 		return apperr.E(apperr.NotFound, "Chain not found", err)
 	}
 	resp := GetNetworksResponse{}
-	if !request.IncludeInactive && !chain.IsActive {
+	if !includeInactive && !chain.IsActive {
 		return utils.RespondWithJSON(w, http.StatusOK, resp)
 	}
 	for _, b := range chain.Networks {

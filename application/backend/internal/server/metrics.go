@@ -10,8 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
+
+	"fiatless/internal/routes"
 )
 
 // The metrics endpoint answers one question: is money stuck? Every series below
@@ -51,8 +52,8 @@ func newMetricsCollector(db *gorm.DB) *metricsCollector {
 	return &metricsCollector{db: db, now: time.Now}
 }
 
-func registerMetricsRoute(router *mux.Router, collector *metricsCollector) {
-	router.HandleFunc("/api/v1/metrics", func(w http.ResponseWriter, r *http.Request) {
+func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
+	router.HandleFunc("GET /api/v1/metrics", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), metricsTimeout)
 		defer cancel()
 
@@ -68,7 +69,7 @@ func registerMetricsRoute(router *mux.Router, collector *metricsCollector) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
-	}).Methods(http.MethodGet)
+	})
 }
 
 func (c *metricsCollector) render(ctx context.Context) (string, error) {

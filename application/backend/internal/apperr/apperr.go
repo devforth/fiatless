@@ -16,8 +16,6 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/reqctx"
 	"fiatless/pkg/utils"
-
-	"github.com/ggicci/httpin/core"
 )
 
 // Kind classifies an error for transport mapping.
@@ -125,30 +123,4 @@ func Wrap(h APIHandler) http.HandlerFunc {
 		}
 		utils.RespondWithError(w, status, public, reqID)
 	}
-}
-
-// HandleHTTPInError is the custom httpin error handler, registered globally via
-// core.RegisterErrorHandler. httpin runs request decoding/validation BEFORE the
-// Wrap adapter, so without this it would emit its own 422/500 bodies and the API
-// would have multiple error shapes. This routes decode failures through the same
-// shared body, logs the internal cause, and never leaks raw parser strings.
-func HandleHTTPInError(w http.ResponseWriter, r *http.Request, err error) {
-	reqID := reqctx.RequestID(r.Context())
-
-	status := http.StatusBadRequest
-	public := "invalid request"
-	var ife *core.InvalidFieldError
-	if errors.As(err, &ife) && ife.Field != "" {
-		// The field name is safe to surface; the underlying cause is not.
-		public = "invalid request field: " + ife.Field
-	}
-
-	applog.L().Warn("request decode failed",
-		slog.String("request_id", reqID),
-		slog.String("method", r.Method),
-		slog.String("path", r.URL.Path),
-		slog.Int("status", status),
-		slog.Any("err", err),
-	)
-	utils.RespondWithError(w, status, public, reqID)
 }

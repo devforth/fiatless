@@ -14,6 +14,7 @@ import (
 	appchains "fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/models"
+	"fiatless/internal/routes"
 	bitcoinroutes "fiatless/internal/routes/bitcoin"
 	ethereumroutes "fiatless/internal/routes/ethereum"
 	"fiatless/internal/routes/publicapi"
@@ -22,7 +23,6 @@ import (
 	xrplroutes "fiatless/internal/routes/xrpl"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 )
 
 func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
@@ -39,28 +39,16 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	}, config.WebhookConfig{}))
 	seen := make(map[routePolicyKey]int)
 
-	err := router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
-		path, err := route.GetPathTemplate()
-		if err != nil || !strings.HasPrefix(path, "/api/v1") {
-			return nil
+	for _, pattern := range router.Patterns {
+		method, path, _ := strings.Cut(pattern, " ")
+		if !strings.HasPrefix(path, "/api/v1") {
+			continue
 		}
-		methods, err := route.GetMethods()
-		if err != nil {
-			// Prefix/subrouter nodes have no methods; only leaf route methods are
-			// part of the externally callable API surface.
-			return nil
+		key := routePolicyKey{method: method, path: path}
+		if _, ok := apiRoutePolicies[key]; !ok {
+			t.Fatalf("registered route has no policy: %s %s", method, path)
 		}
-		for _, method := range methods {
-			key := routePolicyKey{method: method, path: path}
-			if _, ok := apiRoutePolicies[key]; !ok {
-				return fmt.Errorf("registered route has no policy: %s %s", method, path)
-			}
-			seen[key]++
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		seen[key]++
 	}
 
 	// 51 after the five chain-specific /withdraw routes were removed: the
@@ -300,10 +288,10 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 
 type mainnetPublicRouteFixture struct{}
 
-func (mainnetPublicRouteFixture) Register(router *mux.Router) {
-	router.HandleFunc("/api/v1/networks", func(response http.ResponseWriter, _ *http.Request) {
+func (mainnetPublicRouteFixture) Register(router *routes.Router) {
+	router.HandleFunc("GET /api/v1/networks", func(response http.ResponseWriter, _ *http.Request) {
 		response.WriteHeader(http.StatusNoContent)
-	}).Methods(http.MethodGet)
+	})
 }
 
 // allRouteFixtureChain mounts the real route registrars with inert dependencies.
@@ -318,7 +306,7 @@ func (allRouteFixtureChain) BlockchainIDs() []uuid.UUID         { return nil }
 func (allRouteFixtureChain) Init(appchains.Deps) (bool, error) {
 	return true, nil
 }
-func (allRouteFixtureChain) RegisterRoutes(router *mux.Router) {
+func (allRouteFixtureChain) RegisterRoutes(router *routes.Router) {
 	bitcoinroutes.NewHandler(nil, nil, models.BitcoinNetwork("")).Register(router)
 	ethereumroutes.NewHandler(nil, nil, nil).Register(router)
 	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil).Register(router)

@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	"fiatless/internal/reqctx"
-
-	"github.com/ggicci/httpin/core"
 )
 
 // TestKindStatus asserts every Kind maps to its intended HTTP status, and that
@@ -89,8 +87,7 @@ func TestWrapMapsEachKindToItsStatus(t *testing.T) {
 	}
 }
 
-// TestWrapNeverLeaksTheInternalCause is the leak test: HandleHTTPInError's and
-// Wrap's whole reason to exist is that Public reaches the client and err does
+// TestWrapNeverLeaksTheInternalCause is the leak test: Wrap's whole reason to exist is that Public reaches the client and err does
 // not. A body that happened to contain the cause text would defeat that
 // design even though the status code and top-level shape looked correct.
 func TestWrapNeverLeaksTheInternalCause(t *testing.T) {
@@ -189,80 +186,5 @@ func TestWrapDoesNotDoubleRespondAfterHeadersSent(t *testing.T) {
 	}
 	if rec.Body.String() != "partial" {
 		t.Fatalf("body = %q, want %q (no second response should have been appended)", rec.Body.String(), "partial")
-	}
-}
-
-// TestHandleHTTPInErrorSurfacesFieldNameNotCause exercises the one case
-// HandleHTTPInError treats as safe to surface (the field name) and confirms
-// the underlying parser detail -- which can contain the raw input value or
-// internal type information -- never reaches the body alongside it.
-func TestHandleHTTPInErrorSurfacesFieldNameNotCause(t *testing.T) {
-	fieldErr := &core.InvalidFieldError{
-		Field:        "amount",
-		ErrorMessage: "strconv.ParseInt: parsing \"not-a-number\": invalid syntax (raw input leaked here)",
-	}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req = req.WithContext(reqctx.WithRequestID(req.Context(), "req-field-1"))
-	rec := httptest.NewRecorder()
-
-	HandleHTTPInError(rec, req, fieldErr)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
-	body := rec.Body.String()
-	if strings.Contains(body, "raw input leaked here") || strings.Contains(body, "strconv.ParseInt") {
-		t.Fatalf("response body leaked the parser's internal error: %s", body)
-	}
-	var decoded struct {
-		Error     string `json:"error"`
-		RequestID string `json:"request_id"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
-		t.Fatalf("decode response body: %v (body=%s)", err, body)
-	}
-	if decoded.Error != "invalid request field: amount" {
-		t.Fatalf("error field = %q, want %q", decoded.Error, "invalid request field: amount")
-	}
-	if decoded.RequestID != "req-field-1" {
-		t.Fatalf("request_id field = %q, want %q", decoded.RequestID, "req-field-1")
-	}
-}
-
-// TestHandleHTTPInErrorGenericWhenNoFieldName covers both misses in the type
-// switch: a decode failure that is not an *core.InvalidFieldError at all, and
-// one whose Field is empty (httpin can construct these without a resolved
-// field). Both must fall back to the generic message rather than surfacing
-// whatever the error happened to stringify to.
-func TestHandleHTTPInErrorGenericWhenNoFieldName(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-	}{
-		{"not an InvalidFieldError", errors.New("malformed JSON body: unexpected token")},
-		{"InvalidFieldError with no field resolved", &core.InvalidFieldError{ErrorMessage: "some internal detail"}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			HandleHTTPInError(rec, httptest.NewRequest(http.MethodGet, "/", nil), test.err)
-
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-			}
-			body := rec.Body.String()
-			if strings.Contains(body, "internal detail") || strings.Contains(body, "unexpected token") {
-				t.Fatalf("response body leaked the underlying error: %s", body)
-			}
-			var decoded struct {
-				Error string `json:"error"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
-				t.Fatalf("decode response body: %v (body=%s)", err, body)
-			}
-			if decoded.Error != "invalid request" {
-				t.Fatalf("error field = %q, want %q", decoded.Error, "invalid request")
-			}
-		})
 	}
 }

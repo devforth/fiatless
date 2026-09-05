@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gorilla/mux"
+	"fiatless/internal/routes"
 )
 
 func decodeReadiness(t *testing.T, response *httptest.ResponseRecorder) readinessReport {
@@ -22,7 +22,7 @@ func decodeReadiness(t *testing.T, response *httptest.ResponseRecorder) readines
 
 func TestHealthRoutes(t *testing.T) {
 	var readinessCalls int
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	registerHealthRoutes(router, func(context.Context) readinessReport {
 		readinessCalls++
 		return readinessReport{Status: readinessReady, Checks: []readinessCheckResult{
@@ -117,7 +117,7 @@ func TestReadinessDistinguishesStartingFromDegraded(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			router := mux.NewRouter()
+			router := routes.NewRouter()
 			registerHealthRoutes(router, test.check)
 			response := httptest.NewRecorder()
 

@@ -26,6 +26,7 @@ import (
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/models"
 	"fiatless/internal/reqctx"
+	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 	"fiatless/internal/walletallocation"
@@ -35,7 +36,6 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -705,7 +705,7 @@ func assertLifecyclePublicReadModel(
 ) {
 	t.Helper()
 	store := newExternalStore(t, db, network.blockchainID)
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	publicapi.NewHandler(store, config.APICursorConfig{
 		KeyID:   "test-v1",
 		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",

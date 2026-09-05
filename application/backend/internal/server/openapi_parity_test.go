@@ -17,7 +17,6 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/routes/publicapi"
 
-	"github.com/gorilla/mux"
 	"gopkg.in/yaml.v3"
 )
 
@@ -160,25 +159,16 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 	}, config.WebhookConfig{}))
 
 	operations := make(map[string]string)
-	if err := router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
-		path, err := route.GetPathTemplate()
-		if err != nil || !strings.HasPrefix(path, "/api/v1") {
-			return nil
+	for _, pattern := range router.Patterns {
+		method, path, _ := strings.Cut(pattern, " ")
+		if !strings.HasPrefix(path, "/api/v1") {
+			continue
 		}
-		methods, err := route.GetMethods()
-		if err != nil {
-			return nil
+		scopes, ok := requiredScopes(method, path)
+		if !ok {
+			t.Fatalf("registered route has no authorization policy: %s %s", method, path)
 		}
-		for _, method := range methods {
-			scopes, ok := requiredScopes(method, path)
-			if !ok {
-				return fmt.Errorf("registered route has no authorization policy: %s %s", method, path)
-			}
-			operations[method+" "+path] = joinScopes(scopes)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+		operations[method+" "+path] = joinScopes(scopes)
 	}
 	if len(operations) == 0 {
 		t.Fatal("walked no /api/v1 routes; the parity comparison would be vacuous")

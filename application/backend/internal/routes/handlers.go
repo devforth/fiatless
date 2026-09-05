@@ -62,9 +62,13 @@ func RespondMainWalletAddress(w http.ResponseWriter, address string) error {
 }
 
 // RespondValidateAddress is the shared body of POST /{chain}/validate-address:
-// it runs the chain-specific parse func and returns the standard valid/invalid
-// result. A nil parse error means the address is valid.
-func RespondValidateAddress(w http.ResponseWriter, body *ValidateAddressRequestBody, parse func(string) error) error {
+// decode the body, run the chain-specific parse func and return the standard
+// valid/invalid result. A nil parse error means the address is valid.
+func RespondValidateAddress(w http.ResponseWriter, r *http.Request, parse func(string) error) error {
+	var body *ValidateAddressRequestBody
+	if err := DecodeJSON(r, &body); err != nil {
+		return err
+	}
 	if body == nil {
 		return apperr.E(apperr.Invalid, "request body is required", nil)
 	}

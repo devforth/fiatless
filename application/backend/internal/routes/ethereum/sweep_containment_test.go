@@ -5,11 +5,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gorilla/mux"
+	"fiatless/internal/routes"
 )
 
 func TestRegisterDoesNotExposeLegacyEVMSweeping(t *testing.T) {
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	NewHandler(nil, nil, nil).Register(router)
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/ethereum/1/start-sweeping", nil)

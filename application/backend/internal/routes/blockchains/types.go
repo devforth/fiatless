@@ -2,9 +2,6 @@ package blockchains
 
 import "fiatless/pkg/blockchains/evm/chainsource"
 
-type GetAvailableEVMChainsRequest struct {
-}
-
 type GetAvailableEVMChainsResponse struct {
 	Chains []chainsource.EVMChain `json:"chains"`
 }
@@ -22,10 +19,6 @@ type CreateEVMChainRequestBody struct {
 	SignerProfile  string `json:"signer_profile"`
 	NodeProfile    string `json:"node_profile"`
 	IndexerProfile string `json:"indexer_profile"`
-}
-
-type CreateEVMChainRequest struct {
-	Payload *CreateEVMChainRequestBody `in:"body=json"`
 }
 
 type CreateEVMChainResponse struct {

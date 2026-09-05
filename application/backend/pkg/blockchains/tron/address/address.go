@@ -11,7 +11,6 @@ import (
 
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/ethereum/go-ethereum/crypto"
-	"golang.org/x/crypto/sha3"
 )
 
 type TronAddress struct {
@@ -58,17 +57,11 @@ func NewTronAddressFromBytes(address []byte) (*TronAddress, error) {
 }
 
 func NewTronAddressFromPrivateKey(privateKey *ecdsa.PrivateKey) (*TronAddress, error) {
-	pubKeyBytes := crypto.FromECDSAPub(&privateKey.PublicKey)
-
-	pubKeyBytes = pubKeyBytes[1:]
-
-	hash := sha3.NewLegacyKeccak256()
-	hash.Write(pubKeyBytes)
-	pubHash := hash.Sum(nil)
-
-	tronAddress := append([]byte{0x41}, pubHash[len(pubHash)-20:]...)
+	// The same 20 bytes as the Ethereum address: keccak256 of the uncompressed
+	// public key, last 20 bytes, behind Tron's 0x41 prefix.
+	evmAddress := crypto.PubkeyToAddress(privateKey.PublicKey)
 	return &TronAddress{
-		raw: tronAddress,
+		raw: append([]byte{0x41}, evmAddress.Bytes()...),
 	}, nil
 }
 

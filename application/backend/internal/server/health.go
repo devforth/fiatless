@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gorilla/mux"
+	"fiatless/internal/routes"
 )
 
 // readinessTimeout bounds the probe. It reads four small queries; anything
@@ -18,15 +18,15 @@ const readinessTimeout = 3 * time.Second
 // an operator and an alert each need to tell them apart. See readiness.go.
 type readinessCheck func(context.Context) readinessReport
 
-func registerHealthRoutes(router *mux.Router, ready readinessCheck) {
-	router.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) {
+func registerHealthRoutes(router *routes.Router, ready readinessCheck) {
+	router.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) {
 		// Liveness must never consult a dependency. A process that is running
 		// but cannot reach its database needs its traffic removed, not its
 		// container killed and its in-flight withdrawals abandoned.
 		writeHealthResponse(w, http.StatusOK, "ok\n")
-	}).Methods(http.MethodGet)
+	})
 
-	router.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+	router.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 		defer cancel()
 
@@ -41,7 +41,7 @@ func registerHealthRoutes(router *mux.Router, ready readinessCheck) {
 			status = http.StatusServiceUnavailable
 		}
 		writeReadinessResponse(w, status, report)
-	}).Methods(http.MethodGet)
+	})
 }
 
 func writeReadinessResponse(w http.ResponseWriter, status int, report readinessReport) {

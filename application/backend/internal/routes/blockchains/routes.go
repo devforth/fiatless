@@ -18,14 +18,12 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/pkg/blockchains/ethereum/utils/client"
 	"fiatless/pkg/blockchains/evm/chainsource"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 
-	"github.com/ggicci/httpin"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -52,9 +50,9 @@ func NewHandler(repos *repositories.Repositories, profiles *runtimeconfig.Dynami
 	}
 }
 
-func (h *Handler) Register(router *mux.Router) {
-	router.Handle("/api/v1/blockchains/evm/available", alice.New(httpin.NewInput(GetAvailableEVMChainsRequest{})).ThenFunc(apperr.Wrap(h.GetAvailableEVMChains))).Methods("GET")
-	router.Handle("/api/v1/blockchains", alice.New(httpin.NewInput(CreateEVMChainRequest{})).ThenFunc(apperr.Wrap(h.CreateEVMChain))).Methods("POST")
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/blockchains/evm/available", apperr.Wrap(h.GetAvailableEVMChains))
+	router.Handle("POST /api/v1/blockchains", apperr.Wrap(h.CreateEVMChain))
 }
 
 func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) error {
@@ -71,20 +69,23 @@ func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) 
 // The running process does not hot-load it, so success is explicitly pending a
 // validated restart.
 func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
-	request, ok := r.Context().Value(httpin.Input).(*CreateEVMChainRequest)
-	if !ok || request == nil || request.Payload == nil {
+	var payload *CreateEVMChainRequestBody
+	if err := routes.DecodeJSON(r, &payload); err != nil {
+		return err
+	}
+	if payload == nil {
 		return apperr.E(apperr.Invalid, "Invalid request body", nil)
 	}
 	if h == nil || h.repos == nil || h.repos.DB == nil {
 		return apperr.E(apperr.Internal, "Dynamic EVM configuration store is unavailable", nil)
 	}
-	prepared, err := prepareDynamicEVMCreate(*request.Payload, h.profiles)
+	prepared, err := prepareDynamicEVMCreate(*payload, h.profiles)
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration", err)
 	}
 	preflightCtx, cancel := context.WithTimeout(r.Context(), h.admissionTimeout)
 	defer cancel()
-	if err := verifyDynamicEVMNode(preflightCtx, prepared.node, request.Payload.ChainID); err != nil {
+	if err := verifyDynamicEVMNode(preflightCtx, prepared.node, payload.ChainID); err != nil {
 		return apperr.E(apperr.Invalid, "Dynamic EVM node preflight failed", err)
 	}
 	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared); err != nil {

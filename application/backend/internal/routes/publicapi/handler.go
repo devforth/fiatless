@@ -17,11 +17,11 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/internal/webhooks"
 	"fiatless/internal/withdrawaldestination"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 )
 
 const (
@@ -102,26 +102,26 @@ func NewHandler(
 
 // Register mounts only the chain-neutral public contract. Authorization and
 // scopes remain the outer server middleware's responsibility.
-func (h *Handler) Register(router *mux.Router) {
-	router.Handle("/api/v1/networks", adaptError(h.ListNetworks)).Methods(http.MethodGet)
-	router.Handle("/api/v1/assets", adaptError(h.ListAssets)).Methods(http.MethodGet)
-	router.Handle("/api/v1/wallets", adaptError(h.CreateWallet)).Methods(http.MethodPost)
-	router.Handle("/api/v1/wallets", adaptError(h.ListWallets)).Methods(http.MethodGet)
-	router.Handle("/api/v1/wallets/{id}", adaptError(h.GetWallet)).Methods(http.MethodGet)
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/networks", adaptError(h.ListNetworks))
+	router.Handle("GET /api/v1/assets", adaptError(h.ListAssets))
+	router.Handle("POST /api/v1/wallets", adaptError(h.CreateWallet))
+	router.Handle("GET /api/v1/wallets", adaptError(h.ListWallets))
+	router.Handle("GET /api/v1/wallets/{id}", adaptError(h.GetWallet))
 	// Balances are project scoped, and the resource says so. The removed
 	// /wallets/{id}/balances read the same project numbers behind a wallet
 	// path, which promised a per-wallet balance the ledger cannot produce.
-	router.Handle("/api/v1/balances", adaptError(h.ListBalances)).Methods(http.MethodGet)
-	router.Handle("/api/v1/transactions", adaptError(h.ListTransactions)).Methods(http.MethodGet)
-	router.Handle("/api/v1/transactions/{id}", adaptError(h.GetTransaction)).Methods(http.MethodGet)
-	router.Handle("/api/v1/withdrawals", adaptError(h.CreateWithdrawal)).Methods(http.MethodPost)
-	router.Handle("/api/v1/withdrawals/{id}", adaptError(h.GetWithdrawal)).Methods(http.MethodGet)
-	router.Handle("/api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint)).Methods(http.MethodPost)
-	router.Handle("/api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints)).Methods(http.MethodGet)
-	router.Handle("/api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint)).Methods(http.MethodPost)
-	router.Handle("/api/v1/webhook-endpoints/{id}/rotate-secret", adaptError(h.RotateWebhookEndpointSecret)).Methods(http.MethodPost)
-	router.Handle("/api/v1/webhook-deliveries", adaptError(h.ListWebhookDeliveries)).Methods(http.MethodGet)
-	router.Handle("/api/v1/webhook-deliveries/{id}/replay", adaptError(h.ReplayWebhookDelivery)).Methods(http.MethodPost)
+	router.Handle("GET /api/v1/balances", adaptError(h.ListBalances))
+	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
+	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
+	router.Handle("POST /api/v1/withdrawals", adaptError(h.CreateWithdrawal))
+	router.Handle("GET /api/v1/withdrawals/{id}", adaptError(h.GetWithdrawal))
+	router.Handle("POST /api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint))
+	router.Handle("GET /api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints))
+	router.Handle("POST /api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint))
+	router.Handle("POST /api/v1/webhook-endpoints/{id}/rotate-secret", adaptError(h.RotateWebhookEndpointSecret))
+	router.Handle("GET /api/v1/webhook-deliveries", adaptError(h.ListWebhookDeliveries))
+	router.Handle("POST /api/v1/webhook-deliveries/{id}/replay", adaptError(h.ReplayWebhookDelivery))
 }
 
 func (h *Handler) ListNetworks(w http.ResponseWriter, r *http.Request) error {
@@ -675,7 +675,7 @@ func newPageEnvelope[T any](data []T, nextCursor *string) pageEnvelope[T] {
 }
 
 func pathID(r *http.Request) (uuid.UUID, error) {
-	id, err := parseNonzeroUUID(mux.Vars(r)["id"])
+	id, err := parseNonzeroUUID(r.PathValue("id"))
 	if err != nil {
 		return uuid.Nil, invalidField("id", err)
 	}

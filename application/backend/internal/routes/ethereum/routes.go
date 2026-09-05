@@ -12,10 +12,7 @@ import (
 	"fiatless/pkg/utils"
 	"net/http"
 
-	"github.com/ggicci/httpin"
 	"github.com/go-co-op/gocron/v2"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // evmRegistry is the subset of *registry.Registry the handlers depend on:
@@ -37,13 +34,16 @@ func NewHandler(reg evmRegistry, repos *repositories.Repositories, scheduler goc
 	return &Handler{registry: reg, repos: repos, scheduler: scheduler}
 }
 
-// Register mounts the EVM subrouter (keyed by chain_id) on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	s := router.PathPrefix("/api/v1/ethereum/{chain_id}").Subrouter()
-	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/tokens", alice.New(httpin.NewInput(GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetEthereumTokens))).Methods("GET")
-	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
-	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
+// Register mounts the EVM routes (keyed by chain_id) on the given router.
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/ethereum/{chain_id}/{address}/balance", apperr.Wrap(h.GetBalance))
+	router.Handle("GET /api/v1/ethereum/{chain_id}/tokens", apperr.Wrap(h.GetEthereumTokens))
+	router.Handle("GET /api/v1/ethereum/{chain_id}/main-wallet/address", apperr.Wrap(h.GetMainWalletAddress))
+	router.Handle("POST /api/v1/ethereum/{chain_id}/validate-address", apperr.Wrap(h.ValidateAddress))
+}
+
+func chainID(r *http.Request) (int64, error) {
+	return routes.PathInt64(r, "chain_id", "ChainID")
 }
 
 func (h *Handler) getBalance(ctx context.Context, manager registry.EVMWalletManager, addrs *address.EthereumAddress, includeERC20 bool, includeETH bool) (*GetBalanceResponse, error) {
@@ -98,19 +98,30 @@ func (h *Handler) getBalance(ctx context.Context, manager registry.EVMWalletMana
 }
 
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetBalanceRequest)
+	chain, err := chainID(r)
+	if err != nil {
+		return err
+	}
+	includeERC20, err := routes.QueryBool(r, "include_erc20", "IncludeERC20")
+	if err != nil {
+		return err
+	}
+	includeETH, err := routes.QueryBool(r, "include_eth", "IncludeETH")
+	if err != nil {
+		return err
+	}
 
-	manager, err := h.registry.GetEVMManager(request.ChainID)
+	manager, err := h.registry.GetEVMManager(chain)
 	if err != nil {
 		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
 	}
 
-	ethereumAddress, err := address.NewEthereumAddressFromString(request.Address)
+	ethereumAddress, err := address.NewEthereumAddressFromString(r.PathValue("address"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "invalid address", err)
 	}
 
-	response, err := h.getBalance(r.Context(), manager, ethereumAddress, request.IncludeERC20, request.IncludeETH)
+	response, err := h.getBalance(r.Context(), manager, ethereumAddress, includeERC20, includeETH)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not get balance", err)
 	}
@@ -119,14 +130,21 @@ func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetEthereumTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetTokensRequest)
+	chain, err := chainID(r)
+	if err != nil {
+		return err
+	}
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
 
-	manager, err := h.registry.GetEVMManager(request.ChainID)
+	manager, err := h.registry.GetEVMManager(chain)
 	if err != nil {
 		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
 	}
 
-	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, manager.GetBlockchainID(), request.IncludeInactive)
+	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, manager.GetBlockchainID(), includeInactive)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list tokens", err)
 	}
@@ -134,9 +152,12 @@ func (h *Handler) GetEthereumTokens(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetMainWalletAddressRequest)
+	chain, err := chainID(r)
+	if err != nil {
+		return err
+	}
 
-	manager, err := h.registry.GetEVMManager(request.ChainID)
+	manager, err := h.registry.GetEVMManager(chain)
 	if err != nil {
 		return apperr.E(apperr.NotFound, "Blockchain manager not found", err)
 	}
@@ -149,8 +170,7 @@ func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) e
 }
 
 func (h *Handler) ValidateAddress(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.ValidateAddressRequest)
-	return routes.RespondValidateAddress(w, request.Payload, func(addr string) error {
+	return routes.RespondValidateAddress(w, r, func(addr string) error {
 		_, err := address.NewEthereumAddressFromString(addr)
 		return err
 	})

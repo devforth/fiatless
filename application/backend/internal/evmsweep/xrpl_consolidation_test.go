@@ -19,9 +19,10 @@ import (
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 
 	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
+	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"github.com/tyler-smith/go-bip32"
 	"gorm.io/gorm"
 )
 
@@ -92,7 +93,7 @@ func newXRPLSweepKey(t *testing.T) *xrplSweepKey {
 	if _, err := rand.Read(seed); err != nil {
 		t.Fatal(err)
 	}
-	master, err := bip32.NewMasterKey(seed)
+	master, err := hdkeychain.NewMaster(seed, &chaincfg.MainNetParams)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 
 	"fiatless/pkg/utils"
 
-	"github.com/tyler-smith/go-bip32"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 
 // BIP purpose values (hardened) for the supported derivation schemes.
@@ -48,7 +48,7 @@ func NewBIP86KeyGenerator(mnemonic string, passphrase string) *bipKeyGenerator {
 	return &bipKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip86Purpose, pathNumber: 86}
 }
 
-func (g *bipKeyGenerator) CreateBIP32Key(coinType uint32, account uint32, chain uint32, addressIndex uint32) (*bip32.Key, error) {
+func (g *bipKeyGenerator) CreateBIP32Key(coinType uint32, account uint32, chain uint32, addressIndex uint32) (*hdkeychain.ExtendedKey, error) {
 	return utils.NewKeyFromMnemonic(g.mnemonic, g.passphrase, g.purpose, coinType, account, chain, addressIndex)
 }
 

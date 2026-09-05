@@ -12,8 +12,7 @@ import (
 	"testing"
 
 	"fiatless/internal/apiauth"
-
-	"github.com/gorilla/mux"
+	"fiatless/internal/routes"
 )
 
 func TestAuthorizeAPIRejectsInvalidCredentialsIdentically(t *testing.T) {
@@ -199,9 +198,8 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 
 func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing.T) {
 	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
-	router := mux.NewRouter()
-	router.Use(requestID, authorizeAPI(verifier, nil))
-	router.HandleFunc("/static/example.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }).Methods(http.MethodGet)
+	router := routes.NewRouter(requestID, authorizeAPI(verifier, nil))
+	router.HandleFunc("GET /static/example.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	public := httptest.NewRecorder()
 	router.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/static/example.txt", nil))
@@ -216,10 +214,9 @@ func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing
 	}
 }
 
-func protectedTestRouter(verifier *apiauth.Verifier, method, path string, handler http.HandlerFunc) *mux.Router {
-	router := mux.NewRouter()
-	router.Use(requestID, authorizeAPI(verifier, nil))
-	router.HandleFunc(path, handler).Methods(method)
+func protectedTestRouter(verifier *apiauth.Verifier, method, path string, handler http.HandlerFunc) *routes.Router {
+	router := routes.NewRouter(requestID, authorizeAPI(verifier, nil))
+	router.HandleFunc(method+" "+path, handler)
 	return router
 }
 

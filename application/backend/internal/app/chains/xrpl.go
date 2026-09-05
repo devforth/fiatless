@@ -10,9 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
-	"github.com/tyler-smith/go-bip32"
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 
@@ -28,6 +27,7 @@ import (
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	xrpl_routes "fiatless/internal/routes/xrpl"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
@@ -664,7 +664,7 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-func (c *xrplChain) RegisterRoutes(router *mux.Router) {
+func (c *xrplChain) RegisterRoutes(router *routes.Router) {
 	xrpl_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 
@@ -1101,7 +1101,7 @@ func parseXRPLSweepPolicies(raw string) ([]xrplSweepPolicyConfig, error) {
 type xrplBIP32KeyGenerator interface {
 	CreateBIP32Key(
 		coinType uint32, account uint32, chain uint32, addressIndex uint32,
-	) (*bip32.Key, error)
+	) (*hdkeychain.ExtendedKey, error)
 }
 
 // registryXRPLSweepSourceSignerResolver derives the key for one XRPL

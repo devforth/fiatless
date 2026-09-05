@@ -24,7 +24,6 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 
 	"github.com/ethereum/go-ethereum/crypto"
-	"golang.org/x/crypto/sha3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 )
@@ -405,9 +404,7 @@ func verifyRecoveredSender(digest, signature []byte, expected string) error {
 	if len(publicKey) != 65 {
 		return fmt.Errorf("%w: recovered key is malformed", ErrInvalidSigner)
 	}
-	hash := sha3.NewLegacyKeccak256()
-	hash.Write(publicKey[1:])
-	digested := hash.Sum(nil)
+	digested := crypto.Keccak256(publicKey[1:])
 	recovered, err := tronaddress.NewTronAddressFromBytes(
 		append([]byte{0x41}, digested[len(digested)-20:]...))
 	if err != nil {

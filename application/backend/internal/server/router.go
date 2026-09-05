@@ -1,16 +1,12 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
-	"fiatless/internal/apperr"
 	"fiatless/internal/config"
 	"fiatless/internal/routes"
 	blockchain_routes "fiatless/internal/routes/blockchains"
@@ -18,35 +14,12 @@ import (
 	coin_routes "fiatless/internal/routes/coins"
 	"fiatless/internal/routes/publicapi"
 
-	"github.com/ggicci/httpin/core"
-	httpin_integration "github.com/ggicci/httpin/integration"
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 )
 
-// strictJSONBody is an httpin body decoder that rejects unknown fields, so a
-// typo'd or unexpected JSON field becomes a 4xx error instead of being silently
-// dropped — which, for the token-vs-native withdrawal discriminator, could
-// otherwise change what actually gets sent.
-type strictJSONBody struct{}
-
-func (strictJSONBody) Decode(src io.Reader, dst any) error {
-	dec := json.NewDecoder(src)
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
-}
-
-func (strictJSONBody) Encode(src any) (io.Reader, error) {
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(src); err != nil {
-		return nil, err
-	}
-	return &buf, nil
-}
-
 // NewRouter builds the application's HTTP router from the wired-up app, mounting
 // the always-on routes plus the routes contributed by each enabled chain.
-func NewRouter(a *app.App) *mux.Router {
+func NewRouter(a *app.App) *routes.Router {
 	// One constructor, on the App that owns every input. See App.PublicAPIStore.
 	store, err := a.PublicAPIStore()
 	if err != nil {
@@ -68,18 +41,10 @@ func appDatabase(a *app.App) *gorm.DB {
 }
 
 type routeRegistrar interface {
-	Register(*mux.Router)
+	Register(*routes.Router)
 }
 
-func newRouter(a *app.App, publicAPI routeRegistrar) *mux.Router {
-	httpin_integration.UseGorillaMux("path", mux.Vars)
-	// Route httpin decode/validation failures through the shared error body so
-	// the API has a single error shape (handler errors + decode errors alike).
-	core.RegisterErrorHandler(apperr.HandleHTTPInError)
-	// Reject unknown JSON fields (force-replacing httpin's default lenient JSON
-	// decoder) so a typo'd field fails loudly instead of being silently ignored.
-	core.RegisterBodyFormat("json", strictJSONBody{}, true)
-
+func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	verifier, err := apiauth.NewVerifier(a.Config.APIAuth.KeysJSON)
 	if err != nil {
 		// LoadConfig validates this before the app is constructed. Keeping this
@@ -88,16 +53,13 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *mux.Router {
 		panic(fmt.Errorf("invalid API auth configuration: %w", err))
 	}
 
-	router := mux.NewRouter()
 	// Outermost first: requestID sets the correlation ID so recoverPanic (and
 	// every handler) can read it; recoverPanic turns a panic into a logged 500;
-	// limitBody caps request body size; authorizeAPI runs before any httpin body
-	// decoder or handler and fails closed for an unclassified API route.
-	router.Use(requestID, recoverPanic, limitBody, authorizeAPI(verifier, appDatabase(a)))
+	// limitBody caps request body size; authorizeAPI runs before any request
+	// decoding or handler and fails closed for an unclassified API route.
+	router := routes.NewRouter(requestID, recoverPanic, limitBody, authorizeAPI(verifier, appDatabase(a)))
 
-	staticFileDirectory := http.Dir("./static/")
-	staticFileHandler := http.StripPrefix("/static/", http.FileServer(staticFileDirectory))
-	router.PathPrefix("/static/").Handler(staticFileHandler).Methods("GET")
+	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
 
 	// The chain-neutral contract is backed only by durable commands and
 	// project-scoped read models. It is registered independently from the

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
@@ -25,6 +24,7 @@ import (
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	ethereum_routes "fiatless/internal/routes/ethereum"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
@@ -345,7 +345,7 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 			"it, because mainnet outbound is refused without a consolidation lane")
 }
 
-func (c *evmChain) RegisterRoutes(router *mux.Router) {
+func (c *evmChain) RegisterRoutes(router *routes.Router) {
 	// No chain-specific create-wallet route: it handed out a derived address
 	// whose deposits could never be credited. manager.CreateWallet wrote a
 	// wallets row and no deposit_wallets row, while canonical ownership

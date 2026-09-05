@@ -4,13 +4,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 
-	"github.com/tyler-smith/go-bip32"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 
 type KeyGenerator interface {
 	CreatePrivateKey(coinType uint32, account uint32, chain uint32, addressIndex uint32) (*ecdsa.PrivateKey, error)
 	GetDerivationPath(coinType uint32, account uint32, chain uint32, addressIndex uint32) string
-	CreateBIP32Key(coinType uint32, account uint32, chain uint32, addressIndex uint32) (*bip32.Key, error)
+	CreateBIP32Key(coinType uint32, account uint32, chain uint32, addressIndex uint32) (*hdkeychain.ExtendedKey, error)
 }
 
 // Ed25519KeyGenerator derives ed25519 private keys (for Solana)

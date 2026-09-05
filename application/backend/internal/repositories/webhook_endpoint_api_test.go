@@ -14,19 +14,19 @@ import (
 	"fiatless/internal/apiauth"
 	"fiatless/internal/config"
 	"fiatless/internal/reqctx"
+	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 )
 
 // webhookAPISigningKey is 34 raw bytes; the signer requires at least 32.
 const webhookAPISigningKey = "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw"
 
-func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *mux.Router {
+func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *routes.Router {
 	t.Helper()
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	publicapi.NewHandler(
 		newExternalStore(t, db),
 		config.APICursorConfig{
@@ -45,7 +45,7 @@ func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *mux.Rout
 
 func webhookAPICall(
 	t *testing.T,
-	router *mux.Router,
+	router *routes.Router,
 	method, target, body string,
 ) (int, map[string]any) {
 	t.Helper()

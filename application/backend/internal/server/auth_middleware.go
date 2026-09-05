@@ -12,8 +12,6 @@ import (
 	"fiatless/internal/applog"
 	"fiatless/internal/reqctx"
 	"fiatless/pkg/utils"
-
-	"github.com/gorilla/mux"
 )
 
 const bearerChallenge = `Bearer realm="fiatless"`
@@ -27,14 +25,15 @@ const bearerChallenge = `Bearer realm="fiatless"`
 // where the shared rate-limit counters live. A nil db degrades to the
 // pre-existing behaviour — bootstrap keys only, no revocation, no limiting —
 // which is what a composition root with no database can honestly offer.
-func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) mux.MiddlewareFunc {
+func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) http.Handler {
 	authority := apiauth.NewAuthority(verifier, db)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			route := mux.CurrentRoute(r)
-			pathTemplate := ""
-			if route != nil {
-				pathTemplate, _ = route.GetPathTemplate()
+			// r.Pattern is the registered "METHOD /path/{var}"; the policy
+			// table is keyed by its path half.
+			pathTemplate := r.Pattern
+			if _, path, ok := strings.Cut(r.Pattern, " "); ok {
+				pathTemplate = path
 			}
 
 			scopes, protected := requiredScopes(r.Method, pathTemplate)

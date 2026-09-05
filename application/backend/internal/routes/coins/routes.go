@@ -9,10 +9,7 @@ import (
 	"fiatless/internal/routes"
 	"fiatless/pkg/utils"
 
-	"github.com/ggicci/httpin"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // Handler serves the logical-coin endpoints: the stable cross-chain asset
@@ -26,11 +23,11 @@ func NewHandler(repos *repositories.Repositories) *Handler {
 }
 
 // Register mounts the coin endpoints on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	router.Handle("/api/v1/coins", alice.New(httpin.NewInput(GetCoinsRequest{})).ThenFunc(apperr.Wrap(h.GetCoins))).Methods("GET")
-	router.Handle("/api/v1/coins/{coin_id}", alice.New(httpin.NewInput(GetCoinRequest{})).ThenFunc(apperr.Wrap(h.GetCoin))).Methods("GET")
-	router.Handle("/api/v1/coins/{coin_id}/tokens", alice.New(httpin.NewInput(GetCoinTokensRequest{})).ThenFunc(apperr.Wrap(h.GetCoinTokens))).Methods("GET")
-	router.Handle("/api/v1/coins/{coin_id}/resolve-token", alice.New(httpin.NewInput(ResolveTokenRequest{})).ThenFunc(apperr.Wrap(h.ResolveToken))).Methods("GET")
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/coins", apperr.Wrap(h.GetCoins))
+	router.Handle("GET /api/v1/coins/{coin_id}", apperr.Wrap(h.GetCoin))
+	router.Handle("GET /api/v1/coins/{coin_id}/tokens", apperr.Wrap(h.GetCoinTokens))
+	router.Handle("GET /api/v1/coins/{coin_id}/resolve-token", apperr.Wrap(h.ResolveToken))
 }
 
 func toCoinResponse(c models.Coin) GetCoinResponse {
@@ -46,9 +43,12 @@ func toCoinResponse(c models.Coin) GetCoinResponse {
 }
 
 func (h *Handler) GetCoins(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetCoinsRequest)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
 	filter := &models.Coin{}
-	if !request.IncludeInactive {
+	if !includeInactive {
 		filter.IsActive = true
 	}
 	coins, err := h.repos.Coin.GetCoins(r.Context(), filter)
@@ -63,8 +63,7 @@ func (h *Handler) GetCoins(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetCoin(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetCoinRequest)
-	coinID, err := uuid.Parse(request.CoinID)
+	coinID, err := uuid.Parse(r.PathValue("coin_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
 	}
@@ -77,14 +76,17 @@ func (h *Handler) GetCoin(w http.ResponseWriter, r *http.Request) error {
 
 // GetCoinTokens returns the coin's deployments (active-only unless includeInactive).
 func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetCoinTokensRequest)
-	coinID, err := uuid.Parse(request.CoinID)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
+	coinID, err := uuid.Parse(r.PathValue("coin_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
 	}
 	filter := &models.Token{CoinID: coinID}
 	var tokens []models.Token
-	if request.IncludeInactive {
+	if includeInactive {
 		tokens, err = h.repos.Token.GetTokens(r.Context(), filter)
 	} else {
 		tokens, err = h.repos.Token.GetActiveTokens(r.Context(), filter)
@@ -98,12 +100,11 @@ func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
 // ResolveToken resolves coin_id + blockchain_id to the concrete token
 // deployment external integrations should use for that network.
 func (h *Handler) ResolveToken(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*ResolveTokenRequest)
-	coinID, err := uuid.Parse(request.CoinID)
+	coinID, err := uuid.Parse(r.PathValue("coin_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid coin ID", err)
 	}
-	blockchainID, err := uuid.Parse(request.BlockchainID)
+	blockchainID, err := uuid.Parse(r.URL.Query().Get("blockchainId"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "Invalid blockchainId", err)
 	}

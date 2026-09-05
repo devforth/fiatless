@@ -12,9 +12,6 @@ import (
 	"net/http"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
-	"github.com/ggicci/httpin"
-	"github.com/gorilla/mux"
-	"github.com/justinas/alice"
 )
 
 // walletManager is the subset of *xrpl.WalletManager the handlers depend on.
@@ -35,19 +32,16 @@ func NewHandler(wallets walletManager, repos *repositories.Repositories, network
 	return &Handler{wallets: wallets, repos: repos, network: network}
 }
 
-// Register mounts the XRPL subrouter on the given router.
-func (h *Handler) Register(router *mux.Router) {
-	s := router.PathPrefix("/api/v1/xrpl").Subrouter()
-	s.Handle("/{address}/balance", alice.New(httpin.NewInput(GetBalanceRequest{})).ThenFunc(apperr.Wrap(h.GetBalance))).Methods("GET")
-	s.Handle("/tokens", alice.New(httpin.NewInput(routes.GetTokensRequest{})).ThenFunc(apperr.Wrap(h.GetXRPLTokens))).Methods("GET")
-	s.Handle("/main-wallet/address", alice.New(httpin.NewInput(routes.GetMainWalletAddressRequest{})).ThenFunc(apperr.Wrap(h.GetMainWalletAddress))).Methods("GET")
-	s.Handle("/validate-address", alice.New(httpin.NewInput(routes.ValidateAddressRequest{})).ThenFunc(apperr.Wrap(h.ValidateAddress))).Methods("POST")
+// Register mounts the XRPL routes on the given router.
+func (h *Handler) Register(router *routes.Router) {
+	router.Handle("GET /api/v1/xrpl/{address}/balance", apperr.Wrap(h.GetBalance))
+	router.Handle("GET /api/v1/xrpl/tokens", apperr.Wrap(h.GetXRPLTokens))
+	router.Handle("GET /api/v1/xrpl/main-wallet/address", apperr.Wrap(h.GetMainWalletAddress))
+	router.Handle("POST /api/v1/xrpl/validate-address", apperr.Wrap(h.ValidateAddress))
 }
 
 func (h *Handler) GetBalance(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*GetBalanceRequest)
-
-	wallet, err := h.wallets.GetWallet(request.Address)
+	wallet, err := h.wallets.GetWallet(r.PathValue("address"))
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not get wallet", err)
 	}
@@ -69,8 +63,11 @@ func (h *Handler) GetMainWalletAddress(w http.ResponseWriter, r *http.Request) e
 }
 
 func (h *Handler) GetXRPLTokens(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.GetTokensRequest)
-	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetXRPLBlockchainID(h.network), request.IncludeInactive)
+	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
+	if err != nil {
+		return err
+	}
+	resp, err := routes.ListTokensForBlockchain(r.Context(), h.repos, constants.GetXRPLBlockchainID(h.network), includeInactive)
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list tokens", err)
 	}
@@ -78,8 +75,7 @@ func (h *Handler) GetXRPLTokens(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) ValidateAddress(w http.ResponseWriter, r *http.Request) error {
-	request := r.Context().Value(httpin.Input).(*routes.ValidateAddressRequest)
-	return routes.RespondValidateAddress(w, request.Payload, func(addr string) error {
+	return routes.RespondValidateAddress(w, r, func(addr string) error {
 		if !addresscodec.IsValidClassicAddress(addr) {
 			return errors.New("invalid XRPL address")
 		}

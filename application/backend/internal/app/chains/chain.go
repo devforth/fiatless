@@ -21,12 +21,12 @@ import (
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 )
@@ -111,7 +111,7 @@ func applyProcessMode(target *config.Mode, mode config.Mode, chainName string) e
 // probes for it via a type assertion, so a chain without routes simply omits
 // the method.
 type RouteProvider interface {
-	RegisterRoutes(*mux.Router)
+	RegisterRoutes(*routes.Router)
 }
 
 // TaskProvider is implemented by chains that contribute background tasks. The

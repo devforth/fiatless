@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/provisioning"
@@ -22,6 +21,7 @@ import (
 	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
 	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tronoutbound"
@@ -453,7 +453,7 @@ func (c *tronChain) canonicalReference() string {
 	return tronruntime.NileReference
 }
 
-func (c *tronChain) RegisterRoutes(router *mux.Router) {
+func (c *tronChain) RegisterRoutes(router *routes.Router) {
 	// No chain-specific create-wallet route — see evmChain.RegisterRoutes.
 	// Deposit addresses come only from the chain-neutral allocation lane.
 	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler).Register(router)

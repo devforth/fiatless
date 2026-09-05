@@ -21,10 +21,10 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
+	"fiatless/internal/routes"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 )
 
 const (
@@ -195,25 +195,12 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, projectID,
 }
 
 func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	newTestHandler(&fakePublicAPIStore{}).Register(router)
 
 	got := make(map[string]struct{})
-	if err := router.Walk(func(route *mux.Route, _ *mux.Router, _ []*mux.Route) error {
-		template, err := route.GetPathTemplate()
-		if err != nil {
-			return err
-		}
-		methods, err := route.GetMethods()
-		if err != nil {
-			return err
-		}
-		for _, method := range methods {
-			got[method+" "+template] = struct{}{}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("walk public API routes: %v", err)
+	for _, pattern := range router.Patterns {
+		got[pattern] = struct{}{}
 	}
 	want := map[string]struct{}{
 		"GET /api/v1/networks":          {},
@@ -1050,7 +1037,9 @@ func jsonRequest(method, target, body string, includeIdempotency bool) *http.Req
 }
 
 func pathRequest(method, target string, id uuid.UUID) *http.Request {
-	return mux.SetURLVars(httptest.NewRequest(method, target, nil), map[string]string{"id": id.String()})
+	request := httptest.NewRequest(method, target, nil)
+	request.SetPathValue("id", id.String())
+	return request
 }
 
 func withPublicAPIPrincipal(t *testing.T, request *http.Request, projectID uuid.UUID) *http.Request {

@@ -24,13 +24,13 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
+	"fiatless/internal/routes"
 	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -105,7 +105,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle API store: %v", err)
 	}
-	router := mux.NewRouter()
+	router := routes.NewRouter()
 	publicapi.NewHandler(externalStore, config.APICursorConfig{
 		KeyID:   "test-v1",
 		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",

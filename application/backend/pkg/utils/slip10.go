@@ -1,12 +1,11 @@
 package utils
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha512"
 	"encoding/binary"
 	"errors"
-
-	"golang.org/x/crypto/ed25519"
 )
 
 const slip10SeedKey = "ed25519 seed"

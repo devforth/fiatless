@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"net/http"
 
-	"golang.org/x/crypto/sha3"
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 func GetFunctionSelector(signature string) []byte {
-	hasher := sha3.NewLegacyKeccak256()
-	hasher.Write([]byte(signature))
-	hash := hasher.Sum(nil)
-	return hash[:4]
+	return crypto.Keccak256([]byte(signature))[:4]
 }
 
 // RespondWithJSON marshals payload and writes it with the given status. It

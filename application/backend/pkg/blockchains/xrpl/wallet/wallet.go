@@ -4,7 +4,7 @@ import (
 	"fiatless/pkg/blockchains/xrpl/client"
 	xrpl_models "fiatless/pkg/blockchains/xrpl/models"
 
-	"github.com/tyler-smith/go-bip32"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 
 type XRPLWallet struct {
@@ -12,8 +12,8 @@ type XRPLWallet struct {
 	client *client.XRPLClient
 }
 
-func NewXRPLWallet(bip32Key *bip32.Key, client *client.XRPLClient) *XRPLWallet {
-	return &XRPLWallet{BaseXRPLWallet: BaseXRPLWallet{wallet: FromBip32Key(bip32Key)}, client: client}
+func NewXRPLWallet(key *hdkeychain.ExtendedKey, client *client.XRPLClient) *XRPLWallet {
+	return &XRPLWallet{BaseXRPLWallet: BaseXRPLWallet{wallet: FromBip32Key(key)}, client: client}
 }
 
 func (w *XRPLWallet) GetBalance() (*xrpl_models.XRPLWalletBalance, error) {

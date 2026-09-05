@@ -4,7 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tyler-smith/go-bip32"
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
+	"github.com/btcsuite/btcd/chaincfg/v2"
 
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 )
@@ -15,7 +16,7 @@ func deterministicSigner(t *testing.T, seedByte byte) *KeySigner {
 	for index := range seed {
 		seed[index] = seedByte
 	}
-	key, err := bip32.NewMasterKey(seed)
+	key, err := hdkeychain.NewMaster(seed, &chaincfg.MainNetParams)
 	if err != nil {
 		t.Fatalf("derive a master key: %v", err)
 	}
