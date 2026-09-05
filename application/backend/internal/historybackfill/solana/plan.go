@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	solanalive "fiatless/internal/chainsync/solana/live"
+	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
 )
@@ -36,7 +36,7 @@ func ActivationPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
 ) historybackfill.ActivationPlan {
 	return historybackfill.ActivationPlan{
-		BlockchainID: blockchainID, CheckpointStream: solanalive.Stream,
+		BlockchainID: blockchainID, CheckpointStream: chainsolana.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		Streams: []historybackfill.StreamPlan{
 			{

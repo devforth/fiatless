@@ -13,7 +13,17 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+
+	"fiatless/internal/db"
 )
+
+// gormConfig installs the logger the runtime connection uses, held at Error:
+// a statement the database refuses is logged without its bound parameters, and
+// nothing else prints, so a slow migration is not dumped into test output.
+func gormConfig() *gorm.Config {
+	return &gorm.Config{Logger: db.Logger().LogMode(gormlogger.Error)}
+}
 
 const (
 	testDBUser          = "fiatless"
@@ -89,7 +99,7 @@ func StartSharedPostgres() (func(), error) {
 		)
 	}
 
-	admin, err := gorm.Open(postgres.Open(dsnFor(adminDBName, testDBUser, testDBPassword)), &gorm.Config{})
+	admin, err := gorm.Open(postgres.Open(dsnFor(adminDBName, testDBUser, testDBPassword)), gormConfig())
 	if err != nil {
 		terminate()
 		return nil, fmt.Errorf("connect admin db: %w", err)
@@ -115,7 +125,7 @@ func StartSharedPostgres() (func(), error) {
 	}
 	templateDB, err := gorm.Open(
 		postgres.Open(dsnFor(templateDBName, PostgresSchemaOwner, testRolePassword)),
-		&gorm.Config{},
+		gormConfig(),
 	)
 	if err != nil {
 		terminate()
@@ -187,7 +197,7 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 
 	db, err := gorm.Open(
 		postgres.Open(s.dsnFor(name, PostgresSchemaOwner, testRolePassword)),
-		&gorm.Config{},
+		gormConfig(),
 	)
 	if err != nil {
 		t.Fatalf("connect test db %s: %v", name, err)
@@ -260,7 +270,7 @@ func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)
 	}
 	adminDB, err := gorm.Open(
 		postgres.Open(s.dsnFor(databaseName, testDBUser, testDBPassword)),
-		&gorm.Config{},
+		gormConfig(),
 	)
 	if err != nil {
 		t.Fatalf("connect postgres role test database: %v", err)

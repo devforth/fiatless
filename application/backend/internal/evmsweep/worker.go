@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -432,7 +432,7 @@ func NewSweepWorker(
 		config.BroadcastTimeout.Microseconds() <= 0 ||
 		config.ObservationTimeout >= config.LeaseDuration-sweepWorkerPersistenceMargin ||
 		config.BroadcastTimeout >= config.LeaseDuration-sweepWorkerPersistenceMargin ||
-		config.BroadcastTimeout >= live.ReorgFenceWaitTimeout-sweepWorkerPersistenceMargin ||
+		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-sweepWorkerPersistenceMargin ||
 		!validSweepReconciliationRetryDelay(config.RetryDelay) ||
 		config.PlanningPageSize <= 0 || config.PlanningPageSize > maxPlanningPageSize ||
 		len(networks) == 0 {

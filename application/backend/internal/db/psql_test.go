@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"fiatless/internal/db"
 	"fiatless/internal/testutil"
 )
 
@@ -38,7 +39,7 @@ func TestConnectLoggerNeverPrintsBoundParameters(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	handle, err := Connect(context.Background(), dsn)
+	handle, err := db.Connect(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

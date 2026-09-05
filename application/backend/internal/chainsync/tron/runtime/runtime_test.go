@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
-	tronlive "fiatless/internal/chainsync/tron/live"
+	chaintron "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -343,11 +343,11 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 
 // TestRuntimeOwnsADistinctStream proves Tron and EVM cursors cannot collide.
 func TestRuntimeOwnsADistinctStream(t *testing.T) {
-	if tronlive.Stream == "live:evm:canonical:v1" {
+	if chaintron.Stream == "live:evm:canonical:v1" {
 		t.Fatal("Tron shares the EVM canonical stream")
 	}
-	if !strings.HasPrefix(tronlive.Stream, "live:tron:") {
-		t.Fatalf("Tron stream = %q", tronlive.Stream)
+	if !strings.HasPrefix(chaintron.Stream, "live:tron:") {
+		t.Fatalf("Tron stream = %q", chaintron.Stream)
 	}
 }
 

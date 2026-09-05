@@ -62,7 +62,6 @@ import (
 	"github.com/google/uuid"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
@@ -295,7 +294,7 @@ func (a *Adapter) fetchPage(
 			"history_bitcoin_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), bitcoinlive.Stream)
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), chainbitcoin.Stream)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_boundary_invalid", err)
 	}

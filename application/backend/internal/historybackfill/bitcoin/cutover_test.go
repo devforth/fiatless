@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm/clause"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -157,7 +156,7 @@ func seedCutoverCheckpoint(
 	hash := "0x" + bareHash
 	lag := int64(0)
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
-		ID: uuid.New(), BlockchainID: networkID, Stream: bitcoinlive.Stream,
+		ID: uuid.New(), BlockchainID: networkID, Stream: chainbitcoin.Stream,
 		NextPosition: position + 1, LastBlockHash: &hash, AllowlistRevision: 1,
 		Version: 1, ObservedPosition: &position, ObservedHash: &hash,
 		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,

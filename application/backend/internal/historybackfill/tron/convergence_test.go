@@ -13,7 +13,6 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
-	tronlive "fiatless/internal/chainsync/tron/live"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
@@ -292,7 +291,7 @@ func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	position := int64(1000)
 	lag := int64(0)
 	mustSeed(t, db, &models.ChainSyncCheckpoint{
-		ID: uuid.New(), BlockchainID: networkID, Stream: tronlive.Stream,
+		ID: uuid.New(), BlockchainID: networkID, Stream: chaintron.Stream,
 		NextPosition: position + 1, LastBlockHash: &hash, AllowlistRevision: 1,
 		Version: 1, ObservedPosition: &position, ObservedHash: &hash,
 		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,

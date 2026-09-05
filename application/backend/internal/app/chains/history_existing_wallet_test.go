@@ -18,9 +18,9 @@ import (
 	"gorm.io/gorm/clause"
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	solanalive "fiatless/internal/chainsync/solana/live"
+	chainsolana "fiatless/internal/chainsync/solana"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	xrpllive "fiatless/internal/chainsync/xrpl/live"
+	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/historybackfill"
@@ -388,14 +388,14 @@ func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
 	seedHistoryNetwork(t, db, networkID, "solana-streams", "Solana Devnet",
 		models.BlockchainNetwork(models.SolanaDevnet), 9)
 	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, solanalive.Stream, solanaTestBlockHash)
+	seedHistoryCheckpoint(t, db, networkID, chainsolana.Stream, solanaTestBlockHash)
 
 	keys := []historybackfill.AdapterKey{
 		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_one"},
 		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_two"},
 	}
 	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
-		BlockchainID: networkID, CheckpointStream: solanalive.Stream,
+		BlockchainID: networkID, CheckpointStream: chainsolana.Stream,
 		CheckpointMaxAge: time.Hour, MaxAttempts: 5,
 		Streams: []historybackfill.StreamPlan{
 			{Provider: keys[0].Provider, Stream: keys[0].Stream,
@@ -516,7 +516,7 @@ func composedSolanaHistoryOnNode(
 	seedHistoryNetwork(t, db, networkID, "solana-history", "Solana Devnet",
 		models.BlockchainNetwork(models.SolanaDevnet), 9)
 	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, solanalive.Stream, solanaTestBlockHash)
+	seedHistoryCheckpoint(t, db, networkID, chainsolana.Stream, solanaTestBlockHash)
 
 	// Slot 0 is a full archive, which is what the default floor demands.
 	ledgerFloor := &atomic.Int64{}
@@ -583,7 +583,7 @@ func composedXRPLHistoryNarrowing(
 	seedHistoryNetwork(t, db, networkID, "xrpl-history", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	walletID := seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
+	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
 
 	pruned := &atomic.Bool{}
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

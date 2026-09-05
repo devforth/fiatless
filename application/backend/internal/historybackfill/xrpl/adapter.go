@@ -44,7 +44,6 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
-	xrpllive "fiatless/internal/chainsync/xrpl/live"
 	"fiatless/internal/historybackfill"
 )
 
@@ -256,7 +255,7 @@ func (a *Adapter) fetchPage(
 			"history_xrpl_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), xrpllive.Stream)
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), chainxrpl.Stream)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_boundary_invalid", err)
 	}

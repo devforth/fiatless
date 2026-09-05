@@ -208,11 +208,9 @@ func (node *TronSweepNode) EstimateEnergyAtHead(
 	if err != nil {
 		return 0, err
 	}
-	extension, err := tronContractCall(ctx, func() (*api_tronpb.TransactionExtention, error) {
-		return node.client.TriggerContract(
-			owned, contracted, hex.EncodeToString(data), 0, 0, 0,
-		)
-	})
+	extension, err := node.client.TriggerContractContext(
+		ctx, owned, contracted, hex.EncodeToString(data), 0, 0, 0,
+	)
 	if err != nil {
 		return 0, &TronSweepRPCError{cause: err}
 	}
@@ -256,11 +254,9 @@ func (node *TronSweepNode) constantCall(
 	if err != nil {
 		return nil, err
 	}
-	extension, err := tronContractCall(ctx, func() (*api_tronpb.TransactionExtention, error) {
-		return node.client.TriggerContract(
-			owned, contracted, hex.EncodeToString(data), 0, 0, 0,
-		)
-	})
+	extension, err := node.client.TriggerContractContext(
+		ctx, owned, contracted, hex.EncodeToString(data), 0, 0, 0,
+	)
 	if err != nil {
 		return nil, &TronSweepRPCError{cause: err}
 	}
@@ -439,39 +435,4 @@ func (node *TronSweepNode) ReferenceBlockAtHead(
 		return tronoutbound.ReferenceBlock{}, err
 	}
 	return reference, nil
-}
-
-// tronContractCall runs a TriggerContract round trip under the CALLER'S deadline.
-//
-// TronClient.TriggerContract takes no context: it builds its own 30-second
-// timeout internally. Every caller here accepts a ctx and, before this, dropped
-// it -- so a sweep configured with a 20s node budget would sit in the call for
-// the full 30s, and when it returned, the enclosing context was already dead.
-// Everything after it then failed on a cancelled context, including the
-// transaction that inserts the fee reservation, and the failure named the
-// context rather than the node.
-//
-// The goroutine is not leaked: the channel is buffered, so the send always
-// completes even after the caller has gone. The call itself cannot be aborted --
-// that would need a context-aware client -- so this bounds how long the CALLER
-// waits, not how long the node is given.
-func tronContractCall(
-	ctx context.Context,
-	call func() (*api_tronpb.TransactionExtention, error),
-) (*api_tronpb.TransactionExtention, error) {
-	type outcome struct {
-		extension *api_tronpb.TransactionExtention
-		err       error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		extension, err := call()
-		done <- outcome{extension: extension, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return nil, &TronSweepRPCError{cause: ctx.Err()}
-	case result := <-done:
-		return result.extension, result.err
-	}
 }

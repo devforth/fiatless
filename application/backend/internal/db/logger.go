@@ -29,7 +29,10 @@ type slogLogger struct {
 	gormlogger.Config
 }
 
-func newLogger() gormlogger.Interface {
+// Logger is the GORM logger every connection in this process installs: Connect
+// for the runtime, testutil for test handles (at Error, so nothing but a
+// refused statement prints there).
+func Logger() gormlogger.Interface {
 	return slogLogger{Config: gormlogger.Config{
 		SlowThreshold:             200 * time.Millisecond,
 		LogLevel:                  gormlogger.Warn,

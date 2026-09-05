@@ -12,7 +12,6 @@ import (
 	"time"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
@@ -369,7 +368,7 @@ func TestProvisionRefusesANodeThatCannotServePrevouts(t *testing.T) {
 			}
 			var checkpoints int64
 			if err := db.Table("chain_sync_checkpoints").
-				Where("blockchain_id = ? AND stream = ?", blockchainID, bitcoinlive.Stream).
+				Where("blockchain_id = ? AND stream = ?", blockchainID, chainbitcoin.Stream).
 				Count(&checkpoints).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -409,7 +408,7 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	}
 	var checkpoints int64
 	if err := db.Table("chain_sync_checkpoints").
-		Where("blockchain_id = ? AND stream = ?", blockchainID, bitcoinlive.Stream).
+		Where("blockchain_id = ? AND stream = ?", blockchainID, chainbitcoin.Stream).
 		Count(&checkpoints).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -514,12 +513,12 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 // Bitcoin withdrawal from the canonical checkpoint.
 func TestRuntimeOwnsAGatedDistinctStream(t *testing.T) {
 	gated := regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`)
-	if !gated.MatchString(bitcoinlive.Stream) {
+	if !gated.MatchString(chainbitcoin.Stream) {
 		t.Fatalf("Bitcoin stream %q is not matched by the migration 31 spend gate",
-			bitcoinlive.Stream)
+			chainbitcoin.Stream)
 	}
-	if bitcoinlive.Stream == "live:evm:canonical:v1" ||
-		bitcoinlive.Stream == "live:tron:canonical:v1" {
-		t.Fatalf("Bitcoin shares another chain's canonical stream: %q", bitcoinlive.Stream)
+	if chainbitcoin.Stream == "live:evm:canonical:v1" ||
+		chainbitcoin.Stream == "live:tron:canonical:v1" {
+		t.Fatalf("Bitcoin shares another chain's canonical stream: %q", chainbitcoin.Stream)
 	}
 }

@@ -48,7 +48,6 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
-	solanalive "fiatless/internal/chainsync/solana/live"
 	"fiatless/internal/historybackfill"
 )
 
@@ -287,7 +286,7 @@ func (a *Adapter) fetchPage(
 			"history_solana_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), solanalive.Stream)
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), chainsolana.Stream)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_boundary_invalid", err)
 	}

@@ -18,7 +18,6 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
-	xrpllive "fiatless/internal/chainsync/xrpl/live"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -448,7 +447,7 @@ func TestRuntimeHaltsRatherThanRewritingValidatedLedgers(t *testing.T) {
 	}
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(&checkpoint,
-		"blockchain_id = ? AND stream = ?", blockchainID, xrpllive.Stream).Error; err != nil {
+		"blockchain_id = ? AND stream = ?", blockchainID, chainxrpl.Stream).Error; err != nil {
 		t.Fatal(err)
 	}
 	if checkpoint.NextPosition != 103 {
@@ -647,11 +646,11 @@ func assertNothingDurable(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 // misses it leaves an XRPL network with a runtime identity, zero matching
 // checkpoints, and therefore no admissible withdrawals at all.
 func TestStreamIsSpendGateShaped(t *testing.T) {
-	if !regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`).MatchString(xrpllive.Stream) {
+	if !regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`).MatchString(chainxrpl.Stream) {
 		t.Fatalf("XRPL stream %q does not match migration 31's canonical lane pattern",
-			xrpllive.Stream)
+			chainxrpl.Stream)
 	}
-	if xrpllive.Stream != "live:xrpl:canonical:v1" {
-		t.Fatalf("XRPL stream = %q, which is persisted checkpoint identity", xrpllive.Stream)
+	if chainxrpl.Stream != "live:xrpl:canonical:v1" {
+		t.Fatalf("XRPL stream = %q, which is persisted checkpoint identity", chainxrpl.Stream)
 	}
 }

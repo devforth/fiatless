@@ -19,7 +19,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
-	xrpllive "fiatless/internal/chainsync/xrpl/live"
+	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 
 	"github.com/google/uuid"
@@ -146,7 +146,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	seedHistoryNetwork(t, db, networkID, "xrpl-sweep", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
+	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
 	// Provisioning writes this from XRPL_SWEEP_ENABLED; the history fixture does
 	// not, so the flag is set here as provisioning would.
 	markXRPLSweepEnabled(t, db, networkID)
@@ -512,7 +512,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	seedHistoryNetwork(t, db, networkID, "xrpl-unpoliced", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, xrpllive.Stream, xrplTestLedgerHash)
+	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
 	markXRPLSweepEnabled(t, db, networkID)
 
 	chain := &xrplChain{

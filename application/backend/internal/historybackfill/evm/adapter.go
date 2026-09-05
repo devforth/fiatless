@@ -14,7 +14,6 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
-	evmlive "fiatless/internal/chainsync/evm/live"
 	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/etherscan"
 
@@ -160,7 +159,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if a == nil || job.Key() != a.key {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_capability_mismatch", errors.New("claimed job does not match EVM adapter"))
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), evmlive.Stream)
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), chainevm.Stream)
 	if err == nil {
 		_, err = fixedHex("boundary block hash", boundary.BlockHash, 32)
 	}

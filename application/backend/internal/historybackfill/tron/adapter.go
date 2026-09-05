@@ -44,7 +44,6 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
-	tronlive "fiatless/internal/chainsync/tron/live"
 	"fiatless/internal/historybackfill"
 )
 
@@ -239,7 +238,7 @@ func (a *Adapter) fetchPage(
 			"history_tron_stream_mismatch",
 			fmt.Errorf("job stream %s/%s is not this adapter's", job.Provider, job.Stream))
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), tronlive.Stream)
+	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), chaintron.Stream)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_boundary_invalid", err)
 	}

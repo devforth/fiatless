@@ -49,7 +49,7 @@ func NewEmptyPostgresDB(t *testing.T) *gorm.DB {
 
 	db, err := gorm.Open(
 		postgres.Open(s.dsnFor(name, PostgresSchemaOwner, testRolePassword)),
-		&gorm.Config{},
+		gormConfig(),
 	)
 	if err != nil {
 		t.Fatalf("connect empty test db %s: %v", name, err)

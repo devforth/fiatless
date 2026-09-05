@@ -174,6 +174,10 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		}
 	}
 
+	if err := markComposedChains(ctx, database, a.Chains); err != nil {
+		return nil, err
+	}
+
 	a.DepositWalletAllocationTask, a.DepositWalletAddressTypes, err = buildDepositWalletAllocationTask(ctx, database, a.Chains)
 	if err != nil {
 		return nil, err
@@ -238,6 +242,26 @@ func buildWithdrawalExhaustionTask(
 	}
 	task := store.Task(withdrawalreaper.Config{NetworkIDs: networkIDs})
 	return &task, nil
+}
+
+// markComposedChains makes chains.is_active mean "composed in the running
+// deployment". Every sweep and outbound selector joins on it, and the seed sets
+// it true for all six families, so without this writer the column reported six
+// live chains whatever the process actually ran. A chain row is active when at
+// least one of its networks composed a runtime here; every other row, including
+// one left true by an earlier deployment, goes false in the same statement.
+func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
+	err := database.WithContext(ctx).Exec(`
+		UPDATE chains
+		   SET is_active = EXISTS (
+		           SELECT 1 FROM blockchains
+		            WHERE blockchains.chain_id = chains.id AND blockchains.id IN ?),
+		       updated_at = CURRENT_TIMESTAMP
+	`, chains.EnabledBlockchainIDs(enabled)).Error
+	if err != nil {
+		return fmt.Errorf("mark the composed chains active: %w", err)
+	}
+	return nil
 }
 
 func initDatabaseVariables(ctx context.Context, repositories *repositories.Repositories) error {

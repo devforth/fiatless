@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	tronlive "fiatless/internal/chainsync/tron/live"
+	chaintron "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/historybackfill"
 	historytron "fiatless/internal/historybackfill/tron"
@@ -216,7 +216,7 @@ func seedTronHistoryCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 		    observed_hash = ?, node_heads_observed_at = ?, last_successful_scan_at = ?,
 		    scanner_stale = false, scanner_lag = 0
 		WHERE blockchain_id = ? AND stream = ?
-	`, hash, hash, now, now, blockchainID, tronlive.Stream).Error; err != nil {
+	`, hash, hash, now, now, blockchainID, chaintron.Stream).Error; err != nil {
 		t.Fatalf("make the Tron checkpoint healthy: %v", err)
 	}
 }

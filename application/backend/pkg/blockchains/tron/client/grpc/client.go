@@ -103,17 +103,9 @@ func (c *TronClient) Close() error {
 	return c.conn.Close()
 }
 
-// The helpers below build one request and issue one RPC. The ...Context forms
-// derive their per-call timeout from the caller, so a shutdown or a lane
-// deadline reaches the node call. The ctx-less forms open a fresh background
-// context and exist only for their current callers —
-// pkg/blockchains/tron/client/client.go and internal/evmsweep/tron_node.go
-// (which wraps TriggerContract in a goroutine it cannot abort); switch those to
-// the ...Context forms rather than adding new callers here.
-
-func (c *TronClient) Transfer(from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
-	return c.TransferContext(context.Background(), from, to, amount)
-}
+// The helpers below build one request and issue one RPC. Each derives its
+// per-call timeout from the caller's context, so a shutdown or a lane deadline
+// reaches the node call; do not add context-less forms.
 
 func (c *TronClient) TransferContext(ctx context.Context, from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -123,10 +115,6 @@ func (c *TronClient) TransferContext(ctx context.Context, from, to *address.Tron
 		ToAddress:    to.Bytes(),
 		Amount:       amount,
 	})
-}
-
-func (c *TronClient) TriggerContract(owner, contract *address.TronAddress, data string, feeLimit, callValue int64, tokenId int64) (*api_tronpb.TransactionExtention, error) {
-	return c.TriggerContractContext(context.Background(), owner, contract, data, feeLimit, callValue, tokenId)
 }
 
 func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract *address.TronAddress, data string, feeLimit, callValue int64, tokenId int64) (*api_tronpb.TransactionExtention, error) {
@@ -142,26 +130,10 @@ func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract
 	})
 }
 
-func (c *TronClient) GetNowBlock() *api_tronpb.BlockExtention {
-	block, err := c.GetNowBlockContext(context.Background())
-	if err != nil {
-		return nil
-	}
-	return block
-}
-
 func (c *TronClient) GetNowBlockContext(ctx context.Context) (*api_tronpb.BlockExtention, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	return c.client.GetNowBlock2(ctx, &api_tronpb.EmptyMessage{})
-}
-
-func (c *TronClient) GetBlockByNum(num int64) *api_tronpb.BlockExtention {
-	block, err := c.GetBlockByNumContext(context.Background(), num)
-	if err != nil {
-		return nil
-	}
-	return block
 }
 
 func (c *TronClient) GetBlockByNumContext(ctx context.Context, num int64) (*api_tronpb.BlockExtention, error) {

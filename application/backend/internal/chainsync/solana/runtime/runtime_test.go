@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
-	solanalive "fiatless/internal/chainsync/solana/live"
+	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -292,7 +292,7 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	// retried forever.
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(&checkpoint,
-		"blockchain_id = ? AND stream = ?", blockchainID, solanalive.Stream).Error; err != nil {
+		"blockchain_id = ? AND stream = ?", blockchainID, chainsolana.Stream).Error; err != nil {
 		t.Fatalf("load Solana checkpoint: %v", err)
 	}
 	if checkpoint.NextPosition != 104 {
@@ -508,14 +508,14 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 // no alarm, just an unfenced spend.
 func TestStreamIsTheGatedCanonicalIdentity(t *testing.T) {
 	gated := regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`)
-	if !gated.MatchString(solanalive.Stream) {
-		t.Fatalf("Solana stream %q is outside the gated canonical pattern", solanalive.Stream)
+	if !gated.MatchString(chainsolana.Stream) {
+		t.Fatalf("Solana stream %q is outside the gated canonical pattern", chainsolana.Stream)
 	}
-	if solanalive.Stream != "live:solana:canonical:v1" {
-		t.Fatalf("Solana stream = %q; it is persisted checkpoint identity", solanalive.Stream)
+	if chainsolana.Stream != "live:solana:canonical:v1" {
+		t.Fatalf("Solana stream = %q; it is persisted checkpoint identity", chainsolana.Stream)
 	}
 	for _, other := range []string{"live:evm:canonical:v1", "live:tron:canonical:v1"} {
-		if solanalive.Stream == other {
+		if chainsolana.Stream == other {
 			t.Fatalf("Solana shares the %s cursor", other)
 		}
 	}
