@@ -110,7 +110,7 @@ func (resolver *preparationResolver) ResolveSourceSigner(
 }
 
 type preparedFixture struct {
-	migration25NativeFixture
+	sweepReservationNativeFixture
 	store    *evmsweep.ExecutionStore
 	resolver *preparationResolver
 	lease    evmsweep.PreparationLease
@@ -122,8 +122,8 @@ type preparedFixture struct {
 // native transfer plan, and a fenced signing lease.
 func newPreparedNativeFixture(t *testing.T) preparedFixture {
 	t.Helper()
-	fixture := newMigration25NativeFixture(t, "1")
-	if err := reserveMigration25(
+	fixture := newSweepReservationNativeFixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatalf("reserve native sweep item: %v", err)
@@ -149,11 +149,11 @@ func newPreparedNativeFixture(t *testing.T) preparedFixture {
 		t.Fatalf("unexpected preparation lease: %+v", lease)
 	}
 	return preparedFixture{
-		migration25NativeFixture: fixture,
-		store:                    store,
-		resolver:                 resolver,
-		lease:                    *lease,
-		owner:                    owner,
+		sweepReservationNativeFixture: fixture,
+		store:                         store,
+		resolver:                      resolver,
+		lease:                         *lease,
+		owner:                         owner,
 	}
 }
 
@@ -715,8 +715,8 @@ func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
 // and nothing is swept. So the first claim must yield the top-up, and the token
 // leg must stay unclaimable until that top-up has actually settled.
 func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) {
-	fixture := newMigration25ERC20Fixture(t, "1")
-	if err := reserveMigration25(
+	fixture := newSweepReservationERC20Fixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatalf("reserve ERC-20 sweep item: %v", err)
@@ -929,8 +929,8 @@ func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testin
 // control for the expired-signing reclaim branch: a worker that dies after
 // claiming but before signing must not wedge its item.
 func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
-	fixture := newMigration25NativeFixture(t, "1")
-	if err := reserveMigration25(
+	fixture := newSweepReservationNativeFixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatalf("reserve native sweep item: %v", err)
@@ -984,8 +984,8 @@ func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
 // sweep writer only specific columns, so a statement naming an ungranted column
 // would fail here with SQLSTATE 42501 while passing as the schema owner.
 func TestEVMSweepPrepareSignedAttemptRunsAsSweepWriter(t *testing.T) {
-	fixture := newMigration25NativeFixture(t, "1")
-	if err := reserveMigration25(
+	fixture := newSweepReservationNativeFixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatalf("reserve native sweep item: %v", err)

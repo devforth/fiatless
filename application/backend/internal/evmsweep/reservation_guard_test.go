@@ -3,6 +3,7 @@ package evmsweep
 import (
 	"context"
 	"errors"
+	"fiatless/internal/testutil"
 	"fmt"
 	"math/big"
 	"strings"
@@ -350,13 +351,13 @@ func TestTheAddressLaneMutexBlocksAConcurrentSweepReservation(t *testing.T) {
 // different, loud error -- so defeating this guard changes the answer.
 func TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold(t *testing.T) {
 	fixture, observationID, planID := xrplGuardFixture(t, xrplGuardPolicies(t))
-	mustExecSweep(t, fixture.db, `
+	testutil.MustExec(t, fixture.db, `
 		CREATE FUNCTION test_refuse_stale_fee_hold() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
 			RAISE EXCEPTION 'a fee hold was written for a stale sweep plan';
 		END $$`)
-	mustExecSweep(t, fixture.db, `
+	testutil.MustExec(t, fixture.db, `
 		CREATE TRIGGER zz_test_stale_plan_canary
 		BEFORE INSERT ON evm_sweep_fee_reservations
 		FOR EACH ROW EXECUTE FUNCTION test_refuse_stale_fee_hold()`)
@@ -419,8 +420,8 @@ func TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold(t *testing.T) {
 // closed, which under unmutated code means :548 let a stale plan through.
 func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 	fixture, observationID, _ := xrplGuardFixture(t, xrplGuardPolicies(t))
-	mustExecSweep(t, fixture.db, `CREATE SEQUENCE test_fee_hold_inserts`)
-	mustExecSweep(t, fixture.db, fmt.Sprintf(`
+	testutil.MustExec(t, fixture.db, `CREATE SEQUENCE test_fee_hold_inserts`)
+	testutil.MustExec(t, fixture.db, fmt.Sprintf(`
 		CREATE FUNCTION test_delay_fee_hold() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		DECLARE quoted_at TIMESTAMPTZ;
@@ -434,7 +435,7 @@ func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 			PERFORM pg_sleep(%0.1f);
 			RETURN NEW;
 		END $$`, xrplGuardQuoteMaxAge.Seconds(), xrplGuardQuoteMaxAge.Seconds()+2))
-	mustExecSweep(t, fixture.db, `
+	testutil.MustExec(t, fixture.db, `
 		CREATE TRIGGER zz_test_slow_fee_hold
 		BEFORE INSERT ON evm_sweep_fee_reservations
 		FOR EACH ROW EXECUTE FUNCTION test_delay_fee_hold()`)

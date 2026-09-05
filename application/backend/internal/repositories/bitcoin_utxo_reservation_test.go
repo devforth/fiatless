@@ -12,11 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-var bitcoinUTXORelations = []string{
-	"bitcoin_utxos",
-	"bitcoin_utxo_reservations",
-}
-
 // The migration-41 round trip that used to stand here is gone with version 41
 // itself. It asserted only that bitcoin_utxos and bitcoin_utxo_reservations exist
 // and disappear on rollback; every test below inserts into both and exercises the
@@ -495,13 +490,13 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 	// a network whose native asset is unknown cannot have a canonical asset.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Bitcoin', 'BTC', true)`, coinID, "btc-"+suffix)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Bitcoin', 'BTC', ?, true)`, chainID, "bitcoin-"+suffix, coinID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Bitcoin UTXO test', 'BTC', 'testnet')`, blockchainID, chainID)
 
@@ -519,7 +514,7 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 
 	blockHash := "0x" + strings.Repeat("11", 32)
 	blockID := uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -536,7 +531,7 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 	}
 
 	chainTxID := uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id,
@@ -629,7 +624,7 @@ func (f bitcoinUTXOFixture) seedWithdrawal(t *testing.T) uuid.UUID {
 		t.Fatalf("load the native asset: %v", err)
 	}
 	id := uuid.New()
-	mustExecTron(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,

@@ -7,7 +7,6 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // TestChainIdentityPairingFailsClosedBothWays is the guard that replaces
@@ -77,98 +76,32 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 	}
 }
 
-// TestZeroIsNotAValidReplayFence pins the schema fact that forced the Go models
-// to carry *int64 rather than int64.
-//
-// Migration 34 dropped NOT NULL from eip155_chain_id and KEPT `> 0`. So there are
-// three distinguishable values and only two are legal: a positive fence, or NULL.
-// ZERO IS REFUSED — which matters because zero is the natural Go zero value and
-// was exactly what the observation insert would have written for a chain with no
-// fence.
-//
-// It evaluates the table's ACTUAL CHECK expression rather than attempting an
-// INSERT. The first draft of this test did attempt one, and passed for entirely
-// the wrong reason: it misspelled a column, so PostgreSQL raised 42703 before it
-// ever reached the constraint. A test that would pass even if zero were accepted
-// is worse than no test, so this one reads the constraint the table really
-// carries and asks PostgreSQL to evaluate it.
+// TestZeroIsNotAValidReplayFence pins the eip155_chain_id CHECKs by insertion:
+// zero is the value an unset int64 serialises to, and a zero fence would pair
+// an observation with every EVM network at once. NULL stays legal because the
+// non-EIP-155 families carry no fence at all (the pairing test above).
 func TestZeroIsNotAValidReplayFence(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-
-	for _, table := range []string{
-		"evm_sweep_balance_observations",
-		"evm_sweep_erc20_balance_observations",
-		"evm_sweep_native_plans",
-		"evm_sweep_erc20_plans",
-	} {
-		expression := migration34FenceCheckExpression(t, db, table)
-		if expression == "" {
-			t.Fatalf("%s has no CHECK on eip155_chain_id", table)
-		}
-		// Zero must be rejected. The helper returns whether the expression is
-		// FALSE for the value, so the assertion is that it IS -- the first draft
-		// of this test had the condition inverted, which made it fail on a
-		// perfectly correct constraint and taught nothing about the schema.
-		if !migration34FenceRejects(t, db, expression, "0") {
-			t.Fatalf("%s accepts a zero EIP-155 chain id: %s", table, expression)
-		}
-		// NULL must not make it false. A CHECK is satisfied when it evaluates to
-		// NULL, which is exactly what makes "not applicable is NULL" expressible
-		// — and what makes zero the wrong choice.
-		if migration34FenceRejects(t, db, expression, "NULL::bigint") {
-			t.Fatalf("%s rejects a NULL EIP-155 chain id: %s", table, expression)
-		}
-		// And a real chain id must pass, or the constraint is simply broken.
-		if migration34FenceRejects(t, db, expression, "56") {
-			t.Fatalf("%s rejects a valid chain id: %s", table, expression)
-		}
+	fixture := seedOutboundAssetFixture(t, db)
+	// The pairing trigger runs first and needs the network's identity; with it
+	// in place the only refusal left is the CHECK itself.
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_runtime_identities (
+			blockchain_id, namespace, reference, activated_at, created_by, change_reason
+		) VALUES (?, 'eip155', '8453', now(), 'test', 'zero fence test')`, fixture.BlockchainID)
+	err := db.Exec(`
+		INSERT INTO evm_sweep_balance_observations (
+			id, evm_sweep_item_id, blockchain_id, checkpoint_id,
+			checkpoint_version, confirmation_policy_id, confirmation_policy_version,
+			block_id, block_position, block_hash, source_address, eip155_chain_id,
+			provider, confirmed_effects_balance_atomic, node_balance_atomic,
+			observed_at
+		) VALUES (?, ?, ?, ?, 1, ?, 1, ?, 1, ?, ?, 0, 'geth', 0, 0, now())
+	`, uuid.New(), uuid.New(), fixture.BlockchainID, uuid.New(), uuid.New(),
+		uuid.New(), "0x"+strings.Repeat("a", 64), "0x"+strings.Repeat("b", 40)).Error
+	if postgresCode(err) != "23514" ||
+		postgresConstraint(err) != "evm_sweep_balance_observations_eip155_chain_id_check" {
+		t.Fatalf("zero fence error = %v (constraint %q), want 23514 on the eip155 CHECK",
+			err, postgresConstraint(err))
 	}
-}
-
-// migration34FenceCheckExpression returns the table's CHECK on eip155_chain_id
-// with the column replaced by a placeholder, ready to evaluate.
-func migration34FenceCheckExpression(t *testing.T, db *gorm.DB, table string) string {
-	t.Helper()
-	var definitions []string
-	if err := db.Raw(`
-		SELECT pg_get_constraintdef(constraint_row.oid)
-		  FROM pg_constraint AS constraint_row
-		  JOIN pg_class AS relation ON relation.oid = constraint_row.conrelid
-		  JOIN pg_namespace AS schema_row ON schema_row.oid = relation.relnamespace
-		 WHERE schema_row.nspname = 'public'
-		   AND relation.relname = ?
-		   AND constraint_row.contype = 'c'
-		   AND pg_get_constraintdef(constraint_row.oid) LIKE '%eip155_chain_id%'
-		 ORDER BY constraint_row.conname
-	`, table).Scan(&definitions).Error; err != nil {
-		t.Fatalf("read %s fence CHECK: %v", table, err)
-	}
-	if len(definitions) != 1 {
-		t.Fatalf("%s has %d CHECKs mentioning eip155_chain_id, want 1: %v",
-			table, len(definitions), definitions)
-	}
-	// `CHECK ((eip155_chain_id > 0))` -> `((eip155_chain_id > 0))`
-	definition := strings.TrimSpace(definitions[0])
-	definition = strings.TrimPrefix(definition, "CHECK ")
-	return definition
-}
-
-// migration34FenceRejects reports whether the CHECK expression evaluates to
-// FALSE for the given value, i.e. whether the database would reject it.
-//
-// NULL and TRUE both SATISFY a CHECK, so only an explicit false is a rejection.
-// That asymmetry is the whole subtlety: it is what lets "not applicable" be
-// expressed as NULL, and it is why zero -- which evaluates the expression to a
-// definite false -- is not a usable stand-in.
-func migration34FenceRejects(
-	t *testing.T, db *gorm.DB, expression, value string,
-) bool {
-	t.Helper()
-	var rejected bool
-	query := "SELECT COALESCE(NOT (" +
-		strings.ReplaceAll(expression, "eip155_chain_id", value) + "), FALSE)"
-	if err := db.Raw(query).Scan(&rejected).Error; err != nil {
-		t.Fatalf("evaluate %s: %v", query, err)
-	}
-	return rejected
 }

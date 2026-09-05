@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"fiatless/internal/testutil"
 	"strings"
 	"testing"
 
@@ -28,13 +29,13 @@ func xrplNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 	blockchainID = uuid.New()
 	suffix := blockchainID.String()[:8]
 	coinCode = "xrp-" + suffix
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'XRP', 'XRP', true)`, coinID, coinCode)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'XRPL issued currency test', 'XRP', 'testnet')`, blockchainID, chainID)
 
@@ -48,13 +49,13 @@ func xrplNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 
 	hash := "0x" + strings.Repeat("ab", 32)
 	blockID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, NULL, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, blockchainID, hash)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, allowlist_revision, version, next_position,
 			last_block_id, last_block_hash, observed_position, observed_hash,

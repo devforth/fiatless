@@ -261,37 +261,3 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 		t.Fatalf("gate refused a chain that has no canonical runtime: %v", err)
 	}
 }
-
-// TestTheCanonicalSpendGateIsInstalled proves the change applies and reverts
-// cleanly, and that the downgrade refuses once a non-EVM canonical network
-// exists — narrowing the gate back would silently stop checking it.
-func TestTheCanonicalSpendGateIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if !functionExists(t, db, "enforce_healthy_canonical_checkpoint_for_reservation") {
-		t.Fatal("the chain-neutral gate is missing after migration 31 reapply")
-	}
-	if functionExists(t, db, "enforce_healthy_evm_checkpoint_for_reservation") {
-		t.Fatal("migration 31 left the EVM-only gate behind")
-	}
-
-	// The other half of this test drove migration 31's own downgrade and required it
-	// to refuse while a live non-EVM canonical lane existed. The baseline refuses any
-	// rollback of a database holding rows at all, which covers that case and every
-	// other one — see TestTheBaselineTeardownRefusesToDestroyMoneyEvidence.
-}
-
-func functionExists(t *testing.T, db *gorm.DB, name string) bool {
-	t.Helper()
-	var exists bool
-	if err := db.Raw(`
-		SELECT EXISTS (
-			SELECT 1 FROM pg_proc AS routine
-			  JOIN pg_namespace AS schema ON schema.oid = routine.pronamespace
-			 WHERE schema.nspname = 'public' AND routine.proname = ?
-		)
-	`, name).Scan(&exists).Error; err != nil {
-		t.Fatalf("inspect function %s: %v", name, err)
-	}
-	return exists
-}

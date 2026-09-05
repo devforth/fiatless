@@ -28,13 +28,13 @@ func seedSolanaSweepNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 
-	mustExecSweep(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Solana', 'SOL', true)`, coinID, "sol-"+suffix)
-	mustExecSweep(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Solana', 'SOL', ?, true)`, chainID, "solana-"+suffix, coinID)
-	mustExecSweep(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Solana sweep lane test', 'SOL', ?)`,
 		blockchainID, chainID, string(models.SolanaDevnet))

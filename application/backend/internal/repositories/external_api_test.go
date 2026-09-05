@@ -1,7 +1,6 @@
 package repositories_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -445,33 +444,6 @@ func consumeBalanceReservation(
 }
 
 func externalPtr[T any](value T) *T { return &value }
-
-// TestTheExternalAPISchemaAndDefaultProjectAreInstalled.
-//
-// V1 is deliberately single-tenant, and the deterministic default project is what
-// keeps bootstrap API keys project-scoped instead of hiding an implicit tenant in
-// application code. It is seeded by a migration, so it must exist on a fresh install
-// with no application having run.
-//
-// The provenance marker names the migration that CREATED the row, and its only
-// consumer is that migration's own rollback, which uses it to delete just its own
-// row. G0 moved the seed from migration 6 to baseline version 8, so the marker moved
-// with it — a marker naming a migration that no longer exists would make that
-// rollback guarantee unmatchable. This was the one declared data difference
-// between the audited stream and the compact baseline.
-func TestTheExternalAPISchemaAndDefaultProjectAreInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	var project models.Project
-	if err := db.First(&project, "id = ?", defaultExternalProjectID).Error; err != nil {
-		t.Fatalf("load deterministic default project: %v", err)
-	}
-	if project.Slug != "default" || project.Status != models.ProjectStatusActive ||
-		!bytes.Contains(project.Metadata,
-			[]byte("migration:8_functions_triggers_views_constraints_grants")) {
-		t.Fatalf("default project = %#v", project)
-	}
-}
 
 func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

@@ -112,18 +112,6 @@ func (f bitcoinSigningFixture) intent(seed byte, txByte string) bitcoinIntent {
 	}
 }
 
-func TestBitcoinIntentMigration42RoundTrip(t *testing.T) {
-	f := seedBitcoinSigningFixture(t)
-	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
-		t.Fatalf("sign a Bitcoin intent: %v", err)
-	}
-	if got := f.scalarCount(t, `
-		SELECT count(*) FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
-	`, f.withdrawalID); got != 1 {
-		t.Fatalf("intents = %d, want 1", got)
-	}
-}
-
 // TestABitcoinIntentMustSpendExactlyItsReservation is the binding the whole lane
 // rests on.
 //

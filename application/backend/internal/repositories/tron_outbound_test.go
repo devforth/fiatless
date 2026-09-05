@@ -392,10 +392,11 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		UPDATE tron_transaction_intents
 		   SET expiration = expiration
 		 WHERE withdrawal_id = ?
-	`, fixture.withdrawalID).Error; err == nil {
-		t.Fatal("Tron replay parameters are mutable")
+	`, fixture.withdrawalID).Error; postgresCode(err) != "55000" ||
+		!strings.Contains(err.Error(), "Tron transaction intents are immutable") {
+		t.Fatalf("Tron replay parameters are mutable: %v", err)
 	}
-	waitForTronExpiry(t, fixture, prepared.Expiration)
+	expireTronTransaction(t, fixture)
 
 	// Zero delay: the proof is complete, so nothing is gained by waiting before
 	// re-signing. A positive delay simply defers the next claim.
@@ -454,7 +455,7 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("record ambiguous broadcast: %v", err)
 	}
-	waitForTronExpiry(t, fixture, prepared.Expiration)
+	expireTronTransaction(t, fixture)
 
 	// The scanner then finds it on chain after all.
 	seedTronLandedTransaction(t, fixture, prepared.TxHash)
@@ -530,24 +531,21 @@ func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 	}
 }
 
-// waitForTronExpiry advances past the signed expiration using the database
-// clock, which is the only clock the guards consult.
-func waitForTronExpiry(t *testing.T, fixture tronOutboundFixture, expiration time.Time) {
+// expireTronTransaction moves the signed expiration behind the database clock,
+// which is the only clock the guards consult. The intent row is immutable by
+// trigger (proved above), so the column is aged with the table's user triggers
+// off. The signed bytes still carry the original expiration; every guard reads
+// the column, and the previous version of this helper waited up to 90 s of real
+// time for the same state.
+func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 	t.Helper()
-	deadline := time.Now().Add(90 * time.Second)
-	for {
-		var now time.Time
-		if err := fixture.db.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-			t.Fatalf("read database time: %v", err)
-		}
-		if now.After(expiration) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("expiration %s did not pass", expiration)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	testutil.WithTriggersDisabled(t, fixture.db, "tron_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE tron_transaction_intents
+			   SET expiration = GREATEST(transaction_timestamp + interval '1 microsecond',
+			                             clock_timestamp() - interval '1 second')
+			 WHERE withdrawal_id = ?`, fixture.withdrawalID)
+	})
 }
 
 func seedTronLandedTransaction(t *testing.T, fixture tronOutboundFixture, txHash string) {
@@ -629,7 +627,7 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 		t.Fatalf("recovery inside the expiration window = %v, want ErrStillLive", err)
 	}
 
-	waitForTronExpiry(t, fixture, prepared.Expiration)
+	expireTronTransaction(t, fixture)
 
 	// Recovery does not hold the lease, and does not need to: the proof is what
 	// authorises the release.
@@ -682,7 +680,7 @@ func TestTronRecoveryIgnoresOtherNetworks(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("record ambiguous broadcast: %v", err)
 	}
-	waitForTronExpiry(t, fixture, prepared.Expiration)
+	expireTronTransaction(t, fixture)
 
 	if _, err := fixture.store.RecoverNext(
 		context.Background(), "recovery", []uuid.UUID{uuid.New()}, 0,
@@ -711,7 +709,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 	t.Helper()
 	blockHash := "0x" + strings.Repeat("5b", 32)
 	blockID := uuid.New()
-	mustExecTron(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -733,7 +731,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 	}
 	txID := uuid.New()
 	feeDisplay := decimal.NewFromInt(feeSun).Shift(-6).String()
-	mustExecTron(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
@@ -748,7 +746,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 		version, required, required)
 
 	eventID := uuid.New()
-	mustExecTron(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
 			event_key, tx_id, event_kind, source, status, finality, allowlist_revision,
@@ -757,7 +755,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 			'finalized', 1, now(), now(), now())`,
 		eventID, f.blockchainID, blockID, blockHash, txID,
 		"tron:"+txHash+":fee", txHash)
-	mustExecTron(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
 			address, amount, raw_amount, kind

@@ -3,9 +3,6 @@ package repositories_test
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,31 +53,6 @@ func seedDurableAPIKey(t *testing.T, db *gorm.DB, project models.Project, label 
 		t.Fatalf("seed durable API key: %v", err)
 	}
 	return key
-}
-
-func seedDurableWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
-	t.Helper()
-
-	metaID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID:           metaID,
-		MainWallet:   "rDurableMain" + uuid.NewString(),
-		BlockchainID: blockchainID,
-	}).Error; err != nil {
-		t.Fatalf("seed durable wallet meta: %v", err)
-	}
-
-	walletID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID:             walletID,
-		Address:        "rDurableDeposit" + uuid.NewString(),
-		MetaID:         metaID,
-		Index:          1,
-		DerivationPath: "m/44'/144'/0'/0/1",
-	}).Error; err != nil {
-		t.Fatalf("seed durable wallet: %v", err)
-	}
-	return walletID
 }
 
 func TestDurableAPIKeysAndIdempotencyConstraints(t *testing.T) {
@@ -422,57 +394,4 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	if err := db.Where("id = ?", audit.ID).Delete(&models.AuditEvent{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("audit delete error = %v, want append-only trigger error", err)
 	}
-}
-
-func TestTheDurableJobFoundationSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for _, relation := range []string{
-		"projects",
-		"api_keys",
-		"idempotency_keys",
-		"history_backfill_jobs",
-		"outbox_events",
-		"audit_events",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect relation %s after up migration: %v", relation, err)
-		}
-		if !exists {
-			t.Fatalf("relation %s missing after up migration", relation)
-		}
-	}
-	var checkpointCompositeIndexExists bool
-	if err := db.Raw("SELECT to_regclass('public.uq_chain_sync_checkpoints_id_blockchain') IS NOT NULL").
-		Scan(&checkpointCompositeIndexExists).Error; err != nil {
-		t.Fatalf("inspect migration-owned checkpoint index after up: %v", err)
-	}
-	if !checkpointCompositeIndexExists {
-		t.Fatal("durable foundation up migration did not restore checkpoint composite index")
-	}
-	for _, index := range []string{"uq_wallet_meta_blockchain_main_wallet", "uq_wallets_meta_address"} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+index).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect wallet identity index %s after up: %v", index, err)
-		}
-		if !exists {
-			t.Fatalf("durable foundation up migration did not restore %s", index)
-		}
-	}
-}
-
-func readDurableJobFoundationMigration(t *testing.T, name string) []byte {
-	t.Helper()
-
-	_, sourceFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate durable foundation test source")
-	}
-	migrationPath := filepath.Join(filepath.Dir(sourceFile), "..", "..", "migrations", name)
-	migration, err := os.ReadFile(migrationPath)
-	if err != nil {
-		t.Fatalf("read migration %s: %v", name, err)
-	}
-	return migration
 }

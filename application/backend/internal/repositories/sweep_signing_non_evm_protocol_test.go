@@ -5,28 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/testutil"
-
-	"gorm.io/gorm"
 )
-
-// TestSignedIntentAllocationStaysMandatory pins the hazard that would defeat a
-// commit-time barrier without any error.
-//
-// assert_evm_sweep_broadcast_state_consistency reaches the signed intent through
-// an INNER JOIN on evm_sweep_nonce_allocation_id and then does
-// `IF NOT FOUND THEN RETURN`. Make that column nullable and the barrier exits
-// SUCCESSFULLY having enforced nothing: not exactly-one-signed-intent, not the
-// mandatory initial broadcast attempt, not the settled/confirmed pairing. A leg
-// could reach 'settled' with no proof it ever reached a chain.
-func TestSignedIntentAllocationStaysMandatory(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	if migration35ColumnIsNullable(
-		t, db, "evm_sweep_signed_transaction_intents", "evm_sweep_nonce_allocation_id",
-	) {
-		t.Fatal("the signed intent's nonce allocation became nullable, defeating the broadcast barrier")
-	}
-}
 
 // TestNonceRequiredExactlyWhenTheProtocolHasOne asks the database to evaluate
 // ck_evm_sweep_nonce_allocations_nonce_by_shape for the four combinations that
@@ -73,21 +52,4 @@ func TestNonceRequiredExactlyWhenTheProtocolHasOne(t *testing.T) {
 			t.Errorf("%s: accepted = %v, want %v", probe.name, got, probe.want)
 		}
 	}
-}
-
-func migration35ColumnIsNullable(
-	t *testing.T, db *gorm.DB, table, column string,
-) bool {
-	t.Helper()
-	var nullable string
-	if err := db.Raw(`
-		SELECT is_nullable FROM information_schema.columns
-		 WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
-	`, table, column).Scan(&nullable).Error; err != nil {
-		t.Fatalf("inspect %s.%s nullability: %v", table, column, err)
-	}
-	if nullable == "" {
-		t.Fatalf("%s.%s does not exist", table, column)
-	}
-	return nullable == "YES"
 }

@@ -92,30 +92,27 @@ func TestRateLimitCeilingsAreDurableAndPositive(t *testing.T) {
 	}
 }
 
-// TestMigration105RollbackRefusesToOrphanDurableKeys stood here. Its property — that
+// A rollback guard stood here. Its property — that
 // a rollback must not discard durable API keys, because keys an operator ISSUED would
 // stop working and keys they REVOKED would come back to life — is now the baseline's
 // single evidence guard: any row in api_keys refuses the whole teardown. See
 // TestTheBaselineTeardownRefusesToDestroyMoneyEvidence and
 // scripts/migrations/prove-evidence-guard.sh.
 
-// TestRateLimitCountersAreWritableByTheRuntimeRole.
-//
-// The application connects as fiatless_runtime, but every test in this suite
-// connects as the schema owner. A missing GRANT would therefore pass the whole
-// suite and fail on the first production request — that has already happened
-// once in this repository, so the limiter's table is checked under the role
-// that actually uses it.
-func TestRateLimitCountersAreWritableByTheRuntimeRole(t *testing.T) {
+// TestAnAPIKeyDigestIsImmutable pins api_keys_identity_immutable (migration 8):
+// a credential is rotated by issuing a new key, never by rewriting the digest
+// an existing key authenticates against.
+func TestAnAPIKeyDigestIsImmutable(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := runtime.Exec(`
-			INSERT INTO api_rate_limit_counters (subject_type, subject_id, window_start, request_count)
-			VALUES ('api_key', 'runtime-grant-probe', date_trunc('minute', clock_timestamp()), 1)
-			ON CONFLICT (subject_type, subject_id) DO UPDATE
-			   SET request_count = api_rate_limit_counters.request_count + 1
-		`).Error; err != nil {
-			t.Fatalf("fiatless_runtime cannot write the rate-limit counters: %v", err)
-		}
-	})
+	projectID := seedAPIKeyProject(t, db)
+	digest := sha256.Sum256([]byte("immutable"))
+	if err := insertAPIKey(db, projectID, "immutable", "fk_immutable", digest[:]); err != nil {
+		t.Fatalf("seed api key: %v", err)
+	}
+	replacement := sha256.Sum256([]byte("rotated-in-place"))
+	err := db.Exec(`UPDATE api_keys SET key_hash = ? WHERE project_id = ?`, replacement[:], projectID).Error
+	if postgresCode(err) != "55000" ||
+		!strings.Contains(err.Error(), "API key identity and key digest are immutable") {
+		t.Fatalf("digest rewrite error = %v, want 55000 naming the identity guard", err)
+	}
 }

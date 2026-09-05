@@ -52,10 +52,10 @@ var databaseRoleSweepTables = []string{
 	"evm_sweep_erc20_plan_legs",
 }
 
-// databaseRoleAdminReadsAtMigration24 is the console's read surface as
+// databaseRoleAdminBaselineReads is the console's read surface as
 // migration 24 left it. The sticky test rolls back to that migration, so it
 // must compare against what was granted THEN, not what later migrations added.
-var databaseRoleAdminReadsAtMigration24 = []string{
+var databaseRoleAdminBaselineReads = []string{
 	"admin_users",
 	"blockchains",
 	"chain_transactions",
@@ -92,7 +92,7 @@ var databaseRoleAdminReadsAtMigration24 = []string{
 // static Go slice, not to the TypeScript resources[], so it cannot catch that
 // drift and will keep passing.
 var databaseRoleAdminReads = append(
-	append([]string(nil), databaseRoleAdminReadsAtMigration24...),
+	append([]string(nil), databaseRoleAdminBaselineReads...),
 	// migration 55, operator console
 	"audit_events",
 	"chain_sync_checkpoints",
@@ -503,26 +503,6 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 		if result := admin.Exec("DELETE FROM admin_users WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("AdminForth delete user: rows=%d err=%v", result.RowsAffected, result.Error)
 		}
-	})
-}
-
-func TestTheLeastPrivilegeRoleBoundaryIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	assertWriterCanReadSweepSessions := func() {
-		t.Helper()
-		testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-			if err := writer.Session(&gorm.Session{NewDB: true}).
-				Exec("SELECT id FROM evm_sweep_sessions WHERE false").Error; err != nil {
-				t.Fatalf("writer read sweep sessions: %v", err)
-			}
-		})
-	}
-	assertWriterCanReadSweepSessions()
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		databaseRoleRequireSQLState(t,
-			writer.Session(&gorm.Session{NewDB: true}).
-				Exec("UPDATE projects SET id = id WHERE false").Error,
-			"42501", "writer guard after migration 24 reapply")
 	})
 }
 

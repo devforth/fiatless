@@ -35,13 +35,13 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Solana', 'SOL', true)`, coinID, "sol-"+suffix)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Solana', 'SOL', ?, true)`, chainID, "solana-"+suffix, coinID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Solana intent test', 'SOL', 'devnet')`, blockchainID, chainID)
 
@@ -62,7 +62,7 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 	}
 
 	withdrawalID := uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
@@ -133,18 +133,6 @@ func (f *solanaIntentFixture) count(t *testing.T) int64 {
 		t.Fatalf("count intents: %v", err)
 	}
 	return total
-}
-
-func TestSolanaIntentMigration46RoundTrip(t *testing.T) {
-	f := seedSolanaIntentFixture(t)
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
-	}); err != nil {
-		t.Fatalf("sign a Solana intent: %v", err)
-	}
-	if got := f.count(t); got != 1 {
-		t.Fatalf("intents = %d, want 1", got)
-	}
 }
 
 // TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid is the single-send

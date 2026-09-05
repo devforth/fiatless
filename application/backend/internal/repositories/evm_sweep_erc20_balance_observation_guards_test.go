@@ -17,14 +17,14 @@ import (
 
 const erc20ObservationContract = "0x1111111111111111111111111111111111111111"
 
-type erc20ObservationMigrationFixture struct {
+type erc20ObservationRowFixture struct {
 	db          *gorm.DB
 	asset       outboundAssetFixture
 	observation models.EVMSweepERC20BalanceObservation
 }
 
-func TestEVMSweepERC20BalanceObservationMigrationRejectsInvalidAtomicValues(t *testing.T) {
-	fixture := newERC20ObservationMigrationFixture(t)
+func TestEVMSweepERC20BalanceObservationRejectsInvalidAtomicValues(t *testing.T) {
+	fixture := newERC20ObservationRowFixture(t)
 	insertERC20Observation(t, fixture)
 	for _, column := range []string{
 		"confirmed_token", "node_token", "confirmed_native", "node_native",
@@ -43,7 +43,7 @@ func TestEVMSweepERC20BalanceObservationMigrationRejectsInvalidAtomicValues(t *t
 	}
 }
 
-func TestEVMSweepERC20BalanceObservationMigrationRejectsAddressAndAssetShape(t *testing.T) {
+func TestEVMSweepERC20BalanceObservationRejectsAddressAndAssetShape(t *testing.T) {
 	tests := []struct {
 		name       string
 		constraint string
@@ -88,6 +88,12 @@ func TestEVMSweepERC20BalanceObservationMigrationRejectsAddressAndAssetShape(t *
 			},
 		},
 		{
+			name: "zero eip155 fence", constraint: "evm_sweep_erc20_balance_observations_eip155_chain_id_check",
+			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
+				candidate.EIP155ChainID = eip155Fence(0)
+			},
+		},
+		{
 			name: "same token and native asset", constraint: "ck_evm_sweep_erc20_observations_assets",
 			mutate: func(candidate *models.EVMSweepERC20BalanceObservation) {
 				candidate.NativeChainAssetID = candidate.TokenChainAssetID
@@ -109,7 +115,7 @@ func TestEVMSweepERC20BalanceObservationMigrationRejectsAddressAndAssetShape(t *
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			fixture := newERC20ObservationMigrationFixture(t)
+			fixture := newERC20ObservationRowFixture(t)
 			candidate := fixture.observation
 			testCase.mutate(&candidate)
 			err := fixture.db.Omit(clause.Associations).Create(&candidate).Error
@@ -125,8 +131,8 @@ func TestEVMSweepERC20BalanceObservationMigrationRejectsAddressAndAssetShape(t *
 	}
 }
 
-func TestEVMSweepERC20BalanceObservationMigrationIsAppendOnly(t *testing.T) {
-	fixture := newERC20ObservationMigrationFixture(t)
+func TestEVMSweepERC20BalanceObservationIsAppendOnly(t *testing.T) {
+	fixture := newERC20ObservationRowFixture(t)
 	insertERC20Observation(t, fixture)
 	for operation, err := range map[string]error{
 		"update": fixture.db.Model(&models.EVMSweepERC20BalanceObservation{}).
@@ -142,7 +148,7 @@ func TestEVMSweepERC20BalanceObservationMigrationIsAppendOnly(t *testing.T) {
 	}
 }
 
-func newERC20ObservationMigrationFixture(t *testing.T) erc20ObservationMigrationFixture {
+func newERC20ObservationRowFixture(t *testing.T) erc20ObservationRowFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	asset := seedOutboundAssetFixture(t, db)
@@ -164,7 +170,7 @@ func newERC20ObservationMigrationFixture(t *testing.T) erc20ObservationMigration
 		t.Fatal("load ERC-20 observation block")
 	}
 	policyID := seedNativeObservationPolicy(t, db, asset.BlockchainID)
-	return erc20ObservationMigrationFixture{
+	return erc20ObservationRowFixture{
 		db:    db,
 		asset: asset,
 		observation: models.EVMSweepERC20BalanceObservation{
@@ -184,7 +190,7 @@ func newERC20ObservationMigrationFixture(t *testing.T) erc20ObservationMigration
 	}
 }
 
-func insertERC20Observation(t *testing.T, fixture erc20ObservationMigrationFixture) {
+func insertERC20Observation(t *testing.T, fixture erc20ObservationRowFixture) {
 	t.Helper()
 	if err := fixture.db.Omit(clause.Associations).Create(&fixture.observation).Error; err != nil {
 		t.Fatalf("create valid ERC-20 balance observation: %v", err)
@@ -193,7 +199,7 @@ func insertERC20Observation(t *testing.T, fixture erc20ObservationMigrationFixtu
 
 func cloneERC20ObservationWithAtomic(
 	t *testing.T,
-	fixture erc20ObservationMigrationFixture,
+	fixture erc20ObservationRowFixture,
 	column string,
 	value string,
 ) error {

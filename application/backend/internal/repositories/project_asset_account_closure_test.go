@@ -172,7 +172,7 @@ func transitionProjectAssetAccount(
 	t.Helper()
 	var reason any
 	if to != "active" {
-		reason = "migration-17-test-" + to
+		reason = "closure-test-" + to
 	}
 	result := db.Exec(`
 		UPDATE project_asset_accounts

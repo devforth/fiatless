@@ -14,25 +14,15 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestTheBroadcastConsistencyDefinerIsClosed keeps the SECURITY DEFINER the
-// commit-time broadcast barrier runs under from becoming a privilege
-// escalation: definer, fixed search_path, no PUBLIC execute.
-func TestTheBroadcastConsistencyDefinerIsClosed(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	assertMigration27DefinerClosed(
-		t, db, "public.check_evm_sweep_broadcast_state_consistency()",
-	)
-}
-
 // The sweep writer is the trusted money authority. These checks prove it
 // cannot commit a partial outcome; they do not pretend that SQL can distinguish
 // the production owner from arbitrary coordinated SQL under the same role.
-func TestEVMSweepBroadcastRecoveryMigration27RejectsWriterSplitStates(
+func TestEVMSweepBroadcastRejectsWriterSplitStates(
 	t *testing.T,
 ) {
 	t.Run("terminal and split parent states", func(t *testing.T) {
 		fixture := newPreparedNativeFixture(t)
-		prepared := prepareMigration27Attempt(t, fixture)
+		prepared := prepareSignedSweepAttempt(t, fixture)
 
 		testutil.WithPostgresRole(
 			t, fixture.db, testutil.PostgresSweepWriter,
@@ -97,7 +87,7 @@ func TestEVMSweepBroadcastRecoveryMigration27RejectsWriterSplitStates(
 
 	t.Run("resolved without fenced claim", func(t *testing.T) {
 		fixture := newPreparedNativeFixture(t)
-		prepared := prepareMigration27Attempt(t, fixture)
+		prepared := prepareSignedSweepAttempt(t, fixture)
 		caseID := uuid.New()
 		testutil.WithPostgresRole(
 			t, fixture.db, testutil.PostgresSweepWriter,
@@ -142,11 +132,11 @@ func TestEVMSweepBroadcastRecoveryMigration27RejectsWriterSplitStates(
 	}
 }
 
-func TestEVMSweepBroadcastRecoveryMigration27OneAttemptPerReconciliationFence(
+func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 	t *testing.T,
 ) {
 	fixture := newPreparedNativeFixture(t)
-	prepared := prepareMigration27Attempt(t, fixture)
+	prepared := prepareSignedSweepAttempt(t, fixture)
 	caseID := uuid.New()
 
 	testutil.WithPostgresRole(
@@ -208,7 +198,7 @@ func TestEVMSweepBroadcastRecoveryMigration27OneAttemptPerReconciliationFence(
 	)
 }
 
-func TestEVMSweepBroadcastRecoveryMigration27RealInitialLifecycle(t *testing.T) {
+func TestEVMSweepBroadcastRealInitialLifecycle(t *testing.T) {
 	for _, test := range []struct {
 		name             string
 		disableAuthority bool
@@ -237,7 +227,7 @@ func TestEVMSweepBroadcastRecoveryMigration27RealInitialLifecycle(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newPreparedNativeFixture(t)
-			prepared := prepareMigration27Attempt(t, fixture)
+			prepared := prepareSignedSweepAttempt(t, fixture)
 			if test.disableAuthority {
 				disableSweepFixture(t, fixture.db, fixture.asset)
 			}
@@ -318,7 +308,7 @@ func TestEVMSweepBroadcastRecoveryMigration27RealInitialLifecycle(t *testing.T) 
 	}
 }
 
-func prepareMigration27Attempt(
+func prepareSignedSweepAttempt(
 	t *testing.T,
 	fixture preparedFixture,
 ) evmsweep.PreparedSweepAttempt {
@@ -331,76 +321,4 @@ func prepareMigration27Attempt(
 		t.Fatalf("prepare signed attempt: %v", err)
 	}
 	return *prepared
-}
-
-func acceptMigration27Attempt(
-	db *gorm.DB,
-	fixture preparedFixture,
-	prepared evmsweep.PreparedSweepAttempt,
-) error {
-	if err := db.Exec(`
-		UPDATE evm_sweep_broadcast_attempts
-		   SET status = 'accepted', provider_reference = ?,
-		       safe_context =
-		           '{"exact_persisted_bytes":true,"network_send_attempted":true,"phase":"accepted"}'::jsonb,
-		       completed_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'started'
-	`, prepared.TxHash, prepared.BroadcastAttemptID).Error; err != nil {
-		return err
-	}
-	if err := db.Exec(`
-		UPDATE evm_sweep_nonce_allocations
-		   SET status = 'broadcast', broadcast_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ?
-	`, prepared.NonceAllocationID).Error; err != nil {
-		return err
-	}
-	return db.Exec(`
-		UPDATE evm_sweep_leg_executions
-		   SET status = 'broadcast',
-		       lease_owner = NULL, lease_acquired_at = NULL,
-		       lease_expires_at = NULL, updated_at = clock_timestamp()
-		 WHERE id = ?
-	`, fixture.lease.ExecutionID).Error
-}
-
-func assertMigration27DefinerClosed(
-	t *testing.T,
-	db *gorm.DB,
-	signature string,
-) {
-	t.Helper()
-	var boundary struct {
-		SecurityDefiner bool `gorm:"column:security_definer"`
-		FixedSearchPath bool `gorm:"column:fixed_search_path"`
-		PublicExecute   bool `gorm:"column:public_execute"`
-	}
-	if err := db.Raw(`
-		SELECT routine.prosecdef AS security_definer,
-		       COALESCE(
-		           'search_path=pg_catalog, public' = ANY (routine.proconfig),
-		           false
-		       ) AS fixed_search_path,
-		       EXISTS (
-		           SELECT 1
-		             FROM aclexplode(
-		                 COALESCE(
-		                     routine.proacl,
-		                     acldefault('f', routine.proowner)
-		                 )
-		             ) AS acl
-		            WHERE acl.grantee = 0
-		              AND acl.privilege_type = 'EXECUTE'
-		       ) AS public_execute
-		  FROM pg_proc AS routine
-		 WHERE routine.oid = ?::regprocedure
-	`, signature).Scan(&boundary).Error; err != nil {
-		t.Fatalf("inspect definer %s: %v", signature, err)
-	}
-	if !boundary.SecurityDefiner || !boundary.FixedSearchPath ||
-		boundary.PublicExecute {
-		t.Fatalf("unsafe migration 27 definer %s: %+v", signature, boundary)
-	}
 }

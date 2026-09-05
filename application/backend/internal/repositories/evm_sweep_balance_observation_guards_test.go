@@ -16,10 +16,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestEVMSweepBalanceObservationMigrationRejectsInvalidAtomicValues(t *testing.T) {
+func TestEVMSweepBalanceObservationRejectsInvalidAtomicValues(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
-		chainID: bigIntForMigrationTest("8453"), balance: bigIntForMigrationTest("1"),
+		chainID: mustBigInt("8453"), balance: mustBigInt("1"),
 	}
 	observed, _, err := fixture.store.ObserveNativeBalance(
 		context.Background(), fixture.item.ID,
@@ -70,10 +70,10 @@ func TestEVMSweepBalanceObservationMigrationRejectsInvalidAtomicValues(t *testin
 	}
 }
 
-func TestEVMSweepBalanceObservationMigrationIsAppendOnly(t *testing.T) {
+func TestEVMSweepBalanceObservationIsAppendOnly(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
-		chainID: bigIntForMigrationTest("8453"), balance: bigIntForMigrationTest("1"),
+		chainID: mustBigInt("8453"), balance: mustBigInt("1"),
 	}
 	observed, _, err := fixture.store.ObserveNativeBalance(
 		context.Background(), fixture.item.ID,
@@ -99,10 +99,10 @@ func TestEVMSweepBalanceObservationMigrationIsAppendOnly(t *testing.T) {
 	}
 }
 
-func TestEVMSweepBalanceObservationMigrationRejectsBrokenForeignKeys(t *testing.T) {
+func TestEVMSweepBalanceObservationRejectsBrokenForeignKeys(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
-		chainID: bigIntForMigrationTest("8453"), balance: bigIntForMigrationTest("1"),
+		chainID: mustBigInt("8453"), balance: mustBigInt("1"),
 	}
 	observed, _, err := fixture.store.ObserveNativeBalance(
 		context.Background(), fixture.item.ID,
@@ -162,17 +162,7 @@ func TestEVMSweepBalanceObservationMigrationRejectsBrokenForeignKeys(t *testing.
 	}
 }
 
-func evmSweepConstraintExists(t *testing.T, db *gorm.DB, name string) bool {
-	t.Helper()
-	var exists bool
-	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = ?)`, name).
-		Scan(&exists).Error; err != nil {
-		t.Fatalf("inspect constraint %s: %v", name, err)
-	}
-	return exists
-}
-
-func bigIntForMigrationTest(raw string) *big.Int {
+func mustBigInt(raw string) *big.Int {
 	value, ok := new(big.Int).SetString(raw, 10)
 	if !ok {
 		panic("invalid migration test integer")

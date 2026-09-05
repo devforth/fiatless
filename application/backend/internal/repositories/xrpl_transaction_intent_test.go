@@ -35,13 +35,13 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'XRP', 'XRP', true)`, coinID, "xrp-"+suffix)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'XRPL intent test', 'XRP', 'testnet')`, blockchainID, chainID)
 
@@ -61,7 +61,7 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 	}
 
 	withdrawalID := uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
@@ -139,18 +139,6 @@ func (f *xrplIntentFixture) count(t *testing.T) int64 {
 		t.Fatalf("count intents: %v", err)
 	}
 	return total
-}
-
-func TestXRPLIntentMigration44RoundTrip(t *testing.T) {
-	f := seedXRPLIntentFixture(t)
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, signedAtLedger: 1000, lastLedger: 1020, seed: 1,
-	}); err != nil {
-		t.Fatalf("sign an XRPL intent: %v", err)
-	}
-	if got := f.count(t); got != 1 {
-		t.Fatalf("intents = %d, want 1", got)
-	}
 }
 
 // TestReSigningAtTheSameSequenceIsAllowed. XRPL consumes a sequence on inclusion
@@ -365,4 +353,38 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing
 	if got := f.count(t); got != 1 {
 		t.Fatalf("intents = %d, want only the first", got)
 	}
+}
+
+// TestAnXRPLAccountReserveObservationOnlyMovesForward pins
+// xrpl_account_reserves_move_forward (migration 8). The reserve is what the
+// ledger will enforce on the next Payment; a row that could be deleted or wound
+// back to an older ledger would let a plan spend the reserve the account no
+// longer has.
+func TestAnXRPLAccountReserveObservationOnlyMovesForward(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedConfirmationBlockchain(t, db, "xrplreserve", "testnet")
+	const account = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+	testutil.MustExec(t, db, `
+		INSERT INTO xrpl_account_reserves (
+			blockchain_id, account_address, xrp_balance_drops, owner_count,
+			reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at
+		) VALUES (?, ?, 100000000, 2, 1000000, 200000, 4200000, clock_timestamp())`,
+		blockchainID, account)
+	err := db.Exec(`
+		UPDATE xrpl_account_reserves SET observed_ledger = 4199999
+		 WHERE blockchain_id = ? AND account_address = ?`, blockchainID, account).Error
+	if postgresCode(err) != "55000" || !strings.Contains(err.Error(), "moves backwards") {
+		t.Fatalf("backwards reserve observation error = %v, want 55000 naming the regression", err)
+	}
+	err = db.Exec(`
+		DELETE FROM xrpl_account_reserves WHERE blockchain_id = ? AND account_address = ?`,
+		blockchainID, account).Error
+	if postgresCode(err) != "55000" || !strings.Contains(err.Error(), "not deleted") {
+		t.Fatalf("reserve observation delete error = %v, want 55000", err)
+	}
+	// The positive half: a newer ledger is accepted, so the guard is not "refuse
+	// every update".
+	testutil.MustExec(t, db, `
+		UPDATE xrpl_account_reserves SET observed_ledger = 4200001, owner_count = 3
+		 WHERE blockchain_id = ? AND account_address = ?`, blockchainID, account)
 }

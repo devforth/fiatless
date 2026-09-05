@@ -138,22 +138,15 @@ func TestExpiredDurableKeyIsRefused(t *testing.T) {
 		t.Fatalf("key was refused before its expiry: %v", err)
 	}
 
-	// Wait on the database's own clock rather than this process's: the column
-	// is written from CURRENT_TIMESTAMP and compared to clock_timestamp().
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		var expired []bool
-		if err := db.Raw(`SELECT expires_at <= clock_timestamp() FROM api_keys WHERE id = ?`,
-			created.KeyID).Scan(&expired).Error; err != nil {
-			t.Fatalf("read expiry state: %v", err)
-		}
-		if len(expired) == 1 && expired[0] {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("key never reached its expiry")
-		}
-		time.Sleep(100 * time.Millisecond)
+	// Age the key on the database's own clock rather than waiting for it: the
+	// column is compared to clock_timestamp() at authentication time, and
+	// expires_at is outside the identity the api_keys trigger freezes.
+	if err := db.Exec(`
+		UPDATE api_keys
+		   SET expires_at = GREATEST(created_at + interval '1 microsecond',
+		                             clock_timestamp() - interval '1 second')
+		 WHERE id = ?`, created.KeyID).Error; err != nil {
+		t.Fatalf("age the key past its expiry: %v", err)
 	}
 
 	if _, err := authority.Authenticate(ctx, created.Secret); !errors.Is(err, apiauth.ErrCredentialExpired) {

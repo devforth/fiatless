@@ -369,6 +369,9 @@ func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s txid %q was accepted", name, txid)
 		}
+		if !strings.Contains(err.Error(), "bitcoin_sweep_intents_txid_check") {
+			t.Fatalf("%s txid %q was refused for another reason: %v", name, txid, err)
+		}
 	}
 }
 
@@ -385,4 +388,36 @@ func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 			t.Fatalf("refused with %q, which does not mention %q", err.Error(), fragment)
 		}
 	}
+}
+
+// TestASweepLinkIsImmutable pins bitcoin_sweep_transaction_links_immutable
+// (migration 8): the row that ties a consolidation to the transaction the chain
+// confirmed is append-only, because settlement reads it to decide which coins are
+// really gone.
+func TestASweepLinkIsImmutable(t *testing.T) {
+	fixture := seedConsolidation(t)
+	txid := "0x" + strings.Repeat("c3", 32)
+	intentID, err := fixture.signSweep(t, sweepIntent{
+		runID: fixture.runID, reservationID: fixture.reservationID, txid: txid,
+		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
+		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
+	})
+	if err != nil {
+		t.Fatalf("sign the consolidation: %v", err)
+	}
+	linkID := uuid.New()
+	if err := fixture.db.Exec(`
+		INSERT INTO bitcoin_sweep_transaction_links (
+			id, run_id, sweep_intent_id, chain_transaction_id, project_id,
+			blockchain_id, tx_hash, address, is_treasury, linked_by, linked_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
+			true, 'sweep-test', clock_timestamp(), clock_timestamp())`,
+		linkID, fixture.runID, intentID, fixture.chainTxID, outboundDefaultProjectID,
+		fixture.blockchainID, txid).Error; err != nil {
+		t.Fatalf("link the consolidation to its transaction: %v", err)
+	}
+	err = fixture.db.Exec(`UPDATE bitcoin_sweep_transaction_links SET linked_by = 'forged' WHERE id = ?`, linkID).Error
+	assertRefusedBecause(t, err, "Bitcoin sweep transaction links are immutable")
+	err = fixture.db.Exec(`DELETE FROM bitcoin_sweep_transaction_links WHERE id = ?`, linkID).Error
+	assertRefusedBecause(t, err, "Bitcoin sweep transaction links are immutable")
 }

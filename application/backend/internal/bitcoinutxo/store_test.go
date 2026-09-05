@@ -35,13 +35,13 @@ func newFixture(t *testing.T) fixture {
 	// canonical asset.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Bitcoin', 'BTC', true)`, coinID, "btc-"+suffix)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Bitcoin', 'BTC', ?, true)`, chainID, "bitcoin-"+suffix, coinID)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Bitcoin reservation test', 'BTC', 'testnet')`, blockchainID, chainID)
 
@@ -55,7 +55,7 @@ func newFixture(t *testing.T) fixture {
 
 	blockHash := "0x" + strings.Repeat("11", 32)
 	blockID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -72,7 +72,7 @@ func newFixture(t *testing.T) fixture {
 	}
 
 	chainTxID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id,
@@ -93,7 +93,7 @@ func newFixture(t *testing.T) fixture {
 func (f fixture) addCoin(t *testing.T, txidByte string, vout int, sats int64) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status
@@ -112,7 +112,7 @@ func (f fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 		t.Fatalf("load the native asset: %v", err)
 	}
 	id := uuid.New()
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
@@ -144,13 +144,6 @@ func (f fixture) coinStatus(t *testing.T, id uuid.UUID) (string, *uuid.UUID) {
 		t.Fatalf("read coin %s: %v", id, err)
 	}
 	return row.Status, row.ReservationID
-}
-
-func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
-	t.Helper()
-	if err := db.Exec(query, args...).Error; err != nil {
-		t.Fatalf("exec %q: %v", strings.Fields(query)[0], err)
-	}
 }
 
 func newStore(t *testing.T, db *gorm.DB) *Store {
@@ -414,7 +407,7 @@ func TestAnExpiredLeaseIsOnlyReclaimableDeliberately(t *testing.T) {
 	// Both timestamps come from the DATABASE's clock, because the reclaim decision
 	// is made against clock_timestamp(); an app-side timestamp would test a
 	// comparison the code never performs.
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		UPDATE bitcoin_utxo_reservations
 		   SET lease_acquired_at = clock_timestamp() - interval '10 minutes',
 		       lease_expires_at  = clock_timestamp() - interval '5 minutes'
@@ -636,7 +629,7 @@ func TestACoinWhoseTransactionWasRevertedIsNotSelectable(t *testing.T) {
 	// The scanner's own column set, not a shorthand: the confirmation-state
 	// CHECK refuses a partial revert, which is the schema insisting a reverted
 	// row cannot keep the progress it had.
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', inclusion_block_id = NULL,
 		       inclusion_position = NULL, inclusion_block_hash = NULL,

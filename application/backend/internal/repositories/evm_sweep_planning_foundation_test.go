@@ -60,41 +60,6 @@ var evmSweepPlanningRelations = []string{
 	"evm_sweep_items",
 }
 
-func TestTheSweepPlanningFoundationSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for _, relation := range evmSweepPlanningRelations {
-		if !evmSweepRelationExists(t, db, relation) {
-			t.Fatalf("relation %s missing after migration 18 reapply", relation)
-		}
-	}
-	// evm_sweep_nonce_allocations is a legitimate migration-26 execution
-	// relation, so a full re-up recreates it; only names that no migration ever
-	// introduces stay in this planning-purity guard.
-	for _, deferred := range []string{
-		"evm_sweep_legs",
-	} {
-		if evmSweepRelationExists(t, db, deferred) {
-			t.Fatalf("planning migration created deferred execution relation %s", deferred)
-		}
-	}
-	var deferredColumns int64
-	if err := db.Raw(`
-		SELECT count(*)
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public' AND table_name IN ('evm_sweep_sessions','evm_sweep_items')
-		   AND column_name IN (
-		       'planning_completed','next_attempt_at','observed_confirmed_amount',
-		       'observed_node_amount','planned_amount','observed_at'
-		   )
-	`).Scan(&deferredColumns).Error; err != nil {
-		t.Fatal(err)
-	}
-	if deferredColumns != 0 {
-		t.Fatalf("planning migration contains %d deferred execution columns", deferredColumns)
-	}
-}
-
 func TestEVMSweepQueueSessionPinsPolicyAndReplays(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)

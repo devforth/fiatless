@@ -19,7 +19,7 @@ func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *test
 		withdrawalAmount = "0.000005"
 		withdrawalOwner  = "mixed-solvency-withdrawal"
 	)
-	fixture := newMigration25NativeFixture(t, accountBalance)
+	fixture := newSweepReservationNativeFixture(t, accountBalance)
 	withdrawal := createOutboundWithdrawal(
 		t, fixture.db, fixture.asset, fixture.asset.NativeAssetID, withdrawalAmount,
 	)
@@ -78,10 +78,10 @@ func TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount(t *test
 		return tx.Omit(clause.Associations).Create(&withdrawalReservation).Error
 	})
 	run("sweep", func(tx *gorm.DB) error {
-		if err := updateMigration25Item(tx, fixture.item.ID, "reserved"); err != nil {
+		if err := updateSweepItemStatus(tx, fixture.item.ID, "reserved"); err != nil {
 			return err
 		}
-		if err := insertMigration25Reservation(tx, fixture.reservation); err != nil {
+		if err := insertSweepFeeReservation(tx, fixture.reservation); err != nil {
 			return err
 		}
 		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error

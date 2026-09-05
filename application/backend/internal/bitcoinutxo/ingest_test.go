@@ -2,6 +2,7 @@ package bitcoinutxo
 
 import (
 	"context"
+	"fiatless/internal/testutil"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func newIngestFixture(t *testing.T) *ingestFixture {
 	// deposit addresses. BOTH are ours: the treasury funds withdrawals, so a set
 	// containing only deposit addresses could never pay one.
 	metaID := uuid.New()
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id)
 		VALUES (?, ?, 0, ?)`, metaID, ownedAddress, f.blockchainID)
 	return f
@@ -61,7 +62,7 @@ func (f *ingestFixture) transaction(
 	blockHash := "0x" + strings.Repeat(txByte, 31) + "bb"
 
 	blockID := uuid.New()
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -105,7 +106,7 @@ func (f *ingestFixture) transaction(
 	default:
 		t.Fatalf("unhandled transaction state %q", state)
 	}
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id,
@@ -136,7 +137,7 @@ func (f *ingestFixture) transaction(
 		eventBlock, eventPosition, eventHash = nil, nil, nil
 	}
 	eventID := uuid.New()
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, event_key,
 			tx_id, event_kind, source, status, finality, allowlist_revision,
@@ -149,7 +150,7 @@ func (f *ingestFixture) transaction(
 	index := 0
 	for effectKey, addressAndAmount := range effects {
 		parts := strings.SplitN(addressAndAmount, "|", 2)
-		mustExec(t, f.db, `
+		testutil.MustExec(t, f.db, `
 			INSERT INTO chain_effects (
 				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
 				address, amount, raw_amount, kind
@@ -259,7 +260,7 @@ func TestAnUnconfirmedTransactionIsABarrier(t *testing.T) {
 	// beyond the barrier all along.
 	// The whole confirmed shape, not just the state column: the confirmation
 	// CHECKs pin the counts and timestamps to it in both directions.
-	mustExec(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'confirmed', current_confirmation_count = 1,
 		       remaining_confirmation_count = 0, progress_percent = 100,

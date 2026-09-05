@@ -84,7 +84,8 @@ func TestEVMSweepERC20PlanningRejectsExpiredRetainedQuoteWithoutRPC(t *testing.T
 		t.Fatalf("initial ERC-20 freshness plan = %+v legs:%+v replayed:%t err:%v",
 			first, legs, replayed, err)
 	}
-	time.Sleep(evmsweep.MinimumProviderQuoteMaxAge + 100*time.Millisecond)
+	ageSweepEvidence(t, fixture.db, "evm_sweep_erc20_plans", first.ID,
+		evmsweep.MinimumProviderQuoteMaxAge+time.Second, "planned_at", "fee_quote_started_at")
 
 	replayNode := &fakeERC20PlanningNode{chainErr: errors.New("expired replay must not call RPC")}
 	_, _, replayed, err = fixture.store.PlanERC20Legs(

@@ -23,7 +23,7 @@ func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
 
 	// Before any allocation exists there is nothing signed, so the exit is
 	// refused for lack of evidence rather than on the nonce.
-	err := migration36ExpireUnsent(fixture.db, fixture.lease.ExecutionID)
+	err := expireUnsent(fixture.db, fixture.lease.ExecutionID)
 	if err == nil {
 		t.Fatal("an execution with no allocation was allowed to expire unsent")
 	}
@@ -40,7 +40,7 @@ func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
 
 	// And now, with a real nonce burned and real signed bytes on record, the
 	// refusal must name the nonce.
-	err = migration36ExpireUnsent(fixture.db, fixture.lease.ExecutionID)
+	err = expireUnsent(fixture.db, fixture.lease.ExecutionID)
 	if err == nil {
 		t.Fatal("a nonce-bearing EVM execution was allowed to expire unsent")
 	}
@@ -49,7 +49,7 @@ func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
 	}
 }
 
-func migration36ExpireUnsent(db *gorm.DB, executionID any) error {
+func expireUnsent(db *gorm.DB, executionID any) error {
 	return db.Exec(`
 		UPDATE evm_sweep_leg_executions
 		   SET status = 'expired_unsent', updated_at = clock_timestamp()

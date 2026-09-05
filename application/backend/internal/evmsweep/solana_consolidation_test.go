@@ -1,7 +1,6 @@
 package evmsweep
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -22,7 +21,6 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"gorm.io/gorm"
 )
 
 // This file drives a real Solana consolidation, end to end and against
@@ -216,48 +214,6 @@ func (s *stubSolanaBroadcaster) Send(
 	return s.outcome, s.signature, nil
 }
 
-type solanaSweepFixture struct {
-	db           *gorm.DB
-	store        *Store
-	executions   *ExecutionStore
-	worker       *SolanaSweepWorker
-	node         *stubSolanaNode
-	broadcaster  *stubSolanaBroadcaster
-	resolver     solanaSweepFixtureResolver
-	blockchainID uuid.UUID
-	nativeAsset  uuid.UUID
-	tokenAsset   uuid.UUID
-	sweptAsset   uuid.UUID
-	projectID    uuid.UUID
-	accountID    uuid.UUID
-	sessionID    uuid.UUID
-	deposit      *solanaSweepKey
-	treasury     *solanaSweepKey
-	depositRowID uuid.UUID
-	metaID       uuid.UUID
-	blockID      uuid.UUID
-	policyID     uuid.UUID
-	standard     models.AssetStandard
-}
-
-func (f solanaSweepFixture) scalar(t *testing.T, query string, args ...any) int64 {
-	t.Helper()
-	var count int64
-	if err := f.db.Raw(query, args...).Scan(&count).Error; err != nil {
-		t.Fatalf("count: %v\nquery: %s", err, strings.TrimSpace(query))
-	}
-	return count
-}
-
-func (f solanaSweepFixture) text(t *testing.T, query string, args ...any) string {
-	t.Helper()
-	var value string
-	if err := f.db.Raw(query, args...).Scan(&value).Error; err != nil {
-		t.Fatalf("read: %v\nquery: %s", err, strings.TrimSpace(query))
-	}
-	return value
-}
-
 // solanaSweepPolicies covers BOTH consolidatable assets, always.
 //
 // Not just the one under test. Provisioning marks the native asset sweepable and
@@ -296,307 +252,6 @@ func solanaSweepPolicies(t *testing.T) PolicySet {
 		t.Fatalf("build the Solana sweep policy set: %v", err)
 	}
 	return set
-}
-
-// newSolanaSweepFixture provisions a canonical Solana cluster with one funded
-// deposit wallet and returns a worker wired to it.
-//
-// The deposit's balance is a REAL chain_effect, never a hardcoded observation
-// row: the confirmed-effects sum is the authoritative figure a plan is built
-// from, and a fixture that wrote the number directly could not tell a correct
-// sum from one that matches nothing and returns zero.
-func newSolanaSweepFixture(
-	t *testing.T, standard models.AssetStandard, treasuryTokenAccountExists bool,
-) *solanaSweepFixture {
-	t.Helper()
-	db := testutil.NewPostgresDB(t)
-	treasury, deposit := newSolanaSweepKey(t), newSolanaSweepKey(t)
-
-	projectID := uuid.MustParse(solanaSweepFixtureProject)
-	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	suffix := blockchainID.String()[:8]
-	nativeAsset := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-
-	mustExecSweep(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Solana', 'SOL', true)`, coinID, "sol-"+suffix)
-	mustExecSweep(t, db, `
-		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, 'Solana', 'SOL', ?, true)`, chainID, "solana-"+suffix, coinID)
-	mustExecSweep(t, db, `
-		INSERT INTO blockchains (id, chain_id, name, symbol, network)
-		VALUES (?, ?, 'Solana sweep settlement test', 'SOL', ?)`,
-		blockchainID, chainID, string(models.SolanaDevnet))
-
-	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: SolanaProfile.Namespace,
-		Reference: solanaSweepFixtureReference,
-		// One confirmation: this fixture's chain is two slots deep, and a policy
-		// demanding more depth than exists refuses before any address predicate
-		// runs.
-		NativeDecimals: 9, RequiredConfirmations: 1,
-		ProvisioningReason: "solana sweep settlement test", VerificationSource: "test",
-		SweepEnabled: true,
-	}}, solanaSweepFixtureOwner); err != nil {
-		t.Fatalf("provision canonical Solana configuration: %v", err)
-	}
-	mustExecSweep(t, db, `
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type,
-			main_address, main_derivation_path, activated_at,
-			created_by, change_reason, created_at
-		) VALUES (?, 'solana-sweep', 'bip44', 501, ?, ?, now(), ?, 'test binding', now())`,
-		blockchainID, treasury.address, "m/44'/501'/0'/0/0", solanaSweepFixtureOwner)
-
-	blockHash := "0x" + strings.Repeat("ab", 32)
-	blockID, checkpointID := uuid.New(), uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO chain_blocks (
-			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
-	var head struct {
-		PolicyID uuid.UUID `gorm:"column:policy_id"`
-	}
-	if err := db.Raw(`
-		SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?
-	`, blockchainID).Scan(&head).Error; err != nil || head.PolicyID == uuid.Nil {
-		t.Fatalf("load the confirmation policy head: id=%s err=%v", head.PolicyID, err)
-	}
-	policyID := head.PolicyID
-	mustExecSweep(t, db, `
-		INSERT INTO chain_sync_checkpoints (
-			id, blockchain_id, stream, allowlist_revision, version, next_position,
-			last_block_id, last_block_hash, observed_position, observed_hash,
-			node_heads_observed_at, last_successful_scan_at, scanner_stale,
-			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 1, 2, ?, ?, 1, ?, now(), now(), false, 0, now(), now())`,
-		checkpointID, blockchainID, SolanaProfile.CheckpointStream,
-		blockID, blockHash, blockHash)
-
-	// The SPL asset. It is registered against the same allowlist revision
-	// provisioning created, and its identity carries the MINT as
-	// contract_address — which is the column the token observation and planning
-	// paths read, and which SolanaProfile.tokenAssetKey re-derives and compares.
-	tokenAsset := provisioning.DeriveCanonicalAssetID(
-		blockchainID, SolanaProfile.tokenAssetKey(solanaSweepFixtureMint))
-	mustExecSweep(t, db, `
-		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals,
-			identity, registered_revision, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6,
-			jsonb_build_object('contract_address', ?::text), 1, now(), now())`,
-		tokenAsset, blockchainID, coinID,
-		SolanaProfile.tokenAssetKey(solanaSweepFixtureMint), solanaSweepFixtureMint)
-	mustExecSweep(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			sweep_enabled, allowlist_revision, verified_position, verified_block_hash,
-			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, true, 1, 1, ?, now(), now())`,
-		tokenAsset, blockchainID, blockHash)
-
-	sweptAsset := nativeAsset
-	if standard != models.AssetStandardNative {
-		sweptAsset = tokenAsset
-	}
-
-	metaID, treasuryWalletID, depositWalletRowID := uuid.New(), uuid.New(), uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, ?, ?)`, metaID, treasury.address, blockchainID)
-	mustExecSweep(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
-			created_at, updated_at)
-		VALUES (?, ?, ?, 0, ?, now(), now())`,
-		treasuryWalletID, treasury.address, metaID, "m/44'/501'/0'/0/0")
-	mustExecSweep(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
-			created_at, updated_at)
-		VALUES (?, ?, ?, 1, ?, now(), now())`,
-		depositWalletRowID, deposit.address, metaID, "m/44'/501'/0'/0/1")
-
-	accountID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"solana_sweep_test":true}'::jsonb)`,
-		accountID, projectID, blockchainID, nativeAsset)
-
-	// A starting native balance so the fee hold has something to reserve
-	// against. It is an operator adjustment rather than a chain effect because
-	// the deposit's own effect below is what the OBSERVATION must find, and
-	// giving it a posting too would let a broken observation pass on the wrong
-	// row.
-	auditID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
-			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', ?, 'solana.balance.seed', 'project_asset_account',
-			?, '{}'::jsonb, now(), now())`,
-		auditID, projectID, solanaSweepFixtureOwner, accountID.String())
-	mustExecSweep(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
-			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
-			'operator_adjustment', ?, ?, now(), now())`,
-		uuid.New(), accountID, projectID, blockchainID, nativeAsset, auditID,
-		solanaSweepFixtureOwner)
-
-	depositID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			history_sync_status, history_sync_completed_at, max_attempts,
-			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'solana_base58', 'solana_base58', ?,
-			'active', 'completed', now() - interval '2 minutes', 10, NULL, ?,
-			now() - interval '2 minutes', now() - interval '3 minutes',
-			now() - interval '2 minutes')`,
-		depositID, projectID, blockchainID, depositWalletRowID,
-		"solana-sweep-"+suffix, deposit.address, solanaSweepFixtureOwner)
-	mustExecSweep(t, db, `
-		INSERT INTO deposit_wallet_requested_assets (
-			deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision, created_at
-		) VALUES (?, ?, ?, 1, now() - interval '3 minutes')`,
-		depositID, blockchainID, sweptAsset)
-
-	fixture := &solanaSweepFixture{
-		db: db, blockchainID: blockchainID, nativeAsset: nativeAsset,
-		tokenAsset: tokenAsset, sweptAsset: sweptAsset, projectID: projectID,
-		accountID: accountID, deposit: deposit, treasury: treasury,
-		depositRowID: depositWalletRowID, metaID: metaID, blockID: blockID,
-		policyID: policyID, standard: standard,
-	}
-
-	// The money, as a real confirmed effect at the reference block.
-	if standard == models.AssetStandardNative {
-		fixture.creditDeposit(t, nativeAsset, "10")
-	} else {
-		fixture.creditDeposit(t, tokenAsset, "25")
-	}
-
-	policies := solanaSweepPolicies(t)
-	store, err := NewStore(db, policies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolver := solanaSweepFixtureResolver{
-		keys: map[string]*solanaSweepKey{
-			deposit.address: deposit, treasury.address: treasury,
-		},
-		roles: map[string]SignerRole{},
-	}
-	executions, err := NewSolanaExecutionStore(db, policies, resolver)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	treasuryRent := int64(0)
-	if !treasuryTokenAccountExists {
-		treasuryRent = solanaSweepFixtureRent
-	}
-	node := &stubSolanaNode{
-		reference: solanaSweepFixtureReference,
-		lamports: map[string]*big.Int{
-			// Above the confirmed balance, which is the only direction a head read
-			// may differ in on this chain: nothing this system does reduces a
-			// deposit address's SOL, because the treasury pays every fee.
-			deposit.address: big.NewInt(20_000_000_000),
-		},
-		splBalance: map[string]*big.Int{
-			deposit.address + "|" + solanaSweepFixtureMint: big.NewInt(25_000_000),
-		},
-		rent: map[string]int64{
-			treasury.address + "|" + solanaSweepFixtureMint: treasuryRent,
-		},
-		window: solanaoutbound.BlockhashWindow{
-			Blockhash:            solana.MustHashFromBase58(solanaSweepFixtureMint).String(),
-			LastValidBlockHeight: 1_000_150,
-			CurrentHeight:        1_000_000,
-		},
-	}
-	observation, err := NewSolanaObservationNetwork(
-		blockchainID, solanaSweepFixtureReference, "solana-sweep-jsonrpc", node,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planning, err := NewSolanaPlanningNetwork(
-		blockchainID, solanaSweepFixtureReference, "solana-sweep-jsonrpc", node,
-		solanaSweepLamportsPerSig,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	broadcaster := &stubSolanaBroadcaster{
-		outcome: solanaoutbound.SendAccepted, echoOwnSignature: true,
-	}
-	worker, err := NewSolanaSweepWorker(
-		store, executions, observation, planning, broadcaster,
-		SolanaSweepWorkerConfig{
-			Owner: solanaSweepFixtureOwner, LeaseDuration: 2 * time.Minute,
-			PlanningPageSize: 50, NodeTimeout: 20 * time.Second,
-			BroadcastTimeout: 15 * time.Second,
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.store, fixture.executions, fixture.worker = store, executions, worker
-	fixture.node, fixture.broadcaster, fixture.resolver = node, broadcaster, resolver
-	return fixture
-}
-
-// creditDeposit posts one confirmed inbound transfer to the deposit address, in
-// Solana's exact base58 form — canonical ingestion composes its writer with
-// AddressExact, so nothing folds the case on the way in.
-func (f *solanaSweepFixture) creditDeposit(
-	t *testing.T, assetID uuid.UUID, amount string,
-) {
-	t.Helper()
-	key := uuid.New().String()[:8]
-	blockHash := "0x" + strings.Repeat("ab", 32)
-	txID, eventID := uuid.New(), uuid.New()
-	// A Solana transaction id is a 64-byte signature, so 128 hex characters.
-	//
-	// The WHOLE key is repeated, not its first two characters. Two characters is
-	// 256 distinct hashes, and this helper is called twice against one blockchain
-	// by the repeat-sweep test — so uq_chain_transactions_chain_hash rejected the
-	// seed roughly one run in 256, as a "duplicate key" failure inside a fixture
-	// that looks nothing like the property under test.
-	txHash := "0x" + strings.Repeat(key, 16)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
-			remaining_confirmation_count, progress_percent, confirmed_at,
-			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
-			now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, f.blockID, blockHash, f.policyID)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash, event_key,
-			tx_id, event_kind, source, status, finality, allowlist_revision,
-			event_time, created_at, updated_at, chain_transaction_id
-		) VALUES (?, ?, ?, 1, ?, ?, ?, 'transfer', 'node', 'canonical',
-			'finalized', 1, now(), now(), now(), ?)`,
-		eventID, f.blockchainID, f.blockID, blockHash,
-		"solana-credit-"+key, txHash, txID)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?::numeric, ?, 'balance_delta', now())`,
-		uuid.New(), f.blockchainID, eventID, "solana-credit-effect-"+key, assetID,
-		f.depositRowID, f.deposit.address, amount, amount)
 }
 
 // sweepToBroadcast runs the real lane: open the session, enrol the wallet,
@@ -715,80 +370,6 @@ func (f *solanaSweepFixture) reserveUntilError(t *testing.T) error {
 		}
 	}
 	return last
-}
-
-// observeOutcome ingests the confirmed transaction the signed intent named, with
-// the fee the cluster charges either way.
-//
-// The SENDER is the TREASURY, and that is the whole point of this fixture's
-// settlement half: internal/chainsync/solana records message account zero — the
-// FEE PAYER — as sender_address, because a Solana transaction names no sender.
-// Writing the deposit address here instead would make the test pass against a
-// settlement path that compares the wrong two addresses.
-func (f *solanaSweepFixture) observeOutcome(
-	t *testing.T, txHash string, feeLamports int64, succeeded bool,
-) {
-	t.Helper()
-	blockHash := "0x" + strings.Repeat("5b", 32)
-	blockID := uuid.New()
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_blocks (
-			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
-
-	var required, version int
-	if err := f.db.Raw(`
-		SELECT policy.required_confirmation_count, policy.version
-		  FROM confirmation_policy_heads AS head
-		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
-		 WHERE head.blockchain_id = ?
-	`, f.blockchainID).Row().Scan(&required, &version); err != nil {
-		t.Fatalf("load the confirmation policy: %v", err)
-	}
-	txID, eventID, effectID := uuid.New(), uuid.New(), uuid.New()
-	feeDisplay := decimal.NewFromInt(feeLamports).Shift(-9).String()
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
-			required_confirmation_count, current_confirmation_count,
-			remaining_confirmation_count, progress_percent, confirmed_at,
-			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', ?, ?, ?::numeric, ?, ?, ?,
-			'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, blockID, blockHash, succeeded,
-		f.treasury.address, feeDisplay, feeDisplay, f.policyID, version,
-		required, required)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash,
-			chain_transaction_id, event_key, tx_id, event_kind, source, status,
-			finality, allowlist_revision, event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 42, ?, ?, ?, ?, 'solana_transaction_fee', 'node',
-			'canonical', 'finalized', 1, now(), now(), now())`,
-		eventID, f.blockchainID, blockID, blockHash, txID,
-		"solana:"+txHash+":fee", txHash)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, NULL, ?, (-?::numeric), ?, 'fee', now())`,
-		effectID, f.blockchainID, eventID, "payer:"+f.treasury.address,
-		f.nativeAsset, f.treasury.address, feeDisplay, "-"+feeDisplay)
-	// The posting canonical ingestion writes for that effect. Settlement consumes
-	// the hold against THIS row, and refuses to charge anything without it.
-	mustExecSweep(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, chain_effect_id,
-			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
-			'chain_effect', ?, ?, now(), now())`,
-		uuid.New(), f.accountID, f.projectID, f.blockchainID, f.nativeAsset,
-		feeDisplay, feeDisplay, effectID, solanaSweepFixtureOwner)
 }
 
 // TestASolanaConsolidationSweepsTheWholeBalance is the money shape, asserted off
@@ -922,212 +503,6 @@ func TestASolanaConsolidationSettlesAgainstTheFeePayer(t *testing.T) {
 		   AND settlement_posting_id IS NOT NULL
 	`, fixture.blockchainID); got != 1 {
 		t.Fatal("the fee hold did not close against the posting it charged")
-	}
-}
-
-// TestAFailedSolanaConsolidationSettlesFeeOnly is the other verdict.
-//
-// A Solana transaction can enter the ledger and fail — an insufficient balance,
-// a frozen token account. The fee is charged either way, so the hold must be
-// consumed against the exact fee posting AND nothing may be treated as swept:
-// the leg is parked for an operator, and the address goes back on the market.
-func TestAFailedSolanaConsolidationSettlesFeeOnly(t *testing.T) {
-	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
-	hash := fixture.sweepToBroadcast(t)
-	fixture.observeOutcome(t, hash, 10_000, false)
-
-	result, err := fixture.executions.SettleNextCanonicalSweep(
-		context.Background(), solanaSweepFixtureOwner, []uuid.UUID{fixture.blockchainID},
-	)
-	if err != nil {
-		t.Fatalf("settle the failed Solana consolidation: %v", err)
-	}
-	if !result.Failed {
-		t.Fatal("a failed Solana consolidation was not reported as failed")
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_leg_executions
-		 WHERE blockchain_id = ? AND status = 'settled'
-	`, fixture.blockchainID); got != 0 {
-		t.Fatalf("%d failed Solana legs reached 'settled'", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_leg_executions
-		 WHERE blockchain_id = ? AND status = 'operator_attention'
-		   AND attention_reason_code = 'protocol_execution_failed'
-		   AND attention_requested_at IS NOT NULL
-	`, fixture.blockchainID); got != 1 {
-		t.Fatal("the failed leg was not parked with a stated reason")
-	}
-	// The fee really burned is really charged, and only that.
-	if got := fixture.scalar(t, `
-		SELECT count(*)
-		  FROM evm_sweep_fee_settlements AS settlement
-		  JOIN project_asset_postings AS posting
-		    ON posting.id = settlement.project_asset_posting_id
-		 WHERE settlement.blockchain_id = ? AND posting.role = 'network_fee'
-		   AND posting.direction = 'debit' AND settlement.amount = posting.amount
-	`, fixture.blockchainID); got != 1 {
-		t.Fatal("the burned fee was not charged against the hold")
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_fee_reservations
-		 WHERE blockchain_id = ? AND status = 'consumed'
-	`, fixture.blockchainID); got != 1 {
-		t.Fatal("the hold did not close after a failed consolidation")
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_items
-		 WHERE blockchain_id = ? AND status = 'settled'
-	`, fixture.blockchainID); got != 1 {
-		t.Fatal("the item did not leave the active sweep lane")
-	}
-}
-
-// TestASolanaAddressConsolidatesTwice is U5's repeat-sweep property on this
-// chain.
-//
-// sweepSessionCandidates requires `completed_at IS NULL`, and the only writer of
-// that column is CompleteFinishedSessions — which this lane must call itself. A
-// lane that never did would enrol the wallets existing at its first tick and be
-// blind to every later deposit forever, while looking correct: the shared
-// selector carries the right predicate and has no writer.
-func TestASolanaAddressConsolidatesTwice(t *testing.T) {
-	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
-	ctx := context.Background()
-	hash := fixture.sweepToBroadcast(t)
-	fixture.observeOutcome(t, hash, 10_000, true)
-	if _, err := fixture.executions.SettleNextCanonicalSweep(
-		ctx, solanaSweepFixtureOwner, []uuid.UUID{fixture.blockchainID},
-	); err != nil {
-		t.Fatalf("settle the first Solana consolidation: %v", err)
-	}
-	first := fixture.sessionID
-
-	// A second deposit arrives at the same address, and the round runs again.
-	fixture.creditDeposit(t, fixture.nativeAsset, "7")
-	if err := fixture.worker.QueueSessions(ctx); err != nil {
-		t.Fatalf("queue the second Solana round: %v", err)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_sessions
-		 WHERE blockchain_id = ? AND id = ? AND completed_at IS NOT NULL
-	`, fixture.blockchainID, first); got != 1 {
-		t.Fatal("the finished Solana session never closed its enrolment window")
-	}
-	// Scoped to the asset under test. The cluster carries two consolidatable
-	// assets, so an unscoped count would pass on the OTHER asset's still-open
-	// session and prove nothing about repetition.
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_sessions
-		 WHERE blockchain_id = ? AND chain_asset_id = ? AND id <> ?
-		   AND completed_at IS NULL
-	`, fixture.blockchainID, fixture.sweptAsset, first); got != 1 {
-		t.Fatal("no second Solana session opened for the same asset")
-	}
-	for attempt := 0; attempt < 4; attempt++ {
-		lease, err := fixture.store.ClaimPlanningForNetworks(
-			ctx, "solana-planner-2", time.Minute, []uuid.UUID{fixture.blockchainID},
-		)
-		if err != nil || lease == nil {
-			break
-		}
-		if _, err := fixture.store.AdvancePlanningPage(ctx, *lease, 50); err != nil {
-			t.Fatalf("advance the second planning round: %v", err)
-		}
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_items AS item
-		  JOIN evm_sweep_sessions AS session ON session.id = item.session_id
-		 WHERE item.blockchain_id = ? AND session.id <> ? AND item.status = 'queued'
-		   AND item.source_address = ? AND item.chain_asset_id = ?
-	`, fixture.blockchainID, first, fixture.deposit.address,
-		fixture.sweptAsset); got != 1 {
-		t.Fatal("the swept address was not enrolled by the second round")
-	}
-	// And it consolidates again, for the SECOND deposit only: the first one is
-	// already in the treasury, so the confirmed-effects sum now holds 17 SOL.
-	if err := fixture.worker.ReserveNext(ctx); err != nil {
-		t.Fatalf("reserve the second Solana consolidation: %v", err)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_native_plans
-		 WHERE blockchain_id = ? AND outcome = 'native_transfer'
-	`, fixture.blockchainID); got != 2 {
-		t.Fatalf("the second round produced %d transfer plans, want 2", got)
-	}
-}
-
-// TestACrashedSolanaSendIsRecoveredByExactEvidence proves the replay path.
-//
-// A worker that signed and then died leaves committed evidence and a lease that
-// runs out. The retry must hand back the SAME bytes — never a second signature,
-// which on this chain would be an independently includable transaction, because
-// a fresh blockhash is a fresh transaction and the cluster would accept both.
-//
-// Nothing here is injected. The lease comes from ClaimPreparation, the evidence
-// from PrepareSolanaSignedAttempt, and the second call is the same call the
-// restarted replica makes.
-func TestACrashedSolanaSendIsRecoveredByExactEvidence(t *testing.T) {
-	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
-	ctx := context.Background()
-	fixture.sweepToReservation(t)
-
-	lease, err := fixture.executions.ClaimPreparation(
-		ctx, solanaSweepFixtureOwner, 2*time.Minute, []uuid.UUID{fixture.blockchainID},
-	)
-	if err != nil || lease == nil {
-		t.Fatalf("claim the preparation: lease=%v err=%v", lease, err)
-	}
-	first, err := fixture.executions.PrepareSolanaSignedAttempt(
-		ctx, *lease, fixture.worker.planning,
-	)
-	if err != nil {
-		t.Fatalf("sign the Solana consolidation: %v", err)
-	}
-	// THE CRASH: the signature and its attempt are committed, nothing recorded a
-	// send, and the process died. A restarted replica still holds the lease — the
-	// schema will not let it be shortened, reclaimed or re-fenced once evidence
-	// exists (protect_evm_sweep_leg_execution), which is precisely the guard that
-	// stops a second worker signing a SECOND transaction here — so recovery is
-	// this same call again.
-	second, err := fixture.executions.PrepareSolanaSignedAttempt(
-		ctx, *lease, fixture.worker.planning,
-	)
-	if err != nil {
-		t.Fatalf("replay the crashed Solana consolidation: %v", err)
-	}
-	if second.TxHash != first.TxHash {
-		t.Fatalf("the replay produced hash %s, want the persisted %s",
-			second.TxHash, first.TxHash)
-	}
-	if !bytes.Equal(second.SignedTransactionBytes(), first.SignedTransactionBytes()) {
-		t.Fatal("the replay produced different bytes; a second Solana signature is a " +
-			"second independently includable transaction, and the cluster would " +
-			"accept both")
-	}
-	if second.SignedTransactionSHA256 != first.SignedTransactionSHA256 {
-		t.Fatal("the replay produced a different digest")
-	}
-	// Exactly one signed intent, one sidecar and one allocation, ever.
-	for _, table := range []string{
-		"evm_sweep_signed_transaction_intents",
-		"solana_sweep_transaction_intents",
-		"evm_sweep_nonce_allocations",
-	} {
-		if got := fixture.scalar(t,
-			"SELECT count(*) FROM "+table+" WHERE blockchain_id = ?",
-			fixture.blockchainID,
-		); got != 1 {
-			t.Fatalf("the replay left %d rows in %s", got, table)
-		}
-	}
-	// And the replayed attempt is BROADCASTABLE. The Tron lane once returned one
-	// without its nonce-state id or its bytes, so the recovery path was as
-	// unbroadcastable as the path it was recovering — and it failed as an
-	// "invalid broadcast" rather than as missing evidence.
-	if !validInitialBroadcastAttempt(*second) {
-		t.Fatal("the replayed attempt cannot be broadcast")
 	}
 }
 
@@ -1578,5 +953,243 @@ func TestASolanaFeeCeilingRefusesAnUnusableBaseFee(t *testing.T) {
 		&stubSolanaNode{}, 0,
 	); err == nil {
 		t.Fatal("a planning network was composed with no base fee")
+	}
+}
+
+// solanaSweepFixture is the shared consolidation core plus what only Solana
+// has: the treasury co-signs and pays the fee, the cluster carries a second
+// consolidatable asset (the SPL mint), and the node stub answers rent and
+// blockhash questions.
+type solanaSweepFixture struct {
+	*consolidationCore
+	worker      *SolanaSweepWorker
+	node        *stubSolanaNode
+	broadcaster *stubSolanaBroadcaster
+	resolver    solanaSweepFixtureResolver
+	tokenAsset  uuid.UUID
+	deposit     *solanaSweepKey
+	treasury    *solanaSweepKey
+	standard    models.AssetStandard
+}
+
+func newSolanaSweepFixture(
+	t *testing.T, standard models.AssetStandard, treasuryTokenAccountExists bool,
+) *solanaSweepFixture {
+	t.Helper()
+	treasury, deposit := newSolanaSweepKey(t), newSolanaSweepKey(t)
+	core := seedConsolidationChain(t, consolidationSeed{
+		coinCode: "sol", coinName: "Solana", symbol: "SOL", chainCode: "solana", chainName: "Solana",
+		network: string(models.SolanaDevnet), namespace: SolanaProfile.Namespace,
+		reference: solanaSweepFixtureReference, checkpointStream: SolanaProfile.CheckpointStream,
+		nativeDecimals: 9, signerProfile: "solana-sweep", coinType: 501, addressType: "solana_base58",
+		treasuryAddress: treasury.address, depositAddress: deposit.address,
+		owner: solanaSweepFixtureOwner, seedCredit: "100",
+		feeEventKind: "solana_transaction_fee", keyPrefix: "solana", txHashWidth: 16,
+		feePayerIsTreasury: true,
+	})
+	db, blockchainID := core.db, core.blockchainID
+	blockHash := "0x" + strings.Repeat("ab", 32)
+	tokenAsset := provisioning.DeriveCanonicalAssetID(
+		blockchainID, SolanaProfile.tokenAssetKey(solanaSweepFixtureMint))
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_assets (
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals,
+			identity, registered_revision, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6,
+			jsonb_build_object('contract_address', ?::text), 1, now(), now())`,
+		tokenAsset, blockchainID, core.coinID,
+		SolanaProfile.tokenAssetKey(solanaSweepFixtureMint), solanaSweepFixtureMint)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_asset_states (
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
+			sweep_enabled, allowlist_revision, verified_position, verified_block_hash,
+			created_at, updated_at
+		) VALUES (?, ?, 'active', true, true, true, 1, 1, ?, now(), now())`,
+		tokenAsset, blockchainID, blockHash)
+	swept := core.nativeAsset
+	if standard != models.AssetStandardNative {
+		swept = tokenAsset
+	}
+	core.requestAsset(t, swept)
+	fixture := &solanaSweepFixture{
+		consolidationCore: core, tokenAsset: tokenAsset,
+		deposit: deposit, treasury: treasury, standard: standard,
+	}
+	if standard == models.AssetStandardNative {
+		fixture.creditDeposit(t, core.nativeAsset, "10")
+	} else {
+		fixture.creditDeposit(t, tokenAsset, "25")
+	}
+	policies := solanaSweepPolicies(t)
+	store, err := NewStore(db, policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := solanaSweepFixtureResolver{
+		keys: map[string]*solanaSweepKey{
+			deposit.address: deposit, treasury.address: treasury,
+		},
+		roles: map[string]SignerRole{},
+	}
+	executions, err := NewSolanaExecutionStore(db, policies, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	treasuryRent := int64(0)
+	if !treasuryTokenAccountExists {
+		treasuryRent = solanaSweepFixtureRent
+	}
+	node := &stubSolanaNode{
+		reference: solanaSweepFixtureReference,
+		lamports: map[string]*big.Int{
+			deposit.address: big.NewInt(20_000_000_000),
+		},
+		splBalance: map[string]*big.Int{
+			deposit.address + "|" + solanaSweepFixtureMint: big.NewInt(25_000_000),
+		},
+		rent: map[string]int64{
+			treasury.address + "|" + solanaSweepFixtureMint: treasuryRent,
+		},
+		window: solanaoutbound.BlockhashWindow{
+			Blockhash:            solana.MustHashFromBase58(solanaSweepFixtureMint).String(),
+			LastValidBlockHeight: 1_000_150,
+			CurrentHeight:        1_000_000,
+		},
+	}
+	observation, err := NewSolanaObservationNetwork(
+		blockchainID, solanaSweepFixtureReference, "solana-sweep-jsonrpc", node,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planning, err := NewSolanaPlanningNetwork(
+		blockchainID, solanaSweepFixtureReference, "solana-sweep-jsonrpc", node,
+		solanaSweepLamportsPerSig,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broadcaster := &stubSolanaBroadcaster{
+		outcome: solanaoutbound.SendAccepted, echoOwnSignature: true,
+	}
+	worker, err := NewSolanaSweepWorker(
+		store, executions, observation, planning, broadcaster,
+		SolanaSweepWorkerConfig{
+			Owner: solanaSweepFixtureOwner, LeaseDuration: 2 * time.Minute,
+			PlanningPageSize: 50, NodeTimeout: 20 * time.Second,
+			BroadcastTimeout: 15 * time.Second,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.store, fixture.executions, fixture.worker = store, executions, worker
+	fixture.node, fixture.broadcaster, fixture.resolver = node, broadcaster, resolver
+	return fixture
+}
+
+// ── consolidationLane ────────────────────────────────────────────────────
+
+func (f *solanaSweepFixture) core() *consolidationCore { return f.consolidationCore }
+
+func (f *solanaSweepFixture) settle(t *testing.T) *SweepSettlementResult {
+	t.Helper()
+	result, err := f.executions.SettleNextCanonicalSweep(
+		context.Background(), solanaSweepFixtureOwner, []uuid.UUID{f.blockchainID},
+	)
+	if err != nil {
+		t.Fatalf("settle the Solana consolidation: %v", err)
+	}
+	return &result
+}
+
+func (f *solanaSweepFixture) secondDeposit(t *testing.T) {
+	t.Helper()
+	f.creditDeposit(t, f.nativeAsset, "7")
+}
+
+func (f *solanaSweepFixture) queueSessions(ctx context.Context) error {
+	return f.worker.QueueSessions(ctx)
+}
+
+func (f *solanaSweepFixture) secondRound(t *testing.T, first uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	for attempt := 0; attempt < 4; attempt++ {
+		lease, err := f.store.ClaimPlanningForNetworks(
+			ctx, "solana-planner-2", time.Minute, []uuid.UUID{f.blockchainID},
+		)
+		if err != nil || lease == nil {
+			break
+		}
+		if _, err := f.store.AdvancePlanningPage(ctx, *lease, 50); err != nil {
+			t.Fatalf("advance the second planning round: %v", err)
+		}
+	}
+	if got := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_items AS item
+		  JOIN evm_sweep_sessions AS session ON session.id = item.session_id
+		 WHERE item.blockchain_id = ? AND session.id <> ? AND item.status = 'queued'
+		   AND item.source_address = ? AND item.chain_asset_id = ?
+	`, f.blockchainID, first, f.deposit.address, f.sweptAsset); got != 1 {
+		t.Fatal("the swept address was not enrolled by the second round")
+	}
+	// And it consolidates again, for the SECOND deposit only: the first one is
+	// already in the treasury, so the confirmed-effects sum now holds 17 SOL.
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatalf("reserve the second Solana consolidation: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_native_plans
+		 WHERE blockchain_id = ? AND outcome = 'native_transfer'
+	`, f.blockchainID); got != 2 {
+		t.Fatalf("the second round produced %d transfer plans, want 2", got)
+	}
+}
+
+// ── replayLane ───────────────────────────────────────────────────────────
+
+func (f *solanaSweepFixture) signOnce(t *testing.T) (PreparationLease, *PreparedSweepAttempt) {
+	t.Helper()
+	ctx := context.Background()
+	f.sweepToReservation(t)
+	lease, err := f.executions.ClaimPreparation(
+		ctx, solanaSweepFixtureOwner, 2*time.Minute, []uuid.UUID{f.blockchainID},
+	)
+	if err != nil || lease == nil {
+		t.Fatalf("claim the preparation: lease=%v err=%v", lease, err)
+	}
+	first, err := f.executions.PrepareSolanaSignedAttempt(ctx, *lease, f.worker.planning)
+	if err != nil {
+		t.Fatalf("sign the Solana consolidation: %v", err)
+	}
+	return *lease, first
+}
+
+func (f *solanaSweepFixture) replay(t *testing.T, lease PreparationLease) *PreparedSweepAttempt {
+	t.Helper()
+	second, err := f.executions.PrepareSolanaSignedAttempt(
+		context.Background(), lease, f.worker.planning,
+	)
+	if err != nil {
+		t.Fatalf("replay the crashed Solana consolidation: %v", err)
+	}
+	return second
+}
+
+func (f *solanaSweepFixture) sidecar() string { return "solana_sweep_transaction_intents" }
+
+func (f *solanaSweepFixture) afterReplay(t *testing.T, _, replayed *PreparedSweepAttempt) {
+	t.Helper()
+	if got := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_nonce_allocations WHERE blockchain_id = ?
+	`, f.blockchainID); got != 1 {
+		t.Fatalf("the replay left %d allocations, want 1", got)
+	}
+	// The replayed attempt is BROADCASTABLE. The Tron lane once returned one
+	// without its nonce-state id or its bytes, so the recovery path was as
+	// unbroadcastable as the path it was recovering.
+	if !validInitialBroadcastAttempt(*replayed) {
+		t.Fatal("the replayed attempt cannot be broadcast")
 	}
 }

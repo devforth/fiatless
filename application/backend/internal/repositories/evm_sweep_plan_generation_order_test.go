@@ -107,7 +107,8 @@ func TestEVMSweepNativeNoFeePlanExpiresWithObservation(t *testing.T) {
 		first.Outcome != models.EVMSweepNativePlanOutcomeBelowThreshold {
 		t.Fatalf("initial no-fee native plan = %+v replayed:%t err:%v", first, replayed, err)
 	}
-	time.Sleep(2100 * time.Millisecond)
+	ageSweepEvidence(t, fixture.db, "evm_sweep_balance_observations", observation.ID,
+		3*time.Second, "observed_at")
 
 	unused := &fakeNativePlanningNode{chainErr: errors.New("expired no-fee replay must not call RPC")}
 	_, replayed, err = fixture.store.PlanNativeLeg(

@@ -2,7 +2,9 @@ package repositories_test
 
 import (
 	"context"
+	"fiatless/internal/testutil"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,5 +455,145 @@ func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {
 		 WHERE event_type = 'sweep.reorg_resolved' AND aggregate_id = ?
 	`, fixture.executionID.String()); got != 1 {
 		t.Fatal("resolution emitted no integrator evidence")
+	}
+}
+
+// TestEVMSweepReorgCaseRequiresASettledLeg proves a case cannot be
+// fabricated: it must cite a settled leg, that leg's own settlement link, and a
+// transaction the chain actually reverted.
+func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+
+	err := db.Exec(`
+		INSERT INTO evm_sweep_canonical_reorg_cases (
+			id, evm_sweep_leg_execution_id, project_id, blockchain_id,
+			chain_asset_id, chain_transaction_id, signed_transaction_intent_id,
+			transaction_link_id, fee_reservation_id, generation, tx_hash,
+			source_address, destination_address, former_execution_status,
+			former_transaction_state, former_inclusion_block_id,
+			former_inclusion_position, former_inclusion_block_hash,
+			detected_by, detected_at, created_at, updated_at
+		) VALUES (
+			gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, ?, 1,
+			'0x' || repeat('a', 64),
+			'0x' || repeat('1', 40), '0x' || repeat('2', 40),
+			'settled', 'confirmed', ?, 1, 'block-hash',
+			'reorg-test', now(), now(), now()
+		)
+	`, uuid.New(), outboundDefaultProjectID, uuid.New(), uuid.New(), uuid.New(),
+		uuid.New(), uuid.New(), uuid.New(), uuid.New()).Error
+	if err == nil {
+		t.Fatal("a canonical reorg case with no settled leg was accepted")
+	}
+	// The BEFORE INSERT trigger validate_new_evm_sweep_canonical_reorg_case runs
+	// before any FK is checked, and its first lookup is exactly this case: no
+	// evm_sweep_leg_executions row matches the (fabricated) leg execution id, so
+	// this must be the "requires a settled leg execution" refusal specifically --
+	// not some other guard in the same trigger, and not an FK violation that
+	// never reached application logic at all.
+	if !strings.Contains(err.Error(), "EVM sweep canonical reorg case requires a settled leg execution") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
+	}
+}
+
+// TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount pins
+// evm_sweep_canonical_reorg_account_fences_insert_guard (migration 8). A fence
+// is what stops a reorged balance being spent; one that could cite a case that
+// does not exist, or an account that is not frozen, would fence nothing.
+func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *testing.T) {
+	fixture := settleSweepForReorg(t)
+	reorgSweepTransaction(t, fixture)
+	var reorgCase struct {
+		ID           uuid.UUID `gorm:"column:id"`
+		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT id, chain_asset_id FROM evm_sweep_canonical_reorg_cases
+		 WHERE evm_sweep_leg_execution_id = ?`, fixture.executionID).Scan(&reorgCase).Error; err != nil ||
+		reorgCase.ID == uuid.Nil {
+		t.Fatalf("load the reorg case: id=%s err=%v", reorgCase.ID, err)
+	}
+	insertFence := func(caseID, accountID uuid.UUID) error {
+		return fixture.db.Exec(`
+			INSERT INTO evm_sweep_canonical_reorg_account_fences (
+				case_id, project_asset_account_id, project_id, blockchain_id,
+				chain_asset_id, purpose, created_at
+			) VALUES (?, ?, ?, ?, ?, 'principal', clock_timestamp())`,
+			caseID, accountID, outboundDefaultProjectID, fixture.blockchainID,
+			reorgCase.ChainAssetID).Error
+	}
+	err := insertFence(uuid.New(), fixture.accountID)
+	if postgresCode(err) != "23514" ||
+		!strings.Contains(err.Error(), "EVM sweep reorg account fence requires an unresolved case") {
+		t.Fatalf("fence for an unknown case error = %v, want 23514 naming the case rule", err)
+	}
+	err = insertFence(reorgCase.ID, uuid.New())
+	if postgresCode(err) != "23514" ||
+		!strings.Contains(err.Error(), "requires its matching fail-closed frozen account") {
+		t.Fatalf("fence for an unfrozen account error = %v, want 23514 naming the frozen rule", err)
+	}
+}
+
+// TestEVMSweepReorgCaseMustFenceItsPrincipalAccount pins the deferred
+// evm_sweep_canonical_reorg_cases_fence_guard (migration 8): a case may not be
+// committed without the fence that freezes the swept asset's account. The case
+// is inserted by hand here because the runtime always writes both rows in one
+// transaction, so nothing else can reach the refusal.
+func TestEVMSweepReorgCaseMustFenceItsPrincipalAccount(t *testing.T) {
+	fixture := settleSweepForReorg(t)
+	var former struct {
+		BlockID   uuid.UUID `gorm:"column:inclusion_block_id"`
+		Position  int64     `gorm:"column:inclusion_position"`
+		BlockHash string    `gorm:"column:inclusion_block_hash"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT inclusion_block_id, inclusion_position, inclusion_block_hash
+		  FROM chain_transactions WHERE id = ?`, fixture.transactionID).Scan(&former).Error; err != nil ||
+		former.BlockID == uuid.Nil {
+		t.Fatalf("read the settled transaction's inclusion: %+v err=%v", former, err)
+	}
+	now := sweepReorgNow(t, fixture.db)
+	err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		// The same revert the confirmation worker writes, minus the case and
+		// fence it would write alongside.
+		if err := tx.Exec(`
+			UPDATE chain_transactions
+			   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL,
+			       inclusion_block_hash = NULL, current_confirmation_count = 0,
+			       remaining_confirmation_count = required_confirmation_count,
+			       progress_percent = 0, required_position = NULL, processed_position = NULL,
+			       confirmation_calculated_at = ?, scanner_stale = true, scanner_lag = NULL,
+			       reverted_at = ?, updated_at = ?
+			 WHERE id = ?`, now, now, now, fixture.transactionID).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			INSERT INTO evm_sweep_canonical_reorg_cases (
+				id, evm_sweep_leg_execution_id, project_id, blockchain_id, chain_asset_id,
+				chain_transaction_id, signed_transaction_intent_id, transaction_link_id,
+				fee_reservation_id, generation, tx_hash, source_address, destination_address,
+				former_execution_status, former_transaction_state, former_inclusion_block_id,
+				former_inclusion_position, former_inclusion_block_hash, detected_by,
+				detected_at, created_at, updated_at
+			)
+			SELECT gen_random_uuid(), execution.id, execution.project_id,
+			       execution.blockchain_id, execution.chain_asset_id,
+			       link.chain_transaction_id, link.signed_transaction_intent_id, link.id,
+			       execution.fee_reservation_id, 1, link.tx_hash,
+			       execution.source_address, execution.destination_address,
+			       'settled', 'confirmed', ?, ?, ?, 'fence-guard-test', ?, ?, ?
+			  FROM evm_sweep_leg_executions AS execution
+			  JOIN evm_sweep_transaction_links AS link
+			    ON link.evm_sweep_leg_execution_id = execution.id
+			 WHERE execution.id = ?`,
+			former.BlockID, former.Position, former.BlockHash, now, now, now,
+			fixture.executionID).Error; err != nil {
+			return err
+		}
+		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
+	})
+	if postgresCode(err) != "55000" ||
+		!strings.Contains(err.Error(), "unresolved EVM sweep canonical reorg case must fence its principal account") {
+		t.Fatalf("fence-less reorg case error = %v, want 55000 naming the fence rule", err)
 	}
 }

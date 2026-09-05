@@ -132,12 +132,12 @@ func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
 // refused outright and trying it only wasted claim cycles. Now that its top-up
 // is executable it is ordinary work, and the older reservation goes first.
 func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
-	fixture := newMigration25ERC20Fixture(t, "1")
+	fixture := newSweepReservationERC20Fixture(t, "1")
 	fixture.reservation.CreatedAt = time.Now().UTC().
 		Add(-2 * time.Minute).
 		Truncate(time.Microsecond)
 	fixture.reservation.UpdatedAt = fixture.reservation.CreatedAt
-	if err := reserveMigration25(
+	if err := reserveSweepFee(
 		fixture.db,
 		fixture.item.SessionID,
 		fixture.item.ID,
@@ -190,7 +190,7 @@ func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation := newMigration25Reservation(
+	reservation := newSweepFeeReservation(
 		item,
 		fixture.account,
 		amount,
@@ -198,7 +198,7 @@ func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
 		&plan.ID,
 		plan.PlanGeneration,
 	)
-	if err := reserveMigration25(
+	if err := reserveSweepFee(
 		fixture.db,
 		session.ID,
 		item.ID,

@@ -34,13 +34,6 @@ type tronObservationFixture struct {
 	credited     *big.Int
 }
 
-func mustExecTron(t *testing.T, db *gorm.DB, query string, args ...any) {
-	t.Helper()
-	if err := db.Exec(query, args...).Error; err != nil {
-		t.Fatalf("seed failed: %v\nquery: %s", err, strings.TrimSpace(query))
-	}
-}
-
 func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -50,13 +43,13 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 	suffix := blockchainID.String()[:8]
 	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, "trx-"+suffix)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Tron sweep observation test', 'TRX', ?)`,
 		blockchainID, chainID, string(models.TronTestnetNile))
@@ -72,10 +65,10 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 	}}, "tron-sweep-observation-test"); err != nil {
 		t.Fatalf("provision canonical Tron configuration: %v", err)
 	}
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		UPDATE chain_asset_states SET sweep_enabled = true, updated_at = now()
 		 WHERE blockchain_id = ? AND chain_asset_id = ?`, blockchainID, assetID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_signer_bindings (
 			blockchain_id, signer_profile, derivation_scheme, coin_type,
 			main_address, main_derivation_path, activated_at,
@@ -86,7 +79,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 
 	blockHash := "0x" + strings.Repeat("ab", 32)
 	blockID, policyID, checkpointID := uuid.New(), uuid.Nil, uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -106,7 +99,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			policyHead.PolicyID, err)
 	}
 	policyID = policyHead.PolicyID
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, allowlist_revision, version, next_position,
 			last_block_id, last_block_hash, observed_position, observed_hash,
@@ -117,22 +110,22 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 		checkpointID, blockchainID, blockID, blockHash, blockHash)
 
 	metaID, treasuryWalletID, depositWalletRowID := uuid.New(), uuid.New(), uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
 		VALUES (?, ?, ?)`, metaID, treasury.Address(), blockchainID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
 			created_at, updated_at)
 		VALUES (?, ?, ?, 0, ?, now(), now())`,
 		treasuryWalletID, treasury.Address(), metaID, "m/44'/195'/0'/0/0")
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
 			created_at, updated_at)
 		VALUES (?, ?, ?, 1, ?, now(), now())`,
 		depositWalletRowID, deposit.Address(), metaID, "m/44'/195'/0'/0/1")
 
 	depositID := uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
 			id, project_id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
@@ -144,7 +137,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			now() - interval '3 minutes', now() - interval '2 minutes')`,
 		depositID, outboundDefaultProjectID, blockchainID, depositWalletRowID,
 		"tron-obs-"+suffix, deposit.Address())
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallet_requested_assets (
 			deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision, created_at
 		) VALUES (?, ?, ?, 1, now() - interval '3 minutes')`,
@@ -157,7 +150,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 	// canonical.AddressExact, so nothing lowercases it on the way in.
 	credited := big.NewInt(10_000_000)
 	txID, eventID := uuid.New(), uuid.New()
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
@@ -167,7 +160,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		txID, blockchainID, "0x"+strings.Repeat("11", 32), blockID, blockHash, policyID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, event_key,
 			tx_id, event_kind, source, status, finality, allowlist_revision,
@@ -176,7 +169,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			'canonical', 'finalized', 1, now(), now(), now(), ?)`,
 		eventID, blockchainID, blockID, blockHash,
 		"tron-obs-event-"+suffix, "0x"+strings.Repeat("11", 32), txID)
-	mustExecTron(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
 			wallet_id, address, amount, raw_amount, kind, created_at

@@ -47,7 +47,6 @@ type outboundSettlementScenario struct {
 // the other exactly as the backfill did.
 func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	assertMigration11Shape(t, db, true)
 
 	fixture := seedOutboundAssetFixture(t, db)
 	policyID := uuid.New()
@@ -476,32 +475,6 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	reconciliationAttempt.ReconciliationFencingToken = &reconciliationFence
 	if err := db.Omit(clause.Associations).Create(&reconciliationAttempt).Error; err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("expired reconciliation lease attempt error = %v, want DB-time rejection", err)
-	}
-}
-
-func assertMigration11Shape(t *testing.T, db *gorm.DB, want bool) {
-	t.Helper()
-	var roles, nonceIndex bool
-	if err := db.Raw("SELECT to_regclass('public.project_chain_transaction_roles') IS NOT NULL").Scan(&roles).Error; err != nil {
-		t.Fatalf("inspect role projection: %v", err)
-	}
-	if err := db.Raw("SELECT to_regclass('public.uq_evm_nonce_allocations_one_nonterminal_per_state') IS NOT NULL").Scan(&nonceIndex).Error; err != nil {
-		t.Fatalf("inspect one-in-flight nonce index: %v", err)
-	}
-	var columnCount int64
-	if err := db.Raw(`
-		SELECT count(*) FROM information_schema.columns
-		WHERE table_schema = current_schema() AND (
-			(table_name = 'chain_transactions' AND column_name = 'succeeded') OR
-			(table_name = 'outbound_broadcast_attempts' AND column_name IN (
-				'reconciliation_case_id', 'reconciliation_fencing_token'
-			))
-		)
-	`).Scan(&columnCount).Error; err != nil {
-		t.Fatalf("inspect migration 11 columns: %v", err)
-	}
-	if roles != want || nonceIndex != want || (columnCount == 3) != want {
-		t.Fatalf("migration 11 shape roles=%v nonce_index=%v columns=%d want_present=%v", roles, nonceIndex, columnCount, want)
 	}
 }
 

@@ -410,7 +410,7 @@ func seedBitcoinProjectAccount(t *testing.T, db *gorm.DB, networkID, assetID uui
 	t.Helper()
 	projectID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	accountID := uuid.New()
-	mustExecChains(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_accounts (
 			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
@@ -426,7 +426,7 @@ func seedBitcoinCoinProvenance(
 	t.Helper()
 	blockHash := "0x" + strings.Repeat("22", 32)
 	blockID := uuid.New()
-	mustExecChains(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
@@ -447,7 +447,7 @@ func seedBitcoinCoinProvenance(
 		t.Fatalf("load the confirmation policy head: %v", err)
 	}
 	chainTxID := uuid.New()
-	mustExecChains(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
@@ -476,7 +476,7 @@ func registerBitcoinDepositWallet(
 	projectID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	// history_sync_status must be 'completed': every sweep selection query
 	// requires it, so a wallet left at 'pending' is silently never swept.
-	mustExecChains(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
 			id, project_id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
@@ -511,19 +511,12 @@ func fundBitcoinDepositCoin(
 	txid, address string, script []byte, sats int64, blockID, chainTxID uuid.UUID,
 ) {
 	t.Helper()
-	mustExecChains(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status
 		) VALUES (?, ?, ?, 0, ?, ?, ?, ?, 5, ?, 'available')`,
 		uuid.New(), networkID, txid, address, script, sats, blockID, chainTxID)
-}
-
-func mustExecChains(t *testing.T, db *gorm.DB, query string, args ...any) {
-	t.Helper()
-	if err := db.Exec(query, args...).Error; err != nil {
-		t.Fatalf("exec %q: %v", strings.Fields(query)[2], err)
-	}
 }
 
 // ── the node ───────────────────────────────────────────────────────────────

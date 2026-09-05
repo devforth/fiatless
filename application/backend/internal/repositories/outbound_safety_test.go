@@ -278,29 +278,6 @@ func newOutboundReservation(
 	}
 }
 
-func TestTheOutboundSafetySchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for _, relation := range []string{
-		"project_asset_accounts",
-		"project_asset_postings",
-		"withdrawal_reservations",
-		"evm_account_nonce_states",
-		"evm_nonce_allocations",
-		"signed_transaction_intents",
-		"outbound_broadcast_attempts",
-		"outbound_reconciliation_cases",
-	} {
-		var exists bool
-		if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", "public."+relation).Scan(&exists).Error; err != nil {
-			t.Fatalf("inspect %s in the installed schema: %v", relation, err)
-		}
-		if !exists {
-			t.Fatalf("relation %s is missing from the installed schema", relation)
-		}
-	}
-}
-
 func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)

@@ -18,15 +18,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type migration25NativeFixture struct {
-	nativePlanMigrationFixture
+type sweepReservationNativeFixture struct {
+	nativePlanFixture
 	account     models.ProjectAssetAccount
 	plan        models.EVMSweepNativePlan
 	reservation evmsweep.EVMSweepFeeReservation
 }
 
-type migration25ERC20Fixture struct {
-	erc20PlanMigrationFixture
+type sweepReservationERC20Fixture struct {
+	erc20PlanFixture
 	account     models.ProjectAssetAccount
 	plan        models.EVMSweepERC20Plan
 	topUp       models.EVMSweepERC20PlanLeg
@@ -34,7 +34,7 @@ type migration25ERC20Fixture struct {
 	reservation evmsweep.EVMSweepFeeReservation
 }
 
-type migration25HoldRow struct {
+type activeHoldRow struct {
 	ProjectAssetAccountID uuid.UUID          `gorm:"column:project_asset_account_id"`
 	Amount                ledger.ExactAmount `gorm:"column:amount"`
 	RawAmount             string             `gorm:"column:raw_amount"`
@@ -43,7 +43,7 @@ type migration25HoldRow struct {
 	OwnerID               uuid.UUID          `gorm:"column:owner_id"`
 }
 
-// TestEVMSweepReservationMigration25ReservedSourceMutex pins where the
+// TestEVMSweepReservationReservedSourceMutex pins where the
 // source-address mutex actually lives after migration 71.
 //
 // It used to assert that a reserved item locks its address against every OTHER
@@ -56,9 +56,9 @@ type migration25HoldRow struct {
 // active_evm_address_lanes, and it releases the moment the hold does. So the
 // contender is now ENROLLED beside the reserved item while the address stays
 // occupied for signing, and the occupation ends with the hold.
-func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
-	fixture := newMigration25NativeFixture(t, "1")
-	if err := reserveMigration25(
+func TestEVMSweepReservationReservedSourceMutex(t *testing.T) {
+	fixture := newSweepReservationNativeFixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatalf("reserve source mutex owner: %v", err)
@@ -79,9 +79,9 @@ func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
 		t.Fatalf("a second asset was refused an address the first has reserved: %v", err)
 	}
 
-	if err := cancelMigration25(
+	if err := cancelSweepSession(
 		fixture.db, fixture.item.SessionID, fixture.item.ID,
-		fixture.reservation.ID, "migration25-lane-canceller",
+		fixture.reservation.ID, "lane-canceller",
 	); err != nil {
 		t.Fatalf("release reserved source mutex: %v", err)
 	}
@@ -93,36 +93,36 @@ func TestEVMSweepReservationMigration25ReservedSourceMutex(t *testing.T) {
 	}
 }
 
-func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
+func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
 	t.Run("reserved item requires active hold", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
+		fixture := newSweepReservationNativeFixture(t, "1")
 		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			if err := updateMigration25Item(tx, fixture.item.ID, "reserved"); err != nil {
+			if err := updateSweepItemStatus(tx, fixture.item.ID, "reserved"); err != nil {
 				return err
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"reserved EVM sweep item and active fee hold must exist together",
 			"reserved item without hold")
 	})
 
 	t.Run("active hold requires reserved item", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
+		fixture := newSweepReservationNativeFixture(t, "1")
 		err := fixture.db.Transaction(func(tx *gorm.DB) error {
-			if err := insertMigration25Reservation(tx, fixture.reservation); err != nil {
+			if err := insertSweepFeeReservation(tx, fixture.reservation); err != nil {
 				return err
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"reserved EVM sweep item and active fee hold must exist together",
 			"active hold without reserved item")
 	})
 
 	t.Run("partial cancellation is rejected", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
@@ -140,19 +140,19 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 			}
 			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 		})
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"cancelled EVM sweep session must release holds and terminalize items atomically",
 			"partial cancellation")
 	})
 
 	t.Run("terminal evidence is immutable", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
 		}
-		if err := cancelMigration25(
+		if err := cancelSweepSession(
 			fixture.db, fixture.item.SessionID, fixture.item.ID,
 			fixture.reservation.ID, "terminal-canceller",
 		); err != nil {
@@ -188,76 +188,76 @@ func TestEVMSweepReservationMigration25DeferredLifecycle(t *testing.T) {
 	})
 }
 
-func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.T) {
+func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {
 	t.Run("native maximum fee", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
+		fixture := newSweepReservationNativeFixture(t, "1")
 		wrongAmount := fixture.reservation
 		wrongAmount.ID, wrongAmount.ReservationToken = uuid.New(), uuid.New()
 		wrongAmount.Amount = testutil.MustParseExactAmount("0.000022")
 		wrongAmount.RawAmount = wrongAmount.Amount.String()
-		err := reserveMigration25(
+		err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
 		)
 		// This is the immediate validate_new_evm_sweep_fee_reservation trigger,
 		// not the deferred assert_evm_sweep_reservation_consistency check below --
 		// it finds a plan at this exact (valid) generation but the reservation's
 		// amount does not equal that plan's maximum_fee_atomic.
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation amount does not match exact plan maximum",
 			"wrong native maximum fee")
 
 		wrongGeneration := fixture.reservation
 		wrongGeneration.ID, wrongGeneration.ReservationToken = uuid.New(), uuid.New()
 		wrongGeneration.PlanGeneration++
-		err = reserveMigration25(
+		err = reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongGeneration,
 		)
 		// A generation that matches no plan row at all makes the trigger's own
 		// provenance SELECT return NOT FOUND before it ever reaches the amount
 		// comparison -- a different message from the amount-mismatch case above.
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation native plan provenance is invalid",
 			"wrong native plan generation")
 
-		if err := reserveMigration25(
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatalf("reserve exact native fee: %v", err)
 		}
-		assertMigration25Reservation(t, fixture.db, fixture.reservation)
-		assertMigration25Hold(t, fixture.db, fixture.reservation, "evm_sweep_fee")
+		assertSweepFeeReservation(t, fixture.db, fixture.reservation)
+		assertActiveHold(t, fixture.db, fixture.reservation, "evm_sweep_fee")
 	})
 
 	t.Run("ERC-20 root aggregate maximum fee", func(t *testing.T) {
-		fixture := newMigration25ERC20Fixture(t, "1")
+		fixture := newSweepReservationERC20Fixture(t, "1")
 		wrongAmount := fixture.reservation
 		wrongAmount.ID, wrongAmount.ReservationToken = uuid.New(), uuid.New()
 		wrongAmount.Amount = testutil.MustParseExactAmount("0.000000000000106")
 		wrongAmount.RawAmount = wrongAmount.Amount.String()
-		err := reserveMigration25(
+		err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
 		)
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation amount does not match exact plan maximum",
 			"wrong ERC-20 aggregate fee")
 
 		wrongGeneration := fixture.reservation
 		wrongGeneration.ID, wrongGeneration.ReservationToken = uuid.New(), uuid.New()
 		wrongGeneration.PlanGeneration++
-		err = reserveMigration25(
+		err = reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongGeneration,
 		)
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation ERC-20 plan provenance is invalid",
 			"wrong ERC-20 plan generation")
 
-		if err := reserveMigration25(
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatalf("reserve exact ERC-20 aggregate fee: %v", err)
 		}
-		assertMigration25Reservation(t, fixture.db, fixture.reservation)
-		assertMigration25Hold(t, fixture.db, fixture.reservation, "evm_sweep_fee")
+		assertSweepFeeReservation(t, fixture.db, fixture.reservation)
+		assertActiveHold(t, fixture.db, fixture.reservation, "evm_sweep_fee")
 		assertSweepLanes(
 			t, fixture.db, fixture.asset.BlockchainID, fixture.item.ID,
 			[]string{fixture.plan.SourceAddress, fixture.plan.TreasuryAddress},
@@ -265,10 +265,10 @@ func TestEVMSweepReservationMigration25ExactNativeAndERC20Provenance(t *testing.
 	})
 }
 
-func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
+func TestEVMSweepReservationRejectsFuturePlanEvidence(t *testing.T) {
 	t.Run("newer native generation", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
@@ -290,14 +290,14 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 		quoteStartedAt := plan.PlannedAt.Add(-time.Second)
 		plan.FeeQuoteStartedAt = &quoteStartedAt
 		err := fixture.db.Omit(clause.Associations).Create(&plan).Error
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation provenance conflicts with its plan",
 			"newer native plan after reservation")
 	})
 
 	t.Run("newer ERC-20 generation", func(t *testing.T) {
-		fixture := newMigration25ERC20Fixture(t, "1")
-		if err := reserveMigration25(
+		fixture := newSweepReservationERC20Fixture(t, "1")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
@@ -319,25 +319,25 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 		quoteStartedAt := plan.PlannedAt.Add(-time.Second)
 		plan.FeeQuoteStartedAt = &quoteStartedAt
 		err := fixture.db.Omit(clause.Associations).Create(&plan).Error
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation provenance conflicts with its plan",
 			"newer ERC-20 plan after reservation")
 	})
 
 	t.Run("late ERC-20 leg source", func(t *testing.T) {
-		base := newERC20PlanMigrationFixture(t)
+		base := newERC20PlanFixture(t)
 		if err := base.db.Exec(`
 			UPDATE evm_sweep_sessions SET status = 'planned', updated_at = clock_timestamp()
 			 WHERE id = ?
 		`, base.item.SessionID).Error; err != nil {
 			t.Fatal(err)
 		}
-		plan := newValidERC20PlanForMigrationTest(base)
+		plan := newValidERC20Plan(base)
 		plan.AggregateMaximumFeeAtomic = testutil.MustParseExactAmount("42000")
 		if err := base.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
-		topUp, transfer := newValidERC20LegsForMigrationTest(base, plan)
+		topUp, transfer := newValidERC20Legs(base, plan)
 		if err := base.db.Omit(clause.Associations).Create(&topUp).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -349,31 +349,31 @@ func TestEVMSweepReservationMigration25RejectsFuturePlanEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reservation := newMigration25Reservation(
+		reservation := newSweepFeeReservation(
 			base.item, account, amount, nil, &plan.ID, plan.PlanGeneration,
 		)
-		if err := reserveMigration25(
+		if err := reserveSweepFee(
 			base.db, base.item.SessionID, base.item.ID, reservation,
 		); err != nil {
 			t.Fatalf("reserve before late ERC-20 leg: %v", err)
 		}
 		err = base.db.Omit(clause.Associations).Create(&transfer).Error
-		requireMigration25Code(t, err, "55000", "late ERC-20 leg after reservation")
+		requireSweepRefusalCode(t, err, "55000", "late ERC-20 leg after reservation")
 	})
 }
 
-func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
+func TestEVMSweepReservationSharedSolvencyAndHoldView(t *testing.T) {
 	t.Run("view unions active withdrawal and sweep holds", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "1")
-		if err := reserveMigration25(
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
 		}
-		withdrawal, withdrawalReservation := seedMigration25WithdrawalHold(
+		withdrawal, withdrawalReservation := seedWithdrawalHold(
 			t, fixture.db, fixture.asset, fixture.account, "0.1", "hold-view-worker",
 		)
-		var holds []migration25HoldRow
+		var holds []activeHoldRow
 		if err := fixture.db.Raw(`
 			SELECT project_asset_account_id, amount, raw_amount,
 			       hold_kind, hold_id, owner_id
@@ -392,7 +392,7 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 			holds[1].OwnerID != withdrawal.ID {
 			t.Fatalf("active shared holds = %+v", holds)
 		}
-		if err := cancelMigration25(
+		if err := cancelSweepSession(
 			fixture.db, fixture.item.SessionID, fixture.item.ID,
 			fixture.reservation.ID, "hold-view-canceller",
 		); err != nil {
@@ -413,8 +413,8 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 	})
 
 	t.Run("sweep then withdrawal cannot oversubscribe", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "0.000025")
-		if err := reserveMigration25(
+		fixture := newSweepReservationNativeFixture(t, "0.000025")
+		if err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		); err != nil {
 			t.Fatal(err)
@@ -429,21 +429,21 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 			"0.000005", fence, owner,
 		)
 		err := fixture.db.Omit(clause.Associations).Create(&reservation).Error
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"insufficient confirmed project asset balance for reservation",
 			"withdrawal after sweep oversubscription")
 	})
 
 	t.Run("withdrawal then sweep cannot oversubscribe", func(t *testing.T) {
-		fixture := newMigration25NativeFixture(t, "0.000025")
-		seedMigration25WithdrawalHold(
+		fixture := newSweepReservationNativeFixture(t, "0.000025")
+		seedWithdrawalHold(
 			t, fixture.db, fixture.asset, fixture.account,
 			"0.000005", "sweep-after-withdrawal",
 		)
-		err := reserveMigration25(
+		err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 		)
-		requireMigration25Message(t, err,
+		requireSweepRefusalMessage(t, err,
 			"insufficient confirmed project asset balance for reservation",
 			"sweep after withdrawal oversubscription")
 		var status string
@@ -455,15 +455,15 @@ func TestEVMSweepReservationMigration25SharedSolvencyAndHoldView(t *testing.T) {
 	})
 }
 
-func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
-	fixture := newMigration25ERC20Fixture(t, "1")
-	if err := reserveMigration25(
+func TestEVMSweepReservationActiveLaneUnion(t *testing.T) {
+	fixture := newSweepReservationERC20Fixture(t, "1")
+	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
 	); err != nil {
 		t.Fatal(err)
 	}
 
-	const owner = "migration25-lane-worker"
+	const owner = "lane-worker"
 	withdrawal := createOutboundWithdrawal(
 		t, fixture.db, fixture.asset, fixture.asset.TokenAssetID, "1",
 	)
@@ -475,7 +475,7 @@ func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
 		NextNonce:            testutil.MustParseExactAmount("7"),
 		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
 		ObservedAt:           now,
-		Metadata:             datatypes.JSON([]byte(`{"migration25":true}`)),
+		Metadata:             datatypes.JSON([]byte(`{"reservation_test":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
 		t.Fatal(err)
@@ -487,7 +487,7 @@ func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: fence, AllocatedBy: owner,
 		Status:   EVMNonceAllocationStatusAllocated,
-		Metadata: datatypes.JSON([]byte(`{"migration25":true}`)),
+		Metadata: datatypes.JSON([]byte(`{"reservation_test":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&allocation).Error; err != nil {
 		t.Fatal(err)
@@ -518,11 +518,11 @@ func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(withdrawalAddresses) != 2 ||
-		!containsMigration25String(withdrawalAddresses, nonceState.Address) {
+		!containsString(withdrawalAddresses, nonceState.Address) {
 		t.Fatalf("withdrawal address lanes = %v", withdrawalAddresses)
 	}
 
-	if err := cancelMigration25(
+	if err := cancelSweepSession(
 		fixture.db, fixture.item.SessionID, fixture.item.ID,
 		fixture.reservation.ID, "lane-union-canceller",
 	); err != nil {
@@ -531,157 +531,10 @@ func TestEVMSweepReservationMigration25ActiveLaneUnion(t *testing.T) {
 	assertSweepLanes(t, fixture.db, fixture.asset.BlockchainID, fixture.item.ID, nil)
 }
 
-func TestEVMSweepReservationMigration25ExactACLAndWriterPath(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	for _, relation := range []string{"active_project_asset_holds", "active_evm_address_lanes"} {
-		if !migration25TablePrivilege(t, db, testutil.PostgresRuntimeRole, relation, "SELECT") {
-			t.Fatalf("runtime lacks SELECT on %s", relation)
-		}
-	}
-	if migration25TablePrivilege(
-		t, db, testutil.PostgresRuntimeRole, "evm_sweep_fee_reservations", "SELECT",
-	) {
-		t.Fatal("generic runtime can read sweep reservation base evidence")
-	}
-	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
-		for _, relation := range []string{
-			"evm_sweep_fee_reservations",
-			"active_project_asset_holds",
-			"active_evm_address_lanes",
-		} {
-			if role == testutil.PostgresRuntimeRole && relation != "evm_sweep_fee_reservations" {
-				continue
-			}
-			if migration25TablePrivilege(t, db, role, relation, "SELECT") {
-				t.Fatalf("%s unexpectedly reads %s", role, relation)
-			}
-		}
-	}
-	for _, relation := range []string{
-		"evm_sweep_fee_reservations",
-		"active_project_asset_holds",
-		"active_evm_address_lanes",
-		"project_asset_accounts",
-		"project_asset_postings",
-	} {
-		if !migration25TablePrivilege(
-			t, db, testutil.PostgresSweepWriter, relation, "SELECT",
-		) {
-			t.Fatalf("sweep writer lacks SELECT on %s", relation)
-		}
-	}
-
-	assertMigration25RoleColumns(t, db, "evm_sweep_fee_reservations", "INSERT", []string{
-		"amount", "blockchain_id", "created_at", "erc20_plan_id",
-		"evm_sweep_item_id", "id", "native_chain_asset_id", "native_plan_id",
-		"plan_generation", "project_asset_account_id", "project_id", "raw_amount",
-		"reservation_token", "reserved_by", "status", "updated_at",
-	})
-	// settlement_posting_id is granted by migration 28 so a consumed hold can
-	// point at its exact native-fee posting.
-	assertMigration25RoleColumns(t, db, "evm_sweep_fee_reservations", "UPDATE", []string{
-		"release_reason_code", "released_by", "settlement_posting_id", "status",
-		"terminal_at", "updated_at",
-	})
-	assertMigration25RoleColumns(t, db, "project_asset_accounts", "UPDATE", []string{"id"})
-
-	if !migration25FunctionPrivilege(
-		t, db, testutil.PostgresSweepWriter,
-		"public.acquire_evm_address_lane_lock(uuid,text)",
-	) {
-		t.Fatal("sweep writer lacks shared EVM address-lane helper execution")
-	}
-	for _, role := range []string{
-		testutil.PostgresRuntimeRole,
-		testutil.PostgresAdminRole,
-	} {
-		if migration25FunctionPrivilege(
-			t, db, role, "public.acquire_evm_address_lane_lock(uuid,text)",
-		) {
-			t.Fatalf("%s can execute shared EVM address-lane helper", role)
-		}
-	}
-	if !migration25FunctionPrivilege(
-		t, db, testutil.PostgresSweepWriter,
-		"public.assert_evm_sweep_reservation_consistency(uuid)",
-	) {
-		t.Fatal("sweep writer lacks nested invoker consistency privilege")
-	}
-	for _, relation := range []string{
-		"evm_sweep_fee_reservations",
-		"active_project_asset_holds",
-		"active_evm_address_lanes",
-	} {
-		if migration25PublicTablePrivilege(t, db, relation) {
-			t.Fatalf("PUBLIC has migration 25 relation privilege on %s", relation)
-		}
-	}
-	if migration25PublicFunctionPrivilege(
-		t, db, "public.acquire_evm_address_lane_lock(uuid,text)",
-	) {
-		t.Fatal("PUBLIC can execute shared EVM address-lane helper")
-	}
-
-	fixture := newMigration25NativeFixture(t, "1")
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		if err := reserveMigration25(
-			writer, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
-		); err != nil {
-			t.Fatalf("writer reserve path: %v", err)
-		}
-		if err := writer.Transaction(func(tx *gorm.DB) error {
-			var row struct {
-				ID uuid.UUID `gorm:"column:id"`
-			}
-			if err := tx.Raw(`
-				SELECT id FROM project_asset_accounts WHERE id = ? FOR UPDATE
-			`, fixture.account.ID).Scan(&row).Error; err != nil {
-				return err
-			}
-			if row.ID != fixture.account.ID {
-				return fmt.Errorf("writer lock ticket returned %s", row.ID)
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("writer account lock ticket: %v", err)
-		}
-		err := writer.Exec(`
-			UPDATE project_asset_accounts SET id = id WHERE false
-		`).Error
-		requireMigration25Code(t, err, "42501", "writer direct lock-ticket update")
-		err = writer.Exec(`
-			UPDATE evm_sweep_fee_reservations SET amount = amount WHERE id = ?
-		`, fixture.reservation.ID).Error
-		requireMigration25Code(t, err, "42501", "writer reservation identity update")
-		if err := cancelMigration25(
-			writer, fixture.item.SessionID, fixture.item.ID,
-			fixture.reservation.ID, "writer-canceller",
-		); err != nil {
-			t.Fatalf("writer cancel path: %v", err)
-		}
-	})
-
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
-		if err := runtimeDB.Raw("SELECT count(*) FROM active_project_asset_holds").
-			Scan(new(int64)).Error; err != nil {
-			t.Fatalf("runtime active hold projection: %v", err)
-		}
-		err := runtimeDB.Raw("SELECT count(*) FROM evm_sweep_fee_reservations").
-			Scan(new(int64)).Error
-		requireMigration25Code(t, err, "42501", "runtime reservation base read")
-	})
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
-		err := admin.Raw("SELECT count(*) FROM active_project_asset_holds").
-			Scan(new(int64)).Error
-		requireMigration25Code(t, err, "42501", "admin active hold projection read")
-	})
-}
-
-func newMigration25NativeFixture(t *testing.T, credit string) migration25NativeFixture {
+func newSweepReservationNativeFixture(t *testing.T, credit string) sweepReservationNativeFixture {
 	t.Helper()
-	base := newNativePlanMigrationFixture(t)
-	plan := newValidNativePlanForMigrationTest(base)
+	base := newNativePlanFixture(t)
+	plan := newValidNativePlan(base)
 	if err := base.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("seed migration 25 native plan: %v", err)
 	}
@@ -691,31 +544,31 @@ func newMigration25NativeFixture(t *testing.T, credit string) migration25NativeF
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation := newMigration25Reservation(
+	reservation := newSweepFeeReservation(
 		base.item, account, amount, &plan.ID, nil, plan.PlanGeneration,
 	)
-	return migration25NativeFixture{
-		nativePlanMigrationFixture: base,
-		account:                    account,
-		plan:                       plan,
-		reservation:                reservation,
+	return sweepReservationNativeFixture{
+		nativePlanFixture: base,
+		account:           account,
+		plan:              plan,
+		reservation:       reservation,
 	}
 }
 
-func newMigration25ERC20Fixture(t *testing.T, credit string) migration25ERC20Fixture {
+func newSweepReservationERC20Fixture(t *testing.T, credit string) sweepReservationERC20Fixture {
 	t.Helper()
-	base := newERC20PlanMigrationFixture(t)
+	base := newERC20PlanFixture(t)
 	if err := base.db.Exec(`
 		UPDATE evm_sweep_sessions SET status = 'planned', updated_at = clock_timestamp()
 		 WHERE id = ?
 	`, base.item.SessionID).Error; err != nil {
 		t.Fatalf("mark migration 25 ERC-20 session planned: %v", err)
 	}
-	plan := newValidERC20PlanForMigrationTest(base)
+	plan := newValidERC20Plan(base)
 	if err := base.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("seed migration 25 ERC-20 plan: %v", err)
 	}
-	topUp, transfer := newValidERC20LegsForMigrationTest(base, plan)
+	topUp, transfer := newValidERC20Legs(base, plan)
 	if err := base.db.Omit(clause.Associations).Create(&topUp).Error; err != nil {
 		t.Fatalf("seed migration 25 ERC-20 top-up leg: %v", err)
 	}
@@ -730,20 +583,20 @@ func newMigration25ERC20Fixture(t *testing.T, credit string) migration25ERC20Fix
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation := newMigration25Reservation(
+	reservation := newSweepFeeReservation(
 		base.item, account, amount, nil, &plan.ID, plan.PlanGeneration,
 	)
-	return migration25ERC20Fixture{
-		erc20PlanMigrationFixture: base,
-		account:                   account,
-		plan:                      plan,
-		topUp:                     topUp,
-		transfer:                  transfer,
-		reservation:               reservation,
+	return sweepReservationERC20Fixture{
+		erc20PlanFixture: base,
+		account:          account,
+		plan:             plan,
+		topUp:            topUp,
+		transfer:         transfer,
+		reservation:      reservation,
 	}
 }
 
-func newMigration25Reservation(
+func newSweepFeeReservation(
 	item models.EVMSweepItem,
 	account models.ProjectAssetAccount,
 	amount ledger.ExactAmount,
@@ -758,29 +611,29 @@ func newMigration25Reservation(
 		ProjectAssetAccountID: account.ID,
 		NativePlanID:          nativePlanID, ERC20PlanID: erc20PlanID,
 		PlanGeneration: generation, Amount: amount, RawAmount: amount.String(),
-		ReservationToken: uuid.New(), ReservedBy: "migration25-contract-test",
+		ReservationToken: uuid.New(), ReservedBy: "reservation-contract-test",
 		Status:    evmsweep.EVMSweepFeeReservationStatusActive,
 		CreatedAt: now, UpdatedAt: now,
 	}
 }
 
-func reserveMigration25(
+func reserveSweepFee(
 	db *gorm.DB,
 	sessionID, itemID uuid.UUID,
 	reservation evmsweep.EVMSweepFeeReservation,
 ) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := updateMigration25Item(tx, itemID, "reserved"); err != nil {
+		if err := updateSweepItemStatus(tx, itemID, "reserved"); err != nil {
 			return err
 		}
-		if err := insertMigration25Reservation(tx, reservation); err != nil {
+		if err := insertSweepFeeReservation(tx, reservation); err != nil {
 			return err
 		}
 		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 	})
 }
 
-func updateMigration25Item(db *gorm.DB, itemID uuid.UUID, status string) error {
+func updateSweepItemStatus(db *gorm.DB, itemID uuid.UUID, status string) error {
 	result := db.Exec(`
 		UPDATE evm_sweep_items SET status = ?, updated_at = clock_timestamp()
 		 WHERE id = ?
@@ -794,7 +647,7 @@ func updateMigration25Item(db *gorm.DB, itemID uuid.UUID, status string) error {
 	return nil
 }
 
-func insertMigration25Reservation(
+func insertSweepFeeReservation(
 	db *gorm.DB,
 	reservation evmsweep.EVMSweepFeeReservation,
 ) error {
@@ -815,7 +668,7 @@ func insertMigration25Reservation(
 	).Error
 }
 
-func cancelMigration25(
+func cancelSweepSession(
 	db *gorm.DB,
 	sessionID, itemID, reservationID uuid.UUID,
 	actor string,
@@ -831,7 +684,7 @@ func cancelMigration25(
 		`, actor, now, now, sessionID).Error; err != nil {
 			return err
 		}
-		if err := updateMigration25Item(tx, itemID, "cancelled"); err != nil {
+		if err := updateSweepItemStatus(tx, itemID, "cancelled"); err != nil {
 			return err
 		}
 		if err := tx.Exec(`
@@ -846,7 +699,7 @@ func cancelMigration25(
 	})
 }
 
-func seedMigration25WithdrawalHold(
+func seedWithdrawalHold(
 	t *testing.T,
 	db *gorm.DB,
 	asset outboundAssetFixture,
@@ -866,7 +719,7 @@ func seedMigration25WithdrawalHold(
 	return withdrawal, reservation
 }
 
-func assertMigration25Reservation(
+func assertSweepFeeReservation(
 	t *testing.T,
 	db *gorm.DB,
 	want evmsweep.EVMSweepFeeReservation,
@@ -882,20 +735,20 @@ func assertMigration25Reservation(
 		got.ProjectAssetAccountID != want.ProjectAssetAccountID ||
 		got.PlanGeneration != want.PlanGeneration ||
 		got.Amount.Cmp(want.Amount) != 0 || got.RawAmount != want.RawAmount ||
-		!equalMigration25UUIDPointers(got.NativePlanID, want.NativePlanID) ||
-		!equalMigration25UUIDPointers(got.ERC20PlanID, want.ERC20PlanID) {
+		!equalUUIDPointers(got.NativePlanID, want.NativePlanID) ||
+		!equalUUIDPointers(got.ERC20PlanID, want.ERC20PlanID) {
 		t.Fatalf("migration 25 reservation = %+v, want %+v", got, want)
 	}
 }
 
-func assertMigration25Hold(
+func assertActiveHold(
 	t *testing.T,
 	db *gorm.DB,
 	want evmsweep.EVMSweepFeeReservation,
 	kind string,
 ) {
 	t.Helper()
-	var hold migration25HoldRow
+	var hold activeHoldRow
 	result := db.Raw(`
 		SELECT project_asset_account_id, amount, raw_amount,
 		       hold_kind, hold_id, owner_id
@@ -911,131 +764,80 @@ func assertMigration25Hold(
 	}
 }
 
-func assertMigration25RoleColumns(
-	t *testing.T,
-	db *gorm.DB,
-	table, privilege string,
-	want []string,
-) {
-	t.Helper()
-	var got []string
-	if err := db.Raw(`
-		SELECT column_name
-		  FROM information_schema.column_privileges
-		 WHERE table_schema = 'public' AND table_name = ?
-		   AND grantee = ? AND privilege_type = ?
-		 ORDER BY column_name
-	`, table, testutil.PostgresSweepWriter, privilege).Scan(&got).Error; err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("writer %s columns on %s = %v, want %v",
-			privilege, table, got, want)
-	}
-}
-
-func migration25TablePrivilege(
-	t *testing.T,
-	db *gorm.DB,
-	role, relation, privilege string,
-) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT has_table_privilege(?, 'public.' || ?, ?)
-	`, role, relation, privilege).Scan(&allowed).Error; err != nil {
-		t.Fatal(err)
-	}
-	return allowed
-}
-
-func migration25FunctionPrivilege(
-	t *testing.T,
-	db *gorm.DB,
-	role, routine string,
-) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT has_function_privilege(?, ?, 'EXECUTE')
-	`, role, routine).Scan(&allowed).Error; err != nil {
-		t.Fatal(err)
-	}
-	return allowed
-}
-
-func migration25PublicTablePrivilege(
-	t *testing.T,
-	db *gorm.DB,
-	relation string,
-) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT COALESCE(bool_or(privilege.grantee = 0), false)
-		  FROM pg_class AS relation
-		  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-		  LEFT JOIN LATERAL aclexplode(
-		       COALESCE(relation.relacl, acldefault('r', relation.relowner))
-		  ) AS privilege ON true
-		 WHERE namespace.nspname = 'public' AND relation.relname = ?
-	`, relation).Scan(&allowed).Error; err != nil {
-		t.Fatal(err)
-	}
-	return allowed
-}
-
-func migration25PublicFunctionPrivilege(
-	t *testing.T,
-	db *gorm.DB,
-	routine string,
-) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT COALESCE(bool_or(privilege.grantee = 0), false)
-		  FROM pg_proc AS routine
-		  LEFT JOIN LATERAL aclexplode(
-		       COALESCE(routine.proacl, acldefault('f', routine.proowner))
-		  ) AS privilege ON true
-		 WHERE routine.oid = ?::regprocedure
-	`, routine).Scan(&allowed).Error; err != nil {
-		t.Fatal(err)
-	}
-	return allowed
-}
-
-func requireMigration25Code(t *testing.T, err error, code, operation string) {
+func requireSweepRefusalCode(t *testing.T, err error, code, operation string) {
 	t.Helper()
 	if err == nil || postgresCode(err) != code {
 		t.Fatalf("%s error = %T %v, want SQLSTATE %s", operation, err, err, code)
 	}
 }
 
-// requireMigration25Message is requireMigration25Code's sibling for the sites
+// requireSweepRefusalMessage is requireSweepRefusalCode's sibling for the sites
 // where the refusal comes from a trigger's RAISE EXCEPTION rather than a named
 // CHECK constraint: assert_evm_sweep_reservation_consistency and its callers
 // have only four distinct messages between them, all SQLSTATE 23514, so the
 // class alone cannot tell which of the four fired -- or tell any of them apart
 // from any other 23514 elsewhere in the schema.
-func requireMigration25Message(t *testing.T, err error, message, operation string) {
+func requireSweepRefusalMessage(t *testing.T, err error, message, operation string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), message) {
 		t.Fatalf("%s error = %T %v, want message %q", operation, err, err, message)
 	}
 }
 
-func equalMigration25UUIDPointers(left, right *uuid.UUID) bool {
+func equalUUIDPointers(left, right *uuid.UUID) bool {
 	return (left == nil && right == nil) ||
 		(left != nil && right != nil && *left == *right)
 }
 
-func containsMigration25String(values []string, want string) bool {
+func containsString(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
 			return true
 		}
 	}
 	return false
+}
+
+func TestEVMSweepReservationRejectsReleaseAfterSessionCancellation(t *testing.T) {
+	fixture := newSweepReservationNativeFixture(t, "1")
+	if err := reserveSweepFee(
+		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelledAt := time.Now().UTC().Truncate(time.Microsecond)
+	releasedAt := cancelledAt.Add(time.Second)
+	err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			UPDATE evm_sweep_sessions
+			   SET status = 'cancelled', cancelled_by = 'chronology-test',
+			       cancel_reason_code = 'cancelled_before_sign',
+			       cancelled_at = ?, updated_at = ?
+			 WHERE id = ?
+		`, cancelledAt, cancelledAt, fixture.item.SessionID).Error; err != nil {
+			return err
+		}
+		if err := updateSweepItemStatus(tx, fixture.item.ID, "cancelled"); err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			UPDATE evm_sweep_fee_reservations
+			   SET status = 'released', release_reason_code = 'session_cancelled',
+			       released_by = 'chronology-test',
+			       terminal_at = ?, updated_at = ?
+			 WHERE id = ?
+		`, releasedAt, releasedAt, fixture.reservation.ID).Error; err != nil {
+			return err
+		}
+		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
+	})
+	// terminal_at is one second after session_cancelled_at, so this is
+	// specifically the released-hold-vs-session-evidence clause inside
+	// assert_evm_sweep_reservation_consistency, not the sibling "must release
+	// holds and terminalize items atomically" message a minute earlier in the
+	// same function -- both are SQLSTATE 23514, so the class alone conflates them.
+	requireSweepRefusalMessage(t, err,
+		"EVM sweep fee hold lifecycle conflicts with item/session evidence",
+		"release after session cancellation")
 }

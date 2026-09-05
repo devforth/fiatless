@@ -15,15 +15,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type erc20PlanMigrationFixture struct {
-	erc20ObservationMigrationFixture
+type erc20PlanFixture struct {
+	erc20ObservationRowFixture
 	item    models.EVMSweepItem
 	session models.EVMSweepSession
 }
 
-func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
-	fixture := newERC20PlanMigrationFixture(t)
-	valid := newValidERC20PlanForMigrationTest(fixture)
+func TestEVMSweepERC20PlanRejectsInvalidPlanValues(t *testing.T) {
+	fixture := newERC20PlanFixture(t)
+	valid := newValidERC20Plan(fixture)
 	overflow := testutil.MustParseExactAmount(
 		"115792089237316195423570985008687907853269984665640564039457584007913129639936",
 	)
@@ -52,6 +52,9 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 		}},
 		{name: "invalid fee digest", mutate: func(plan *models.EVMSweepERC20Plan) {
 			plan.FeePolicyDigest = "sha256:ABC"
+		}},
+		{name: "zero eip155 fence", mutate: func(plan *models.EVMSweepERC20Plan) {
+			plan.EIP155ChainID = eip155Fence(0)
 		}},
 		{name: "broken token equation", mutate: func(plan *models.EVMSweepERC20Plan) {
 			plan.TokenAmountAtomic = testutil.MustParseExactAmount("1")
@@ -88,13 +91,13 @@ func TestEVMSweepERC20PlanMigrationRejectsInvalidPlanValues(t *testing.T) {
 	}
 }
 
-func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testing.T) {
-	fixture := newERC20PlanMigrationFixture(t)
-	plan := newValidERC20PlanForMigrationTest(fixture)
+func TestEVMSweepERC20PlanEnforcesLegShapeOrderAndImmutability(t *testing.T) {
+	fixture := newERC20PlanFixture(t)
+	plan := newValidERC20Plan(fixture)
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("create ERC-20 plan: %v", err)
 	}
-	topUp, transfer := newValidERC20LegsForMigrationTest(fixture, plan)
+	topUp, transfer := newValidERC20Legs(fixture, plan)
 	overflow := testutil.MustParseExactAmount(
 		"115792089237316195423570985008687907853269984665640564039457584007913129639936",
 	)
@@ -215,14 +218,14 @@ func TestEVMSweepERC20PlanMigrationEnforcesLegShapeOrderAndImmutability(t *testi
 	}
 }
 
-func TestEVMSweepERC20PlanMigrationAcceptsSkipWithoutLegs(t *testing.T) {
+func TestEVMSweepERC20PlanAcceptsSkipWithoutLegs(t *testing.T) {
 	for _, outcome := range []models.EVMSweepERC20PlanOutcome{
 		models.EVMSweepERC20PlanOutcomeZeroBalance,
 		models.EVMSweepERC20PlanOutcomeBelowThreshold,
 	} {
 		t.Run(string(outcome), func(t *testing.T) {
-			fixture := newERC20PlanMigrationFixture(t)
-			plan := newValidERC20PlanForMigrationTest(fixture)
+			fixture := newERC20PlanFixture(t)
+			plan := newValidERC20Plan(fixture)
 			plan.Outcome = outcome
 			plan.FeePolicy = "none"
 			plan.FeePolicyDigest = ""
@@ -244,15 +247,15 @@ func TestEVMSweepERC20PlanMigrationAcceptsSkipWithoutLegs(t *testing.T) {
 	}
 }
 
-func TestEVMSweepERC20PlanMigrationAcceptsSingleEIP1559TokenLeg(t *testing.T) {
-	fixture := newERC20PlanMigrationFixture(t)
-	plan := newValidERC20PlanForMigrationTest(fixture)
+func TestEVMSweepERC20PlanAcceptsSingleEIP1559TokenLeg(t *testing.T) {
+	fixture := newERC20PlanFixture(t)
+	plan := newValidERC20Plan(fixture)
 	plan.NativeBalanceCeilingAtomic = testutil.MustParseExactAmount("780000")
 	plan.AggregateMaximumFeeAtomic = testutil.MustParseExactAmount("780000")
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("create single-leg ERC-20 plan: %v", err)
 	}
-	_, transfer := newValidERC20LegsForMigrationTest(fixture, plan)
+	_, transfer := newValidERC20Legs(fixture, plan)
 	transfer.Ordinal = 0
 	transfer.DependsOnLegID = nil
 	transfer.FeeMode = models.EVMSweepFeeModeEIP1559
@@ -266,9 +269,9 @@ func TestEVMSweepERC20PlanMigrationAcceptsSingleEIP1559TokenLeg(t *testing.T) {
 	}
 }
 
-func newERC20PlanMigrationFixture(t *testing.T) erc20PlanMigrationFixture {
+func newERC20PlanFixture(t *testing.T) erc20PlanFixture {
 	t.Helper()
-	observationFixture := newERC20ObservationMigrationFixture(t)
+	observationFixture := newERC20ObservationRowFixture(t)
 	insertERC20Observation(t, observationFixture)
 	var item models.EVMSweepItem
 	if err := observationFixture.db.Where("id = ?", observationFixture.observation.EVMSweepItemID).
@@ -279,13 +282,13 @@ func newERC20PlanMigrationFixture(t *testing.T) erc20PlanMigrationFixture {
 	if err := observationFixture.db.Where("id = ?", item.SessionID).Take(&session).Error; err != nil {
 		t.Fatalf("load ERC-20 plan session: %v", err)
 	}
-	return erc20PlanMigrationFixture{
-		erc20ObservationMigrationFixture: observationFixture,
-		item:                             item, session: session,
+	return erc20PlanFixture{
+		erc20ObservationRowFixture: observationFixture,
+		item:                       item, session: session,
 	}
 }
 
-func newValidERC20PlanForMigrationTest(fixture erc20PlanMigrationFixture) models.EVMSweepERC20Plan {
+func newValidERC20Plan(fixture erc20PlanFixture) models.EVMSweepERC20Plan {
 	plannedAt := time.Now().UTC().Truncate(time.Microsecond)
 	quoteStartedAt := plannedAt.Add(-time.Second)
 	return models.EVMSweepERC20Plan{
@@ -313,8 +316,8 @@ func newValidERC20PlanForMigrationTest(fixture erc20PlanMigrationFixture) models
 	}
 }
 
-func newValidERC20LegsForMigrationTest(
-	fixture erc20PlanMigrationFixture,
+func newValidERC20Legs(
+	fixture erc20PlanFixture,
 	plan models.EVMSweepERC20Plan,
 ) (models.EVMSweepERC20PlanLeg, models.EVMSweepERC20PlanLeg) {
 	topUpID := uuid.New()

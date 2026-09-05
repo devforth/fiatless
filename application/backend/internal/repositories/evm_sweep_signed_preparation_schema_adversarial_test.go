@@ -1,7 +1,10 @@
 package repositories_test
 
 import (
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"strings"
 	"testing"
 
 	"fiatless/internal/evmsweep"
@@ -362,4 +365,36 @@ func insertSweepReconciliationCase(
 		)
 	`, caseID, projectID, fixture.asset.BlockchainID,
 		fixture.lease.ExecutionID, intentID, attemptID).Error
+}
+
+// TestEVMSweepSignedIntentRequiresItsNonceAllocation is the behaviour behind the
+// old nullability probe: the signed intent's allocation is the broadcast barrier,
+// and a row without one is refused by validate_new_evm_sweep_signed_intent by
+// name before the column's NOT NULL is ever reached.
+func TestEVMSweepSignedIntentRequiresItsNonceAllocation(t *testing.T) {
+	fixture := newPreparedNativeFixture(t)
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+		func(writer *gorm.DB) {
+			err := writer.Exec(`
+				INSERT INTO evm_sweep_signed_transaction_intents (
+					id, evm_sweep_leg_execution_id, evm_sweep_nonce_allocation_id,
+					evm_sweep_item_id, blockchain_id, signing_generation,
+					execution_fencing_token, protocol, protocol_identity, tx_hash,
+					signed_transaction_bytes, signed_transaction_sha256, serializer,
+					signer_key_reference, signer_key_version, signed_by, signed_at
+				) VALUES (
+					?, ?, NULL, ?, ?, 1, ?, 'evm',
+					jsonb_build_object('nonce', '0', 'from_address', ?::text),
+					'0x' || repeat('d', 64), decode(repeat('d', 2), 'hex'),
+					decode(repeat('d', 64), 'hex'), 'adversarial-fixture-v1',
+					'local://adversarial', 'version-1', ?, clock_timestamp()
+				)`, uuid.New(), fixture.lease.ExecutionID, fixture.item.ID,
+				fixture.asset.BlockchainID, fixture.lease.FencingToken,
+				fixture.lease.SourceAddress, fixture.lease.Owner).Error
+			var postgresError *pgconn.PgError
+			if !errors.As(err, &postgresError) || postgresError.Code != "23514" ||
+				!strings.Contains(postgresError.Message, "requires its live immutable nonce allocation") {
+				t.Fatalf("intent without allocation error = %v, want 23514 naming the allocation rule", err)
+			}
+		})
 }

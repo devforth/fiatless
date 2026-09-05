@@ -261,13 +261,13 @@ func sweepSecondRound(
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation := newMigration25Reservation(
+	reservation := newSweepFeeReservation(
 		item, fixture.account, amount, &plan.ID, nil, plan.PlanGeneration,
 	)
 	// The fee hold is the money-path gate the first round's item used to hold
 	// shut: validate_new_evm_sweep_fee_reservation takes the address lane lock
 	// and refuses with 40001 while active_evm_address_lanes still names it.
-	if err := reserveMigration25(
+	if err := reserveSweepFee(
 		fixture.db, item.SessionID, item.ID, reservation,
 	); err != nil {
 		t.Fatalf("hold the second round's fee at an address the first round swept: %v", err)

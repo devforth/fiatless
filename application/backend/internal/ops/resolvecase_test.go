@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fiatless/internal/testutil"
 	"strings"
 	"testing"
 
@@ -56,13 +57,13 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, "trx-"+suffix)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'reconciliation resolution test', 'TRX', ?)`,
 		blockchainID, chainID, string(models.TronTestnetNile))
@@ -92,13 +93,13 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	}
 
 	projectID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO projects (id, slug, name) VALUES (?, ?, 'Resolve case test')`,
 		projectID, "resolve-case-"+suffix)
 
 	owner := "outbound-worker-" + suffix
 	withdrawalID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
@@ -130,7 +131,7 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	signedBytes := []byte{0x0a, 0x02, 0x4f, 0x21}
 	digest := sha256.Sum256(append(signedBytes, withdrawalID[:]...))
 	intentID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
@@ -142,7 +143,7 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
 
 	caseID := uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO outbound_reconciliation_cases (
 			id, project_id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, generation, reason_code, created_by

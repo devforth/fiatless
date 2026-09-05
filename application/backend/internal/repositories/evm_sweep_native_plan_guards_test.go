@@ -17,15 +17,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type nativePlanMigrationFixture struct {
+type nativePlanFixture struct {
 	nativeObservationFixture
 	observation models.EVMSweepBalanceObservation
 	session     models.EVMSweepSession
 }
 
-func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
-	fixture := newNativePlanMigrationFixture(t)
-	valid := newValidNativePlanForMigrationTest(fixture)
+func TestEVMSweepNativePlanRejectsInvalidRows(t *testing.T) {
+	fixture := newNativePlanFixture(t)
+	valid := newValidNativePlan(fixture)
 	uint256Overflow := "115792089237316195423570985008687907853269984665640564039457584007913129639936"
 
 	tests := []struct {
@@ -52,6 +52,9 @@ func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
 		}},
 		{name: "invalid fee provider", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.FeeProvider = "Upper Case"
+		}},
+		{name: "zero eip155 fence", mutate: func(plan *models.EVMSweepNativePlan) {
+			plan.EIP155ChainID = eip155Fence(0)
 		}},
 		{name: "invalid fee policy digest", mutate: func(plan *models.EVMSweepNativePlan) {
 			plan.FeePolicyDigest = "sha256:ABC"
@@ -124,9 +127,9 @@ func TestEVMSweepNativePlanMigrationRejectsInvalidRows(t *testing.T) {
 	}
 }
 
-func TestEVMSweepNativePlanMigrationEnforcesIdentityAndImmutability(t *testing.T) {
-	fixture := newNativePlanMigrationFixture(t)
-	plan := newValidNativePlanForMigrationTest(fixture)
+func TestEVMSweepNativePlanEnforcesIdentityAndImmutability(t *testing.T) {
+	fixture := newNativePlanFixture(t)
+	plan := newValidNativePlan(fixture)
 	if err := fixture.db.Omit(clause.Associations).Create(&plan).Error; err != nil {
 		t.Fatalf("create native plan: %v", err)
 	}
@@ -170,7 +173,7 @@ func TestEVMSweepNativePlanMigrationEnforcesIdentityAndImmutability(t *testing.T
 	}
 }
 
-func newNativePlanMigrationFixture(t *testing.T) nativePlanMigrationFixture {
+func newNativePlanFixture(t *testing.T) nativePlanFixture {
 	t.Helper()
 	fixture := newNativeObservationFixture(t, "1")
 	node := &fakeNativeBalanceNode{
@@ -187,12 +190,12 @@ func newNativePlanMigrationFixture(t *testing.T) nativePlanMigrationFixture {
 	if err := fixture.db.Where("id = ?", fixture.item.SessionID).Take(&session).Error; err != nil {
 		t.Fatalf("load native plan session: %v", err)
 	}
-	return nativePlanMigrationFixture{
+	return nativePlanFixture{
 		nativeObservationFixture: fixture, observation: observation, session: session,
 	}
 }
 
-func newValidNativePlanForMigrationTest(fixture nativePlanMigrationFixture) models.EVMSweepNativePlan {
+func newValidNativePlan(fixture nativePlanFixture) models.EVMSweepNativePlan {
 	plannedAt := time.Now().UTC().Truncate(time.Microsecond)
 	quoteStartedAt := plannedAt.Add(-time.Second)
 	return models.EVMSweepNativePlan{

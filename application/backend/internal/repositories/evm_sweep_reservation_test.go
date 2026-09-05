@@ -3,10 +3,10 @@ package repositories_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -369,8 +369,9 @@ func TestEVMSweepReservationRejectsOlderGenerationAndExpiredQuote(t *testing.T) 
 		observation := observeNativePlanningBalance(
 			t, fixture, big.NewInt(1_000_000_000_000_000_000),
 		)
-		planNativeGeneration(t, fixture, observation, "reservation-expiring-plan-rpc")
-		time.Sleep(evmsweep.MinimumProviderQuoteMaxAge + 100*time.Millisecond)
+		expiring := planNativeGeneration(t, fixture, observation, "reservation-expiring-plan-rpc")
+		ageSweepEvidence(t, fixture.db, "evm_sweep_native_plans", expiring.ID,
+			evmsweep.MinimumProviderQuoteMaxAge+time.Second, "planned_at", "fee_quote_started_at")
 		unused := &fakeNativePlanningNode{chainErr: errors.New("expired quote must not call RPC")}
 		_, replayed, err := fixture.store.ReserveLatestNativePlan(
 			t.Context(), reserveRequest(fixture.item.ID, observation.ID),
@@ -434,7 +435,7 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 			}
 		}()
 		waitForSweepReservationLockWait(t, fixture.db, "FROM project_asset_accounts AS account")
-		waitUntilSweepQuoteExpires(t, *plan.FeeQuoteStartedAt)
+		waitUntilSweepQuoteExpires(t, fixture.db, *plan.FeeQuoteStartedAt)
 		if err := holder.Rollback().Error; err != nil {
 			t.Fatalf("release native reservation account: %v", err)
 		}
@@ -492,7 +493,7 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 			}
 		}()
 		waitForSweepReservationLockWait(t, fixture.db, "acquire_evm_address_lane_lock")
-		waitUntilSweepQuoteExpires(t, *plan.FeeQuoteStartedAt)
+		waitUntilSweepQuoteExpires(t, fixture.db, *plan.FeeQuoteStartedAt)
 		if err := holder.Rollback().Error; err != nil {
 			t.Fatalf("release ERC-20 reservation address lane: %v", err)
 		}
@@ -658,15 +659,29 @@ func waitForSweepReservationLockWait(t *testing.T, db *gorm.DB, queryFragment st
 	t.Fatalf("sweep reservation query containing %q did not wait on a lock", queryFragment)
 }
 
-func waitUntilSweepQuoteExpires(t *testing.T, quoteStartedAt time.Time) {
+// waitUntilSweepQuoteExpires waits for the DATABASE clock to pass the quote
+// window. The reservation under test is blocked on a row lock in another
+// session while this runs, so the plan cannot be aged in place (ALTER TABLE
+// would wait on that session); the wait is real but is measured on the only
+// clock the freshness check consults, never on this process's.
+func waitUntilSweepQuoteExpires(t *testing.T, db *gorm.DB, quoteStartedAt time.Time) {
 	t.Helper()
-	delay := time.Until(
-		quoteStartedAt.Add(evmsweep.MinimumProviderQuoteMaxAge + 200*time.Millisecond),
-	)
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		<-timer.C
+	deadline := time.Now().Add(10 * time.Second)
+	window := fmt.Sprintf("%d microseconds",
+		(evmsweep.MinimumProviderQuoteMaxAge + 200*time.Millisecond).Microseconds())
+	for {
+		var expired bool
+		if err := db.Raw(`SELECT clock_timestamp() > ?::timestamptz + ?::interval`,
+			quoteStartedAt, window).Scan(&expired).Error; err != nil {
+			t.Fatalf("read the database clock: %v", err)
+		}
+		if expired {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the database clock never passed the quote window after %s", quoteStartedAt)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -682,58 +697,6 @@ func awaitSweepReservationResult(
 		t.Fatal("sweep reservation did not finish after lock release")
 		return nativeReservationResult{}
 	}
-}
-
-func runConcurrentNativeReservations(
-	t *testing.T,
-	fixture nativeObservationFixture,
-	observation models.EVMSweepBalanceObservation,
-	requests []evmsweep.ReservePlanRequest,
-) []nativeReservationResult {
-	t.Helper()
-	start := make(chan struct{})
-	results := make(chan nativeReservationResult, len(requests))
-	var workers sync.WaitGroup
-	for _, request := range requests {
-		workers.Add(1)
-		go func(request evmsweep.ReservePlanRequest) {
-			defer workers.Done()
-			<-start
-			node := &fakeNativePlanningNode{
-				chainID:     big.NewInt(8453),
-				header:      &types.Header{Number: big.NewInt(observation.BlockPosition)},
-				gasEstimate: 21_000, gasPrice: big.NewInt(2),
-			}
-			network, err := evmsweep.NewNativePlanningNetwork(
-				fixture.asset.BlockchainID, 8453, "reservation-race-rpc",
-				node, evmoutbound.NetworkPolicy{
-					GasHeadroomBPS: 10_000, BaseFeeHeadroomBPS: 10_000,
-					SlowFeeMultiplierBPS: 10_000, NormalFeeMultiplierBPS: 10_000,
-					FastFeeMultiplierBPS: 10_000, MaximumGasLimit: 100_000,
-					MaximumFeePerGasAtomic: big.NewInt(1_000),
-					MaximumTotalFeeAtomic:  big.NewInt(100_000_000),
-				}, models.WithdrawalFeePolicyNormal,
-			)
-			if err != nil {
-				results <- nativeReservationResult{err: err}
-				return
-			}
-			reservation, replayed, err := fixture.store.ReserveLatestNativePlan(
-				context.Background(), request, network,
-			)
-			results <- nativeReservationResult{
-				reservation: reservation, replayed: replayed, err: err,
-			}
-		}(request)
-	}
-	close(start)
-	workers.Wait()
-	close(results)
-	got := make([]nativeReservationResult, 0, len(requests))
-	for result := range results {
-		got = append(got, result)
-	}
-	return got
 }
 
 func reserveRequest(itemID, observationID uuid.UUID) evmsweep.ReservePlanRequest {

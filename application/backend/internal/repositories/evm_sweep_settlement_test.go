@@ -25,7 +25,7 @@ func seedBroadcastSweep(
 ) (preparedFixture, evmsweep.PreparedSweepAttempt) {
 	t.Helper()
 	fixture := newPreparedNativeFixture(t)
-	prepared := prepareMigration27Attempt(t, fixture)
+	prepared := prepareSignedSweepAttempt(t, fixture)
 	if err := fixture.store.BroadcastInitial(
 		t.Context(), prepared, 30*time.Second, time.Second,
 		func(context.Context, []byte) (string, error) {
@@ -410,5 +410,62 @@ func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
 		SELECT count(*) FROM evm_sweep_fee_reservations WHERE id = ? AND status = 'consumed'
 	`, fixture.reservation.ID); got != 0 {
 		t.Fatal("the hold was consumed by a fee it could not cover")
+	}
+}
+
+// TestEVMSweepSettlementLinkRejectsForeignEvidence proves the link
+// guard refuses a transaction hash that is not the immutable signed intent's.
+func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+
+	// A link for an execution that is not in 'broadcast' must be refused. The
+	// fixture leaves the execution in reconciliation_required.
+	err := fixture.db.Exec(`
+		INSERT INTO evm_sweep_transaction_links (
+			id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
+			chain_transaction_id, project_id, blockchain_id, tx_hash,
+			source_address, destination_address, linked_by, linked_at, created_at
+		) SELECT gen_random_uuid(), ?, ?, gen_random_uuid(), ?, ?, ?,
+		         ?, ?, 'settlement-test', db_time.now, db_time.now
+		    FROM (SELECT clock_timestamp() AS now) AS db_time
+	`, prepared.ExecutionID, prepared.SignedIntentID,
+		outboundDefaultProjectID, fixture.asset.BlockchainID, prepared.TxHash,
+		strings.ToLower(*fixture.wallet.Address), sweepTreasuryAddress).Error
+	if err == nil {
+		t.Fatal("link insert must be refused for a non-broadcast execution")
+	}
+	// validate_new_evm_sweep_transaction_link checks the signed intent hash and
+	// the execution's addresses before it ever reaches execution_status, and both
+	// of those pass here (the fixture's own real execution and intent are cited),
+	// so the only way this insert can fail is the status guard itself -- proving
+	// the refusal is the non-broadcast rule and not, say, the random
+	// chain_transaction_id never being reached or an FK on it firing first.
+	if !strings.Contains(err.Error(), "only a broadcast EVM sweep execution can be linked") {
+		t.Fatalf("insert was refused for the wrong reason: %v", err)
+	}
+}
+
+// TestEVMSweepTransactionLinksAreImmutable pins evm_sweep_transaction_links_immutable
+// (migration 8): a settlement link is evidence the chain wrote, so once linked it
+// can be neither re-pointed nor removed. Reservation and reorg fences read the link
+// to decide what money moved; a mutable link is a mutable balance.
+func TestEVMSweepTransactionLinksAreImmutable(t *testing.T) {
+	fixture, prepared := seedBroadcastSweep(t)
+	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
+	if _, err := settleSweepOnce(t, fixture); err != nil {
+		t.Fatalf("link the sweep transaction: %v", err)
+	}
+	for operation, err := range map[string]error{
+		"update": fixture.db.Exec(`
+			UPDATE evm_sweep_transaction_links SET linked_by = 'forged'
+			 WHERE evm_sweep_leg_execution_id = ?`, prepared.ExecutionID).Error,
+		"delete": fixture.db.Exec(`
+			DELETE FROM evm_sweep_transaction_links
+			 WHERE evm_sweep_leg_execution_id = ?`, prepared.ExecutionID).Error,
+	} {
+		if postgresCode(err) != "55000" ||
+			!strings.Contains(err.Error(), "EVM sweep transaction links are immutable") {
+			t.Fatalf("link %s error = %v, want 55000 naming the immutability guard", operation, err)
+		}
 	}
 }

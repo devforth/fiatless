@@ -30,26 +30,19 @@ func TestMain(m *testing.M) {
 // testutilDB is the shared alias the ops tests use for a migrated database.
 func testutilDB(t *testing.T) *gorm.DB { return testutil.NewPostgresDB(t) }
 
-func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
-	t.Helper()
-	if err := db.Exec(query, args...).Error; err != nil {
-		t.Fatalf("seed failed: %v", err)
-	}
-}
-
 // haltedCheckpoint seeds a chain whose canonical scanner has halted, and
 // returns the checkpoint id.
 func haltedCheckpoint(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, "trx-"+suffix)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'halt recovery test', 'TRX', ?)`,
 		blockchainID, chainID, string(models.TronTestnetNile))
@@ -67,13 +60,13 @@ func haltedCheckpoint(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 
 	blockHash := "0x" + strings.Repeat("ab", 32)
 	blockID, checkpointID := uuid.New(), uuid.New()
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, allowlist_revision, version, next_position,
 			last_block_id, last_block_hash, observed_position, observed_hash,
@@ -142,7 +135,7 @@ func TestClearHaltReturnsAChainToServiceWithAuditEvidence(t *testing.T) {
 func TestClearHaltRefusesWhenThereIsNothingToClear(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	checkpointID, _ := haltedCheckpoint(t, db)
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints
 		   SET halted_at = NULL, halt_reason = NULL, last_error = NULL
 		 WHERE id = ?`, checkpointID)
@@ -168,7 +161,7 @@ func TestClearHaltRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	checkpointID, _ := haltedCheckpoint(t, db)
 	// A generous lease: a short one can expire while the test is being set up
 	// under parallel runs, which would turn a real refusal into a flake.
-	mustExec(t, db, `
+	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints
 		   SET lease_owner = 'fiatless-tron', lease_acquired_at = clock_timestamp(),
 		       lease_expires_at = clock_timestamp() + interval '30 minutes'

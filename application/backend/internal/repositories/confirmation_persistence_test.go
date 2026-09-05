@@ -2,9 +2,6 @@ package repositories_test
 
 import (
 	"database/sql"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -671,34 +668,6 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	if err := db.Omit(clause.Associations).Create(&pastActivationPolicy).Error; err == nil {
 		t.Fatal("policy activation before policy creation unexpectedly succeeded")
 	}
-}
-
-func TestTheConfirmationLayerSchemaIsInstalled(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	blockchainID := seedConfirmationBlockchain(t, db, "confirmation-roundtrip", "TESTNET")
-	policyID := uuid.New()
-	required := int64(2)
-	createConfirmationPolicy(t, db, policyID, blockchainID, 1, models.ConfirmationPolicyModeCount, &required, nil)
-	tx := newDetectedCountTransaction(blockchainID, policyID, 1, 2, "roundtrip-transaction")
-	if err := db.Omit(clause.Associations).Create(&tx).Error; err != nil {
-		t.Fatalf("create confirmation transaction after migration round trip: %v", err)
-	}
-}
-
-func readConfirmationPersistenceMigration(t *testing.T, name string) []byte {
-	t.Helper()
-
-	_, sourceFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate confirmation persistence test source")
-	}
-	path := filepath.Join(filepath.Dir(sourceFile), "..", "..", "migrations", name)
-	migration, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read confirmation persistence migration %s: %v", name, err)
-	}
-	return migration
 }
 
 func confirmationPersistencePtr[T any](value T) *T {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,7 +150,8 @@ func TestEVMSweepNativePlanningExpiresSlowAndRetainedFeeQuotes(t *testing.T) {
 			t.Fatalf("initial native freshness plan = %+v replayed:%t err:%v persisted:%+v",
 				first, replayed, err, persisted)
 		}
-		time.Sleep(evmsweep.MinimumProviderQuoteMaxAge + 100*time.Millisecond)
+		ageSweepEvidence(t, fixture.db, "evm_sweep_native_plans", first.ID,
+			evmsweep.MinimumProviderQuoteMaxAge+time.Second, "planned_at", "fee_quote_started_at")
 
 		replayNode := &fakeNativePlanningNode{chainErr: errors.New("expired replay must not call RPC")}
 		_, replayed, err = fixture.store.PlanNativeLeg(
@@ -318,7 +320,8 @@ func TestEVMSweepNativeSkipHasNoExpiringQuote(t *testing.T) {
 		first.Outcome != models.EVMSweepNativePlanOutcomeBelowThreshold {
 		t.Fatalf("native freshness skip = %+v replayed:%t err:%v", first, replayed, err)
 	}
-	time.Sleep(evmsweep.MinimumProviderQuoteMaxAge + 100*time.Millisecond)
+	ageSweepEvidence(t, fixture.db, "evm_sweep_native_plans", first.ID,
+		evmsweep.MinimumProviderQuoteMaxAge+time.Second, "planned_at", "fee_quote_started_at")
 	replayNode := &fakeNativePlanningNode{chainErr: errors.New("skip replay must not call RPC")}
 	second, replayed, err := fixture.store.PlanNativeLeg(
 		t.Context(), fixture.item.ID, observation.ID,
@@ -443,6 +446,31 @@ func advanceNativeFreshnessReference(
 		t.Fatalf("advance native freshness checkpoint: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
 	return block
+}
+
+// ageSweepEvidence moves a frozen row's database-stamped times back by `by`.
+//
+// Freshness is judged against clock_timestamp() (rule 3), so a test that wants
+// a quote or an observation to be too old used to sleep until the database
+// clock caught up — the recorded flake. Plans and observations are immutable by
+// trigger, so the row is aged with the table's user triggers off; nothing else
+// about the row changes, and every CHECK still holds because the columns move
+// together.
+func ageSweepEvidence(
+	t *testing.T, db *gorm.DB, table string, id uuid.UUID, by time.Duration, columns ...string,
+) {
+	t.Helper()
+	interval := fmt.Sprintf("%d microseconds", by.Microseconds())
+	assignments := make([]string, 0, len(columns))
+	for _, column := range columns {
+		assignments = append(assignments, column+" = "+column+" - '"+interval+"'::interval")
+	}
+	testutil.WithTriggersDisabled(t, db, table, func(tx *gorm.DB) {
+		result := tx.Exec("UPDATE "+table+" SET "+strings.Join(assignments, ", ")+" WHERE id = ?", id)
+		if result.Error != nil || result.RowsAffected != 1 {
+			t.Fatalf("age %s row %s: rows=%d err=%v", table, id, result.RowsAffected, result.Error)
+		}
+	})
 }
 
 func databaseClock(t *testing.T, db *gorm.DB) time.Time {

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/xrploutbound"
@@ -23,7 +22,6 @@ import (
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
-	"gorm.io/gorm"
 )
 
 // This file drives a real XRP consolidation, end to end and against Postgres,
@@ -204,48 +202,6 @@ func (s *stubXRPLBroadcaster) Submit(
 
 var _ XRPLSweepBroadcaster = (*stubXRPLBroadcaster)(nil)
 
-type xrplSweepFixture struct {
-	db            *gorm.DB
-	store         *Store
-	executions    *ExecutionStore
-	worker        *XRPLSweepWorker
-	node          *stubXRPLNode
-	broadcaster   *stubXRPLBroadcaster
-	resolver      xrplSweepFixtureResolver
-	observation   XRPLObservationNetwork
-	planning      XRPLPlanningNetwork
-	blockchainID  uuid.UUID
-	nativeAsset   uuid.UUID
-	projectID     uuid.UUID
-	accountID     uuid.UUID
-	depositRowID  uuid.UUID
-	blockID       uuid.UUID
-	blockPosition int64
-	policyID      uuid.UUID
-	itemID        uuid.UUID
-	sessionID     uuid.UUID
-	deposit       *xrplSweepKey
-	treasury      *xrplSweepKey
-}
-
-func (f xrplSweepFixture) scalar(t *testing.T, query string, args ...any) int64 {
-	t.Helper()
-	var value int64
-	if err := f.db.Raw(query, args...).Scan(&value).Error; err != nil {
-		t.Fatalf("count: %v\nquery: %s", err, strings.TrimSpace(query))
-	}
-	return value
-}
-
-func (f xrplSweepFixture) text(t *testing.T, query string, args ...any) string {
-	t.Helper()
-	var value string
-	if err := f.db.Raw(query, args...).Scan(&value).Error; err != nil {
-		t.Fatalf("read: %v\nquery: %s", err, strings.TrimSpace(query))
-	}
-	return value
-}
-
 // xrplSweepPolicies is the deployment policy for the one asset XRPL can
 // consolidate.
 //
@@ -287,253 +243,6 @@ func newXRPLSweepFixture(t *testing.T) *xrplSweepFixture {
 	return newXRPLSweepFixtureWithPolicies(t, xrplSweepPolicies(t))
 }
 
-// newXRPLSweepFixtureWithPolicies is the same fixture under a caller-supplied
-// policy set. It exists so a guard test can shorten the freshness windows the
-// reservation checks against without moving the numbers every other XRPL test
-// measures.
-func newXRPLSweepFixtureWithPolicies(t *testing.T, policies PolicySet) *xrplSweepFixture {
-	t.Helper()
-	db := testutil.NewPostgresDB(t)
-	treasury, deposit := newXRPLSweepKey(t), newXRPLSweepKey(t)
-
-	projectID := uuid.MustParse(xrplSweepFixtureProject)
-	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	suffix := blockchainID.String()[:8]
-	nativeAsset := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-
-	mustExecSweep(t, db, `
-		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'XRP', 'XRP', true)`, coinID, "xrp-"+suffix)
-	mustExecSweep(t, db, `
-		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)
-	mustExecSweep(t, db, `
-		INSERT INTO blockchains (id, chain_id, name, symbol, network)
-		VALUES (?, ?, 'XRPL sweep reserve test', 'XRP', ?)`,
-		blockchainID, chainID, string(models.XRPLTestnet))
-
-	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: XRPLProfile.Namespace,
-		Reference: xrplSweepFixtureReference,
-		// XRP's scale is 6: one XRP is 1_000_000 drops, and drops are the atomic
-		// unit every number in this test is stated in.
-		NativeDecimals: 6, RequiredConfirmations: 1,
-		ProvisioningReason: "xrpl sweep reserve test", VerificationSource: "test",
-		SweepEnabled: true,
-	}}, xrplSweepFixtureOwner); err != nil {
-		t.Fatalf("provision canonical XRPL configuration: %v", err)
-	}
-	mustExecSweep(t, db, `
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type,
-			main_address, main_derivation_path, activated_at,
-			created_by, change_reason, created_at
-		) VALUES (?, 'xrpl-sweep', 'bip44', 144, ?, ?, now(), ?, 'test binding', now())`,
-		blockchainID, treasury.address, "m/44'/144'/0'/0/0", xrplSweepFixtureOwner)
-
-	blockHash := "0x" + strings.Repeat("ab", 32)
-	blockID, checkpointID := uuid.New(), uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO chain_blocks (
-			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
-	var head struct {
-		PolicyID uuid.UUID `gorm:"column:policy_id"`
-	}
-	if err := db.Raw(`
-		SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?
-	`, blockchainID).Scan(&head).Error; err != nil || head.PolicyID == uuid.Nil {
-		t.Fatalf("load the confirmation policy head: id=%s err=%v", head.PolicyID, err)
-	}
-	mustExecSweep(t, db, `
-		INSERT INTO chain_sync_checkpoints (
-			id, blockchain_id, stream, allowlist_revision, version, next_position,
-			last_block_id, last_block_hash, observed_position, observed_hash,
-			node_heads_observed_at, last_successful_scan_at, scanner_stale,
-			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, 1, 1, 2, ?, ?, 1, ?, now(), now(), false, 0, now(), now())`,
-		checkpointID, blockchainID, XRPLProfile.CheckpointStream,
-		blockID, blockHash, blockHash)
-
-	metaID, treasuryWalletID, depositWalletRowID := uuid.New(), uuid.New(), uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, ?, ?)`, metaID, treasury.address, blockchainID)
-	mustExecSweep(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
-			created_at, updated_at)
-		VALUES (?, ?, ?, 0, ?, now(), now())`,
-		treasuryWalletID, treasury.address, metaID, "m/44'/144'/0'/0/0")
-	mustExecSweep(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
-			created_at, updated_at)
-		VALUES (?, ?, ?, 1, ?, now(), now())`,
-		depositWalletRowID, deposit.address, metaID, "m/44'/144'/0'/0/1")
-
-	accountID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"xrpl_sweep_test":true}'::jsonb)`,
-		accountID, projectID, blockchainID, nativeAsset)
-
-	// A starting native balance so the fee hold has something to reserve
-	// against. It is an operator adjustment rather than a chain effect because
-	// the deposit's own effect below is what the OBSERVATION must find, and
-	// giving it a posting too would let a broken observation pass on the wrong
-	// row.
-	auditID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
-			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', ?, 'xrpl.balance.seed', 'project_asset_account',
-			?, '{}'::jsonb, now(), now())`,
-		auditID, projectID, xrplSweepFixtureOwner, accountID.String())
-	mustExecSweep(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
-			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
-			'operator_adjustment', ?, ?, now(), now())`,
-		uuid.New(), accountID, projectID, blockchainID, nativeAsset, auditID,
-		xrplSweepFixtureOwner)
-
-	depositID := uuid.New()
-	mustExecSweep(t, db, `
-		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			history_sync_status, history_sync_completed_at, max_attempts,
-			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'xrpl_classic', 'xrpl_classic', ?,
-			'active', 'completed', now() - interval '2 minutes', 10, NULL, ?,
-			now() - interval '2 minutes', now() - interval '3 minutes',
-			now() - interval '2 minutes')`,
-		depositID, projectID, blockchainID, depositWalletRowID,
-		"xrpl-sweep-"+suffix, deposit.address, xrplSweepFixtureOwner)
-	mustExecSweep(t, db, `
-		INSERT INTO deposit_wallet_requested_assets (
-			deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision, created_at
-		) VALUES (?, ?, ?, 1, now() - interval '3 minutes')`,
-		depositID, blockchainID, nativeAsset)
-
-	fixture := &xrplSweepFixture{
-		db: db, blockchainID: blockchainID, nativeAsset: nativeAsset,
-		projectID: projectID, accountID: accountID,
-		depositRowID: depositWalletRowID, blockID: blockID, blockPosition: 1,
-		policyID: head.PolicyID, deposit: deposit, treasury: treasury,
-	}
-	// The money, as a real confirmed effect at the reference ledger. 100 XRP in
-	// display units is 100_000_000 drops, which is what the confirmed-effects sum
-	// projects to.
-	fixture.creditDeposit(t, nativeAsset, "100")
-
-	store, err := NewStore(db, policies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolver := xrplSweepFixtureResolver{
-		keys:  map[string]*xrplSweepKey{deposit.address: deposit, treasury.address: treasury},
-		roles: map[string]SignerRole{},
-	}
-	executions, err := NewXRPLExecutionStore(db, policies, resolver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := &stubXRPLNode{
-		reference: xrplSweepFixtureReference,
-		reading: XRPLAccountReading{
-			Sequence:              xrplSweepAccountSequence,
-			ValidatedLedger:       xrplSweepValidatedLedger,
-			BalanceDrops:          xrplSweepNodeDrops,
-			OwnerCount:            xrplSweepOwnerCount,
-			ReserveBaseDrops:      xrplSweepReserveBase,
-			ReserveIncrementDrops: xrplSweepReserveIncr,
-		},
-	}
-	observation, err := NewXRPLObservationNetwork(
-		blockchainID, xrplSweepFixtureReference, xrplSweepFixtureProvider, node,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planning, err := NewXRPLPlanningNetwork(
-		blockchainID, xrplSweepFixtureReference, xrplSweepFixtureProvider, node,
-		xrplSweepFeeDrops,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	broadcaster := &stubXRPLBroadcaster{
-		outcome: xrploutbound.SendAccepted, echoOwnHash: true,
-	}
-	worker, err := NewXRPLSweepWorker(
-		store, executions, observation, planning, broadcaster,
-		XRPLSweepWorkerConfig{
-			Owner: xrplSweepFixtureOwner, LeaseDuration: 2 * time.Minute,
-			PlanningPageSize: 50, NodeTimeout: 20 * time.Second,
-			BroadcastTimeout: 15 * time.Second,
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture.store, fixture.executions, fixture.worker = store, executions, worker
-	fixture.node, fixture.broadcaster, fixture.resolver = node, broadcaster, resolver
-	fixture.observation, fixture.planning = observation, planning
-	return fixture
-}
-
-// creditDeposit posts one confirmed inbound transfer to the deposit address, in
-// XRPL's exact base58check form — canonical ingestion composes its writer with
-// AddressExact, so nothing folds the case on the way in.
-func (f *xrplSweepFixture) creditDeposit(t *testing.T, assetID uuid.UUID, amount string) {
-	t.Helper()
-	key := uuid.New().String()[:8]
-	blockHash := f.text(t, `SELECT block_hash FROM chain_blocks WHERE id = ?`, f.blockID)
-	txID, eventID := uuid.New(), uuid.New()
-	// An XRPL transaction id is a 32-byte SHA-512Half, so 64 hex characters —
-	// the same width as an EVM hash, which is why migration 102 changed no hash
-	// CHECK at all.
-	//
-	// The WHOLE key is repeated, not its first two characters: two characters is
-	// 256 distinct hashes, and this helper is called twice by the repeat-sweep
-	// test, so uq_chain_transactions_chain_hash would reject the seed roughly one
-	// run in 256 as a "duplicate key" failure inside a fixture that looks nothing
-	// like the property under test.
-	txHash := "0x" + strings.Repeat(key, 8)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
-			remaining_confirmation_count, progress_percent, confirmed_at,
-			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
-			now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, f.blockID, f.blockPosition, blockHash, f.policyID)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash, event_key,
-			tx_id, event_kind, source, status, finality, allowlist_revision,
-			event_time, created_at, updated_at, chain_transaction_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'transfer', 'node', 'canonical',
-			'finalized', 1, now(), now(), now(), ?)`,
-		eventID, f.blockchainID, f.blockID, f.blockPosition, blockHash,
-		"xrpl-credit-"+key, txHash, txID)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?::numeric, ?, 'balance_delta', now())`,
-		uuid.New(), f.blockchainID, eventID, "xrpl-credit-effect-"+key, assetID,
-		f.depositRowID, f.deposit.address, amount, amount)
-}
-
 // advanceChain moves the canonical head to a later ledger and points the
 // checkpoint at it, so effects written afterwards are visible to the next
 // observation.
@@ -546,13 +255,13 @@ func (f *xrplSweepFixture) advanceChain(t *testing.T, position int64) {
 	t.Helper()
 	blockID := uuid.New()
 	blockHash := "0x" + strings.Repeat("7e", 32)
-	mustExecSweep(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7f", 32))
-	mustExecSweep(t, f.db, `
+	testutil.MustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints
 		   SET version = version + 1, next_position = ?, last_block_id = ?,
 		       last_block_hash = ?, observed_position = ?, observed_hash = ?,
@@ -635,121 +344,6 @@ func (f *xrplSweepFixture) sweepToBroadcast(t *testing.T) string {
 		t.Fatalf("no broadcast XRPL consolidation intent: %q", hash)
 	}
 	return hash
-}
-
-// observeOutcome writes the confirmed transaction, its fee effect and the
-// posting canonical ingestion would have produced, so settlement has something
-// exact to charge the hold against.
-//
-// The SENDER is the deposit account, not the treasury. On XRPL the account that
-// signs is the account that pays, so sweepSettlementSenderMatches compares the
-// leg's SOURCE — the opposite of Solana, where message account zero is the fee
-// payer and the treasury.
-func (f *xrplSweepFixture) observeOutcome(
-	t *testing.T, txHash string, feeDrops int64, succeeded bool,
-) {
-	t.Helper()
-	blockHash := "0x" + strings.Repeat("5b", 32)
-	blockID := uuid.New()
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_blocks (
-			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
-
-	var required, version int
-	if err := f.db.Raw(`
-		SELECT policy.required_confirmation_count, policy.version
-		  FROM confirmation_policy_heads AS head
-		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
-		 WHERE head.blockchain_id = ?
-	`, f.blockchainID).Row().Scan(&required, &version); err != nil {
-		t.Fatalf("load the confirmation policy: %v", err)
-	}
-	txID, eventID, effectID := uuid.New(), uuid.New(), uuid.New()
-	feeDisplay := decimal.NewFromInt(feeDrops).Shift(-6).String()
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
-			required_confirmation_count, current_confirmation_count,
-			remaining_confirmation_count, progress_percent, confirmed_at,
-			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', ?, ?, ?::numeric, ?, ?, ?,
-			'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, f.blockchainID, txHash, blockID, blockHash, succeeded,
-		f.deposit.address, feeDisplay, feeDisplay, f.policyID, version,
-		required, required)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash,
-			chain_transaction_id, event_key, tx_id, event_kind, source, status,
-			finality, allowlist_revision, event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 42, ?, ?, ?, ?, 'xrpl_transaction_fee', 'node',
-			'canonical', 'finalized', 1, now(), now(), now())`,
-		eventID, f.blockchainID, blockID, blockHash, txID,
-		"xrpl:"+txHash+":fee", txHash)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, NULL, ?, (-?::numeric), ?, 'fee', now())`,
-		effectID, f.blockchainID, eventID, "payer:"+f.deposit.address,
-		f.nativeAsset, f.deposit.address, feeDisplay, "-"+feeDisplay)
-	// The posting canonical ingestion writes for that effect. Settlement consumes
-	// the hold against THIS row, and refuses to charge anything without it.
-	mustExecSweep(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, chain_effect_id,
-			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
-			'chain_effect', ?, ?, now(), now())`,
-		uuid.New(), f.accountID, f.projectID, f.blockchainID, f.nativeAsset,
-		feeDisplay, feeDisplay, effectID, xrplSweepFixtureOwner)
-
-	if !succeeded {
-		// A failed Payment burns its fee and delivers nothing, so there is no
-		// transfer effect to write. That absence is the property the fee-only test
-		// asserts, and inventing one here would make the assertion vacuous.
-		return
-	}
-	// The money actually leaving the deposit account. Without it the
-	// confirmed-effects sum never falls, and a second round would plan against a
-	// balance the account no longer has — which is precisely the bug a
-	// swept-twice test exists to catch, so the fixture must not paper over it.
-	sweptDisplay := f.text(t, `
-		SELECT amount_atomic::text FROM evm_sweep_native_plans AS plan
-		  JOIN evm_sweep_leg_executions AS execution
-		    ON execution.native_plan_id = plan.id
-		  JOIN evm_sweep_signed_transaction_intents AS intent
-		    ON intent.evm_sweep_leg_execution_id = execution.id
-		 WHERE intent.tx_hash = ?`, txHash)
-	swept, err := decimal.NewFromString(sweptDisplay)
-	if err != nil {
-		t.Fatalf("read the swept amount for %s: %v", txHash, err)
-	}
-	transferAmount := swept.Shift(-6).String()
-	transferEventID, transferEffectID := uuid.New(), uuid.New()
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash,
-			chain_transaction_id, event_key, tx_id, event_kind, source, status,
-			finality, allowlist_revision, event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 42, ?, ?, ?, ?, 'transfer', 'node',
-			'canonical', 'finalized', 1, now(), now(), now())`,
-		transferEventID, f.blockchainID, blockID, blockHash, txID,
-		"xrpl:"+txHash+":transfer", txHash)
-	mustExecSweep(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, (-?::numeric), ?, 'balance_delta', now())`,
-		transferEffectID, f.blockchainID, transferEventID,
-		"xrpl-sweep-out-"+txHash[2:10], f.nativeAsset, f.depositRowID,
-		f.deposit.address, transferAmount, "-"+transferAmount)
 }
 
 // TestAnXRPConsolidationRetainsTheAccountReserve is the whole lane's reason for
@@ -1088,197 +682,6 @@ func (f *xrplSweepFixture) sweepToSignature(
 	return *lease, attempt
 }
 
-// TestACrashBetweenSigningAndSubmittingReplaysTheSameXRPEvidence is the recovery
-// property, and it is exact rather than approximate.
-//
-// A worker that died after signing must, on its next claim, hand back the SAME
-// bytes and the SAME hash — never a second signature. A second signature would
-// carry a second sequence, and two transactions the network can both include is
-// how a consolidation moves money twice.
-func TestACrashBetweenSigningAndSubmittingReplaysTheSameXRPEvidence(t *testing.T) {
-	fixture := newXRPLSweepFixture(t)
-	lease, first := fixture.sweepToSignature(t)
-
-	// The resolver is emptied, and the node is made to fail. A replay that needed
-	// either would fail here, which is the assertion: recovery is a read of
-	// committed evidence, not a re-sign against a fresh account state.
-	fixture.resolver.keys = map[string]*xrplSweepKey{}
-	fixture.node.readingErr = errors.New("the node is gone")
-
-	replayed, err := fixture.executions.PrepareXRPLSignedAttempt(
-		context.Background(), lease, fixture.planning,
-	)
-	if err != nil {
-		t.Fatalf("replay the crashed XRP consolidation: %v", err)
-	}
-	if replayed.TxHash != first.TxHash {
-		t.Fatalf("the replay produced hash %s, want the committed %s",
-			replayed.TxHash, first.TxHash)
-	}
-	if string(replayed.SignedTransactionBytes()) != string(first.SignedTransactionBytes()) {
-		t.Fatal("the replay produced different bytes from the ones committed")
-	}
-	// Re-derived from the REPLAYED bytes, which is what makes the recovery exact:
-	// the row's own claim about its hash is not evidence, the hash of its bytes is.
-	derived, err := xrploutbound.HashSignedBlob(replayed.SignedTransactionBytes())
-	if err != nil {
-		t.Fatalf("hash the replayed bytes: %v", err)
-	}
-	if derived != first.TxHash {
-		t.Fatalf("the replayed bytes hash to %s, not to %s", derived, first.TxHash)
-	}
-	// And exactly one signature exists. A second intent would be a second
-	// includable transaction at a second sequence.
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_signed_transaction_intents
-		 WHERE blockchain_id = ?`, fixture.blockchainID); got != 1 {
-		t.Fatalf("the replay produced %d signed intents, want 1", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM xrpl_sweep_transaction_intents
-		 WHERE blockchain_id = ?`, fixture.blockchainID); got != 1 {
-		t.Fatalf("the replay produced %d sidecars, want 1", got)
-	}
-}
-
-// TestTheSameXRPDepositAccountIsSweptTwice is the repeatability property.
-//
-// A session occupies its asset until its enrolment window closes, and
-// planning_cutoff_at is frozen at creation — so a lane that never completed a
-// session would sweep each address exactly once and every later deposit would be
-// invisible forever. That is how the Tron lane shipped, and it LOOKED fixed
-// because the shared selector carried the right predicate and had no writer.
-func TestTheSameXRPDepositAccountIsSweptTwice(t *testing.T) {
-	fixture := newXRPLSweepFixture(t)
-	ctx := context.Background()
-
-	first := fixture.sweepToBroadcast(t)
-	fixture.observeOutcome(t, first, xrplSweepFeeDrops, true)
-	if err := fixture.worker.SettleNext(ctx); err != nil {
-		t.Fatalf("settle the first XRP consolidation: %v", err)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_leg_executions
-		 WHERE blockchain_id = ? AND status = 'settled'`, fixture.blockchainID); got != 1 {
-		t.Fatalf("%d XRPL consolidations settled, want 1", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_fee_reservations
-		 WHERE blockchain_id = ? AND status = 'active'`, fixture.blockchainID); got != 0 {
-		t.Fatalf("%d fee holds are still active after settlement", got)
-	}
-
-	// The chain moves on, and a SECOND deposit arrives in the new head. The
-	// consolidation that just landed is behind it, so the confirmed-effects sum
-	// the next round plans against has already fallen by what was swept.
-	fixture.advanceChain(t, 100)
-	fixture.creditDeposit(t, fixture.nativeAsset, "40")
-	fixture.node.reading.BalanceDrops = xrplSweepSecondNodeDrops
-	fixture.node.reading.Sequence = xrplSweepAccountSequence + 1
-	fixture.node.reading.ValidatedLedger = xrplSweepValidatedLedger + 100
-
-	second := fixture.sweepToBroadcast(t)
-	if second == first {
-		t.Fatal("the second consolidation reused the first transaction's identity")
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_sessions WHERE blockchain_id = ?
-	`, fixture.blockchainID); got != 2 {
-		t.Fatalf("the lane opened %d sessions, want 2 — a second round never started", got)
-	}
-	// The second signature commits to the NEXT sequence. Reusing the first would
-	// be refused by the network as tefPAST_SEQ, and the lane would burn attempts
-	// until the window closed.
-	if got := fixture.scalar(t, `
-		SELECT account_sequence FROM xrpl_sweep_transaction_intents
-		 WHERE blockchain_id = ? AND transaction_hash = ?
-	`, fixture.blockchainID, second); got != int64(xrplSweepAccountSequence)+1 {
-		t.Fatalf("the second consolidation signed sequence %d, want %d",
-			got, xrplSweepAccountSequence+1)
-	}
-	// And the second round planned against what is LEFT, not against the original
-	// balance. A lane whose confirmed sum never fell would sweep the same money
-	// twice, which is the shape of the bug this test exists for.
-	if got := fixture.text(t, `
-		SELECT plan.amount_atomic::text
-		  FROM evm_sweep_native_plans AS plan
-		  JOIN evm_sweep_leg_executions AS execution
-		    ON execution.native_plan_id = plan.id
-		  JOIN evm_sweep_signed_transaction_intents AS intent
-		    ON intent.evm_sweep_leg_execution_id = execution.id
-		 WHERE intent.tx_hash = ?`, second); got != "40000000" {
-		t.Fatalf("the second consolidation sweeps %s drops, want 40000000 "+
-			"(41900020 confirmed - 1900000 retained - 20 fee)", got)
-	}
-}
-
-// TestAFailedXRPConsolidationSettlesFeeOnly covers the outcome XRPL makes
-// unavoidable: the ledger burns the fee whether or not the Payment succeeds.
-//
-// The leg must still settle, and it must settle for the FEE and nothing else. A
-// lane that left a failed execution in `broadcast` would keep its hold forever;
-// one that credited the treasury would invent money that never moved.
-func TestAFailedXRPConsolidationSettlesFeeOnly(t *testing.T) {
-	fixture := newXRPLSweepFixture(t)
-	ctx := context.Background()
-
-	hash := fixture.sweepToBroadcast(t)
-	fixture.observeOutcome(t, hash, xrplSweepFeeDrops, false)
-	if err := fixture.worker.SettleNext(ctx); err != nil {
-		t.Fatalf("settle the failed XRP consolidation: %v", err)
-	}
-	// A failed leg is PARKED for an operator, not marked settled: the money did
-	// not move, and calling it settled is the signal a dependent leg would read.
-	// What matters for the hold is the next assertion.
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_leg_executions
-		 WHERE blockchain_id = ? AND status = 'operator_attention'
-		   AND attention_reason_code IS NOT NULL`, fixture.blockchainID); got != 1 {
-		t.Fatalf("a failed XRPL consolidation left %d legs awaiting an operator, want 1",
-			got)
-	}
-	// The hold was CONSUMED against the EXACT posting the fee was charged on,
-	// and the three rows are joined rather than counted apart: the reservation's
-	// settlement posting, the settlement's posting and the network-fee debit
-	// canonical ingestion wrote must be one row, for one amount.
-	//
-	// "No hold is left active" is the weaker statement both outcomes satisfy. A
-	// lane that let the money go and handed the fee back would pass it, and the
-	// project's balance would silently gain the fee the ledger really burned.
-	if got := fixture.scalar(t, `
-		SELECT count(*)
-		  FROM evm_sweep_fee_reservations AS reservation
-		  JOIN evm_sweep_fee_settlements AS settlement
-		    ON settlement.fee_reservation_id = reservation.id
-		  JOIN project_asset_postings AS posting
-		    ON posting.id = settlement.project_asset_posting_id
-		   AND posting.id = reservation.settlement_posting_id
-		 WHERE reservation.blockchain_id = ? AND reservation.status = 'consumed'
-		   AND posting.role = 'network_fee' AND posting.direction = 'debit'
-		   AND settlement.amount = posting.amount
-	`, fixture.blockchainID); got != 1 {
-		t.Fatalf("%d fee holds closed against the exact posting they charged, want 1", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM evm_sweep_fee_reservations
-		 WHERE blockchain_id = ? AND status <> 'consumed'`, fixture.blockchainID); got != 0 {
-		t.Fatalf("%d fee holds ended in some other state than consumed", got)
-	}
-	// The fee was charged and nothing else. The only chain_effect for this
-	// transaction is the burn, so a lane that credited a transfer would have had
-	// to invent it.
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM chain_effects AS effect
-		  JOIN chain_events AS event ON event.id = effect.event_id
-		 WHERE event.chain_transaction_id = (
-		           SELECT id FROM chain_transactions
-		            WHERE blockchain_id = ? AND tx_hash = ?)
-		   AND effect.kind <> 'fee'
-	`, fixture.blockchainID, hash); got != 0 {
-		t.Fatalf("a failed consolidation recorded %d non-fee effects", got)
-	}
-}
-
 // TestAReserveThatGrowsBeforeSigningStopsTheSignature is the last moment the
 // reserve can be re-checked, and it is checked there.
 //
@@ -1557,5 +960,245 @@ func assertXRPLDrops(t *testing.T, name string, got *big.Int, want int64) {
 	t.Helper()
 	if got == nil || got.Cmp(big.NewInt(want)) != 0 {
 		t.Fatalf("the plan's %s is %v drops, want %d", name, got, want)
+	}
+}
+
+// xrplSweepFixture is the shared consolidation core plus what only XRPL has:
+// the account reserve the plan must retain, the ledger sequence the signature
+// commits to, and a node stub that answers both.
+type xrplSweepFixture struct {
+	*consolidationCore
+	worker        *XRPLSweepWorker
+	node          *stubXRPLNode
+	broadcaster   *stubXRPLBroadcaster
+	resolver      xrplSweepFixtureResolver
+	observation   XRPLObservationNetwork
+	planning      XRPLPlanningNetwork
+	blockPosition int64
+	itemID        uuid.UUID
+	deposit       *xrplSweepKey
+	treasury      *xrplSweepKey
+}
+
+func newXRPLSweepFixtureWithPolicies(t *testing.T, policies PolicySet) *xrplSweepFixture {
+	t.Helper()
+	treasury, deposit := newXRPLSweepKey(t), newXRPLSweepKey(t)
+	core := seedConsolidationChain(t, consolidationSeed{
+		coinCode: "xrp", coinName: "XRP", symbol: "XRP", chainCode: "xrpl", chainName: "XRPL",
+		network: string(models.XRPLTestnet), namespace: XRPLProfile.Namespace,
+		reference: xrplSweepFixtureReference, checkpointStream: XRPLProfile.CheckpointStream,
+		nativeDecimals: 6, signerProfile: "xrpl-sweep", coinType: 144, addressType: "xrpl_classic",
+		treasuryAddress: treasury.address, depositAddress: deposit.address,
+		owner: xrplSweepFixtureOwner, seedCredit: "1000",
+		feeEventKind: "xrpl_transaction_fee", keyPrefix: "xrpl", txHashWidth: 8,
+	})
+	core.requestAsset(t, core.nativeAsset)
+	fixture := &xrplSweepFixture{
+		consolidationCore: core, blockPosition: 1, deposit: deposit, treasury: treasury,
+	}
+	fixture.creditDeposit(t, core.nativeAsset, "100")
+	db, blockchainID := core.db, core.blockchainID
+	store, err := NewStore(db, policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := xrplSweepFixtureResolver{
+		keys:  map[string]*xrplSweepKey{deposit.address: deposit, treasury.address: treasury},
+		roles: map[string]SignerRole{},
+	}
+	executions, err := NewXRPLExecutionStore(db, policies, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := &stubXRPLNode{
+		reference: xrplSweepFixtureReference,
+		reading: XRPLAccountReading{
+			Sequence:              xrplSweepAccountSequence,
+			ValidatedLedger:       xrplSweepValidatedLedger,
+			BalanceDrops:          xrplSweepNodeDrops,
+			OwnerCount:            xrplSweepOwnerCount,
+			ReserveBaseDrops:      xrplSweepReserveBase,
+			ReserveIncrementDrops: xrplSweepReserveIncr,
+		},
+	}
+	observation, err := NewXRPLObservationNetwork(
+		blockchainID, xrplSweepFixtureReference, xrplSweepFixtureProvider, node,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planning, err := NewXRPLPlanningNetwork(
+		blockchainID, xrplSweepFixtureReference, xrplSweepFixtureProvider, node,
+		xrplSweepFeeDrops,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broadcaster := &stubXRPLBroadcaster{
+		outcome: xrploutbound.SendAccepted, echoOwnHash: true,
+	}
+	worker, err := NewXRPLSweepWorker(
+		store, executions, observation, planning, broadcaster,
+		XRPLSweepWorkerConfig{
+			Owner: xrplSweepFixtureOwner, LeaseDuration: 2 * time.Minute,
+			PlanningPageSize: 50, NodeTimeout: 20 * time.Second,
+			BroadcastTimeout: 15 * time.Second,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.store, fixture.executions, fixture.worker = store, executions, worker
+	fixture.node, fixture.broadcaster, fixture.resolver = node, broadcaster, resolver
+	fixture.observation, fixture.planning = observation, planning
+	return fixture
+}
+
+// observeOutcome adds what canonical ingestion records for a successful XRP
+// Payment on top of the fee rows every family shares: the transfer effect that
+// moves the swept drops out of the deposit account. Without it the next
+// round's confirmed-effects sum would still hold the money that left.
+func (f *xrplSweepFixture) observeOutcome(
+	t *testing.T, txHash string, feeDrops int64, succeeded bool,
+) {
+	t.Helper()
+	blockID, txID, blockHash := f.writeOutcome(t, txHash, feeDrops, succeeded)
+	if !succeeded {
+		return
+	}
+	sweptDisplay := f.text(t, `
+		SELECT amount_atomic::text FROM evm_sweep_native_plans AS plan
+		  JOIN evm_sweep_leg_executions AS execution
+		    ON execution.native_plan_id = plan.id
+		  JOIN evm_sweep_signed_transaction_intents AS intent
+		    ON intent.evm_sweep_leg_execution_id = execution.id
+		 WHERE intent.tx_hash = ?`, txHash)
+	swept, err := decimal.NewFromString(sweptDisplay)
+	if err != nil {
+		t.Fatalf("read the swept amount for %s: %v", txHash, err)
+	}
+	transferAmount := swept.Shift(-6).String()
+	transferEventID, transferEffectID := uuid.New(), uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, block_id, block_position, block_hash,
+			chain_transaction_id, event_key, tx_id, event_kind, source, status,
+			finality, allowlist_revision, event_time, created_at, updated_at
+		) VALUES (?, ?, ?, 42, ?, ?, ?, ?, 'transfer', 'node',
+			'canonical', 'finalized', 1, now(), now(), now())`,
+		transferEventID, f.blockchainID, blockID, blockHash, txID,
+		"xrpl:"+txHash+":transfer", txHash)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+			wallet_id, address, amount, raw_amount, kind, created_at
+		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, (-?::numeric), ?, 'balance_delta', now())`,
+		transferEffectID, f.blockchainID, transferEventID,
+		"xrpl-sweep-out-"+txHash[2:10], f.nativeAsset, f.depositRowID,
+		f.deposit.address, transferAmount, "-"+transferAmount)
+}
+
+// ── consolidationLane ────────────────────────────────────────────────────
+
+func (f *xrplSweepFixture) core() *consolidationCore { return f.consolidationCore }
+
+func (f *xrplSweepFixture) settle(t *testing.T) *SweepSettlementResult {
+	t.Helper()
+	if err := f.worker.SettleNext(context.Background()); err != nil {
+		t.Fatalf("settle the XRP consolidation: %v", err)
+	}
+	return nil
+}
+
+// secondDeposit: the chain moves on and a SECOND deposit arrives in the new
+// head. The consolidation that just landed is behind it, so the
+// confirmed-effects sum the next round plans against has already fallen by
+// what was swept.
+func (f *xrplSweepFixture) secondDeposit(t *testing.T) {
+	t.Helper()
+	f.advanceChain(t, 100)
+	f.creditDeposit(t, f.nativeAsset, "40")
+	f.node.reading.BalanceDrops = xrplSweepSecondNodeDrops
+	f.node.reading.Sequence = xrplSweepAccountSequence + 1
+	f.node.reading.ValidatedLedger = xrplSweepValidatedLedger + 100
+}
+
+func (f *xrplSweepFixture) queueSessions(ctx context.Context) error {
+	return f.worker.QueueSessions(ctx)
+}
+
+func (f *xrplSweepFixture) secondRound(t *testing.T, first uuid.UUID) {
+	t.Helper()
+	second := f.sweepToBroadcast(t)
+	if got := f.scalar(t, `
+		SELECT count(DISTINCT tx_hash) FROM evm_sweep_signed_transaction_intents
+		 WHERE blockchain_id = ?`, f.blockchainID); got != 2 {
+		t.Fatalf("the two consolidations signed %d distinct transactions, want 2", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_sessions WHERE blockchain_id = ?
+	`, f.blockchainID); got != 2 {
+		t.Fatalf("the lane opened %d sessions, want 2 — a second round never started", got)
+	}
+	// The second signature commits to the NEXT sequence. Reusing the first would
+	// be refused by the network as tefPAST_SEQ, and the lane would burn attempts
+	// until the window closed.
+	if got := f.scalar(t, `
+		SELECT account_sequence FROM xrpl_sweep_transaction_intents
+		 WHERE blockchain_id = ? AND transaction_hash = ?
+	`, f.blockchainID, second); got != int64(xrplSweepAccountSequence)+1 {
+		t.Fatalf("the second consolidation signed sequence %d, want %d",
+			got, xrplSweepAccountSequence+1)
+	}
+	// And the second round planned against what is LEFT, not against the
+	// original balance. A lane whose confirmed sum never fell would sweep the
+	// same money twice, which is the shape of the bug this test exists for.
+	if got := f.text(t, `
+		SELECT plan.amount_atomic::text
+		  FROM evm_sweep_native_plans AS plan
+		  JOIN evm_sweep_leg_executions AS execution
+		    ON execution.native_plan_id = plan.id
+		  JOIN evm_sweep_signed_transaction_intents AS intent
+		    ON intent.evm_sweep_leg_execution_id = execution.id
+		 WHERE intent.tx_hash = ?`, second); got != "40000000" {
+		t.Fatalf("the second consolidation sweeps %s drops, want 40000000 "+
+			"(41900020 confirmed - 1900000 retained - 20 fee)", got)
+	}
+}
+
+// ── replayLane ───────────────────────────────────────────────────────────
+
+func (f *xrplSweepFixture) signOnce(t *testing.T) (PreparationLease, *PreparedSweepAttempt) {
+	t.Helper()
+	return f.sweepToSignature(t)
+}
+
+// replay empties the resolver and breaks the node first: a replay that needed
+// either would fail here, which is the assertion — recovery is a read of
+// committed evidence, not a re-sign against a fresh account state.
+func (f *xrplSweepFixture) replay(t *testing.T, lease PreparationLease) *PreparedSweepAttempt {
+	t.Helper()
+	f.resolver.keys = map[string]*xrplSweepKey{}
+	f.node.readingErr = errors.New("the node is gone")
+	replayed, err := f.executions.PrepareXRPLSignedAttempt(context.Background(), lease, f.planning)
+	if err != nil {
+		t.Fatalf("replay the crashed XRP consolidation: %v", err)
+	}
+	return replayed
+}
+
+func (f *xrplSweepFixture) sidecar() string { return "xrpl_sweep_transaction_intents" }
+
+// afterReplay re-derives the hash from the REPLAYED bytes, which is what makes
+// the recovery exact: the row's own claim about its hash is not evidence, the
+// hash of its bytes is.
+func (f *xrplSweepFixture) afterReplay(t *testing.T, first, replayed *PreparedSweepAttempt) {
+	t.Helper()
+	derived, err := xrploutbound.HashSignedBlob(replayed.SignedTransactionBytes())
+	if err != nil {
+		t.Fatalf("hash the replayed bytes: %v", err)
+	}
+	if derived != first.TxHash {
+		t.Fatalf("the replayed bytes hash to %s, not to %s", derived, first.TxHash)
 	}
 }
