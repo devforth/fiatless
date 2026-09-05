@@ -85,6 +85,11 @@ type Config struct {
 	CleanupTimeout    time.Duration
 	MaxReorgDepth     uint64
 	ReorgProjector    ReorgProjector
+	// AddressMode is how stored custody addresses compare to decoded effect
+	// addresses and must equal the canonical writer's mode for this network:
+	// EVM stores EIP-55 mixed case and decodes lowercase; base58 and bech32
+	// chains must never fold. Zero is AddressExact.
+	AddressMode canonical.AddressMode
 }
 
 type Outcome string
@@ -132,7 +137,8 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 		config.AllowlistRevision <= 0 || config.Owner == "" || len(config.Owner) > 255 ||
 		config.Provider == "" || len(config.Provider) > 100 || config.LeaseDuration < time.Millisecond ||
 		config.CleanupTimeout < time.Millisecond || config.CleanupTimeout >= config.LeaseDuration ||
-		config.MaxReorgDepth == 0 {
+		config.MaxReorgDepth == 0 ||
+		(config.AddressMode != canonical.AddressExact && config.AddressMode != canonical.AddressCaseInsensitive) {
 		return nil, ErrInvalidConfiguration
 	}
 	return &Scanner[O]{db: db, source: source, decoder: decoder, writer: writer, config: config}, nil
@@ -370,6 +376,15 @@ func (s *Scanner[O]) commitBlock(
 		if err := lockLease(tx, lease); err != nil {
 			return err
 		}
+		// Read under the lease lock: wallet activation freezes its history
+		// boundary under the same FOR UPDATE, so a wallet this read cannot see
+		// gets a boundary at or above this block and its history walk covers
+		// it. A fresh address cannot have been paid before it existed anyway.
+		tracked, err := s.trackedAddresses(tx)
+		if err != nil {
+			return err
+		}
+		transactions = keepTracked(transactions, tracked)
 		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, envelope.Header(), finality, false)
 		if err != nil {
 			return err
@@ -412,6 +427,73 @@ func (s *Scanner[O]) commitBlock(
 		return Result{}, nil, err
 	}
 	return Result{Outcome: OutcomeBlock, Position: &position, NextPosition: position + 1, Canonical: writeResult}, nil, nil
+}
+
+// trackedAddresses is every address whose transactions the money lanes must
+// see: the wallets this chain derived (every issued deposit wallet attaches to
+// one with the same address, which validate_deposit_wallet_attachment pins,
+// plus any pre-canonical row) and the custody addresses this deployment signs
+// from (wallet_meta.main_wallet, chain_signer_bindings.main_address). It is
+// the Bitcoin UTXO lane's owned set, so the scanner never stores less than
+// any lane reads.
+func (s *Scanner[O]) trackedAddresses(tx *gorm.DB) (map[string]struct{}, error) {
+	id := s.config.BlockchainID
+	var rows []struct{ Address string }
+	if err := tx.Raw(`
+		SELECT wallet.address FROM wallets AS wallet
+		  JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
+		 WHERE meta.blockchain_id = ?
+		UNION
+		SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?
+		UNION
+		SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?
+	`, id, id, id).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load tracked addresses: %w", err)
+	}
+	tracked := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		address := row.Address
+		if s.config.AddressMode == canonical.AddressCaseInsensitive {
+			// The writer's resolveWallet compares lower(btrim(stored)).
+			address = strings.ToLower(strings.TrimSpace(address))
+		}
+		tracked[address] = struct{}{}
+	}
+	return tracked, nil
+}
+
+// keepTracked drops every transaction no tracked address takes part in.
+// Participation is by effect, as the writer attributes custody and the history
+// lane filters (a token recipient named only in a log counts), or by envelope
+// party: withdrawal settlement joins by tx_hash, so a transaction the signer
+// sent is kept even when its decoder attributed no effect to the signer.
+func keepTracked(transactions []canonical.Transaction, tracked map[string]struct{}) []canonical.Transaction {
+	kept := make([]canonical.Transaction, 0, len(transactions))
+	for _, transaction := range transactions {
+		if touchesTracked(transaction, tracked) {
+			kept = append(kept, transaction)
+		}
+	}
+	return kept
+}
+
+func touchesTracked(transaction canonical.Transaction, tracked map[string]struct{}) bool {
+	for _, party := range []*string{transaction.SenderAddress, transaction.RecipientAddress} {
+		if party == nil {
+			continue
+		}
+		if _, ok := tracked[*party]; ok {
+			return true
+		}
+	}
+	for _, event := range transaction.Events {
+		for _, effect := range event.Effects {
+			if _, ok := tracked[effect.Address]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Scanner[O]) handleReorg(

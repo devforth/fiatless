@@ -247,6 +247,9 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 			ID: blockchainID, ChainID: chainID, Name: "XRPL runtime test",
 			Symbol: "XRP", Network: models.BlockchainNetwork(models.XRPLTestnet),
 		},
+		// The scanner stores only transactions a tracked address takes part
+		// in; the recipient is this deployment's treasury.
+		&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: recipientAddress},
 	}
 	for _, row := range rows {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {

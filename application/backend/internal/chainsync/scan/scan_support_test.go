@@ -38,6 +38,15 @@ type testObservation struct {
 	FeeAtomic        string
 	Input            string
 	Succeeded        bool
+	// Logs are token transfers: parties named only here, never in the
+	// envelope, which is how a token deposit reaches a wallet.
+	Logs []testLogTransfer
+}
+
+type testLogTransfer struct {
+	From        string
+	To          string
+	ValueAtomic string
 }
 
 // nativeTestDecoder produces the same two-event shape every real decoder does:
@@ -94,6 +103,31 @@ func (d *nativeTestDecoder) Decode(observation testObservation) (DecodedTransact
 				},
 			})
 		}
+	}
+
+	for index, log := range observation.Logs {
+		value, raw, err := d.amount(log.ValueAtomic)
+		if err != nil || !observation.Succeeded {
+			return DecodedTransaction{}, err
+		}
+		key := fmt.Sprintf("test:%s:token:%d", txHash, index)
+		decoded.Events = append(decoded.Events, Event{
+			EventKey: key, TxID: txHash, EventKind: "test_token_transfer",
+			Effects: []Effect{
+				{
+					EffectKey: "from:" + log.From, EffectIndex: 0,
+					ChainAssetID: d.assetID, Address: log.From,
+					Amount: value.Neg(), RawAmount: "-" + raw,
+					Kind: models.ChainEffectKindBalanceDelta,
+				},
+				{
+					EffectKey: "to:" + log.To, EffectIndex: 1,
+					ChainAssetID: d.assetID, Address: log.To,
+					Amount: value, RawAmount: raw,
+					Kind: models.ChainEffectKindBalanceDelta,
+				},
+			},
+		})
 	}
 
 	fee, rawFee, err := d.amount(observation.FeeAtomic)

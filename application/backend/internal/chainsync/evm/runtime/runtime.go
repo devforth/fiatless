@@ -215,6 +215,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			CleanupTimeout:    resolved.Schedule.ScannerCleanupTimeout,
 			MaxReorgDepth:     resolved.MaxReorgDepth,
 			ReorgProjector:    processor,
+			AddressMode:       canonical.AddressCaseInsensitive,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)

@@ -165,6 +165,17 @@ func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjec
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("seed live scanner policy head: %v", err)
 	}
+	// The scanner stores only transactions a tracked address takes part in;
+	// transferBlock's sender is this deployment's signer, so its traffic is ours.
+	binding := models.ChainSignerBinding{
+		BlockchainID: blockchainID, SignerProfile: "evm-live-test", DerivationScheme: "bip44",
+		CoinType: 60, MainAddress: testAddress(1), MainDerivationPath: "m/44'/60'/0'/0/0",
+		ActivatedAt: now, CreatedBy: "evm-live-test", ChangeReason: "test signer",
+		CreatedAt: now.Add(-time.Second),
+	}
+	if err := db.Omit(clause.Associations).Create(&binding).Error; err != nil {
+		t.Fatalf("seed live scanner signer binding: %v", err)
+	}
 
 	decoder, err := newNativeTestDecoder(assetID)
 	if err != nil {
@@ -188,6 +199,7 @@ func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjec
 		Stream: testStream, BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "scanner-a", Provider: "test-rpc", LeaseDuration: time.Minute,
 		MaxReorgDepth: maxReorgDepth, ReorgProjector: projector,
+		AddressMode: canonical.AddressCaseInsensitive,
 	}
 	scanner, err := NewScanner(db, source, decoder, writer, config)
 	if err != nil {

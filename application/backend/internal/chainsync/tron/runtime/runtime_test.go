@@ -225,7 +225,12 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	}
 
 	// Now give the node a real transfer and run the live task. The drain walks
-	// from the anchor to the head in one invocation.
+	// from the anchor to the head in one invocation. The scanner stores only
+	// transactions a tracked address takes part in; the payee is this
+	// deployment's treasury.
+	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: tronTestAddress(0x22)}).Error; err != nil {
+		t.Fatalf("seed the treasury: %v", err)
+	}
 	node.blocks[2] = block(2, 2, 1, transfer(t, 0x21, 0x11, 0x22, 4_000_000))
 	node.infos[2] = []*core.TransactionInfo{{
 		Id: hash(0x21), Fee: 1100, Result: core.TransactionInfo_SUCESS,

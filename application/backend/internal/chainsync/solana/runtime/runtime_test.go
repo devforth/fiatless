@@ -224,6 +224,11 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	blockchainID := seedNetwork(t, db)
 
 	payer, payee := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
+	// The scanner stores only transactions a tracked address takes part in;
+	// the payee is this deployment's treasury.
+	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: payee.String()}).Error; err != nil {
+		t.Fatalf("seed the treasury: %v", err)
+	}
 	node := &fakeRPC{
 		slot:    100,
 		genesis: clusterGenesis(t, solanaruntime.DevnetReference),

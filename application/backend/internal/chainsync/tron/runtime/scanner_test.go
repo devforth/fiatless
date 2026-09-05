@@ -184,6 +184,11 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	fixture := newTronScannerFixture(t)
 	sender, payee := tronTestAddress(0x11), tronTestAddress(0x22)
+	// The scanner stores only transactions a tracked address takes part in;
+	// the payee is this deployment's treasury.
+	if err := fixture.db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.blockchainID, MainWallet: payee}).Error; err != nil {
+		t.Fatalf("seed the treasury: %v", err)
+	}
 	txHash := tronTestHash(0x2024)
 	blockHash := tronTestHash(2)
 
