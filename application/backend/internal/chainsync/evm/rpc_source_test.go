@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,9 +27,13 @@ type fakeRPC struct {
 	transactions    map[common.Hash]*types.Transaction
 	transactionErrs map[common.Hash]error
 	pending         map[common.Hash]bool
+
+	blockNumberCalls atomic.Int32
+	receiptCalls     atomic.Int32
 }
 
 func (f *fakeRPC) BlockNumber(context.Context) (uint64, error) {
+	f.blockNumberCalls.Add(1)
 	return f.blockNumber, nil
 }
 
@@ -51,6 +56,7 @@ func (f *fakeRPC) BlockByNumber(_ context.Context, number *big.Int) (*types.Bloc
 }
 
 func (f *fakeRPC) TransactionReceipt(_ context.Context, hash common.Hash) (*types.Receipt, error) {
+	f.receiptCalls.Add(1)
 	if err := f.receiptErrs[hash]; err != nil {
 		return nil, err
 	}
@@ -126,6 +132,10 @@ func newRPCSourceFixture(t *testing.T) rpcSourceFixture {
 	header := &types.Header{
 		ParentHash: common.HexToHash("0x1111"),
 		Number:     big.NewInt(50),
+		// Zero, not nil: the header round-trips through the node's JSON in
+		// the raw-path tests, and nil marshals as the null go-ethereum refuses.
+		// The hash is the same either way.
+		Difficulty: new(big.Int),
 		GasLimit:   30_000_000,
 		Time:       1_720_000_000,
 		BaseFee:    big.NewInt(9),
@@ -257,12 +267,19 @@ func TestRPCSourceDoesNotSkipMissingOrMismatchedReceipts(t *testing.T) {
 		}
 	})
 
-	t.Run("failed receipt logs", func(t *testing.T) {
+	// A failed receipt may carry logs (Polygon's bor emits LogFeeTransfer on
+	// every transaction, reverted or not); they are not observations, and the
+	// fee still is.
+	t.Run("failed receipt logs are not carried", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
 		fixture.receipt.Status = types.ReceiptStatusFailed
-		_, err := fixture.source(t).Block(context.Background(), 50)
-		if err == nil || !strings.Contains(err.Error(), "failed receipt contains logs") {
-			t.Fatalf("unexpected error: %v", err)
+		envelope, err := fixture.source(t).Block(context.Background(), 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation := envelope.Observations[0]
+		if observation.Succeeded || len(observation.Logs) != 0 || observation.FeeAtomic != "410000" {
+			t.Fatalf("reverted observation = %#v", observation)
 		}
 	})
 }
@@ -326,7 +343,7 @@ func TestCompleteFeeAtomicIncludesBlobFee(t *testing.T) {
 	receipt := &types.Receipt{
 		GasUsed: 3, EffectiveGasPrice: big.NewInt(11), BlobGasUsed: 5, BlobGasPrice: big.NewInt(13),
 	}
-	fee, err := completeFeeAtomic(transaction, receipt)
+	fee, err := completeFeeAtomic(transaction.GasPrice(), receipt)
 	if err != nil {
 		t.Fatal(err)
 	}

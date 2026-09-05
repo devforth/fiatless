@@ -60,6 +60,13 @@ func (e *restrictedRPCStatusError) Error() string {
 	return "ethereum restricted RPC returned a non-success HTTP status"
 }
 
+// HTTPStatusCode exposes the status without the endpoint or body, so a
+// caller can tell a method the provider refuses outright (403/404/405) from
+// a request that failed. The canonical source reads it through errors.As.
+func (e *restrictedRPCStatusError) HTTPStatusCode() int {
+	return e.statusCode
+}
+
 // restrictedRPCEndpointTransport keeps the real endpoint below net/http's
 // public error boundary. go-ethereum builds requests against a credential-free
 // placeholder, this transport clones and rewrites them only for the validated

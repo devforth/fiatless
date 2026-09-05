@@ -61,6 +61,10 @@ type Observation struct {
 	Input            string
 	Succeeded        bool
 	Logs             []LogObservation
+	// InternalTransfers are the native transfers made below the root call,
+	// present only when the node could trace the block. A reverted
+	// transaction carries none.
+	InternalTransfers []InternalTransfer
 }
 
 // LogObservation contains the receipt fields required to identify and decode
@@ -114,8 +118,9 @@ func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error)
 }
 
 // Decode validates an observation and emits deterministic events. Events are
-// ordered as native root transfer, ERC-20 transfers by log index, then fee.
-// Reverted transactions emit only their fee event.
+// ordered as native root transfer, internal native transfers in trace order,
+// ERC-20 transfers by log index, then fee. Reverted transactions emit only
+// their fee event.
 func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return DecodedTransaction{}, fmt.Errorf("%w: decoder is not initialized", ErrInvalidConfiguration)
@@ -203,6 +208,12 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 			Effects:   effects,
 		})
 	}
+
+	internal, err := d.internalTransferEvents(txHash, observation)
+	if err != nil {
+		return DecodedTransaction{}, err
+	}
+	decoded.Events = append(decoded.Events, internal...)
 
 	if observation.Succeeded {
 		for _, log := range logs {

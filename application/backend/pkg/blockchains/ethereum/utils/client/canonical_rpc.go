@@ -86,6 +86,18 @@ func (c *EthereumClient) TransactionReceipt(ctx context.Context, hash common.Has
 	return ethClient.TransactionReceipt(ctx, hash)
 }
 
+// CallContext forwards one untyped JSON-RPC call. The canonical source uses
+// it for the methods ethclient cannot express or cannot decode: a block
+// carrying a transaction type go-ethereum does not know, eth_getBlockReceipts,
+// and the trace methods. Errors are returned as the transport produced them
+// so the source can tell a missing method from a failing node.
+func (c *EthereumClient) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	if c == nil || c.rpcClient == nil {
+		return ErrUninitialized
+	}
+	return c.rpcClient.CallContext(ctx, result, method, args...)
+}
+
 // BalanceAtCanonicalHash reads native balance at one exact canonical block.
 // The raw EIP-1898 selector is intentional: ethclient.BalanceAtHash uses
 // requireCanonical=false and is therefore not sufficient for spend evidence.
