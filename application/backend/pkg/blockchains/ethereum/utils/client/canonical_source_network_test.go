@@ -193,7 +193,9 @@ type noDebugRPC struct{ *EthereumClient }
 
 type methodMissingError struct{ method string }
 
-func (e *methodMissingError) Error() string  { return "the method " + e.method + " does not exist/is not available" }
+func (e *methodMissingError) Error() string {
+	return "the method " + e.method + " does not exist/is not available"
+}
 func (e *methodMissingError) ErrorCode() int { return -32601 }
 
 func (r noDebugRPC) CallContext(ctx context.Context, result any, method string, args ...any) error {
