@@ -29,7 +29,6 @@ const (
 	maximumRequestBodyBytes = 1 << 20
 	defaultPageLimit        = 50
 	maximumPageLimit        = 100
-	idempotencyTTL          = 24 * time.Hour
 	cursorVersion           = 1
 	maximumCursorBytes      = 512
 )
@@ -318,13 +317,12 @@ func idempotencyClaim(
 	r *http.Request,
 	operation string,
 	requestHash [sha256.Size]byte,
-	now time.Time,
 ) (repositories.IdempotencyClaim, error) {
 	key, err := idempotencyKey(r)
 	if err != nil {
 		return repositories.IdempotencyClaim{}, err
 	}
-	return newIdempotencyClaim(key, operation, requestHash, now), nil
+	return newIdempotencyClaim(key, operation, requestHash), nil
 }
 
 // idempotencyKey validates the header without touching persistence. Withdrawal
@@ -362,12 +360,11 @@ func idempotencyKey(r *http.Request) (string, error) {
 	return key, nil
 }
 
-func newIdempotencyClaim(key, operation string, requestHash [sha256.Size]byte, now time.Time) repositories.IdempotencyClaim {
+func newIdempotencyClaim(key, operation string, requestHash [sha256.Size]byte) repositories.IdempotencyClaim {
 	return repositories.IdempotencyClaim{
 		Key:         key,
 		Operation:   operation,
 		RequestHash: requestHash,
-		ExpiresAt:   now.UTC().Add(idempotencyTTL),
 	}
 }
 

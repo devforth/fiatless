@@ -220,7 +220,7 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	claim, err := idempotencyClaim(r, createWalletOperation, hash, h.now())
+	claim, err := idempotencyClaim(r, createWalletOperation, hash)
 	if err != nil {
 		return err
 	}
@@ -520,7 +520,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	claim := newIdempotencyClaim(key, createWithdrawalOperation, hash, h.now())
+	claim := newIdempotencyClaim(key, createWithdrawalOperation, hash)
 	stored, err := h.store.CreateQueuedWithdrawal(r.Context(), principal.ProjectID(), claim, repositories.CreateWithdrawalParams{
 		AssetID:            request.AssetID,
 		Amount:             amount,

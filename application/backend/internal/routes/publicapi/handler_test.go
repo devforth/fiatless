@@ -642,7 +642,7 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 	if store.walletClaims[0].RequestHash != store.walletClaims[1].RequestHash {
 		t.Fatal("equivalent wallet asset sets produced different request hashes")
 	}
-	if store.walletClaims[0].Operation != createWalletOperation || !store.walletClaims[0].ExpiresAt.Equal(now.Add(idempotencyTTL)) {
+	if store.walletClaims[0].Operation != createWalletOperation {
 		t.Fatalf("wallet claim = %+v", store.walletClaims[0])
 	}
 

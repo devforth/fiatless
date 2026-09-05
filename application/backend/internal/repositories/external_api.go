@@ -33,6 +33,10 @@ var (
 
 const maxExternalAPIPageSize = 1000
 
+// idempotencyTTL is applied by the database clock: expires_at is stamped as
+// clock_timestamp() + idempotencyTTL and reaped when expires_at <= clock_timestamp().
+const idempotencyTTL = 24 * time.Hour
+
 // SQLExternalAPIStore is deliberately separate from the legacy repository
 // aggregate. It owns only the v1 project-scoped read models and durable command
 // transactions: project_chain_transactions and its roles come from migration 2,
@@ -422,7 +426,9 @@ type IdempotencyClaim struct {
 	Operation   string
 	RequestHash [32]byte
 	APIKeyID    *uuid.UUID
-	ExpiresAt   time.Time
+	// ExpiresAt is unread: a caller's clock never decides when a key expires
+	// (see idempotencyTTL). It remains only because tests still set it.
+	ExpiresAt time.Time
 }
 
 type StoredCommandResponse struct {
@@ -1410,7 +1416,7 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, pro
 		if err := createOutboxEvent(tx, projectID, "wallet.allocation.requested", "deposit_wallet", resourceID, payload, now); err != nil {
 			return err
 		}
-		return completeClaim(tx, projectID, claim.Key, "deposit_wallet", response, now)
+		return completeClaim(tx, projectID, claim.Key, "deposit_wallet", response)
 	})
 	return response, err
 }
@@ -1540,7 +1546,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 		// covers every later transition on every chain. Emitting it here as well
 		// would give the queued event a different payload shape from its own
 		// lifecycle siblings.
-		return completeClaim(tx, projectID, claim.Key, "withdrawal", response, now)
+		return completeClaim(tx, projectID, claim.Key, "withdrawal", response)
 	})
 	return response, err
 }
@@ -1602,9 +1608,6 @@ func validateIdempotencyClaim(claim IdempotencyClaim) error {
 	}
 	if claim.RequestHash == ([32]byte{}) {
 		return fmt.Errorf("%w: request hash is required", ErrExternalAPIInvalid)
-	}
-	if claim.ExpiresAt.IsZero() || !claim.ExpiresAt.After(time.Now()) {
-		return fmt.Errorf("%w: idempotency expiry must be in the future", ErrExternalAPIInvalid)
 	}
 	return nil
 }
@@ -1842,19 +1845,21 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 	return result, nil
 }
 
+// createProcessingClaim leaves every timestamp to the database clock:
+// created_at and updated_at take their defaults, expires_at is stamped in SQL,
+// so the row's CHECKs and the reap in loadIdempotency compare like with like.
 func createProcessingClaim(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim) error {
-	row := models.IdempotencyKey{
-		ID:                   uuid.New(),
-		ProjectID:            projectID,
-		APIKeyID:             claim.APIKeyID,
-		Key:                  claim.Key,
-		Operation:            claim.Operation,
-		RequestHash:          append([]byte(nil), claim.RequestHash[:]...),
-		RequestHashAlgorithm: "sha256",
-		Status:               models.IdempotencyStatusProcessing,
-		ExpiresAt:            claim.ExpiresAt.UTC(),
-	}
-	return tx.Omit(clause.Associations).Create(&row).Error
+	return tx.Model(&models.IdempotencyKey{}).Create(map[string]any{
+		"id":                     uuid.New(),
+		"project_id":             projectID,
+		"api_key_id":             claim.APIKeyID,
+		"idempotency_key":        claim.Key,
+		"operation":              claim.Operation,
+		"request_hash":           claim.RequestHash[:],
+		"request_hash_algorithm": "sha256",
+		"status":                 models.IdempotencyStatusProcessing,
+		"expires_at":             gorm.Expr("clock_timestamp() + make_interval(secs => ?)", idempotencyTTL.Seconds()),
+	}).Error
 }
 
 func loadIdempotency(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim, lock bool) (StoredCommandResponse, bool, error) {
@@ -1902,7 +1907,7 @@ func loadIdempotency(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim, l
 	}, true, nil
 }
 
-func completeClaim(tx *gorm.DB, projectID uuid.UUID, key, resourceType string, response StoredCommandResponse, completedAt time.Time) error {
+func completeClaim(tx *gorm.DB, projectID uuid.UUID, key, resourceType string, response StoredCommandResponse) error {
 	headers, err := json.Marshal(response.Headers)
 	if err != nil {
 		return err
@@ -1917,8 +1922,8 @@ func completeClaim(tx *gorm.DB, projectID uuid.UUID, key, resourceType string, r
 			"response_status":  status,
 			"response_headers": datatypes.JSON(headers),
 			"response_body":    datatypes.JSON(response.Body),
-			"completed_at":     completedAt,
-			"updated_at":       completedAt,
+			"completed_at":     gorm.Expr("clock_timestamp()"),
+			"updated_at":       gorm.Expr("clock_timestamp()"),
 		})
 	if result.Error != nil {
 		return result.Error
