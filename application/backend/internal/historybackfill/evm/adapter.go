@@ -33,10 +33,9 @@ var sentinels = []historybackfill.Sentinel{
 }
 
 const (
-	ProviderEtherscanV2  = "etherscan_v2"
-	StreamTxList         = "evm_txlist"
-	StreamTxListInternal = "evm_txlistinternal"
-	StreamTokenTx        = "evm_tokentx"
+	ProviderEtherscanV2 = "etherscan_v2"
+	StreamTxList        = "evm_txlist"
+	StreamTokenTx       = "evm_tokentx"
 
 	defaultPageSize = 100
 	maximumPageSize = 1000
@@ -51,7 +50,6 @@ var emptyMetadata = json.RawMessage(`{}`)
 // through its own proxy module proves nothing about the chain.
 type Client interface {
 	ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
-	ListInternalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
 	ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error)
 }
 
@@ -60,25 +58,6 @@ type Client interface {
 // the same transactions through the same type.
 type CanonicalSource interface {
 	TransactionByHash(context.Context, string) (chainevm.CanonicalTransactionEvidence, error)
-}
-
-// NativeTrace is one non-root native value transfer as a trace-capable node
-// reports it. Path is the canonical underscore-separated call path.
-type NativeTrace struct {
-	Path        string
-	From        string
-	To          string
-	ValueAtomic string
-	Succeeded   bool
-}
-
-// TraceSource is the trace-capable canonical node capability. It has no default
-// implementation on purpose: without one the internal-transfer stream is not
-// registered, which is the honest state for a node that cannot answer
-// debug_traceTransaction. The alternative — decoding the indexer's own trace
-// rows — writes a native credit that nothing on chain can confirm.
-type TraceSource interface {
-	NativeTraces(context.Context, string) ([]NativeTrace, error)
 }
 
 // AssetSnapshot is loaded from history_backfill_job_assets for every
@@ -98,9 +77,6 @@ type Config struct {
 	PageSize         int
 	StartBlock       int64
 	TerminalVerifier TerminalVerifier
-	// TraceSource enables the internal-transfer stream. A nil source leaves it
-	// unregistered rather than importing indexer-claimed traces.
-	TraceSource TraceSource
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -127,7 +103,6 @@ type Adapter struct {
 	chainID  int64
 	client   Client
 	node     CanonicalSource
-	traces   TraceSource
 	assets   AssetLoader
 	config   Config
 	verifier TerminalVerifier
@@ -154,18 +129,16 @@ func NewAdapters(
 	if err != nil {
 		return nil, err
 	}
-	streams := []string{StreamTxList}
-	if !interfaceNil(validated.TraceSource) {
-		streams = append(streams, StreamTxListInternal)
-	}
-	streams = append(streams, StreamTokenTx)
+	// No internal-transfer stream: a trace has no receipt and no log, so an
+	// indexer-claimed one could credit a wallet that never received anything.
+	streams := []string{StreamTxList, StreamTokenTx}
 	adapters := make([]historybackfill.Adapter, 0, len(streams))
 	for _, stream := range streams {
 		adapters = append(adapters, &Adapter{
 			key: historybackfill.AdapterKey{
 				BlockchainID: blockchainID, Provider: ProviderEtherscanV2, Stream: stream,
 			},
-			chainID: chainID, client: client, node: node, traces: validated.TraceSource,
+			chainID: chainID, client: client, node: node,
 			assets: assets, config: validated,
 			verifier: validated.TerminalVerifier, now: time.Now,
 		})
@@ -221,8 +194,6 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	switch job.Stream {
 	case StreamTxList:
 		transactions, rowCount, err = a.fetchNormal(ctx, job, boundary, state, snapshot)
-	case StreamTxListInternal:
-		transactions, rowCount, err = a.fetchInternal(ctx, job, boundary, state, snapshot)
 	case StreamTokenTx:
 		transactions, rowCount, err = a.fetchTokenLogs(ctx, job, boundary, state, snapshot)
 	default:
@@ -353,7 +324,7 @@ func validateSnapshot(snapshot AssetSnapshot, job historybackfill.Job) error {
 		return errors.New("asset snapshot revision does not match job")
 	}
 	switch job.Stream {
-	case StreamTxList, StreamTxListInternal:
+	case StreamTxList:
 		if snapshot.Native == nil || snapshot.Native.ChainAssetID == uuid.Nil || len(snapshot.Tokens) != 0 {
 			return errors.New("native history stream must contain exactly one native asset")
 		}

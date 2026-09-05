@@ -17,8 +17,8 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/checkpointhealth"
 	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/live"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
@@ -46,13 +46,6 @@ type Node interface {
 	runtimeconfig.ChainIDRPC
 }
 
-// HistoryClient is only the bounded page capability. A terminal verifier owns
-// its own evidence dependency, so a real indexed-through verifier is not
-// forced to implement the weaker boundary-block proxy API.
-type HistoryClient interface {
-	historyevm.Client
-}
-
 // Network freezes every externally constructed dependency for one concrete
 // EVM network. Numeric and UUID identities must both be unique in a bundle.
 type Network struct {
@@ -60,7 +53,7 @@ type Network struct {
 	ChainID          int64
 	NodeProvider     string
 	Node             Node
-	History          HistoryClient
+	History          historyevm.Client
 	TerminalVerifier historyevm.TerminalVerifier
 }
 
@@ -84,7 +77,7 @@ type networkRuntime struct {
 	allowlistRevision int64
 	node              Node
 	terminalVerifier  historyevm.TerminalVerifier
-	scanner           *live.Scanner
+	scanner           *scan.Scanner[chainevm.Observation]
 	watchdog          *checkpointhealth.Watchdog
 }
 
@@ -216,7 +209,8 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s decoder: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		scanner, err := live.NewScanner(db, network.source, decoder, writer, live.Config{
+		scanner, err := scan.NewScanner[chainevm.Observation](db, network.source, decoder, writer, scan.Config{
+			Stream:            chainevm.Stream,
 			BlockchainID:      network.configured.BlockchainID,
 			AllowlistRevision: network.snapshot.Assets.Revision,
 			Owner:             resolved.Owner + ":" + network.configured.BlockchainID.String(),
@@ -230,7 +224,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
 		watchdog, err := checkpointhealth.NewWatchdog(
-			db, network.configured.BlockchainID, live.Stream, resolved.Schedule.ScannerStaleAfter,
+			db, network.configured.BlockchainID, chainevm.Stream, resolved.Schedule.ScannerStaleAfter,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s watchdog: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
@@ -315,11 +309,11 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	// Provisioning accepts scanners of any chain so one transaction can bootstrap
 	// a mixed network set; Go has no covariant slices, so the conversion is
 	// explicit.
-	scanners := make([]live.ProvisionScanner, len(b.networks))
+	scanners := make([]scan.ProvisionScanner, len(b.networks))
 	for index := range b.networks {
 		scanners[index] = b.networks[index].scanner
 	}
-	if _, err := live.ProvisionAllWithPreflight(ctx, b.preflightHistoryCoverage, scanners...); err != nil {
+	if _, err := scan.ProvisionAllWithPreflight(ctx, b.preflightHistoryCoverage, scanners...); err != nil {
 		return fmt.Errorf("provision canonical EVM network set: %w", err)
 	}
 	b.provisioned.Store(true)
@@ -328,7 +322,7 @@ func (b *Bundle) Provision(ctx context.Context) error {
 
 func (b *Bundle) preflightHistoryCoverage(
 	ctx context.Context,
-	boundaries []live.ProvisionBoundary,
+	boundaries []scan.ProvisionBoundary,
 ) error {
 	if len(boundaries) != len(b.networks) {
 		return fmt.Errorf("%w: provisioning boundary set differs from runtime network set", ErrInvalidConfiguration)
@@ -442,7 +436,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 			Name:    "canonical-evm-live-" + network.id.String(),
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
-				_, err := live.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
+				_, err := scan.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
 				return err
 			},
 		})
@@ -452,7 +446,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 			Timeout: b.schedule.ConfirmationTimeout, CycleDelay: &confirmationCycle,
 			Do: func(ctx context.Context) error {
 				_, err := confirmationworker.Drain(
-					ctx, b.processor, network.id, live.Stream,
+					ctx, b.processor, network.id, chainevm.Stream,
 					b.schedule.ConfirmationDrainMaxTransactions,
 				)
 				return err

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/live"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/ledger"
@@ -682,7 +682,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 	lag := observedPosition - anchorPosition
 	haltReason := "operator_halt"
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
-		ID: haltedCheckpointID, BlockchainID: secondID, Stream: live.Stream,
+		ID: haltedCheckpointID, BlockchainID: secondID, Stream: chainevm.Stream,
 		NextPosition: anchorPosition + 1, LastBlockID: &anchorID, LastBlockHash: &anchorHash,
 		AllowlistRevision: 1, Version: 1, ObservedPosition: &observedPosition,
 		ObservedHash: &observedHash, NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,
@@ -692,7 +692,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 		t.Fatalf("seed halted second runtime checkpoint: %v", err)
 	}
 	err = bundle.Provision(context.Background())
-	if err == nil || !errors.Is(err, live.ErrHalted) {
+	if err == nil || !errors.Is(err, scan.ErrHalted) {
 		t.Fatalf("atomic runtime provision error = %v", err)
 	}
 	if bundle.Ready() || bundle.Tasks() != nil || bundle.ActivationHook() != nil {
@@ -923,7 +923,7 @@ func TestProvisionPersistsReceiptFreeHHandoff(t *testing.T) {
 
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(
-		&checkpoint, "blockchain_id = ? AND stream = ?", blockchainID, live.Stream,
+		&checkpoint, "blockchain_id = ? AND stream = ?", blockchainID, chainevm.Stream,
 	).Error; err != nil {
 		t.Fatalf("load provisioned checkpoint: %v", err)
 	}
@@ -952,7 +952,7 @@ func TestProvisionPersistsReceiptFreeHHandoff(t *testing.T) {
 	}
 	var checkpoints, anchors int64
 	if err := db.Model(&models.ChainSyncCheckpoint{}).
-		Where("blockchain_id = ? AND stream = ?", blockchainID, live.Stream).Count(&checkpoints).Error; err != nil {
+		Where("blockchain_id = ? AND stream = ?", blockchainID, chainevm.Stream).Count(&checkpoints).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Model(&models.ChainBlock{}).
@@ -1029,7 +1029,7 @@ func loadRuntimeCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) mo
 	t.Helper()
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(
-		&checkpoint, "blockchain_id = ? AND stream = ?", blockchainID, live.Stream,
+		&checkpoint, "blockchain_id = ? AND stream = ?", blockchainID, chainevm.Stream,
 	).Error; err != nil {
 		t.Fatalf("load runtime checkpoint: %v", err)
 	}
@@ -1403,7 +1403,7 @@ var runtimeProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 var (
 	_ evmruntime.Node             = (*fakeNode)(nil)
 	_ evmruntime.Node             = blockOnlyNode{}
-	_ evmruntime.HistoryClient    = (*fakeHistoryClient)(nil)
+	_ historyevm.Client           = (*fakeHistoryClient)(nil)
 	_ historyevm.TerminalVerifier = (*fakeTerminalVerifier)(nil)
 	_ chainevm.RPC                = (*fakeNode)(nil)
 )

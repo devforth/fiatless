@@ -180,7 +180,7 @@ type PublicAssetCapabilityProvider interface {
 //
 // The predicate is not this function's own: it is the one
 // chainsync/runtimeassets.Load selects a snapshot with and
-// chainsync/provisioning.AdoptAllowlistRevision re-points live state to — the
+// chainsync/provisioning admission adopts (adoptWithinTransaction) — the
 // newest revision already activated by the DATABASE clock. Reading it here with
 // the app clock would let startup pin a revision no loader can see.
 //

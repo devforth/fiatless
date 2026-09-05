@@ -509,24 +509,6 @@ func TestDecodeAcceptsAZeroSenderSystemTransaction(t *testing.T) {
 		t.Fatalf("mint event = %#v", mint)
 	}
 	assertTransferEffects(t, mint.Effects, tokenID, zero, depositor, "-19163541", "19163541", "-19.163541", "19.163541")
-
-	// History reads the same transaction through the indexer stream, whose
-	// parent sender is the same zero address and was refused the same way.
-	history, err := DecodeERC20Transfer(
-		Asset{ChainAssetID: tokenID, Decimals: 6}, Asset{ChainAssetID: nativeID, Decimals: 18},
-		ERC20TransferObservation{
-			Parent: ParentTransaction{
-				TxHash: stateSyncTx, BlockHash: blockHash, BlockNumber: 93117280, TransactionIndex: 54,
-				From: zero, To: &to, Input: "0x", FeeAtomic: "0", Succeeded: true,
-			},
-			ContractAddress: usdce, LogIndex: 594, From: zero, To: depositor, ValueAtomic: "19163541",
-		})
-	if err != nil {
-		t.Fatalf("decode the same state-sync mint from history: %v", err)
-	}
-	if len(history.Events) != 1 || history.Events[0].EventKey != mint.EventKey {
-		t.Fatalf("history event = %#v, want the node's %s", history.Events, mint.EventKey)
-	}
 }
 
 // TestDecodeSkipsANonERC20TransferOnAnAllowlistedContract pins Ethereum block

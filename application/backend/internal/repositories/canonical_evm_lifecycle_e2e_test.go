@@ -19,7 +19,7 @@ import (
 	"fiatless/internal/apiauth"
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/historybackfill"
@@ -317,7 +317,8 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		},
 		blocks: make(map[uint64]chainevm.BlockEnvelope),
 	}
-	scanner, err := live.NewScanner(db, source, decoder, writer, live.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](db, source, decoder, writer, scan.Config{
+		Stream:            chainevm.Stream,
 		BlockchainID:      network.blockchainID,
 		AllowlistRevision: 1,
 		Owner:             "evm-lifecycle-scanner",
@@ -332,7 +333,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("provision lifecycle H/H+1 checkpoint: %v", err)
 	}
-	if provisioned.Outcome != live.OutcomeProvisioned || provisioned.Position == nil ||
+	if provisioned.Outcome != scan.OutcomeProvisioned || provisioned.Position == nil ||
 		*provisioned.Position != frozenH || provisioned.NextPosition != frozenH+1 {
 		t.Fatalf("lifecycle provision result = %#v", provisioned)
 	}
@@ -461,7 +462,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle confirmation processor: %v", err)
 	}
-	if err := processor.ProcessNext(ctx, network.blockchainID, live.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("calculate lifecycle confirmation gap at H: %v", err)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
@@ -499,7 +500,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		if runErr != nil {
 			t.Fatalf("scan lifecycle live position %d: %v", position, runErr)
 		}
-		if result.Outcome != live.OutcomeBlock || result.Position == nil ||
+		if result.Outcome != scan.OutcomeBlock || result.Position == nil ||
 			*result.Position != position || result.NextPosition != position+1 {
 			t.Fatalf("live result at %d = %#v", position, result)
 		}
@@ -513,7 +514,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		}
 	}
 
-	if err := processor.ProcessNext(ctx, network.blockchainID, live.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("confirm lifecycle transaction after contiguous live scan: %v", err)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
@@ -526,7 +527,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		transaction.ProcessedPosition == nil || *transaction.ProcessedPosition != frozenH+13 {
 		t.Fatalf("confirmed lifecycle transaction = %#v", transaction)
 	}
-	if err := processor.ProcessNext(ctx, network.blockchainID, live.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
+	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("idle lifecycle confirmation worker = %v", err)
 	}
 	assertLifecyclePostingAndBalance(t, db, network, transaction.ID)
@@ -595,7 +596,7 @@ func assertLifecycleHistoryBoundary(
 		t.Fatal(err)
 	}
 	if boundary.Position != wantPosition || boundary.BlockHash != wantHash ||
-		boundary.CheckpointVersion != 1 || boundary.CheckpointStream != live.Stream {
+		boundary.CheckpointVersion != 1 || boundary.CheckpointStream != chainevm.Stream {
 		t.Fatalf("frozen lifecycle boundary = %#v", boundary)
 	}
 	var active bool

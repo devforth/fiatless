@@ -1,7 +1,6 @@
 package provisioning
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -28,58 +27,19 @@ type AdoptionResult struct {
 	AssetStatesMoved int
 }
 
-// AdoptAllowlistRevision re-points a network's live canonical state at the
-// newest activated allowlist revision.
+// adoptWithinTransaction re-points a network's live canonical state at the
+// newest activated allowlist revision, in the same transaction that publishes
+// it. Callers must already hold the network lock.
 //
-// This exists because publishing a revision is otherwise a chain-wide outage.
-// Two families of gate read the revision and they disagree the instant a new
-// one is published:
-//
-//   - one family requires an object's revision to equal the CHECKPOINT's;
-//   - the other requires it to equal the NEWEST ACTIVATED revision.
-//
-// Both are satisfiable only while checkpoint == newest activated. Publishing
-// revision N+1 breaks the second family for every asset on the chain — not just
-// the new one — so withdrawals, broadcasts and sweeps all stop being selected.
-// A restart does not repair it either: the runtime pins itself to the newest
-// revision and then refuses to start because the stored checkpoint still says
-// N. Adoption is what closes that window.
-//
-// It is fenced, not forced. A checkpoint under a live lease is left alone: its
-// scanner is mid-cycle and would otherwise commit a block tagged N under a row
-// that now reads N+1.
-func AdoptAllowlistRevision(
-	ctx context.Context,
-	db *gorm.DB,
-	blockchainID uuid.UUID,
-) (AdoptionResult, error) {
-	if db == nil || ctx == nil || blockchainID == uuid.Nil {
-		return AdoptionResult{}, ErrInvalidAdmission
-	}
-	var result AdoptionResult
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockAdmissionNetwork(tx, blockchainID); err != nil {
-			return err
-		}
-		now, err := admissionDatabaseTime(tx)
-		if err != nil {
-			return err
-		}
-		adopted, err := adoptWithinTransaction(tx, blockchainID, now)
-		if err != nil {
-			return err
-		}
-		result = adopted
-		return nil
-	})
-	if err != nil {
-		return AdoptionResult{}, err
-	}
-	return result, nil
-}
-
-// adoptWithinTransaction is the body shared with admission, which adopts in the
-// same transaction that publishes. Callers must already hold the network lock.
+// Publishing without adopting is a chain-wide outage: one family of gates
+// requires an object's revision to equal the CHECKPOINT's, the other requires
+// it to equal the NEWEST ACTIVATED revision, and both hold only while the two
+// agree — so revision N+1 stops every withdrawal, broadcast and sweep on the
+// chain being selected. A restart does not repair the split: the runtime pins
+// itself to the newest revision and refuses to start against a checkpoint that
+// still says N. Adoption is fenced, not forced: a checkpoint under a live lease
+// is left alone, or its scanner would commit a block tagged N under a row that
+// now reads N+1.
 func adoptWithinTransaction(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,

@@ -1,4 +1,4 @@
-package live_test
+package runtime_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/ledger"
@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// This test lives in the EVM instantiation rather than with the chain-neutral
+// This test lives with the EVM runtime rather than with the chain-neutral
 // machinery because it asserts an agreement between two EVM components: the
 // boundary a freshly provisioned live checkpoint yields, and what the EVM
 // history adapter will accept as a frozen upper boundary. The neutral scanner
@@ -33,10 +33,6 @@ import (
 type unusedHistoryClient struct{}
 
 func (unusedHistoryClient) ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
-	return nil, errors.New("unexpected history client call")
-}
-
-func (unusedHistoryClient) ListInternalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error) {
 	return nil, errors.New("unexpected history client call")
 }
 
@@ -78,12 +74,6 @@ func (s *boundarySource) Block(context.Context, uint64) (evm.BlockEnvelope, erro
 }
 
 func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testing.T) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	defer cleanup()
-
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
 	coinID, chainID, blockchainID, assetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -141,7 +131,8 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 			BlockTime: now.Add(-time.Minute),
 		},
 	}
-	scanner, err := live.NewScanner(db, source, decoder, writer, live.Config{
+	scanner, err := scan.NewScanner[evm.Observation](db, source, decoder, writer, scan.Config{
+		Stream:       evm.Stream,
 		BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "boundary-test", Provider: "boundary-rpc",
 		LeaseDuration: time.Minute, MaxReorgDepth: 8,
@@ -155,7 +146,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(&checkpoint,
-		"blockchain_id = ? AND stream = ?", blockchainID, live.Stream).Error; err != nil {
+		"blockchain_id = ? AND stream = ?", blockchainID, evm.Stream).Error; err != nil {
 		t.Fatal(err)
 	}
 	if checkpoint.Version != 1 || checkpoint.NextPosition != 2 || checkpoint.LastBlockHash == nil {

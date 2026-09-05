@@ -67,7 +67,7 @@ func VerifyTerminalCoverage(
 	}
 	if request.BlockchainID == uuid.Nil || request.ChainID <= 0 ||
 		request.Provider == "" || request.Provider != strings.TrimSpace(request.Provider) ||
-		(request.Stream != StreamTxList && request.Stream != StreamTxListInternal && request.Stream != StreamTokenTx) ||
+		(request.Stream != StreamTxList && request.Stream != StreamTokenTx) ||
 		request.FrozenPosition < 0 || request.AllowlistRevision <= 0 ||
 		!validTerminalVerifierName(verifier.Name()) {
 		return TerminalEvidence{}, errors.New("historical terminal verification request is invalid")

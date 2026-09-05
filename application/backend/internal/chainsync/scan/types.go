@@ -134,24 +134,28 @@ func CanonicalTransaction(
 	if decoded.BlockNumber > math.MaxInt64 || decoded.TransactionIndex > math.MaxInt64 {
 		return canonical.Transaction{}, errors.New("decoded position exceeds persistence range")
 	}
-	fee, err := cloneExactAmount(decoded.Fee)
-	if err != nil {
-		return canonical.Transaction{}, fmt.Errorf("copy transaction fee: %w", err)
+	// Pointers are shared with the decoder output rather than copied: a
+	// DecodedTransaction is built per delivery and read once, and the writer
+	// normalises what it persists. The event time is the one field copied,
+	// into UTC, so a batch never carries a location-bearing node time: events
+	// are compared structurally before the writer folds them.
+	if eventTime != nil {
+		utc := eventTime.UTC()
+		eventTime = &utc
 	}
-
 	succeeded := decoded.Succeeded
 	transaction := canonical.Transaction{
 		TxHash: decoded.TxHash,
 		Block: canonical.BlockReference{
-			ID:       cloneUUID(blockID),
+			ID:       blockID,
 			Position: int64(decoded.BlockNumber),
 			Hash:     decoded.BlockHash,
 		},
 		TransactionIndex: int64(decoded.TransactionIndex),
 		SenderAddress:    stringPointer(decoded.SenderAddress),
-		RecipientAddress: cloneString(decoded.RecipientAddress),
-		Fee:              fee,
-		RawFee:           cloneString(decoded.RawFee),
+		RecipientAddress: decoded.RecipientAddress,
+		Fee:              decoded.Fee,
+		RawFee:           decoded.RawFee,
 		Succeeded:        &succeeded,
 		Metadata:         append(json.RawMessage(nil), emptyMetadata...),
 		Events:           make([]canonical.Event, 0, len(decoded.Events)),
@@ -166,21 +170,17 @@ func CanonicalTransaction(
 			TxID:           decodedEvent.TxID,
 			EventKind:      decodedEvent.EventKind,
 			ObservationKey: observationPrefix + ":" + decodedEvent.EventKey,
-			EventTime:      cloneTime(eventTime),
+			EventTime:      eventTime,
 			Metadata:       eventMetadata,
 			Effects:        make([]canonical.Effect, 0, len(decodedEvent.Effects)),
 		}
 		for _, decodedEffect := range decodedEvent.Effects {
-			effectAmount, amountErr := ledger.ParseExactAmount(decodedEffect.Amount.String())
-			if amountErr != nil {
-				return canonical.Transaction{}, fmt.Errorf("copy effect %s amount: %w", decodedEffect.EffectKey, amountErr)
-			}
 			event.Effects = append(event.Effects, canonical.Effect{
 				EffectKey:    decodedEffect.EffectKey,
 				EffectIndex:  decodedEffect.EffectIndex,
 				ChainAssetID: decodedEffect.ChainAssetID,
 				Address:      decodedEffect.Address,
-				Amount:       effectAmount,
+				Amount:       decodedEffect.Amount,
 				RawAmount:    decodedEffect.RawAmount,
 				Kind:         decodedEffect.Kind,
 				Metadata:     append(json.RawMessage(nil), emptyMetadata...),
@@ -199,22 +199,14 @@ func canonicalEventMetadata(event Event) (json.RawMessage, error) {
 		ContractAddress *string `json:"contract_address,omitempty"`
 		LogIndex        *uint64 `json:"log_index,omitempty"`
 	}{
-		ContractAddress: cloneString(event.ContractAddress),
-		LogIndex:        cloneUint64(event.LogIndex),
+		ContractAddress: event.ContractAddress,
+		LogIndex:        event.LogIndex,
 	}
 	encoded, err := json.Marshal(metadata)
 	if err != nil {
 		return nil, fmt.Errorf("encode canonical event metadata: %w", err)
 	}
 	return encoded, nil
-}
-
-func cloneUUID(value *uuid.UUID) *uuid.UUID {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	return &copy
 }
 
 // stringPointer maps a decoder's plain string onto a nullable column, treating
@@ -243,31 +235,4 @@ func cloneString(value *string) *string {
 	}
 	copy := *value
 	return &copy
-}
-
-func cloneUint64(value *uint64) *uint64 {
-	if value == nil {
-		return nil
-	}
-	copy := *value
-	return &copy
-}
-
-func cloneTime(value *time.Time) *time.Time {
-	if value == nil {
-		return nil
-	}
-	copy := value.UTC()
-	return &copy
-}
-
-func cloneExactAmount(value *ledger.ExactAmount) (*ledger.ExactAmount, error) {
-	if value == nil {
-		return nil, nil
-	}
-	copy, err := ledger.ParseExactAmount(value.String())
-	if err != nil {
-		return nil, err
-	}
-	return &copy, nil
 }

@@ -233,20 +233,6 @@ func (l *staticAssetLoader) LoadHistoryAssets(context.Context, historybackfill.J
 	return l.snapshot, l.err
 }
 
-type staticTraceSource struct {
-	traces map[string][]NativeTrace
-	err    error
-	calls  atomic.Int64
-}
-
-func (s *staticTraceSource) NativeTraces(_ context.Context, hash string) ([]NativeTrace, error) {
-	s.calls.Add(1)
-	if s.err != nil {
-		return nil, s.err
-	}
-	return s.traces[hash], nil
-}
-
 type terminalVerifierStub struct {
 	name   string
 	verify func(context.Context, TerminalVerificationRequest) (TerminalEvidence, error)
@@ -322,7 +308,7 @@ func testAdapter(
 	handler http.HandlerFunc,
 ) (*Adapter, *staticAssetLoader) {
 	t.Helper()
-	return testAdapterWith(t, chain, stream, pageSize, snapshot, acceptingTerminalVerifier(), nil, handler)
+	return testAdapterWith(t, chain, stream, pageSize, snapshot, acceptingTerminalVerifier(), handler)
 }
 
 func testAdapterWithVerifier(
@@ -335,7 +321,7 @@ func testAdapterWithVerifier(
 	handler http.HandlerFunc,
 ) (*Adapter, *staticAssetLoader) {
 	t.Helper()
-	return testAdapterWith(t, chain, stream, pageSize, snapshot, verifier, nil, handler)
+	return testAdapterWith(t, chain, stream, pageSize, snapshot, verifier, handler)
 }
 
 func testAdapterWith(
@@ -345,7 +331,6 @@ func testAdapterWith(
 	pageSize int,
 	snapshot AssetSnapshot,
 	verifier TerminalVerifier,
-	traces TraceSource,
 	handler http.HandlerFunc,
 ) (*Adapter, *staticAssetLoader) {
 	t.Helper()
@@ -355,7 +340,7 @@ func testAdapterWith(
 	adapters, err := NewAdapters(
 		testBlockchainID, testChainID, etherscan.NewClient(server.URL, "secret-key", 0, nil),
 		chain.source(), loader, Config{
-			PageSize: pageSize, TerminalVerifier: verifier, TraceSource: traces,
+			PageSize: pageSize, TerminalVerifier: verifier,
 		},
 	)
 	if err != nil {
@@ -945,10 +930,11 @@ func TestProviderFailureClassificationIsRedactedAndDeterministic(t *testing.T) {
 	}
 }
 
-// TestInternalTransfersRequireATraceCapableNode covers the trace half of R1:
-// the stream is unregistered without a canonical trace source, and with one it
-// writes the node's traces rather than the indexer's trace rows.
-func TestInternalTransfersRequireATraceCapableNode(t *testing.T) {
+// TestAdaptersRegisterOnlyNodeProvableStreams: an internal-transfer stream
+// would credit native value nothing on chain can confirm — a trace has no
+// receipt and no log — so no such stream exists, with or without a trace
+// source.
+func TestAdaptersRegisterOnlyNodeProvableStreams(t *testing.T) {
 	chain := newNodeChain(t)
 	client := etherscan.NewClient("http://unused.invalid", "", 0, nil)
 	loader := &staticAssetLoader{snapshot: nativeSnapshot()}
@@ -963,74 +949,6 @@ func TestInternalTransfersRequireATraceCapableNode(t *testing.T) {
 	}
 	if !reflect.DeepEqual(streams, []string{StreamTxList, StreamTokenTx}) {
 		t.Fatalf("default streams = %v, an indexer-only trace stream was registered", streams)
-	}
-
-	hash := chain.include(includedTransaction{
-		sender: chain.otherKey, block: 99, index: 1,
-		recipient: chain.other, value: big.NewInt(0), succeeded: true,
-	})
-	traces := &staticTraceSource{traces: map[string][]NativeTrace{
-		hash: {{
-			Path: "0_1", From: strings.ToLower(chain.other.Hex()),
-			To: strings.ToLower(chain.wallet.Hex()), ValueAtomic: "1000", Succeeded: true,
-		}},
-	}}
-	adapter, _ := testAdapterWith(
-		t, chain, StreamTxListInternal, 10, nativeSnapshot(),
-		acceptingTerminalVerifier(), traces,
-		func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("action") != "txlistinternal" {
-				http.Error(w, "unexpected", http.StatusBadRequest)
-				return
-			}
-			// The indexer claims a 99-ETH trace to a stranger; only the path and
-			// the parent hash survive, and even the path comes from the node.
-			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-		},
-	)
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxListInternal))
-	if err != nil {
-		t.Fatalf("internal page: %v", err)
-	}
-	batch := payloadBatch(t, page)
-	if len(batch.Transactions) != 1 || len(batch.Transactions[0].Events) != 1 {
-		t.Fatalf("internal batch = %+v", batch.Transactions)
-	}
-	event := batch.Transactions[0].Events[0]
-	wantKey := "evm:" + hash + ":native:trace:0_1"
-	if event.EventKey != wantKey || event.ObservationKey != StreamTxListInternal+":"+wantKey {
-		t.Fatalf("internal identity = %+v", event)
-	}
-	credit := findEffect(t, batch, models.ChainEffectKindBalanceDelta, chain.wallet.Hex())
-	if credit.RawAmount != "1000" {
-		t.Fatalf("trace credit = %q, want the trace source's 1000", credit.RawAmount)
-	}
-	if traces.calls.Load() != 1 {
-		t.Fatalf("trace source calls = %d", traces.calls.Load())
-	}
-}
-
-// TestATraceTheNodeDoesNotReportIsNotWritten is the negative half: an indexer
-// trace row with no matching node trace credits nothing.
-func TestATraceTheNodeDoesNotReportIsNotWritten(t *testing.T) {
-	chain := newNodeChain(t)
-	hash := chain.include(includedTransaction{
-		sender: chain.otherKey, block: 99, index: 1,
-		recipient: chain.other, value: big.NewInt(0), succeeded: true,
-	})
-	adapter, _ := testAdapterWith(
-		t, chain, StreamTxListInternal, 10, nativeSnapshot(),
-		acceptingTerminalVerifier(), &staticTraceSource{traces: map[string][]NativeTrace{}},
-		func(w http.ResponseWriter, _ *http.Request) {
-			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
-		},
-	)
-	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxListInternal))
-	if err != nil {
-		t.Fatalf("internal page: %v", err)
-	}
-	if batch := payloadBatch(t, page); len(batch.Transactions) != 0 {
-		t.Fatalf("an indexer-only trace was imported: %+v", batch.Transactions)
 	}
 }
 

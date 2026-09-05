@@ -500,23 +500,3 @@ func TestAdmissionRefusesAHaltedCheckpoint(t *testing.T) {
 		t.Fatalf("error = %v, want ErrCheckpointHalted", err)
 	}
 }
-
-// TestAdoptIsIdempotent proves re-running adoption on an already-current
-// network is a no-op rather than an error, so it is safe on a startup path.
-func TestAdoptIsIdempotent(t *testing.T) {
-	fixture := newAdmissionFixture(t)
-	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
-	fixture.admitContract(t, "0xbbbb000000000000000000000000000000000000")
-
-	adopted, err := provisioning.AdoptAllowlistRevision(
-		context.Background(), fixture.db, fixture.blockchainID)
-	if err != nil {
-		t.Fatalf("re-adopt: %v", err)
-	}
-	if adopted.Revision != 2 || adopted.CheckpointsMoved != 0 {
-		t.Fatalf("re-adoption = %+v, want revision 2 with nothing to move", adopted)
-	}
-	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
-		t.Fatalf("checkpoint revision = %d, want 2", got)
-	}
-}

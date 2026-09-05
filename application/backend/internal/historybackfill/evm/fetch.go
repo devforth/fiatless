@@ -89,82 +89,6 @@ func (a *Adapter) fetchTokenLogs(
 	return transactions, len(logs), err
 }
 
-// fetchInternal imports non-root native value transfers.
-//
-// The indexer's own trace rows are NOT decoded: an internal transfer has no
-// receipt and no log, so nothing about an indexer-claimed trace can be checked
-// against the chain, and a fabricated one would credit a deposit wallet that
-// never received anything. The rows name candidate transactions; the configured
-// trace-capable node then says what actually happened inside them, and the
-// stream is not registered at all when no such node is configured.
-func (a *Adapter) fetchInternal(
-	ctx context.Context,
-	job historybackfill.Job,
-	boundary historybackfill.FrozenBoundary,
-	state cursor,
-	snapshot AssetSnapshot,
-) ([]canonical.Transaction, int, error) {
-	if interfaceNil(a.traces) {
-		return nil, 0, historybackfill.PermanentFailure(
-			"history_evm_trace_source_unconfigured",
-			errors.New("internal transfer history requires a canonical trace-capable node"),
-		)
-	}
-	rows, err := a.client.ListInternalTransactions(
-		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
-	)
-	if err != nil {
-		return nil, 0, err
-	}
-	if len(rows) > a.config.PageSize {
-		return nil, 0, errors.New("provider returned more internal transactions than requested")
-	}
-	hashes, err := transactionCandidates("internal transaction hash", rows)
-	if err != nil {
-		return nil, 0, err
-	}
-	wallet, err := fixedHex("history wallet", job.Address, 20)
-	if err != nil {
-		return nil, 0, historybackfill.PermanentFailure("history_evm_invalid_wallet", err)
-	}
-
-	var transactions []canonical.Transaction
-	for _, hash := range dedupeHashes(hashes) {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, 0, ctxErr
-		}
-		evidence, parent, evidenceErr := a.canonicalParent(ctx, hash, boundary)
-		if evidenceErr != nil {
-			return nil, 0, evidenceErr
-		}
-		traces, traceErr := a.traces.NativeTraces(ctx, hash)
-		if traceErr != nil {
-			return nil, 0, traceErr
-		}
-		for _, trace := range traces {
-			decoded, decodeErr := chainevm.DecodeTraceTransfer(*snapshot.Native, chainevm.TraceObservation{
-				Parent: parent, TracePath: trace.Path, From: trace.From, To: trace.To,
-				ValueAtomic: trace.ValueAtomic, Succeeded: trace.Succeeded && parent.Succeeded,
-			})
-			if decodeErr != nil {
-				return nil, 0, decodeErr
-			}
-			if len(decoded.Events) == 0 || !touchesAddress(decoded, wallet) {
-				continue
-			}
-			eventTime := evidence.BlockTime
-			transaction, canonicalErr := chainevm.CanonicalTransaction(
-				decoded, nil, &eventTime, StreamTxListInternal,
-			)
-			if canonicalErr != nil {
-				return nil, 0, historybackfill.PermanentFailure("history_evm_batch_invalid", canonicalErr)
-			}
-			transactions = append(transactions, transaction)
-		}
-	}
-	return transactions, len(rows), nil
-}
-
 // importCandidates reads each candidate transaction from the node and keeps the
 // ones that touch this wallet.
 //
@@ -255,24 +179,6 @@ func (a *Adapter) canonicalEvidence(
 			"history_evm_malformed_observation", errors.New("canonical transaction evidence has no block time"))
 	}
 	return evidence, nil
-}
-
-func (a *Adapter) canonicalParent(
-	ctx context.Context,
-	hash string,
-	boundary historybackfill.FrozenBoundary,
-) (chainevm.CanonicalTransactionEvidence, chainevm.ParentTransaction, error) {
-	evidence, err := a.canonicalEvidence(ctx, hash, boundary)
-	if err != nil {
-		return chainevm.CanonicalTransactionEvidence{}, chainevm.ParentTransaction{}, err
-	}
-	observation := evidence.Observation
-	return evidence, chainevm.ParentTransaction{
-		TxHash: observation.TxHash, BlockHash: observation.BlockHash,
-		BlockNumber: observation.BlockNumber, TransactionIndex: observation.TransactionIndex,
-		From: observation.From, To: observation.To, Input: observation.Input,
-		FeeAtomic: observation.FeeAtomic, Succeeded: observation.Succeeded,
-	}, nil
 }
 
 // transactionCandidates keeps the transaction hash of every indexer row and

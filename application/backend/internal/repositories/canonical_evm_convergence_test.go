@@ -171,18 +171,10 @@ func canonicalEVMTokenBatches(
 	if err != nil {
 		t.Fatalf("decode node token observation: %v", err)
 	}
-	historyDecoded, err := chainevm.DecodeERC20Transfer(token, native, chainevm.ERC20TransferObservation{
-		Parent: chainevm.ParentTransaction{
-			TxHash: txHash, BlockHash: network.blockHash, BlockNumber: 100, TransactionIndex: 4,
-			From: from, To: &to, Input: "0x", FeeAtomic: "21000000000000", Succeeded: true,
-		},
-		ContractAddress: contract, LogIndex: 7, From: from, To: to, ValueAtomic: "1234567",
-	})
-	if err != nil {
-		t.Fatalf("decode history token observation: %v", err)
-	}
+	// History reads the same transaction from the node through the same
+	// decoder; only the observation key and the missing block row differ.
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	historyTx, err := chainevm.CanonicalTransaction(historyDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
+	historyTx, err := chainevm.CanonicalTransaction(nodeDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
 	if err != nil {
 		t.Fatal(err)
 	}

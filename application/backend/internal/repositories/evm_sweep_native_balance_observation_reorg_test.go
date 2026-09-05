@@ -10,7 +10,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
-	evmlive "fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 
@@ -131,7 +131,8 @@ func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *te
 			},
 		},
 	}
-	scanner, err := evmlive.NewScanner(fixture.db, source, decoder, writer, evmlive.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, source, decoder, writer, scan.Config{
+		Stream:       chainevm.Stream,
 		BlockchainID: fixture.asset.BlockchainID, AllowlistRevision: 1,
 		Owner: "native-observation-reorg-scanner", Provider: "test-rpc",
 		LeaseDuration: time.Minute, MaxReorgDepth: 8,
@@ -148,7 +149,7 @@ func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *te
 			if runErr != nil {
 				t.Fatalf("rewind canonical chain during native balance RPC: %v", runErr)
 			}
-			if rewound.Outcome != evmlive.OutcomeRewound || rewound.ReorgDepth != 1 ||
+			if rewound.Outcome != scan.OutcomeRewound || rewound.ReorgDepth != 1 ||
 				rewound.NextPosition != fixture.block.Position+1 {
 				t.Fatalf("native observation reorg result = %#v", rewound)
 			}

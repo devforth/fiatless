@@ -83,12 +83,6 @@ func (c *Client) ListNormalTransactions(ctx context.Context, chainID int64, addr
 	return c.list(ctx, chainID, "txlist", url.Values{"address": {address}}, startBlock, endBlock, page, offset)
 }
 
-// ListInternalTransactions returns the address's internal (trace-level) value
-// transfers in [startBlock, endBlock], oldest first.
-func (c *Client) ListInternalTransactions(ctx context.Context, chainID int64, address string, startBlock, endBlock int64, page, offset int) ([]Transaction, error) {
-	return c.list(ctx, chainID, "txlistinternal", url.Values{"address": {address}}, startBlock, endBlock, page, offset)
-}
-
 // ListInternalTransactionsByBlockRange returns every internal transfer in the
 // block range regardless of address — the mode the RPC block scanner uses to
 // enrich its own block parsing. page/offset <= 0 lets Etherscan apply its

@@ -1,16 +1,14 @@
-package live_test
+package runtime_test
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/chainsync/tron"
-	"fiatless/internal/chainsync/tron/live"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -80,7 +78,7 @@ func tronTestAddress(seed byte) string {
 
 type tronScannerFixture struct {
 	db           *gorm.DB
-	scanner      *live.Scanner
+	scanner      *scan.Scanner[tron.Observation]
 	source       *tronTestSource
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
@@ -162,7 +160,8 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 	})
 	source.setHeads(1, anchorHash)
 
-	scanner, err := live.NewScanner(db, source, decoder, writer, live.Config{
+	scanner, err := scan.NewScanner[tron.Observation](db, source, decoder, writer, scan.Config{
+		Stream:       tron.Stream,
 		BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "tron-scanner", Provider: "tron-grpc",
 		LeaseDuration: time.Minute, MaxReorgDepth: 8,
@@ -203,7 +202,7 @@ func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit Tron block: %v", err)
 	}
-	if result.Outcome != live.OutcomeBlock || result.NextPosition != 3 {
+	if result.Outcome != scan.OutcomeBlock || result.NextPosition != 3 {
 		t.Fatalf("Tron commit result = %#v", result)
 	}
 
@@ -295,7 +294,7 @@ func TestTronScannerRewindsItsOwnFork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rewind Tron fork: %v", err)
 	}
-	if rewind.Outcome != live.OutcomeRewound || rewind.ReorgDepth != 1 || rewind.NextPosition != 2 {
+	if rewind.Outcome != scan.OutcomeRewound || rewind.ReorgDepth != 1 || rewind.NextPosition != 2 {
 		t.Fatalf("Tron rewind result = %#v", rewind)
 	}
 
@@ -319,20 +318,7 @@ func TestTronScannerUsesItsOwnStream(t *testing.T) {
 		"blockchain_id = ?", fixture.blockchainID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if checkpoint.Stream != live.Stream || checkpoint.Stream == "live:evm:canonical:v1" {
+	if checkpoint.Stream != tron.Stream || checkpoint.Stream == "live:evm:canonical:v1" {
 		t.Fatalf("Tron checkpoint stream = %q", checkpoint.Stream)
 	}
-}
-
-// TestMain owns the container for this package: every test here is
-// database-backed.
-func TestMain(m *testing.M) {
-	cleanup, err := testutil.StartSharedPostgres()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "start shared postgres:", err)
-		os.Exit(1)
-	}
-	code := m.Run()
-	cleanup()
-	os.Exit(code)
 }

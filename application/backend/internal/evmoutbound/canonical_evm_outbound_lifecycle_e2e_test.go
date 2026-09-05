@@ -17,7 +17,7 @@ import (
 	"fiatless/internal/apiauth"
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/ledger"
@@ -175,7 +175,8 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle canonical writer: %v", err)
 	}
-	scanner, err := live.NewScanner(fixture.db, source, decoder, writer, live.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, source, decoder, writer, scan.Config{
+		Stream:       chainevm.Stream,
 		BlockchainID: fixture.blockchainID, AllowlistRevision: outboundLifecycleRevision,
 		Owner: "outbound-lifecycle-scanner", Provider: "test:node-rpc",
 		LeaseDuration: time.Minute, MaxReorgDepth: 8,
@@ -183,13 +184,13 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle scanner: %v", err)
 	}
-	if result, err := scanner.Provision(ctx); err != nil || result.Outcome != live.OutcomeProvisioned ||
+	if result, err := scanner.Provision(ctx); err != nil || result.Outcome != scan.OutcomeProvisioned ||
 		result.NextPosition != int64(outboundLifecycleAnchor+1) {
 		t.Fatalf("provision outbound lifecycle scanner: result=%+v err=%v", result, err)
 	}
 
 	rpc.head = outboundLifecycleAnchor + 1
-	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != live.OutcomeBlock ||
+	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != scan.OutcomeBlock ||
 		result.Canonical.TransactionsCreated != 1 || result.Canonical.EventsCreated != 2 {
 		t.Fatalf("ingest outbound lifecycle transaction: result=%+v err=%v", result, err)
 	}
@@ -201,17 +202,17 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle confirmation processor: %v", err)
 	}
-	if err := processor.ProcessNext(ctx, fixture.blockchainID, live.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, fixture.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("advance outbound lifecycle first confirmation: %v", err)
 	}
 	assertOutboundLifecycleWithdrawalAPI(t, router, principal, withdrawalID, "confirming", 1, 1)
 
 	rpc.head = outboundLifecycleAnchor + 2
-	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != live.OutcomeBlock ||
+	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != scan.OutcomeBlock ||
 		result.Canonical.TransactionsCreated != 0 {
 		t.Fatalf("ingest outbound lifecycle confirmation block: result=%+v err=%v", result, err)
 	}
-	if err := processor.ProcessNext(ctx, fixture.blockchainID, live.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, fixture.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("confirm outbound lifecycle transaction: %v", err)
 	}
 	settled, err := fixture.store.ProcessNextCanonicalWithdrawal(ctx, "outbound-lifecycle-settlement")
@@ -325,7 +326,7 @@ func seedOutboundLifecycleCheckpoint(t *testing.T, db *gorm.DB, blockchainID uui
 	}
 	createModel(t, db, &block)
 	createModel(t, db, &models.ChainSyncCheckpoint{
-		ID: uuid.New(), BlockchainID: blockchainID, Stream: live.Stream,
+		ID: uuid.New(), BlockchainID: blockchainID, Stream: chainevm.Stream,
 		NextPosition: position + 1, LastBlockID: &block.ID, LastBlockHash: &hash,
 		AllowlistRevision: outboundLifecycleRevision, Version: 1,
 		ObservedPosition: &position, ObservedHash: &hash,
@@ -520,7 +521,7 @@ func assertOutboundLifecycleBalanceAPI(
 func assertOutboundLifecycleReplay(
 	t *testing.T,
 	fixture preparationFixture,
-	scanner *live.Scanner,
+	scanner *scan.Scanner[chainevm.Observation],
 	processor *confirmationworker.Processor,
 	withdrawalID uuid.UUID,
 	txHash string,
@@ -529,10 +530,10 @@ func assertOutboundLifecycleReplay(
 	if _, err := fixture.store.ProcessNextCanonicalWithdrawal(t.Context(), "outbound-lifecycle-settlement"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 		t.Fatalf("terminal settlement replay = %v, want ErrNoCanonicalWithdrawal", err)
 	}
-	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, live.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
+	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("terminal confirmation replay = %v, want ErrNoTransaction", err)
 	}
-	if result, err := scanner.RunOnce(t.Context()); err != nil || result.Outcome != live.OutcomeNoWork {
+	if result, err := scanner.RunOnce(t.Context()); err != nil || result.Outcome != scan.OutcomeNoWork {
 		t.Fatalf("terminal scanner replay: result=%+v err=%v", result, err)
 	}
 	for name, got := range map[string]int64{
