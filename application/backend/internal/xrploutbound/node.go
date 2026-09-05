@@ -25,6 +25,8 @@
 package xrploutbound
 
 import (
+	"fiatless/internal/outbound"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -41,17 +43,17 @@ import (
 const maxResponseBytes = 4 << 20
 
 // SendOutcome is what a broadcast attempt established.
-type SendOutcome string
+type SendOutcome = outbound.SendOutcome
 
 const (
-	SendAccepted SendOutcome = "accepted"
-	SendRejected SendOutcome = "rejected"
+	SendAccepted = outbound.SendAccepted
+	SendRejected = outbound.SendRejected
 	// SendAmbiguous means the outcome is unknown. It resolves against the chain,
 	// not against this process: either the transaction appears in a validated
 	// ledger, or the ingested chain passes its LastLedgerSequence without it.
 	// Until one of those happens the withdrawal stays parked, because a re-sign
 	// would carry a second sequence and both could still be included.
-	SendAmbiguous SendOutcome = "ambiguous"
+	SendAmbiguous = outbound.SendAmbiguous
 )
 
 // NodeRPC speaks rippled's JSON-RPC directly.

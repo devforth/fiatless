@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"fiatless/internal/outbound"
 	"fiatless/internal/tasks"
 )
 
@@ -41,24 +42,14 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	broadcast := config.BroadcastPollInterval
-	recovery := config.RecoveryPollInterval
-	settlement := config.SettlementPollInterval
-	return []tasks.Task{
-		{
-			Name:       "canonical-solana-withdrawal-broadcast",
-			Timeout:    config.LeaseDuration,
-			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-solana-withdrawal-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverExpired,
-		},
-		{
-			Name: "canonical-solana-withdrawal-settlement", Timeout: time.Minute,
-			CycleDelay: &settlement, Do: w.SettleNext,
-		},
-	}
+	return outbound.Tasks(outbound.Loops{
+		Chain:              "solana",
+		BroadcastTimeout:   config.LeaseDuration,
+		BroadcastInterval:  config.BroadcastPollInterval,
+		RecoveryInterval:   config.RecoveryPollInterval,
+		SettlementInterval: config.SettlementPollInterval,
+		ProcessNext:        w.ProcessNext, Recover: w.RecoverExpired, Settle: w.SettleNext,
+	})
 }
 
 // SettleNext absorbs the ordinary idle outcome.
@@ -73,19 +64,7 @@ func (w *Worker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// TaskNames is what this lane actually schedules, derived from Tasks rather
-// than restated beside it.
-//
-// Derived on purpose. A hand-maintained list falls behind the lane it describes
-// — this project shipped a withdrawal lane whose settlement loop was missing
-// from its own name list — and a coverage check reading that list would then
-// refuse every start with no clue why. Mapping over the real tasks makes the
-// two unable to disagree.
+// TaskNames is what this lane actually schedules, derived from Tasks.
 func (w *Worker) TaskNames(config TaskConfig) []string {
-	scheduled := w.Tasks(config)
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
+	return outbound.TaskNames(w.Tasks(config))
 }

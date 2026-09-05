@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -79,7 +80,7 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 			return err
 		}
 
-		now, err := databaseTime(tx)
+		now, err := outbound.DatabaseTime(tx)
 		if err != nil {
 			return err
 		}

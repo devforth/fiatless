@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"strings"
 
+	"fiatless/internal/outbound"
+
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
@@ -34,12 +36,12 @@ import (
 )
 
 // SendOutcome is what a broadcast attempt established.
-type SendOutcome string
+type SendOutcome = outbound.SendOutcome
 
 const (
-	SendAccepted  SendOutcome = "accepted"
-	SendRejected  SendOutcome = "rejected"
-	SendAmbiguous SendOutcome = "ambiguous"
+	SendAccepted  = outbound.SendAccepted
+	SendRejected  = outbound.SendRejected
+	SendAmbiguous = outbound.SendAmbiguous
 )
 
 // RPC is the slice of the node this lane needs. *solanarpc.Client satisfies it,

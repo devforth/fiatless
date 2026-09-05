@@ -2,28 +2,22 @@ package bitcoinoutbound
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrNoWork        = errors.New("no Bitcoin withdrawal is ready")
-	ErrNotAdmitted   = errors.New("Bitcoin withdrawal is not admitted for signing")
-	ErrInvalidStore  = errors.New("invalid Bitcoin outbound store")
-	ErrSigningFailed = errors.New("Bitcoin signing failed")
+	ErrNoWork        = outbound.ErrNoWork
+	ErrNotAdmitted   = outbound.ErrNotAdmitted
+	ErrInvalidStore  = outbound.ErrInvalidStore
+	ErrSigningFailed = outbound.ErrSigningFailed
 )
-
-// serializer names the exact byte encoding of a signed intent. It is recorded so
-// a rebroadcast can prove it is sending the same bytes a signer produced.
-const serializer = "bitcoin-raw-v1"
-
-const signerKeyVersion = "local-signer-v1"
 
 // SigningPlan is everything the signer needs, and nothing it does not. It carries
 // no database handle and no lease: signing is a pure function of coins, scripts
@@ -74,9 +68,15 @@ type Signer interface {
 	SignReserved(plan SigningPlan) (SignedTransaction, error)
 }
 
+// Store is the Bitcoin withdrawal lane: the shared claim, holds, evidence and
+// broadcast record live in the lane core; what is Bitcoin's by right — the
+// coin reservation a signing spends, the bitcoin_transaction_intents sidecar
+// and its single-send guard, the re-send of persisted bytes, adoption and the
+// reservation-keyed settlement — lives here.
 type Store struct {
 	db           *gorm.DB
 	reservations *bitcoinutxo.Store
+	lane         *outbound.Store
 }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -87,20 +87,17 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, reservations: reservations}, nil
+	lane, err := outbound.NewStore(db, outbound.Lane{
+		Name: "Bitcoin", Namespace: "bip122", Protocol: "bitcoin", Serializer: "bitcoin-raw-v1",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, reservations: reservations, lane: lane}, nil
 }
 
 // Lease is one claimed withdrawal under a fenced lease.
-type Lease struct {
-	WithdrawalID uuid.UUID
-	ProjectID    uuid.UUID
-	BlockchainID uuid.UUID
-	ChainAssetID uuid.UUID
-	Owner        string
-	FencingToken int64
-	AttemptCount int64
-	ExpiresAt    time.Time
-}
+type Lease = outbound.Lease
 
 // Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
@@ -119,23 +116,15 @@ type Execution struct {
 
 // PreparedTransaction is the durable evidence one signing produced.
 type PreparedTransaction struct {
-	WithdrawalID              uuid.UUID
-	WithdrawalFencingToken    int64
-	SignedTransactionIntentID uuid.UUID
-	BroadcastAttemptID        uuid.UUID
-	BroadcastAttemptToken     uuid.UUID
-	PrincipalReservationID    uuid.UUID
-	FeeReservationID          uuid.UUID
-	CoinReservationID         uuid.UUID
-	TxID                      string
-	FeeSat                    int64
-	signedBytes               []byte
+	outbound.Prepared
+	CoinReservationID uuid.UUID
+	// TxID is 0x-prefixed and lowercase, like every hash in this deployment.
+	TxID   string
+	FeeSat int64
 }
 
 // SignedTransactionBytes returns the exact bytes to broadcast.
-func (p PreparedTransaction) SignedTransactionBytes() []byte {
-	return append([]byte(nil), p.signedBytes...)
-}
+func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
 // SigningRequest carries the caller-chosen, network-derived values a signing
 // needs.
@@ -148,6 +137,18 @@ type SigningRequest struct {
 	ProviderID        string
 }
 
+// fencedCandidateFilter keeps a withdrawal an operator case fences out of the
+// claim. Such a withdrawal is one automation has already been told it cannot
+// finish; claiming it again burns an attempt and a signing lease every cycle
+// to reach the same refusal, and would keep doing it after a human had taken
+// the case over.
+const fencedCandidateFilter = `
+			          AND NOT EXISTS (
+			              SELECT 1 FROM outbound_reconciliation_cases AS parked
+			               WHERE parked.withdrawal_id = candidate.id
+			                 AND parked.status NOT IN ('resolved', 'cancelled')
+			          )`
+
 // Claim takes the next ready Bitcoin withdrawal under a fenced lease.
 //
 // It only admits withdrawals whose network runs the canonical Bitcoin runtime,
@@ -159,91 +160,26 @@ func (s *Store) Claim(
 	networkIDs []uuid.UUID,
 	leaseDuration time.Duration,
 ) (*Execution, error) {
-	if s == nil || s.db == nil || ctx == nil || owner == "" ||
-		len(networkIDs) == 0 || leaseDuration <= 0 {
+	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
-	leaseMicros := leaseDuration.Microseconds()
-
-	var execution *Execution
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := requeueStrandedSigning(tx, networkIDs); err != nil {
-			return err
-		}
-		var claimed struct {
-			WithdrawalID uuid.UUID `gorm:"column:id"`
-			ProjectID    uuid.UUID `gorm:"column:project_id"`
-			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-			Fence        int64     `gorm:"column:lease_fencing_token"`
-			Attempts     int64     `gorm:"column:attempt_count"`
-			ExpiresAt    time.Time `gorm:"column:lease_expires_at"`
-		}
-		result := tx.Raw(`
-			UPDATE withdrawals AS target
-			   SET status = 'signing',
-			       -- next_attempt_at belongs to the queued state only; the
-			       -- table's own CHECK requires it cleared on the way out.
-			       next_attempt_at = NULL,
-			       lease_owner = ?,
-			       lease_acquired_at = clock_timestamp(),
-			       lease_expires_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_fencing_token = target.lease_fencing_token + 1,
-			       attempt_count = target.attempt_count + 1,
-			       last_attempt_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE target.id = (
-			       SELECT candidate.id
-			         FROM withdrawals AS candidate
-			         JOIN chain_runtime_identities AS runtime
-			           ON runtime.blockchain_id = candidate.blockchain_id
-			          AND runtime.namespace = 'bip122'
-			          AND runtime.activated_at <= clock_timestamp()
-			        WHERE candidate.blockchain_id IN ?
-			          AND candidate.status = 'queued'
-			          AND (candidate.next_attempt_at IS NULL OR
-			               candidate.next_attempt_at <= clock_timestamp())
-			          AND candidate.attempt_count < candidate.max_attempts
-			          -- A fenced withdrawal is one automation has already been told
-			          -- it cannot finish. Claiming it again burns an attempt and a
-			          -- signing lease every cycle to reach the same refusal, and
-			          -- would keep doing it after a human had taken the case over.
-			          AND NOT EXISTS (
-			              SELECT 1 FROM outbound_reconciliation_cases AS parked
-			               WHERE parked.withdrawal_id = candidate.id
-			                 AND parked.status NOT IN ('resolved', 'cancelled')
-			          )
-			        ORDER BY candidate.created_at, candidate.id
-			        FOR UPDATE SKIP LOCKED
-			        LIMIT 1
-			 )
-			RETURNING target.id, target.project_id, target.blockchain_id,
-			          target.chain_asset_id, target.lease_fencing_token,
-			          target.attempt_count, target.lease_expires_at
-		`, owner, leaseMicros, networkIDs).Scan(&claimed)
-		if result.Error != nil {
-			return fmt.Errorf("claim Bitcoin withdrawal: %w", result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return ErrNoWork
-		}
-		lease := Lease{
-			WithdrawalID: claimed.WithdrawalID, ProjectID: claimed.ProjectID,
-			BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
-			Owner: owner, FencingToken: claimed.Fence,
-			AttemptCount: claimed.Attempts, ExpiresAt: claimed.ExpiresAt.UTC(),
-		}
+	var execution Execution
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{
+		Before: func(tx *gorm.DB) error {
+			return requeueStrandedSigning(tx, networkIDs)
+		},
+		CandidateFilter: fencedCandidateFilter,
+	}, func(tx *gorm.DB, lease Lease) error {
 		loaded, err := loadExecution(tx, lease)
 		if err != nil {
 			return err
 		}
-		execution = &loaded
+		execution = loaded
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, err
 	}
-	return execution, nil
+	return &execution, nil
 }
 
 // requeueStrandedSigning returns one withdrawal to the queue: a signing whose

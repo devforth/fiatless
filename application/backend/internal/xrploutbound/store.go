@@ -8,22 +8,21 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrNoWork        = errors.New("no XRPL withdrawal is ready")
-	ErrNotAdmitted   = errors.New("XRPL withdrawal is not admitted for signing")
-	ErrInvalidStore  = errors.New("invalid XRPL outbound store")
-	ErrSigningFailed = errors.New("XRPL signing failed")
-	ErrStateConflict = errors.New("XRPL outbound state changed underneath the worker")
+	ErrNoWork        = outbound.ErrNoWork
+	ErrNotAdmitted   = outbound.ErrNotAdmitted
+	ErrInvalidStore  = outbound.ErrInvalidStore
+	ErrSigningFailed = outbound.ErrSigningFailed
+	ErrStateConflict = outbound.ErrStateConflict
 )
 
 const (
-	serializer       = "xrpl-binary-v1"
-	signerKeyVersion = "local-signer-v1"
 	// maxLedgerWindow mirrors migration 44's CHECK. It is stated here too so a
 	// misconfiguration fails in Go with a readable message rather than as a
 	// constraint violation from three layers down.
@@ -43,25 +42,30 @@ type Signer interface {
 	Sign(payment map[string]any) (blob string, hash string, err error)
 }
 
-type Store struct{ db *gorm.DB }
+// Store is the XRPL withdrawal lane: the shared claim, holds, evidence,
+// broadcast record and settlement live in the lane core; what is XRPL's by
+// right — the account sequence allocation, the issued-currency refusals, the
+// xrpl_transaction_intents sidecar and its single-send guard, and the ledger
+// window proof — lives here.
+type Store struct {
+	db   *gorm.DB
+	lane *outbound.Store
+}
 
 func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, ErrInvalidStore
 	}
-	return &Store{db: db}, nil
+	lane, err := outbound.NewStore(db, outbound.Lane{
+		Name: "XRPL", Namespace: "xrpl", Protocol: "xrpl", Serializer: "xrpl-binary-v1",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, lane: lane}, nil
 }
 
-type Lease struct {
-	WithdrawalID uuid.UUID
-	ProjectID    uuid.UUID
-	BlockchainID uuid.UUID
-	ChainAssetID uuid.UUID
-	Owner        string
-	FencingToken int64
-	AttemptCount int64
-	ExpiresAt    time.Time
-}
+type Lease = outbound.Lease
 
 // Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
@@ -97,18 +101,11 @@ func (e Execution) IsIssued() bool {
 
 // PreparedTransaction is the durable evidence one signing produced.
 type PreparedTransaction struct {
-	WithdrawalID              uuid.UUID
-	WithdrawalFencingToken    int64
-	SignedTransactionIntentID uuid.UUID
-	BroadcastAttemptID        uuid.UUID
-	BroadcastAttemptToken     uuid.UUID
-	PrincipalReservationID    uuid.UUID
-	FeeReservationID          uuid.UUID
-	TxHash                    string
-	AccountSequence           uint32
-	LastLedgerSequence        uint32
-	FeeDrops                  int64
-	blob                      string
+	outbound.Prepared
+	AccountSequence    uint32
+	LastLedgerSequence uint32
+	FeeDrops           int64
+	blob               string
 }
 
 // SignedBlob is the exact hex to submit. A retry must send these bytes unchanged.
@@ -132,75 +129,22 @@ type SigningRequest struct {
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
-	if s == nil || s.db == nil || ctx == nil || owner == "" ||
-		len(networkIDs) == 0 || leaseDuration <= 0 {
+	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
-	var execution *Execution
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var claimed struct {
-			WithdrawalID uuid.UUID `gorm:"column:id"`
-			ProjectID    uuid.UUID `gorm:"column:project_id"`
-			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-			Fence        int64     `gorm:"column:lease_fencing_token"`
-			Attempts     int64     `gorm:"column:attempt_count"`
-			ExpiresAt    time.Time `gorm:"column:lease_expires_at"`
-		}
-		result := tx.Raw(`
-			UPDATE withdrawals AS target
-			   SET status = 'signing',
-			       next_attempt_at = NULL,
-			       lease_owner = ?,
-			       lease_acquired_at = clock_timestamp(),
-			       lease_expires_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_fencing_token = target.lease_fencing_token + 1,
-			       attempt_count = target.attempt_count + 1,
-			       last_attempt_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE target.id = (
-			       SELECT candidate.id
-			         FROM withdrawals AS candidate
-			         JOIN chain_runtime_identities AS runtime
-			           ON runtime.blockchain_id = candidate.blockchain_id
-			          AND runtime.namespace = 'xrpl'
-			          AND runtime.activated_at <= clock_timestamp()
-			        WHERE candidate.blockchain_id IN ?
-			          AND candidate.status = 'queued'
-			          AND (candidate.next_attempt_at IS NULL OR
-			               candidate.next_attempt_at <= clock_timestamp())
-			          AND candidate.attempt_count < candidate.max_attempts
-			        ORDER BY candidate.created_at, candidate.id
-			        FOR UPDATE SKIP LOCKED
-			        LIMIT 1
-			 )
-			RETURNING target.id, target.project_id, target.blockchain_id,
-			          target.chain_asset_id, target.lease_fencing_token,
-			          target.attempt_count, target.lease_expires_at
-		`, owner, leaseDuration.Microseconds(), networkIDs).Scan(&claimed)
-		if result.Error != nil {
-			return fmt.Errorf("claim XRPL withdrawal: %w", result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return ErrNoWork
-		}
-		lease := Lease{
-			WithdrawalID: claimed.WithdrawalID, ProjectID: claimed.ProjectID,
-			BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
-			Owner: owner, FencingToken: claimed.Fence,
-			AttemptCount: claimed.Attempts, ExpiresAt: claimed.ExpiresAt.UTC(),
-		}
-		loaded, err := loadExecution(tx, lease)
-		if err != nil {
-			return err
-		}
-		execution = &loaded
-		return nil
-	})
-	if err != nil {
+	var execution Execution
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{},
+		func(tx *gorm.DB, lease Lease) error {
+			loaded, err := loadExecution(tx, lease)
+			if err != nil {
+				return err
+			}
+			execution = loaded
+			return nil
+		}); err != nil {
 		return nil, err
 	}
-	return execution, nil
+	return &execution, nil
 }
 
 // loadExecution re-reads the claimed withdrawal under its lease.
@@ -337,12 +281,4 @@ func dropsFromAtomic(atomic string) (int64, error) {
 		return 0, fmt.Errorf("XRPL withdrawal amount %s is not a usable drop count", atomic)
 	}
 	return value.Int64(), nil
-}
-
-func databaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	return now.UTC(), nil
 }

@@ -3,6 +3,7 @@ package tronoutbound
 import (
 	"time"
 
+	"fiatless/internal/outbound"
 	"fiatless/internal/tasks"
 )
 
@@ -33,53 +34,24 @@ type TaskConfig struct {
 }
 
 // Tasks returns the three durable loops: sign-and-send forward progress,
-// recovery of a send whose outcome was never learned, and settlement.
-//
-// The settlement loop was missing for as long as this lane existed, and its
-// absence was not benign. An accepted send hands the transaction to the canonical
-// scanner, which confirms it — but nothing then posted the ledger side, so the
-// principal and network-fee HOLDS stayed active forever. An active hold is
-// subtracted from spendable balance, so every completed withdrawal permanently
-// reduced what the project could spend by the amount it had already sent.
+// recovery of a send whose outcome was never learned, and settlement. The
+// broadcast task must be allowed to outlive its own lease acquisition plus the
+// send, or a slow node would look like a hung task.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	broadcast := config.BroadcastPollInterval
-	recovery := config.RecoveryPollInterval
-	settlement := config.SettlementPollInterval
-	// The broadcast task must be allowed to outlive its own lease acquisition
-	// plus the send, or a slow node would look like a hung task.
-	broadcastTimeout := config.LeaseDuration + config.BroadcastTimeout
-	return []tasks.Task{
-		{
-			Name: "canonical-tron-withdrawal-broadcast", Timeout: broadcastTimeout,
-			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
-			Name: "canonical-tron-withdrawal-recovery", Timeout: time.Minute,
-			CycleDelay: &recovery, Do: w.RecoverExpired,
-		},
-		{
-			Name: "canonical-tron-withdrawal-settlement", Timeout: time.Minute,
-			CycleDelay: &settlement, Do: w.SettleNext,
-		},
-	}
+	return outbound.Tasks(outbound.Loops{
+		Chain:              "tron",
+		BroadcastTimeout:   config.LeaseDuration + config.BroadcastTimeout,
+		BroadcastInterval:  config.BroadcastPollInterval,
+		RecoveryInterval:   config.RecoveryPollInterval,
+		SettlementInterval: config.SettlementPollInterval,
+		ProcessNext:        w.ProcessNext, Recover: w.RecoverExpired, Settle: w.SettleNext,
+	})
 }
 
-// TaskNames is what this lane actually schedules, derived from Tasks rather
-// than restated beside it.
-//
-// Derived on purpose. A hand-maintained list falls behind the lane it describes
-// — this project shipped a withdrawal lane whose settlement loop was missing
-// from its own name list — and a coverage check reading that list would then
-// refuse every start with no clue why. Mapping over the real tasks makes the
-// two unable to disagree.
+// TaskNames is what this lane actually schedules, derived from Tasks.
 func (w *Worker) TaskNames(config TaskConfig) []string {
-	scheduled := w.Tasks(config)
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
+	return outbound.TaskNames(w.Tasks(config))
 }

@@ -2,8 +2,6 @@ package bitcoinoutbound
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -11,8 +9,8 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -41,7 +39,7 @@ func (s *Store) PrepareSignedTransaction(
 	signer Signer,
 	request SigningRequest,
 ) (PreparedTransaction, error) {
-	if s == nil || s.db == nil || ctx == nil || signer == nil {
+	if s == nil || s.lane == nil || ctx == nil || signer == nil {
 		return PreparedTransaction{}, ErrInvalidStore
 	}
 	if request.FeeRateSatPerVByte <= 0 {
@@ -53,44 +51,45 @@ func (s *Store) PrepareSignedTransaction(
 			"%w: a positive coin lease duration is required", ErrInvalidStore)
 	}
 
-	var prepared PreparedTransaction
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var (
+		reservation *bitcoinutxo.Reservation
+		signed      SignedTransaction
+	)
+	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
+		// These are accounting holds on the project's balance, not the coin
+		// reservation — that one stays, and migration 42 refuses to release it.
+		// A retry may legitimately hold a different amount, because a fee bump
+		// changes the network-fee hold.
+		ReleasePriorHoldsReason: "resigned_over_the_same_coins",
+		ProviderID:              request.ProviderID,
+	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
 		execution, err := loadExecution(tx, lease)
 		if err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
 		// The treasury is what withdrawals spend. If the signer and the durable
 		// signer binding disagree about which address that is, the coins we
 		// select are not the coins we hold keys for — and the failure would only
 		// surface at signing, after the holds were taken.
 		if signer.TreasuryAddress() != execution.SourceAddress {
-			return fmt.Errorf(
+			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer treasury %q is not the network's bound signer %q",
 				ErrNotAdmitted, signer.TreasuryAddress(), execution.SourceAddress)
 		}
 		recipientScript, err := signer.ScriptFor(execution.DestinationAddress)
 		if err != nil {
-			return fmt.Errorf("%w: destination address: %v", ErrSigningFailed, err)
+			return outbound.Signed{}, fmt.Errorf("%w: destination address: %v", ErrSigningFailed, err)
 		}
 		changeScript, err := signer.ScriptFor(execution.SourceAddress)
 		if err != nil {
-			return fmt.Errorf("%w: change address: %v", ErrSigningFailed, err)
+			return outbound.Signed{}, fmt.Errorf("%w: change address: %v", ErrSigningFailed, err)
 		}
-
-		accounts, err := lockAccounts(tx, execution)
+		accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
 		if err != nil {
-			return err
-		}
-		principalAccount, ok := accounts[execution.Lease.ChainAssetID]
-		if !ok {
-			return errors.New("active project principal asset account is unavailable")
-		}
-		feeAccount, ok := accounts[execution.NativeChainAssetID]
-		if !ok {
-			return errors.New("active project native fee account is unavailable")
+			return outbound.Signed{}, err
 		}
 
-		withdrawalID := execution.Lease.WithdrawalID
+		withdrawalID := lease.WithdrawalID
 		// REUSE an existing hold before taking a new one.
 		//
 		// A rejected or lost broadcast leaves the coins reserved — migration 42
@@ -99,10 +98,9 @@ func (s *Store) PrepareSignedTransaction(
 		// retry signs the SAME outpoints again, which the chain guarantees can
 		// produce at most one confirmed transaction. Reserving a second, disjoint
 		// set would produce two that could both confirm.
-		reservation, err := bitcoinutxo.ActiveForWithdrawalTx(
-			tx, execution.Lease.BlockchainID, withdrawalID)
+		reservation, err = bitcoinutxo.ActiveForWithdrawalTx(tx, lease.BlockchainID, withdrawalID)
 		if err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
 		if reservation != nil {
 			// Re-price the SAME coins at the current rate. The fee may legitimately
@@ -115,42 +113,42 @@ func (s *Store) PrepareSignedTransaction(
 				FeeRateSatPerVByte: request.FeeRateSatPerVByte,
 			})
 			if priceErr != nil {
-				return priceErr
+				return outbound.Signed{}, priceErr
 			}
 			// The durable total and the re-priced one are the same sum reached
 			// twice. A disagreement means the coin set moved under an active
 			// reservation, which the schema should make impossible.
 			if priced.InputSat != reservation.ReservedSat {
-				return fmt.Errorf(
+				return outbound.Signed{}, fmt.Errorf(
 					"%w: reservation %s holds %d sat but its coins sum to %d",
 					ErrSigningFailed, reservation.ID, reservation.ReservedSat, priced.InputSat)
 			}
 			reservation.FeeSat, reservation.ChangeSat = priced.FeeSat, priced.ChangeSat
 		} else {
 			reservation, err = bitcoinutxo.ReserveTx(tx, bitcoinutxo.ReserveRequest{
-				BlockchainID:    execution.Lease.BlockchainID,
-				ProjectID:       execution.Lease.ProjectID,
+				BlockchainID:    lease.BlockchainID,
+				ProjectID:       lease.ProjectID,
 				Purpose:         bitcoinutxo.PurposeWithdrawal,
 				WithdrawalID:    &withdrawalID,
 				TargetSat:       execution.AmountSat,
 				RecipientScript: recipientScript, ChangeScript: changeScript,
 				FeeRateSatPerVByte: request.FeeRateSatPerVByte,
 				SourceAddresses:    []string{execution.SourceAddress},
-				Owner:              execution.Lease.Owner,
+				Owner:              lease.Owner,
 				LeaseDuration:      request.CoinLeaseDuration,
 			})
 			if err != nil {
-				return err
+				return outbound.Signed{}, err
 			}
 		}
 
-		signed, err := signer.SignReserved(SigningPlan{
+		signed, err = signer.SignReserved(SigningPlan{
 			Coins:           reservation.Coins,
 			RecipientScript: recipientScript, RecipientSat: execution.AmountSat,
 			ChangeScript: changeScript, ChangeSat: reservation.ChangeSat,
 		})
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
+			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
 		// The fee the signer measured on the transaction it BUILT, against the
 		// fee the selector priced.
@@ -168,186 +166,47 @@ func (s *Store) PrepareSignedTransaction(
 		// it could never fire. The real input-total cross-check is durable and
 		// happens above, against the reservation row's own reserved_amount_sat.
 		if signed.FeeSat != reservation.FeeSat {
-			return fmt.Errorf(
+			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer computed a %d sat fee but the reservation holds %d",
 				ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
 		}
 
-		now, err := databaseTime(tx)
-		if err != nil {
-			return err
-		}
 		principal, err := ledger.ParseExactAmount(execution.Amount)
 		if err != nil {
-			return errors.New("invalid durable Bitcoin withdrawal principal")
+			return outbound.Signed{}, errors.New("invalid durable Bitcoin withdrawal principal")
 		}
 		fee, err := ledger.ExactAmountFromAtomic(
 			big.NewInt(reservation.FeeSat), uint32(execution.NativeDecimals))
 		if err != nil || fee.IsZero() {
-			return errors.New("invalid durable Bitcoin network fee")
+			return outbound.Signed{}, errors.New("invalid durable Bitcoin network fee")
 		}
-
-		prepared = PreparedTransaction{
-			WithdrawalID: withdrawalID, WithdrawalFencingToken: execution.Lease.FencingToken,
-			SignedTransactionIntentID: uuid.New(),
-			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
-			PrincipalReservationID: uuid.New(), FeeReservationID: uuid.New(),
-			CoinReservationID: reservation.ID,
-			TxID:              signed.TxID, FeeSat: reservation.FeeSat,
-			signedBytes: signed.Wire,
+		principalHold, feeHold, err := outbound.HoldsFor(
+			accounts, lease, principal, execution.NativeChainAssetID, fee)
+		if err != nil {
+			return outbound.Signed{}, err
 		}
-
-		// Release the previous attempt's LEDGER holds before taking this one's.
-		//
-		// These are accounting holds on the project's balance, not the coin
-		// reservation — that one stays, and migration 42 refuses to release it.
-		// A retry may legitimately hold a different amount, because a fee bump
-		// changes the network-fee hold, and uq_withdrawal_reservations_active
-		// permits only one active hold per purpose. Releasing and re-taking
-		// inside this transaction means the balance is never actually spendable
-		// to anyone else in between.
-		if err := releasePriorLedgerHolds(tx, execution); err != nil {
-			return err
-		}
-		if err := insertLedgerHold(tx, prepared.PrincipalReservationID, execution,
-			principalAccount, "principal", execution.Lease.ChainAssetID, principal); err != nil {
-			return err
-		}
-		if err := insertLedgerHold(tx, prepared.FeeReservationID, execution,
-			feeAccount, "network_fee", execution.NativeChainAssetID, fee); err != nil {
-			return err
-		}
-		if err := insertSignedIntent(tx, prepared, execution, signed, now); err != nil {
-			return err
-		}
-		if err := insertBitcoinIntent(
-			tx, prepared, execution, reservation, signed,
-			recipientScript, changeScript, request.FeeRateSatPerVByte); err != nil {
-			return err
-		}
-		return insertBroadcastAttempt(tx, prepared, execution, request.ProviderID, now)
+		return outbound.Signed{
+			Wire: signed.Wire, TxHash: signed.TxID,
+			Identity: map[string]any{
+				"kind":           "bitcoin_raw_transaction",
+				"reservation_id": reservation.ID.String(),
+				"vsize":          signed.VSize,
+			},
+			Principal: principalHold, Fee: feeHold,
+			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
+				return insertBitcoinIntent(
+					tx, prepared, execution, reservation, signed,
+					recipientScript, changeScript, request.FeeRateSatPerVByte)
+			},
+		}, nil
 	})
 	if err != nil {
 		return PreparedTransaction{}, err
 	}
-	return prepared, nil
-}
-
-func lockAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
-	type accountRow struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
-	var rows []accountRow
-	// On Bitcoin the principal and the fee are the same asset, so this is
-	// normally one row. The shape is kept identical to the other chains so the
-	// accounting reads the same everywhere rather than being a special case.
-	assetIDs := []uuid.UUID{execution.Lease.ChainAssetID}
-	if execution.NativeChainAssetID != execution.Lease.ChainAssetID {
-		assetIDs = append(assetIDs, execution.NativeChainAssetID)
-	}
-	if err := tx.Raw(`
-		SELECT id, chain_asset_id
-		  FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id IN ?
-		   AND status = 'active' AND status_reason_code IS NULL
-		 ORDER BY id
-		 FOR UPDATE
-	`, execution.Lease.ProjectID, execution.Lease.BlockchainID, assetIDs).
-		Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("lock Bitcoin project asset accounts: %w", err)
-	}
-	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
-	for _, row := range rows {
-		accounts[row.ChainAssetID] = row.ID
-	}
-	return accounts, nil
-}
-
-// insertLedgerHold reserves against the PROJECT's balance. It is a different hold
-// from the UTXO reservation: one says which coins are committed on chain, this
-// says how much of the project's recorded balance is spoken for.
-func insertLedgerHold(
-	tx *gorm.DB,
-	id uuid.UUID,
-	execution Execution,
-	accountID uuid.UUID,
-	purpose string,
-	assetID uuid.UUID,
-	amount ledger.ExactAmount,
-) error {
-	result := tx.Exec(`
-		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, project_id,
-			blockchain_id, chain_asset_id, purpose, generation,
-			amount, raw_amount, status, withdrawal_fencing_token,
-			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, accountID, execution.Lease.ProjectID,
-		execution.Lease.BlockchainID, assetID, purpose, execution.Lease.AttemptCount,
-		amount.String(), amount.String(), execution.Lease.FencingToken,
-		uuid.New(), execution.Lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("persist Bitcoin %s reservation: %w", purpose, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return fmt.Errorf("persist Bitcoin %s reservation: no row inserted", purpose)
-	}
-	return nil
-}
-
-// releasePriorLedgerHolds clears any active hold left by an earlier attempt. On
-// a first attempt it matches nothing, which is why it is unconditional.
-func releasePriorLedgerHolds(tx *gorm.DB, execution Execution) error {
-	return tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released',
-		       release_reason_code = 'resigned_over_the_same_coins',
-		       released_by = ?, terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, execution.Lease.Owner, execution.Lease.WithdrawalID).Error
-}
-
-func insertSignedIntent(
-	tx *gorm.DB,
-	prepared PreparedTransaction,
-	execution Execution,
-	signed SignedTransaction,
-	signedAt time.Time,
-) error {
-	identity, err := json.Marshal(map[string]any{
-		"kind":           "bitcoin_raw_transaction",
-		"reservation_id": prepared.CoinReservationID.String(),
-		"vsize":          signed.VSize,
-	})
-	if err != nil {
-		return errors.New("encode signed Bitcoin protocol identity")
-	}
-	digest := sha256.Sum256(signed.Wire)
-	result := tx.Exec(`
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
-			signing_generation, withdrawal_fencing_token, protocol,
-			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
-			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'bitcoin', ?::jsonb, ?, ?, ?,
-			?, ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
-		execution.Lease.ChainAssetID, execution.Lease.AttemptCount,
-		execution.Lease.FencingToken, string(identity), signed.TxID,
-		signed.Wire, digest[:], serializer,
-		"local-chain-signer-binding-v1:"+execution.Lease.BlockchainID.String(),
-		signerKeyVersion, execution.Lease.Owner, signedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist signed Bitcoin intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist signed Bitcoin intent: no row inserted")
-	}
-	return nil
+	return PreparedTransaction{
+		Prepared: prepared, CoinReservationID: reservation.ID,
+		TxID: signed.TxID, FeeSat: reservation.FeeSat,
+	}, nil
 }
 
 // insertBitcoinIntent writes the sidecar that binds the signed transaction to the
@@ -356,7 +215,7 @@ func insertSignedIntent(
 // is refused here rather than broadcast.
 func insertBitcoinIntent(
 	tx *gorm.DB,
-	prepared PreparedTransaction,
+	prepared outbound.Prepared,
 	execution Execution,
 	reservation *bitcoinutxo.Reservation,
 	signed SignedTransaction,
@@ -386,48 +245,6 @@ func insertBitcoinIntent(
 		return errors.New("persist Bitcoin transaction intent: no row inserted")
 	}
 	return nil
-}
-
-// insertBroadcastAttempt opens the send record for this signing.
-//
-// The attempt number is 1 and stays 1: migration 12 requires an attempt to carry
-// its intent's fencing token, and a re-claim increments that — so every signing
-// generation gets its own intent and its own single attempt. Re-sending the
-// bytes of an earlier one is RecoverStrandedSend's job, and it completes the
-// attempt that already exists rather than opening a second.
-func insertBroadcastAttempt(
-	tx *gorm.DB,
-	prepared PreparedTransaction,
-	execution Execution,
-	providerID string,
-	startedAt time.Time,
-) error {
-	result := tx.Exec(`
-		INSERT INTO outbound_broadcast_attempts (
-			id, attempt_token, signed_transaction_intent_id, withdrawal_id,
-			blockchain_id, withdrawal_fencing_token, attempt_number,
-			provider, status, safe_context, worker_id, started_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'started',
-			'{"exact_persisted_bytes":true,"phase":"initial_send"}'::jsonb, ?, ?)
-	`, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
-		prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID, execution.Lease.FencingToken,
-		providerID, execution.Lease.Owner, startedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist Bitcoin broadcast attempt: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist Bitcoin broadcast attempt: no row inserted")
-	}
-	return nil
-}
-
-func databaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	return now.UTC(), nil
 }
 
 // satoshisFromAtomic converts the durable atomic-integer string into an int64.

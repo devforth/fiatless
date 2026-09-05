@@ -2,9 +2,7 @@ package xrploutbound
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -30,7 +29,7 @@ import (
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context, lease Lease, signer Signer, request SigningRequest,
 ) (PreparedTransaction, error) {
-	if s == nil || s.db == nil || ctx == nil || signer == nil {
+	if s == nil || s.lane == nil || ctx == nil || signer == nil {
 		return PreparedTransaction{}, ErrInvalidStore
 	}
 	if request.LedgerWindow == 0 || request.LedgerWindow > maxLedgerWindow {
@@ -46,51 +45,64 @@ func (s *Store) PrepareSignedTransaction(
 			"%w: account state is incomplete", ErrInvalidStore)
 	}
 
-	var prepared PreparedTransaction
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// FIRST, before any row lock, so every signing on this account queues in
-		// one order and no pair of them can deadlock against each other.
-		if err := lockSequenceLane(tx, lease.BlockchainID, signer.Address()); err != nil {
-			return err
-		}
+	var (
+		sequence   uint32
+		lastLedger uint32
+		blob       string
+	)
+	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
+		// FIRST, before any row lock, so every signing on this account queues
+		// in one order and no pair of them can deadlock against each other.
+		Before: func(tx *gorm.DB) error {
+			return lockSequenceLane(tx, lease.BlockchainID, signer.Address())
+		},
+		ReleasePriorHoldsReason: "resigned_at_the_same_account_sequence",
+		ProviderID:              request.ProviderID,
+	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
 		execution, err := loadExecution(tx, lease)
 		if err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
 		// Compared EXACTLY. XRPL classic addresses are base58 and case
 		// significant, so folding either side would produce a string no valid
 		// address equals and the mismatch would go unnoticed until signing.
 		if signer.Address() != execution.SourceAddress {
-			return fmt.Errorf(
+			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer %q is not the network's bound signer %q",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
 		}
 		// BEFORE the key is touched. Migration 94's insert trigger refuses the
 		// same conditions and is what makes them unskippable, but by then the
-		// signature already exists in this process's memory and the operator gets
-		// a constraint violation instead of "provision a trust line". This is the
-		// same predicate, asked early, for the message.
+		// signature already exists in this process's memory and the operator
+		// gets a constraint violation instead of "provision a trust line". This
+		// is the same predicate, asked early, for the message.
 		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
-		accounts, err := lockAccounts(tx, execution)
+		accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
 		if err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
-		principalAccount, ok := accounts[execution.Lease.ChainAssetID]
-		if !ok {
-			return errors.New("active project principal asset account is unavailable")
+		principal, err := ledger.ParseExactAmount(execution.Amount)
+		if err != nil {
+			return outbound.Signed{}, errors.New("invalid durable XRPL withdrawal principal")
 		}
-		feeAccount, ok := accounts[execution.NativeChainAssetID]
-		if !ok {
-			return errors.New("active project native fee account is unavailable")
+		fee, err := ledger.ExactAmountFromAtomic(
+			big.NewInt(request.FeeDrops), uint32(execution.NativeDecimals))
+		if err != nil || fee.IsZero() {
+			return outbound.Signed{}, errors.New("invalid durable XRPL network fee")
+		}
+		principalHold, feeHold, err := outbound.HoldsFor(
+			accounts, lease, principal, execution.NativeChainAssetID, fee)
+		if err != nil {
+			return outbound.Signed{}, err
 		}
 
-		sequence, err := allocateAccountSequence(tx, execution, request.Account.Sequence)
+		sequence, err = allocateAccountSequence(tx, execution, request.Account.Sequence)
 		if err != nil {
-			return err
+			return outbound.Signed{}, err
 		}
-		lastLedger := request.Account.ValidatedLedger + request.LedgerWindow
+		lastLedger = request.Account.ValidatedLedger + request.LedgerWindow
 		payment := map[string]any{
 			"TransactionType":    "Payment",
 			"Account":            execution.SourceAddress,
@@ -104,68 +116,41 @@ func (s *Store) PrepareSignedTransaction(
 			payment["DestinationTag"] = *execution.DestinationTag
 		}
 
-		blob, hash, err := signer.Sign(payment)
+		var hash string
+		blob, hash, err = signer.Sign(payment)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
+			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
 		if blob == "" || hash == "" {
-			return fmt.Errorf("%w: signer returned no blob or hash", ErrSigningFailed)
+			return outbound.Signed{}, fmt.Errorf("%w: signer returned no blob or hash", ErrSigningFailed)
 		}
-		txHash := NormalizeHash(hash)
-
-		now, err := databaseTime(tx)
+		// The blob is hex on the wire; the durable bytes are its decoding, so a
+		// rebroadcast re-encodes exactly what was signed rather than a
+		// re-rendering.
+		raw, err := hex.DecodeString(blob)
 		if err != nil {
-			return err
+			return outbound.Signed{}, fmt.Errorf("%w: signer returned a non-hex blob: %v", ErrSigningFailed, err)
 		}
-		principal, err := ledger.ParseExactAmount(execution.Amount)
-		if err != nil {
-			return errors.New("invalid durable XRPL withdrawal principal")
-		}
-		fee, err := ledger.ExactAmountFromAtomic(
-			big.NewInt(request.FeeDrops), uint32(execution.NativeDecimals))
-		if err != nil || fee.IsZero() {
-			return errors.New("invalid durable XRPL network fee")
-		}
-
-		prepared = PreparedTransaction{
-			WithdrawalID:              execution.Lease.WithdrawalID,
-			WithdrawalFencingToken:    execution.Lease.FencingToken,
-			SignedTransactionIntentID: uuid.New(),
-			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
-			PrincipalReservationID: uuid.New(), FeeReservationID: uuid.New(),
-			TxHash: txHash, AccountSequence: sequence,
-			LastLedgerSequence: lastLedger, FeeDrops: request.FeeDrops,
-			blob: blob,
-		}
-
-		// Release the previous attempt's ledger holds before taking this one's.
-		// uq_withdrawal_reservations_active permits one active hold per purpose,
-		// and a retry legitimately holds a different fee. Releasing and re-taking
-		// inside this transaction means the balance is never actually spendable
-		// to anyone else in between.
-		if err := releasePriorLedgerHolds(tx, execution); err != nil {
-			return err
-		}
-		if err := insertLedgerHold(tx, prepared.PrincipalReservationID, execution,
-			principalAccount, "principal", execution.Lease.ChainAssetID, principal); err != nil {
-			return err
-		}
-		if err := insertLedgerHold(tx, prepared.FeeReservationID, execution,
-			feeAccount, "network_fee", execution.NativeChainAssetID, fee); err != nil {
-			return err
-		}
-		if err := insertSignedIntent(tx, prepared, execution, blob, now); err != nil {
-			return err
-		}
-		if err := insertXRPLIntent(tx, prepared, execution, request); err != nil {
-			return err
-		}
-		return insertBroadcastAttempt(tx, prepared, execution, request.ProviderID, now)
+		return outbound.Signed{
+			Wire: raw, TxHash: NormalizeHash(hash),
+			Identity: map[string]any{
+				"kind":                 "xrpl_payment",
+				"account_sequence":     sequence,
+				"last_ledger_sequence": lastLedger,
+			},
+			Principal: principalHold, Fee: feeHold,
+			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
+				return insertXRPLIntent(tx, prepared, execution, request, sequence, lastLedger)
+			},
+		}, nil
 	})
 	if err != nil {
 		return PreparedTransaction{}, err
 	}
-	return prepared, nil
+	return PreparedTransaction{
+		Prepared: prepared, AccountSequence: sequence, LastLedgerSequence: lastLedger,
+		FeeDrops: request.FeeDrops, blob: blob,
+	}, nil
 }
 
 // paymentAmount renders the Payment's Amount field in the shape the asset
@@ -326,122 +311,12 @@ func allocateAccountSequence(
 	return uint32(row.Sequence), nil
 }
 
-func lockAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
-	type accountRow struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
-	var rows []accountRow
-	// On XRPL the principal and the fee are the same asset, so this is normally
-	// one row. The shape matches the other chains so the accounting reads the
-	// same everywhere rather than being a special case.
-	assetIDs := []uuid.UUID{execution.Lease.ChainAssetID}
-	if execution.NativeChainAssetID != execution.Lease.ChainAssetID {
-		assetIDs = append(assetIDs, execution.NativeChainAssetID)
-	}
-	if err := tx.Raw(`
-		SELECT id, chain_asset_id
-		  FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id IN ?
-		   AND status = 'active' AND status_reason_code IS NULL
-		 ORDER BY id
-		 FOR UPDATE
-	`, execution.Lease.ProjectID, execution.Lease.BlockchainID, assetIDs).
-		Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("lock XRPL project asset accounts: %w", err)
-	}
-	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
-	for _, row := range rows {
-		accounts[row.ChainAssetID] = row.ID
-	}
-	return accounts, nil
-}
-
-// releasePriorLedgerHolds clears any hold left by an earlier attempt. On a first
-// attempt it matches nothing, which is why it is unconditional.
-func releasePriorLedgerHolds(tx *gorm.DB, execution Execution) error {
-	return tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released',
-		       release_reason_code = 'resigned_at_the_same_account_sequence',
-		       released_by = ?, terminal_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, execution.Lease.Owner, execution.Lease.WithdrawalID).Error
-}
-
-func insertLedgerHold(
-	tx *gorm.DB, id uuid.UUID, execution Execution, accountID uuid.UUID,
-	purpose string, assetID uuid.UUID, amount ledger.ExactAmount,
-) error {
-	result := tx.Exec(`
-		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, project_id,
-			blockchain_id, chain_asset_id, purpose, generation,
-			amount, raw_amount, status, withdrawal_fencing_token,
-			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, accountID, execution.Lease.ProjectID,
-		execution.Lease.BlockchainID, assetID, purpose, execution.Lease.AttemptCount,
-		amount.String(), amount.String(), execution.Lease.FencingToken,
-		uuid.New(), execution.Lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("persist XRPL %s reservation: %w", purpose, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return fmt.Errorf("persist XRPL %s reservation: no row inserted", purpose)
-	}
-	return nil
-}
-
-func insertSignedIntent(
-	tx *gorm.DB, prepared PreparedTransaction, execution Execution,
-	blob string, signedAt time.Time,
-) error {
-	identity, err := json.Marshal(map[string]any{
-		"kind":                 "xrpl_payment",
-		"account_sequence":     prepared.AccountSequence,
-		"last_ledger_sequence": prepared.LastLedgerSequence,
-	})
-	if err != nil {
-		return errors.New("encode signed XRPL protocol identity")
-	}
-	// The blob is hex on the wire; the durable bytes are its decoding, so a
-	// rebroadcast re-encodes exactly what was signed rather than a re-rendering.
-	raw, err := hex.DecodeString(blob)
-	if err != nil {
-		return fmt.Errorf("%w: signer returned a non-hex blob: %v", ErrSigningFailed, err)
-	}
-	digest := sha256.Sum256(raw)
-	result := tx.Exec(`
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
-			signing_generation, withdrawal_fencing_token, protocol,
-			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
-			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'xrpl', ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
-		execution.Lease.ChainAssetID, execution.Lease.AttemptCount,
-		execution.Lease.FencingToken, string(identity), prepared.TxHash,
-		raw, digest[:], serializer,
-		"local-chain-signer-binding-v1:"+execution.Lease.BlockchainID.String(),
-		signerKeyVersion, execution.Lease.Owner, signedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist signed XRPL intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist signed XRPL intent: no row inserted")
-	}
-	return nil
-}
-
 // insertXRPLIntent writes the sidecar migration 44 enforces the single-send rule
 // against: a second intent is admitted only when it reuses the sequence, or when
 // the previous one's ledger window has closed.
 func insertXRPLIntent(
-	tx *gorm.DB, prepared PreparedTransaction, execution Execution, request SigningRequest,
+	tx *gorm.DB, prepared outbound.Prepared, execution Execution, request SigningRequest,
+	sequence, lastLedger uint32,
 ) error {
 	var tag any
 	if execution.DestinationTag != nil {
@@ -466,39 +341,14 @@ func insertXRPLIntent(
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
 		execution.Lease.ProjectID, execution.Lease.BlockchainID,
-		prepared.AccountSequence, prepared.LastLedgerSequence,
-		request.Account.ValidatedLedger,
+		sequence, lastLedger, request.Account.ValidatedLedger,
 		execution.SourceAddress, execution.DestinationAddress, tag,
-		drops, currency, issuer, value, prepared.FeeDrops)
+		drops, currency, issuer, value, request.FeeDrops)
 	if result.Error != nil {
 		return fmt.Errorf("persist XRPL transaction intent: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return errors.New("persist XRPL transaction intent: no row inserted")
-	}
-	return nil
-}
-
-func insertBroadcastAttempt(
-	tx *gorm.DB, prepared PreparedTransaction, execution Execution,
-	providerID string, startedAt time.Time,
-) error {
-	result := tx.Exec(`
-		INSERT INTO outbound_broadcast_attempts (
-			id, attempt_token, signed_transaction_intent_id, withdrawal_id,
-			blockchain_id, withdrawal_fencing_token, attempt_number,
-			provider, status, safe_context, worker_id, started_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'started',
-			'{"exact_persisted_bytes":true,"phase":"initial_send"}'::jsonb, ?, ?)
-	`, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
-		prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID, execution.Lease.FencingToken,
-		providerID, execution.Lease.Owner, startedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist XRPL broadcast attempt: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist XRPL broadcast attempt: no row inserted")
 	}
 	return nil
 }

@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	"fiatless/internal/outbound"
 )
 
 // The one JSON-RPC error code from sendrawtransaction that is not a refusal.
@@ -44,22 +45,22 @@ import (
 const rpcVerifyAlreadyInUTXOSet = -27
 
 // SendOutcome is what a broadcast attempt established.
-type SendOutcome string
+type SendOutcome = outbound.SendOutcome
 
 const (
 	// SendAccepted means a node acknowledged the transaction, or told us it
 	// already had it.
-	SendAccepted SendOutcome = "accepted"
+	SendAccepted = outbound.SendAccepted
 	// SendRejected means the node stated a decision to refuse. Only this permits
 	// the withdrawal to be retried.
-	SendRejected SendOutcome = "rejected"
+	SendRejected = outbound.SendRejected
 	// SendAmbiguous means the outcome is unknown: the request failed before an
 	// answer came back, so the transaction may or may not be propagating.
 	//
 	// It is deliberately NOT resolved here. On Bitcoin an unknown send can only
 	// be settled by observation — the transaction appearing on chain, or its
 	// inputs being spent by something else — because nothing about it expires.
-	SendAmbiguous SendOutcome = "ambiguous"
+	SendAmbiguous = outbound.SendAmbiguous
 )
 
 // Caller is the slice of the node client this lane needs.

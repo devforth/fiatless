@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/outbound"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -13,12 +15,12 @@ import (
 // bytes. Ambiguous is not a failure: it means the outcome is unknown, and on
 // Tron an unknown outcome becomes knowable once the transaction's expiration
 // passes.
-type SendOutcome string
+type SendOutcome = outbound.SendOutcome
 
 const (
-	SendAccepted  SendOutcome = "accepted"
-	SendRejected  SendOutcome = "rejected"
-	SendAmbiguous SendOutcome = "ambiguous"
+	SendAccepted  = outbound.SendAccepted
+	SendRejected  = outbound.SendRejected
+	SendAmbiguous = outbound.SendAmbiguous
 )
 
 // Broadcast sends the exact persisted bytes and records the outcome against the
@@ -27,75 +29,25 @@ const (
 //
 // A send whose transport fails after the request left this process is recorded
 // ambiguous rather than rejected. Calling it rejected would be a claim this
-// code cannot support, and acting on it would risk a second transfer.
+// code cannot support, and acting on it would risk a second transfer. A send
+// that was not accepted leaves the withdrawal in `signing`, where only the
+// expiry proof may free it.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
 	send func(context.Context, []byte) (SendOutcome, string, error),
 ) (SendOutcome, error) {
-	if s == nil || s.db == nil || ctx == nil || send == nil ||
-		prepared.BroadcastAttemptID == uuid.Nil {
+	if s == nil || s.lane == nil || send == nil {
 		return "", ErrInvalidStore
 	}
-
-	outcome, providerReference, sendErr := send(ctx, prepared.SignedTransactionBytes())
-	if sendErr != nil {
-		outcome = SendAmbiguous
-	}
-	switch outcome {
-	case SendAccepted, SendRejected, SendAmbiguous:
-	default:
-		outcome = SendAmbiguous
-	}
-
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		safeCode := ""
-		switch outcome {
-		case SendRejected:
-			safeCode = "node_rejected"
-		case SendAmbiguous:
-			safeCode = "send_outcome_unknown"
-		}
-		result := tx.Exec(`
-			UPDATE outbound_broadcast_attempts
-			   SET status = ?,
-			       provider_reference = NULLIF(?, ''),
-			       safe_error_code = NULLIF(?, ''),
-			       completed_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND attempt_token = ? AND status = 'started'
-		`, string(outcome), providerReference, safeCode,
-			prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken)
-		if result.Error != nil {
-			return fmt.Errorf("record Tron broadcast outcome: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		if outcome != SendAccepted {
-			return nil
-		}
-		// An accepted send moves the withdrawal out of signing so no second
-		// signing can be claimed for it.
-		moved := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, prepared.TxHash, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
-		if moved.Error != nil {
-			return fmt.Errorf("mark Tron withdrawal broadcast: %w", moved.Error)
-		}
-		if moved.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return outcome, nil
+	return s.lane.Broadcast(ctx, prepared.Prepared, outbound.HoldInSigning, 0,
+		func(ctx context.Context, wire []byte) (SendOutcome, string, error) {
+			outcome, providerReference, err := send(ctx, wire)
+			if err != nil {
+				outcome = SendAmbiguous
+			}
+			return outcome, providerReference, err
+		})
 }
 
 // AdoptedTransaction is one signed Tron transaction found on chain after its
@@ -324,22 +276,40 @@ func (s *Store) resolveDead(
 			TxHash       string    `gorm:"column:tx_hash"`
 			Expiration   time.Time `gorm:"column:expiration"`
 			Fence        int64     `gorm:"column:lease_fencing_token"`
+			Exhausted    bool      `gorm:"column:exhausted"`
 		}
-		// One statement carries the whole proof: the withdrawal is still in
-		// signing, the window has closed, nothing is in flight, and no chain
-		// transaction carries this hash.
+		// One statement carries the whole proof: the window has closed, nothing
+		// is in flight, and no chain transaction carries this hash.
+		//
+		// Three row kinds qualify. A `signing` row is a rejected or unanswered
+		// send. A `broadcast` row is an ACCEPTED send the network then dropped
+		// — forwarded by the node, never included, expired — which nothing else
+		// ever looked at again: settlement needs a confirmed chain transaction
+		// and Claim reads only `queued`, so both holds stayed active forever. A
+		// `queued` row is looked at only once its attempts are spent: the
+		// generic reaper refuses every withdrawal with a signed intent, so an
+		// exhausted row whose last episode was recovered back to the queue
+		// would otherwise sit there, terminal to nobody. And the last predicate
+		// is the schema's, not the chain's: migration 8 admits broadcast ->
+		// queued only on the XRPL absence proof, so a dropped send with attempts
+		// left is not offered a transition that would be refused on every cycle;
+		// it stays parked, holds intact, until the schema learns the Tron proof
+		// (pinned by TestADroppedTronSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue).
 		result := tx.Raw(`
 			SELECT tron_intent.withdrawal_id,
 			       tron_intent.signed_transaction_intent_id AS intent_id,
 			       intent.tx_hash,
 			       tron_intent.expiration,
-			       withdrawal.lease_fencing_token
+			       withdrawal.lease_fencing_token,
+			       (withdrawal.attempt_count >= withdrawal.max_attempts) AS exhausted
 			  FROM tron_transaction_intents AS tron_intent
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.id = tron_intent.signed_transaction_intent_id
 			  JOIN withdrawals AS withdrawal
 			    ON withdrawal.id = tron_intent.withdrawal_id
-			 WHERE withdrawal.status = 'signing'`+selector+`
+			 WHERE withdrawal.status IN ('signing', 'broadcast', 'queued')`+selector+`
+			   AND (withdrawal.status = 'signing' OR
+			        withdrawal.attempt_count >= withdrawal.max_attempts)
 			   AND tron_intent.expiration <= clock_timestamp()
 			   AND NOT EXISTS (
 			       SELECT 1
@@ -380,6 +350,13 @@ func (s *Store) resolveDead(
 		if result.RowsAffected != 1 {
 			return ErrStillLive
 		}
+		dead = DeadTransaction{
+			WithdrawalID: row.WithdrawalID, SignedTransactionIntentID: row.IntentID,
+			TxHash: row.TxHash, Expiration: row.Expiration.UTC(),
+		}
+		if row.Exhausted {
+			return outbound.FailExhausted(tx, row.WithdrawalID, row.Fence, actor)
+		}
 
 		// Releasing the holds is safe only because of the proof above: the
 		// money never left, so the reservation should never have consumed it.
@@ -398,29 +375,8 @@ func (s *Store) resolveDead(
 		if released.RowsAffected == 0 {
 			return ErrStateConflict
 		}
-
-		requeued := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'queued',
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       last_error = 'expired_without_inclusion',
-			       last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, retryDelay.Microseconds(), row.WithdrawalID, row.Fence)
-		if requeued.Error != nil {
-			return fmt.Errorf("requeue expired Tron withdrawal: %w", requeued.Error)
-		}
-		if requeued.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-
-		dead = DeadTransaction{
-			WithdrawalID: row.WithdrawalID, SignedTransactionIntentID: row.IntentID,
-			TxHash: row.TxHash, Expiration: row.Expiration.UTC(),
-		}
-		return nil
+		return outbound.RequeueSigning(
+			tx, row.WithdrawalID, row.Fence, retryDelay, "expired_without_inclusion")
 	})
 	if err != nil {
 		return DeadTransaction{}, err

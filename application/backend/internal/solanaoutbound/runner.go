@@ -7,8 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/outbound"
+
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // Node is the network boundary one withdrawal cycle needs.
@@ -192,45 +193,22 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction.
+// never produced a transaction. It refuses while THIS claim has an intent:
+// requeueing then would let a second signing take a fresh blockhash while the
+// first is still includable — exactly the double-pay this chain has no nonce to
+// prevent — and that case belongs to RecoverExpired's proof.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
-	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil {
+	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
 	if strings.TrimSpace(code) == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Refuse if an intent exists. Requeueing then would let a second signing
-		// take a fresh blockhash while the first transaction is still includable —
-		// exactly the double-pay this chain has no nonce to prevent. Recovery, not
-		// this path, resolves that case.
-		var intents int64
-		if err := tx.Raw(`
-			SELECT count(*) FROM solana_transaction_intents WHERE withdrawal_id = ?
-		`, lease.WithdrawalID).Scan(&intents).Error; err != nil {
-			return fmt.Errorf("count the Solana intents: %w", err)
-		}
-		if intents > 0 {
-			return ErrStillLive
-		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'queued',
-			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       last_error = ?, last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, retryDelay.Microseconds(), code, lease.WithdrawalID, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("release the Solana withdrawal claim: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
-	})
+	err := s.lane.ReleaseUnsignedClaim(ctx, lease, retryDelay, code)
+	if errors.Is(err, outbound.ErrClaimSigned) {
+		return ErrStillLive
+	}
+	return err
 }

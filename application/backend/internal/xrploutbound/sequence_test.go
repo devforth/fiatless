@@ -2,17 +2,22 @@ package xrploutbound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 // signIntentAt writes a signed intent at a sequence the LANE ITSELF would never
-// choose, using the lane's own writers.
+// choose: the rows the lane's prepare writes, without the holds and the attempt
+// around them.
 //
 // The allocator now makes a conflicting sequence unreachable from Go, which is
 // the point of it — but the rule that made it necessary lives in migration 44
@@ -28,23 +33,36 @@ func (f *fixture) signIntentAt(
 		if err != nil {
 			return err
 		}
-		now, err := databaseTime(tx)
+		intentID := uuid.New()
+		raw, err := hex.DecodeString("120000ff")
 		if err != nil {
 			return err
 		}
-		prepared := PreparedTransaction{
-			SignedTransactionIntentID: uuid.New(),
-			TxHash:                    NormalizeHash(fmt.Sprintf("%064x", sequence+900)),
-			AccountSequence:           sequence,
-			LastLedgerSequence:        observedLedger + 20,
-			FeeDrops:                  12,
-		}
-		if err := insertSignedIntent(tx, prepared, execution, "120000ff", now); err != nil {
+		digest := sha256.Sum256(raw)
+		if err := tx.Exec(`
+			INSERT INTO signed_transaction_intents (
+				id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+				signing_generation, withdrawal_fencing_token, protocol,
+				protocol_identity, tx_hash, signed_transaction_bytes,
+				signed_transaction_sha256, serializer, signer_key_reference,
+				signer_key_version, signed_by, signed_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 'xrpl',
+				jsonb_build_object('kind', 'xrpl_payment', 'account_sequence', ?::int,
+				                   'last_ledger_sequence', ?::int),
+				?, ?, ?, 'xrpl-binary-v1', ?, 'local-signer-v1', ?, clock_timestamp())
+		`, intentID, lease.WithdrawalID, lease.ProjectID, lease.BlockchainID,
+			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
+			sequence, observedLedger+20,
+			NormalizeHash(fmt.Sprintf("%064x", sequence+900)), raw, digest[:],
+			"local-chain-signer-binding-v1:"+lease.BlockchainID.String(), lease.Owner,
+		).Error; err != nil {
 			return err
 		}
-		return insertXRPLIntent(tx, prepared, execution, SigningRequest{
-			Account: AccountState{Sequence: sequence, ValidatedLedger: observedLedger},
-		})
+		return insertXRPLIntent(tx, outbound.Prepared{SignedTransactionIntentID: intentID},
+			execution, SigningRequest{
+				Account:  AccountState{Sequence: sequence, ValidatedLedger: observedLedger},
+				FeeDrops: 12,
+			}, sequence, observedLedger+20)
 	})
 }
 

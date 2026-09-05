@@ -2,7 +2,6 @@ package tronoutbound
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -10,43 +9,48 @@ import (
 	"time"
 
 	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrNoWork          = errors.New("no Tron withdrawal is ready")
-	ErrLeaseLost       = errors.New("Tron withdrawal lease was lost")
-	ErrNotAdmitted     = errors.New("Tron withdrawal is not admitted for signing")
-	ErrSigningFailed   = errors.New("Tron withdrawal signing failed")
-	ErrStillLive       = errors.New("Tron transaction can still be included")
-	ErrNothingLanded   = errors.New("no signed Tron transaction has been observed on chain")
-	ErrInvalidStore    = errors.New("invalid Tron outbound store")
-	ErrStateConflict   = errors.New("Tron withdrawal state changed concurrently")
-	signerKeyVersionV1 = "local-signer-v1"
+	ErrNoWork        = outbound.ErrNoWork
+	ErrLeaseLost     = errors.New("Tron withdrawal lease was lost")
+	ErrNotAdmitted   = outbound.ErrNotAdmitted
+	ErrSigningFailed = outbound.ErrSigningFailed
+	ErrStillLive     = errors.New("Tron transaction can still be included")
+	ErrNothingLanded = errors.New("no signed Tron transaction has been observed on chain")
+	ErrInvalidStore  = outbound.ErrInvalidStore
+	ErrStateConflict = outbound.ErrStateConflict
 )
 
-type Store struct{ db *gorm.DB }
+// Store is the Tron withdrawal lane: the shared claim, holds, evidence,
+// broadcast record and settlement live in the lane core; what is Tron's by
+// right — the reference block and expiration a signing commits to, the
+// tron_transaction_intents sidecar and its single-send guard, and the expiry
+// proof — lives here.
+type Store struct {
+	db   *gorm.DB
+	lane *outbound.Store
+}
 
 func NewStore(db *gorm.DB) (*Store, error) {
 	if db == nil {
 		return nil, ErrInvalidStore
 	}
-	return &Store{db: db}, nil
+	lane, err := outbound.NewStore(db, outbound.Lane{
+		Name: "Tron", Namespace: "tron", Protocol: "tron", Serializer: "tron-protobuf-v1",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, lane: lane}, nil
 }
 
 // Lease is one worker's exclusive, fenced claim on a withdrawal.
-type Lease struct {
-	WithdrawalID uuid.UUID
-	ProjectID    uuid.UUID
-	BlockchainID uuid.UUID
-	ChainAssetID uuid.UUID
-	Owner        string
-	FencingToken int64
-	AttemptCount int64
-	ExpiresAt    time.Time
-}
+type Lease = outbound.Lease
 
 // Execution is everything the signing step needs, read under the lease.
 type Execution struct {
@@ -65,24 +69,14 @@ type Execution struct {
 
 // PreparedTransaction is the durable evidence one signing produced.
 type PreparedTransaction struct {
-	WithdrawalID              uuid.UUID
-	WithdrawalFencingToken    int64
-	SignedTransactionIntentID uuid.UUID
-	BroadcastAttemptID        uuid.UUID
-	BroadcastAttemptToken     uuid.UUID
-	PrincipalReservationID    uuid.UUID
-	FeeReservationID          uuid.UUID
-	TxHash                    string
-	Expiration                time.Time
-	signedBytes               []byte
+	outbound.Prepared
+	Expiration time.Time
 }
 
 // SignedTransactionBytes returns the exact bytes to broadcast. A rebroadcast
 // must send these unchanged: re-signing would produce a different transaction
 // that could be included alongside this one.
-func (p PreparedTransaction) SignedTransactionBytes() []byte {
-	return append([]byte(nil), p.signedBytes...)
-}
+func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
 // ReferenceBlock is the node-observed block a signing commits to.
 type ReferenceBlock struct {
@@ -112,79 +106,22 @@ func (s *Store) Claim(
 	networkIDs []uuid.UUID,
 	leaseDuration time.Duration,
 ) (*Execution, error) {
-	if s == nil || s.db == nil || ctx == nil || owner == "" ||
-		len(networkIDs) == 0 || leaseDuration <= 0 {
+	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
-	leaseMicros := leaseDuration.Microseconds()
-
-	var execution *Execution
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var claimed struct {
-			WithdrawalID uuid.UUID `gorm:"column:id"`
-			ProjectID    uuid.UUID `gorm:"column:project_id"`
-			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-			Fence        int64     `gorm:"column:lease_fencing_token"`
-			Attempts     int64     `gorm:"column:attempt_count"`
-			ExpiresAt    time.Time `gorm:"column:lease_expires_at"`
-		}
-		result := tx.Raw(`
-			UPDATE withdrawals AS target
-			   SET status = 'signing',
-			       -- next_attempt_at belongs to the queued state only; the
-			       -- table's own CHECK requires it cleared on the way out.
-			       next_attempt_at = NULL,
-			       lease_owner = ?,
-			       lease_acquired_at = clock_timestamp(),
-			       lease_expires_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_fencing_token = target.lease_fencing_token + 1,
-			       attempt_count = target.attempt_count + 1,
-			       last_attempt_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE target.id = (
-			       SELECT candidate.id
-			         FROM withdrawals AS candidate
-			         JOIN chain_runtime_identities AS runtime
-			           ON runtime.blockchain_id = candidate.blockchain_id
-			          AND runtime.namespace = 'tron'
-			          AND runtime.activated_at <= clock_timestamp()
-			        WHERE candidate.blockchain_id IN ?
-			          AND candidate.status = 'queued'
-			          AND (candidate.next_attempt_at IS NULL OR
-			               candidate.next_attempt_at <= clock_timestamp())
-			          AND candidate.attempt_count < candidate.max_attempts
-			        ORDER BY candidate.created_at, candidate.id
-			        FOR UPDATE SKIP LOCKED
-			        LIMIT 1
-			 )
-			RETURNING target.id, target.project_id, target.blockchain_id,
-			          target.chain_asset_id, target.lease_fencing_token,
-			          target.attempt_count, target.lease_expires_at
-		`, owner, leaseMicros, networkIDs).Scan(&claimed)
-		if result.Error != nil {
-			return fmt.Errorf("claim Tron withdrawal: %w", result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return ErrNoWork
-		}
-		lease := Lease{
-			WithdrawalID: claimed.WithdrawalID, ProjectID: claimed.ProjectID,
-			BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
-			Owner: owner, FencingToken: claimed.Fence,
-			AttemptCount: claimed.Attempts, ExpiresAt: claimed.ExpiresAt.UTC(),
-		}
-		loaded, err := loadExecution(tx, lease)
-		if err != nil {
-			return err
-		}
-		execution = &loaded
-		return nil
-	})
-	if err != nil {
+	var execution Execution
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{},
+		func(tx *gorm.DB, lease Lease) error {
+			loaded, err := loadExecution(tx, lease)
+			if err != nil {
+				return err
+			}
+			execution = loaded
+			return nil
+		}); err != nil {
 		return nil, err
 	}
-	return execution, nil
+	return &execution, nil
 }
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
@@ -274,7 +211,7 @@ func (s *Store) PrepareSignedTransaction(
 	signer Signer,
 	request SigningRequest,
 ) (PreparedTransaction, error) {
-	if s == nil || s.db == nil || ctx == nil || signer == nil {
+	if s == nil || s.lane == nil || ctx == nil || signer == nil {
 		return PreparedTransaction{}, ErrInvalidStore
 	}
 	if request.ExpirationAfter <= 0 || request.ExpirationAfter > maxExpirationWindow {
@@ -287,185 +224,66 @@ func (s *Store) PrepareSignedTransaction(
 			"%w: a positive maximum fee is required", ErrInvalidRequest)
 	}
 
-	var prepared PreparedTransaction
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		execution, err := loadExecution(tx, lease)
-		if err != nil {
-			return err
-		}
-		principal, err := ledger.ParseExactAmount(execution.Amount)
-		if err != nil {
-			return errors.New("invalid durable Tron withdrawal principal")
-		}
-		maximumFee, err := ledger.ExactAmountFromAtomic(
-			request.MaximumFeeSun, execution.NativeDecimals)
-		if err != nil || maximumFee.IsZero() {
-			return errors.New("invalid durable Tron maximum fee")
-		}
-		accounts, err := lockAccounts(tx, execution)
-		if err != nil {
-			return err
-		}
-		principalAccount, ok := accounts[execution.Lease.ChainAssetID]
-		if !ok {
-			return errors.New("active project principal asset account is unavailable")
-		}
-		feeAccount, ok := accounts[execution.NativeChainAssetID]
-		if !ok {
-			return errors.New("active project native fee account is unavailable")
-		}
-
-		now, err := databaseTime(tx)
-		if err != nil {
-			return err
-		}
-		amount, ok := new(big.Int).SetString(execution.AmountAtomic, 10)
-		if !ok {
-			return errors.New("invalid durable Tron atomic amount")
-		}
-		signingRequest := Request{
-			RefBlockNumber: request.Reference.Number, RefBlockID: request.Reference.ID,
-			Timestamp: now, Expiration: now.Add(request.ExpirationAfter),
-			From: execution.SourceAddress, To: execution.DestinationAddress,
-			AmountSun: amount,
-		}
-		if execution.AssetStandard == "tron_trc20" {
-			signingRequest.Contract = execution.ContractAddress
-			signingRequest.FeeLimitSun = request.FeeLimitSun
-		}
-		signed, err := BuildSignedTransaction(signer, signingRequest)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
-		}
-
-		prepared = PreparedTransaction{
-			WithdrawalID: lease.WithdrawalID, WithdrawalFencingToken: lease.FencingToken,
-			SignedTransactionIntentID: uuid.New(),
-			BroadcastAttemptID:        uuid.New(), BroadcastAttemptToken: uuid.New(),
-			PrincipalReservationID: uuid.New(), FeeReservationID: uuid.New(),
-			TxHash: signed.TxHash(), Expiration: signed.Parameters().Expiration,
-			signedBytes: signed.WireBytes(),
-		}
-
-		if err := insertReservation(tx, prepared.PrincipalReservationID, execution,
-			principalAccount, "principal", execution.Lease.ChainAssetID, principal); err != nil {
-			return err
-		}
-		if err := insertReservation(tx, prepared.FeeReservationID, execution,
-			feeAccount, "network_fee", execution.NativeChainAssetID, maximumFee); err != nil {
-			return err
-		}
-		if err := insertSignedIntent(tx, prepared, execution, signed, now); err != nil {
-			return err
-		}
-		if err := insertTronIntent(tx, prepared, execution, signed); err != nil {
-			return err
-		}
-		return insertBroadcastAttempt(tx, prepared, execution, request.ProviderID, now)
-	})
+	var signed SignedTransaction
+	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{ProviderID: request.ProviderID},
+		func(tx *gorm.DB, now time.Time) (outbound.Signed, error) {
+			execution, err := loadExecution(tx, lease)
+			if err != nil {
+				return outbound.Signed{}, err
+			}
+			principal, err := ledger.ParseExactAmount(execution.Amount)
+			if err != nil {
+				return outbound.Signed{}, errors.New("invalid durable Tron withdrawal principal")
+			}
+			maximumFee, err := ledger.ExactAmountFromAtomic(
+				request.MaximumFeeSun, execution.NativeDecimals)
+			if err != nil || maximumFee.IsZero() {
+				return outbound.Signed{}, errors.New("invalid durable Tron maximum fee")
+			}
+			accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
+			if err != nil {
+				return outbound.Signed{}, err
+			}
+			principalHold, feeHold, err := outbound.HoldsFor(
+				accounts, lease, principal, execution.NativeChainAssetID, maximumFee)
+			if err != nil {
+				return outbound.Signed{}, err
+			}
+			amount, ok := new(big.Int).SetString(execution.AmountAtomic, 10)
+			if !ok {
+				return outbound.Signed{}, errors.New("invalid durable Tron atomic amount")
+			}
+			signingRequest := Request{
+				RefBlockNumber: request.Reference.Number, RefBlockID: request.Reference.ID,
+				Timestamp: now, Expiration: now.Add(request.ExpirationAfter),
+				From: execution.SourceAddress, To: execution.DestinationAddress,
+				AmountSun: amount,
+			}
+			if execution.AssetStandard == "tron_trc20" {
+				signingRequest.Contract = execution.ContractAddress
+				signingRequest.FeeLimitSun = request.FeeLimitSun
+			}
+			signed, err = BuildSignedTransaction(signer, signingRequest)
+			if err != nil {
+				return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
+			}
+			return outbound.Signed{
+				Wire: signed.WireBytes(), TxHash: signed.TxHash(), Identity: signed.ProtocolIdentity(),
+				Principal: principalHold, Fee: feeHold,
+				Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
+					return insertTronIntent(tx, prepared, execution, signed)
+				},
+			}, nil
+		})
 	if err != nil {
 		return PreparedTransaction{}, err
 	}
-	return prepared, nil
-}
-
-func lockAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
-	type accountRow struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
-	var rows []accountRow
-	assetIDs := []uuid.UUID{execution.Lease.ChainAssetID}
-	if execution.NativeChainAssetID != execution.Lease.ChainAssetID {
-		assetIDs = append(assetIDs, execution.NativeChainAssetID)
-	}
-	if err := tx.Raw(`
-		SELECT id, chain_asset_id
-		  FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id IN ?
-		   AND status = 'active' AND status_reason_code IS NULL
-		 ORDER BY id
-		 FOR UPDATE
-	`, execution.Lease.ProjectID, execution.Lease.BlockchainID, assetIDs).
-		Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("lock Tron project asset accounts: %w", err)
-	}
-	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
-	for _, row := range rows {
-		accounts[row.ChainAssetID] = row.ID
-	}
-	return accounts, nil
-}
-
-func insertReservation(
-	tx *gorm.DB,
-	id uuid.UUID,
-	execution Execution,
-	accountID uuid.UUID,
-	purpose string,
-	assetID uuid.UUID,
-	amount ledger.ExactAmount,
-) error {
-	result := tx.Exec(`
-		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, project_id,
-			blockchain_id, chain_asset_id, purpose, generation,
-			amount, raw_amount, status, withdrawal_fencing_token,
-			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, accountID, execution.Lease.ProjectID,
-		execution.Lease.BlockchainID, assetID, purpose, execution.Lease.AttemptCount,
-		amount.String(), amount.String(), execution.Lease.FencingToken,
-		uuid.New(), execution.Lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("persist Tron %s reservation: %w", purpose, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return fmt.Errorf("persist Tron %s reservation: no row inserted", purpose)
-	}
-	return nil
-}
-
-func insertSignedIntent(
-	tx *gorm.DB,
-	prepared PreparedTransaction,
-	execution Execution,
-	signed SignedTransaction,
-	signedAt time.Time,
-) error {
-	identity, err := json.Marshal(signed.ProtocolIdentity())
-	if err != nil {
-		return errors.New("encode signed Tron protocol identity")
-	}
-	digest := signed.SHA256()
-	result := tx.Exec(`
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
-			signing_generation, withdrawal_fencing_token, protocol,
-			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, serializer, signer_key_reference,
-			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'tron', ?::jsonb, ?, ?, ?,
-			'tron-protobuf-v1', ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
-		execution.Lease.ChainAssetID, execution.Lease.AttemptCount,
-		execution.Lease.FencingToken, string(identity), signed.TxHash(),
-		signed.WireBytes(), digest[:],
-		"local-chain-signer-binding-v1:"+execution.Lease.BlockchainID.String(),
-		signerKeyVersionV1, execution.Lease.Owner, signedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist signed Tron intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist signed Tron intent: no row inserted")
-	}
-	return nil
+	return PreparedTransaction{Prepared: prepared, Expiration: signed.Parameters().Expiration}, nil
 }
 
 func insertTronIntent(
 	tx *gorm.DB,
-	prepared PreparedTransaction,
+	prepared outbound.Prepared,
 	execution Execution,
 	signed SignedTransaction,
 ) error {
@@ -492,93 +310,22 @@ func insertTronIntent(
 	return nil
 }
 
-func insertBroadcastAttempt(
-	tx *gorm.DB,
-	prepared PreparedTransaction,
-	execution Execution,
-	providerID string,
-	startedAt time.Time,
-) error {
-	result := tx.Exec(`
-		INSERT INTO outbound_broadcast_attempts (
-			id, attempt_token, signed_transaction_intent_id, withdrawal_id,
-			blockchain_id, withdrawal_fencing_token, attempt_number,
-			provider, status, safe_context, worker_id, started_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'started',
-			'{"exact_persisted_bytes":true,"phase":"initial_send"}'::jsonb, ?, ?)
-	`, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
-		prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID, execution.Lease.FencingToken,
-		providerID, execution.Lease.Owner, startedAt)
-	if result.Error != nil {
-		return fmt.Errorf("persist Tron broadcast attempt: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist Tron broadcast attempt: no row inserted")
-	}
-	return nil
-}
-
-func databaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	return now.UTC(), nil
-}
-
 // ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
-// produced no signed transaction, recording why in a safe code.
-//
-// It refuses while THIS claim has an intent. PrepareSignedTransaction commits
-// the intent, both holds and the started attempt together, so an error after
-// that commit (an acknowledgement lost on the wire) means a transaction may be
-// includable and money is held against it. Requeueing then would let a second
-// signing run alongside the first on a chain with no nonce, and would move the
-// row out of the one state where the expiry proof — which owns releasing those
-// holds — can find it. That case belongs to the recovery loop.
-//
-// The check is scoped to the lease's fence, not the withdrawal. An earlier
-// episode's intent is already resolved (that is how the row got back to
-// `queued`), and counting it would strand every withdrawal whose retry hit an
-// outage: refused here, and unresolvable by recovery, whose release of the
-// holds keys on the current fence and would find none.
+// produced no signed transaction, recording why in a safe code. It refuses
+// while THIS claim has an intent: that case belongs to the recovery loop's
+// expiry proof, which owns releasing the holds.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
-	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil ||
-		retryDelay < 0 {
+	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
 	if strings.TrimSpace(code) == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var intents int64
-		if err := tx.Raw(`
-			SELECT count(*) FROM signed_transaction_intents
-			 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
-		`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
-			return fmt.Errorf("count this claim's signed Tron intents: %w", err)
-		}
-		if intents > 0 {
-			return ErrStillLive
-		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'queued',
-			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       last_error = ?, last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, retryDelay.Microseconds(), code, lease.WithdrawalID, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("release the Tron withdrawal claim: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
-	})
+	err := s.lane.ReleaseUnsignedClaim(ctx, lease, retryDelay, code)
+	if errors.Is(err, outbound.ErrClaimSigned) {
+		return ErrStillLive
+	}
+	return err
 }
