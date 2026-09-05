@@ -7,8 +7,6 @@ import type {
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
 import { randomUUID } from "crypto";
 
-const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
-
 // Chains are the logical blockchain families (Tron, Ethereum, …). Their concrete
 // networks are the Blockchains resource, which links back here via chain_id.
 export default {
@@ -67,9 +65,6 @@ export default {
       components: {
         list: {
           file: "@@/IdentityCell.vue",
-          meta: {
-            fiatlessBaseUrl: FIATLESS_BASE_URL,
-          },
         },
       },
     },

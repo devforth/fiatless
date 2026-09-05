@@ -91,7 +91,7 @@ function onChainSelected() {
 
 async function openDialog() {
   try {
-    const res = await fetch('/api/blockchains/evm/available');
+    const res = await fetch('/admin/api/blockchains/evm/available');
     const data = await res.json();
     availableChains.value = data.chains || [];
   } catch (err) {
@@ -122,7 +122,7 @@ async function saveBlockchain() {
   };
 
   try {
-    const res = await fetch('/api/blockchains', {
+    const res = await fetch('/admin/api/blockchains', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'

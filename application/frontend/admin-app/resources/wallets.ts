@@ -14,6 +14,16 @@ export default {
       delete: false,
       create: false,
     },
+    // The show page is otherwise id/address/created_at; the panel is what makes
+    // it a wallet screen. It reads the wallet_asset_balances view over its own
+    // endpoint, so nothing here widens the resource.
+    pageInjections: {
+      show: {
+        bottom: {
+          file: "@@/WalletBalances.vue",
+        },
+      },
+    },
   },
   columns: [
     {

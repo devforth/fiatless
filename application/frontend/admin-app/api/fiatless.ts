@@ -2,8 +2,31 @@ import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { can, roleOf, type AdminAction } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { chainLogoFileName } from "../custom/chainLogo.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
+
+/**
+ * Every console route lives under the admin base URL because AdminForth issues
+ * its session cookie with `Path=/admin` (adminforth/dist/auth.js pins the path
+ * to `config.baseUrl`). A browser therefore never sends that cookie to a route
+ * at the app root, so `admin.express.authorize` sees no token and answers 401
+ * to every same-origin fetch — silently, since an XHR failure looks like an
+ * empty screen. Routes registered under this prefix get the cookie.
+ *
+ * consoleRoutes.test.ts pins the whole class.
+ */
+export const CONSOLE_API_BASE = "/admin/api";
+
+const WALLET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A wallet id is a path segment from the browser and the primary key of a
+ * uuid column: anything else is a bad request, not a database error.
+ */
+export function isWalletId(value: unknown): value is string {
+  return typeof value === "string" && WALLET_ID.test(value);
+}
 
 /**
  * The proxy carries a static service key, so the backend cannot name a person;
@@ -67,7 +90,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
   app.post(
-    "/api/blockchains",
+    `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
       requireAction("blockchains.configure", async (req, res) => {
         const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
@@ -85,7 +108,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   app.get(
-    "/api/blockchains",
+    `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
       requireAction("console.read", async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains", "GET");
@@ -94,13 +117,89 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   app.get(
-    "/api/blockchains/evm/available",
+    `${CONSOLE_API_BASE}/blockchains/evm/available`,
     admin.express.authorize(
       requireAction("console.read", async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains/evm/available", "GET");
       }),
     ),
   );
+
+  // Logos come through the console so the browser only ever fetches from its
+  // own origin. Authorized like every other route here: the handler carries
+  // the backend service key, and an unauthenticated hole in a proxy is worth
+  // more to an attacker than the coin logo it serves. The cookie rides along
+  // on an <img> because the route is same-origin and under the cookie's path.
+  app.get(
+    `${CONSOLE_API_BASE}/chain-logo/:file`,
+    admin.express.authorize(
+      requireAction("console.read", async (req, res) => {
+        const file = chainLogoFileName((req as unknown as express.Request).params.file);
+        if (!file) {
+          res.status(400).json({ error: "Not a logo file name" });
+          return;
+        }
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        await proxyToFiatless(req, res, `/static/${file}`, "GET");
+      }),
+    ),
+  );
+
+  app.get(
+    `${CONSOLE_API_BASE}/wallets/:walletId/balances`,
+    admin.express.authorize(
+      requireAction("console.read", async (req, res) => {
+        const walletId = (req as unknown as express.Request).params.walletId;
+        if (!isWalletId(walletId)) {
+          res.status(400).json({ error: "Not a wallet id" });
+          return;
+        }
+        await readWalletBalances(admin, walletId, res);
+      }),
+    ),
+  );
+}
+
+/**
+ * One row per asset the wallet has ever been credited in, straight from the
+ * read model. The console does not restate any balance arithmetic and does not
+ * read `chain_effects`: `wallet_asset_balances` is the only money object
+ * `fiatless_admin` is granted, and the sums in it are the database's.
+ *
+ * Amounts are cast to text in the query. `pg` already hands back numeric and
+ * bigint as strings, but the connector mutates global type parsers
+ * (@adminforth/connector-postgres does it for timestamps), so the cast is what
+ * actually guarantees no balance is ever a JavaScript float.
+ */
+async function readWalletBalances(
+  admin: AdminForth,
+  walletId: string,
+  res: express.Response,
+): Promise<void> {
+  try {
+    const result = await admin.resource("wallets").dataConnector.client.query(
+      `SELECT asset_key,
+              standard,
+              decimals,
+              symbol,
+              asset_name,
+              logo_url,
+              confirmed_amount::text AS confirmed_amount,
+              pending_amount::text AS pending_amount,
+              effect_count::text AS effect_count,
+              last_confirmed_at
+         FROM public.wallet_asset_balances
+        WHERE wallet_id = $1
+        ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`,
+      [walletId],
+    );
+    res.json({ balances: result.rows });
+  } catch (error: unknown) {
+    // The message can name columns and roles; the operator gets a state, the
+    // log gets the cause.
+    console.error(`wallet balances query failed: ${error instanceof Error ? error.message : String(error)}`);
+    res.status(503).json({ error: "Balances are unavailable" });
+  }
 }
 
 async function proxyToFiatless(
@@ -133,8 +232,11 @@ async function proxyToFiatless(
   const contentType = response.headers.get("content-type");
   if (contentType) res.setHeader("Content-Type", contentType);
   res.status(response.status);
-  const body = await response.text();
-  if (body) {
+  // Buffer, not text: a PNG logo round-tripped through a JS string is corrupt
+  // on arrival. JSON is bytes too, and the backend's Content-Type is forwarded
+  // above, so nothing else changes.
+  const body = Buffer.from(await response.arrayBuffer());
+  if (body.length) {
     res.send(body);
   } else {
     res.end();

@@ -81,6 +81,70 @@ export function isPositiveExactDecimal(value: unknown): boolean {
   }
 }
 
+/**
+ * How many fractional digits a balance headline shows. An 18-decimal token
+ * printed in full is unreadable, so the headline stops at 8 and the caller
+ * keeps `exact` for the tooltip.
+ */
+const DISPLAY_DECIMALS = 8;
+
+/** The smallest magnitude the headline can spell at DISPLAY_DECIMALS. */
+const SMALLEST_SHOWN = `0.${"0".repeat(DISPLAY_DECIMALS - 1)}1`;
+
+export type FormattedAmount = {
+  /** What to print: grouped, trailing zeros gone, at most 8 decimals. */
+  text: string;
+  /** The full value, unrounded and ungrouped — belongs in a title/tooltip. */
+  exact: string;
+  /** True when `text` is missing digits `exact` has. */
+  truncated: boolean;
+};
+
+/**
+ * Balance formatting for a wallet screen. Digits are never rounded UP: a
+ * balance that reads higher than it is would be a lie on a money screen, so
+ * the tail is cut and the cut is declared. A value too small to spell at 8
+ * decimals shows as "<0.00000001" rather than as "0" — a non-zero balance
+ * must never render as nothing.
+ */
+export function formatAssetAmount(value: unknown): FormattedAmount {
+  let exact: string;
+  try {
+    exact = canonicalExactDecimal(value);
+  } catch {
+    return { text: "-", exact: "", truncated: false };
+  }
+
+  const negative = exact.startsWith("-");
+  const sign = negative ? "-" : "";
+  const [whole, fraction = ""] = (negative ? exact.slice(1) : exact).split(".");
+
+  // canonicalExactDecimal already dropped trailing zeros, so a fraction longer
+  // than the display width ends in a significant digit: it really is cut.
+  const truncated = fraction.length > DISPLAY_DECIMALS;
+  const shown = fraction.slice(0, DISPLAY_DECIMALS).replace(/0+$/, "");
+
+  if (whole === "0" && shown === "" && exact !== "0") {
+    return { text: `${sign}<${SMALLEST_SHOWN}`, exact, truncated: true };
+  }
+
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return {
+    text: `${sign}${grouped}${shown ? `.${shown}` : ""}`,
+    exact,
+    truncated,
+  };
+}
+
+/** Whether a persisted amount is worth showing at all (0 and "0.000" are not). */
+export function isNonZeroExactDecimal(value: unknown): boolean {
+  try {
+    return canonicalExactDecimal(value) !== "0";
+  } catch {
+    return false;
+  }
+}
+
 // This is intentionally for non-monetary visual weighting only. Exact labels,
 // totals, validation, and payloads must use the helpers above.
 export function approximateDecimalWeight(value: unknown): number {

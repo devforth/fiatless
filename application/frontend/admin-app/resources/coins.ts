@@ -7,8 +7,6 @@ import type {
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
 import { randomUUID } from "crypto";
 
-const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
-
 // Coins are the logical assets (USDT, ETH, …). Their per-network deployments are
 // the Tokens resource, which links back here via coin_id.
 export default {
@@ -67,9 +65,6 @@ export default {
       components: {
         list: {
           file: "@@/IdentityCell.vue",
-          meta: {
-            fiatlessBaseUrl: FIATLESS_BASE_URL,
-          },
         },
       },
     },

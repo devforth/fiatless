@@ -32,6 +32,8 @@ import type {
   AdminUser,
 } from "@/types/Common";
 
+import { chainLogoSrc } from "./chainLogo";
+
 const props = defineProps<{
   column: AdminForthResourceColumnCommon;
   record: Record<string, any>;
@@ -42,17 +44,6 @@ const props = defineProps<{
 
 const name = computed(() => props.record.name || props.record.code || "-");
 const symbol = computed(() => props.record.symbol || "");
-const logoUrl = computed(() => {
-  const rawUrl = props.record.logo_url;
-  if (!rawUrl) {
-    return "";
-  }
-  if (/^(https?:)?\/\//i.test(rawUrl) || /^(data|blob):/i.test(rawUrl)) {
-    return rawUrl;
-  }
-
-  const fiatlessBaseUrl = props.meta?.fiatlessBaseUrl || "http://localhost:8080";
-  return `${fiatlessBaseUrl.replace(/\/$/, "")}/${String(rawUrl).replace(/^\//, "")}`;
-});
+const logoUrl = computed(() => chainLogoSrc(props.record.logo_url));
 const fallbackInitial = computed(() => String(name.value).charAt(0).toUpperCase() || "?");
 </script>

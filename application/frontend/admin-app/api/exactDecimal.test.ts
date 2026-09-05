@@ -6,6 +6,8 @@ import {
   addExactDecimals,
   approximateDecimalWeight,
   canonicalExactDecimal,
+  formatAssetAmount,
+  isNonZeroExactDecimal,
   isPositiveExactDecimal,
 } from "../custom/exactDecimal.js";
 
@@ -35,4 +37,54 @@ test("numeric approximation is isolated to chart weighting", () => {
   assert.equal(approximateDecimalWeight("-2.5"), 2.5);
   assert.equal(approximateDecimalWeight("not-a-number"), 0);
   assert.equal(approximateDecimalWeight(`1${"0".repeat(400)}`), Number.MAX_VALUE);
+});
+
+test("a balance headline groups, trims and keeps the exact value beside it", () => {
+  // The treasury row on the owner's stack.
+  assert.deepEqual(formatAssetAmount("37909.756215"), {
+    text: "37,909.756215",
+    exact: "37909.756215",
+    truncated: false,
+  });
+  // The deposit wallet's: numeric arrives with its trailing zeros.
+  assert.deepEqual(formatAssetAmount("163.000000"), {
+    text: "163",
+    exact: "163",
+    truncated: false,
+  });
+  assert.equal(formatAssetAmount("0").text, "0");
+  assert.equal(formatAssetAmount("1234567.5").text, "1,234,567.5");
+  assert.equal(formatAssetAmount("-2500.25").text, "-2,500.25");
+  assert.equal(formatAssetAmount("not-a-number").text, "-");
+});
+
+test("an 18-decimal amount is cut, never rounded up, and says it was cut", () => {
+  const wei = formatAssetAmount("1.999999999999999999");
+  assert.equal(wei.text, "1.99999999", "rounding a balance up would overstate it");
+  assert.equal(wei.exact, "1.999999999999999999");
+  assert.equal(wei.truncated, true);
+
+  // Exactly at the display width nothing is lost.
+  const eight = formatAssetAmount("0.12345678");
+  assert.equal(eight.text, "0.12345678");
+  assert.equal(eight.truncated, false);
+});
+
+test("a non-zero balance never renders as zero", () => {
+  const dust = formatAssetAmount("0.000000000000000001");
+  assert.equal(dust.text, "<0.00000001");
+  assert.equal(dust.exact, "0.000000000000000001");
+  assert.equal(dust.truncated, true);
+  assert.equal(formatAssetAmount("-0.000000000000000001").text, "-<0.00000001");
+  // A real zero still says zero.
+  assert.equal(formatAssetAmount("0.000000000000000000").text, "0");
+});
+
+test("pending is shown only when there is something pending", () => {
+  assert.equal(isNonZeroExactDecimal("0"), false);
+  assert.equal(isNonZeroExactDecimal("0.000000"), false);
+  assert.equal(isNonZeroExactDecimal("-0.0"), false);
+  assert.equal(isNonZeroExactDecimal("0.000000000000000001"), true);
+  assert.equal(isNonZeroExactDecimal("-12.5"), true);
+  assert.equal(isNonZeroExactDecimal("nonsense"), false);
 });
