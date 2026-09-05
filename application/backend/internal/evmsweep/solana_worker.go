@@ -16,15 +16,11 @@ import (
 )
 
 // ErrSolanaSweepBroadcastRefused reports a cluster that did not accept the
-// bytes. It is deliberately an ERROR rather than a rejection: see
-// broadcastSolanaSweep for why a Solana refusal is not proof of a non-send.
+// bytes. An error, not a rejection: see broadcastSolanaSweep.
 var ErrSolanaSweepBroadcastRefused = errors.New("Solana cluster refused the sweep broadcast")
 
-// SolanaSweepBroadcaster is the one capability SolanaSweepRPC deliberately
-// lacks, for the reason TronSweepBroadcaster's doc states once: keeping send on
-// a separate interface stops an observation or planning path from broadcasting
-// even by mistake. *solanaoutbound.NodeRPC satisfies both, which is fine: the
-// split is at the call site, not at the implementation.
+// SolanaSweepBroadcaster is the one capability SolanaSweepRPC lacks, so an
+// observation or planning path cannot broadcast; see TronSweepBroadcaster.
 type SolanaSweepBroadcaster interface {
 	Send(ctx context.Context, encoded string) (solanaoutbound.SendOutcome, string, error)
 }
@@ -38,9 +34,7 @@ type SolanaSweepWorkerConfig struct {
 }
 
 // SolanaSweepWorker drives one Solana cluster through the whole consolidation
-// lane. See TronSweepWorker for why it embeds chainSweepWorker rather than
-// reusing TronSweepWorker or SweepWorker: SweepWorkerNode is stated in
-// go-ethereum types, and there is no Solana value to put in any of them.
+// lane; see TronSweepWorker for why it embeds chainSweepWorker.
 type SolanaSweepWorker struct {
 	chainSweepWorker
 
@@ -60,10 +54,8 @@ func NewSolanaSweepWorker(
 	if nilInterface(broadcaster) {
 		return nil, ErrInvalidSweepWorker
 	}
-	// Both network views must name the same cluster. They are separate values
-	// so each can be constructed where its own evidence lives, but a worker
-	// that observed one cluster and planned against another would quote a fee
-	// for a chain the transaction is never broadcast to.
+	// Both network views must name the same cluster, or a fee is quoted for a
+	// chain the transaction never reaches.
 	if observation.blockchainID == uuid.Nil ||
 		observation.blockchainID != planning.blockchainID ||
 		observation.reference != planning.reference ||
@@ -74,9 +66,8 @@ func NewSolanaSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	if executions == nil || nilInterface(executions.solanaResolver) {
-		// The store decides which family it can sign for, and a store built for
-		// another one would take leases here and refuse every signature -- a
-		// lane that runs its whole schedule and consolidates nothing.
+		// A store built for another family would take leases here and refuse
+		// every signature: a lane that runs and consolidates nothing.
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &SolanaSweepWorker{
@@ -102,11 +93,8 @@ func (w SolanaSweepWorker) String() string { return "<Solana sweep worker>" }
 func (w SolanaSweepWorker) GoString() string { return w.String() }
 
 // solanaSweepStandards are the two asset standards this lane can consolidate.
-//
-// Token-2022 is deliberately absent. Its transfer hooks and transfer fee mean
-// the amount that ARRIVES is not the amount sent, and a consolidation plan is
-// built from the amount it expects to move -- so it is refused by name in
-// sweepableStandards rather than swept on an assumption.
+// Token-2022 is absent: transfer hooks and fees mean the amount that arrives is
+// not the amount sent, and sweepableStandards refuses it by name.
 var solanaSweepStandards = []models.AssetStandard{
 	models.AssetStandardNative,
 	models.AssetStandardSolanaSPL,
@@ -119,19 +107,14 @@ func (w *SolanaSweepWorker) Namespace() string { return SolanaProfile.Namespace 
 
 func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSweepStandards }
 
-// provesExpiryUnsent is false: the sidecar records the blockhash horizon
-// (last_valid_block_height) but migration 8's no-send proof reads only Tron's
-// expiration, and no column holds an observed cluster block height for the
-// trigger to compare against -- chain_sync_checkpoints positions are SLOTS.
+// provesExpiryUnsent is false: the sidecar records the blockhash horizon, but
+// protect_evm_sweep_leg_execution reads only Tron's expiration and no column
+// holds an observed cluster block height for it to compare against.
 func (w *SolanaSweepWorker) provesExpiryUnsent() bool { return false }
 
 // reserve is Solana's ReserveNext body: observe the standard the item carries,
-// then reserve the matching plan.
-//
-// The asset standard decides the whole path: which balance is read and which
-// planner prices it. It comes from the session's chain asset rather than being
-// inferred, because a SOL and an SPL consolidation of the same address are
-// otherwise indistinguishable here.
+// then reserve the matching plan. The standard comes from the session's chain
+// asset; a SOL and an SPL consolidation of one address look alike otherwise.
 func (w *SolanaSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
@@ -167,24 +150,12 @@ func (w *SolanaSweepWorker) broadcast(
 	return w.broadcastSolanaSweep(ctx, wire, expectedHash)
 }
 
-// broadcastSolanaSweep sends the exact persisted bytes.
-//
-// # Why anything but an accepted send is an ERROR
-//
-// BroadcastInitial records a returned error as AMBIGUOUS rather than rejected,
-// and on this chain that is the honest classification for everything except a
-// clean accept. A Solana preflight failure and a lost connection are
-// indistinguishable from outside, and one of the shapes the cluster returns —
-// "already processed" — means the transaction is ALREADY IN THE LEDGER. Treating
-// a refusal as proof of a non-send would release the fee hold and re-plan the
-// address while the first transfer was confirming. NodeRPC.Send already folds
-// "already processed" into accepted for that exact reason.
-//
-// The reference returned is the hash from OUR OWN BYTES, never the node's echo
-// converted blindly: the cluster answers in base58 and this deployment stores
-// one spelling, 0x-hex. The node's answer is still used — it is compared, and a
-// disagreement is a refusal, because a node that accepted different bytes than
-// the ones we hold is a node whose answer we cannot settle against.
+// broadcastSolanaSweep sends the exact persisted bytes. Anything but a clean
+// accept is an error, which BroadcastInitial records as ambiguous: a preflight
+// failure and a lost connection look the same from outside, and "already
+// processed" means the transaction is already in the ledger (NodeRPC.Send folds
+// it into accepted). The hash returned is our own 0x-hex spelling; the node's
+// base58 echo is compared, and a disagreement is a refusal.
 func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	ctx context.Context,
 	wire []byte,
@@ -199,9 +170,7 @@ func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	if outcome != solanaoutbound.SendAccepted {
 		return "", fmt.Errorf("%w: %s", ErrSolanaSweepBroadcastRefused, outcome)
 	}
-	// An empty signature is the "already processed" arm: the cluster has the
-	// transaction and did not re-report its id. Our own hash is the right answer
-	// there, and it is the same hash the ledger carries.
+	// An empty signature is the "already processed" arm; our own hash is right.
 	if signature == "" {
 		return expectedHash, nil
 	}
@@ -220,12 +189,9 @@ func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	return expectedHash, nil
 }
 
-// observeForStandard reads the balances this item's plan will be built from and
-// returns the observation's id.
-//
-// Native and SPL write to different tables — evm_sweep_balance_observations and
-// evm_sweep_erc20_balance_observations — so there is no shared return type to
-// hand back, only the id the planner needs.
+// observeForStandard reads the balances this item's plan is built from and
+// returns the observation id; native and SPL observations live in different
+// tables, so the id is the only shared return.
 func (w *SolanaSweepWorker) observeForStandard(
 	ctx context.Context,
 	candidate sweepReservationCandidate,
@@ -246,10 +212,8 @@ func (w *SolanaSweepWorker) observeForStandard(
 		return observation.ID, nil
 	}
 	if candidate.Standard != models.AssetStandardSolanaSPL {
-		// The selector already filters to these two, so reaching here means an
-		// asset changed standard under a running session — Token-2022 being the
-		// one that matters, since it is deliberately not consolidatable. Refusing
-		// is the only safe answer: every downstream path assumes one of the two.
+		// The selector filters to these two, so an asset changed standard under
+		// a running session. Refusing is the only safe answer.
 		return uuid.Nil, fmt.Errorf(
 			"%w: a Solana sweep item carries the unsupported standard %q",
 			ErrPolicyDrift, candidate.Standard,

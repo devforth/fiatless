@@ -14,8 +14,7 @@ const maxPersistedSignedTransactionWireBytes = 1 << 20
 
 // ErrPersistedTransactionEvidence is returned when persisted signed-transaction
 // evidence is incomplete, malformed, or inconsistent with the expected request.
-// The verifier deliberately returns this stable error without underlying decode
-// or signer details so persistence corruption cannot expose sensitive context.
+// It carries no decode or signer detail, so corrupt persistence exposes nothing.
 var ErrPersistedTransactionEvidence = errors.New("invalid persisted EVM transaction evidence")
 
 // PersistedSignedTransactionEvidence is the complete, secret-free transaction

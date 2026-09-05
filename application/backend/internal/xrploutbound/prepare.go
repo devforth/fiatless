@@ -16,16 +16,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// PrepareSignedTransaction signs one withdrawal and records the evidence.
-//
-// # Why the transaction is built field by field rather than autofilled
-//
-// The SDK's Autofill would pick its own Sequence, Fee and LastLedgerSequence.
-// This lane must CHOOSE the window — migration 44 bounds it, because an
-// unbounded one leaves a signed transaction includable for hours and makes the
-// no-send proof unreachable — and must record every field it signed, so that a
-// recovery decision later is made against what was actually committed rather
-// than against a guess at what the SDK chose.
+// PrepareSignedTransaction signs one withdrawal and records the evidence. The
+// transaction is built field by field rather than autofilled: the lane must
+// choose the ledger window (ck_xrpl_transaction_intents_window bounds it) and
+// record every field it signed, so recovery decides against what was committed.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context, lease Lease, signer Signer, request SigningRequest,
 ) (PreparedTransaction, error) {
@@ -51,8 +45,8 @@ func (s *Store) PrepareSignedTransaction(
 		blob       string
 	)
 	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
-		// FIRST, before any row lock, so every signing on this account queues
-		// in one order and no pair of them can deadlock against each other.
+		// Before any row lock, so every signing on this account queues in one
+		// order and no pair can deadlock.
 		Before: func(tx *gorm.DB) error {
 			return lockSequenceLane(tx, lease.BlockchainID, signer.Address())
 		},
@@ -63,19 +57,15 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		// Compared EXACTLY. XRPL classic addresses are base58 and case
-		// significant, so folding either side would produce a string no valid
-		// address equals and the mismatch would go unnoticed until signing.
+		// Exact comparison: classic addresses are case-significant base58.
 		if signer.Address() != execution.SourceAddress {
 			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer %q is not the network's bound signer %q",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
 		}
-		// BEFORE the key is touched. Migration 94's insert trigger refuses the
-		// same conditions and is what makes them unskippable, but by then the
-		// signature already exists in this process's memory and the operator
-		// gets a constraint violation instead of "provision a trust line". This
-		// is the same predicate, asked early, for the message.
+		// Before the key is touched: xrpl_transaction_intents_validate refuses
+		// the same conditions, but by then the signature exists and the operator
+		// gets a constraint violation instead of a reason.
 		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
 			return outbound.Signed{}, err
 		}
@@ -124,9 +114,8 @@ func (s *Store) PrepareSignedTransaction(
 		if blob == "" || hash == "" {
 			return outbound.Signed{}, fmt.Errorf("%w: signer returned no blob or hash", ErrSigningFailed)
 		}
-		// The blob is hex on the wire; the durable bytes are its decoding, so a
-		// rebroadcast re-encodes exactly what was signed rather than a
-		// re-rendering.
+		// The durable bytes are the blob's decoding, so a rebroadcast re-encodes
+		// exactly what was signed.
 		raw, err := hex.DecodeString(blob)
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: signer returned a non-hex blob: %v", ErrSigningFailed, err)
@@ -153,19 +142,11 @@ func (s *Store) PrepareSignedTransaction(
 	}, nil
 }
 
-// paymentAmount renders the Payment's Amount field in the shape the asset
-// requires.
-//
-// XRP is a DECIMAL STRING of drops — a JSON number would be a float64 in most
-// decoders, and 100 billion XRP in drops is past float64's exact integer range.
-// An issued currency is an OBJECT, and its value is likewise a string: it
-// carries up to 16 significant digits with its own exponent, so a JSON number
-// would round somebody's payment in its last digits with nothing to notice.
-//
-// There is deliberately no SendMax and no partial-payment flag. Both would let
-// the ledger deliver less than the value here — through a currency conversion or
-// a path that ran short — and this lane's whole accounting says the destination
-// received exactly what was reserved.
+// paymentAmount renders the Payment's Amount field: XRP is a decimal string of
+// drops (a JSON number would be a float64 and lose precision), an issued
+// currency a {currency, issuer, value} object whose value is likewise a string.
+// No SendMax and no partial-payment flag: both would let the ledger deliver
+// less than the value reserved.
 func paymentAmount(execution Execution) any {
 	if !execution.IsIssued() {
 		return strconv.FormatInt(execution.AmountDrops, 10)
@@ -177,31 +158,14 @@ func paymentAmount(execution Execution) any {
 	}
 }
 
-// lockSequenceLane serializes sequence allocation for one treasury account
-// across withdrawals AND replicas.
-//
-// The node cannot do this job. account_info reports the sequence the CHAIN has
-// consumed, and a signed-but-unincluded transaction has consumed nothing — so
-// two withdrawals signed seconds apart both read the same number, both sign it,
-// and the chain includes one. The loser is not merely wasteful: its window is
-// open, so migration 44 refuses it a different sequence, and it burns attempts
-// until that window closes.
-//
-// # Why an advisory lock and not a row lock
-//
-// There is no row that means "this account's next sequence". The intents table
-// holds what was ALLOCATED, and the allocation is a read of its maximum followed
-// by an insert — two statements that READ COMMITTED lets two transactions
-// interleave. The advisory lock is what makes that pair atomic, and it is
-// transaction-scoped so a crashed replica releases it at disconnect.
-//
-// The key is fixed forever. Changing it during a rolling deploy would put old
-// and new replicas on two different mutexes and silently unserialize exactly
-// what this exists to serialize, so the address is in it from the start rather
-// than added later when a second signer appears.
+// sequenceLaneKey is the advisory-lock key that serializes sequence allocation
+// for one treasury account across withdrawals and replicas. The node cannot:
+// account_info reports what the chain consumed, and a signed-but-unincluded
+// transaction consumed nothing, so two signings would read one number. There
+// is no row meaning "next sequence" to lock, and the max-then-insert pair is
+// what READ COMMITTED would interleave. The key must never change: a rolling
+// deploy would put old and new replicas on two different mutexes.
 func sequenceLaneKey(blockchainID uuid.UUID, signerAddress string) string {
-	// Not folded: XRPL classic addresses are base58 and case significant, and a
-	// folded key is a DIFFERENT lock from the one the rest of the lane takes.
 	return "xrpl-outbound-sequence:" + blockchainID.String() + ":" + signerAddress
 }
 
@@ -214,31 +178,16 @@ func lockSequenceLane(tx *gorm.DB, blockchainID uuid.UUID, signerAddress string)
 	return nil
 }
 
-// allocateAccountSequence chooses the sequence this signing will bear.
-//
-// Three cases, in this order, and the order is the whole design:
-//
-//  1. One of this withdrawal's own transactions is ON CHAIN. Then the node's
-//     sequence is used UNCHANGED — which, after an inclusion, is a different one
-//     — so migration 44's single-send rule sees a second sequence over a landed
-//     transaction and refuses the signing. The referee stays in the database: a
-//     Go-side refusal here would be a second, weaker copy of that rule.
-//
-//  2. This withdrawal has an intent that is not provably absent. It may still be
-//     included, so the new signing REUSES its sequence: the two are mutually
-//     exclusive on chain, which is what makes a retry or a fee bump free, and it
-//     is the only sequence migration 44 will admit while that window is open.
-//
-//  3. Otherwise the LOWEST sequence, from the node's up, that no other
-//     withdrawal's transaction holds. A transaction holds its sequence while
-//     its window is still open as far as this deployment has ingested, or once
-//     it is on chain; a closed window with nothing on chain consumed nothing.
-//     Skipping a held sequence is what stops the collision. Taking the lowest
-//     free one, rather than one past the highest held, is what keeps the
-//     account moving: rippled applies transactions in sequence order, so a
-//     signing that steps over a hole waits on the hole, and a lane where each
-//     retry stepped over the other's live sequence burned every attempt with
-//     the account's sequence never advancing.
+// allocateAccountSequence chooses the sequence this signing will bear, in this
+// order: (1) one of this withdrawal's transactions is on chain, so the node's
+// sequence is used unchanged and xrpl_transaction_intents_validate refuses the
+// second sequence over a landed transaction, the referee staying in the
+// database; (2) this withdrawal has an intent not provably absent, so its
+// sequence is reused, the two being mutually exclusive on chain; (3) otherwise
+// the lowest sequence from the node's up that no other withdrawal's transaction
+// holds, a hold lasting while its window is open as far as this deployment has
+// ingested or once it is on chain. Lowest rather than one past the highest,
+// because rippled applies in sequence order and a hole stalls the account.
 func allocateAccountSequence(
 	tx *gorm.DB, execution Execution, nodeSequence uint32,
 ) (uint32, error) {
@@ -302,8 +251,8 @@ func allocateAccountSequence(
 	if result.Error != nil {
 		return 0, fmt.Errorf("allocate the XRPL account sequence: %w", result.Error)
 	}
-	// Migration 44's CHECK bounds this too; refusing here states which value was
-	// rejected instead of leaving a constraint name three layers down.
+	// xrpl_transaction_intents_account_sequence_check bounds this too; refusing
+	// here names the value.
 	if row.Sequence <= 0 || row.Sequence > 4294967295 {
 		return 0, fmt.Errorf(
 			"XRPL account sequence %d is outside the protocol's range", row.Sequence)
@@ -311,9 +260,9 @@ func allocateAccountSequence(
 	return uint32(row.Sequence), nil
 }
 
-// insertXRPLIntent writes the sidecar migration 44 enforces the single-send rule
-// against: a second intent is admitted only when it reuses the sequence, or when
-// the previous one's ledger window has closed.
+// insertXRPLIntent writes the sidecar xrpl_transaction_intents_validate
+// enforces the single-send rule against: a second intent is admitted only at
+// the same sequence, or once the previous one is provably absent.
 func insertXRPLIntent(
 	tx *gorm.DB, prepared outbound.Prepared, execution Execution, request SigningRequest,
 	sequence, lastLedger uint32,
@@ -322,10 +271,9 @@ func insertXRPLIntent(
 	if execution.DestinationTag != nil {
 		tag = *execution.DestinationTag
 	}
-	// Exactly one amount form per row, matching what was actually signed above.
-	// ck_xrpl_transaction_intents_one_amount enforces it and migration 94's
-	// trigger checks the issued triple against the withdrawal's own asset and
-	// amount, so a row that disagreed with the bytes cannot be committed.
+	// Exactly one amount form per row (ck_xrpl_transaction_intents_one_amount);
+	// the insert trigger checks the issued triple against the withdrawal's own
+	// asset and amount.
 	var drops, currency, issuer, value any
 	if execution.IsIssued() {
 		currency, issuer, value = execution.IssuedCurrency, execution.IssuedIssuer, execution.Amount

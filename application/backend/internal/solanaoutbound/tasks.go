@@ -11,18 +11,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// TaskConfig is the deployment-owned part of the withdrawal lane: the switch,
-// the fee and one cadence. The lease and the retry delay are the constants
-// below.
+// TaskConfig is the deployment-owned part of the withdrawal lane; the lease
+// and the retry delay are the constants below.
 type TaskConfig struct {
 	Enabled bool `env:"SOLANA_OUTBOUND_ENABLED, default=false"`
-	// FeeLamports is the transaction fee. Solana's base fee is 5000 lamports per
-	// signature; a single-signature transfer pays exactly that.
+	// FeeLamports is the transaction fee: Solana's base fee is 5000 per signature.
 	FeeLamports int64 `env:"SOLANA_OUTBOUND_FEE_LAMPORTS, default=5000"`
-	// PollInterval paces recovery and settlement; sign-and-send runs at a
-	// third of it. It must stay well under the blockhash lifetime: a blockhash
-	// expires after 150 blocks — roughly a minute — and a withdrawal whose send
-	// failed sits idle until recovery notices.
+	// PollInterval paces recovery and settlement; sign-and-send runs at a third
+	// of it. It must stay well under the ~1 minute blockhash lifetime.
 	PollInterval time.Duration `env:"SOLANA_OUTBOUND_POLL_INTERVAL, default=15s"`
 }
 
@@ -36,8 +32,7 @@ const (
 	providerID = "solana-jsonrpc"
 )
 
-// WorkerConfig projects the lane's config onto the worker's own bounds, so the
-// two cannot drift apart at the call site.
+// WorkerConfig projects the lane's config onto the worker's own bounds.
 func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: Owner, NetworkIDs: []uuid.UUID{networkID},
@@ -46,15 +41,10 @@ func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	}
 }
 
-// Tasks returns the three durable loops: sign-and-send, recovery, and settlement.
-//
-// # Why this chain needs a recovery loop and XRPL does not
-//
-// Solana has no nonce. A retry takes a FRESH blockhash and is a second,
-// independently includable transaction, so a failed send cannot simply requeue —
-// the withdrawal is held in `signing` until its blockhash ages out, and only this
-// loop can establish that. The window is about a minute, far shorter than Tron's,
-// which is why the poll interval is seconds rather than tens of them.
+// Tasks returns the three durable loops: sign-and-send, recovery, and
+// settlement. Solana needs a recovery loop because a failed send is held in
+// `signing` until its blockhash ages out; the window is about a minute, hence
+// a poll interval in seconds.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

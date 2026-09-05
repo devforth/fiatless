@@ -12,15 +12,9 @@ import (
 )
 
 // SolanaObservationNetwork binds one admitted database network to one
-// provider/node pair, mirroring TronObservationNetwork.
-//
-// It carries a runtime REFERENCE rather than a chain id, because Solana has no
-// chain id: its CAIP-2 reference is the genesis hash prefix, which is what
-// chain_runtime_identities stores and what the policy layer keys on.
-//
-// It is an alias of sweepReferenceObservationNetwork, the shape shared with
-// TronObservationNetwork and XRPLObservationNetwork; see that type for why
-// the three collapse and Native/ERC20 do not.
+// provider/node pair. It carries a runtime reference rather than a chain id:
+// Solana's CAIP-2 reference is the genesis hash prefix, which is what
+// chain_runtime_identities stores. See sweepReferenceObservationNetwork.
 type SolanaObservationNetwork = sweepReferenceObservationNetwork[SolanaSweepRPC]
 
 func NewSolanaObservationNetwork(
@@ -35,31 +29,13 @@ func NewSolanaObservationNetwork(
 }
 
 // ObserveSolanaNativeBalance persists immutable SOL balance evidence.
-//
-// # What is shared and what is not
-//
-// The durable half is reused verbatim — prepareNativeObservation locks and
-// revalidates, persistNativeObservation inserts — so the three families cannot
-// drift on what an observation row means. Two things differ, and both are forced
-// by what this cluster can answer:
-//
-//  1. IDENTITY is the CAIP-2 genesis-hash prefix rather than eth_chainId, asked
-//     of the node directly. Solana has no chain id.
-//
-//  2. THE BALANCE IS READ AT HEAD, not at the confirmed hash. The RPC this
-//     deployment uses serves no historical account state, so the EVM premise —
-//     that the confirmed-effects balance and the node balance are comparable
-//     because both are read at one hash — does not hold. What replaces it is
-//     Tron's model: confirmed_effects_balance_atomic stays AUTHORITATIVE and is
-//     computed from our own chain_effects at the confirmed block, and the node
-//     figure is a ONE-SIDED cross-check at head.
-//
-// The one-sided rule is if anything stronger here than on Tron. There, a native
-// balance can legitimately FALL between the confirmed block and head, because a
-// previous sweep attempt's fee came out of it. On Solana the fee payer is the
-// treasury, so nothing this system does ever reduces a deposit address's SOL —
-// a head balance below the confirmed one means the node is behind, on a fork, or
-// money left by a path we do not control, and planning must refuse.
+// prepareNativeObservation and persistNativeObservation are shared; identity is
+// the CAIP-2 genesis-hash prefix, and the balance is read at head because the
+// RPC serves no historical state. confirmed_effects_balance_atomic stays
+// authoritative and the node figure is a one-sided cross-check: the treasury
+// pays every fee, so nothing this system does reduces a deposit address's SOL,
+// and a head balance below the confirmed one means a node behind, a fork, or
+// money moved by a path we do not control.
 func (s *Store) ObserveSolanaNativeBalance(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -84,17 +60,13 @@ func (s *Store) ObserveSolanaNativeBalance(
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
-	// The FAMILY is checked as well as the network. Without it a Solana worker
-	// pointed at an EVM item would ask a Solana node about a 0x address, which
-	// answers "no such account" — indistinguishable from an unfunded wallet, so
-	// the sweep would silently skip a funded one.
+	// The family is checked too: a Solana node asked about a 0x address answers
+	// "no such account", indistinguishable from an unfunded wallet.
 	if claim.Session.BlockchainID != network.blockchainID ||
 		claim.Namespace != SolanaProfile.Namespace {
 		return models.EVMSweepBalanceObservation{}, false, ErrSolanaObservationNode
 	}
-	// And the item must carry no EIP-155 fence, which the schema also enforces.
-	// Checking it here means a mis-derived fence is caught before a node call
-	// rather than at INSERT.
+	// No EIP-155 fence; caught here before a node call rather than at INSERT.
 	if claim.ChainID != 0 {
 		return models.EVMSweepBalanceObservation{}, false, ErrSolanaObservationNode
 	}
@@ -138,24 +110,11 @@ func (s *Store) ObserveSolanaNativeBalance(
 }
 
 // ObserveSolanaSPLBalances persists the token and native ceilings an SPL
-// consolidation plan is built from.
-//
-// # Why the native balance is still read
-//
-// It is not used to fund anything: the treasury pays the fee and the rent, so an
-// SPL consolidation never needs the deposit address to hold a lamport. It is
-// read because evm_sweep_erc20_balance_observations records both figures and a
-// row that invented one would be immutable evidence of a balance nobody
-// observed. It is honest evidence and nothing more, and the planner deliberately
-// does not subtract anything from it.
-//
-// # Why the source's token account is inspected
-//
-// SPLBalanceAtHead refuses a derived address occupied by something this lane may
-// not transfer from — a Token-2022 account, a different mint, a different owner,
-// an uninitialised or FROZEN one. A frozen source is the sharp case: the cluster
-// refuses the transfer, so planning one would spend a blockhash window and a fee
-// to learn what the node already said.
+// consolidation plan is built from. The native balance funds nothing (the
+// treasury pays fee and rent) and is recorded only because the observation row
+// carries both figures; the planner subtracts nothing from it. SPLBalanceAtHead
+// refuses a source token account this lane may not transfer from, frozen
+// included, before a blockhash window and a fee are spent on it.
 func (s *Store) ObserveSolanaSPLBalances(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -183,9 +142,7 @@ func (s *Store) ObserveSolanaSPLBalances(
 	if claim.Session.BlockchainID != network.blockchainID || claim.ChainID != 0 {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrSolanaObservationNode
 	}
-	// The mint goes through the SAME canonical-address gate as the wallet. A
-	// mint is a pubkey like any other, and admitting a burn address or a
-	// '1'-padded system constant there would derive a token account nobody owns.
+	// The mint goes through the same canonical-address gate as the wallet.
 	if !SolanaProfile.canonicalStoredAddress(claim.SourceAddress) ||
 		!SolanaProfile.canonicalStoredAddress(claim.TokenContractAddress) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrSolanaObservationNode
@@ -199,8 +156,7 @@ func (s *Store) ObserveSolanaSPLBalances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrSolanaObservationNode
 	}
 
-	// (owner, mint), NOT (mint, owner). An SPL balance is held by an ACCOUNT
-	// derived from the pair, and reversing the two derives an address that
+	// (owner, mint), not (mint, owner): reversed, it derives an address that
 	// exists, holds nothing, and reads as an empty wallet.
 	tokenBalance, err := network.node.SPLBalanceAtHead(
 		ctx, claim.SourceAddress, claim.TokenContractAddress,

@@ -16,59 +16,29 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// TronSweepRPC is the read-only Tron node surface the sweep lane needs.
-//
-// # Why this is not NativeBalanceRPC with different types
-//
-// The EVM observation binds a balance to an exact canonical block hash --
-// BalanceAtCanonicalHash -- and that binding is the whole basis of
-// evm_sweep_balance_observations: the confirmed-effects balance and the node
-// balance are comparable because both are read at the same hash.
-//
-// TRON NODES SERVE NO HISTORICAL STATE. There is no balanceAt(hash) and no
-// archive equivalent in the wallet API; GetAccount answers for the head. So the
-// EVM model cannot be transplanted, and pretending otherwise -- by passing a
-// block hash that the node ignores -- would produce an observation row claiming a
-// hash binding it does not have. That row is immutable evidence a plan is built
-// on, so a false binding there is permanent.
-//
-// The model that is actually true for Tron:
-//
-//   - confirmed_effects_balance_atomic stays authoritative. We compute it from
-//     our own chain_effects at the confirmed block, so it IS bound to a hash --
-//     just by us rather than by the node.
-//   - node_balance_atomic becomes a ONE-SIDED cross-check at head. Because the
-//     address lane mutex means nothing else spends from a deposit address, the
-//     head balance can only be greater than or equal to the confirmed balance:
-//     later deposits may have arrived, but nothing can have left. A head balance
-//     BELOW the confirmed balance means the node is behind, on a fork, or funds
-//     left by a path we do not control -- and planning must refuse.
-//   - the plan amount is computed from the confirmed-effects balance, never from
-//     the node balance. That is already true on the EVM path; here it is load
-//     bearing rather than merely tidy.
+// TronSweepRPC is the read-only Tron node surface the sweep lane needs. It is
+// not NativeBalanceRPC with different types: EVM binds a balance to a canonical
+// block hash, and Tron nodes serve no historical state, so a hash parameter
+// would be a binding the schema then records falsely. Instead
+// confirmed_effects_balance_atomic stays authoritative (hash-bound by our own
+// chain_effects), node_balance_atomic is a one-sided cross-check at head, and
+// the plan amount never comes from the node balance.
 type TronSweepRPC interface {
-	// NetworkReference identifies the node, and is this family's answer to
-	// eth_chainId. Tron has no chain id; its CAIP-2 reference is the first four
-	// bytes of the genesis block's hash, which is a stronger identity check than
-	// a chain id because it distinguishes forks that chose the same id.
+	// NetworkReference is this family's answer to eth_chainId: the CAIP-2
+	// reference, the first four bytes of the genesis block's hash.
 	NetworkReference(context.Context) (string, error)
-	// AccountBalanceAtHead reads TRX in SUN. See the type comment for why there
-	// is no hash parameter: adding one would be a lie the schema then records.
+	// AccountBalanceAtHead reads TRX in SUN at head.
 	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
 	// TRC20BalanceAtHead reads a TRC-20 balance via a constant-call.
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
 	// EstimateEnergyAtHead runs a constant-call to price a TRC-20 transfer.
 	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (int64, error)
-	// ReferenceBlockAtHead reads the block a signature will commit to. Tron
-	// rejects a transaction whose reference block is not on the node's chain, so
-	// this is what binds signed bytes to a fork -- Tron's answer to a chain id
-	// inside the transaction itself.
+	// ReferenceBlockAtHead reads the block a signature commits to; Tron rejects
+	// a transaction whose reference block is not on its chain, so this is the
+	// fork binding.
 	ReferenceBlockAtHead(context.Context) (tronoutbound.ReferenceBlock, error)
-	// FeePricesAtHead reads the governance-settable prices a fee ceiling is
-	// computed from. They are NOT constants: Tron changes both by on-chain
-	// proposal, and `getEnergyFee` in particular has moved by more than an order
-	// of magnitude. A hardcoded price would under-reserve after a raise, and the
-	// sweep would spend TRX outside its own fee hold.
+	// FeePricesAtHead reads the governance-settable prices. They change by
+	// on-chain proposal, and a hardcoded price would under-reserve after a raise.
 	FeePricesAtHead(context.Context) (TronFeePrices, error)
 }
 
@@ -80,26 +50,17 @@ type TronFeePrices struct {
 	// EnergyPerUnit is `getEnergyFee`: SUN burned per unit of energy beyond what
 	// the sender has staked.
 	EnergyPerUnit int64
-	// AccountCreationSun is `getCreateNewAccountFeeInSystemContract`: SUN burned
-	// by the SENDER when a transfer targets an address the account store does not
-	// yet hold.
-	//
-	// It is on this struct because a sweep gas top-up pays it in exactly the case
-	// the top-up exists for. A deposit address with a native shortfall is, by
-	// definition, one that has never received TRX -- TRC-20 receipts write
-	// contract storage and do not create a Tron account -- so it is unactivated,
-	// and the treasury's transfer to it is charged this on top of bandwidth. The
-	// shipped withdrawal path prices it (pkg/blockchains/tron/utils/withdraw.go);
-	// the sweep planner did not, and under-quoted its own top-up by roughly 1 TRX.
+	// AccountCreationSun is `getCreateNewAccountFeeInSystemContract`: SUN the
+	// sender burns when the destination is not in the account store. A sweep
+	// gas top-up pays it in exactly the case it exists for: an address with a
+	// native shortfall has never received TRX (TRC-20 receipts create no
+	// account), so it is unactivated.
 	AccountCreationSun int64
 }
 
-// TronSweepNode adapts the Tron gRPC client to TronSweepRPC.
-//
-// It is deliberately a distinct type from the outbound lane's NodeRPC. Both wrap
-// the same client, but the outbound one can broadcast and this one cannot: a
-// balance observation must be structurally unable to send, so that no future edit
-// can make an observation path spend money.
+// TronSweepNode adapts the Tron gRPC client to TronSweepRPC. It is distinct
+// from the outbound lane's NodeRPC because that one can broadcast and an
+// observation path must be structurally unable to send.
 type TronSweepNode struct {
 	client *trongrpc.TronClient
 }
@@ -111,9 +72,8 @@ func NewTronSweepNode(client *trongrpc.TronClient) (*TronSweepNode, error) {
 	return &TronSweepNode{client: client}, nil
 }
 
-// TronSweepRPCError is a log-safe boundary around node failures, matching
-// NativeObservationRPCError. A node error must never carry a node URL or a
-// response body into a log line.
+// TronSweepRPCError is a log-safe boundary around node failures: no node URL or
+// response body reaches a log line.
 type TronSweepRPCError struct{ cause error }
 
 func (e *TronSweepRPCError) Error() string { return "Tron sweep node RPC failed" }
@@ -125,12 +85,8 @@ func (e *TronSweepRPCError) Unwrap() error {
 	return e.cause
 }
 
-// NetworkReference derives the CAIP-2 reference from the genesis block.
-//
-// This is the identity check that replaces comparing eth_chainId. It is read from
-// the chain rather than configured, because the point of an identity check is to
-// catch a node that is not the network the deployment thinks it is -- and a
-// configured value cannot catch that.
+// NetworkReference derives the CAIP-2 reference from the genesis block, read
+// from the chain rather than configured so a node on the wrong network is caught.
 func (node *TronSweepNode) NetworkReference(ctx context.Context) (string, error) {
 	block, err := node.client.CanonicalBlockByNum(ctx, 0)
 	if err != nil {
@@ -142,12 +98,8 @@ func (node *TronSweepNode) NetworkReference(ctx context.Context) (string, error)
 	return "0x" + hex.EncodeToString(block.Blockid[:4]), nil
 }
 
-// AccountBalanceAtHead reads the TRX balance in SUN.
-//
-// A missing account is zero, not an error. Tron creates an account lazily on
-// first receipt, so an address that has never been funded genuinely has no
-// account row -- and treating that as a failure would stall planning for every
-// deposit address that has not yet been paid.
+// AccountBalanceAtHead reads the TRX balance in SUN. A missing account is zero,
+// not an error: Tron creates an account on first receipt.
 func (node *TronSweepNode) AccountBalanceAtHead(
 	ctx context.Context, address string,
 ) (*big.Int, error) {
@@ -220,18 +172,10 @@ func (node *TronSweepNode) EstimateEnergyAtHead(
 	if err := tronConstantCallOutcome(extension); err != nil {
 		return 0, err
 	}
-	// The ABI RETURN VALUE, not just the VM outcome.
-	//
-	// tronConstantCallOutcome only proves the call did not revert. A TRC-20
-	// transfer is allowed to report failure by returning false instead, and
-	// several widely held tokens do exactly that -- notably on a frozen or
-	// blacklisted holder, which is precisely the case a sweep must not fund. A
-	// plan built on that estimate would take a fee hold, top the address up from
-	// the treasury, and broadcast a transfer that moves nothing.
-	//
-	// This method exists solely to price a TRC-20 transfer, so the check belongs
-	// here rather than in the shared constant-call helper, whose other caller is
-	// balanceOf and returns a uint256.
+	// The ABI return value, not just the VM outcome: a TRC-20 transfer may
+	// report failure by returning false (a frozen or blacklisted holder, which
+	// a sweep must not fund), and a plan built on that estimate would top the
+	// address up and broadcast a transfer that moves nothing.
 	if err := requireTronTRC20True(extension.ConstantResult); err != nil {
 		return 0, err
 	}
@@ -275,17 +219,9 @@ func (node *TronSweepNode) constantCall(
 	return extension.ConstantResult[0], nil
 }
 
-// tronConstantCallOutcome refuses a call the node reported as failed.
-//
-// A reverted constant-call still returns a Result and a ConstantResult, so
-// skipping this check would read revert data as a balance. That is the shape of
-// bug that reads as a plausible number rather than as an error.
 // requireTronTRC20True decodes the single ABI word a TRC-20 transfer returns.
-//
-// An empty result is ACCEPTED: some long-lived tokens (USDT among them) declare
-// transfer as returning nothing, and refusing those would make the most common
-// asset on this chain unsweepable. What is refused is an explicit false, which
-// is a token telling us the transfer will not move anything.
+// An empty result is accepted (USDT declares transfer as returning nothing);
+// an explicit false is refused.
 func requireTronTRC20True(constantResult [][]byte) error {
 	if len(constantResult) == 0 || len(constantResult[0]) == 0 {
 		return nil
@@ -304,6 +240,9 @@ func requireTronTRC20True(constantResult [][]byte) error {
 	return errors.New("Tron TRC-20 transfer would return false")
 }
 
+// tronConstantCallOutcome refuses a call the node reported as failed. A reverted
+// constant-call still returns a ConstantResult, so skipping this reads revert
+// data as a balance.
 func tronConstantCallOutcome(extension *api_tronpb.TransactionExtention) error {
 	if extension.Result == nil {
 		return errors.New("Tron constant call carries no result status")
@@ -317,13 +256,9 @@ func tronConstantCallOutcome(extension *api_tronpb.TransactionExtention) error {
 	return nil
 }
 
-// tronBalanceOfCalldata encodes balanceOf(address).
-//
-// The selector is the same as ERC-20's, because TRC-20 is the same ABI. The
-// address encoding is NOT the same: a Tron address is 21 bytes with a 0x41
-// prefix, and the ABI word is the trailing 20 bytes. Encoding all 21 would shift
-// the word by one byte and query a different address entirely -- which would
-// return a plausible zero rather than an error.
+// tronBalanceOfCalldata encodes balanceOf(address). Same selector as ERC-20;
+// the ABI word is the trailing 20 bytes of the 21-byte 0x41-prefixed address,
+// and encoding all 21 would query a different address and read a plausible zero.
 func tronBalanceOfCalldata(holder *tronaddress.TronAddress) ([]byte, error) {
 	raw := holder.Bytes()
 	if len(raw) != 21 || raw[0] != 0x41 {
@@ -345,12 +280,9 @@ func firstByte(raw []byte) byte {
 	return raw[0]
 }
 
-// decodeTronSweepAddress parses a base58check address and re-checks its shape.
-//
-// The re-check is not redundant with the parse: Base58() in the address package
-// does not verify the checksum, so a corrupted string can decode to a
-// well-formed-looking address. Comparing the round-tripped form against the input
-// is what catches that.
+// decodeTronSweepAddress parses a base58check address and re-checks its shape:
+// the address package's Base58() does not verify the checksum, so the
+// round-trip is what catches a corrupted string.
 func decodeTronSweepAddress(address string) (*tronaddress.TronAddress, error) {
 	if !TronProfile.validAddress(address) {
 		return nil, fmt.Errorf("%q is not a canonical Tron address", address)
@@ -365,15 +297,10 @@ func decodeTronSweepAddress(address string) (*tronaddress.TronAddress, error) {
 	return decoded, nil
 }
 
-// FeePricesAtHead reads both prices fresh on every call.
-//
-// It deliberately does NOT reuse pkg/blockchains/tron/client/grpc/utils.ChainParams,
-// which caches the whole parameter set after one InitChainParams and never
-// refreshes it. A cache is fine for a withdrawal that prices itself once and
-// sends immediately; it is wrong here. A sweep plan pins a fee CEILING into an
-// immutable row and the planning policy has an explicit quote-freshness window,
-// so a cache underneath that window would silently defeat it -- the plan would
-// look freshly quoted while carrying a price from process start.
+// FeePricesAtHead reads both prices fresh on every call. It does not reuse
+// grpc/utils.ChainParams, which caches the parameter set once and never
+// refreshes: a sweep pins a ceiling into an immutable row under an explicit
+// quote-freshness window, and a cache underneath would defeat the window.
 func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, error) {
 	parameters, err := node.client.GetRawClient().GetChainParameters(
 		ctx, &api_tronpb.EmptyMessage{},
@@ -395,19 +322,14 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 			prices.AccountCreationSun = parameter.Value
 		}
 	}
-	// Both must be present and positive. A missing key yields zero, and a zero
-	// price would compute a fee ceiling of zero -- so the plan would reserve
-	// nothing, the transaction would burn TRX the hold never covered, and the
-	// conservation CHECK would refuse the plan at best or the sweep would spend
-	// outside its reservation at worst. Refusing to quote is the safe answer.
+	// A missing key yields zero, and a zero price is a zero ceiling.
 	if prices.BandwidthPerByte <= 0 || prices.EnergyPerUnit <= 0 {
 		return TronFeePrices{}, fmt.Errorf(
 			"Tron fee prices are not usable: bandwidth=%d energy=%d",
 			prices.BandwidthPerByte, prices.EnergyPerUnit,
 		)
 	}
-	// Account creation may legitimately be zero on a chain that does not charge
-	// it, but never negative.
+	// Account creation may be zero on a chain that does not charge it.
 	if prices.AccountCreationSun < 0 {
 		return TronFeePrices{}, fmt.Errorf(
 			"Tron account creation fee is negative: %d", prices.AccountCreationSun,
@@ -416,13 +338,8 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 	return prices, nil
 }
 
-// ReferenceBlockAtHead reads the node's current block and validates it through
-// the withdrawal lane's own validator.
-//
-// tronoutbound.ReferenceBlockOf is reused rather than reimplemented: it checks a
-// 32-byte block id and a non-negative height, and those two facts are what make
-// the reference a usable fork binding. A second copy would be a second place for
-// them to drift.
+// ReferenceBlockAtHead reads the node's current block through
+// tronoutbound.ReferenceBlockOf, which checks the 32-byte id and the height.
 func (node *TronSweepNode) ReferenceBlockAtHead(
 	ctx context.Context,
 ) (tronoutbound.ReferenceBlock, error) {

@@ -13,11 +13,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// ProtocolExecutionFailed is the failure code an included-but-failed withdrawal
-// takes, and it is not a free choice: migration 45's fee-settlement branch
-// admits a `failed` withdrawal only when its failure_code is exactly this
-// string, so any chain-flavoured code makes the fee posting unpostable and the
-// lane cannot finish. What the chain actually said belongs in the message.
+// ProtocolExecutionFailed is the failure code an included-but-failed
+// withdrawal takes. validate_project_asset_posting_reference admits a fee
+// posting on a `failed` withdrawal only with exactly this code; what the chain
+// said belongs in the message.
 const ProtocolExecutionFailed = "protocol_execution_failed"
 
 type settlementCandidate struct {
@@ -31,19 +30,10 @@ type settlementCandidate struct {
 }
 
 // SettleNext posts the ledger side of one settled withdrawal, keyed on the
-// signed intent's hash.
-//
-// The hash is decisive on a chain that admits one live signing per withdrawal
-// — a nonce, an expiry, a blockhash window — so only one transaction can be
-// included. Bitcoin cannot key on it: its retries share coins and an earlier
-// attempt may land, which is why its settlement is its own.
-//
-// `succeeded IS NOT NULL` asks only that the scanner reached a VERDICT, which
-// is all a claim may ask. Which verdict it reached decides confirmed versus
-// failed, and that is read from the candidate below — reading it in the
-// predicate would leave every failed inclusion unclaimable, and therefore
-// unsettleable, forever. failureMessage is what the chain says about an
-// included transaction that delivered nothing.
+// signed intent's hash (decisive where one signing per withdrawal is live;
+// Bitcoin's retries share coins, so its settlement is its own). `succeeded IS
+// NOT NULL` asks only for a verdict: reading the verdict in the predicate
+// would leave every failed inclusion unsettleable forever.
 func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -86,10 +76,8 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		if err != nil {
 			return err
 		}
-		// LINK BEFORE POSTING. validate_project_asset_posting_reference reads
-		// the transaction through withdrawal.chain_transaction_id, so a posting
-		// written first sees no transaction and is refused for a reason that
-		// names none of this.
+		// Link before posting: validate_project_asset_posting_reference reads
+		// the transaction through withdrawal.chain_transaction_id.
 		linked := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
@@ -102,7 +90,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		if linked.RowsAffected != 1 {
 			return ErrStateConflict
 		}
-		// The project must be able to SEE the transaction its money went into.
+		// The project must be able to see the transaction its money went into.
 		role := models.ProjectChainTransactionRole{
 			ProjectID: candidate.ProjectID, ChainTransactionID: candidate.TransactionID,
 			BlockchainID: candidate.BlockchainID,
@@ -119,18 +107,11 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	})
 }
 
-// finishWithdrawal takes the withdrawal to the terminal state the RESULT says
-// it reached.
-//
-// FALSE is a verdict: a transaction that was included, charged its fee, and
-// moved nothing. Confirming it would debit the customer in full for a payment
-// that never happened, and `confirmed` is terminal, so nothing downstream
-// could undo it. `failed` is terminal too, and that is the point: the failure
-// consumed the sequence, the window or the fee, so a retry would be an
-// entirely new payment — a decision about whether to pay at all, not a
-// resumption of this one. The principal is released instead, so the money is
-// spendable again and an operator may raise a fresh withdrawal command knowing
-// why the first did not land.
+// finishWithdrawal takes the withdrawal to the terminal state the result says
+// it reached. succeeded = FALSE is a verdict: included, charged, moved
+// nothing. `failed` is terminal because the failure consumed the sequence,
+// window or fee, so a retry would be a new payment; the principal is released
+// instead.
 func (s *Store) finishWithdrawal(
 	tx *gorm.DB, candidate settlementCandidate, failureMessage string, now time.Time,
 ) error {
@@ -160,20 +141,10 @@ func (s *Store) finishWithdrawal(
 }
 
 // settleHolds posts the principal at what was held and the fee at what the
-// scanner recorded, which is what the settlement validator compares against.
-//
-// # What changes when the transaction failed
-//
-// Only the fee posts: a failed inclusion still burned it, and the canonical
-// fee effect on the signer's own address is one canonical ingestion never
-// materialises into a project posting, so this posting is the only one the
-// fee ever gets. Every other hold is RELEASED: the principal never left the
-// treasury, and a Solana account whose creating instruction was rolled back
-// was never funded, so posting either would state a treasury balance lower
-// than the chain's. Migration 45 is the referee rather than a second opinion —
-// its principal branch requires withdrawal_status = 'confirmed' and its rent
-// branch a confirmed, successful withdrawal, so either posting on this path
-// is refused at COMMIT whatever this function intends.
+// scanner recorded. When the transaction failed only the fee posts (a failed
+// inclusion still burned it); every other hold is released, since the
+// principal never left and a rolled-back create never funded an account.
+// validate_project_asset_posting_reference refuses either posting anyway.
 func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
@@ -205,9 +176,7 @@ func (s *Store) settleHolds(
 			role = models.ProjectAssetPostingRoleNetworkFee
 			amountText = candidate.FeeText
 		case "account_rent":
-			// The held amount, not the transaction fee: rent is not part of
-			// chain_transactions.fee, and what proves this posting is the
-			// immutable intent that recorded the funding.
+			// The held amount: rent is not part of chain_transactions.fee.
 			role = models.ProjectAssetPostingRoleRent
 		}
 		if !candidate.Succeeded && hold.Purpose != "network_fee" {

@@ -14,38 +14,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// Ingester materialises the spendable UTXO set from canonical ingestion.
-//
-// # Where the data comes from, and why nothing new had to be plumbed
-//
-// The Bitcoin decoder already writes everything this needs into chain_effects.
-// An outpoint's identity IS the effect key — "out:<vout>" for a coin created,
-// "in:<prevtxid>:<prevvout>" for one spent — and the address and amount sit
-// beside it. So this lane reads durable canonical rows rather than tapping the
-// scanner, which means it can be run, stopped, and re-run without the scanner
-// knowing or caring.
-//
-// # Why it runs off CONFIRMATION rather than off block ingestion
-//
-// A coin enters the set only once its transaction reaches state='confirmed'.
-// That does two things, and both matter more than the latency it costs:
-//
-//   - It removes reorg reversal entirely. A block reorged out before it reached
-//     the confirmation policy's depth never created a coin, so there is nothing
-//     to un-create and nothing to un-spend. Materialising at ingestion instead
-//     would need every creation and spend reversed on rewind — and by then the
-//     coin may be RESERVED or already signed, which is not a state a reversal
-//     can undo.
-//   - It closes a hole in the reservation lane, which selects any coin with
-//     status='available' and does not look at depth. Gating entry on
-//     confirmation makes "in the set" and "safe to spend" the same statement.
-//
-// A reorg deeper than the confirmation policy remains the scanner's halt case,
-// exactly as on every other chain. This lane inherits that boundary rather than
-// inventing a second one — and it is a boundary rather than a hope because the
-// Bitcoin runtime refuses to start unless MaxReorgDepth is below the policy, so
-// a rewind that would reach a materialised coin exhausts the scanner's search
-// and halts it instead of being repaired.
+// Ingester materialises the spendable UTXO set from canonical ingestion. The
+// Bitcoin decoder already writes each outpoint into chain_effects ("out:<vout>"
+// created, "in:<prevtxid>:<prevvout>" spent, with address and amount), so this
+// lane reads durable rows and can be stopped and re-run without the scanner
+// knowing. A coin enters the set only once its transaction is 'confirmed':
+// that removes reorg reversal (a block reorged out before the policy depth
+// never created a coin) and makes "in the set" and "safe to spend" the same
+// statement, since the reservation lane selects any 'available' coin without
+// looking at depth. A deeper reorg is the scanner's halt case; the Bitcoin
+// runtime refuses to start unless MaxReorgDepth is below the policy.
 type Ingester struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -54,10 +32,8 @@ type Ingester struct {
 }
 
 type IngestConfig struct {
-	// MaxPositionsPerRun bounds one cycle. It is a count of BLOCK POSITIONS, not
-	// of transactions, because a position is processed whole: splitting one
-	// block's effects across two runs could materialise its creations without
-	// its spends and leave a coin briefly available that is already gone.
+	// MaxPositionsPerRun bounds one cycle in block positions, not transactions:
+	// a position is processed whole, or a coin could be created without its spend.
 	MaxPositionsPerRun int64
 }
 
@@ -88,29 +64,18 @@ type IngestResult struct {
 	ToPosition   int64
 	CoinsCreated int
 	CoinsSpent   int
-	// Replay reports that this cycle worked the trailing range — imported
-	// history below the high-water mark — rather than advancing the high-water
-	// mark itself. It is observability, and it is the only way to tell a lane
-	// that is catching up on an enrolled wallet from one that is idle.
+	// Replay reports that this cycle worked the trailing range (imported history
+	// below the high-water mark) rather than advancing the high-water mark.
 	Replay bool
 }
 
-// RunOnce advances the lane by one bounded window.
-//
-// # Why the trailing range is drained FIRST
-//
-// The lane has two positions (migration 100). next_position is the high-water
-// mark and only moves forward; replay_position trails it, is pulled back by the
-// history page writer, and marks the range holding imported history whose
-// outpoints are not materialised yet.
-//
-// Draining that range before the high-water mark moves again is a money
-// correctness requirement, not a scheduling preference. Marking a coin spent is
-// an UPDATE that matches an existing row, so if the high-water lane applied a
-// spend at position 5100 while the trailing lane had not yet CREATED the coin
-// at position 800, the spend would match nothing, the creation would follow,
-// and the set would hold an `available` coin that the chain took years ago —
-// offered to the signer as fundable money that does not exist.
+// RunOnce advances the lane by one bounded window. next_position is the
+// high-water mark and only moves forward; replay_position trails it, is pulled
+// back by the history page writer, and marks imported history whose outpoints
+// are not materialised yet. The trailing range is drained FIRST: a spend is an
+// UPDATE matching an existing row, so applying a spend at the head before the
+// trailing lane created the coin would leave an `available` coin the chain
+// took long ago.
 func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 	var result IngestResult
 	err := i.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -140,9 +105,8 @@ func (i *Ingester) advance(tx *gorm.DB, next int64) (IngestResult, error) {
 	}
 	result.ToPosition = upper
 	if upper <= next {
-		// The trailing cursor is moved to the high-water mark even on an empty
-		// cycle. The two are equal whenever nothing is owed, which is what makes
-		// `replay_position < next_position` mean exactly "history is owed".
+		// The trailing cursor moves to the high-water mark even on an empty
+		// cycle, so `replay_position < next_position` means exactly "history is owed".
 		return result, i.touchCursor(tx, next, next, 0, 0)
 	}
 	effects, err := i.loadEffects(tx, next, upper)
@@ -157,21 +121,14 @@ func (i *Ingester) advance(tx *gorm.DB, next int64) (IngestResult, error) {
 	return result, i.touchCursor(tx, upper, upper, created, spent)
 }
 
-// replay materialises imported history in [replay_position, next_position).
-//
-// It walks ASCENDING and it skips straight to the positions that actually hold
-// confirmed transactions. The ascent is the correctness property — a coin is
-// always created before the block that spent it is applied, whatever order the
-// newest-first history import discovered them in. The skip is what keeps the
-// cost bounded: a wallet enrolled with a transaction from a hundred thousand
-// blocks ago owes this lane the handful of positions it appears in, not a
-// hundred thousand empty windows.
+// replay materialises imported history in [replay_position, next_position),
+// ascending (a coin is created before the block that spent it is applied,
+// whatever order the newest-first import discovered them) and skipping to the
+// positions that hold confirmed transactions, which bounds the cost.
 func (i *Ingester) replay(tx *gorm.DB, cursor cursorPositions) (IngestResult, error) {
 	result := IngestResult{FromPosition: cursor.Replay, ToPosition: cursor.Replay, Replay: true}
-	// The same barrier the high-water lane uses. A history page lands
-	// `detected` and confirms later, so without it the trailing cursor would
-	// step straight over the imported transaction it was pulled back for and
-	// never return — the exact silent miss this lane exists to close.
+	// The same barrier the high-water lane uses: a history page lands
+	// `detected` and confirms later, and the cursor must not step over it.
 	upper, err := i.replayEnd(tx, cursor.Replay, cursor.Next)
 	if err != nil {
 		return IngestResult{}, err
@@ -185,14 +142,12 @@ func (i *Ingester) replay(tx *gorm.DB, cursor cursorPositions) (IngestResult, er
 		return IngestResult{}, err
 	}
 	if len(positions) == 0 {
-		// Nothing confirmed anywhere in the window, so the whole window is owed
-		// nothing and the trailing cursor jumps it in one step.
+		// Nothing confirmed in the window: the trailing cursor jumps it in one step.
 		result.ToPosition = upper
 		return result, i.touchCursor(tx, cursor.Next, upper, 0, 0)
 	}
-	// The selection is ascending and contiguous in the sense that matters:
-	// every confirmed position between the first and last selected one is in
-	// the slice, so the span below covers exactly them.
+	// Every confirmed position between the first and last selected is in the
+	// slice, so the span covers exactly them.
 	span := positions[len(positions)-1] + 1
 	effects, err := i.loadEffects(tx, positions[0], span)
 	if err != nil {
@@ -206,26 +161,18 @@ func (i *Ingester) replay(tx *gorm.DB, cursor cursorPositions) (IngestResult, er
 	return result, i.touchCursor(tx, cursor.Next, span, created, spent)
 }
 
-// ReplayFrom pulls the trailing cursor back so the lane re-examines position and
-// everything above it.
-//
-// It is called by the Bitcoin history page writer INSIDE the transaction that
-// commits the imported canonical rows, which is what makes the obligation
-// exactly as durable as the rows that created it: a crash cannot leave imported
-// history with no record that its outpoints are still owed.
-//
-// LEAST, never an assignment. Two pages of one wallet's history, or two wallets
-// enrolled at once, each name their own oldest position, and the lane owes the
-// deepest of them.
+// ReplayFrom pulls the trailing cursor back so the lane re-examines position
+// and everything above it. The Bitcoin history page writer calls it inside the
+// transaction that commits the imported rows, so the obligation is as durable
+// as the rows. LEAST, never an assignment: two pages or two wallets each name
+// their own oldest position and the lane owes the deepest.
 func ReplayFrom(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
 	if tx == nil || blockchainID == uuid.Nil || position < 0 {
 		return errors.New(
 			"bitcoin UTXO replay requires a transaction, a blockchain ID and a non-negative position")
 	}
-	// The cursor row may not exist yet: history for a pre-cutover wallet can be
-	// imported before the ingester's first cycle has ever run. Creating it here
-	// starts both positions at 0, which owes nothing and is corrected by the
-	// UPDATE below only if position is genuinely lower than what is recorded.
+	// The cursor row may not exist yet (history can be imported before the first
+	// cycle); creating it at 0/0 owes nothing until the UPDATE below lowers it.
 	if err := tx.Exec(`
 		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id)
 		VALUES (?) ON CONFLICT (blockchain_id) DO NOTHING
@@ -305,21 +252,11 @@ func (i *Ingester) confirmedPositions(tx *gorm.DB, from, to int64) ([]int64, err
 	return positions, nil
 }
 
-// windowEnd is the exclusive upper bound of positions safe to process now.
-//
-// Three things bound it, and the smallest wins:
-//
-//  1. the configured window, so one cycle is bounded;
-//  2. one past the deepest CONFIRMED transaction, since nothing beyond it is
-//     ready;
-//  3. the shallowest transaction still detected or confirming — the BARRIER.
-//     Processing past a position that still holds unconfirmed work would advance
-//     the cursor over coins that are not materialised yet, and the cursor cannot
-//     go backwards to collect them.
-//
-// 'reverted' is deliberately not a barrier. It is terminal: a reverted
-// transaction never created a coin, and treating it as pending would stall the
-// lane permanently behind a transaction that is never coming.
+// windowEnd is the exclusive upper bound of positions safe to process now: the
+// smallest of the configured window, one past the deepest CONFIRMED
+// transaction, and the shallowest transaction still detected or confirming
+// (the barrier; the cursor cannot go back to collect coins it skipped).
+// 'reverted' is terminal and never a barrier.
 func (i *Ingester) windowEnd(tx *gorm.DB, next int64) (int64, error) {
 	var bounds struct {
 		Frontier *int64 `gorm:"column:frontier"`
@@ -363,18 +300,12 @@ type effectRow struct {
 	Owned              bool      `gorm:"column:owned"`
 }
 
-// loadEffects reads one window of confirmed effects.
-//
-// The amount is scaled to satoshis in SQL, over NUMERIC, and the query refuses a
-// fractional result. Doing it in Go would mean parsing a decimal string; doing it
-// in float would lose satoshis above 2^53, which is inside Bitcoin's supply.
-//
-// `owned` is computed rather than filtered on, because the two effect directions
-// need different treatment: a creation is only ours if it pays an address we hold
-// a key for, but a SPEND is applied unconditionally — the UPDATE matches only
-// outpoints already in our set, which is a stronger and simpler test than any
-// address comparison. Addresses are compared EXACTLY: base58check and bech32 are
-// case-significant, and folding would produce a string no valid address equals.
+// loadEffects reads one window of confirmed effects. The amount is scaled to
+// satoshis in SQL over NUMERIC and a fractional result is refused; a float
+// would lose satoshis above 2^53. `owned` is computed rather than filtered on:
+// a creation is ours only if it pays an address we hold a key for, but a spend
+// is applied unconditionally, since the UPDATE matches only outpoints already
+// in the set. Addresses compare exactly (base58check and bech32 are case-significant).
 func (i *Ingester) loadEffects(tx *gorm.DB, from, to int64) ([]effectRow, error) {
 	var rows []effectRow
 	if err := tx.Raw(`
@@ -427,12 +358,9 @@ func (i *Ingester) loadEffects(tx *gorm.DB, from, to int64) ([]effectRow, error)
 	return rows, nil
 }
 
-// apply materialises creations first and spends second.
-//
-// The order is load-bearing WITHIN a window: a transaction can spend an output
-// created by an earlier transaction in the same block, so the coin has to exist
-// before the spend can find it. Doing spends first would silently no-op that
-// case and leave a spent coin sitting in the set as available.
+// apply materialises creations first and spends second: a transaction can spend
+// an output created earlier in the same block, and spends-first would silently
+// no-op that case.
 func (i *Ingester) apply(tx *gorm.DB, effects []effectRow) (int, int, error) {
 	created := 0
 	for _, effect := range effects {
@@ -448,9 +376,8 @@ func (i *Ingester) apply(tx *gorm.DB, effects []effectRow) (int, int, error) {
 	}
 
 	spent := 0
-	// Reservations whose coins this window spent. They are closed after the loop
-	// rather than inside it, because a reservation holding several coins is only
-	// finished once the last of them is gone.
+	// Reservations whose coins this window spent, closed after the loop: a
+	// reservation over several coins is finished only when the last is gone.
 	touched := make(map[uuid.UUID]struct{})
 	for _, effect := range effects {
 		outpoint, isSpend := spentOutpoint(effect.EffectKey)
@@ -475,23 +402,13 @@ func (i *Ingester) apply(tx *gorm.DB, effects []effectRow) (int, int, error) {
 }
 
 // closeSpentReservation retires a reservation whose coins have all been spent.
-//
-// # Why this belongs to ingestion and not to a settlement lane
-//
-// Observing the spend and retiring the hold are ONE fact, and splitting them was
-// a real defect: spendCoin clears reserved_by_reservation_id (migration 41 pins
-// the pointer to the status, so a spent coin cannot keep one), and Consume then
-// looked for coins that were still `reserved` and found none. Since ingestion is
-// what makes a spend observable, it always got there first — so Consume could
-// never succeed, and the reservation sat `active` holding nothing, over-counting
-// every solvency read and blocking its withdrawal from ever reserving again.
-//
-// Closing it here makes the two writes atomic. The ledger side of settlement
-// still belongs to the outbound lane; what it settles ON is this terminal state,
-// which is durable and observable.
+// It belongs to ingestion because observing the spend and retiring the hold are
+// one fact: spendCoin clears reserved_by_reservation_id, so a later Consume
+// finds no `reserved` coins and the reservation would sit `active` holding
+// nothing, over-counting every solvency read. The ledger side of settlement
+// still belongs to the outbound lane, which settles on this terminal state.
 func closeSpentReservation(tx *gorm.DB, reservationID uuid.UUID) error {
-	// Only when nothing is left. A reservation over three coins that has seen one
-	// spent is still live, and retiring it would release the hold on the other two.
+	// Only when nothing is left; one spent coin of three leaves the hold live.
 	result := tx.Exec(`
 		UPDATE bitcoin_utxo_reservations AS reservation
 		   SET status = 'consumed',
@@ -512,9 +429,8 @@ func closeSpentReservation(tx *gorm.DB, reservationID uuid.UUID) error {
 
 func (i *Ingester) createCoin(tx *gorm.DB, effect effectRow, vout uint32) (int, error) {
 	if effect.AmountSat <= 0 {
-		// A creation effect always carries a positive amount; a non-positive one
-		// means the effect key and the sign disagree, which is a decoder bug
-		// rather than something to file away as a zero-value coin.
+		// A creation effect always carries a positive amount; anything else is a
+		// decoder bug, not a zero-value coin.
 		return 0, fmt.Errorf(
 			"bitcoin coin %s:%d has a non-positive amount %d",
 			effect.TxHash, vout, effect.AmountSat)
@@ -523,9 +439,8 @@ func (i *Ingester) createCoin(tx *gorm.DB, effect effectRow, vout uint32) (int, 
 	if err != nil {
 		return 0, err
 	}
-	// ON CONFLICT DO NOTHING against the outpoint unique index is what makes a
-	// re-run of the same window free. It is not defensive: the cursor is allowed
-	// to be imprecise precisely because this is idempotent.
+	// ON CONFLICT DO NOTHING against the outpoint unique index makes a re-run
+	// of the same window free, which is what lets the cursor be imprecise.
 	result := tx.Exec(`
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
@@ -540,27 +455,20 @@ func (i *Ingester) createCoin(tx *gorm.DB, effect effectRow, vout uint32) (int, 
 	return int(result.RowsAffected), nil
 }
 
-// spendCoin marks an outpoint spent if we hold it.
-//
-// Zero rows is the ordinary case and not an error: most inputs on the chain spend
-// coins that were never ours. The predicate also covers `available` rather than
-// only `reserved`, because canonical ingestion is the authority on what happened
-// regardless of what this system reserved — a co-signed script may be spent by
-// somebody else entirely.
-// spendCoin marks an outpoint spent and reports which reservation, if any, was
-// holding it — so the caller can retire that hold in the same transaction.
+// spendCoin marks an outpoint spent if we hold it and reports which reservation
+// was holding it, so the caller can retire that hold in the same transaction.
+// Zero rows is ordinary: most inputs spend coins that were never ours. The
+// predicate covers `available` too, because canonical ingestion is the
+// authority on what happened regardless of what was reserved.
 func (i *Ingester) spendCoin(
 	tx *gorm.DB, effect effectRow, outpoint spentRef,
 ) (int, *uuid.UUID, error) {
 	var rows []struct {
 		ReservationID *uuid.UUID `gorm:"column:spent_by_reservation_id"`
 	}
-	// The pointer is CARRIED OVER, not merely cleared. Migration 41 pins
-	// reserved_by_reservation_id to the status, so a spent coin may not keep one
-	// — and the fact it held is permanent evidence settlement reads: which
-	// reservation this coin was committed to when the chain took it. Every SET
-	// expression is evaluated against the row as it was, so the copy sees the
-	// pointer the same statement clears, and RETURNING then reads it back.
+	// The pointer is carried over, not merely cleared: a spent coin may not keep
+	// reserved_by_reservation_id, and settlement reads which reservation the
+	// coin was committed to. SET expressions see the row as it was.
 	result := tx.Raw(`
 		UPDATE bitcoin_utxos
 		   SET status = 'spent',
@@ -582,10 +490,8 @@ func (i *Ingester) spendCoin(
 	return len(rows), rows[0].ReservationID, nil
 }
 
-// touchCursor writes both positions. They are written together because the
-// invariant that matters is the RELATION between them — replay < next means
-// history is owed — and a writer that could move one without the other would be
-// able to state that silently.
+// touchCursor writes both positions together: the invariant is the relation
+// between them (replay < next means history is owed).
 func (i *Ingester) touchCursor(tx *gorm.DB, next, replay int64, created, spent int) error {
 	return tx.Exec(`
 		UPDATE bitcoin_utxo_ingestion_cursors
@@ -599,22 +505,17 @@ func (i *Ingester) touchCursor(tx *gorm.DB, next, replay int64, created, spent i
 	`, next, replay, created, spent, i.blockchainID).Error
 }
 
-// scriptFor derives an output's locking script from its address.
-//
-// The script is not carried through canonical ingestion, and it does not need to
-// be: for every standard address type it is a pure function of the address, and
-// an address whose script cannot be derived is a coin this deployment could not
-// spend anyway. Deriving it here also guarantees the reservation lane and the
-// signer agree, since both go through this same path.
+// scriptFor derives an output's locking script from its address; it is a pure
+// function of the address for every standard type, and the signer goes through
+// the same path so the two agree.
 func (i *Ingester) scriptFor(address string) ([]byte, error) {
 	decoded, err := btcaddress.DecodeAddress(address, i.params)
 	if err != nil {
 		return nil, fmt.Errorf("decode bitcoin address %q: %w", address, err)
 	}
 	if !decoded.IsForNet(i.params) {
-		// An address for another network would produce a script we hold no key
-		// for, and a coin under it would be permanently unspendable while
-		// counting toward the balance.
+		// A coin at another network's address would count toward the balance
+		// while being permanently unspendable.
 		return nil, fmt.Errorf("bitcoin address %q is not for network %s",
 			address, i.params.Name)
 	}
@@ -644,10 +545,8 @@ func creationVout(effectKey string) (uint32, bool) {
 	return uint32(index), true
 }
 
-// spentOutpoint reads "in:<prevtxid>:<prevvout>".
-//
-// The txid is 0x-prefixed and contains no colon, so splitting on the LAST colon
-// is unambiguous.
+// spentOutpoint reads "in:<prevtxid>:<prevvout>"; the txid contains no colon,
+// so splitting on the last colon is unambiguous.
 func spentOutpoint(effectKey string) (spentRef, bool) {
 	rest, found := strings.CutPrefix(effectKey, "in:")
 	if !found {

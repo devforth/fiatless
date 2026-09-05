@@ -14,25 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// PrepareSignedTransaction reserves coins, signs them, and records the evidence —
-// all in one transaction.
-//
-// # Why it is one transaction
-//
-// The UTXO reservation, the ledger holds, the signed intent and the broadcast
-// attempt are one fact: "this withdrawal is now committed to these specific
-// coins". Splitting them leaves reachable states where coins are held by nothing,
-// or an intent names a reservation that does not exist. Migration 42's trigger
-// already refuses the second; making it one transaction removes the first as
-// well, rather than adding a recovery path for it.
-//
-// # What is deliberately absent
-//
-// There is no expiration and no expiry sweep. A signed Bitcoin transaction stays
-// valid for as long as its inputs are unspent, so time can never prove a
-// non-send. The only proofs available are observational: the transaction appears
-// on chain, or its inputs are spent by something else. Both come from canonical
-// ingestion, and both are handled by settlement rather than here.
+// PrepareSignedTransaction reserves coins, signs them, and records the evidence
+// in one transaction, so no state exists where coins are held by nothing. There
+// is no expiration: time never proves a Bitcoin non-send; settlement observes.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -56,10 +40,7 @@ func (s *Store) PrepareSignedTransaction(
 		signed      SignedTransaction
 	)
 	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
-		// These are accounting holds on the project's balance, not the coin
-		// reservation — that one stays, and migration 42 refuses to release it.
-		// A retry may legitimately hold a different amount, because a fee bump
-		// changes the network-fee hold.
+		// Ledger holds only; the coin reservation stays.
 		ReleasePriorHoldsReason: "resigned_over_the_same_coins",
 		ProviderID:              request.ProviderID,
 	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
@@ -67,10 +48,7 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		// The treasury is what withdrawals spend. If the signer and the durable
-		// signer binding disagree about which address that is, the coins we
-		// select are not the coins we hold keys for — and the failure would only
-		// surface at signing, after the holds were taken.
+		// The coins selected must be the coins we hold keys for.
 		if signer.TreasuryAddress() != execution.SourceAddress {
 			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer treasury %q is not the network's bound signer %q",
@@ -90,23 +68,13 @@ func (s *Store) PrepareSignedTransaction(
 		}
 
 		withdrawalID := lease.WithdrawalID
-		// REUSE an existing hold before taking a new one.
-		//
-		// A rejected or lost broadcast leaves the coins reserved — migration 42
-		// refuses to release a reservation whose transaction was signed, because
-		// those bytes stay valid for as long as the inputs are unspent. So a
-		// retry signs the SAME outpoints again, which the chain guarantees can
-		// produce at most one confirmed transaction. Reserving a second, disjoint
-		// set would produce two that could both confirm.
+		// Reuse an existing hold: a retry must spend the same outpoints.
 		reservation, err = bitcoinutxo.ActiveForWithdrawalTx(tx, lease.BlockchainID, withdrawalID)
 		if err != nil {
 			return outbound.Signed{}, err
 		}
 		if reservation != nil {
-			// Re-price the SAME coins at the current rate. The fee may legitimately
-			// have changed — that is what a fee bump is — but the coins may not,
-			// because it is the shared outpoints that make the old transaction and
-			// the new one mutually exclusive on chain.
+			// Re-price the same coins: the fee may change, the coins may not.
 			priced, priceErr := bitcoinutxo.Price(reservation.Coins, bitcoinutxo.SelectionRequest{
 				TargetSat:       execution.AmountSat,
 				RecipientScript: recipientScript, ChangeScript: changeScript,
@@ -115,9 +83,7 @@ func (s *Store) PrepareSignedTransaction(
 			if priceErr != nil {
 				return outbound.Signed{}, priceErr
 			}
-			// The durable total and the re-priced one are the same sum reached
-			// twice. A disagreement means the coin set moved under an active
-			// reservation, which the schema should make impossible.
+			// A disagreement means the coin set moved under an active reservation.
 			if priced.InputSat != reservation.ReservedSat {
 				return outbound.Signed{}, fmt.Errorf(
 					"%w: reservation %s holds %d sat but its coins sum to %d",
@@ -150,21 +116,9 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
-		// The fee the signer measured on the transaction it BUILT, against the
-		// fee the selector priced.
-		//
-		// Be precise about what this catches and what it does not. It catches a
-		// signer that dropped, added or altered an output — the outputs are the
-		// only thing that can move between pricing and building. It does NOT
-		// independently confirm the rate or the size: both routes compute
-		// inputs minus outputs, and signed.VSize comes from the same
-		// txsize.TransactionVBytes the selector used, so a wrong rate or a wrong
-		// size passes here and is caught only by migration 42's relay-floor CHECK.
-		//
-		// An input-total comparison was here too and has been removed: on both
-		// paths each side sums the same []Candidate slice in the same process, so
-		// it could never fire. The real input-total cross-check is durable and
-		// happens above, against the reservation row's own reserved_amount_sat.
+		// Catches a signer that dropped, added or altered an output. It does not
+		// confirm the rate or the size (both routes share txsize.TransactionVBytes);
+		// ck_bitcoin_transaction_intents_relay_floor does.
 		if signed.FeeSat != reservation.FeeSat {
 			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer computed a %d sat fee but the reservation holds %d",
@@ -209,10 +163,8 @@ func (s *Store) PrepareSignedTransaction(
 	}, nil
 }
 
-// insertBitcoinIntent writes the sidecar that binds the signed transaction to the
-// exact coins it spends. Migration 42's trigger checks those numbers against the
-// reservation, so a transaction that spends anything other than what was reserved
-// is refused here rather than broadcast.
+// insertBitcoinIntent binds the signed transaction to the exact coins it spends;
+// validate_new_bitcoin_transaction_intent checks it against the reservation.
 func insertBitcoinIntent(
 	tx *gorm.DB,
 	prepared outbound.Prepared,
@@ -247,10 +199,7 @@ func insertBitcoinIntent(
 	return nil
 }
 
-// satoshisFromAtomic converts the durable atomic-integer string into an int64.
-//
-// It refuses anything that does not fit rather than truncating: a truncated
-// amount is a payment for the wrong sum, and it would look like a valid one.
+// satoshisFromAtomic refuses anything that does not fit rather than truncating.
 func satoshisFromAtomic(atomic string) (int64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {

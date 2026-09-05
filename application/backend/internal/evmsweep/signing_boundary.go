@@ -31,18 +31,14 @@ var (
 	// ErrInvalidPersistedSweepTransfer means persisted transaction-driving
 	// fields are incomplete or do not describe exactly one supported transfer.
 	ErrInvalidPersistedSweepTransfer = errors.New("invalid persisted EVM sweep transfer")
-	// ErrEVMSweepSigningFailed deliberately redacts signer and serialization
-	// errors, which can contain provider or key-management details.
+	// ErrEVMSweepSigningFailed redacts signer and serialization errors, which
+	// can contain provider or key-management details.
 	ErrEVMSweepSigningFailed = errors.New("EVM sweep transaction signing failed")
 )
 
-// SignerRole names which key signs a leg. Almost every sweep leg is signed by
-// the customer's deposit wallet; a gas top-up is signed by the treasury, which
-// is a different key at a different derivation index.
-//
-// The zero value is deliberately invalid. If "" meant "deposit wallet", any
-// construction site that was not updated would keep working and look correct,
-// and the role check would silently never fire.
+// SignerRole names which key signs a leg: the customer's deposit wallet, or the
+// treasury for a gas top-up. The zero value is invalid so an unset role fails
+// closed instead of defaulting to the deposit wallet.
 type SignerRole string
 
 const (
@@ -54,15 +50,11 @@ func (role SignerRole) valid() bool {
 	return role == SignerRoleDepositWallet || role == SignerRoleTreasury
 }
 
-// SourceSignerIdentity is the exact, secret-free source identity frozen before
-// signing. SourceAddress is a canonical lowercase EVM address, and it is always
-// the address that signs — for a treasury role that is the treasury, not the
-// deposit wallet. DepositWalletID and EVMSweepItemID stay populated in both
-// roles: they identify which item the leg belongs to, not who signs it.
-//
-// The struct is compared whole (execution_prepare.go) to detect drift between
-// the identity a key was resolved for and the identity being signed against, so
-// every field here must remain comparable.
+// SourceSignerIdentity is the exact, secret-free identity frozen before signing.
+// SourceAddress is always the address that signs (the treasury for a treasury
+// role); DepositWalletID and EVMSweepItemID identify the item in both roles.
+// The struct is compared whole to detect drift, so every field must stay
+// comparable.
 type SourceSignerIdentity struct {
 	Role            SignerRole
 	ProjectID       uuid.UUID
@@ -128,16 +120,10 @@ type PersistedNativeTransfer struct {
 	Plan models.EVMSweepNativePlan
 }
 
-// PersistedERC20Transfer contains one immutable ERC-20 plan and its COMPLETE
-// persisted leg set — one leg when the deposit wallet can pay for its own
-// transfer, two when the treasury must fund it first.
-//
-// The whole set is carried even though only one leg is being signed, because
-// the fee rule spans it: each leg's maximum must sum to the plan's aggregate,
-// which is the amount actually held. Checking a leg in isolation would let the
-// two legs split the aggregate arbitrarily and overdraw the hold between them.
-//
-// SigningOrdinal names the leg this signing is for.
+// PersistedERC20Transfer is one immutable ERC-20 plan and its complete leg set
+// (one leg, or two when the treasury must fund the source first). The whole set
+// travels because the fee rule spans it: the legs' maximums must sum to the
+// aggregate actually held. SigningOrdinal names the leg being signed.
 type PersistedERC20Transfer struct {
 	Plan           models.EVMSweepERC20Plan
 	Legs           []models.EVMSweepERC20PlanLeg
@@ -215,10 +201,8 @@ func SignPersistedTransfer(
 	nonce uint64,
 	resolved ResolvedSourceSigner,
 ) (SignedPersistedTransfer, error) {
-	// EIP155Profile by name, not by lookup: this function builds an
-	// evmoutbound.Request and signs it with an EVM key, so it is the EVM family
-	// by construction and a profile parameter would only invite a caller to pass
-	// a different one.
+	// EIP155Profile by name: this builds an evmoutbound.Request, so it is the
+	// EVM family by construction.
 	if !validSourceSignerIdentity(EIP155Profile, identity) {
 		return SignedPersistedTransfer{}, ErrInvalidSourceSignerIdentity
 	}
@@ -245,27 +229,9 @@ func SignPersistedTransfer(
 }
 
 // validSourceSignerIdentity checks a frozen custody identity against the family
-// it belongs to.
-//
-// # Why the profile is a parameter
-//
-// It used to demand `EIP155ChainID > 0` and a lowercase 0x address, both of
-// which are false for every Tron identity that exists. Migrations 34-36 made the
-// sweep tables chain-neutral and readExecutionCustody learned the family rule
-// (`(ChainID > 0) == (namespace is eip155)`), but this last gate kept the EVM
-// assumption — so every Tron sweep signing attempt was refused here, as
-// ErrExecutionSigning, after the reservation had already taken a fee hold and a
-// node round trip. The lane ran its full schedule, planned, reserved, and swept
-// nothing, forever.
-//
-// It was invisible for the usual reason: the failure arrives as an ordinary
-// worker error, and a lane that refuses every leg looks exactly like a lane with
-// nothing to sign.
-//
-// Both rules are now asked of the profile. On EIP-155 the answers are identical
-// to the old literals — validReplayFenceForProfile returns `chainID > 0`, and
-// EIP155Profile.canonicalStoredAddress is canonicalLowerSweepAddress plus a burn
-// -address refusal — so nothing about the EVM path moves.
+// it belongs to. Both the replay-fence rule and the address shape come from the
+// profile; an EVM literal here refused every Tron identity after the hold and
+// node calls were already spent.
 func validSourceSignerIdentity(
 	profile ProtocolProfile,
 	identity SourceSignerIdentity,
@@ -326,11 +292,8 @@ func validSignerKeyVersion(value string) bool {
 }
 
 // signerEvidenceComponentPattern is the shape of a key reference component or
-// key version: lowercase alphanumerics with '.', '_' and '-' inside, one to
-// 64 characters, never starting or ending with punctuation (so never "." or
-// ".."). A component that looks like a bare secret -- 32+ hex characters or
-// 48+ base64url characters -- is refused: key evidence names a key, it must
-// never BE one.
+// key version. A component that looks like a bare secret (32+ hex or 48+
+// base64url characters) is refused: key evidence names a key, never is one.
 var (
 	signerEvidenceComponentPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$`)
 	signerEvidenceHexPattern       = regexp.MustCompile(`^[0-9a-f]{32,}$`)
@@ -392,21 +355,11 @@ func persistedTransferRequest(
 }
 
 // persistedGasTopUpRequest builds the treasury-signed native transfer that
-// funds a deposit wallet so it can pay for its own token transfer.
-//
-// Every value comes from immutable persisted rows and is cross-checked against
-// a sibling, because each of them is a way to lose money quietly:
-//
-//   - the recipient must be the plan's source wallet, or the treasury pays a
-//     stranger and the transaction still verifies;
-//   - the amount must be exactly the shortfall recomputed from the token leg's
-//     own maximum fee, so a tampered value_atomic cannot drain the treasury
-//     into a deposit wallet;
-//   - the two legs' maximum fees must sum to the plan aggregate, which is what
-//     was actually held — checking a leg alone lets the pair overdraw the hold;
-//   - the asset contract must be absent, or the builder rewrites the recipient
-//     to the token contract, burns the gas, delivers no wei, and still produces
-//     a transaction that every downstream verifier accepts.
+// funds a deposit wallet for its own token transfer. Every value is
+// cross-checked against a sibling row: the recipient must be the plan's source,
+// the amount must equal the shortfall recomputed from the token leg's maximum
+// fee, the two legs' fees must sum to the held aggregate, and the asset
+// contract must be absent or the builder rewrites the recipient and burns gas.
 func persistedGasTopUpRequest(
 	identity SourceSignerIdentity,
 	authority SweepExecutionAuthority,
@@ -414,15 +367,9 @@ func persistedGasTopUpRequest(
 	legs []models.EVMSweepERC20PlanLeg,
 	nonce uint64,
 ) (evmoutbound.Request, evmoutbound.ProtocolIdentity, bool) {
-	// The EVM signer's replay fence, bound before validation so the comparison
-	// below is a plain int64 one and the request cannot be built without it.
-	//
-	// A plan carrying NO fence is not an EVM plan and must never reach
-	// evmoutbound. Its Request.ChainID would be zero, and a zero-chain-id
-	// EIP-155 signature is valid on every EVM chain at once -- so the signed
-	// bytes would be replayable across chains, which is the single worst outcome
-	// available at this boundary. This is where a Tron plan that leaked into the
-	// EVM signing path is caught.
+	// The replay fence is bound before validation. A plan with no fence must
+	// never reach evmoutbound: a zero chain id signs bytes replayable on every
+	// EVM chain. This is where a Tron plan leaking into the EVM path is caught.
 	planChainID, planCarriesFence := plan.ReplayFence()
 	if len(legs) != 2 {
 		return evmoutbound.Request{}, evmoutbound.ProtocolIdentity{}, false
@@ -555,15 +502,9 @@ func persistedNativeRequest(
 	plan models.EVMSweepNativePlan,
 	nonce uint64,
 ) (evmoutbound.Request, evmoutbound.ProtocolIdentity, bool) {
-	// The EVM signer's replay fence, bound before validation so the comparison
-	// below is a plain int64 one and the request cannot be built without it.
-	//
-	// A plan carrying NO fence is not an EVM plan and must never reach
-	// evmoutbound. Its Request.ChainID would be zero, and a zero-chain-id
-	// EIP-155 signature is valid on every EVM chain at once -- so the signed
-	// bytes would be replayable across chains, which is the single worst outcome
-	// available at this boundary. This is where a Tron plan that leaked into the
-	// EVM signing path is caught.
+	// The replay fence is bound before validation. A plan with no fence must
+	// never reach evmoutbound: a zero chain id signs bytes replayable on every
+	// EVM chain. This is where a Tron plan leaking into the EVM path is caught.
 	planChainID, planCarriesFence := plan.ReplayFence()
 	destination, destinationOK := canonicalLowerSweepAddressValue(plan.DestinationAddress)
 	amount, amountOK := positiveAtomicAmount(plan.AmountAtomic)
@@ -611,15 +552,9 @@ func persistedERC20Request(
 	legs []models.EVMSweepERC20PlanLeg,
 	nonce uint64,
 ) (evmoutbound.Request, evmoutbound.ProtocolIdentity, bool) {
-	// The EVM signer's replay fence, bound before validation so the comparison
-	// below is a plain int64 one and the request cannot be built without it.
-	//
-	// A plan carrying NO fence is not an EVM plan and must never reach
-	// evmoutbound. Its Request.ChainID would be zero, and a zero-chain-id
-	// EIP-155 signature is valid on every EVM chain at once -- so the signed
-	// bytes would be replayable across chains, which is the single worst outcome
-	// available at this boundary. This is where a Tron plan that leaked into the
-	// EVM signing path is caught.
+	// The replay fence is bound before validation. A plan with no fence must
+	// never reach evmoutbound: a zero chain id signs bytes replayable on every
+	// EVM chain. This is where a Tron plan leaking into the EVM path is caught.
 	planChainID, planCarriesFence := plan.ReplayFence()
 	treasury, treasuryOK := canonicalLowerSweepAddressValue(plan.TreasuryAddress)
 	contract, contractOK := canonicalLowerSweepAddressValue(plan.TokenContractAddress)

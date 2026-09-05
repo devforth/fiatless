@@ -10,36 +10,27 @@ import (
 )
 
 // BroadcastPolicy is what a send that was not cleanly accepted does to the
-// withdrawal, and it is the chain's single-send property, not a preference.
+// withdrawal; it is the chain's single-send property, not a preference.
 type BroadcastPolicy int
 
 const (
-	// HoldInSigning leaves a rejected or unanswered send in `signing`. With no
-	// nonce, a retry takes a fresh blockhash or reference block and is a
-	// second, independently includable transaction; only the chain's own
-	// proof that the first can no longer land may free the row (Solana, Tron).
+	// HoldInSigning leaves a rejected or unanswered send in `signing`: with no
+	// nonce a retry is a second includable transaction, so only the chain's
+	// own proof that the first cannot land may free the row (Solana, Tron).
 	HoldInSigning BroadcastPolicy = iota
-	// RequeueRejectedParkAmbiguous requeues a rejected send — the node said
-	// the transaction can never apply as written and nothing consumed the
-	// sequence, so the retry reuses it and the chain picks at most one — and
-	// PARKS an unanswered one in `broadcast`, where settlement finds it if it
-	// landed and recovery frees it once the window is provably closed (XRPL).
+	// RequeueRejectedParkAmbiguous requeues a rejected send, whose sequence
+	// was not consumed, and parks an unanswered one in `broadcast` for
+	// settlement or recovery to resolve (XRPL).
 	RequeueRejectedParkAmbiguous
-	// RequeueUnlessAccepted requeues every send that was not cleanly accepted:
-	// the retry spends the same outpoints, so the chain admits at most one of
-	// the two whatever a lost reply was hiding (Bitcoin).
+	// RequeueUnlessAccepted requeues every send not cleanly accepted: the
+	// retry spends the same outpoints, so the chain admits at most one (Bitcoin).
 	RequeueUnlessAccepted
 )
 
 // Broadcast sends the exact persisted bytes and records what the node said
-// against the started attempt.
-//
-// The send happens OUTSIDE the transaction: a network call inside an open
-// transaction holds its row locks for the duration, and on a hanging node
-// that starves every worker on the same rows. Only the outcome is written
-// under a lock. A transport failure never reached a decision — the bytes may
-// be propagating right now — so it is ambiguous; only the node's own stated
-// refusal is a rejection.
+// against the started attempt. The send happens outside the transaction so a
+// hanging node does not hold row locks. A transport failure is ambiguous;
+// only the node's own refusal is a rejection.
 func (s *Store) Broadcast(
 	ctx context.Context, prepared Prepared, policy BroadcastPolicy, retryDelay time.Duration,
 	send func(context.Context, []byte) (SendOutcome, string, error),
@@ -86,9 +77,7 @@ func (s *Store) Broadcast(
 		case policy == HoldInSigning:
 			return nil
 		case policy == RequeueRejectedParkAmbiguous && outcome == SendAmbiguous:
-			// What the node answered is on the attempt; the withdrawal's own
-			// state must describe what could still happen to the money, which
-			// is "a signed transaction may be included".
+			// The withdrawal's state must say a signed transaction may still be included.
 			return s.markBroadcast(tx, prepared)
 		default:
 			return s.requeue(tx, prepared, retryDelay)

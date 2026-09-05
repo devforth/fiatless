@@ -8,15 +8,10 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// SweepTaskConfig bounds the eight recurring EVM sweep loops.
-//
-// It carries the deployment-owned values only. The node and broadcast budgets
-// are DERIVED from the lease rather than configured, because every one of them
-// has to satisfy an inequality NewSweepWorker enforces (each must finish inside
-// the lease with the persistence margin to spare, and a broadcast must not
-// outlast the scanner's reorg fence). Exposing them separately would let a
-// deployment set a combination that refuses to start, and the refusal would name
-// none of the four values involved.
+// SweepTaskConfig carries the deployment-owned bounds of the nine EVM sweep
+// loops. The node and broadcast budgets are derived from the lease because each
+// must satisfy an inequality NewSweepWorker enforces; configuring them
+// separately would let a deployment refuse to start without naming why.
 type SweepTaskConfig struct {
 	Owner            string
 	LeaseDuration    time.Duration
@@ -26,9 +21,8 @@ type SweepTaskConfig struct {
 	PollInterval time.Duration
 }
 
-// evmSweepNodeBudgetDivisor splits the lease between the two node round trips a
-// single tick can make and still leaves the persistence margin. At the 2m
-// default lease this is 15s per call, which is generous for one JSON-RPC hop.
+// evmSweepNodeBudgetDivisor splits the lease between the two node round trips
+// one tick can make, leaving the persistence margin: 15s per call at the 2m lease.
 const evmSweepNodeBudgetDivisor = 8
 
 // WorkerConfig projects the task config onto the worker's own bounds, so the two
@@ -45,24 +39,18 @@ func (config SweepTaskConfig) WorkerConfig() SweepWorkerConfig {
 	}
 }
 
-// Tasks returns the durable loops that make an EVM sweep lane run: the six
-// every sweep lane runs (sweepLoopTasks) plus the three only EVM needs --
-// node-polling reconciliation, reorg escalation and the unpreparable-leg exit.
-//
-// Nine names, one per stage, rather than one loop calling nine functions in
-// order. The stages progress at different rates and fail independently: a node
-// that is slow to answer a balance read must not stop settlement from closing
-// legs whose transactions already confirmed, and a wedged reservation must not
-// stop recovery from releasing a crashed broadcast.
+// Tasks returns the durable loops of an EVM sweep lane: the six every lane runs
+// (sweepLoopTasks) plus node-polling reconciliation, reorg escalation and the
+// unpreparable-leg exit. One task per stage, because stages progress at
+// different rates and must fail independently.
 func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
 	poll := config.PollInterval
 	worker := config.WorkerConfig()
-	// Ten seconds on top of the send budget: an EVM send is one JSON-RPC hop
-	// that hosted providers occasionally stall on, and a slow node must read as
-	// slow rather than as a hung task the supervisor restarts mid-send.
+	// Ten seconds on top of the send budget: a slow hosted provider must read as
+	// slow, not as a hung task the supervisor restarts mid-send.
 	broadcastTimeout := worker.BroadcastTimeout + 10*time.Second
 	scheduled := sweepLoopTasks("canonical-evm-sweep-", w, LaneTaskConfig{
 		LeaseDuration: config.LeaseDuration, NodeTimeout: worker.ObservationTimeout,
@@ -85,11 +73,8 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 	)
 }
 
-// TaskNames is what this lane schedules, derived from Tasks rather than
-// restated beside it. A hand-maintained list falls behind the lane it
-// describes -- this project shipped a withdrawal lane whose settlement loop was
-// missing from its own name list -- and the coverage check reading that list
-// would then refuse every start with no clue why.
+// TaskNames is derived from Tasks rather than restated beside it, so the
+// coverage check that reads it cannot fall behind the lane.
 func (w *SweepWorker) TaskNames(config SweepTaskConfig) []string {
 	return taskNames(w.Tasks(config))
 }
@@ -102,28 +87,19 @@ func taskNames(scheduled []tasks.Task) []string {
 	return names
 }
 
-// staleReorgReappearanceWindow is how long an orphaned sweep transaction is
-// given to come back before a human is asked to look.
-//
-// Freezing the swept accounts is correct while the transaction's fate is
-// unknown; leaving them frozen forever with nothing raised is not. Thirty
-// minutes is far beyond any reorg depth a supported network produces and far
-// below the point at which a frozen project balance becomes an outage.
-//
-// ponytail: a constant, not a config knob. Make it one when a deployment
-// actually has a network whose reorgs outlast it.
+// staleReorgReappearanceWindow is how long an orphaned sweep transaction may
+// stay missing before a human is asked to look: far beyond any supported reorg
+// depth, far below the point a frozen project balance becomes an outage.
+// ponytail: a constant, not a config knob; make it one when a deployment has a
+// network whose reorgs outlast it.
 const (
 	staleReorgReappearanceWindow = 30 * time.Minute
 	staleReorgParkBatch          = 25
 )
 
 // ParkStaleReorgs escalates the orphaned sweeps whose transaction never came
-// back, on this worker's networks only.
-//
-// It exists as a task because ParkStaleReorgCases had no scheduled caller at
-// all: every reorg case that failed to reappear sat 'open' forever with the
-// swept accounts frozen behind it, and the only thing that noticed was a manual
-// query. A safety property with no clock is not a safety property.
+// back, on this worker's networks only. A safety property with no clock is not
+// a safety property.
 func (w *SweepWorker) ParkStaleReorgs(ctx context.Context) error {
 	if w == nil || ctx == nil || w.planning == nil {
 		return ErrInvalidSweepWorker
@@ -136,17 +112,9 @@ func (w *SweepWorker) ParkStaleReorgs(ctx context.Context) error {
 }
 
 // ReleaseUnpreparableSweeps gives back the fee hold of one sweep leg that spent
-// its whole preparation budget and can never be claimed again.
-//
-// It exists as a task for the reason ParkStaleReorgs does. Before migration 112 an
-// EVM sweep fee hold had NO failure exit — it left 'active' only by succeeding —
-// so a leg that could never be prepared held it forever, understating the
-// customer's available balance, consuming outbound solvency headroom, and keeping
-// the address in active_evm_address_lanes so no asset at that address could ever
-// be swept again. A safety property with no clock is not a safety property, and an
-// exit with no scheduled caller is not an exit.
-//
-// Nothing eligible is the ordinary answer and is not an error.
+// its whole preparation budget and can never be claimed again. Left active, the
+// hold understates the project's balance and keeps the address in
+// active_evm_address_lanes forever. Nothing eligible is not an error.
 func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	if w == nil || ctx == nil || w.planning == nil || w.planning.db == nil {
 		return ErrInvalidSweepWorker
@@ -160,17 +128,11 @@ func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	return err
 }
 
-// LaneTaskConfig is the slice of a chain's task config that sweepTasks needs:
-// the three durations the two node-touching timeouts derive from, and the one
-// poll interval every loop paces itself from (tasks.Pace): the loops that only
-// read the database run at it, and the two that hold a fee reservation or a
-// signed transaction against a freshness window run at a third of it.
-//
-// Named LaneTaskConfig, not WorkerConfig, because this package already has
-// four WorkerConfig() *methods* (on SweepTaskConfig and its three per-chain
-// counterparts) returning four different chain-specific types; a same-named
-// package-level type sitting beside them reads as one more of those methods'
-// return values until it isn't.
+// LaneTaskConfig is the slice of a chain's task config the shared loops need:
+// the durations the two node-touching timeouts derive from, and the poll
+// interval every loop paces itself from (tasks.Pace). It is not named
+// WorkerConfig because this package has four WorkerConfig() methods returning
+// four chain-specific types.
 type LaneTaskConfig struct {
 	LeaseDuration    time.Duration
 	NodeTimeout      time.Duration
@@ -178,12 +140,10 @@ type LaneTaskConfig struct {
 	PollInterval     time.Duration
 }
 
-// The account-model lanes (Tron, Solana, XRPL) share one set of worker
-// bounds. They are constants rather than knobs because each has to satisfy an
-// inequality newChainSweepWorker enforces -- every node call fits inside the
-// lease with the persistence margin to spare, and the broadcast fits inside
-// the node budget because it holds the session row a concurrent reservation
-// waits on -- and a deployment could set one without the others.
+// The account-model lanes (Tron, Solana, XRPL) share one set of worker bounds.
+// They are constants because each must satisfy an inequality
+// newChainSweepWorker enforces, and a deployment could set one without the
+// others.
 const (
 	accountSweepLeaseDuration    = 120 * time.Second
 	accountSweepPlanningPageSize = 250
@@ -200,8 +160,7 @@ func accountLaneTasks(poll time.Duration) LaneTaskConfig {
 	}
 }
 
-// sweepLoops are the six loops every sweep lane runs. *SweepWorker (EVM) and
-// the account-model workers all have them.
+// sweepLoops are the six loops every sweep lane runs.
 type sweepLoops interface {
 	QueueSessions(context.Context) error
 	ReserveNext(context.Context) error
@@ -211,18 +170,17 @@ type sweepLoops interface {
 	RecoverExpired(context.Context) error
 }
 
-// laneWorker is the handle sweepTasks needs from an account-model sweep
-// worker: the six loops from the embedded chainSweepWorker, plus the expiry
-// exit and whether the lane's family can prove one.
+// laneWorker is what sweepTasks needs from an account-model sweep worker: the
+// six loops plus the expiry exit and whether the lane's family can prove one.
 type laneWorker interface {
 	sweepLoops
 	TerminaliseExpired(context.Context) error
 	provesExpiryUnsent() bool
 }
 
-// sweepTasks builds the lane loops every account-model sweep registers: six
-// always, plus the expiry loop on a family whose no-send proof the schema can
-// read (see chainLane.provesExpiryUnsent).
+// sweepTasks builds the loops every account-model sweep registers: six always,
+// plus the expiry loop where the family's no-send proof is readable
+// (chainLane.provesExpiryUnsent).
 func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
 	scheduled := sweepLoopTasks(prefix, w, cfg)
@@ -231,10 +189,8 @@ func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	}
 	expiry, _ := tasks.Pace(cfg.PollInterval)
 	return append(scheduled, tasks.Task{
-		// The task that returns a wedged fee hold to the project. It is
-		// separate from recovery because the two answer different questions:
-		// recovery asks "did this worker crash mid-send", expiry asks "can
-		// these bytes still be included at all".
+		// Separate from recovery: recovery asks "did this worker crash
+		// mid-send", expiry asks "can these bytes still be included at all".
 		Name: prefix + "expiry", Timeout: time.Minute,
 		CycleDelay: &expiry, Do: w.TerminaliseExpired,
 	})
@@ -246,9 +202,8 @@ func sweepLoopTasks(prefix string, w sweepLoops, cfg LaneTaskConfig) []tasks.Tas
 	session, planning, settlement, recovery := slow, slow, slow, slow
 	reserve, broadcast := fast, fast
 
-	// Each node-touching task is allowed to outlive its own lease plus the call
-	// it makes; otherwise a slow node reads as a hung task and the supervisor
-	// restarts work that was progressing.
+	// A node-touching task may outlive its lease plus the call it makes, or a
+	// slow node reads as a hung task the supervisor restarts.
 	broadcastTimeout := cfg.LeaseDuration + cfg.BroadcastTimeout
 	reserveTimeout := cfg.LeaseDuration + 2*cfg.NodeTimeout
 

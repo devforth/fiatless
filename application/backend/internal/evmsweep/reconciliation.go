@@ -44,8 +44,8 @@ var (
 )
 
 // SweepReconciliationLease identifies one immutable signed transaction and
-// its database-fenced reconciliation ownership. It intentionally contains no
-// signer reference or signed bytes.
+// its database-fenced reconciliation ownership. It contains no signer
+// reference or signed bytes.
 type SweepReconciliationLease struct {
 	CaseID                        uuid.UUID
 	SessionID                     uuid.UUID
@@ -1134,24 +1134,10 @@ func validSweepRebroadcastAuthorization(
 		authorization.AttemptNumber > 1
 }
 
-// canonicalSweepTransactionHash reports whether a value is a sweep transaction
-// hash in this deployment's ONE spelling: 0x-prefixed lowercase hex.
-//
-// # Two lengths, and the second is not a relaxation
-//
-// 66 characters is a 32-byte identifier — an EVM transaction hash, a Tron
-// transaction id. 130 is a 64-byte one, which is what identifies a SOLANA
-// transaction: its FIRST SIGNATURE. Migration 86 widened exactly the three
-// tx_hash CHECKs for that and deliberately left every BLOCK hash at 32 bytes,
-// and this gate is the Go half of the same decision — without it a Solana
-// consolidation signs, persists, and is then refused by
-// validInitialBroadcastAttempt before any node call, reported as an invalid
-// broadcast rather than as a hash this function does not recognise.
-//
-// The two lengths are stated as an explicit set rather than as a range, so a
-// value of any other length is refused rather than accepted for being "between"
-// them. Nothing in this system has a 48-byte transaction id, and a hash that
-// length would be a truncation.
+// canonicalSweepTransactionHash reports whether a value is a transaction hash
+// in this deployment's one spelling: 0x-prefixed lowercase hex, 66 characters
+// for a 32-byte id (EVM, Tron) or 130 for Solana's 64-byte first signature.
+// Block hashes stay 32 bytes. The two lengths are an explicit set, not a range.
 func canonicalSweepTransactionHash(value string) bool {
 	if (len(value) != 66 && len(value) != 130) ||
 		!strings.HasPrefix(value, "0x") ||

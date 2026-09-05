@@ -11,13 +11,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// TaskConfig is the deployment-owned part of the withdrawal lane: the switch,
-// the fee and one cadence. The lease, the retry delay and the ledger window
-// are the constants below.
+// TaskConfig is the deployment-owned part of the withdrawal lane; the lease,
+// the retry delay and the ledger window are the constants below.
 type TaskConfig struct {
 	Enabled bool `env:"XRPL_OUTBOUND_ENABLED, default=false"`
-	// FeeDrops is what each transaction offers to burn. XRPL's base fee is 10
-	// drops; the default leaves headroom for load-based escalation.
+	// FeeDrops is what each transaction offers to burn; the base fee is 10
+	// drops and the default leaves headroom for load-based escalation.
 	FeeDrops int64 `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
 	// PollInterval paces recovery and settlement; sign-and-send runs at a
 	// third of it.
@@ -32,17 +31,15 @@ const (
 	// RetryDelay defers the next attempt after a proven non-send.
 	RetryDelay = 15 * time.Second
 	// LedgerWindow is how many ledgers the signed transaction stays includable
-	// for. XRPL closes a ledger about every four seconds, so 20 is roughly 80
-	// seconds; migration 44 caps it at 256 because an unbounded window makes the
-	// no-send proof unreachable in practice.
+	// for: about four seconds each, so 20 is roughly 80 seconds.
+	// ck_xrpl_transaction_intents_window caps it at 256.
 	LedgerWindow uint32 = 20
 	// broadcastTimeout is the submit itself, on top of the lease acquisition.
 	broadcastTimeout = 30 * time.Second
 	providerID       = "xrpl-jsonrpc"
 )
 
-// WorkerConfig projects the lane's config onto the worker's own bounds, so the
-// two cannot drift apart at the call site.
+// WorkerConfig projects the lane's config onto the worker's own bounds.
 func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: Owner, NetworkIDs: []uuid.UUID{networkID},
@@ -51,23 +48,11 @@ func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	}
 }
 
-// Tasks returns the three durable loops: sign-and-send, recovery, and settlement.
-//
-// # What the recovery loop is for, given XRPL has a nonce
-//
-// The sequence makes a RE-SIGN safe: two transactions bearing it are mutually
-// exclusive, so a rejected send requeues inside Broadcast with nothing to undo.
-// What the sequence cannot do is tell this process which of the two happened
-// when the node never answered — and a re-sign then carries a NEW sequence,
-// which is a second includable transaction. So an ambiguous send parks, and this
-// loop is what frees it, on the absence proof rather than on a timer.
-//
-// The same loop owns every other state no other loop can leave: a claim that
-// died before it signed, a signing that died before it submitted, and a
-// transaction that reached the chain while the process that sent it was gone.
-// One loop, because they share one question — what does the ingested chain say
-// about the hashes this withdrawal signed — and three loops asking it separately
-// would answer it three ways.
+// Tasks returns the three durable loops: sign-and-send, recovery, and
+// settlement. Recovery frees an ambiguous send on the absence proof rather than
+// a timer, and owns every other state a crash can leave, because they all
+// resolve against one question: what the ingested chain says about the hashes
+// this withdrawal signed.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

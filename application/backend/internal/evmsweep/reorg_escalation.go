@@ -36,18 +36,12 @@ type staleReorgCase struct {
 	TxHash      string    `gorm:"column:tx_hash"`
 }
 
-// ParkStaleReorgCases escalates open canonical reorg cases whose transaction has
-// not reappeared within olderThan, and returns how many it moved.
-//
-// This exists because freezing is only half a safety property. Freezing the
-// swept accounts is correct while the transaction's fate is unknown, but a fate
-// that stays unknown forever would leave a project's balance permanently
-// unspendable with nothing raised. Escalation converts silence into an alert;
-// it deliberately does not thaw anything, because the value's whereabouts are
-// still unproven — only a human can decide what happened.
-// networkIDs scopes it to the runtimes the caller actually operates. Without
-// that scope an EVM worker parks a Tron lane's cases (both families share this
-// table) and the audit trail names the wrong worker for a chain it does not run.
+// ParkStaleReorgCases escalates open canonical reorg cases whose transaction
+// has not reappeared within olderThan, and returns how many it moved. Freezing
+// is only half a safety property; escalation converts silence into an alert
+// without thawing anything, since the value's whereabouts are unproven.
+// networkIDs scopes it to the runtimes the caller operates: every family shares
+// this table, and the audit trail must name the right worker.
 func ParkStaleReorgCases(
 	ctx context.Context,
 	db *gorm.DB,

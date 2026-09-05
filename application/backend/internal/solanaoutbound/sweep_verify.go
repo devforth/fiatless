@@ -9,17 +9,13 @@ import (
 	"github.com/gagliardetto/solana-go"
 )
 
-// PersistedSweepEvidence is what a database row claims about a consolidation it
-// stored.
-//
-// Every field is a CLAIM, not a fact: the row is what recovery reads after a
-// crash, and the whole point of verifying is that the bytes are the only thing
-// that cannot have drifted from what was signed.
+// PersistedSweepEvidence is what a database row claims about a consolidation.
+// Every field is a claim; the bytes are the only thing that cannot have
+// drifted from what was signed.
 type PersistedSweepEvidence struct {
 	// WireBytes are the exact bytes that were, or may have been, broadcast.
 	WireBytes []byte
-	// TxHash is the deployment's ONE spelling of the identity: the first
-	// signature, 0x-prefixed lowercase hex, 128 characters.
+	// TxHash is the first signature, 0x-prefixed lowercase hex.
 	TxHash string
 	// SHA256 is the digest recorded beside the bytes.
 	SHA256 [sha256.Size]byte
@@ -40,21 +36,10 @@ type VerifiedSweep struct {
 }
 
 // VerifyPersistedSweep re-derives a consolidation from its stored bytes and
-// refuses any disagreement with the row that stored them.
-//
-// # Why this is not "trust the row"
-//
-// A crashed-after-send recovery has to decide whether the transaction it is
-// looking at is the one this lane signed, and every column beside the bytes is a
-// denormalised copy that a bug could have written wrong. Parsing the bytes and
-// checking the signatures against the message is the only step that cannot be
-// satisfied by a row describing a transaction nobody signed.
-//
-// The signature check in particular is what makes recovery EXACT rather than
-// plausible: it proves the two keys this lane holds authorised precisely this
-// message, so the first signature really is this transaction's identity on the
-// cluster, and the hash the settlement path joins on is the hash the chain
-// will carry.
+// refuses any disagreement with the row. Every column beside the bytes is a
+// copy a bug could have written wrong; checking the signatures against the
+// message proves the two keys this lane holds authorised exactly this message,
+// so the hash settlement joins on is the one the chain carries.
 func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error) {
 	if len(evidence.WireBytes) == 0 {
 		return VerifiedSweep{}, fmt.Errorf("%w: no persisted bytes", ErrInvalidSweep)
@@ -71,9 +56,8 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 			"%w: the persisted bytes are not a Solana transaction: %v",
 			ErrInvalidSweep, err)
 	}
-	// Exactly two. One would mean the deposit wallet's authorisation was dropped
-	// — a transaction the treasury paid for and nobody authorised — and three
-	// would mean an instruction needing a key this lane does not hold.
+	// Exactly two: one means the source's authorisation was dropped, three an
+	// instruction needing a key this lane lacks.
 	required := int(transaction.Message.Header.NumRequiredSignatures)
 	if required != 2 || len(transaction.Signatures) != 2 ||
 		len(transaction.Message.AccountKeys) < 2 {
@@ -95,14 +79,10 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 				ErrInvalidSweep, account)
 		}
 	}
-	// Account key ZERO is the fee payer. That is the protocol's rule, not this
-	// code's convention, and it is why the treasury signs first.
+	// Account key zero is the fee payer, by the protocol's rule.
 	feePayer := transaction.Message.AccountKeys[0].String()
-	// The authority is the other required signer, and index 1 is it BECAUSE the
-	// count was pinned at two above: a Solana message puts every required signer
-	// first, so with exactly two of them the signer set is {0, 1} and zero is
-	// taken. This index would be an assumption without that check, and a wrong
-	// one the moment a third signer appeared.
+	// Index 1 is the authority only because the count was pinned at two:
+	// required signers come first, so the signer set is {0, 1}.
 	source := transaction.Message.AccountKeys[1].String()
 
 	hash := "0x" + hex.EncodeToString(transaction.Signatures[0][:])
@@ -127,10 +107,8 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 			"%w: the persisted blockhash %q is not the one signed (%q)",
 			ErrInvalidSweep, evidence.Blockhash, blockhash)
 	}
-	// The horizon is NOT in the bytes — a Solana message carries the blockhash
-	// and says nothing about when it stops being accepted — so it can only be
-	// checked for presence here. That is precisely why it is a typed column: it
-	// is the one fact the expired-unsent proof needs and the bytes cannot supply.
+	// The horizon is not in the bytes, so only its presence can be checked; it
+	// is the one fact the expired-unsent proof needs that the bytes cannot supply.
 	if evidence.LastValidBlockHeight == 0 {
 		return VerifiedSweep{}, fmt.Errorf(
 			"%w: the persisted consolidation pins no blockhash horizon, so a "+

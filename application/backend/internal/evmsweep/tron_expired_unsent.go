@@ -10,81 +10,32 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronExpiredUnsentSkipReason and tronExpiredUnsentReleaseReason are pinned by
-// the schema, not chosen here.
-//
-// protect_evm_sweep_item_pre_sign_lifecycle (migration 38) requires the first
-// exactly, and ck_evm_sweep_fee_reservations_lifecycle (migration 36) admits the
-// second as one of two release codes. Both exist so a released hold is always
-// traceable to the proof that justified releasing it.
 // tronExpiredUnsentCandidateWindow bounds the pool one expiry tick draws from.
 const tronExpiredUnsentCandidateWindow = 20
 
+// The skip and release reason codes are pinned by the schema, so a released
+// hold is always traceable to the proof that justified it.
 const (
 	tronExpiredUnsentSkipReason    = "expired_unsent"
 	tronExpiredUnsentReleaseReason = "expired_without_inclusion"
-	// tronExpiredUnsentParkReason is what an operator reads on a leg the expiry
-	// lane selected and then could not terminalise. It names the disagreement
-	// rather than the symptom, because the row itself is not necessarily broken:
-	// the SELECT and the trigger simply do not agree about it.
+	// tronExpiredUnsentParkReason marks a leg the expiry lane selected but
+	// could not terminalise: the selector and the trigger disagree about it.
 	tronExpiredUnsentParkReason = "expiry_proof_refused"
 )
 
 // ErrNoExpiredUnsentExecution reports that nothing is eligible for the exit.
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
 
-// TerminaliseExpiredUnsent releases one sweep whose signed bytes provably cannot
-// be included, TRX or TRC-20.
-//
-// # How the two-leg TRC-20 flow is accounted
-//
-// A two-leg TRC-20 plan shares ONE fee hold across its gas top-up and its token
-// transfer, so when the token leg expires unsent after the top-up settled, part
-// of that hold has really been spent and part has not. This used to be the
-// reason ERC-20 plans were excluded outright, and the reasoning was wrong about
-// one thing: the hold is a RESERVATION, not the money. What the top-up really
-// spent is the network_fee posting canonical ingestion wrote, linked to this
-// hold by an immutable evm_sweep_fee_settlements row, and neither is touched by
-// releasing the reservation around them. Releasing credits the project for
-// nothing it did not still have.
-//
-// What the exclusion did cost was real: the hold stayed `active` forever, so
-// migration 61 refused to complete the session, so uq_evm_sweep_sessions_active_
-// asset refused a second session, so the ASSET stopped being swept — for every
-// other wallet too, on one wedged TRC-20 item, silently.
-//
-// The narrowing that remains is per-leg, not per-family: this exit fires only
-// when every OTHER leg on the same hold has already settled, so the expiring leg
-// is the last one and nothing still in flight is being terminalised around.
-//
-// # What this exists to prevent
-//
-// A Tron sweep signs, broadcasts, and is never included. Its fee reservation stays
-// `active` — and that hold feeds both the customer's available-balance projection
-// and the outbound solvency gate, so leaving it there permanently understates a
-// project's balance and permanently shrinks what it may withdraw. This is the only
-// path that releases it.
-//
-// # Why it is safe
-//
-// It is safe for exactly one reason: on Tron the expiration is INSIDE the signed
-// bytes, so the expiration passing without inclusion is a definitive proof those
-// bytes can never be included. The four-clause proof is enforced by
-// protect_evm_sweep_leg_execution, not here — this function's job is to write the
-// four rows in an order the schema accepts, and to let the database refuse if the
-// proof does not hold.
-//
-// # The order is forced
-//
-// The item's transition is gated on its execution ALREADY being expired_unsent
-// (migration 38), so the execution must be terminalised first. The parent and
-// reservation barriers are DEFERRABLE INITIALLY DEFERRED and see only the final
-// state, so no other ordering constraint applies:
-//
-//  1. execution   -> expired_unsent, and all three lease columns NULLed
-//  2. allocation  -> expired_unsent
-//  3. item        -> skipped, with the pinned reason code
-//  4. reservation -> released, with the pinned release code
+// TerminaliseExpiredUnsent releases one sweep whose signed bytes provably
+// cannot be included, TRX or TRC-20. On Tron the expiration is inside the
+// signed bytes, so its passing without inclusion is a definitive no-send
+// proof; protect_evm_sweep_leg_execution enforces it, and this function only
+// writes the rows in an order the schema accepts. Left active, the hold
+// understates the project's balance and blocks the asset's next session.
+// A two-leg TRC-20 plan shares one hold: releasing it after the top-up settled
+// loses nothing, because the settled spend is an immutable
+// evm_sweep_fee_settlements row. The exit fires only for the last live leg on
+// the hold, and the execution goes first because the item's skip is gated on it.
 func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	ctx context.Context,
 	owner string,
@@ -105,12 +56,9 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 		executionID = candidate.ExecutionID
 		itemID, blockchainID = candidate.ItemID, candidate.BlockchainID
 
-		// 1. The execution. All three lease columns must go NULL in the same
-		// statement: ck_evm_sweep_leg_executions_lease requires that for any
-		// status other than 'signing'. The fencing token, attempt count and last
-		// attempt time are deliberately NOT touched — the lifecycle guard's
-		// status-change branch forbids moving them, and they are the evidence of
-		// how many times this leg was worked.
+		// 1. The execution. ck_evm_sweep_leg_executions_lease requires all three
+		// lease columns NULL off 'signing'; the fence, attempt count and last
+		// attempt time must not move on a status change.
 		result := tx.Exec(`
 			UPDATE evm_sweep_leg_executions
 			   SET status = 'expired_unsent',
@@ -127,10 +75,8 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return ErrExecutionConflict
 		}
 
-		// 2. The allocation. Its lifecycle CHECK requires signed_at present and
-		// terminal_at present for this status; broadcast_at is left as it is,
-		// because whether the bytes ever reached a node is real information either
-		// way and the expiration is what makes the outcome certain.
+		// 2. The allocation. broadcast_at stays as it is: whether the bytes
+		// reached a node is real information either way.
 		result = tx.Exec(`
 			UPDATE evm_sweep_nonce_allocations
 			   SET status = 'expired_unsent',
@@ -160,8 +106,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return ErrExecutionConflict
 		}
 
-		// 4. The hold. This is the money: the reserved fee goes back to the
-		// project, and the reason code records why.
+		// 4. The hold: the money comes back, and the reason code records why.
 		result = tx.Exec(`
 			UPDATE evm_sweep_fee_reservations
 			   SET status = 'released',
@@ -192,27 +137,13 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	return executionID, nil
 }
 
-// parkUnterminalisableExpiry is the exit's own exit.
-//
-// claimExpiredUnsentCandidate selects only rows protect_evm_sweep_leg_execution
-// should accept, so a refusal means the selector and the trigger DISAGREE about
-// this row. Retrying cannot resolve that: the selector will pick the same row on
-// the next tick, offer the same writes, and be refused again — and while it
-// spins, every other expired hold on the network waits behind it, understating
-// its project's balance with nothing but a repeating log line to say so. The
-// candidate window bounds how often the poison row is chosen; it does nothing
-// about how long it lives.
-//
-// So one refusal is enough evidence. The row goes to `operator_attention`, which
-// the parked arm of assert_evm_sweep_execution_parent_consistency already admits
-// beside a reserved item and an active hold — no money moves, the hold is not
-// released on a proof that failed, and the lane is free. A concurrent worker is
-// NOT what this catches: the candidate select takes FOR UPDATE ... SKIP LOCKED,
-// so a contended row is skipped rather than conflicted.
-//
-// It runs in its own transaction because the one that failed is already rolled
-// back, and it reports the ORIGINAL conflict: the park is how the lane survives
-// the disagreement, not a reason to call the tick a success.
+// parkUnterminalisableExpiry is the exit's own exit. A refusal means the
+// selector and the trigger disagree about this row, and retrying would pick
+// the same row every tick while every other expired hold waits behind it. One
+// refusal parks it as operator_attention, which the parent-consistency barrier
+// admits beside a reserved item and an active hold; no money moves. It runs in
+// its own transaction (the failed one is rolled back) and returns the original
+// conflict, since the park is survival, not success.
 func (s *ExecutionStore) parkUnterminalisableExpiry(
 	ctx context.Context,
 	executionID, itemID, blockchainID uuid.UUID,
@@ -253,26 +184,16 @@ type expiredUnsentCandidate struct {
 	Status           string    `gorm:"column:status"`
 }
 
-// claimExpiredUnsentCandidate finds one execution whose bytes provably expired
-// unsent, and locks it.
-//
-// The predicate mirrors tronoutbound's resolveDead, because it is the same proof:
-// the expiration has passed, no attempt is still in flight, and the chain does not
-// already hold the transaction. It is repeated here rather than trusted to the
-// trigger for a practical reason -- the trigger REFUSES a bad exit, but a worker
-// that offered one would spin on a row it can never terminalise. This selects only
-// rows the trigger will accept.
-//
-// The trigger remains the authority. If these two ever disagree, the write fails
-// and nothing is released, which is the safe direction.
+// claimExpiredUnsentCandidate locks one execution whose bytes provably expired
+// unsent. The predicate mirrors tronoutbound's resolveDead and is repeated here
+// rather than left to the trigger because a worker offering a refused exit
+// would spin on it; the trigger stays the authority.
 func claimExpiredUnsentCandidate(
 	tx *gorm.DB,
 	blockchainIDs []uuid.UUID,
 ) (expiredUnsentCandidate, error) {
-	// A WINDOW, not a single row. `LIMIT 1` on a strict expiration order starves
-	// the lane on one row the trigger will not accept: the worker reclaims the
-	// same candidate every tick and no other expired hold is ever released.
-	// Taking the oldest few and picking one bounds that to roughly one tick in N.
+	// A window, not LIMIT 1: a strict expiration order starves the lane on one
+	// row the trigger refuses.
 	//
 	// ponytail: bounds the blast radius, does not quarantine the row. A durable
 	// per-execution attempt counter is the real fix and needs a schema change.
@@ -290,9 +211,7 @@ func claimExpiredUnsentCandidate(
 	}
 	candidate := candidates[0]
 	if len(candidates) > 1 {
-		// Deterministic within a transaction and spread across ticks: the
-		// database clock's nanoseconds are as good a source as any here, and
-		// unlike math/rand it needs no seeding decision.
+		// Spread across ticks by the database clock's microseconds.
 		var offset int64
 		if err := tx.Raw(
 			`SELECT (EXTRACT(MICROSECONDS FROM clock_timestamp())::bigint % ?)`,
@@ -312,13 +231,9 @@ func claimExpiredUnsentCandidate(
 	return candidate, nil
 }
 
-// expiredUnsentCandidateSQL is the selector, hoisted so a test can read the
-// exact predicate the store issues.
-//
-// A parse test cannot tell a correct predicate from one that matches nothing,
-// and "nothing eligible" is this exit's ordinary answer -- so a wrong join here
-// reads as a healthy lane with no expired holds while every wedged hold sits
-// active forever. The text is therefore asserted directly.
+// expiredUnsentCandidateSQL is the selector, hoisted so a test can read it:
+// "nothing eligible" is this exit's ordinary answer, so a wrong join reads as
+// a healthy lane with no expired holds.
 func expiredUnsentCandidateSQL() string {
 	return `
 		SELECT execution.id AS execution_id,

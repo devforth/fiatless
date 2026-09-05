@@ -16,29 +16,16 @@ import (
 var (
 	ErrNothingToSettle = outbound.ErrNothingToSettle
 	// ErrNothingToRecover covers both "nothing is stranded" and "stranded, but
-	// nothing yet proves what happened to it". Neither is an error, and the
-	// difference is not one this worker may act on.
+	// nothing yet proves what happened to it".
 	ErrNothingToRecover = errors.New("no stranded XRPL withdrawal can be resolved yet")
 )
 
-// Broadcast submits the exact signed blob and records what rippled said.
-//
-// # Why only a REJECTED send requeues
-//
-// Requeue means re-sign and re-send, and that is safe only against a
-// transaction that is known dead. rippled rejecting a submit says exactly that:
-// the transaction can never apply as written and nothing consumed the sequence,
-// so the retry re-reads the same one — which migration 44 admits precisely
-// because the chain would pick at most one of the two.
-//
-// An AMBIGUOUS send establishes nothing. The submit may already be queued at the
-// node and can still validate at any ledger up to the signed
-// LastLedgerSequence. A re-signed transaction takes a NEW sequence, so both can
-// validate and the customer is paid twice. So it PARKS in `broadcast`, where an
-// accepted send goes: settlement keys on the intent's hash for `broadcast` rows,
-// so a transaction that does land settles with no further work, and Recover
-// frees the rest once the chain has been ingested past the window with the hash
-// nowhere on it.
+// Broadcast submits the exact signed blob and records what rippled said. Only a
+// rejected send requeues: rippled has said the bytes can never apply and the
+// sequence is unconsumed. An ambiguous send parks in `broadcast`, where
+// settlement keys on the intent's hash if it lands and Recover frees it once
+// the chain is ingested past the window without it; a re-sign would take a new
+// sequence and both could validate.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -54,8 +41,8 @@ func (s *Store) Broadcast(
 		})
 }
 
-// strandedWithdrawal is one row the recovery lane may act on, together with the
-// evidence that decides WHICH action.
+// strandedWithdrawal is one row the recovery lane may act on, with the evidence
+// that decides which action.
 type strandedWithdrawal struct {
 	WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
 	Status       string    `gorm:"column:status"`
@@ -64,55 +51,24 @@ type strandedWithdrawal struct {
 	Exhausted    bool      `gorm:"column:exhausted"`
 }
 
-// unsignedClaimCode is what a claim that never produced a signature records. It
-// is distinct from the window code on purpose: one says "we signed and it never
-// landed", the other says "we never signed at all", and an operator reading the
-// row should not have to guess which crash they are looking at.
+// unsignedClaimCode marks a claim that never produced a signature and
+// windowClosedCode a signature that never landed; an operator should not have
+// to guess which crash they are looking at.
 const (
 	unsignedClaimCode = "signing_never_produced_a_transaction"
 	windowClosedCode  = "ledger_window_closed_without_inclusion"
 	exhaustedCode     = outbound.AttemptsExhaustedCode
 )
 
-// Recover resolves one withdrawal that no other loop can finish.
-//
-// # What is stranded, and why nothing else frees it
-//
-// Claim reads only `queued`. Broadcast writes only from `signing` under its own
-// fencing token. Settlement claims only `broadcast` and `confirming`. And the
-// generic reaper deliberately refuses any withdrawal with a signed intent,
-// because whether a signed transaction can still land is a chain-specific
-// question. So a replica that dies between signing and submitting, or between
-// submitting and recording, leaves a row in `signing` that every other loop
-// steps over — holding the customer's balance, forever.
-//
-// This loop is where that question gets answered, and it only ever answers it
-// with evidence:
-//
-//	adopt    a transaction carrying one of this withdrawal's own signed hashes is
-//	         in this deployment's ingested chain. That is the exact-hash proof,
-//	         and it is decisive: the money left. The row moves to `broadcast`
-//	         carrying that hash, which is exactly where settlement looks.
-//	requeue  either nothing was ever signed — a crash between the claim and the
-//	         signing transaction, so there is no transaction to land — or
-//	         xrpl_signed_send_is_provably_absent holds: this deployment has
-//	         ingested past every window and no hash is on chain.
-//	fail     the same absence, with no attempts left. Terminal, holds released.
-//	park     none of the above. The row is left exactly as it is, holds intact.
-//
-// # Why the horizon is ours and not a node's
-//
-// Both proofs read the canonical checkpoint this deployment actually ingested.
-// A node's `validated` ledger index answers a different question — a
-// load-balanced pool can be ahead of our own scanner — and believing it would
-// declare a live transaction dead and re-sign over it at a new sequence.
-//
-// # Why lease expiry gates `signing` but never justifies anything
-//
-// An unexpired lease means a worker may still be mid-flight, and racing it would
-// invalidate its fencing token between its submit and its record. So expiry is
-// what makes a row ELIGIBLE to be looked at. What is done to it is still decided
-// by the evidence above: an expired lease alone moves nothing.
+// Recover resolves one withdrawal no other loop can finish: a claim that died
+// before signing, a signing that died before recording its send, or a send
+// whose outcome was never learned. It acts only on evidence from the canonical
+// checkpoint this deployment ingested, never a node's validated index, which
+// can be ahead of the scanner. A signed hash on the ingested chain adopts the
+// row into `broadcast`, where settlement looks; nothing signed, or
+// xrpl_signed_send_is_provably_absent, requeues (fails once attempts are
+// exhausted); anything else stays parked. An expired lease only makes a
+// `signing` row eligible, it justifies nothing.
 func (s *Store) Recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
 ) error {
@@ -182,27 +138,12 @@ func (s *Store) Recover(
 }
 
 // adoptLandedTransaction points a stranded withdrawal at the transaction this
-// deployment has already ingested under one of its own signed hashes.
-//
-// # Why it lands in `broadcast` rather than settling here
-//
-// `broadcast` is where an accepted send goes, and settlement claims it by the
-// intent's hash. Adopting therefore rejoins the ordinary path rather than
-// forking a second settlement route that would have to be kept in step with it.
-// The transaction need not be confirmed yet; settlement waits for that.
-//
-// # Why the schema and not this function decides
-//
-// Both queued -> broadcast and signing -> broadcast are transitions the
-// lifecycle trigger admits, and the queued one (migration 68) admits it ONLY
-// carrying a hash this withdrawal signed that is on this deployment's ingested
-// chain. So the statement below cannot adopt the wrong transaction even if this
-// function's query were wrong: it would be refused at the trigger.
-//
-// next_attempt_at is cleared with the status because ck_withdrawals_queue ties
-// them together, and the attempt count is deliberately NOT touched: adopting
-// evidence is not a delivery attempt, and charging one would let a withdrawal
-// run out of attempts while its money is on chain.
+// deployment ingested under one of its own signed hashes. It lands in
+// `broadcast` so ordinary settlement claims it by hash. The lifecycle trigger
+// admits queued -> broadcast only carrying such a hash, so a wrong query here
+// is refused at the schema. next_attempt_at clears with the status
+// (ck_withdrawals_queue); the attempt count is untouched because adopting
+// evidence is not a delivery attempt.
 func adoptLandedTransaction(tx *gorm.DB, candidate strandedWithdrawal) error {
 	adopted := tx.Exec(`
 		UPDATE withdrawals
@@ -222,23 +163,17 @@ func adoptLandedTransaction(tx *gorm.DB, candidate strandedWithdrawal) error {
 }
 
 // requeueStranded returns a withdrawal to the queue on proof that nothing it
-// signed can pay anyone.
-//
-// # Why a closed window is not on its own the proof
-//
-// Once a ledger at or above an intent's LastLedgerSequence is validated, that
-// transaction can never be included AGAIN — but it says nothing about whether it
-// was already included. Requeueing on window closure alone would re-sign at a
-// new sequence over a payment that already left. So the predicate above is an
-// absence, and for the broadcast -> queued transition the schema enforces the
-// same one independently: this function only chooses which row to offer it.
+// signed can pay anyone. A closed window alone is not that proof: it says the
+// transaction cannot be included again, not that it never was. So the predicate
+// is an absence, and the lifecycle trigger enforces the same one for
+// broadcast -> queued.
 func requeueStranded(
 	tx *gorm.DB, candidate strandedWithdrawal, owner string, retryDelay time.Duration,
 ) error {
 	reason := windowClosedCode
 	if candidate.Status == "signing" {
-		// Distinguishable only here: by the time the row is queued again, the
-		// evidence of which crash it was is gone.
+		// Only distinguishable here; once requeued, the evidence of which crash
+		// it was is gone.
 		var signed int64
 		if err := tx.Raw(`
 			SELECT count(*) FROM xrpl_transaction_intents WHERE withdrawal_id = ?
@@ -252,9 +187,8 @@ func requeueStranded(
 	if err := outbound.ReleaseHolds(tx, candidate.WithdrawalID, owner, reason); err != nil {
 		return err
 	}
-	// tx_hash and broadcast_at go with the status: ck_withdrawals_prebroadcast
-	// refuses a queued withdrawal that still claims a broadcast, and keeping them
-	// would advertise a transaction this proved never existed.
+	// ck_withdrawals_prebroadcast refuses a queued withdrawal that still carries
+	// tx_hash or broadcast_at.
 	requeued := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
@@ -275,8 +209,7 @@ func requeueStranded(
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction. Claim only matches `queued`, so without this
-// every ordinary signing failure would strand the withdrawal permanently.
+// never produced a transaction; Claim only matches `queued`.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -289,15 +222,11 @@ func (s *Store) ReleaseClaim(
 	return s.lane.ReleaseClaim(ctx, lease, retryDelay, code)
 }
 
-// SettleNext posts the ledger side of one settled XRPL withdrawal.
-//
-// It keys on the signed intent's hash, which is unambiguous here: migration 44
-// permits at most one live sequence per withdrawal, so only one transaction can
-// be included. A tec-class result is a transaction that was included in a
-// validated ledger, charged its fee, and moved no XRP: the fee posts — that is
-// what "tec" means — the principal is released, and the withdrawal is failed
-// terminally, because the result CONSUMED the account sequence and a retry
-// would be an entirely new payment at a new sequence.
+// SettleNext posts the ledger side of one settled XRPL withdrawal, keyed on the
+// signed intent's hash (at most one live sequence per withdrawal). A tec-class
+// result was included and charged its fee but moved nothing: the fee posts, the
+// principal is released, and the withdrawal fails terminally because the
+// sequence is consumed.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore

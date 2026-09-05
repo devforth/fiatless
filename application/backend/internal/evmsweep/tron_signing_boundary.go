@@ -12,9 +12,8 @@ import (
 type ResolvedTronSourceSigner = resolvedSigner[tronoutbound.Signer]
 
 // NewResolvedTronSourceSigner validates a signer and its secret-free key
-// evidence. tronoutbound's builder derives the transaction's `from` from
-// signer.Address(), so a blank or malformed address would produce a
-// transaction spending from nowhere; it is refused here, at construction.
+// evidence; the builder derives the transaction's `from` from signer.Address(),
+// so a malformed address is refused at construction.
 func NewResolvedTronSourceSigner(
 	signer tronoutbound.Signer,
 	keyReference string,
@@ -23,13 +22,9 @@ func NewResolvedTronSourceSigner(
 	return newResolvedSigner(TronProfile, signer, keyReference, keyVersion)
 }
 
-// TronSourceSignerResolver mirrors SourceSignerResolver.
-//
-// It takes the same SourceSignerIdentity, deliberately: that struct is compared
-// WHOLE between resolve time and sign time to detect a re-pointed wallet, so a
-// second identity type would be a second thing to keep comparable. On Tron
-// EIP155ChainID is zero and CoinType is 195; both sides agree because both read
-// the same row.
+// TronSourceSignerResolver mirrors SourceSignerResolver and takes the same
+// SourceSignerIdentity, which is compared whole between resolve and sign time;
+// on Tron EIP155ChainID is zero and CoinType is 195.
 type TronSourceSignerResolver interface {
 	ResolveTronSourceSigner(
 		context.Context, SourceSignerIdentity,

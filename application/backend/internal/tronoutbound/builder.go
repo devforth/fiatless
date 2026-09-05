@@ -1,12 +1,8 @@
 // Package tronoutbound builds, signs and verifies exactly one Tron outbound
-// transaction. It contains no persistence or network concerns: the bytes it
-// produces are the bytes that get stored and, later, broadcast unchanged.
-//
-// Tron has no nonce. A transaction's replay protection is the reference block
-// and expiration baked into its signed bytes, and its id is the hash of those
-// bytes. Two signings therefore produce two independently valid transactions,
-// which is why the durable single-send rule lives in the database (migration
-// 32) rather than being a property of the chain.
+// transaction; the bytes it produces are stored and later broadcast unchanged.
+// Tron has no nonce: replay protection is the reference block and expiration
+// in the signed bytes, so two signings are two valid transactions and the
+// single-send rule lives in the database.
 package tronoutbound
 
 import (
@@ -32,9 +28,7 @@ import (
 // keccak256("transfer(address,uint256)").
 const trc20TransferSelector = "a9059cbb"
 
-// maxExpirationWindow mirrors Tron's own ceiling and migration 32's CHECK. A
-// longer window would leave a signed transaction spendable for longer than the
-// protocol permits.
+// maxExpirationWindow mirrors Tron's ceiling and ck_tron_transaction_intents_window.
 const maxExpirationWindow = 24 * time.Hour
 
 var (
@@ -43,17 +37,14 @@ var (
 )
 
 // Signer produces a 65-byte recoverable secp256k1 signature over a 32-byte
-// digest. Address is the base58check address the signature must recover to;
-// returning one that does not is a signer misconfiguration and is caught here
-// rather than by the network.
+// digest; Address is the base58check address the signature must recover to.
 type Signer interface {
 	Address() string
 	Sign(digest []byte) ([]byte, error)
 }
 
-// Request is everything needed to produce one signed Tron transaction. Every
-// field is pinned before signing: nothing may be renegotiated afterwards,
-// because the signature covers all of it.
+// Request is everything needed to produce one signed Tron transaction; the
+// signature covers all of it.
 type Request struct {
 	RefBlockNumber int64
 	// RefBlockID is the 32-byte block id the transaction commits to.
@@ -65,15 +56,13 @@ type Request struct {
 	FeeLimitSun int64
 	From        string
 	To          string
-	// Contract is nil for a native TRX transfer and the TRC-20 contract
-	// otherwise.
+	// Contract is nil for a native TRX transfer and the TRC-20 contract otherwise.
 	Contract  *string
 	AmountSun *big.Int
 }
 
-// Parameters are the signed values a caller must persist alongside the bytes.
-// They are returned rather than re-derived so the durable row and the signed
-// transaction can never disagree.
+// Parameters are the signed values a caller persists alongside the bytes,
+// returned rather than re-derived so row and bytes cannot disagree.
 type Parameters struct {
 	RefBlockNumber       int64
 	RefBlockBytes        []byte
@@ -112,9 +101,7 @@ func (s SignedTransaction) ProtocolIdentity() map[string]any {
 }
 
 // BuildSignedTransaction produces one signed transaction and proves the
-// signature recovers to the expected sender before returning it. A signature
-// that recovers to another key would spend an account the ledger does not
-// control, so it is refused here rather than discovered on the network.
+// signature recovers to the expected sender before returning it.
 func BuildSignedTransaction(signer Signer, request Request) (SignedTransaction, error) {
 	if signer == nil {
 		return SignedTransaction{}, fmt.Errorf("%w: signer is required", ErrInvalidSigner)
@@ -132,8 +119,7 @@ func BuildSignedTransaction(signer Signer, request Request) (SignedTransaction, 
 	if err != nil {
 		return SignedTransaction{}, fmt.Errorf("serialize Tron transaction body: %w", err)
 	}
-	// A Tron transaction id is the hash of its body, which is also what gets
-	// signed.
+	// The transaction id is the hash of the body, which is also what is signed.
 	txID := sha256.Sum256(rawBytes)
 
 	signature, err := signer.Sign(txID[:])
@@ -219,8 +205,7 @@ func validate(signer Signer, request Request) (validatedRequest, error) {
 	if request.AmountSun.BitLen() > 256 {
 		return validatedRequest{}, fmt.Errorf("%w: amount exceeds one word", ErrInvalidRequest)
 	}
-	// A native transfer's amount is an int64 field in the protobuf, so an
-	// amount that does not fit would be silently truncated by the encoder.
+	// The protobuf amount is int64; an oversized value would be silently truncated.
 	if contract == nil && !request.AmountSun.IsInt64() {
 		return validatedRequest{}, fmt.Errorf(
 			"%w: native amount exceeds the protocol's 64-bit field", ErrInvalidRequest)
@@ -259,10 +244,8 @@ func validate(signer Signer, request Request) (validatedRequest, error) {
 			"%w: a contract call requires a positive fee limit", ErrInvalidRequest)
 	}
 
-	// ref_block_bytes is the low two bytes of the block height; ref_block_hash
-	// is bytes 8..16 of the block id. Tron rejects a transaction whose pair
-	// does not match a block on the node's chain, which is what binds a send to
-	// one fork.
+	// ref_block_bytes is the low two bytes of the height; ref_block_hash is
+	// bytes 8..16 of the block id. The pair binds a send to one fork.
 	height := make([]byte, 8)
 	binary.BigEndian.PutUint64(height, uint64(request.RefBlockNumber))
 	return validatedRequest{
@@ -333,24 +316,13 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 	}, nil
 }
 
-// TRC20TransferData ABI-encodes transfer(address,uint256).
-//
-// It is exported because the sweep lane must encode the SAME bytes when it
-// prices a TRC-20 transfer as this package does when it signs one. A second
-// implementation would let a plan pin a calldata_digest describing bytes that
-// were never sent, and nothing downstream compares the two.
-//
-// The recipient is the bare 20-byte address: a Tron address is 21 bytes with a
-// 0x41 prefix and the TVM word carries no network prefix. Including it shifts
-// the word by one byte and sends the tokens to a different, well-formed address
-// that nobody controls -- on chain the transaction succeeds, so nothing reports
-// an error and the funds are simply gone.
+// TRC20TransferData ABI-encodes transfer(address,uint256). Exported so the
+// sweep lane prices the same bytes this package signs. The recipient is the
+// bare 20-byte address: including the 0x41 prefix shifts the word and sends
+// the tokens to a well-formed address nobody controls, with no error.
 func TRC20TransferData(to string, amount *big.Int) ([]byte, error) {
-	// These two guards duplicate BuildSignedTransaction's, deliberately. This is
-	// now an exported leaf that a caller can reach without going through the
-	// builder, and FillBytes below PANICS on an oversized value and silently
-	// encodes the ABSOLUTE value of a negative one. Neither failure mode should
-	// depend on the caller having checked first.
+	// Guarded here too: FillBytes panics on an oversized value and encodes the
+	// absolute value of a negative one.
 	if amount == nil || amount.Sign() <= 0 {
 		return nil, fmt.Errorf("%w: TRC-20 transfer needs a positive amount", ErrInvalidRequest)
 	}

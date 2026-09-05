@@ -20,9 +20,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// evmSweepSerializer labels the exact encoder used for the persisted wire
-// bytes. It matches the withdrawal outbound serializer because both paths use
-// the same go-ethereum binary marshaller.
+// evmSweepSerializer labels the encoder of the persisted wire bytes: the same
+// go-ethereum binary marshaller the withdrawal path uses.
 const evmSweepSerializer = "evm-go-ethereum-binary-v1"
 
 // executionCustodyRow is the current database custody identity for one reserved
@@ -44,28 +43,20 @@ type executionCustodyRow struct {
 	Reference            string    `gorm:"column:reference"`
 	// Derived from Reference in Go; zero off EIP-155.
 	ChainID int64
-	// The treasury's own wallet row. A gas top-up is signed by the treasury,
-	// not by the deposit wallet, and its provenance must be read from the
-	// database rather than assumed to be index 0 — persisting a treasury spend
-	// under a customer's wallet identity would be silently wrong forever.
-	// Nullable: only a gas top-up is signed by the treasury, so only a gas
-	// top-up requires the row to exist. Requiring it for every sweep would
-	// invent a new failure mode for the paths that never touch it.
+	// The treasury's own wallet row, read from the database rather than assumed
+	// to be index 0; nullable because only a gas top-up is signed by the treasury.
 	TreasuryWalletID             *uuid.UUID `gorm:"column:treasury_wallet_id"`
 	TreasuryWalletIndex          *int64     `gorm:"column:treasury_wallet_index"`
 	TreasuryWalletDerivationPath *string    `gorm:"column:treasury_derivation_path"`
 }
 
 // PrepareSignedAttempt converts one leased preparation into durable signed
-// evidence. In a single fenced transaction it re-proves the lease, re-resolves
-// every immutable input, allocates the shared account nonce, re-derives and
-// verifies the source signer, signs the immutable plan with that exact nonce,
-// and commits the immutable signed intent plus one started broadcast attempt.
-//
-// It performs no node call: the pending-nonce observation is taken by the
-// caller before the transaction opens. It never broadcasts, never consumes the
-// fee reservation, and never posts to the ledger. A retry under the same lease
-// replays the persisted evidence instead of signing a second transaction.
+// evidence: in one fenced transaction it re-proves the lease, re-resolves every
+// immutable input, allocates the shared account nonce, verifies the signer,
+// signs the plan with that nonce, and commits the signed intent plus one
+// started broadcast attempt. It makes no node call, never broadcasts, never
+// consumes the hold, and replays persisted evidence on retry instead of signing
+// twice.
 func (s *ExecutionStore) PrepareSignedAttempt(
 	ctx context.Context,
 	lease PreparationLease,
@@ -81,18 +72,11 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 		return nil, ErrExecutionConflict
 	}
 
-	// The signer is resolved BEFORE the fenced transaction opens. The production
-	// resolver re-derives the wallet through the registry, which issues its own
-	// query on a separate pooled connection with an uncancellable context;
-	// running that while holding the shared nonce cursor and the address-lane
-	// advisory lock lets concurrent workers exhaust the pool and self-deadlock.
-	// The transaction below re-reads the same custody row under locks and
-	// refuses to sign if anything drifted.
-	//
-	// Two cheap preflight reads keep key material out of requests that cannot
-	// sign: one for a lease that is already lost, one for evidence that already
-	// exists and must be replayed rather than re-signed. Neither is
-	// authoritative; the transaction re-proves both.
+	// The signer is resolved before the transaction opens: the registry issues
+	// its own query on a separate pooled connection, and doing that while
+	// holding the nonce cursor and lane lock lets concurrent workers exhaust the
+	// pool. The two preflight reads keep key material out of doomed requests;
+	// the transaction re-proves both.
 	live, err := s.leaseIsLive(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -189,9 +173,8 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 		); err != nil {
 			return err
 		}
-		// The dependent token leg's ceiling is the one number its evidence
-		// cannot refresh; whether the chain has moved past it is decided here,
-		// before any nonce is allocated or byte signed.
+		// The dependent token leg's ceiling cannot be refreshed; whether the
+		// chain moved past it is decided before any nonce or byte.
 		if leg := evidence.erc20Leg; leg != nil && leg.DependsOnLegID != nil &&
 			!feeCeilingAdmits(*leg, observation.HeadBaseFeeAtomic) {
 			return ErrExecutionConflict
@@ -221,9 +204,8 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 			return err
 		}
 
-		// An EVM allocation always carries a nonce: ck_..._nonce_by_shape requires
-		// one for a 0x address. A nil here would mean the trigger disagreed with
-		// the address shape, which is a corrupt lane rather than a lost race.
+		// ck_evm_sweep_nonce_allocations_nonce_by_shape requires a nonce for a
+		// 0x address; nil means a corrupt lane, not a lost race.
 		if nonce == nil {
 			return ErrExecutionConflict
 		}
@@ -417,9 +399,8 @@ func validatePreparationPlanFreshness(
 	); err != nil {
 		return err
 	}
-	// The dependent token leg of a two-leg plan is the one case where the plan's
-	// own evidence CANNOT be fresh, by construction. See
-	// validateDependentTokenLegEvidence for what replaces it.
+	// The dependent token leg of a two-leg plan cannot have fresh plan evidence
+	// by construction; see validateDependentTokenLegEvidence.
 	if evidence.erc20Leg.DependsOnLegID != nil {
 		return validateDependentTokenLegEvidence(
 			tx, session, item, plan, *evidence.erc20Leg, reference, referenceBlock,
@@ -446,51 +427,15 @@ func validatePreparationPlanFreshness(
 }
 
 // validateDependentTokenLegEvidence re-proves a two-leg ERC-20 sweep's token
-// transfer against a balance observation taken AFTER its gas top-up settled.
-//
-// # Why the plan's own freshness cannot be used here
-//
-// A two-leg plan exists because the deposit wallet cannot pay for its own token
-// transfer, so the treasury tops it up first. The token leg may only be created
-// once that top-up is SETTLED — confirmed on chain and posted — which takes at
-// minimum a confirmation, in practice minutes. The plan's fee quote is bounded
-// by ProviderQuoteMaxAge (one minute at the absolute maximum, 15s by default)
-// and its balance observation by ObservationMaxAge. Both have therefore expired
-// before the token leg can be claimed at all, so applying them here refuses
-// every two-leg sweep, permanently, with treasury gas already sitting in a
-// customer's deposit wallet and the fee hold pinned active forever. Nothing
-// reports it: the claim simply keeps failing as an ordinary conflict.
-//
-// # Why re-quoting is NOT the answer, and re-observing is
-//
-// The quote's job in the signed bytes is `max_fee_per_gas`, which under EIP-1559
-// is a CEILING, not a price: the chain charges base fee plus tip, so a ceiling
-// quoted ten minutes ago costs exactly the same as one quoted now. And the
-// ceiling is the one number that may not move: the top-up delivered precisely
-// this leg's `maximum_fee_atomic` and the fee hold was sized to the plan's
-// aggregate, so a re-quote is bounded above by the original in both directions —
-// a higher one is unpayable and unheld, a lower one changes nothing that is
-// actually charged. What CAN have changed is whether the chain still admits the
-// ceiling at all: an EIP-1559 node refuses bytes whose max_fee_per_gas is below
-// the head's base fee, and an EVM leg has no expiry exit -- a signed EVM
-// transaction is valid forever, so the expired-unsent reaper can never fire on
-// it and the exhausted-preparation exit requires that nothing was signed. So
-// PrepareSignedAttempt compares the ceiling against the head base fee the
-// worker read with the pending nonce (feeCeilingAdmits) BEFORE signing: a leg
-// the chain has moved past burns a preparation attempt, not bytes, and once its
-// budget is spent TerminaliseExhaustedPreparation releases the hold and skips
-// the item, so a later session re-plans the address at today's prices.
-//
-// What genuinely may have changed is whether the money is still there. So this
-// requires a NEWER observation of the same address, inside the ordinary
-// observation window, and proves from it that:
-//
-//   - the source can pay this leg's maximum fee, i.e. the top-up actually
-//     arrived and nothing has spent it since; and
-//   - the source still holds at least the token amount the plan will move.
-//
-// Balances are read as min(confirmed effects, node) exactly as planning reads
-// them, so a wrong-and-high node answer and a lagging ledger both fail closed.
+// transfer against a balance observation taken after its gas top-up settled.
+// The plan's own quote and observation expired before this leg could be
+// claimed (a confirmation takes minutes), so applying them here would refuse
+// every two-leg sweep with treasury gas already in the customer's wallet. The
+// fee ceiling is not re-quoted: under EIP-1559 it is a ceiling, the top-up
+// delivered exactly this leg's maximum and the hold was sized to it, and
+// whether the chain still admits it is feeCeilingAdmits' question. What must be
+// re-proved is the money: a newer observation of the same address, inside the
+// ordinary window, showing the fee and the token amount are still there.
 func validateDependentTokenLegEvidence(
 	tx *gorm.DB,
 	session reservationSessionRow,
@@ -565,15 +510,9 @@ func validateDependentTokenLegEvidence(
 }
 
 // feeCeilingAdmits reports whether the network would still admit a leg's signed
-// bytes at the head base fee: an EIP-1559 node refuses a transaction whose
-// max_fee_per_gas is below the block's base fee, and a legacy-priced one whose
-// gas_price is. The ceiling is the plan's own number and is never recomputed
-// here; the only question is whether the chain has moved past it.
-//
-// No reading is not a zero reading. A caller that could not observe the head
-// has no evidence the bytes are admissible, and a leg signed on none is exactly
-// the wedge this exists to prevent. An EVM leg prices by gas or it is not an
-// EVM leg, so any other fee mode is refused too.
+// bytes at the head base fee: an EIP-1559 node refuses max_fee_per_gas below
+// the block's base fee, and a legacy gas_price likewise. No reading is not a
+// zero reading: a caller with no head has no evidence the bytes are admissible.
 func feeCeilingAdmits(leg models.EVMSweepERC20PlanLeg, headBaseFee *big.Int) bool {
 	var ceiling *big.Int
 	switch leg.FeeMode {
@@ -619,19 +558,15 @@ func validatePendingNonceObservationAuthority(
 	databaseNow time.Time,
 	policy AssetPolicy,
 ) error {
-	// The observation is a pending-nonce reading for the account that will
-	// spend. For a gas top-up that account is the treasury, so binding it to
-	// the deposit wallet's custody address would be self-contradictory —
-	// execution.SourceAddress is already the treasury on that row.
+	// The pending nonce is for the account that spends; for a gas top-up that
+	// is the treasury, which execution.SourceAddress already is.
 	custodySigningAddress := custody.SourceAddress
 	if execution.Kind == "gas_top_up" {
 		custodySigningAddress = custody.TreasuryAddress
 	}
 	if execution.LeaseAcquiredAt == nil ||
 		observation.BlockchainID != execution.BlockchainID ||
-		// Both sides are plain int64 here -- a pending-nonce reading is not a
-		// persisted row -- and both are zero off EIP-155, so this is a direct
-		// comparison rather than the nullable-fence helper.
+		// Both sides are plain int64 and both zero off EIP-155.
 		observation.EIP155ChainID != custody.ChainID ||
 		observation.SourceAddress != execution.SourceAddress ||
 		observation.SourceAddress != custodySigningAddress ||
@@ -803,10 +738,8 @@ func readExecutionCustody(
 ) (executionCustodyRow, error) {
 	clause := ""
 	if lock {
-		// `treasury` is deliberately absent: it is the nullable side of an outer
-		// join, which Postgres refuses to lock. The row it points at is
-		// immutable wallet derivation evidence, and `metadata` — which supplies
-		// the main_wallet address the join keys on — is locked here.
+		// `treasury` is the nullable side of an outer join, which Postgres refuses
+		// to lock; `metadata`, which supplies the main_wallet it joins on, is.
 		clause = " FOR SHARE OF deposit, wallet, metadata, asset, runtime"
 	}
 	profile, _, err := readNetworkProfile(db, blockchainID)
@@ -859,10 +792,7 @@ func readExecutionCustody(
 	if err != nil {
 		return executionCustodyRow{}, err
 	}
-	// `ChainID > 0` was a family assumption disguised as a sanity check. The
-	// requirement is that the fence is present exactly when the family has one:
-	// a Tron custody row with a non-zero fence would be a row claiming an
-	// EIP-155 replay commitment on a chain that has none.
+	// The fence must be present exactly when the family has one.
 	if (custody.ChainID > 0) != (profile.Namespace == EIP155Profile.Namespace) {
 		return executionCustodyRow{}, ErrCustodyIdentity
 	}
@@ -896,15 +826,10 @@ func signerRoleForKind(kind string) (SignerRole, error) {
 	}
 }
 
-// identity derives the exact secret-free identity handed to the resolver. The
-// BIP-44 coin type and index come from the stored derivation path, and the
-// reconstructed path must equal it exactly, so a non-canonical stored path
-// fails closed.
-//
-// The role decides which wallet row is read. This is the single place where a
-// role is bound to an address, because nothing downstream can check it: the
-// resolver only proves "the key at this index derives to this address", which
-// is true of the treasury and of a deposit wallet alike.
+// identity derives the secret-free identity handed to the resolver. The
+// reconstructed BIP-44 path must equal the stored one exactly. This is the one
+// place a role is bound to an address: the resolver only proves "the key at
+// this index derives to this address", true of treasury and deposit alike.
 func (custody executionCustodyRow) identity(
 	projectID uuid.UUID,
 	blockchainID uuid.UUID,
@@ -913,9 +838,8 @@ func (custody executionCustodyRow) identity(
 	storedPath, storedIndex, signingAddress, walletID := custody.DerivationPath,
 		custody.WalletIndex, custody.SourceAddress, custody.WalletID
 	if role == SignerRoleTreasury {
-		// The treasury must be a real, persisted wallet at index 0 of this same
-		// wallet meta. Falling back to a hardcoded index would sign correctly
-		// and then attribute a treasury spend to a customer's wallet forever.
+		// A real persisted wallet at index 0 of this wallet meta; a hardcoded
+		// index would attribute a treasury spend to a customer's wallet.
 		if custody.TreasuryWalletID == nil || *custody.TreasuryWalletID == uuid.Nil ||
 			custody.TreasuryWalletIndex == nil || *custody.TreasuryWalletIndex != 0 ||
 			custody.TreasuryWalletDerivationPath == nil ||
@@ -945,10 +869,8 @@ func (custody executionCustodyRow) identity(
 		DerivationPath:  storedPath,
 		SourceAddress:   signingAddress,
 	}
-	// The family comes from the custody row's own runtime identity, never from
-	// the shape of the values: readExecutionCustody already resolved the profile
-	// to decide whether a replay fence should be present at all, and asking a
-	// second source here is how the two drift apart.
+	// The family comes from the custody row's runtime identity, the same source
+	// readExecutionCustody used.
 	profile, err := profileFor(custody.Namespace)
 	if err != nil {
 		return SourceSignerIdentity{}, ErrCustodyIdentity
@@ -1016,9 +938,7 @@ func executionTransferInput(
 		return PersistedTransferInput{}, false
 	}
 	authority.TokenContractAddress = *custody.TokenContractAddress
-	// The signing boundary needs the complete leg set, not just the leg being
-	// signed: the aggregate fee rule spans both legs of a two-leg plan, and the
-	// top-up's amount is only checkable against its sibling's fee.
+	// The complete leg set: the aggregate fee rule spans both legs.
 	return PersistedTransferInput{
 		Authority: authority,
 		ERC20: &PersistedERC20Transfer{
@@ -1030,20 +950,12 @@ func executionTransferInput(
 }
 
 // upsertPreparationNonceState bootstraps or advances the shared nonce cursor
-// from the caller's pending-nonce observation. The statement mirrors the proven
-// withdrawal upsert exactly: the cursor and the observed height are monotonic,
-// a NULL height never erases a recorded one, and provider attribution is
-// refreshed. Both families write this one row, so its evidence must survive
-// either writer.
-//
-// Unlike a treasury address, a deposit source is only ever spent by this
-// system, so a node pending nonce ABOVE the database cursor means an
-// out-of-band spend or a mispointed provider. Advancing the cursor on that
-// evidence would strand the address permanently, because the schema refuses to
-// lower next_nonce and the signed allocation keeps holding the lane, so the
-// discrepancy fails closed instead. A first observation for an address the
-// system has never signed for is still trusted; that is the only source of
-// truth available at bootstrap.
+// from the pending-nonce observation, mirroring the withdrawal upsert: cursor
+// and observed height are monotonic and a NULL height never erases one. A
+// deposit source is only ever spent by this system, so a node pending nonce
+// above the cursor means an out-of-band spend or a mispointed provider and
+// fails closed; advancing on it would strand the address, because the schema
+// refuses to lower next_nonce. A first observation is trusted at bootstrap.
 func upsertPreparationNonceState(
 	tx *gorm.DB,
 	execution preparationExecutionRow,
@@ -1129,10 +1041,8 @@ func upsertPreparationNonceState(
 	return state.ID, nil
 }
 
-// deriveNonceStateID names the shared cursor after the account it belongs to,
-// not after the execution that happens to create it first. The id is used only
-// when this statement wins the insert; an existing withdrawal-created row keeps
-// its own id and is returned unchanged.
+// deriveNonceStateID names the shared cursor after its account; an existing
+// withdrawal-created row keeps its own id.
 func deriveNonceStateID(blockchainID uuid.UUID, address string) uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(
 		"fiatless:evm:nonce-state:v1:"+blockchainID.String()+":"+address,
@@ -1140,9 +1050,8 @@ func deriveNonceStateID(blockchainID uuid.UUID, address string) uuid.UUID {
 }
 
 // insertPreparationNonceAllocation records the shared-lane nonce owner. The
-// nonce and allocation fence are assigned by the migration-26 trigger from the
-// locked state row; the sweep writer has no grant on those columns, so the
-// statement must not name them.
+// nonce and fence are assigned by trigger from the locked state row; the sweep
+// writer has no grant on those columns, so the statement must not name them.
 func insertPreparationNonceAllocation(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -1182,14 +1091,9 @@ func insertPreparationNonceAllocation(
 	if allocated.AllocationFencingToken <= 0 {
 		return nil, 0, ErrExecutionConflict
 	}
-	// A NULL nonce is a legitimate answer, not a failure. Migration 35 made the
-	// trigger assign one only for an account-model address; on Tron the allocation
-	// exists to hold the address lane and commits to no replay slot, so the
-	// RETURNING clause yields SQL NULL and gorm leaves the string empty.
-	//
-	// Parsing unconditionally -- which this did -- turned every Tron allocation
-	// into ErrExecutionConflict, reported as a lost race rather than as a chain
-	// the parser did not expect.
+	// NULL is a legitimate answer: the trigger assigns a nonce only for a 0x
+	// address, so an account-model allocation holds the lane and commits to no
+	// replay slot, and gorm leaves the string empty.
 	if allocated.Nonce == "" {
 		return nil, allocated.AllocationFencingToken, nil
 	}
@@ -1244,15 +1148,11 @@ func pendingNonceObservationMetadata(
 	return string(encoded), nil
 }
 
-// signedIntentRow is everything an intent row needs that is protocol-specific.
-//
-// It exists so the INSERT below is written ONCE. The column list, the
-// signing_generation literal, the fencing token and the row-count check are the
-// same on every chain, and validate_new_evm_sweep_signed_intent dispatches on
-// the protocol column itself -- so a second copy of this statement for Tron would
-// be a second place for the column list to drift from the trigger that reads it.
+// signedIntentRow is the protocol-specific part of an intent row, so the INSERT
+// is written once; validate_new_evm_sweep_signed_intent dispatches on the
+// protocol column.
 type signedIntentRow struct {
-	// Protocol is the discriminator the migration-35 trigger dispatches on.
+	// Protocol is the discriminator the insert trigger dispatches on.
 	Protocol string
 	// Serializer names the exact encoder that produced the bytes, so a future
 	// decoder knows how to read them.
@@ -1465,9 +1365,8 @@ func loadPersistedSweepAttempt(
 	return attempt, true, nil
 }
 
-// normalizeExecutionPostgresError maps the exact SQLSTATEs the migration-26
-// guards raise onto the package's typed sentinels. Without it every database
-// refusal would collapse into a generic conflict.
+// normalizeExecutionPostgresError maps the SQLSTATEs the schema guards raise
+// onto the package's typed sentinels.
 func normalizeExecutionPostgresError(err error) error {
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) {
@@ -1478,10 +1377,8 @@ func normalizeExecutionPostgresError(err error) error {
 		return ErrExecutionLeaseLost
 	case "22003":
 		return ErrExecutionNonceLimit
-	// Transient refusals carry no information about persisted evidence. This
-	// path deliberately waits on the shared nonce cursor and an advisory lane
-	// lock, so deadlocks and lock/statement timeouts are expected outcomes and
-	// must be retried rather than reported as an evidence conflict.
+	// Transient refusals say nothing about persisted evidence: this path waits
+	// on the nonce cursor and an advisory lane lock, so these are retried.
 	case "40P01", "55P03", "57014", "53300", "53400",
 		"08000", "08003", "08006", "08001", "08004":
 		return ErrExecutionUnavailable
@@ -1500,18 +1397,9 @@ func normalizeExecutionPostgresError(err error) error {
 }
 
 // preparationAuthority is every locked row that authorises one signing attempt.
-//
-// It exists so the LOCK ORDER is written once. The order here -- session, item,
-// execution, then the plan and custody rows -- matches ClaimPreparation exactly,
-// and that agreement is the only thing stopping the two paths deadlocking against
-// each other under concurrency. A second signing path that re-derived this
-// sequence would be one transposition away from a deadlock that appears only
-// under load, so both paths take it from here instead.
-//
-// Nothing in this function is protocol-specific. What differs per chain is what a
-// caller does with the result: an EVM path builds a typed transfer request from
-// the evidence, a Tron path builds a Tron transaction. The locking, the identity
-// derivation and the drift check are the same either way.
+// It exists so the lock order (session, item, execution, then plan and custody)
+// is written once and matches ClaimPreparation; a transposition would deadlock
+// only under load. Nothing here is protocol-specific.
 type preparationAuthority struct {
 	Item      lockedExecutionItem
 	Execution preparationExecutionRow
@@ -1559,11 +1447,8 @@ func lockPreparationAuthority(
 	if err != nil {
 		return preparationAuthority{}, err
 	}
-	// The resolved signer is only valid for the identity it was resolved against;
-	// any drift since then fails closed instead of signing. The comparison is a
-	// whole-struct one, which is why every field of SourceSignerIdentity must stay
-	// comparable -- a pointer or slice field would make this compile and stop
-	// detecting drift.
+	// The resolved signer is only valid for the identity it was resolved
+	// against; the comparison is whole-struct, so every field must stay comparable.
 	if !signedAlready && identity != preIdentity {
 		return preparationAuthority{}, ErrCustodyIdentity
 	}

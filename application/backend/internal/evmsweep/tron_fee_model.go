@@ -8,55 +8,31 @@ import (
 	"math"
 )
 
-// Transaction sizes in bytes, used to price bandwidth.
-//
-// These are deliberate OVER-estimates. The exact size is known only once the
-// transaction is signed, and this number feeds a fee CEILING that is pinned into
-// an immutable plan row before signing — so an under-estimate produces a ceiling
-// the real transaction exceeds, which is not a ceiling at all. A generous
-// constant costs a slightly larger hold, and the hold's unused portion is never
-// spent: evm_sweep_fee_settlements records what was actually charged and the hold
-// is consumed against that.
-//
-// Measured sizes are roughly 270 and 345 bytes; these carry ~15% headroom for
-// signature and field-encoding variation.
+// Transaction sizes in bytes, used to price bandwidth. These over-estimate:
+// the exact size is known only after signing, and this feeds a fee ceiling
+// pinned into an immutable plan row, so an under-estimate is no ceiling at all.
+// Measured sizes are roughly 270 and 345 bytes; the unused part of a hold is
+// never spent, because evm_sweep_fee_settlements records what was charged.
 const (
 	tronNativeTransferBytes = int64(320)
 	tronTRC20TransferBytes  = int64(400)
 )
 
-// tronSweepFeePolicy is the fee_policy every Tron sweep plan and leg records.
-//
-// The schema requires one of 'slow', 'normal', 'fast' -- a speed dimension that
-// exists because an EVM sender chooses a gas price. Tron has no such choice: the
-// bandwidth and energy prices are set by chain governance and every sender pays
-// them. So the value is a constant, and it is named here rather than repeated as
-// a literal in the two planners, because two planners drifting to different
-// literals would make a native and a token plan on one chain claim to have been
-// quoted under different policies.
+// tronSweepFeePolicy is the fee_policy every Tron plan and leg records. The
+// schema requires slow/normal/fast; Tron's prices are set by governance with no
+// speed to choose, and one constant keeps both planners on the same literal.
 const tronSweepFeePolicy = "normal"
 
-// tronFeePolicyVersion names the shape of the rule below, not its inputs.
-//
-// Bump it when the WAY a Tron fee ceiling is derived changes -- a new resource
-// dimension, a different rounding rule. The byte constants are already inside
-// the digest, so changing one of those does not need a bump.
+// tronFeePolicyVersion names the shape of the derivation, not its inputs: bump
+// it when the way a ceiling is derived changes. The byte constants are already
+// inside the digest.
 const tronFeePolicyVersion = "tron-sweep-fee-v2"
 
-// TronFeePolicyDigest is the value a Tron plan pins as its fee policy digest.
-//
-// A plan records the digest of the policy it was quoted under so a later reader
-// can tell whether two plans are comparable. On EVM that digest covers a
-// configured NetworkPolicy; Tron has no such configuration -- its prices come
-// from chain governance and are read fresh per quote -- so what is left to pin is
-// the DERIVATION: the byte estimates and the fact that free resources are
-// deliberately ignored.
-//
-// Deriving it here rather than accepting a configured string is the point. A
-// hand-set digest would stay constant while tronNativeTransferBytes changed
-// underneath it, and every plan quoted under the old and new rules would claim to
-// share a policy. This way that edit changes the digest, and plans from before
-// and after are correctly distinguishable.
+// TronFeePolicyDigest is the fee policy digest a Tron plan pins. Tron has no
+// configured NetworkPolicy to digest (prices are read fresh from governance), so
+// what is pinned is the derivation: the byte estimates and the rule that free
+// resources are ignored. Deriving it means a changed byte constant changes the
+// digest, and plans from before and after stay distinguishable.
 func TronFeePolicyDigest() string {
 	sum := sha256.Sum256([]byte(tronFeePolicyDigestInput(
 		tronNativeTransferBytes, tronTRC20TransferBytes,
@@ -64,9 +40,7 @@ func TronFeePolicyDigest() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// tronFeePolicyDigestInput is the canonical string the digest hashes. It is a
-// named function so a test can prove the digest actually depends on the fee
-// constants, rather than re-deriving the format string and proving nothing.
+// tronFeePolicyDigestInput is the canonical string the digest hashes.
 func tronFeePolicyDigestInput(nativeBytes, trc20Bytes int64) string {
 	return fmt.Sprintf(
 		"%s:native_bytes=%d:trc20_bytes=%d:free_resources_ignored=true"+
@@ -93,17 +67,11 @@ func TronNativeTransferRequirement() TronFeeRequirement {
 }
 
 // TronAccountActivatingTransferRequirement is a TRX transfer to an address that
-// may not exist in the account store yet.
-//
-// It is used for a sweep gas top-up, and it ALWAYS assumes activation is owed
-// rather than reading whether the destination exists. Two reasons, both about
-// the gap between planning and sending: the ceiling is pinned into an immutable
-// plan row and the transfer happens later, so an address that looked activated
-// at quote time is not a guarantee; and the case a top-up exists for is
-// precisely an address that has never held TRX, i.e. one that is unactivated.
-// Over-reserving is self-correcting -- evm_sweep_fee_settlements records what
-// was actually charged and the hold is consumed against that -- whereas
-// under-reserving burns treasury TRX the reservation never covered.
+// may not exist in the account store yet, used for a sweep gas top-up. It always
+// assumes activation is owed: the ceiling is pinned before the send, and the
+// address a top-up exists for is precisely one that has never held TRX.
+// Over-reserving is self-correcting through evm_sweep_fee_settlements;
+// under-reserving burns treasury TRX outside the hold.
 func TronAccountActivatingTransferRequirement() TronFeeRequirement {
 	return TronFeeRequirement{
 		Bandwidth: tronNativeTransferBytes, RequiresAccountCreation: true,
@@ -116,25 +84,12 @@ func TronTRC20TransferRequirement(energy int64) TronFeeRequirement {
 	return TronFeeRequirement{Bandwidth: tronTRC20TransferBytes, Energy: energy}
 }
 
-// tronMaximumFeeSun computes the fee ceiling in SUN.
-//
-// # Why available bandwidth and energy are deliberately NOT arguments
-//
-// Tron charges a transaction against the sender's free and staked resources
-// first, and burns TRX only for the shortfall. It is therefore tempting to read
-// those balances and shrink the ceiling — the shipped withdrawal path does
-// exactly that, correctly, because it prices and sends in one breath.
-//
-// A sweep cannot. The ceiling is pinned into an immutable plan row and the
-// transaction is signed and broadcast later, and free bandwidth regenerates and
-// is consumed by anything else the address does in between. A ceiling computed
-// from resources that have since been spent is a ceiling the real fee exceeds,
-// and the transaction would then burn TRX the reservation never covered.
-//
-// So the ceiling assumes NO free resource. It over-reserves for a staked
-// address, which is safe and self-correcting: the hold's unused portion is never
-// spent, because evm_sweep_fee_settlements records what was actually charged and
-// the hold is consumed against those records rather than against the ceiling.
+// tronMaximumFeeSun computes the fee ceiling in SUN, assuming no free resource.
+// Tron burns TRX only for the shortfall after free and staked resources, and the
+// withdrawal path prices those because it sends immediately; a sweep ceiling is
+// pinned into an immutable plan and sent later, after free bandwidth has been
+// spent by anything else the address did. Over-reserving a staked address is
+// safe: the hold is consumed against evm_sweep_fee_settlements, not the ceiling.
 func tronMaximumFeeSun(
 	requirement TronFeeRequirement,
 	prices TronFeePrices,
@@ -180,20 +135,15 @@ func tronMaximumFeeSun(
 		return 0, errors.New("Tron fee ceiling overflows int64")
 	}
 	total += activationFee
-	// A zero ceiling would satisfy the schema's `maximum_fee_atomic > 0` check
-	// nowhere and, worse, would mean a plan claiming a sweep costs nothing.
+	// The tron_resource fee-shape arm requires maximum_fee_atomic > 0.
 	if total <= 0 {
 		return 0, errors.New("Tron fee ceiling computed as zero")
 	}
 	return total, nil
 }
 
-// tronMultiply multiplies with an explicit overflow check.
-//
-// Both operands come from a node — a governance-set price and a constant-call
-// energy estimate — so neither is bounded by anything this process controls. A
-// silent wrap would produce a small or negative ceiling from two large inputs,
-// which is the direction that loses money.
+// tronMultiply multiplies with an overflow check: both operands come from a
+// node, and a silent wrap makes a small or negative ceiling from large inputs.
 func tronMultiply(left, right int64) (int64, error) {
 	if left == 0 || right == 0 {
 		return 0, nil

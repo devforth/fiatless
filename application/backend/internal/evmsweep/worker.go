@@ -38,9 +38,8 @@ var (
 	)
 )
 
-// SweepWorkerNode is the complete and deliberately small network boundary for
-// the uncomposed sweep worker. Receipt and confirmation reads remain owned by
-// canonical ingestion.
+// SweepWorkerNode is the small network boundary of the sweep worker; receipt
+// and confirmation reads stay with canonical ingestion.
 type SweepWorkerNode interface {
 	ChainID(context.Context) (*big.Int, error)
 	HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
@@ -53,12 +52,8 @@ type SweepWorkerNode interface {
 }
 
 // SweepPlanningViews are the four read-only node bindings the front half of the
-// lane needs: it observes a balance, then prices the transfer that would move it.
-//
-// They are mandatory rather than optional. A worker holding only the back half
-// claims preparation work that nothing creates, which is indistinguishable at
-// runtime from a lane with nothing to sweep — the failure mode this codebase has
-// shipped most often.
+// lane needs. They are mandatory: a worker holding only the back half claims
+// work nothing creates, indistinguishable from a lane with nothing to sweep.
 type SweepPlanningViews struct {
 	NativeObservation NativeObservationNetwork
 	ERC20Observation  ERC20ObservationNetwork
@@ -67,8 +62,7 @@ type SweepPlanningViews struct {
 }
 
 // boundTo reports whether every view names the exact network the back half is
-// bound to. Observing one network and pricing on another would quote a fee at
-// the wrong chain's gas prices.
+// bound to, or a fee could be quoted at the wrong chain's gas prices.
 func (views SweepPlanningViews) boundTo(blockchainID uuid.UUID, chainID int64, provider string) bool {
 	return views.NativeObservation.blockchainID == blockchainID &&
 		views.NativeObservation.chainID == chainID &&
@@ -166,9 +160,8 @@ type PendingNonceObservationAuthority struct {
 	ObservedAt             time.Time
 }
 
-// ObservationAuthorityForLease reads the exact current checkpoint/reference
-// scope for a live preparation lease. It performs no state transition and
-// deliberately releases its shared locks before the caller performs RPC.
+// ObservationAuthorityForLease reads the current checkpoint/reference scope for
+// a live preparation lease, releasing its shared locks before the caller's RPC.
 func (s *ExecutionStore) ObservationAuthorityForLease(
 	ctx context.Context,
 	lease PreparationLease,
@@ -267,11 +260,8 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 			row.PlanGeneration != lease.PlanGeneration {
 			return ErrExecutionLeaseLost
 		}
-		// The family check moved out of the join for a reason: as a join
-		// predicate a foreign-family network produced zero rows and this
-		// returned ErrExecutionLeaseLost -- reporting a lost lease for a
-		// perfectly healthy lease on an unsupported chain, which is a
-		// diagnosis that sends the reader to the wrong code entirely.
+		// Checked after the join rather than in it: as a predicate a
+		// foreign-family network returned zero rows and reported a lost lease.
 		profile, err := profileFor(row.Namespace)
 		if err != nil {
 			return err
@@ -291,9 +281,7 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 		if err != nil {
 			return err
 		}
-		// Zero off EIP-155, which is what the schema stores there since
-		// migration 34 made eip155_chain_id nullable and paired it with the
-		// runtime namespace by trigger.
+		// Zero off EIP-155, which is what the schema stores there.
 		eip155ChainID, err := profile.chainIDFrom(row.Reference)
 		if err != nil {
 			return err
@@ -576,19 +564,12 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	)
 }
 
-// reobserveDependentTokenLeg reads the source wallet's balances again before the
-// second leg of a two-leg ERC-20 sweep is signed, and does nothing for any other
-// leg.
-//
-// The gas top-up this leg depends on has confirmed, which means minutes have
-// passed since the plan was made and the wallet's native balance has changed on
-// purpose. validateDependentTokenLegEvidence refuses to sign without an
-// observation newer than the plan's, so without this call the token leg is never
-// preparable and the treasury's gas sits in a customer wallet with the fee hold
-// pinned open. That failure is silent — an unpreparable leg reads as an ordinary
-// claim conflict — which is why the re-observation happens here, on the only
-// path that reaches signing, rather than in a separate loop that could be
-// composed out.
+// reobserveDependentTokenLeg re-reads the source wallet's balances before the
+// second leg of a two-leg ERC-20 sweep is signed. The top-up it depends on has
+// confirmed, so the wallet's native balance has changed, and
+// validateDependentTokenLegEvidence refuses to sign without an observation
+// newer than the plan's. It sits on the only path that reaches signing so it
+// cannot be composed out.
 func (w *SweepWorker) reobserveDependentTokenLeg(
 	ctx context.Context,
 	network SweepWorkerNetwork,
@@ -676,8 +657,7 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 		w.observationTimeout,
 	)
 	// Every observation failure below ends the same way: stop the node call,
-	// then persist a retry against the unchanged lease. Spelling that out six
-	// times invites one of them to forget the cancel.
+	// then persist a retry against the unchanged lease.
 	retryAfterObservation := func(code string) error {
 		cancelObservation()
 		return w.retryReconciliation(ctx, *lease, code)
@@ -798,7 +778,7 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 }
 
 // SweepWorkerNodeError keeps provider and transport detail out of ordinary
-// logs while retaining errors.Is/errors.As for deliberate local handling.
+// logs while retaining errors.Is/errors.As for local handling.
 type SweepWorkerNodeError struct {
 	cause error
 }

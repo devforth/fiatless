@@ -27,8 +27,7 @@ type Hold struct {
 // Signed is what a chain's signing produced, and everything the shared
 // prepare records about it.
 type Signed struct {
-	// Wire is the exact serialized transaction. A rebroadcast must send these
-	// bytes unchanged: re-signing produces a different transaction.
+	// Wire is the exact serialized transaction; a rebroadcast sends it unchanged.
 	Wire []byte
 	// TxHash is 0x-prefixed and lowercase, in this deployment's one spelling.
 	TxHash string
@@ -40,8 +39,7 @@ type Signed struct {
 	Fee       Hold
 	Extra     []Hold
 	// Sidecar writes the chain's own intent row, whose guard is the chain's
-	// single-send rule. It runs after the signed intent exists and before the
-	// broadcast attempt is opened.
+	// single-send rule; it runs after the signed intent and before the attempt.
 	Sidecar func(tx *gorm.DB, prepared Prepared) error
 }
 
@@ -77,31 +75,23 @@ func PreparedFrom(
 	}
 }
 
-// PrepareOptions are the places the lanes' signings differ around the signing
-// itself.
+// PrepareOptions are the places the lanes' signings differ.
 type PrepareOptions struct {
-	// Before runs first, before any row lock. XRPL serialises sequence
-	// allocation here so every signing on one account queues in one order.
+	// Before runs first, before any row lock (XRPL serialises sequence
+	// allocation here).
 	Before func(tx *gorm.DB) error
 	// ReleasePriorHoldsReason releases an earlier attempt's active holds before
-	// this one's are taken, under that reason. uq_withdrawal_reservations_active
-	// permits one active hold per purpose, and a retry may hold a different
-	// fee; releasing and re-taking inside the one transaction means the balance
-	// is never actually spendable to anyone else in between. Empty keeps them:
-	// Tron's recovery has always released them before a retry is claimable.
+	// this one's are taken: uq_withdrawal_reservations_active permits one
+	// active hold per purpose, and inside one transaction the balance is never
+	// spendable to anyone else in between. Empty keeps them.
 	ReleasePriorHoldsReason string
 	ProviderID              string
 }
 
-// Prepare signs one withdrawal and records the evidence — the holds, the
-// signed intent, the chain's sidecar and a started broadcast attempt — in one
-// transaction, so no reachable state has coins held by nothing or an intent
-// with no attempt to finish it.
-//
-// sign receives the transaction and the database clock; it loads the
-// execution under the lease, locks the accounts it holds against, signs, and
-// says what it signed. The clock is read before signing because Tron's signed
-// bytes carry it.
+// Prepare signs one withdrawal and records the evidence (holds, signed intent,
+// the chain's sidecar, a started broadcast attempt) in one transaction, so no
+// state has coins held by nothing or an intent with no attempt. sign receives
+// the database clock because Tron's signed bytes carry it.
 func (s *Store) Prepare(
 	ctx context.Context, lease Lease, options PrepareOptions,
 	sign func(tx *gorm.DB, now time.Time) (Signed, error),
@@ -169,9 +159,7 @@ func (s *Store) Prepare(
 }
 
 // LockAccounts locks the project's asset accounts a signing holds against and
-// returns them by asset. On a chain whose fee is the withdrawal's own asset
-// this is normally one row; the shape is the same everywhere so the accounting
-// reads the same rather than being a special case.
+// returns them by asset.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -274,10 +262,9 @@ func (s *Store) insertSignedIntent(
 	return nil
 }
 
-// insertBroadcastAttempt opens the send record for this signing. The attempt
-// number is 1 and stays 1: an attempt carries its intent's fencing token and a
-// re-claim increments that, so every signing generation gets its own intent
-// and its own single attempt.
+// insertBroadcastAttempt opens the send record. The attempt number stays 1: a
+// re-claim increments the fencing token, so every signing generation gets its
+// own intent and attempt.
 func (s *Store) insertBroadcastAttempt(
 	tx *gorm.DB, lease Lease, prepared Prepared, providerID string, startedAt time.Time,
 ) error {

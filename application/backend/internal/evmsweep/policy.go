@@ -15,23 +15,14 @@ import (
 )
 
 const (
-	// Version 3 adds the protocol namespace and runtime reference. The digest
-	// is written into every plan's fee_policy_digest and into the session
-	// digest, so widening the canonical form MUST bump this: two policies that
-	// differ only by namespace would otherwise hash identically and a Tron plan
-	// could claim to have been planned under an EVM policy.
+	// sweepPolicySchemaVersion is hashed into every plan's fee_policy_digest and
+	// the session digest, so widening the canonical form must bump it.
 	sweepPolicySchemaVersion = 3
 
-	// The freshness bounds a plan commits against: how stale a balance
-	// observation and a fee quote may be, and how far the chain may have moved
-	// past the position an observation was taken at. The defaults are the
-	// policy-level values every family uses unless a policy entry overrides
-	// them; the block gap is per family because it is counted in the canonical
-	// scanner's own POSITION -- blocks on EVM and Tron (one every three seconds
-	// there, so 20 is a minute), slots on Solana (allocated every ~400ms whether
-	// or not the leader produces, so 150 is about a minute), ledger indexes on
-	// XRPL (one every four seconds, so 30 is two minutes) -- all inside the
-	// two-minute observation age.
+	// The freshness bounds a plan commits against. The block gap is per family
+	// because it is counted in the scanner's own position: blocks on EVM and
+	// Tron (~3s), slots on Solana (~400ms), ledger indexes on XRPL (~4s), each
+	// about a minute inside the two-minute observation age.
 	DefaultObservationMaxAge    = 2 * time.Minute
 	MinimumObservationMaxAge    = 15 * time.Second
 	MaximumObservationMaxAge    = 10 * time.Minute
@@ -47,17 +38,12 @@ const (
 )
 
 // AssetPolicy is the deployment-owned, asset-specific planning policy. Exact
-// amounts are canonical display-unit strings and are included in the session
-// digest. Execution fee caps remain owned by the EVM outbound policy.
+// amounts are canonical display-unit strings and are part of the session digest.
 type AssetPolicy struct {
-	// Namespace is the chain family this policy applies to. Empty means
-	// "eip155", which keeps every existing deployment's policy literal valid.
+	// Namespace is the chain family this policy applies to; empty means "eip155".
 	Namespace string
-	// ChainID is the EIP-155 chain id, and ONLY that. It is the replay fence
-	// the signed bytes carry, not a general network identifier -- which is why
-	// it must be zero outside the eip155 namespace rather than being
-	// repurposed. Conflating the two is what assert_sweep_chain_identity_pairing
-	// exists in the schema to prevent.
+	// ChainID is the EIP-155 replay fence the signed bytes carry, not a general
+	// network id; it must be zero off eip155 (assert_sweep_chain_identity_pairing).
 	ChainID int64
 	// Reference is the runtime reference for a non-EIP-155 namespace. It must be
 	// empty for eip155, where the reference is derived from ChainID.
@@ -122,25 +108,10 @@ func (p AssetPolicy) validate() error {
 	if err := p.validateProtocol(); err != nil {
 		return err
 	}
-	// THE CASE RULE IS THE CHAIN'S, NOT THIS FUNCTION'S.
-	//
-	// It read `AssetKey != strings.ToLower(AssetKey)` — correct on EVM, where an
-	// asset key is `evm:erc20:` plus a case-insensitively-compared contract
-	// address, and false on every other family this package supports. A TRC-20
-	// key is `tron:trc20:T…` and an SPL key is
-	// `solana:Tokenkeg…:<mint>`; both embed a base58 value where case is
-	// SIGNIFICANT, and the Solana prefix is mixed-case in its own right.
-	//
-	// So no token policy off EIP-155 could ever be constructed. The failure was
-	// at PolicySet construction, i.e. at process start, naming "asset key" and
-	// not the chain — and the consequence is not a wrong sweep but NO sweep: a
-	// deployment configured for TRC-20 or SPL consolidation refuses to start, or,
-	// if the operator lowercases the key to get past it, starts with a policy
-	// whose key matches no chain_asset and a lane that claims nothing forever.
-	//
-	// Folding is now asked of the profile, which is the same source
-	// addressExpression and comparableAddress use, so a policy key and the
-	// ingestion key it must equal cannot disagree about case.
+	// Case folding is asked of the profile: an EVM asset key embeds a
+	// case-insensitive contract address, a TRC-20 or SPL key embeds
+	// case-significant base58, so a flat lowercase rule would refuse every token
+	// policy off EIP-155 at process start.
 	if p.AssetKey == "" || p.AssetKey != strings.TrimSpace(p.AssetKey) ||
 		len(p.AssetKey) > 255 {
 		return errors.New("asset key must be canonical non-empty text")
@@ -192,15 +163,10 @@ func canonicalPolicyAmount(raw string) (ledger.ExactAmount, error) {
 	return amount, nil
 }
 
-// sweepableStandards is the set of asset standards the sweep lane can build a
-// transfer for. It is an allowlist rather than a denylist: a standard nobody has
-// written a transfer encoder for must be refused at policy validation, not
-// discovered at signing time when a hold is already active.
-//
-// TRC-10 is deliberately absent. It is not a contract call but a native
-// protocol transfer with its own message type, so it needs its own encoder, and
-// admitting it here before that exists would let a plan reach the signer with no
-// way to serialize it.
+// sweepableStandards is the allowlist of standards the lane can build a
+// transfer for; a standard with no encoder is refused at policy validation, not
+// at signing with a hold already active. TRC-10 is absent: it is a native
+// protocol transfer with its own message type and needs its own encoder.
 var sweepableStandards = map[models.AssetStandard]map[string]bool{
 	models.AssetStandardNative: {
 		EIP155Profile.Namespace: true,
@@ -211,32 +177,18 @@ var sweepableStandards = map[models.AssetStandard]map[string]bool{
 	models.AssetStandardEVMERC20:  {EIP155Profile.Namespace: true},
 	models.AssetStandardTronTRC20: {TronProfile.Namespace: true},
 	models.AssetStandardSolanaSPL: {SolanaProfile.Namespace: true},
-	// models.AssetStandardXRPLIssued is DELIBERATELY absent, and it is a SCALE
-	// problem before it is a policy one. Migration 92 requires every XRPL issued
-	// asset to be amount_model 'xrpl_decimal' with decimals NULL -- an issued
-	// balance carries up to 16 significant digits with its own exponent and has
-	// no fixed scale -- while every selector in this package requires
-	// amount_model 'atomic_integer' with decimals BETWEEN 0 AND 255, and
-	// policyAmountAtomic converts through a scale that does not exist. So an
-	// issued currency cannot become a sweep item at all, and admitting the
-	// standard here would only move the refusal later, to a lane that claims
-	// nothing while reporting success. See docs/V1-DEFINITION-OF-DONE.md, U7.
-	//
-	// models.AssetStandardSolanaToken2022 is DELIBERATELY absent. Token-2022
-	// supports transfer hooks and a transfer fee, so the amount that arrives is
-	// not necessarily the amount that was sent -- and a consolidation plan is
-	// built from the amount it expects to move. Sweeping it would need the fee
-	// configuration read from the mint and priced into the plan; refusing it by
-	// omission is the honest answer until that exists, and it fails at policy
-	// validation with the standard named rather than at settlement with a
-	// shortfall nobody can attribute.
+	// XRPL issued assets are absent: they are amount_model 'xrpl_decimal' with
+	// decimals NULL, and every selector here requires 'atomic_integer' with
+	// bounded decimals, so one cannot become a sweep item at all.
+	// Solana Token-2022 is absent: transfer hooks and transfer fees mean the
+	// amount that arrives is not the amount sent, and a plan is built from the
+	// amount it expects to move.
 }
 
 func (p AssetPolicy) validateAsset(standard models.AssetStandard, decimals *int) error {
 	namespace := p.namespaceOrDefault()
-	// Both directions matter. A TRC-20 policy on an EVM network would plan a
-	// contract call against an address that is not a contract there, and an
-	// ERC-20 policy on Tron would encode the wrong transfer entirely.
+	// Both directions matter: a TRC-20 policy on EVM plans a call against a
+	// non-contract, an ERC-20 policy on Tron encodes the wrong transfer.
 	if !sweepableStandards[standard][namespace] {
 		return fmt.Errorf(
 			"sweep policy asset standard %q is not sweepable on namespace %q",
@@ -296,12 +248,9 @@ func (p AssetPolicy) digest() (string, error) {
 	return fmt.Sprintf("sha256:%x", hash), nil
 }
 
-// resolve looks a policy up by the network's runtime identity.
-//
-// The namespace is required and never defaulted here, unlike on AssetPolicy: a
-// caller that failed to read it would otherwise silently resolve an EVM policy
-// for a Tron network and plan with the wrong minimum, retain amount, and fee
-// model.
+// resolve looks a policy up by the network's runtime identity. The namespace is
+// never defaulted here: a caller that failed to read it would resolve an EVM
+// policy for a Tron network.
 func (set PolicySet) resolve(
 	namespace string,
 	reference string,
@@ -342,13 +291,8 @@ func (set PolicySet) digests() ([]string, error) {
 }
 
 // EIP155AssetKeys lists the asset keys this policy set admits on one EIP-155
-// chain, sorted, or nothing when the chain is not covered.
-//
-// Composition uses it to write chain_asset_states.sweep_enabled for exactly the
-// assets the deployment asked for. Admitting a whole network instead would flip
-// the gate on tokens with no policy: they could never be planned, so nothing
-// would break visibly, but the database would advertise a capability the lane
-// does not have.
+// chain, sorted, or nothing when the chain is not covered. Composition uses it
+// to set chain_asset_states.sweep_enabled for exactly the assets with a policy.
 func (set PolicySet) EIP155AssetKeys(chainID int64) []string {
 	if chainID <= 0 {
 		return nil
@@ -356,20 +300,10 @@ func (set PolicySet) EIP155AssetKeys(chainID int64) []string {
 	return set.AssetKeys(EIP155Profile.Namespace, strconv.FormatInt(chainID, 10))
 }
 
-// AssetKeys lists the asset keys this policy set admits on one network, sorted,
-// or nothing when the network is not covered.
-//
-// This is the chain-neutral form of EIP155AssetKeys, and it exists because the
-// guarantee that helper's comment describes was only ever enforced on EVM. The
-// policy key has always been {namespace, reference, asset} — Tron, Solana and
-// XRPL parse their per-asset policies with the same strict parser into the same
-// map — so the restriction to eip155 was in the accessor, not in the model.
-//
-// The caller that matters is the composition-time check that every sweep_enabled
-// asset is named by a policy. Without it a token can carry the capability while
-// resolve() returns ErrPolicyUnavailable for it forever: the planner skips it in
-// silence, the merchant API advertises consolidation for it, and the lane's own
-// "is anything sweepable" guard is satisfied by some OTHER asset.
+// AssetKeys is the chain-neutral form of EIP155AssetKeys. Composition checks
+// that every sweep_enabled asset is named by a policy; without that a token can
+// carry the capability while resolve() refuses it forever and the planner skips
+// it in silence.
 func (set PolicySet) AssetKeys(namespace, reference string) []string {
 	if namespace == "" || reference == "" {
 		return nil

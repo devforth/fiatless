@@ -7,54 +7,34 @@ import (
 	"math"
 )
 
-// FeeEstimator is the slice of the node this package needs.
-//
-// Bitcoin Core's estimatesmartfee answers in BTC per KILOVBYTE as a float, which
-// is the only form it offers — there is no integer variant. That float is a RATE,
-// not an amount, so carrying it as a float to the one place it is converted is
-// safe in a way that a float BTC amount never is: the conversion below rounds up
-// to an integer immediately and nothing downstream sees a fraction.
+// FeeEstimator is the slice of the node this package needs. estimatesmartfee
+// answers in BTC per kilovbyte as a float; it is a rate, not an amount, and
+// FeeRate rounds it to an integer immediately.
 type FeeEstimator interface {
 	EstimateSmartFee(ctx context.Context, confirmationTarget int) (btcPerKvB float64, err error)
 }
 
-// FeeRatePolicy bounds what this deployment will pay.
-//
-// Both bounds are load-bearing and neither is a tuning knob:
-//
-//   - Below MinimumSatPerVByte a transaction sits in the mempool and may never
-//     confirm. For a withdrawal that is stuck customer money, and it produces no
-//     error anywhere — the send succeeded, it simply never happened.
-//   - Above MaximumSatPerVByte we are overpaying by an amount nobody authorised.
-//     The estimate comes from a node, and a node that is misconfigured, buggy or
-//     compromised can return an absurd number. A ceiling turns "quietly pay 5000
-//     sat/vB" into a refusal an operator sees.
+// FeeRatePolicy bounds what this deployment will pay. Below the minimum a
+// transaction may never confirm, with no error anywhere; above the maximum we
+// overpay by an amount nobody authorised, on the word of a node that may be
+// misconfigured or compromised.
 type FeeRatePolicy struct {
-	// ConfirmationTarget is the number of blocks within which the estimate should
-	// get a transaction confirmed.
+	// ConfirmationTarget is the block count within which the estimate should confirm.
 	ConfirmationTarget int
 	MinimumSatPerVByte int64
 	MaximumSatPerVByte int64
 }
 
-// ErrFeeRateUnavailable means the node could not produce an estimate.
-//
-// It is distinct because the correct response is to WAIT, never to substitute a
-// guess. A freshly started or resyncing node has no fee data, and a default
-// plugged in at that moment would be applied to every withdrawal in the window.
+// ErrFeeRateUnavailable means the node could not produce an estimate; the
+// correct response is to wait, never to substitute a guess.
 var ErrFeeRateUnavailable = errors.New("bitcoin fee estimate is unavailable")
 
-// ErrFeeRateOutOfPolicy means the node's estimate exceeded the configured
-// ceiling. This is deliberately not clamped down to the maximum: an estimate that
-// far out is evidence something is wrong with the node or the network, and
-// silently paying the ceiling would hide it.
+// ErrFeeRateOutOfPolicy means the node's estimate exceeded the ceiling. It is
+// not clamped: an estimate that far out is evidence something is wrong.
 var ErrFeeRateOutOfPolicy = errors.New("bitcoin fee estimate is outside the configured policy")
 
-// FeeRate returns a whole-satoshi-per-vbyte rate for the selector.
-//
-// Rounding is UP, always. A rate rounded down can put a transaction below the
-// relay floor, where it is not merely slow but refused outright by every node it
-// is offered to; rounding up costs a fraction of a satoshi per vbyte.
+// FeeRate returns a whole-satoshi-per-vbyte rate for the selector, rounded UP:
+// a rate rounded down can fall below the relay floor.
 func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) (int64, error) {
 	if estimator == nil {
 		return 0, errors.New("bitcoin fee rate requires a node estimator")
@@ -84,9 +64,8 @@ func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) 
 		return 0, fmt.Errorf("%w: node estimated %d sat/vB, ceiling is %d",
 			ErrFeeRateOutOfPolicy, satPerVByte, policy.MaximumSatPerVByte)
 	}
-	// The floor IS clamped, unlike the ceiling. An estimate below the floor means
-	// the network is quiet and the node is right that little is needed; paying our
-	// own minimum is a small, bounded overpayment that buys relay certainty.
+	// The floor is clamped, unlike the ceiling: a quiet network needs little,
+	// and paying our minimum is a small bounded overpayment for relay certainty.
 	if satPerVByte < policy.MinimumSatPerVByte {
 		return policy.MinimumSatPerVByte, nil
 	}
@@ -94,8 +73,7 @@ func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) 
 }
 
 func (p FeeRatePolicy) validate() error {
-	// Core accepts 1 to 1008 blocks. Outside that it errors, and an error here
-	// would be read as "no estimate available" rather than "you asked wrongly".
+	// Core accepts 1 to 1008 blocks; outside that its error would read as "no estimate".
 	if p.ConfirmationTarget < 1 || p.ConfirmationTarget > 1008 {
 		return fmt.Errorf(
 			"bitcoin confirmation target must be between 1 and 1008 blocks, got %d",

@@ -42,16 +42,10 @@ func (s *KeySigner) Address() string {
 	return s.address
 }
 
-// SignMessage produces the raw ed25519 signature over a serialised transaction
-// message, which is what the consolidation builder needs and what the cluster
-// verifies.
-//
-// It is separate from Sign because the two lanes need different things from one
-// key. A withdrawal signs a whole transaction this type builds and pays for with
-// the same key. A consolidation is built with TWO signers — a treasury fee payer
-// and a deposit-wallet authority — and neither can build it alone, so the
-// building moves out and only this stays. Both go through the same
-// solana.PrivateKey, so there is one key-handling path and not two.
+// SignMessage produces the raw ed25519 signature over a serialised message,
+// which is what the consolidation builder needs: a consolidation has two
+// signers and neither can build it alone. Sign and SignMessage share one
+// solana.PrivateKey path.
 func (s *KeySigner) SignMessage(message []byte) ([]byte, error) {
 	if s == nil || len(s.key) == 0 {
 		return nil, ErrInvalidSigner
@@ -66,13 +60,9 @@ func (s *KeySigner) SignMessage(message []byte) ([]byte, error) {
 	return append([]byte(nil), signature[:]...), nil
 }
 
-// AssociatedTokenAccount is the account that holds one mint's balance for one
-// owner. It is DERIVED, never chosen: the same (owner, mint) always yields the
-// same address, on the cluster and here.
-//
-// This is exported because two places need the same answer and must not compute
-// it differently — the store records it on the immutable intent and the signer
-// puts it in the instruction.
+// AssociatedTokenAccount derives the account holding one mint's balance for
+// one owner. Exported because the store records it on the intent and the
+// signer puts it in the instruction, and the two must agree.
 func AssociatedTokenAccount(owner, mint string) (string, error) {
 	ownerKey, err := solana.PublicKeyFromBase58(owner)
 	if err != nil {
@@ -89,16 +79,10 @@ func AssociatedTokenAccount(owner, mint string) (string, error) {
 	return address.String(), nil
 }
 
-// Sign builds and signs one transfer — native SOL, or an SPL token with the
-// destination's associated token account created alongside it.
-//
-// The plan's From is checked against this key rather than trusted: the store
-// took it from the withdrawal's source address, and if the two ever diverged the
-// transaction would be signed by an account the ledger does not believe is
-// paying, land, and move money the accounting did not attribute to it. The token
-// accounts get the same treatment for a sharper reason — an SPL instruction
-// names ACCOUNTS, not owners, so a wrong one sends the right token to the wrong
-// holder and every check on the owner addresses still passes.
+// Sign builds and signs one transfer, native SOL or an SPL token with the
+// destination's account created alongside. The plan's From and token accounts
+// are checked against this key and re-derived rather than trusted: an SPL
+// instruction names accounts, not owners.
 func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 	if s == nil || len(s.key) == 0 {
 		return "", "", ErrInvalidSigner
@@ -168,18 +152,14 @@ func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
 
 	var instructions []solana.Instruction
 	if plan.CreateDestinationAccount {
-		// Idempotent, so an account that appeared between the node check and
-		// inclusion is a no-op rather than a failed transaction. A plain create
-		// would fail the whole transfer on a race this system does not control,
-		// and on Solana a failed transaction still costs the window.
+		// Idempotent: an account that appeared between the check and inclusion
+		// is a no-op, not a failed transaction that still costs the window.
 		instructions = append(instructions,
 			associatedtokenaccount.NewCreateIdempotentInstruction(
 				s.key.PublicKey(), to, mint).Build())
 	}
-	// Checked, so the CLUSTER refuses a transfer whose decimals disagree with
-	// the mint. The scale comes from the allowlist and the amount was computed
-	// with it; this is the chain checking that arithmetic against the mint
-	// itself, and a mismatch aborts instead of moving the wrong amount.
+	// TransferChecked: the cluster refuses a transfer whose decimals disagree
+	// with the mint.
 	instructions = append(instructions, token.NewTransferCheckedInstruction(
 		plan.Amount, plan.Decimals, source, mint, destination,
 		s.key.PublicKey(), nil).Build())

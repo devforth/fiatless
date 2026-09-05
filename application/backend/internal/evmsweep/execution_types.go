@@ -28,10 +28,9 @@ var (
 	ErrExecutionConflict   = errors.New("EVM sweep execution conflicts with persisted evidence")
 	ErrExecutionLaneBusy   = errors.New("EVM sweep nonce lane is already active")
 	ErrExecutionNonceLimit = errors.New("EVM sweep account nonce is exhausted")
-	// ErrExecutionNonceDrift means the node reports a pending nonce ahead of the
-	// database cursor for a source only this system may spend, so an
-	// out-of-band spend or a mispointed provider must be reviewed before
-	// signing.
+	// ErrExecutionNonceDrift means the node's pending nonce is ahead of the
+	// database cursor for a source only this system may spend: an out-of-band
+	// spend or a mispointed provider, reviewed before signing.
 	ErrExecutionNonceDrift = errors.New(
 		"EVM sweep account nonce drifted ahead of its database cursor",
 	)
@@ -53,10 +52,8 @@ var (
 type ExecutionStore struct {
 	db       *gorm.DB
 	policies PolicySet
-	// resolver, tronResolver, solanaResolver and xrplResolver are per-family, and
-	// exactly one is set. A store serves one chain family, so a lease that
-	// reached the wrong Prepare path finds a nil resolver and refuses rather than
-	// being handed a signer that cannot sign for it.
+	// Exactly one resolver is set: a store serves one family, so a lease on the
+	// wrong Prepare path finds a nil resolver and refuses.
 	resolver       SourceSignerResolver
 	tronResolver   TronSourceSignerResolver
 	solanaResolver SolanaSourceSignerResolver
@@ -90,11 +87,6 @@ func NewExecutionStore(
 }
 
 // NewTronExecutionStore builds a store for the Tron lane.
-//
-// The two resolvers are separate fields with exactly one set, rather than one
-// field holding a union. A store serves one family, and each Prepare path asserts
-// its own resolver is present — so a Tron lease reaching the EVM path finds a nil
-// resolver and refuses, instead of being handed a signer that cannot sign for it.
 func NewTronExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -109,11 +101,9 @@ func NewTronExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, tronResolver: resolver}, nil
 }
 
-// NewSolanaExecutionStore builds a store for the Solana consolidation lane.
-//
-// One resolver, called twice per consolidation — once for the treasury fee payer
-// and once for the deposit-wallet authority. See SolanaSourceSignerResolver for
-// why the role travels inside the identity rather than in a second interface.
+// NewSolanaExecutionStore builds a store for the Solana lane; its resolver is
+// called twice per consolidation, for the treasury fee payer and the
+// deposit-wallet authority.
 func NewSolanaExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -128,11 +118,8 @@ func NewSolanaExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, solanaResolver: resolver}, nil
 }
 
-// NewXRPLExecutionStore builds a store for the XRPL consolidation lane.
-//
-// One resolver, called once per consolidation. An XRPL Payment names one
-// account, which signs it and burns its fee; the treasury is only the
-// destination, so unlike Solana there is no second key to resolve.
+// NewXRPLExecutionStore builds a store for the XRPL lane; an XRPL Payment names
+// one account that signs and pays, so there is one key to resolve.
 func NewXRPLExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -147,10 +134,8 @@ func NewXRPLExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, xrplResolver: resolver}, nil
 }
 
-// nilInterface reports whether an interface value is nil, including the case
-// where it holds a typed nil pointer. A typed-nil dependency passes an
-// `== nil` check and then panics on first use, so every constructor here
-// screens its dependencies through this.
+// nilInterface reports a nil interface including a typed nil pointer, which
+// passes `== nil` and panics on first use.
 func nilInterface(value any) bool {
 	if value == nil {
 		return true
@@ -178,20 +163,15 @@ type PreparationLease struct {
 	PlanID         uuid.UUID
 	PlanGeneration int64
 	// PlanLegID is uuid.Nil for a native transfer and the immutable leg ID for
-	// a one-leg ERC-20 transfer. A value avoids exposing mutable lease identity
-	// through a caller-owned pointer.
+	// an ERC-20 transfer.
 	PlanLegID  uuid.UUID
 	LegOrdinal int16
-	// Kind is the execution row's own leg kind. It decides which key signs:
-	// 'gas_top_up' is signed by the treasury, everything else by the deposit
-	// wallet. SourceAddress is the signing address either way.
+	// Kind decides which key signs: 'gas_top_up' the treasury, everything else
+	// the deposit wallet. SourceAddress is the signing address either way.
 	Kind          string
 	SourceAddress string
-	// Namespace is the chain family this lease belongs to, taken from
-	// chain_runtime_identities when the lease was claimed. It exists so
-	// SourceAddress can be validated against the shape its own chain uses: the
-	// address alone cannot say which family it belongs to, and a check that
-	// accepted either shape would let a Tron lease carry an EVM address.
+	// Namespace is the lease's chain family from chain_runtime_identities, so
+	// SourceAddress can be validated against its own chain's shape.
 	Namespace string
 
 	Owner        string
@@ -216,10 +196,8 @@ type PendingNonceObservation struct {
 	ReferenceBlockHash     string
 	ObservedAt             time.Time
 	ProviderID             string
-	// HeadBaseFeeAtomic is the base fee of the node's head block when the
-	// pending nonce was read; zero on a chain that has none, nil when it was
-	// not observed. It decides whether a leg's fee ceiling can still be
-	// admitted -- see feeCeilingAdmits.
+	// HeadBaseFeeAtomic is the head block's base fee when the pending nonce was
+	// read: zero on a chain with none, nil when not observed (feeCeilingAdmits).
 	HeadBaseFeeAtomic *big.Int
 }
 
@@ -394,9 +372,7 @@ func deriveExecutionIDs(
 }
 
 func validPreparationLease(lease PreparationLease) bool {
-	// The family decides the address shape. An unknown namespace fails here
-	// rather than falling back to the EVM shape, because a fallback would make
-	// an unsupported chain look like a well-formed EVM lease.
+	// An unknown namespace fails rather than falling back to the EVM shape.
 	profile, err := profileFor(lease.Namespace)
 	if err != nil {
 		return false
@@ -414,9 +390,8 @@ func validPreparationLease(lease PreparationLease) bool {
 		lease.ExpiresAt.IsZero() || !lease.ExpiresAt.After(lease.AcquiredAt) {
 		return false
 	}
-	// Ordinal 0 is every native sweep and every one-leg ERC-20 sweep. Ordinal 1
-	// exists only for the token transfer of a two-leg plan, which by definition
-	// has a plan leg; a native lease can never reach it.
+	// Ordinal 1 exists only for the token transfer of a two-leg plan, which by
+	// definition has a plan leg.
 	if lease.LegOrdinal == 0 {
 		return true
 	}
@@ -482,14 +457,10 @@ func normalizeExecutionError(err error) error {
 		ErrExecutionSigning,
 		ErrExecutionRecovery,
 		ErrDependentTopUpDeferred,
-		// "Nothing to release" is an idle tick, not a conflict. Without these
-		// two every idle expiry and unpreparable tick reported
-		// ErrExecutionConflict, so a healthy lane failed every poll.
+		// "Nothing to release" is an idle tick, not a conflict.
 		ErrNoExpiredUnsentExecution,
 		ErrNoExhaustedPreparation,
-		// Replica-local policy absence and transient checkpoint
-		// unavailability are retryable and must not be reported as durable
-		// evidence conflicts.
+		// Retryable, never a durable evidence conflict.
 		ErrPolicyUnavailable,
 		ErrCheckpointUnavailable,
 		ErrCustodyIdentity,

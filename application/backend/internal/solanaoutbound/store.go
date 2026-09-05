@@ -23,16 +23,14 @@ var (
 	ErrInvalidStore  = outbound.ErrInvalidStore
 	ErrSigningFailed = outbound.ErrSigningFailed
 	ErrStateConflict = outbound.ErrStateConflict
-	// ErrStillLive means the signed transaction's blockhash has not aged out yet,
-	// so nothing can be concluded. It is not an error condition — the next cycle
-	// looks again.
+	// ErrStillLive means the signed transaction's blockhash has not aged out,
+	// so nothing can be concluded yet; it is not a fault.
 	ErrStillLive = errors.New("Solana transaction can still be included")
 )
 
 const (
-	// maxBlockhashWindow mirrors migration 46 and Solana's own rule: a blockhash
-	// is valid for 150 blocks. Stated here too so a misconfiguration fails in Go
-	// with a readable message rather than as a constraint violation.
+	// maxBlockhashWindow mirrors ck_solana_transaction_intents_window: a
+	// blockhash is valid for 150 blocks.
 	maxBlockhashWindow = 150
 	lamportDecimals    = 9
 )
@@ -42,50 +40,36 @@ const (
 type TransferPlan struct {
 	From string
 	To   string
-	// Amount is in the ASSET'S OWN atomic unit — lamports when Mint is empty,
-	// and the mint's own unit at Decimals otherwise. A token withdrawal of 2.5
-	// USDC is 2500000, not 2500000000.
-	//
-	// UNSIGNED, and the full u64: that is the protocol's own width for both a
-	// lamport amount and a token amount, and an SPL mint's decimals is a u8, so
-	// nothing about a token's scale is bounded by what a lamport happens to need.
+	// Amount is in the asset's own atomic unit: lamports when Mint is empty,
+	// else the mint's unit at Decimals (2.5 USDC is 2500000). Full u64.
 	Amount    uint64
 	Blockhash string
 
 	// Mint empty means native SOL. Everything below is the SPL case.
 	Mint string
-	// Decimals is the mint's own, and it goes into the instruction so the
-	// cluster itself refuses a transfer whose scale disagrees with the mint.
+	// Decimals goes into the instruction so the cluster checks it against the mint.
 	Decimals uint8
-	// SourceTokenAccount and DestinationTokenAccount are the associated token
-	// accounts of From and To. They are derived, not chosen, and the signer
-	// re-derives them rather than trusting these — a token transfer names
-	// ACCOUNTS, not owners, so a wrong one moves the right amount of the right
-	// token to somebody else.
+	// SourceTokenAccount and DestinationTokenAccount are derived from From and
+	// To; the signer re-derives them rather than trusting these.
 	SourceTokenAccount      string
 	DestinationTokenAccount string
-	// CreateDestinationAccount funds the destination's token account in this
-	// same transaction. The instruction is idempotent: if the account appeared
-	// between the check and inclusion it is a no-op instead of a failure that
-	// would waste the whole blockhash window.
+	// CreateDestinationAccount funds the destination's token account in the
+	// same transaction; the instruction is idempotent, so a race is a no-op.
 	CreateDestinationAccount bool
 }
 
 // Signer owns the account key.
 type Signer interface {
-	// Address is the base58 pubkey this lane sends from. It must match the
-	// network's activated chain_signer_bindings row, compared EXACTLY — base58
-	// is case significant.
+	// Address is the base58 pubkey this lane sends from; it must equal the
+	// network's activated chain_signer_bindings row exactly.
 	Address() string
 	// Sign returns the base64 transaction and its base58 signature.
 	Sign(plan TransferPlan) (encoded string, signature string, err error)
 }
 
-// Store is the Solana withdrawal lane: the shared claim, holds, evidence,
-// broadcast record and settlement live in the lane core; what is Solana's by
-// right — the blockhash window a signing commits to, the SPL account shape and
-// its rent hold, the solana_transaction_intents sidecar and its single-send
-// guard, and the blockhash-horizon proof — lives here.
+// Store is the Solana withdrawal lane: internal/outbound holds the shared
+// claim, holds, evidence, broadcast and settlement; the blockhash window, the
+// rent hold, the solana_transaction_intents sidecar and the horizon proof live here.
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
@@ -108,14 +92,11 @@ type Lease = outbound.Lease
 
 type Execution struct {
 	Lease Lease
-	// AmountAtomic is in the withdrawal ASSET's own unit: lamports for native
-	// SOL, the mint's own unit for an SPL token. Unsigned and u64-wide, which is
-	// the protocol's own range.
+	// AmountAtomic is in the withdrawal asset's own unit, u64-wide.
 	AmountAtomic  uint64
 	Amount        string
 	AssetDecimals int
-	// Mint is empty for a native withdrawal and the allowlisted mint otherwise.
-	// It is what makes this an SPL execution; nothing else in this struct does.
+	// Mint is empty for a native withdrawal; it alone makes this an SPL execution.
 	Mint               string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
@@ -125,8 +106,7 @@ type Execution struct {
 
 type PreparedTransaction struct {
 	outbound.Prepared
-	// RentReservationID is nil unless this transaction funds a destination
-	// token account.
+	// RentReservationID is nil unless this transaction funds a destination token account.
 	RentReservationID    *uuid.UUID
 	Blockhash            string
 	LastValidBlockHeight uint64
@@ -135,36 +115,24 @@ type PreparedTransaction struct {
 	encoded              string
 }
 
-// EncodedTransaction is the exact base64 to submit. A retry must send it
-// unchanged — re-encoding would risk a different serialisation of the same
-// transaction, and the signature covers the bytes.
+// EncodedTransaction is the exact base64 to submit; a retry must send it unchanged.
 func (p PreparedTransaction) EncodedTransaction() string { return p.encoded }
 
 // SigningRequest carries the network-derived values a signing needs.
 type SigningRequest struct {
-	// Window's blockhash and expiry come from one call, so they cannot describe
-	// different moments.
+	// Window's blockhash and expiry come from one call.
 	Window BlockhashWindow
 	// FeeLamports is what the transaction will pay.
 	FeeLamports int64
 	ProviderID  string
-	// DestinationAccountRentLamports is what this transaction must fund the
-	// destination's associated token account with, as the node reported it, and
-	// zero when the account already exists. Ignored for a native withdrawal.
-	//
-	// It is passed in rather than assumed because it is a live network value:
-	// the rent-exempt minimum is a function of the cluster's own rent
-	// parameters, and a constant compiled in here would fund the account short
-	// the day they changed.
+	// DestinationAccountRentLamports funds the destination's token account, as
+	// the node reported it; zero when it exists, ignored for a native withdrawal.
 	DestinationAccountRentLamports int64
 }
 
-// Claim takes the next ready Solana withdrawal under a fenced lease.
-//
-// An unloadable claim is PARKED rather than rolled back: rolling back would undo
-// the attempt count too, and a poison row would be claimed again on the very
-// next cycle, forever, starving every other withdrawal behind it. Parking lets
-// max_attempts do its job and the reaper finish the row terminally.
+// Claim takes the next ready Solana withdrawal under a fenced lease. An
+// unloadable claim is parked, not rolled back: a rollback would undo the
+// attempt count and a poison row would be reclaimed every cycle.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
@@ -187,12 +155,9 @@ func (s *Store) Claim(
 	return &execution, nil
 }
 
-// loadExecution re-reads the claimed withdrawal under its lease.
-//
-// Native SOL and SPL tokens. The amount is scaled by the WITHDRAWAL ASSET's own
-// decimals, which is the whole difference between the two: 2.5 USDC is 2500000
-// and 2.5 SOL is 2500000000, and scaling a token by 9 would send four hundred
-// times the amount requested.
+// loadExecution re-reads the claimed withdrawal under its lease. The amount is
+// scaled by the withdrawal asset's own decimals: scaling a token by 9 would
+// send hundreds of times the amount requested.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       string    `gorm:"column:amount_atomic"`
@@ -263,8 +228,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
 	}
 	if row.Mint != nil {
-		// Through ingestion's own normaliser: the decoder matches a mint against
-		// that spelling, and settlement joins on what it wrote.
+		// Ingestion's own normaliser: the decoder matches a mint against this spelling.
 		mint, err := chainsolana.NormalizeAddress(*row.Mint)
 		if err != nil {
 			return Execution{}, fmt.Errorf("%w: allowlisted mint is unusable: %v",
@@ -279,12 +243,9 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	return execution, nil
 }
 
-// PrepareSignedTransaction signs one withdrawal and records the evidence.
-//
-// Rent is held like any other spend, not treated as an incidental. It is four
-// hundred times a signature fee, it leaves the treasury for good, and without a
-// hold two withdrawals opening two accounts can each believe the same lamports
-// are available.
+// PrepareSignedTransaction signs one withdrawal and records the evidence. Rent
+// is held like any other spend: without a hold two withdrawals opening two
+// accounts can each believe the same lamports are available.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context, lease Lease, signer Signer, request SigningRequest,
 ) (PreparedTransaction, error) {
@@ -325,7 +286,7 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		// Compared EXACTLY: base58 pubkeys are case significant.
+		// Compared exactly: base58 is case significant.
 		if signer.Address() != execution.SourceAddress {
 			return outbound.Signed{}, fmt.Errorf("%w: signer %q is not the network's bound signer %q",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
@@ -346,10 +307,7 @@ func (s *Store) PrepareSignedTransaction(
 		if encoded == "" || signature == "" {
 			return outbound.Signed{}, fmt.Errorf("%w: signer returned no transaction or signature", ErrSigningFailed)
 		}
-		// ONE normalisation, shared with ingestion. Solana reports signatures in
-		// base58 and this database stores 0x-hex; a second implementation here
-		// could drift and settlement would never match a send to its own
-		// transaction.
+		// Ingestion's normaliser: Solana reports base58, the database stores 0x-hex.
 		txHash, err := chainsolana.NormalizeSignature(signature)
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
@@ -416,13 +374,9 @@ func (s *Store) PrepareSignedTransaction(
 	return result, nil
 }
 
-// transferPlan turns one admitted execution into the exact transfer to sign.
-//
-// The ATA decision lives here rather than in the worker because it decides a
-// LEDGER fact as well as an instruction: a plan that creates the account takes a
-// rent hold, and one that does not must not. Deriving the two from one value is
-// what stops the transaction and the ledger from disagreeing about whether the
-// treasury paid for an account.
+// transferPlan turns one admitted execution into the transfer to sign. The ATA
+// decision lives here because it also decides a ledger fact: a plan that
+// creates the account takes a rent hold, and one that does not must not.
 func transferPlan(
 	execution Execution, window BlockhashWindow, request SigningRequest,
 ) (TransferPlan, error) {
@@ -457,12 +411,9 @@ func insertSolanaIntent(
 	tx *gorm.DB, intentID uuid.UUID, execution Execution,
 	plan TransferPlan, window BlockhashWindow, feeLamports, rentLamports int64,
 ) error {
-	// Both amounts travel as DECIMAL TEXT and are cast by Postgres. A u64 above
-	// MaxInt64 has no Go integer parameter type the driver can send as a number,
-	// and the two columns disagree about what fits anyway: amount_lamports is a
-	// BIGINT bounded by migration 46 at 1e18 (well past the supply of SOL) while
-	// token_amount is NUMERIC(78,0) admitting the whole u64. Casting lets each
-	// column be its own referee instead of Go guessing on their behalf.
+	// Both amounts travel as decimal text and are cast by Postgres: a u64 above
+	// MaxInt64 has no Go integer parameter type, and amount_lamports (bigint,
+	// <= 1e18) and token_amount (numeric(78,0), <= u64 max) are bounded differently.
 	var (
 		lamports    *string
 		mint        *string
@@ -500,22 +451,9 @@ func insertSolanaIntent(
 	return nil
 }
 
-// atomicAmount is the withdrawal in its asset's own smallest unit, across the
-// whole range the protocol states.
-//
-// # Why the int64 ceiling this replaces was wrong
-//
-// It was justified with LAMPORT reasoning — a u64 of lamports is eighteen times
-// the total supply of SOL, so no payment approaches half of it — and that
-// reasoning is true and does not transfer to tokens. An SPL mint's decimals is a
-// u8 and its supply is its own business, so a token's atomic unit is whatever
-// the mint says; migration 59's own CHECK admits `token_amount <= u64max`
-// precisely because that is the protocol's width. Go was therefore the narrower
-// gate, refusing amounts the chain and this schema both accept.
-//
-// What is left refused is genuinely unrepresentable: a Solana instruction
-// carries a u64 and nothing wider can be signed. That refusal is durable rather
-// than a spin — see Claim.
+// atomicAmount is the withdrawal in its asset's smallest unit across the full
+// u64, which is what a Solana instruction carries and what
+// solana_transaction_intents_token_amount_check admits; wider is refused, see Claim.
 func atomicAmount(atomic string) (uint64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {

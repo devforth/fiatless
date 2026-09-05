@@ -102,9 +102,8 @@ func (s *Store) processNextCanonicalWithdrawal(
 			if !result.Linked {
 				return ErrCanonicalSettlementConflict
 			}
-			// The lifecycle event is written by the migration-98 trigger on
-			// `withdrawals`, in this same transaction, and carries the amount
-			// and asset this lane's own payload omitted.
+			// withdrawals_lifecycle_outbox writes the lifecycle event in this
+			// same transaction.
 			return nil
 		case models.ChainTransactionStateConfirmed:
 			// Continue below.

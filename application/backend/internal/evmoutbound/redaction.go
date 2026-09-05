@@ -1,5 +1,7 @@
 package evmoutbound
 
+// String, GoString and MarshalJSON redact these values: fmt and encoding/json
+// reflection would otherwise print the signed transaction bytes.
 func (SignedTransaction) String() string {
 	return "SignedTransaction{redacted}"
 }

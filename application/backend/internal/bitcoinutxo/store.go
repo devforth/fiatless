@@ -12,9 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Purpose is why a reservation exists. It is pinned to the withdrawal link by a
-// CHECK in migration 41: a withdrawal reservation must name its withdrawal, a
-// consolidation must not.
+// Purpose is why a reservation exists; a CHECK pins it to the withdrawal link:
+// a withdrawal reservation must name its withdrawal, a consolidation must not.
 type Purpose string
 
 const (
@@ -22,36 +21,26 @@ const (
 	PurposeConsolidation Purpose = "consolidation"
 )
 
-// candidateWindow bounds how many coins one reservation attempt locks.
-//
-// It is a window, not a limit on the wallet: coins are ordered largest first, so
-// the window always contains the coins a payment would actually choose. Locking
-// the whole set instead would make every concurrent reservation contend on every
-// coin, which is the opposite of what SKIP LOCKED is for.
+// candidateWindow bounds how many coins one reservation attempt locks. Coins
+// are ordered largest first, so the window holds the coins a payment would
+// choose; locking the whole set would make every reservation contend on every coin.
 const candidateWindow = 500
 
 var (
 	ErrReservationNotFound = errors.New("bitcoin reservation: not found")
-	// ErrReservationNotActive means the reservation reached a terminal state
-	// already. It is distinct from not-found because a consumed reservation is
-	// evidence that the money moved, and a caller that treats the two alike would
-	// retry a payment that already happened.
+	// ErrReservationNotActive means the reservation reached a terminal state; a
+	// consumed reservation is evidence the money moved, so it must not be
+	// treated as not-found and the payment retried.
 	ErrReservationNotActive = errors.New("bitcoin reservation: is no longer active")
-	// ErrLeaseNotHeld means the caller is not the current holder and the lease has
-	// not expired. A stale worker that kept running must not act on a reservation
-	// a newer worker has taken over.
+	// ErrLeaseNotHeld means the caller is not the current holder and the lease
+	// has not expired.
 	ErrLeaseNotHeld = errors.New("bitcoin reservation: lease is held by another owner")
 	// ErrWithdrawalAlreadyReserved means this withdrawal already holds coins.
-	// Reserving a second set would commit a second lot of money to a payment that
-	// is already funded.
 	ErrWithdrawalAlreadyReserved = errors.New("bitcoin reservation: withdrawal already has an active reservation")
 	// ErrReservationSigned means a transaction over these coins was already
-	// signed, so they cannot be handed back. Migration 42 enforces it; this is
-	// only the legible name for the refusal.
-	//
-	// The recovery is not to retry the release. It is to make the signed
-	// transaction unable to land — broadcast a conflicting spend of the same
-	// outpoints, wait for canonical ingestion to observe it, then Consume.
+	// signed, so a trigger refuses to hand them back. Recovery is not a retry:
+	// broadcast a conflicting spend of the same outpoints, wait for canonical
+	// ingestion to observe it, then Consume.
 	ErrReservationSigned = errors.New("bitcoin reservation: coins were already signed and cannot be released")
 )
 
@@ -79,16 +68,10 @@ type ReserveRequest struct {
 	ChangeScript       []byte
 	FeeRateSatPerVByte int64
 
-	// SourceAddresses restricts selection to coins paying these addresses.
-	//
-	// A withdrawal spends the TREASURY, the same as on every other chain here —
-	// deposit-wallet coins reach it through the consolidation sweep, which is
-	// what debits the deposit and credits the treasury in the ledger. Spending a
-	// deposit coin directly would move money the ledger still attributes to the
-	// depositor.
-	//
-	// Empty means every coin on the network, which is what a consolidation sweep
-	// wants: it is the thing that gathers them.
+	// SourceAddresses restricts selection to coins paying these addresses. A
+	// withdrawal spends the treasury only; deposit coins reach it through the
+	// consolidation sweep, which is what debits the depositor in the ledger.
+	// Empty means every coin on the network, which is what a consolidation wants.
 	SourceAddresses []string
 
 	Owner         string
@@ -113,36 +96,16 @@ type Reservation struct {
 	LeaseExpiresAt time.Time
 }
 
-// Reserve selects coins and holds them, in one transaction.
+// Reserve selects coins and holds them in one transaction: a deferred
+// constraint trigger proves the totals against the attached coins at commit,
+// and one transaction keeps the intermediate state out of solvency reads.
+// Candidates are taken FOR UPDATE SKIP LOCKED, so a concurrent reservation can
+// see an empty window and return ErrInsufficientFunds on a funded wallet; that
+// means "not right now", and the caller should retry shortly.
 //
-// # Why the whole thing is one transaction
-//
-// The reservation row must exist before a coin may point at it (foreign key), and
-// its totals are only correct once every coin does. Migration 41 resolves that
-// with a DEFERRABLE INITIALLY DEFERRED constraint trigger that checks the totals
-// against the coins at COMMIT, which frees the ordering here — but only inside
-// one transaction. Split across two and the intermediate state is visible, and a
-// reservation claiming value it does not hold becomes reachable by a solvency
-// check.
-//
-// # Why SELECT ... FOR UPDATE SKIP LOCKED
-//
-// Two workers funding two withdrawals must not both select the same coin. Holding
-// a row lock on the candidates from selection through commit makes that
-// impossible without a retry loop or an application-level lock.
-//
-// Be clear about what this does NOT buy: because the window is locked as a whole,
-// a second concurrent reservation skips every coin the first is holding and can
-// see an empty set. So ErrInsufficientFunds is a possible outcome even when the
-// wallet holds plenty — it means "not right now", and the caller's correct
-// response is to retry shortly, not to widen the window. In practice the
-// transaction is one SELECT and two UPDATEs, so the exclusion window is
-// milliseconds and Bitcoin withdrawal rates are nowhere near it.
-//
-// ponytail: reservations serialise against each other. If that ever becomes the
-// bottleneck, drop the read lock and make the conditional UPDATE in attachCoins
-// the winner-picker, retrying on a short row count — real concurrency, at the
-// cost of a retry loop.
+// ponytail: reservations serialise against each other. If that ever becomes
+// the bottleneck, drop the read lock and make attachCoins' conditional UPDATE
+// the winner-picker, retrying on a short row count.
 func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (*Reservation, error) {
 	var reservation *Reservation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -159,14 +122,8 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (*Reservati
 	return reservation, nil
 }
 
-// ReserveTx is Reserve inside a transaction the caller already owns.
-//
-// The outbound lane needs this: a reservation and the signed intent that spends
-// it must land together or not at all. If reserving committed separately and the
-// signing then failed, the coins would be held by a reservation no transaction
-// refers to — recoverable, since an unsigned reservation may still be released,
-// but only by a recovery path that has to exist and be correct. One transaction
-// removes the state instead of handling it.
+// ReserveTx is Reserve inside a transaction the caller already owns, so a
+// reservation and the signed intent that spends it land together or not at all.
 func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	if tx == nil {
 		return nil, errors.New("bitcoin reservation requires a transaction")
@@ -220,25 +177,13 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	return reservation, nil
 }
 
-// lockAvailableCoins locks the coins a reservation may draw on.
-//
-// depositWalletsOf, when set, restricts the result to coins sitting at an ACTIVE
-// deposit wallet of that project. A consolidation must pass it, because it pays
-// ONE treasury output credited to ONE project: a coin belonging to anyone else
-// is money this run may not move. Without the restriction the only predicates
-// were "on this network, available, and not the treasury's", which admitted
-//
-//   - another project's deposits, confirmed in the minutes between the run
-//     opening and selecting — the window the lane's own waiting creates — and
-//     absorbed silently, because the in-flight index is keyed on blockchain_id
-//     alone so the other project cannot open a run of its own; and
-//   - addresses that are not deposit wallets at all. The ingester also records
-//     coins at wallet_meta.main_wallet and chain_signer_bindings.main_address,
-//     and those produce no debit when the consolidation materialises — so the
-//     run's project would be credited for money nothing was debited for.
-//
-// The withdrawal path passes nil deliberately: it spends the treasury, which is
-// not a deposit wallet.
+// lockAvailableCoins locks the coins a reservation may draw on. depositWalletsOf,
+// when set, restricts the result to coins at an ACTIVE deposit wallet of that
+// project: a consolidation pays one treasury output credited to one project, so
+// another project's deposits, or coins at wallet_meta.main_wallet and
+// chain_signer_bindings.main_address (which produce no debit when the
+// consolidation materialises), must not be swept into it. The withdrawal path
+// passes nil: it spends the treasury, which is not a deposit wallet.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
 	depositWalletsOf *uuid.UUID,
@@ -251,27 +196,15 @@ func lockAvailableCoins(
 		ScriptPubKey []byte    `gorm:"column:script_pubkey"`
 		AmountSat    int64     `gorm:"column:amount_sat"`
 	}
-	// The address predicate compares EXACTLY. base58check and bech32 are
-	// case-significant, so folding here would produce a string no stored address
-	// equals and the query would match nothing — a reservation that silently
-	// finds no funds on a fully funded treasury.
-	// A coin whose creating transaction was REVERTED does not exist on chain.
+	// The address predicate compares exactly: base58check and bech32 are
+	// case-significant, so a fold would match nothing.
 	//
-	// Nothing retires such a coin: bitcoin_utxos has no reorg-aware writer, and
-	// the projector that reverses the ledger postings never touches this table.
-	// The scanner's depth clamp — MaxReorgDepth below RequiredConfirmations —
-	// stops a SINGLE rewind reaching a block whose coins exist, but a successful
-	// rewind lowers the checkpoint to the ancestor and clears the halt, while
-	// `confirmed` is sticky because the confirmation worker only rewrites
-	// detected/confirming rows. A second rewind measured from the new, lower head
-	// can therefore revert a transaction that had its full confirmations and a
-	// live coin, at a depth the clamp is satisfied by.
-	//
-	// Selecting one is not a stale read, it is an unspendable transaction: the
-	// node rejects it as bad-txns-inputs-missingorspent, the run keeps its coins
-	// and retries the same impossible spend, and on Bitcoin a wedged
-	// consolidation lane means no withdrawals at all. chain_transaction_id is
-	// NOT NULL, so this join drops nothing that a coin legitimately has.
+	// A coin whose creating transaction was reverted does not exist on chain,
+	// and nothing retires it: bitcoin_utxos has no reorg-aware writer, and a
+	// second rewind measured from a lowered head can revert a transaction that
+	// had its full confirmations. Selecting one wedges the lane on a spend the
+	// node rejects as bad-txns-inputs-missingorspent. chain_transaction_id is
+	// NOT NULL, so the join drops nothing a coin legitimately has.
 	query := `
 		SELECT coin.id, coin.txid, coin.vout, coin.address,
 		       coin.script_pubkey, coin.amount_sat
@@ -283,9 +216,8 @@ func lockAvailableCoins(
 		 WHERE coin.blockchain_id = ? AND coin.status = 'available'`
 	arguments := []any{blockchainID}
 	if depositWalletsOf != nil {
-		// EXISTS rather than an address list: a deployment has as many deposit
-		// wallets as it has ever handed out, and an IN list of those would be
-		// unbounded. The join is the same one that derives a run's project.
+		// EXISTS rather than an IN list: a deployment has as many deposit
+		// wallets as it has ever handed out.
 		query += `
 		   AND EXISTS (
 		       SELECT 1
@@ -325,12 +257,9 @@ func lockAvailableCoins(
 	return candidates, nil
 }
 
-// insertReservation writes the hold with its FINAL totals.
-//
-// They cannot be written as zero and corrected later: the CHECK on this table
-// refuses an active reservation with no inputs, and the lifecycle trigger freezes
-// the totals while it stays active. The deferred totals trigger then proves at
-// commit that these numbers equal the coins actually attached.
+// insertReservation writes the hold with its final totals: the CHECK refuses an
+// active reservation with no inputs, the lifecycle trigger freezes the totals
+// while active, and the deferred trigger proves them against the coins at commit.
 func insertReservation(
 	tx *gorm.DB, reservationID uuid.UUID, request ReserveRequest, selection Selection,
 ) (time.Time, int64, error) {
@@ -338,9 +267,8 @@ func insertReservation(
 		LeaseExpiresAt time.Time `gorm:"column:lease_expires_at"`
 		FencingToken   int64     `gorm:"column:lease_fencing_token"`
 	}
-	// clock_timestamp() rather than a Go timestamp: the lease window is compared
-	// against the database's clock by every reader of this row, and an app clock
-	// running a second fast would hand out leases that are already expired.
+	// clock_timestamp(), not a Go timestamp: every reader compares the lease
+	// window against the database clock.
 	err := tx.Raw(`
 		INSERT INTO bitcoin_utxo_reservations (
 			id, blockchain_id, project_id, withdrawal_id, purpose, status,
@@ -365,13 +293,9 @@ func insertReservation(
 	return result.LeaseExpiresAt, result.FencingToken, nil
 }
 
-// attachCoins moves the selected coins under the reservation.
-//
-// The status predicate is retained even though the rows are already locked. The
-// row count is the assertion that matters: if it is short, some coin was not in
-// the state we selected it in, and continuing would produce a reservation whose
-// totals name coins it does not hold. The deferred trigger would catch that at
-// commit anyway — this fails earlier and says which count disagreed.
+// attachCoins moves the selected coins under the reservation. The row count is
+// the assertion: a short count means a coin was not in the state it was
+// selected in, and this fails earlier than the deferred trigger would.
 func attachCoins(
 	tx *gorm.DB, reservationID, blockchainID uuid.UUID, coins []Candidate,
 ) error {
@@ -404,18 +328,15 @@ type ConsumeRequest struct {
 	FencingToken  int64
 	// SpendingTxID is 0x-prefixed lowercase, like every hash in this deployment.
 	SpendingTxID string
-	// ObservedAt is when canonical ingestion saw the spend — the block's time,
-	// not now. Recording the moment we happened to process it would make the
-	// ledger's account of when money moved depend on our own scheduling.
+	// ObservedAt is the block's time, not now: the ledger's record of when
+	// money moved must not depend on our scheduling.
 	ObservedAt time.Time
 }
 
-// Consume marks a reservation's coins spent and the reservation itself consumed.
-//
-// It must be called when the spending transaction is OBSERVED on chain, never
-// when it is broadcast. A broadcast that never confirms leaves the coins genuinely
-// unspent, and marking them spent would remove real money from the selectable set
-// with no way back — `spent` is terminal by trigger.
+// Consume marks a reservation's coins spent and the reservation consumed. Call
+// it when the spending transaction is OBSERVED on chain, never at broadcast:
+// `spent` is terminal by trigger, and a broadcast that never confirms leaves the
+// coins genuinely unspent.
 func (s *Store) Consume(ctx context.Context, request ConsumeRequest) error {
 	if request.ReservationID == uuid.Nil {
 		return errors.New("bitcoin reservation consume requires a reservation id")
@@ -437,9 +358,8 @@ func (s *Store) Consume(ctx context.Context, request ConsumeRequest) error {
 			return fmt.Errorf("%w (held by %q at token %d)",
 				ErrLeaseNotHeld, held.LeaseOwner, held.FencingToken)
 		}
-		// Same carry-over as the ingester's spendCoin: the pointer migration 41
-		// forces this statement to clear is the only record of which reservation
-		// the coin was committed to, and settlement needs it after the spend.
+		// The pointer this statement clears is the only record of which
+		// reservation the coin was committed to; settlement needs it after the spend.
 		result := tx.Exec(`
 			UPDATE bitcoin_utxos
 			   SET status = 'spent',
@@ -470,35 +390,24 @@ type ReleaseRequest struct {
 	ReasonCode    string
 	ReleasedBy    string
 	// Reclaim allows releasing a reservation whose lease has EXPIRED without
-	// holding it. Without this a crashed worker's reservation would hold coins
-	// forever; with it, see the warning on Release.
+	// holding it; see the warning on Release.
 	Reclaim bool
 }
 
-// Release frees a reservation's coins.
-//
-// # The caller owns the safety property, not this package
-//
-// Releasing a reservation whose transaction was already BROADCAST is the one way
-// this lane can lose money: the coins return to the selectable set, a second
-// withdrawal spends them, and if the first transaction then confirms the second
-// is invalid forever while its payment is recorded as funded. Nothing in these
-// tables records a broadcast, so nothing here can check it.
-//
-// A caller may therefore only release when it can prove no send exists — the same
-// no-send proof the Tron lane requires before retiring an expired attempt. Reclaim
-// exists for a crashed worker whose lease expired, and it carries exactly the same
-// obligation: an expired lease is evidence that a worker stopped, never evidence
-// that it stopped before broadcasting.
+// Release frees a reservation's coins. The caller owns the safety property:
+// releasing a reservation whose transaction was already BROADCAST is the one
+// way this lane can lose money (a second withdrawal spends the coins, and if
+// the first confirms the second is invalid forever while recorded as funded).
+// Nothing in these tables records a broadcast, so release only with a no-send
+// proof. Reclaim carries the same obligation: an expired lease proves a worker
+// stopped, not that it stopped before broadcasting.
 func (s *Store) Release(ctx context.Context, request ReleaseRequest) error {
 	if request.ReservationID == uuid.Nil {
 		return errors.New("bitcoin reservation release requires a reservation id")
 	}
 	if strings.TrimSpace(request.ReasonCode) == "" ||
 		strings.TrimSpace(request.ReleasedBy) == "" {
-		// Both are NOT NULL for a released reservation by CHECK, and an
-		// unattributable release of customer funds is not something to record
-		// with a placeholder.
+		// Both are NOT NULL for a released reservation by CHECK.
 		return errors.New("bitcoin reservation release requires a reason code and an actor")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -548,11 +457,8 @@ type heldReservation struct {
 }
 
 // lockActiveReservation takes the row lock every mutation needs and reports
-// expiry as the DATABASE sees it.
-//
-// lease_expired is computed in SQL against clock_timestamp() rather than compared
-// to a Go time: a reclaim decision made against an app clock that drifted would
-// take coins away from a worker whose lease is in fact still live.
+// expiry as the database clock sees it, so a drifted app clock cannot reclaim
+// a live lease.
 func lockActiveReservation(tx *gorm.DB, reservationID uuid.UUID) (heldReservation, error) {
 	var held heldReservation
 	result := tx.Raw(`
@@ -578,12 +484,8 @@ func lockActiveReservation(tx *gorm.DB, reservationID uuid.UUID) (heldReservatio
 	return held, nil
 }
 
-// terminate moves a reservation to its final state and drops the lease.
-//
-// The lease columns must all become NULL together: the CHECK in migration 41
-// pins them to the status in both directions, so a terminal reservation still
-// naming an owner is refused outright rather than lingering as a hold nothing
-// will clear.
+// terminate moves a reservation to its final state and drops the lease; the
+// CHECK pins all three lease columns to the status, so they go NULL together.
 func terminate(
 	tx *gorm.DB, reservationID uuid.UUID, status string, reasonCode, releasedBy *string,
 ) error {
@@ -608,11 +510,8 @@ func terminate(
 	return nil
 }
 
-// Load reads a reservation and the coins it currently holds.
-//
-// A terminal reservation returns no coins, because it holds none — the release
-// trigger refuses to let it. Its recorded totals are what it held, which is why
-// they are not cleared on termination.
+// Load reads a reservation and the coins it currently holds. A terminal
+// reservation returns no coins; its recorded totals are what it held.
 func (s *Store) Load(ctx context.Context, reservationID uuid.UUID) (*Reservation, error) {
 	if s == nil || s.db == nil || ctx == nil {
 		return nil, errors.New("bitcoin reservation load requires a store and a context")
@@ -621,8 +520,7 @@ func (s *Store) Load(ctx context.Context, reservationID uuid.UUID) (*Reservation
 }
 
 // LoadTx is Load inside a caller's transaction, so a read and the write that
-// depends on it commit together. The body is shared rather than restated: two
-// readers of one row that could disagree about its coins is the whole hazard.
+// depends on it commit together.
 func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 	if tx == nil {
 		return nil, errors.New("bitcoin reservation load requires a transaction")
@@ -713,10 +611,8 @@ func validateReserveRequest(request ReserveRequest) error {
 	return nil
 }
 
-// validHash accepts the one spelling this deployment stores. Every chain here,
-// Bitcoin included, records hashes 0x-prefixed and lowercase; the CHECK on
-// bitcoin_utxos.spent_by_txid enforces it, and admitting a second spelling would
-// let one transaction exist under two identities.
+// validHash accepts the one spelling this deployment stores, 0x-prefixed
+// lowercase; the CHECK on bitcoin_utxos.spent_by_txid enforces it.
 func validHash(hash string) bool {
 	if len(hash) != 66 || !strings.HasPrefix(hash, "0x") {
 		return false
@@ -732,12 +628,8 @@ func validHash(hash string) bool {
 	return true
 }
 
-// isPolicyRefusal recognises a deliberate refusal raised by a trigger.
-//
-// 55000 is this deployment's ERRCODE for "the database is declining on policy
-// grounds", as distinct from a constraint the caller violated by accident. The
-// message fragment is matched because a single trigger can refuse for more than
-// one reason and only one of them has a distinct Go error worth surfacing.
+// isPolicyRefusal recognises a refusal a trigger raised on policy grounds
+// (ERRCODE 55000); the message fragment picks the one reason worth a Go error.
 func isPolicyRefusal(err error, fragment string) bool {
 	var databaseError *pgconn.PgError
 	if !errors.As(err, &databaseError) {
@@ -755,21 +647,10 @@ func isUniqueViolation(err error, constraint string) bool {
 }
 
 // ActiveForWithdrawalTx returns the reservation a withdrawal already holds, or
-// nil when it holds none.
-//
-// # Why re-signing reuses the same coins rather than reserving again
-//
-// A rejected broadcast does NOT release the coins. It cannot: the transaction was
-// signed, its bytes exist, and on Bitcoin they stay valid for as long as the
-// inputs are unspent — so a node's refusal to relay is not proof the transaction
-// can never land somewhere else. Migration 42 makes that concrete by refusing to
-// release a signed reservation at all.
-//
-// The recovery is therefore to sign the SAME outpoints again — a higher fee rate,
-// a corrected output — which is safe precisely because the chain guarantees only
-// one transaction spending them can confirm. Reserving a second, disjoint set
-// would produce two transactions that could BOTH confirm, and that is the one
-// thing this lane exists to prevent.
+// nil. A rejected broadcast does not release the coins: the signed bytes stay
+// valid while the inputs are unspent, so re-signing must reuse the SAME
+// outpoints (the chain guarantees only one spend of them confirms). A second,
+// disjoint reservation could produce two transactions that both confirm.
 func ActiveForWithdrawalTx(
 	tx *gorm.DB, blockchainID, withdrawalID uuid.UUID,
 ) (*Reservation, error) {
@@ -840,9 +721,8 @@ type ConsolidationRequest struct {
 	BlockchainID uuid.UUID
 	ProjectID    uuid.UUID
 
-	// TreasuryScript is where everything goes, and TreasuryAddress is the same
-	// destination as the string the coin rows carry. Both are needed: the script
-	// pays, the address excludes.
+	// TreasuryScript pays the output; TreasuryAddress excludes the treasury's
+	// own coins from selection.
 	TreasuryScript  []byte
 	TreasuryAddress string
 
@@ -854,16 +734,10 @@ type ConsolidationRequest struct {
 	LeaseDuration time.Duration
 }
 
-// ReserveConsolidation commits every available deposit coin on a network to a
-// single sweep into the treasury.
-//
-// # Why the treasury's own coins are excluded
-//
-// A sweep that included them would spend the treasury's UTXOs and pay them back
-// to the treasury, burning a fee to achieve nothing — and worse, it would put
-// the coins a withdrawal is about to spend under a consolidation reservation,
-// so the withdrawal would find the treasury empty. The exclusion is not an
-// optimisation.
+// ReserveConsolidationTx commits every available deposit coin on a network to
+// a single sweep into the treasury. The treasury's own coins are excluded: a
+// sweep including them would pay a fee to move nothing and would hold the coins
+// a withdrawal is about to spend under a consolidation reservation.
 func ReserveConsolidationTx(
 	tx *gorm.DB, request ConsolidationRequest,
 ) (*Reservation, error) {
@@ -890,9 +764,8 @@ func ReserveConsolidationTx(
 		return nil, err
 	}
 	if len(candidates) == 0 {
-		// No deposit coins is the ordinary quiet state, not a fault. It is
-		// distinguished from "the coins are not worth sweeping" so a caller can
-		// tell an idle lane from a lane that keeps deciding against acting.
+		// No deposit coins is the ordinary quiet state, distinct from "not worth
+		// sweeping" so a caller can tell an idle lane from one deciding against acting.
 		return nil, ErrNothingToConsolidate
 	}
 	selection, err := Consolidate(
@@ -921,8 +794,7 @@ func ReserveConsolidationTx(
 		ProjectID: request.ProjectID, Purpose: PurposeConsolidation, Status: "active",
 		Coins: selection.Coins, ReservedSat: selection.InputSat,
 		FeeSat: selection.FeeSat, ChangeSat: 0,
-		// The treasury output IS the target here: everything the inputs carry
-		// less the fee.
+		// The treasury output is the target: the inputs less the fee.
 		TargetSat: selection.InputSat - selection.FeeSat, FencingToken: fencingToken,
 		LeaseOwner: request.Owner, LeaseExpiresAt: leaseExpiresAt,
 	}, nil

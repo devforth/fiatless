@@ -36,9 +36,9 @@ type TransferFeeEstimate struct {
 	MaximumFeeAtomic      *big.Int
 }
 
-// TransferFeeQuote is one provider price observation. It is intentionally
-// separate from hash-bound execution gas: standard EVM suggestion RPCs do not
-// accept a historical block selector.
+// TransferFeeQuote is one provider price observation, separate from hash-bound
+// execution gas because standard EVM suggestion RPCs accept no historical block
+// selector.
 type TransferFeeQuote struct {
 	LegacyGasPrice       *big.Int
 	MaxPriorityFeePerGas *big.Int

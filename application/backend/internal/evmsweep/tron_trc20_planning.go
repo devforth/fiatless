@@ -24,30 +24,13 @@ var (
 
 // PlanTronTRC20Legs fixes an immutable TRC-20 sweep plan, with a preceding
 // treasury gas top-up when the deposit address cannot pay for its own transfer.
-//
-// # Why a gas top-up at all, on a chain with free bandwidth
-//
-// Tron gives every account a daily bandwidth allowance and lets TRX be staked
-// for energy, so it is tempting to assume a deposit address can always afford a
-// TRC-20 transfer. It cannot. A contract call costs ENERGY, the free allowance
-// covers bandwidth only, and an address that has never been funded with TRX has
-// no energy and nothing to burn for it. The transfer would fail on chain after
-// the fee hold was already taken.
-//
-// The alternative Tron offers -- DelegateResourceContract, which lends staked
-// energy without transferring TRX -- is genuinely cheaper and is NOT used here.
-// It needs a different contract type, a staking position to delegate from, and
-// its own reclaim lifecycle, none of which exist in this deployment. Funding the
-// shortfall in TRX reuses the two-leg machinery migration 33 already built and
-// the schema already enforces the ordering for.
-//
-// # What is shared and what is not
-//
+// The free bandwidth allowance does not cover a contract call's energy, and an
+// address never funded with TRX has none to burn, so the transfer would fail
+// on chain after the hold was taken. DelegateResourceContract would be cheaper
+// but needs a staking position and its own reclaim lifecycle; funding the
+// shortfall in TRX reuses the two-leg machinery the schema already orders.
 // prepareERC20Plan, buildERC20PlanWithoutFees, calculateERC20Plan and
-// persistERC20Plan are reused verbatim: the claim, the sweep arithmetic and the
-// insert are chain-neutral. Only the pricing differs, because an EVM leg is gas
-// times a gas price and a Tron leg is bytes and energy against two
-// governance-set prices, with no gas dimension at all.
+// persistERC20Plan are shared; only the pricing differs.
 func (s *Store) PlanTronTRC20Legs(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -78,10 +61,7 @@ func (s *Store) PlanTronTRC20Legs(
 		return models.EVMSweepERC20Plan{}, nil, false, ErrTronTRC20PlanNode
 	}
 
-	// A plan is immutable once written. Replaying must not re-quote: a second
-	// quote at a different governance price would build a different ceiling for
-	// the same generation, and persistERC20Plan's read-back would reject it --
-	// after a pointless node round trip.
+	// A plan is immutable once written; a replay must not re-quote.
 	if existing != nil {
 		if err := erc20PlanQuoteFreshness(*existing, claim); err != nil {
 			return models.EVMSweepERC20Plan{}, nil, false, err
@@ -111,8 +91,7 @@ func (s *Store) PlanTronTRC20Legs(
 			return err
 		}
 		if persisted != nil {
-			// The in-transaction replay needs the same freshness gate the
-			// pre-transaction one above has; without it a stale quote commits.
+			// Freshness first, or a stale quote commits.
 			if err := erc20PlanQuoteFreshness(*persisted, revalidated); err != nil {
 				return err
 			}
@@ -122,9 +101,7 @@ func (s *Store) PlanTronTRC20Legs(
 			evidence, replayed = *persisted, true
 			return nil
 		}
-		// The claim must be unchanged since the quote. A ceiling that moved means
-		// the observation or the policy changed under us, and the fee was priced
-		// against the old one.
+		// A claim that moved means the fee was priced against the old one.
 		if !sameERC20PlanClaim(claim, revalidated) {
 			return ErrERC20PlanStale
 		}
@@ -135,9 +112,7 @@ func (s *Store) PlanTronTRC20Legs(
 				return err
 			}
 		}
-		// Same omission as the native twin: persistERC20Plan takes the generation
-		// from the proposed plan and PlanERC20Legs is what computes it, so this
-		// path handed it a zero and the INSERT was refused by
+		// persistERC20Plan does not derive the generation; a zero is refused by
 		// ck_evm_sweep_erc20_plans_generation.
 		generation, err := nextERC20PlanGeneration(
 			tx, revalidated.Item.ItemID, revalidated.Observation,
@@ -160,11 +135,7 @@ func (s *Store) PlanTronTRC20Legs(
 }
 
 // priceTronTRC20Plan quotes both legs against one reading of the governance
-// prices.
-//
-// One reading, not two: bandwidth and energy prices are settable by Tron
-// governance at any block, and pricing the top-up against a later reading than
-// the token transfer would produce an aggregate that funds neither.
+// prices; two readings could produce an aggregate that funds neither leg.
 func priceTronTRC20Plan(
 	ctx context.Context,
 	db *gorm.DB,
@@ -180,10 +151,8 @@ func priceTronTRC20Plan(
 		return erc20PlanEvidence{}, ErrTronTRC20PlanNode
 	}
 
-	// The calldata is built ONCE and reused for the estimate, the leg and the
-	// later signature. Rebuilding it at signing time from the same inputs would
-	// be equivalent only as long as the encoder never changes; storing the exact
-	// bytes means the signature commits to what was priced.
+	// The calldata is built once and stored, so the signature commits to the
+	// bytes that were priced.
 	transferData, err := tronTRC20TransferCalldataFor(
 		proposed.plan.TreasuryAddress, proposed.plan.TokenAmountAtomic.Coefficient(),
 	)
@@ -199,13 +168,9 @@ func priceTronTRC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	// The constant call both estimates energy and proves the transfer would
-	// succeed. Two separate things make that true, and the first alone does NOT:
-	// a reverting call returns an error rather than an estimate, AND
-	// EstimateEnergyAtHead decodes the ABI return word and refuses an explicit
-	// false. Without the second, a token that reports failure by returning false
-	// instead of reverting -- which is legal and common -- would be priced,
-	// funded from the treasury, and broadcast to move nothing.
+	// The constant call estimates energy and proves the transfer would succeed:
+	// a revert is an error, and EstimateEnergyAtHead refuses a returned false,
+	// which is how a frozen holder's token reports failure.
 	energy, err := network.node.EstimateEnergyAtHead(
 		ctx, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData,
 	)
@@ -225,10 +190,8 @@ func priceTronTRC20Plan(
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
 
-	// The shortfall is what the source is missing to burn for its own transfer.
-	// It is computed against the OBSERVED native ceiling, not against a fresh
-	// head read, because the ceiling is the number the plan's conservation
-	// identity is checked against.
+	// The shortfall is computed against the observed native ceiling, the number
+	// the conservation identity is checked against, not a fresh head read.
 	tokenMaximum := big.NewInt(tokenFeeSun)
 	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
 	if shortfall.Sign() < 0 {
@@ -239,11 +202,8 @@ func priceTronTRC20Plan(
 	var dependency *uuid.UUID
 	aggregate := new(big.Int).Set(tokenMaximum)
 	if shortfall.Sign() > 0 {
-		// The top-up spends bandwidth and, on Tron, the account-activation fee:
-		// an address needing a native top-up has never held TRX, so the account
-		// store does not know it and the treasury pays to create it. Quoting this
-		// as a plain transfer under-reserved by roughly 1 TRX in exactly the case
-		// the top-up exists for.
+		// The top-up pays bandwidth plus the account-activation fee: an address
+		// needing a top-up has never held TRX, so the treasury pays to create it.
 		topUpFeeSun, feeErr := tronMaximumFeeSun(
 			TronAccountActivatingTransferRequirement(), prices,
 		)
@@ -276,9 +236,8 @@ func priceTronTRC20Plan(
 	return proposed, nil
 }
 
-// buildTronTRC20PlanLeg builds one leg in the shape migration 34's
-// `tron_resource` arm accepts: no gas limit, no gas price, no base fee, and a
-// positive absolute ceiling in SUN.
+// buildTronTRC20PlanLeg builds one leg in the shape the tron_resource arm
+// accepts: no gas dimension and a positive absolute ceiling in SUN.
 func buildTronTRC20PlanLeg(
 	planID uuid.UUID,
 	blockchainID uuid.UUID,
@@ -308,9 +267,7 @@ func buildTronTRC20PlanLeg(
 		FeeObservedBaseFeeAtomic: exactAtomic(new(big.Int)),
 		FeeProvider:              provider,
 		FeeMode:                  models.EVMSweepFeeModeTronResource,
-		// Every EVM fee dimension is zero, and the schema's tron_resource arm
-		// requires exactly that. They are set explicitly rather than left to the
-		// zero value so a reader can see the absence is intentional.
+		// Every EVM fee dimension is zero, as the tron_resource arm requires.
 		GasLimit:             0,
 		LegacyGasPriceAtomic: exactAtomic(new(big.Int)),
 		MaxPriorityFeeAtomic: exactAtomic(new(big.Int)),
@@ -320,13 +277,9 @@ func buildTronTRC20PlanLeg(
 }
 
 // validTronTRC20Plan cross-checks a persisted plan against the claim it was
-// built from, so a replay cannot accept a plan built for different evidence.
-//
-// It recomputes the shortfall and the aggregate rather than trusting the stored
-// ones. The schema checks that the aggregate equals the sum of the legs; it
-// cannot check that the SHORTFALL was derived from this observation's native
-// ceiling, and a top-up for the wrong shortfall either underfunds the transfer
-// (it reverts, fee spent, nothing swept) or overfunds it from the treasury.
+// built from. It recomputes the shortfall and the aggregate: the schema checks
+// the aggregate against the legs but not that the shortfall came from this
+// observation's native ceiling, and a wrong top-up underfunds or overfunds.
 func validTronTRC20Plan(
 	evidence erc20PlanEvidence,
 	claim erc20PlanClaim,
@@ -346,7 +299,7 @@ func validTronTRC20Plan(
 		plan.TokenContractAddress != claim.Item.TokenContractAddress ||
 		plan.SourceAddress != claim.Item.SourceAddress ||
 		plan.TreasuryAddress != claim.Session.TreasuryAddress ||
-		// A Tron plan carries NO EIP-155 fence, in both directions.
+		// No EIP-155 fence, in both directions.
 		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
 		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
 		plan.TokenBalanceCeilingAtomic.Cmp(exactAtomic(claim.TokenCeiling)) != 0 ||
@@ -421,14 +374,11 @@ func validTronTRC20PlanLeg(
 ) bool {
 	return leg.ERC20PlanID == plan.ID && leg.BlockchainID == plan.BlockchainID &&
 		leg.FeeObservedBlockPosition == claim.Observation.BlockPosition &&
-		// NOT lowercased. The anchor is a 0x-prefixed hash the ledger already
-		// stores in one canonical spelling; folding it here would be a no-op on
-		// the hash and a habit that is wrong two lines away on an address.
+		// Not lowercased: the anchor is a hash the ledger stores in one spelling.
 		leg.FeeObservedBlockHash == claim.Observation.BlockHash &&
 		leg.FeeProvider == network.provider &&
 		leg.FeeMode == models.EVMSweepFeeModeTronResource &&
-		// The whole EVM fee vocabulary must be absent, which is also what
-		// migration 34's tron_resource arm requires.
+		// The EVM fee vocabulary must be absent, as the tron_resource arm requires.
 		leg.GasLimit == 0 &&
 		leg.FeeObservedBaseFeeAtomic.IsZero() &&
 		leg.LegacyGasPriceAtomic.IsZero() &&
@@ -438,13 +388,9 @@ func validTronTRC20PlanLeg(
 		leg.MaximumFeeAtomic.Cmp(exactAtomic(new(big.Int))) > 0
 }
 
-// tronTRC20TransferCalldataFor encodes transfer(address,uint256).
-//
-// It delegates to tronoutbound, which is the package that SIGNS these calls, so
-// the bytes a plan prices and pins a digest for are by construction the bytes
-// that later get signed. This package briefly had its own copy of the encoder;
-// two implementations of one wire format on a money path is exactly how a
-// calldata_digest ends up describing something that was never sent.
+// tronTRC20TransferCalldataFor encodes transfer(address,uint256) through the
+// package that signs these calls, so the bytes priced and digested are by
+// construction the bytes later signed.
 func tronTRC20TransferCalldataFor(
 	destination string, amount *big.Int,
 ) ([]byte, error) {

@@ -17,40 +17,21 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronSweepExpirationWindow is how long signed Tron bytes stay spendable.
-//
-// It is a deployment constant rather than a knob because it is load bearing in
-// two opposite directions. Too short and a transaction expires before a congested
-// node includes it, wasting the plan. Too long and the expired_unsent exit --
-// which is what releases a wedged fee hold -- cannot fire for that long, so the
-// project's balance stays understated. Thirty minutes is comfortably above Tron's
-// block cadence and well inside its own 24-hour protocol ceiling.
+// tronSweepExpirationWindow is how long signed Tron bytes stay spendable. Too
+// short and a congested node cannot include the transaction; too long and the
+// expired_unsent exit, which releases a wedged fee hold, cannot fire. Thirty
+// minutes is well above block cadence and inside the protocol's 24-hour ceiling.
 const tronSweepExpirationWindow = 30 * time.Minute
 
 // PrepareTronSignedAttempt signs one Tron sweep leg and commits the evidence.
-//
-// It is the Tron twin of PrepareSignedAttempt and shares that path's locking
-// wholesale through lockPreparationAuthority, so both take session, item and
-// execution in the same order as ClaimPreparation and cannot deadlock against
-// each other.
-//
-// What is genuinely different is only the transaction being signed:
-//
-//   - the reference block replaces the account nonce as the fork binding, and it
-//     is read from the node BEFORE the fenced transaction opens, for the same
-//     reason signer resolution is: a node round trip while holding the nonce
-//     cursor and the advisory address-lane lock lets concurrent workers exhaust
-//     the pool and self-deadlock;
-//   - the timestamps come from the DATABASE clock inside the transaction, because
-//     both the intent and its sidecar carry a CHECK tying them to created_at;
-//   - there is no nonce to sign against, so the signature commits to the
-//     reference block and an expiration instead.
-//
-// Both native TRX and TRC-20 legs are signed here. The leg's shape is decided by
-// tronSweepRequest, which dispatches on which plan the locked evidence carries;
-// the ordering between a TRC-20 plan's two legs is not this function's concern,
-// because migration 33 refuses to insert the token leg's execution at all until
-// the gas top-up's has settled.
+// Locking is shared with PrepareSignedAttempt through lockPreparationAuthority,
+// so both take session, item and execution in ClaimPreparation's order. The
+// reference block replaces the nonce as the fork binding and is read before the
+// fenced transaction opens (a node round trip under the nonce cursor and the
+// lane lock lets workers exhaust the pool); timestamps come from the database
+// clock; the signature commits to the reference block and an expiration. TRX
+// and TRC-20 legs both come through tronSweepRequest, and the ordering between
+// a TRC-20 plan's legs is validate_new_evm_sweep_leg_execution's concern.
 func (s *ExecutionStore) PrepareTronSignedAttempt(
 	ctx context.Context,
 	lease PreparationLease,
@@ -70,9 +51,9 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		return nil, ErrExecutionConflict
 	}
 
-	// Two cheap preflight reads, neither authoritative: they keep key material
-	// out of a request that cannot sign, and keep a node call out of a retry that
-	// must replay. The transaction below re-proves both under locks.
+	// Two preflight reads, neither authoritative: they keep key material out of
+	// a request that cannot sign and a node call out of a retry that must
+	// replay. The transaction re-proves both under locks.
 	live, err := s.leaseIsLive(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -144,9 +125,8 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 			return ErrExecutionUnavailable
 		}
 
-		// The clock, read from the database inside this transaction. Signing with
-		// the worker's own clock would put a transaction_timestamp in the sidecar
-		// that its CHECK against created_at can refuse whenever the hosts drift.
+		// Database clock: the sidecar CHECKs transaction_timestamp against
+		// created_at.
 		now, err := loadPlanningDatabaseTime(tx)
 		if err != nil {
 			return err
@@ -175,9 +155,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		attempt = PreparedSweepAttempt{
 			ExecutionID:           lease.ExecutionID,
 			ExecutionFencingToken: lease.FencingToken,
-			// Both of these are REQUIRED by validInitialBroadcastAttempt. They
-			// were computed by the signer and then dropped, so BroadcastInitial
-			// refused every freshly signed Tron sweep.
+			// Both are required by validInitialBroadcastAttempt.
 			NonceStateID:            evidence.NonceStateID,
 			NonceAllocationID:       ids.NonceAllocationID,
 			AllocationFencingToken:  evidence.AllocationFencingToken,
@@ -188,9 +166,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 			ProviderID:              network.provider,
 			TxHash:                  signed.TxHash(),
 			SignedTransactionSHA256: signed.SHA256(),
-			// The EXACT bytes. validInitialBroadcastAttempt requires a non-empty
-			// body, and BroadcastInitial sends this value verbatim -- an attempt
-			// without it is refused before any node call.
+			// The exact bytes BroadcastInitial sends verbatim.
 			signedTransactionBytes: signed.WireBytes(),
 			SignerKeyReference:     resolved.SignerKeyReference(),
 			SignerKeyVersion:       resolved.SignerKeyVersion(),
@@ -205,22 +181,16 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 	return &attempt, nil
 }
 
-// tronSweepRequest builds the transaction from the locked plan.
-//
-// Every value comes from a row this transaction holds a lock on, not from the
-// caller: the amount and destination from the immutable plan, the source from the
-// execution, and the timestamps from the database clock. That is what makes the
-// signature a commitment to the plan rather than to whatever the worker believed.
+// tronSweepRequest builds the transaction from the locked plan. Every value
+// comes from a row this transaction holds a lock on, never from the caller.
 func tronSweepRequest(
 	authority preparationAuthority,
 	resolved ResolvedTronSourceSigner,
 	reference tronoutbound.ReferenceBlock,
 	now time.Time,
 ) (tronoutbound.Request, error) {
-	// A TRC-20 plan is signed by its own builder: its two legs move different
-	// assets in opposite directions, and neither is a bare TRX transfer of the
-	// plan's amount. Falling through to the native arm would sign the token
-	// amount as TRX.
+	// A TRC-20 plan has its own builder: its legs move different assets in
+	// opposite directions, and the native arm would sign the token amount as TRX.
 	if authority.Evidence.erc20Plan != nil {
 		return tronTRC20SweepRequest(authority, resolved, reference, now)
 	}
@@ -242,9 +212,8 @@ func tronSweepRequest(
 			"%w: Tron sweep amount is not positive", ErrExecutionConflict,
 		)
 	}
-	// The signer must be the execution's source. The resolver already proved the
-	// derived address matches the identity; this re-proves it against the row the
-	// lock confirmed, because the builder takes its `from` from the signer.
+	// The signer must be the execution's source, re-proved against the locked
+	// row because the builder takes its `from` from the signer.
 	if resolved.Address() != authority.Execution.SourceAddress {
 		return tronoutbound.Request{}, ErrCustodyIdentity
 	}
@@ -252,10 +221,8 @@ func tronSweepRequest(
 		return tronoutbound.Request{}, ErrExecutionConflict
 	}
 
-	// The caller supplies the database clock. A zero value would produce a
-	// transaction_timestamp of the epoch, which the sidecar's
-	// `transaction_timestamp >= created_at - 10 minutes` CHECK refuses -- after the
-	// signature exists, so the whole transaction rolls back.
+	// A zero clock would put the epoch in transaction_timestamp, which the
+	// sidecar's CHECK against created_at refuses after the signature exists.
 	if now.IsZero() {
 		return tronoutbound.Request{}, fmt.Errorf(
 			"%w: Tron sweep signing requires a database timestamp", ErrExecutionSigning,
@@ -266,8 +233,7 @@ func tronSweepRequest(
 		RefBlockID:     append([]byte(nil), reference.ID...),
 		Timestamp:      now,
 		Expiration:     now.Add(tronSweepExpirationWindow),
-		// Zero: a plain TRX transfer spends bandwidth, not energy, and a non-zero
-		// fee limit on one is what migration 34's tron_resource arm refuses.
+		// Zero: a plain TRX transfer spends bandwidth, not energy.
 		FeeLimitSun: 0,
 		From:        authority.Execution.SourceAddress,
 		To:          plan.DestinationAddress,
@@ -276,18 +242,13 @@ func tronSweepRequest(
 	}, nil
 }
 
-// tronTRC20SweepRequest builds the transaction for one leg of a TRC-20 plan.
+// tronTRC20SweepRequest builds the transaction for one leg of a TRC-20 plan:
 //
-// The two legs move different assets in opposite directions, and getting either
-// backwards is unrecoverable:
+//	gas_top_up      treasury -> source, native TRX, value = the leg's shortfall
+//	token_transfer  source -> treasury, the token, value = the plan's amount
 //
-//	gas_top_up      treasury -> source, NATIVE TRX, value = the leg's shortfall
-//	token_transfer  source -> treasury, the TOKEN, value = the plan's amount
-//
-// Both are read from the LEG, not from the plan, with one exception noted below.
-// The leg is the row the fee was priced against and the row the schema's
-// ordering rule keys on; the plan carries the token amount but not the top-up's
-// value, so a builder that read only the plan would have to invent one.
+// Both are read from the leg, which is the row the fee was priced against and
+// the ordering rule keys on; the plan carries no top-up value.
 func tronTRC20SweepRequest(
 	authority preparationAuthority,
 	resolved ResolvedTronSourceSigner,
@@ -314,25 +275,17 @@ func tronTRC20SweepRequest(
 			ErrExecutionConflict, leg.FeeMode,
 		)
 	}
-	// The signer must be the execution's source, and the execution's source must
-	// be the leg's from-address. The first is a custody check, the second is what
-	// stops a treasury key signing the token leg or vice versa -- and the schema
-	// pins the pairing too, but only at INSERT, long after the signature exists.
+	// The signer must be the execution's source (custody), and that must be the
+	// leg's from-address, which stops a treasury key signing the token leg.
 	if resolved.Address() != authority.Execution.SourceAddress {
 		return tronoutbound.Request{}, ErrCustodyIdentity
 	}
 	if authority.Execution.SourceAddress != leg.FromAddress {
 		return tronoutbound.Request{}, ErrExecutionConflict
 	}
-	// The DESTINATION is checked per kind, below, and deliberately not against
-	// leg.ToAddress here.
-	//
-	// For a token transfer those two are different things by design: the
-	// execution's destination is the TREASURY (migration 39's trigger requires
-	// exactly that), while the leg's to-address is the token CONTRACT, because
-	// that is what the transaction is addressed to. Comparing them made the
-	// guard unsatisfiable, so no TRC-20 token leg could ever be signed -- and it
-	// failed as a generic execution conflict, naming neither address.
+	// The destination is checked per kind below, not against leg.ToAddress: for
+	// a token transfer the execution's destination is the treasury while the
+	// leg's to-address is the token contract.
 	if now.IsZero() {
 		return tronoutbound.Request{}, fmt.Errorf(
 			"%w: Tron sweep signing requires a database timestamp", ErrExecutionSigning,
@@ -358,15 +311,12 @@ func tronTRC20SweepRequest(
 				"%w: a gas top-up leg carries calldata", ErrExecutionConflict,
 			)
 		}
-		// A top-up moves native TRX to the deposit address, so the execution's
-		// destination and the leg's to-address ARE the same value here.
+		// A top-up moves TRX to the deposit address, so the two destinations agree.
 		if authority.Execution.DestinationAddress != leg.ToAddress ||
 			leg.ToAddress != plan.SourceAddress {
 			return tronoutbound.Request{}, ErrExecutionConflict
 		}
-		// A plain TRX transfer spends bandwidth, not energy, so the fee limit is
-		// zero -- the same rule the native path follows and migration 34's
-		// tron_resource arm enforces.
+		// A plain TRX transfer spends bandwidth, not energy.
 		request.FeeLimitSun = 0
 		request.From = leg.FromAddress
 		request.To = leg.ToAddress
@@ -385,28 +335,20 @@ func tronTRC20SweepRequest(
 				"%w: a TRC-20 token leg has no amount", ErrExecutionConflict,
 			)
 		}
-		// `To` here is the token RECIPIENT, not the leg's to-address. The leg's
-		// to-address is the CONTRACT, because that is what the transaction is
-		// addressed to; the recipient lives in the calldata. Passing the contract
-		// as the recipient would transfer the tokens to the token contract
+		// `To` is the token recipient, not the leg's to-address (the contract).
+		// Passing the contract as recipient sends the tokens to the contract
 		// itself, which succeeds on chain and is unrecoverable.
 		if leg.ToAddress != plan.TokenContractAddress {
 			return tronoutbound.Request{}, ErrExecutionConflict
 		}
-		// And the EXECUTION's destination is the treasury, which is what the
-		// tokens actually go to and what migration 39 pins.
+		// The execution's destination is the treasury, where the tokens go.
 		if authority.Execution.DestinationAddress != plan.TreasuryAddress {
 			return tronoutbound.Request{}, ErrExecutionConflict
 		}
 		contract := plan.TokenContractAddress
-		// Coefficient().Int64() alone was the only atomic amount in this package
-		// read without a guard, and it drops the exponent: a ceiling stored as
-		// 15000000.00 (coefficient 1500000000, exponent -2) would become a
-		// 1500 TRX energy cap against a 15 TRX hold. Int64() on a value beyond
-		// int64 is undefined and in practice wraps, which can yield a tiny or
-		// negative cap -- and a too-small fee limit makes the transfer run out of
-		// energy on chain, burning the fee and sweeping nothing after the top-up
-		// TRX is already spent.
+		// positiveAtomicAmount honours the exponent and the int64 bound; a
+		// too-small fee limit runs out of energy on chain after the top-up TRX
+		// is already spent.
 		feeCeiling, ok := positiveAtomicAmount(leg.MaximumFeeAtomic)
 		if !ok || !feeCeiling.IsInt64() {
 			return tronoutbound.Request{}, fmt.Errorf(
@@ -420,11 +362,8 @@ func tronTRC20SweepRequest(
 		request.Contract = &contract
 		request.AmountSun = new(big.Int).Set(amount)
 
-		// The builder re-encodes the calldata from To and AmountSun. It must
-		// reproduce the exact bytes the plan priced and pinned a digest for --
-		// otherwise the fee was quoted for one call and the signature commits to
-		// another. Both sides call the same encoder, so this is a cheap assertion
-		// that they were given the same inputs.
+		// The builder re-encodes the calldata from To and AmountSun; it must
+		// reproduce the bytes the plan priced and pinned a digest for.
 		encoded, err := tronTRC20TransferCalldataFor(plan.TreasuryAddress, amount)
 		if err != nil {
 			return tronoutbound.Request{}, err
@@ -445,18 +384,10 @@ func tronTRC20SweepRequest(
 }
 
 // loadPersistedTronSweepAttempt replays committed evidence, re-verifying the
-// bytes rather than trusting the row's summary of itself.
-//
-// It cannot reuse loadPersistedSweepAttempt for two reasons, both of which would
-// surface as a spurious error rather than a wrong answer: that loader parses the
-// allocation's nonce unconditionally (NULL on Tron), and it decodes
-// protocol_identity into the typed evmoutbound.ProtocolIdentity, which a Tron
-// document does not fit.
-//
-// The sidecar is joined for the reference block NUMBER. That value is not in the
-// signed bytes -- Tron's body carries only the low two bytes of the height -- so
-// the typed column is the only place it exists, and handing it to the verifier is
-// what lets the verifier cross-check the two bytes that ARE carried.
+// bytes rather than trusting the row. It cannot reuse loadPersistedSweepAttempt,
+// which parses a nonce that is NULL here and decodes an EVM identity. The
+// sidecar is joined for the reference block number, of which the signed bytes
+// carry only the low two bytes.
 func loadPersistedTronSweepAttempt(
 	tx *gorm.DB,
 	lease PreparationLease,
@@ -571,10 +502,8 @@ func loadPersistedTronSweepAttempt(
 			"%w: persisted Tron sweep bytes did not verify", ErrExecutionConflict,
 		)
 	}
-	// The sidecar's expiration must be the one inside the verified bytes. They are
-	// two copies of the same fact, and the expired_unsent proof reads the sidecar's
-	// -- so a disagreement would let the exit fire against a window the signed
-	// bytes do not have.
+	// The sidecar's expiration must be the one inside the verified bytes: the
+	// expired_unsent proof reads the sidecar's.
 	if !verified.Parameters().Expiration.Equal(row.SidecarExpiration) {
 		return PreparedSweepAttempt{}, false, fmt.Errorf(
 			"%w: the Tron sidecar expiration disagrees with the signed bytes",
@@ -582,10 +511,7 @@ func loadPersistedTronSweepAttempt(
 		)
 	}
 
-	// A replayed attempt must be as broadcastable as a fresh one. The nonce
-	// state id and the wire bytes were both missing here, so a crash-and-retry
-	// produced an attempt BroadcastInitial refused -- the recovery path was as
-	// unbroadcastable as the path it was recovering.
+	// A replayed attempt must be as broadcastable as a fresh one.
 	if row.NonceStateID == uuid.Nil || len(row.SignedTransactionBytes) == 0 {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}

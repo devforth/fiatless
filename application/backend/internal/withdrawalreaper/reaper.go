@@ -1,11 +1,7 @@
 // Package withdrawalreaper terminates withdrawals that can never make
-// progress again.
-//
-// Every chain's outbound Claim requires `attempt_count < max_attempts`, and
-// nothing marked the row when that stopped being true. An exhausted withdrawal
-// therefore sat in `queued` forever: invisible to its own lane, indistinguishable
-// from one waiting for its next attempt, and on Bitcoin still holding the coins
-// its last attempt reserved.
+// progress again: every outbound Claim requires attempt_count <
+// max_attempts, so an exhausted withdrawal would otherwise sit in `queued`
+// forever, indistinguishable from one waiting for its next attempt.
 package withdrawalreaper
 
 import (
@@ -36,22 +32,10 @@ func NewStore(db *gorm.DB) (*Store, error) {
 }
 
 // FailExhausted marks spent withdrawals failed and reports how many it took.
-//
-// # Why only unsigned withdrawals
-//
-// A withdrawal that was never signed cannot pay anyone: there is no transaction
-// to land, so `failed` is the whole truth and the row is safe to close. That is
-// also the common exhaustion: a fee estimate that stays outside policy, a
-// treasury that stays short, a signing that keeps refusing.
-//
-// A withdrawal that HAS a signed intent is a different question, and a
-// chain-specific one. A signed Bitcoin transaction never expires, so it can
-// confirm at any time and closing the row would orphan a real payment —
-// settlement only claims broadcast and confirming. Tron, Solana and XRPL each
-// have their own proof of unincludability (ref-block window, blockhash horizon,
-// LastLedgerSequence against ingestion) and their own recovery lane that owns
-// it. This reaper does not second-guess any of them; it leaves those rows for
-// the lane that can actually prove the answer.
+// Only unsigned withdrawals: with no transaction to land, `failed` is the
+// whole truth. A signed one is chain-specific: a signed Bitcoin transaction
+// never expires, and Tron, Solana and XRPL each have their own
+// unincludability proof and recovery lane, which this reaper leaves alone.
 func (s *Store) FailExhausted(
 	ctx context.Context, networkIDs []uuid.UUID, limit int,
 ) (int, error) {
@@ -118,5 +102,5 @@ func (s *Store) Task(config Config) tasks.Task {
 	}
 }
 
-// TaskName is the loop's name, matched by the task-coverage check.
+// TaskName is the loop's scheduler name.
 const TaskName = "withdrawal-attempt-exhaustion"

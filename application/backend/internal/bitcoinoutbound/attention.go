@@ -12,46 +12,22 @@ import (
 // ErrNothingToPark is the ordinary idle outcome.
 var ErrNothingToPark = errors.New("no Bitcoin withdrawal needs operator attention")
 
-// The three reasons a signed Bitcoin withdrawal can stop moving, and there are
-// exactly three because a signed Bitcoin transaction never expires:
-//
-//   - its transaction is on chain — AdoptLandedTransaction finishes it;
-//   - its coins were spent by something else, which makes its transaction
-//     impossible forever;
-//   - neither, and the retries ran out.
-//
-// The first is automatic. The other two end here, and neither releases anything.
+// A signed Bitcoin transaction never expires, so a signed withdrawal stops for
+// two reasons adoption cannot finish; neither releases anything.
 const (
-	// codeSignedAttemptsExhausted: the retries ran out while the transaction is
-	// still perfectly capable of confirming. Nothing about running out of
-	// attempts makes those bytes invalid.
+	// codeSignedAttemptsExhausted: the retries ran out while the transaction
+	// can still confirm.
 	codeSignedAttemptsExhausted = "bitcoin_signed_attempts_exhausted"
-	// codeSignedCoinsSpentElsewhere: a transaction this system did not sign took
-	// the reserved outpoints. The signed transaction can now never confirm, but
-	// where the money went is not a question this lane can answer.
+	// codeSignedCoinsSpentElsewhere: a transaction this system did not sign
+	// took the reserved outpoints, so the signed one can never confirm.
 	codeSignedCoinsSpentElsewhere = "bitcoin_signed_coins_spent_elsewhere"
 )
 
-// ParkUnresolvableSigning fences one Bitcoin withdrawal that has signed a
-// transaction and has no automated way forward.
-//
-// # Why parking is the ONLY third option
-//
-// A signed Bitcoin transaction has no expiration. Its bytes stay valid for as
-// long as its inputs are unspent — years, if nobody spends them — so no amount
-// of waiting, no attempt counter and no lease expiry is evidence that it will
-// not confirm. Releasing a hold on any of those grounds would credit the project
-// for money that can still leave at any moment, and migration 42 refuses to
-// release the coin reservation for exactly the same reason.
-//
-// So this releases NOTHING. Both ledger holds stay active, the coin reservation
-// stays where it is, and the withdrawal keeps its status. What it adds is the
-// one thing that was missing: a durable, operator-visible case saying this row
-// is stuck and why. Before it, an exhausted withdrawal was indistinguishable
-// from a withdrawal simply waiting its turn.
-//
-// Resolution is a human's, by construction: migration 8 requires an audit event
-// to move a case out of operator_attention, so no worker can quietly close one.
+// ParkUnresolvableSigning opens an operator case for one signed Bitcoin
+// withdrawal with no automated way forward. It releases nothing: neither time
+// nor an attempt counter proves a no-send, and
+// reject_release_of_signed_bitcoin_reservation refuses the coin release. Leaving
+// operator_attention requires an audit event, so no worker can close the case.
 func (s *Store) ParkUnresolvableSigning(
 	ctx context.Context, networkIDs []uuid.UUID, owner string,
 ) (uuid.UUID, error) {
@@ -164,10 +140,7 @@ func (s *Store) ParkUnresolvableSigning(
 			return ErrNothingToPark
 		}
 
-		// Straight to operator_attention. There is no automated reconciliation to
-		// run: every question this case could ask has already been answered by the
-		// query above, and the remaining decision — rebroadcast, wait, or write the
-		// payment off — is not one a worker may take.
+		// Straight to operator_attention: the remaining decision is a human's.
 		parked := tx.Exec(`
 			UPDATE outbound_reconciliation_cases
 			   SET status = 'operator_attention', next_attempt_at = NULL,
@@ -183,9 +156,7 @@ func (s *Store) ParkUnresolvableSigning(
 			return ErrStateConflict
 		}
 
-		// The withdrawal itself carries the code too. The case is where an
-		// operator works, but the withdrawal is where they look first, and a row
-		// that says nothing looks exactly like one that is merely waiting.
+		// The withdrawal carries the code too: it is where an operator looks first.
 		flagged := tx.Exec(`
 			UPDATE withdrawals
 			   SET last_error = ?, last_error_at = clock_timestamp(),

@@ -28,21 +28,16 @@ var (
 	ErrNativeObservationNode = errors.New("EVM native balance observation node identity is invalid")
 )
 
-// NativeBalanceRPC is deliberately smaller than the canonical scanner RPC.
-// An observation can identify the node and read native state, but cannot sign
-// or send a transaction.
+// NativeBalanceRPC can identify the node and read native state, but cannot
+// sign or send.
 type NativeBalanceRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	BalanceAtCanonicalHash(context.Context, common.Address, common.Hash) (*big.Int, error)
 }
 
-// NativeObservationNetwork binds one admitted database network identity to one
-// provider/client pair. Runtime composition owns construction; callers cannot
-// swap the provider label independently from the node passed to Observe.
-//
-// It is an alias of sweepChainIDObservationNetwork, the shape shared with
-// ERC20ObservationNetwork; see that type for why the two collapse and Tron,
-// Solana and XRPL do not.
+// NativeObservationNetwork binds one admitted network to one provider/client
+// pair; runtime composition owns construction. It is an alias of
+// sweepChainIDObservationNetwork, shared with ERC20ObservationNetwork.
 type NativeObservationNetwork = sweepChainIDObservationNetwork[NativeBalanceRPC]
 
 func NewNativeObservationNetwork(
@@ -79,10 +74,8 @@ type nativeObservationClaim struct {
 	SourceAddress   string
 	DerivationPath  string
 	Decimals        int
-	// Namespace is the family the item's network belongs to. It is carried on the
-	// claim so the node-identity check between the two transactions can verify it
-	// is talking to the right KIND of node, not merely the right chain id -- Tron
-	// has no chain id to check.
+	// Namespace lets the node-identity check between the two transactions
+	// verify the kind of node, not merely the chain id (Tron has none).
 	Namespace            string
 	ChainID              int64
 	CheckpointID         uuid.UUID
@@ -199,10 +192,9 @@ func (s *Store) prepareNativeObservation(
 	tx *gorm.DB,
 	itemID uuid.UUID,
 ) (nativeObservationClaim, error) {
-	// Coordinate with migration downgrade before the item lookup. Without this
-	// table-level session lock, downgrade can hold sessions while waiting for
-	// this transaction's item read and deadlock when this transaction next
-	// tries to lock its session row.
+	// Coordinate with migration downgrade: without this table-level lock,
+	// downgrade can hold sessions while waiting for this item read and deadlock
+	// on the session row.
 	if err := tx.Exec(`LOCK TABLE evm_sweep_sessions IN ROW SHARE MODE`).Error; err != nil {
 		return nativeObservationClaim{}, fmt.Errorf("lock EVM sweep observation sessions: %w", err)
 	}
@@ -460,9 +452,8 @@ func lockNativeObservationReference(
 	if err != nil {
 		return nativeObservationReference{}, nativeObservationBlock{}, err
 	}
-	// The locked checkpoint's exact safe/finalized position and hash are the
-	// tag authority. Historical chain_blocks rows are not retroactively
-	// upgraded when those heads advance, so their stored finality is not.
+	// The locked checkpoint's safe/finalized position and hash are the tag
+	// authority; chain_blocks rows are not upgraded when those heads advance.
 	return reference, block, nil
 }
 
@@ -543,9 +534,7 @@ func lockNativeObservationItem(
 	}
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		// The fence must be present exactly when the family has one, and the
-		// address must be in this chain's canonical stored form. The four EVM-shaped
-		// assertions this replaces — lowercase, length 42, IsHexAddress, non-zero —
-		// each refused every Tron address on its own.
+		// address must be in the chain's canonical stored form.
 		(item.ChainID > 0) != (profile.Namespace == EIP155Profile.Namespace) ||
 		!profile.canonicalStoredAddress(item.SourceAddress) {
 		return nativeObservationItem{}, ErrNoNativeObservationItem
@@ -567,21 +556,10 @@ func loadConfirmedNativeAtomic(
 	item nativeObservationItem,
 	referencePosition int64,
 ) (*big.Int, error) {
-	// The address predicate must fold on BOTH sides or NEITHER, per the item's
-	// own family.
-	//
-	// This read used to be `lower(effect.address) = ?` against an unfolded bound
-	// parameter. On EVM that is correct, because the parameter is already
-	// lowercase. On Tron the parameter is exact base58check beginning with an
-	// uppercase 'T', and lower(column) can never equal it -- so the sum matched
-	// ZERO rows and returned 0.
-	//
-	// Zero is the most dangerous possible wrong answer here. The confirmed
-	// balance is the AUTHORITATIVE number a plan is built from, so a zero makes
-	// calculateNativePlan choose the zero-balance outcome, persistNativePlan mark
-	// the item 'skipped', and the worker treat that as ordinary progress. A
-	// funded Tron deposit wallet would be permanently skipped with nothing
-	// logged and no error anywhere.
+	// The address predicate folds on both sides or neither, per the item's
+	// family. A one-sided fold matches zero rows on Tron and returns 0, and zero
+	// is the worst wrong answer: it is the authoritative balance a plan is built
+	// from, so a funded wallet would be durably skipped with nothing logged.
 	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
 	if err != nil {
 		return nil, err
@@ -624,11 +602,8 @@ func sameNativeObservationSession(left, right planningSessionRow) bool {
 		left.BlockchainID == right.BlockchainID && left.ChainAssetID == right.ChainAssetID &&
 		left.AllowlistRevision == right.AllowlistRevision &&
 		left.SweepPolicyDigest == right.SweepPolicyDigest &&
-		// Exact, like every other field here. Both sides are the same session
-		// column read twice, so they are already in the chain's canonical stored
-		// form; strings.EqualFold could only ever admit a pair the chain calls
-		// different, which on Tron means re-reading the session found ANOTHER
-		// treasury and this staleness check said it was the same one.
+		// Exact: both sides are the same session column read twice, already in
+		// canonical stored form.
 		left.TreasuryAddress == right.TreasuryAddress &&
 		left.PlanningCutoffAt.Equal(right.PlanningCutoffAt)
 }
@@ -694,24 +669,11 @@ func validObservationProvider(provider string) bool {
 }
 
 // headBalanceIsConsistent reports whether a node's head-of-chain balance can
-// legitimately coexist with the confirmed canonical balance a plan is built
-// from. It replaces three byte-identical per-chain copies
-// (tronHeadBalanceIsConsistent, solanaHeadBalanceIsConsistent,
-// xrplHeadBalanceIsConsistent): Tron, Solana and XRPL nodes serve no
-// historical state, so each reads its cross-check at head and compares it
-// against the confirmed balance our own chain_effects computed.
-//
-// Head may exceed confirmed -- later deposits -- but never fall short of it,
-// because the address lane mutex means nothing else spends from this address.
-// It is a named function rather than an inline Cmp because the rule is a
-// one-sided inequality and that is easy to "tidy" into an equality by someone
-// who expects EVM's at-one-hash semantics. An equality would fail on every
-// deposit that arrived after the confirmed block, i.e. constantly, and the
-// natural next fix would be to drop the check entirely.
-//
-// A nil balance is inconsistent, not "zero". Zero is a real balance the
-// ledger can confirm; nil means it was never computed, and treating those the
-// same would let an unprojected item pass the gate.
+// coexist with the confirmed canonical balance a plan is built from; the
+// account-model nodes serve no historical state, so the cross-check is read at
+// head. Head may exceed confirmed (later deposits) but never fall short, since
+// the lane mutex means nothing else spends from this address: a one-sided
+// inequality, not an equality. A nil balance is inconsistent, not zero.
 func headBalanceIsConsistent(head, confirmed *big.Int) bool {
 	if head == nil || confirmed == nil {
 		return false

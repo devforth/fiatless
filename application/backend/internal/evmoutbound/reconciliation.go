@@ -31,7 +31,7 @@ var (
 )
 
 // ReconciliationLease is the exact immutable transaction plus its fenced
-// database ownership. String formatting intentionally omits signed bytes.
+// database ownership. String formatting omits the signed bytes.
 type ReconciliationLease struct {
 	CaseID                     uuid.UUID
 	ProjectID                  uuid.UUID

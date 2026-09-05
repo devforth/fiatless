@@ -56,22 +56,18 @@ var (
 	)
 )
 
-// InitialBroadcastCallback receives a defensive copy of the exact persisted
-// transaction bytes while the final database authorization locks remain held.
-// Implementations must obey the supplied deadline and return only the provider
-// transaction hash; provider errors are deliberately not persisted or exposed.
+// InitialBroadcastCallback receives a copy of the exact persisted bytes while
+// the final authorization locks are held. It must obey the deadline and return
+// only the provider hash; provider errors are never persisted or exposed.
 type InitialBroadcastCallback func(context.Context, []byte) (string, error)
 
-// BroadcastInitial is the only initial-send boundary. It re-proves current
-// authority, canonical freshness, the exact active fee hold, account solvency,
-// shared nonce ownership, immutable signed bytes, and the live execution fence
-// in one transaction. The bounded callback runs while those locks remain held.
-//
-// A callback error or hash mismatch is always ambiguous. A pre-callback
-// authorization failure is separately recorded as a proven no-send rejection
-// when the cleanup transaction can re-lock the exact evidence. Signed bytes are
-// never rebuilt or re-signed, and this method does not poll receipts, settle
-// fees, release holds, or post accounting entries.
+// BroadcastInitial is the only initial-send boundary. In one transaction it
+// re-proves authority, freshness, the active fee hold, solvency, nonce
+// ownership, the immutable bytes and the live fence, then runs the bounded
+// callback while those locks are held. A callback error or hash mismatch is
+// always ambiguous; a pre-callback authorization failure is recorded as a
+// proven no-send rejection. Bytes are never re-signed; nothing here polls,
+// settles, releases holds, or posts.
 func (s *ExecutionStore) BroadcastInitial(
 	ctx context.Context,
 	prepared PreparedSweepAttempt,
@@ -449,9 +445,8 @@ func (locator sweepBroadcastLocator) matchesNonzero(
 			return false
 		}
 	}
-	// Status is mutable lifecycle evidence. Identity locators may be selected
-	// before another owner commits a terminal transition, so the locked row,
-	// not the advisory locator status, decides replay versus transition.
+	// Status is mutable lifecycle evidence; the locked row, not this advisory
+	// locator, decides replay versus transition.
 	return true
 }
 
@@ -500,27 +495,21 @@ type sweepBroadcastIntentRow struct {
 	SignedAt         time.Time                    `gorm:"column:signed_at"`
 	CreatedAt        time.Time                    `gorm:"column:created_at"`
 	ProtocolIdentity evmoutbound.ProtocolIdentity `gorm:"-"`
-	// TronRefBlockNumber comes from the sidecar and is NULL on an EVM intent. It
-	// is here because Tron's signed body carries only the low two bytes of the
-	// height, so the verifier cannot re-derive the number and must be handed it.
+	// TronRefBlockNumber comes from the sidecar: Tron's signed body carries only
+	// the low two bytes of the height, so the verifier must be handed it.
 	TronRefBlockNumber *int64 `gorm:"column:tron_ref_block_number"`
-	// NonEVMIdentity is the identity document as a map, for the protocols whose
-	// document does not fit evmoutbound.ProtocolIdentity. Tron and Solana share
-	// this field rather than each owning one: two fields for one fact is how the
-	// two decoders end up disagreeing about which is populated.
+	// NonEVMIdentity is the identity document as a map for the protocols whose
+	// document is not evmoutbound.ProtocolIdentity; one field for all of them,
+	// so two decoders cannot disagree about which is populated.
 	NonEVMIdentity map[string]any `gorm:"-"`
-	// The Solana sidecar's replay fence. The blockhash is in the signed bytes and
-	// is read back from them; the HORIZON is not — a Solana message says nothing
-	// about when its blockhash stops being accepted — so the typed column is the
-	// only place that number exists, exactly as ref_block_number is for Tron.
+	// The Solana sidecar's replay fence; the horizon is not in the signed bytes,
+	// so the typed column is the only place it exists.
 	SolanaBlockhash *string `gorm:"column:solana_recent_blockhash"`
 	SolanaHorizon   *int64  `gorm:"column:solana_last_valid_block_height"`
 	SolanaFeePayer  *string `gorm:"column:solana_fee_payer_address"`
-	// The XRPL sidecar's replay fence. NEITHER value is recoverable from the
-	// signed bytes without an XRPL binary decoder this deployment does not have,
-	// so the typed columns are the only place they exist as integers — and the
-	// account sequence is what makes two signings mutually exclusive while the
-	// last ledger sequence is what makes a non-inclusion provable.
+	// The XRPL sidecar's replay fence: neither value is recoverable from the
+	// bytes without an XRPL binary decoder. The sequence makes two signings
+	// mutually exclusive; the last ledger sequence makes non-inclusion provable.
 	XRPLSource     *string `gorm:"column:xrpl_source_address"`
 	XRPLSequence   *int64  `gorm:"column:xrpl_account_sequence"`
 	XRPLLastLedger *int64  `gorm:"column:xrpl_last_ledger_sequence"`
@@ -590,8 +579,8 @@ type sweepBroadcastAccountRow struct {
 }
 
 // sweepBroadcastState is the single shared, locked evidence shape used by the
-// initial sender and reconciliation. It intentionally contains only public
-// transaction evidence; String/JSON formatting is never provided for it.
+// initial sender and reconciliation. It contains only public transaction
+// evidence; String/JSON formatting is never provided for it.
 type sweepBroadcastState struct {
 	Locator        sweepBroadcastLocator
 	Session        reservationSessionRow
@@ -881,20 +870,13 @@ func lockSweepBroadcastIntent(
 	if result.RowsAffected != 1 || row.ID != locator.IntentID {
 		return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 	}
-	// The identity decode is protocol-dispatched. The EVM branch keeps
-	// DisallowUnknownFields, which is what makes an unexpected key a refusal
-	// rather than a silently ignored field -- but a Tron document has entirely
-	// different keys, so decoding one into evmoutbound.ProtocolIdentity refused
-	// EVERY Tron intent at this lock. That is where the Tron broadcast path was
-	// blocked, and it failed as a generic broadcast conflict rather than as a
-	// protocol mismatch.
+	// The identity decode dispatches on protocol: the EVM branch keeps
+	// DisallowUnknownFields, and a non-EVM document has entirely different keys.
 	switch row.Protocol {
 	case TronProfile.Namespace:
 		if row.TronRefBlockNumber == nil ||
 			row.SolanaHorizon != nil || row.XRPLSequence != nil {
-			// No sidecar, or a foreign one. The verifier cannot check the reference
-			// block, and the expired_unsent exit cannot read an expiration, so this
-			// intent has no usable protocol record at all.
+			// No sidecar, or a foreign one: no usable protocol record.
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 		if err := json.Unmarshal(
@@ -903,9 +885,8 @@ func lockSweepBroadcastIntent(
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 	case SolanaProfile.Namespace:
-		// Both sidecar facts, or none. A Solana intent whose horizon is missing
-		// pins no expiry at all, and one carrying a TRON sidecar is two protocols
-		// claiming one row.
+		// Both sidecar facts or none; a Tron sidecar here is two protocols on
+		// one row.
 		if row.SolanaHorizon == nil || row.SolanaBlockhash == nil ||
 			row.SolanaFeePayer == nil ||
 			row.TronRefBlockNumber != nil || row.XRPLSequence != nil {
@@ -917,10 +898,8 @@ func lockSweepBroadcastIntent(
 			return sweepBroadcastIntentRow{}, ErrInitialBroadcastConflict
 		}
 	case XRPLProfile.Namespace:
-		// All three sidecar facts, or none. An XRPL intent missing its sequence
-		// pins nothing that makes two signings mutually exclusive, and one missing
-		// its last ledger sequence can never be proved absent; one carrying a Tron
-		// or Solana sidecar is two protocols claiming one row.
+		// All three facts or none: without the sequence two signings are not
+		// exclusive, without the last ledger non-inclusion is unprovable.
 		if row.XRPLSequence == nil || row.XRPLLastLedger == nil ||
 			row.XRPLSource == nil ||
 			row.TronRefBlockNumber != nil || row.SolanaHorizon != nil {
@@ -1696,13 +1675,9 @@ func normalizeInitialBroadcastRecoveryError(err error) error {
 	return ErrInitialBroadcastRecovery
 }
 
-// verifyTronSweepBroadcastEvidence is the Tron arm of evidence verification.
-//
-// It reuses the shared verifier in tronoutbound rather than restating its checks,
-// and supplies the reference block number from the sidecar because the signed body
-// does not carry it. What it adds on top is the sweep-lane framing the EVM arm also
-// asserts: the serializer must be this lane's, the key evidence must be
-// well-formed, and the allocation must carry no nonce.
+// verifyTronSweepBroadcastEvidence reuses the tronoutbound verifier, supplying
+// the reference block number the signed body lacks, and adds the sweep-lane
+// framing: this lane's serializer, well-formed key evidence, no nonce.
 func verifyTronSweepBroadcastEvidence(
 	state sweepBroadcastState,
 	identity SourceSignerIdentity,
@@ -1747,36 +1722,24 @@ func verifyTronSweepBroadcastEvidence(
 	return nil
 }
 
-// sameSweepBroadcastNonce compares the persisted allocation nonce against the
-// prepared one, per family.
-//
-// On EVM the allocation carries a decimal nonce and the prepared attempt carries
-// the same number. On Tron the allocation carries SQL NULL -- read as an empty
-// string -- and the prepared attempt carries zero, so a direct
-// `Nonce != FormatUint(prepared.Nonce)` comparison read "" against "0" and
-// rejected every Tron broadcast.
+// sameSweepBroadcastNonce compares the persisted allocation nonce with the
+// prepared one per family: EVM carries a decimal nonce, the others carry SQL
+// NULL (read as "") against a prepared zero.
 func sameSweepBroadcastNonce(
 	state sweepBroadcastState,
 	prepared PreparedSweepAttempt,
 ) bool {
-	// The EVM family is the exception, not the rule, and this is written that way
-	// round on purpose. Listing the nonce-LESS families instead means every later
-	// chain has to be remembered here, and forgetting one reads "" against "0"
-	// and rejects every broadcast on it — silently, as an ordinary conflict.
+	// EVM is the exception, so a later nonce-less chain needs no listing here.
 	if state.Intent.Protocol != "evm" {
 		return state.Allocation.Nonce == "" && prepared.Nonce == 0
 	}
 	return state.Allocation.Nonce == strconv.FormatUint(prepared.Nonce, 10)
 }
 
-// verifySolanaSweepBroadcastEvidence re-derives a consolidation from its stored
-// bytes and refuses any disagreement with the rows that stored it.
-//
-// It is the same shape as the Tron verifier and checks one more thing: a Solana
-// transaction's FEE PAYER is a separate account from its authority, so the
-// treasury's participation has to be proved as well as the deposit wallet's. The
-// destination check is the fee payer check here — on a consolidation the
-// treasury is both.
+// verifySolanaSweepBroadcastEvidence re-derives a consolidation from its bytes
+// and refuses any disagreement with the rows. It also proves the fee payer, a
+// separate account on Solana: on a consolidation the treasury is both fee payer
+// and destination.
 func verifySolanaSweepBroadcastEvidence(
 	state sweepBroadcastState,
 	identity SourceSignerIdentity,
@@ -1798,9 +1761,8 @@ func verifySolanaSweepBroadcastEvidence(
 	if state.Allocation.Nonce != "" {
 		return ErrInitialBroadcastConflict
 	}
-	// The fee payer must be where this leg's money is going. On a consolidation
-	// those are one account by definition, and a sidecar naming a different one
-	// would settle against a sender that is not the treasury.
+	// The fee payer must be the destination, or settlement would compare
+	// against a sender that is not the treasury.
 	if *state.Intent.SolanaFeePayer != state.Evidence.destinationAddress() {
 		return ErrInitialBroadcastConflict
 	}
@@ -1822,18 +1784,11 @@ func verifySolanaSweepBroadcastEvidence(
 }
 
 // verifyXRPLSweepBroadcastEvidence re-derives a consolidation's identity from
-// its stored bytes and refuses any disagreement with the rows that stored it.
-//
-// It is the same shape as the Tron and Solana verifiers with one difference in
-// what it CAN prove. Those two parse the serialization and read the destination
-// out of it; this one hashes the bytes under XRPL's own transaction-id prefix
-// and proves the id column covers them. See verifyPersistedXRPLSweep for why —
-// this deployment has no XRPL binary decoder, and the honest consequence is
-// recorded there rather than papered over here.
-//
-// The destination is therefore checked against the LEG rather than against the
-// bytes: the execution row's destination must be the plan's treasury, which is
-// what lockPreparationAuthority already pinned before the signature existed.
+// its bytes and refuses any disagreement with the rows. With no XRPL binary
+// decoder it cannot read the destination out of the bytes (see
+// verifyPersistedXRPLSweep); it hashes them under XRPL's transaction-id prefix
+// and checks the destination against the leg, which lockPreparationAuthority
+// pinned before the signature existed.
 func verifyXRPLSweepBroadcastEvidence(
 	state sweepBroadcastState,
 	identity SourceSignerIdentity,
@@ -1851,14 +1806,11 @@ func verifyXRPLSweepBroadcastEvidence(
 		return ErrInitialBroadcastConflict
 	}
 	// An XRPL allocation burns no replay slot: the sequence lives in the sidecar.
-	// A nonce here would mean the lane committed one that these bytes cannot
-	// honour.
 	if state.Allocation.Nonce != "" {
 		return ErrInitialBroadcastConflict
 	}
-	// On XRPL the account that signs is the account that pays and the account the
-	// money leaves, so one identity covers all three — unlike Solana, where the
-	// fee payer is a separate account and has to be proved separately.
+	// On XRPL the account that signs also pays and is where the money leaves,
+	// so one identity covers all three.
 	if *state.Intent.XRPLSource != identity.SourceAddress ||
 		state.Evidence.destinationAddress() == identity.SourceAddress {
 		return ErrInitialBroadcastConflict

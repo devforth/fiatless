@@ -10,16 +10,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// ApplySweepReconciliationObservation applies one bounded provider observation
-// of the exact persisted transaction to its fenced reconciliation case. It
-// never rebuilds, re-signs, or sends.
-//
-// An exact on-chain match resolves the case and returns the immutable
-// transaction to the broadcast lifecycle. A different observed transaction
-// escalates to terminal operator attention. A drifted pending nonce schedules a
-// bounded retry. Only an exact pending nonce opens one reconciliation-owned
-// started attempt and returns the authorization that
-// RebroadcastSweepReconciliation must re-lock before any send.
+// ApplySweepReconciliationObservation applies one provider observation of the
+// exact persisted transaction to its fenced case; it never rebuilds, re-signs,
+// or sends. An exact on-chain match resolves the case; a different transaction
+// escalates to operator attention; a drifted pending nonce schedules a retry;
+// only an exact pending nonce opens one started attempt and returns the
+// authorization RebroadcastSweepReconciliation must re-lock before sending.
 func (s *ExecutionStore) ApplySweepReconciliationObservation(
 	ctx context.Context,
 	lease SweepReconciliationLease,
@@ -153,13 +149,10 @@ func (s *ExecutionStore) ApplySweepReconciliationObservation(
 }
 
 // RebroadcastSweepReconciliation re-locks the exact authorized evidence and
-// sends the same persisted bytes. It never re-signs and never chooses a new
-// nonce.
-//
-// The pending-nonce callback is a final pre-send gate: any drift or error is
-// recorded as a proven no-send rejection. Only an exact nonce reaches the raw
-// send callback, whose failure or hash drift is always ambiguous and remains
-// reconciliation-owned.
+// sends the same persisted bytes; it never re-signs or chooses a new nonce. The
+// pending-nonce callback is the final pre-send gate: drift or error is a proven
+// no-send rejection. Only an exact nonce reaches the raw send callback, whose
+// failure or hash drift is always ambiguous.
 func (s *ExecutionStore) RebroadcastSweepReconciliation(
 	ctx context.Context,
 	authorization SweepRebroadcastAuthorization,

@@ -14,22 +14,15 @@ import (
 )
 
 // SweepSettings are the deployment-owned part of the consolidation lane: the
-// switch, the threshold and one cadence. They live beside the withdrawal
-// worker's config rather than in their own worker because the two share a
-// signer, a node and a fee source, and duplicating those is how a deployment
-// ends up sweeping under one fee policy and withdrawing under another. The
-// lease, the coin hold and the retry delay are the worker's own bounds
-// (SweepWorkerConfig).
+// switch, the threshold and one cadence. The lane shares the withdrawal
+// worker's signer, node and fee source; its bounds are SweepWorkerConfig's.
 type SweepSettings struct {
 	Enabled bool `env:"BITCOIN_SWEEP_ENABLED, default=false"`
 
-	// MinimumSweepSat is what must reach the treasury for a sweep to be worth
-	// its fee. Below it the lane waits rather than failing: more coins arrive,
-	// or the fee rate falls, and both happen without intervention.
+	// MinimumSweepSat is what must reach the treasury for a sweep to be worth its fee.
 	MinimumSweepSat int64 `env:"BITCOIN_SWEEP_MINIMUM_SAT, default=100000"`
 
-	// PollInterval paces execution, linking and settlement. Opening a
-	// consolidation runs on its own, deliberately slow, cadence (sweepOpenInterval).
+	// PollInterval paces execution, linking and settlement; opening uses sweepOpenInterval.
 	PollInterval time.Duration `env:"BITCOIN_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
@@ -38,15 +31,12 @@ const (
 	sweepLeaseDuration     = 120 * time.Second
 	sweepCoinLeaseDuration = 600 * time.Second
 	sweepRetryDelay        = 60 * time.Second
-	// sweepOpenInterval is how often the lane considers starting a
-	// consolidation. Deliberately slow: sweeping more often than deposits arrive
-	// just pays more fees to move the same coins.
+	// sweepOpenInterval is slow: sweeping more often than deposits arrive wastes fees.
 	sweepOpenInterval     = 15 * time.Minute
 	sweepBroadcastTimeout = 45 * time.Second
 )
 
-// SweepWorkerConfig is the consolidation worker's bounds, projected here so
-// the lane's constants and the worker cannot drift apart at the call site.
+// SweepWorkerConfig is the consolidation worker's bounds.
 func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: sweepOwner, NetworkIDs: []uuid.UUID{networkID},
@@ -55,16 +45,9 @@ func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfi
 	}
 }
 
-// SweepTasks returns the consolidation lane's four loops.
-//
-// # Why link and settlement are separate loops
-//
-// They wait on different things and would otherwise block each other. Linking
-// must happen while the transaction is merely DETECTED — the confirmation worker
-// materialises effects once and a link written after that is useless — whereas
-// settlement cannot finish until the ingester has marked the coins spent, which
-// is several blocks later. One loop doing both would either link too late or
-// spin on a settlement that cannot yet succeed.
+// SweepTasks returns the consolidation lane's four loops. Link and settlement
+// are separate: linking must happen on detection, settlement only after the
+// ingester has marked the coins spent, several blocks later.
 func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []tasks.Task {
 	if w == nil || !settings.Enabled {
 		return nil
@@ -93,8 +76,7 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 	}
 }
 
-// SweepTaskNames is what the consolidation lane actually schedules, derived
-// from SweepTasks for the reason given on Worker.TaskNames.
+// SweepTaskNames is what the consolidation lane schedules, derived from SweepTasks.
 func (w *Worker) SweepTaskNames(
 	network SweepNetwork, settings SweepSettings,
 ) []string {
@@ -114,8 +96,7 @@ func (w *Worker) OpenSweep(
 		return ErrInvalidWorker
 	}
 	_, err := w.store.OpenSweep(ctx, network, w.config.Owner)
-	// A run already in flight, and no deposit coins to sweep, are both the
-	// ordinary outcome of a loop on a timer rather than faults.
+	// A run already in flight, and no deposit coins to sweep, are both ordinary.
 	if errors.Is(err, ErrNoSweepWork) ||
 		errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
 		return nil
@@ -124,30 +105,16 @@ func (w *Worker) OpenSweep(
 }
 
 // SweepNext finishes a send left in the air, or else claims a consolidation,
-// signs it and sends it.
-//
-// # Why a refused send does not requeue here the way a withdrawal does
-//
-// It requeues in exactly the same way, and for the same reason — the retry
-// spends the same outpoints, so the chain permits at most one of them to
-// confirm. The difference is only that the run stays in `signing` with its coins
-// held, because migration 47 forbids a queued run from naming a reservation.
-// ClaimSweep picks it up again once the lease lapses.
-//
-// # Why adoption and recovery run here rather than in loops of their own
-//
-// Both are one query, and both find nothing on almost every cycle. Paying for a
-// lane, a lease and a poll interval to learn that twice over would cost more
-// than it saves — and the withdrawal lane already folds the same two steps into
-// ProcessNext for the same reason.
+// signs it and sends it. A refused send leaves the run in `signing` with its
+// coins held (ck_bitcoin_sweep_runs_reservation_by_status forbids a queued run
+// with a reservation); ClaimSweep picks it up once the lease lapses. Adoption
+// and recovery are one query each, so they run here rather than in own loops.
 func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	// Adoption first: the transaction is already on chain, so re-sending it is at
-	// best wasted traffic, and a re-signing is not merely wasteful but refused —
-	// the coins are consumed. Neither failure may become the lane's failure; the
-	// run stays where it is and the log is how an operator learns it is stuck.
+	// Adoption first: the transaction is on chain, so a re-send is wasted and a
+	// re-signing is refused. Neither failure may become the lane's failure.
 	if _, err := w.store.AdoptLandedSweep(ctx, w.config.NetworkIDs); err == nil {
 		return nil
 	} else if !errors.Is(err, ErrNoSweepLanded) {
@@ -184,8 +151,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		ProviderID:        w.config.ProviderID,
 	})
 	if err != nil {
-		// Nothing to sweep and not worth sweeping are both ordinary waits, and
-		// neither has taken a reservation — so the claim goes straight back.
+		// Ordinary waits; neither took a reservation, so the claim goes straight back.
 		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
 			errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
 			return w.releaseSweep(ctx, *run, "nothing_worth_sweeping", SweepWaited)
@@ -193,11 +159,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		return errors.Join(err, w.releaseSweep(ctx, *run, "signing_failed", SweepAttempted))
 	}
 
-	// The outcome is written whatever it is. Reporting a refusal without
-	// recording it was the send-before-state gap: nothing durable then
-	// distinguished "signed but never offered to a node" from "offered, and we
-	// never learned the answer", and only the second can be finished by a
-	// re-send.
+	// The outcome is written whatever it is: only a recorded send can be re-sent.
 	outcome, err := w.store.SendSweep(ctx, prepared, w.node.SendRaw)
 	if err != nil {
 		return err
@@ -209,9 +171,8 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	return nil
 }
 
-// ErrSweepNotSent means a consolidation's bytes were offered to a node that did
-// not accept them. The run keeps its coins and stays in `signing`, which is the
-// safe state: those bytes may still be propagating.
+// ErrSweepNotSent means a node did not accept the consolidation's bytes. The
+// run keeps its coins and stays in `signing`: the bytes may still propagate.
 var ErrSweepNotSent = errors.New("Bitcoin consolidation was not accepted")
 
 // LinkSweeps attributes one broadcast consolidation's addresses.
@@ -243,9 +204,7 @@ func (w *Worker) releaseSweep(
 	code string, release SweepRelease,
 ) error {
 	err := w.store.ReleaseSweepClaim(ctx, run, w.config.RetryDelay, code, release)
-	// A run that already holds coins cannot return to the queue — the schema
-	// forbids it, because queued means "has not selected yet". It waits out its
-	// lease instead, still bound to the same outpoints.
+	// A run that already holds coins cannot return to the queue; it waits out its lease.
 	if errors.Is(err, ErrSweepConflict) && run.ReservationID != nil {
 		return nil
 	}
@@ -255,8 +214,7 @@ func (w *Worker) releaseSweep(
 	return nil
 }
 
-// SweepNetworkFor builds the network descriptor a sweep runs against. The
-// project is not a parameter: it is read from the coins at open time.
+// SweepNetworkFor builds the network descriptor; the project is read from the coins.
 func SweepNetworkFor(
 	blockchainID, chainAssetID uuid.UUID, treasuryAddress string,
 ) SweepNetwork {

@@ -114,8 +114,8 @@ func (row claimedLeaseRow) lease() Lease {
 }
 
 // Claim leases one ready EVM withdrawal using PostgreSQL time and row locking.
-// Expired signing rows are intentionally excluded: they require a separate
-// reconciliation path and can never be turned back into ordinary signing work.
+// Expired signing rows are excluded: they need the reconciliation path and can
+// never return to ordinary signing work.
 func (s *Store) Claim(ctx context.Context, owner string, leaseDuration time.Duration) (*Execution, error) {
 	return s.claim(ctx, owner, leaseDuration, nil)
 }

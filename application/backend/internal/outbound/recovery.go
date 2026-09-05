@@ -11,14 +11,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// AttemptsExhaustedCode is the failure code the generic reaper writes, and the
-// lifecycle trigger keys on it: a withdrawal failed with this code is announced
-// as withdrawal.attempts_exhausted rather than withdrawal.failed.
+// AttemptsExhaustedCode is the failure code the lifecycle trigger announces as
+// withdrawal.attempts_exhausted rather than withdrawal.failed.
 const AttemptsExhaustedCode = "attempts_exhausted"
 
 // ReleaseHolds releases every active hold of one withdrawal under one reason.
-// It is safe only on the chain's proof that nothing the withdrawal signed can
-// pay anyone, which is the caller's to establish.
+// Safe only on the caller's proof that nothing the withdrawal signed can pay anyone.
 func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string) error {
 	released := tx.Exec(`
 		UPDATE withdrawal_reservations
@@ -32,16 +30,11 @@ func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string) err
 	return nil
 }
 
-// FailExhausted closes a withdrawal that has no attempts left and provably
-// nothing on chain.
-//
-// The generic reaper cannot do this: it refuses every withdrawal with a signed
-// intent, because whether a signed transaction can still land is a
-// chain-specific question. The lane calling this has an answer, so the row can
-// be closed honestly — and it MUST be, or the holds it took stay active forever
-// against a withdrawal no lane will ever claim again. tx_hash and broadcast_at
-// go with the status: the proof says the transaction they advertise never
-// reached the chain.
+// FailExhausted closes a withdrawal with no attempts left and provably nothing
+// on chain. The generic reaper refuses every withdrawal with a signed intent,
+// so the lane with the proof must close it or its holds stay active forever.
+// tx_hash and broadcast_at are cleared: the proof says that transaction never
+// landed.
 func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner string) error {
 	if err := ReleaseHolds(tx, withdrawalID, owner, AttemptsExhaustedCode); err != nil {
 		return err
@@ -91,19 +84,17 @@ func RequeueSigning(
 	return nil
 }
 
-// Loops is what one lane schedules. Recover may be nil: Bitcoin needs no
-// recovery loop, because a rejected or unknown send requeues inside its
-// broadcast and the crash-after-send case is one query at the top of its
-// sign-and-send loop.
+// Loops is what one lane schedules. Recover may be nil: Bitcoin requeues
+// inside its broadcast and checks crash-after-send at the top of sign-and-send.
 type Loops struct {
 	// Chain is the name in the task names: "canonical-<chain>-withdrawal-…".
 	Chain string
 	// BroadcastTimeout must outlive the lease acquisition plus the send, or a
 	// slow node looks like a hung task.
 	BroadcastTimeout time.Duration
-	// PollInterval paces recovery and settlement, which only read the
-	// database; sign-and-send runs at a third of it (tasks.Pace), because a
-	// claimed withdrawal is holding a signed transaction against a window.
+	// PollInterval paces recovery and settlement; sign-and-send runs at a
+	// third of it (tasks.Pace) because a claimed withdrawal holds a signed
+	// transaction against a window.
 	PollInterval time.Duration
 	ProcessNext  func(context.Context) error
 	Recover      func(context.Context) error
@@ -131,11 +122,8 @@ func Tasks(loops Loops) []tasks.Task {
 	})
 }
 
-// TaskNames is what a lane actually schedules, derived from its tasks rather
-// than restated beside them. A hand-maintained list falls behind the lane it
-// describes — this project shipped a withdrawal lane whose settlement loop was
-// missing from its own name list — and a coverage check reading that list
-// would then refuse every start with no clue why.
+// TaskNames is what a lane actually schedules, derived from its tasks so a
+// hand-maintained list cannot fall behind them.
 func TaskNames(scheduled []tasks.Task) []string {
 	names := make([]string, 0, len(scheduled))
 	for _, task := range scheduled {

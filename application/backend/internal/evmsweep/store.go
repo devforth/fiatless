@@ -51,10 +51,8 @@ func (s *Store) QueueSession(
 
 	var queued models.EVMSweepSession
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Downgrade locks sweep tables before mutable chain policy. Acquire the
-		// same table first so queueing cannot invert that order while it pins
-		// policy and then inserts the command. ROW EXCLUSIVE remains compatible
-		// across ordinary queue writers.
+		// Downgrade locks sweep tables before mutable chain policy; take the same
+		// table first so queueing cannot invert that order.
 		if err := tx.Exec("LOCK TABLE evm_sweep_sessions IN ROW EXCLUSIVE MODE").Error; err != nil {
 			return fmt.Errorf("lock EVM sweep session queue: %w", err)
 		}
@@ -135,10 +133,8 @@ func (s *Store) QueueSession(
 			policy.DatabaseTime.IsZero() {
 			return ErrPolicyDrift
 		}
-		// The family, the shapes, the treasury, the asset's sweepability, and
-		// the deployment policy are all checked here. Every one of these was a
-		// SQL predicate whose failure produced the ErrPolicyDrift above with no
-		// indication of which condition was the one that failed.
+		// Family, shapes, treasury, sweepability and deployment policy are
+		// checked here so the failing condition is named.
 		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies)
 		if err != nil {
 			return err
@@ -708,14 +704,8 @@ func (s *Store) AdvancePlanningPage(
 }
 
 // validatePlanningCandidate proves a candidate's addresses agree before any
-// money is planned against them.
-//
-// The comparisons were strings.EqualFold, which is the correct equality for EVM
-// and the WRONG one for a case-sensitive chain: on base58check two addresses
-// differing only in case are two different addresses, and folding them together
-// would let a source address that is not the wallet's address pass this gate.
-// The profile decides which equality applies, so the answer comes from the chain
-// rather than from whichever helper was at hand.
+// money is planned against them, with the profile's equality: on base58check
+// two addresses differing only in case are different addresses.
 func validatePlanningCandidate(
 	profile ProtocolProfile,
 	session planningSessionRow,
@@ -749,15 +739,9 @@ type planningPolicyRow struct {
 }
 
 // lockPlanningAuthority re-reads and locks the authority a planning session was
-// queued under, so a mid-flight policy change cannot be planned against.
-//
-// It resolves the network family FIRST, because the treasury comparison below is
-// a real selection: it asserts the session's stored treasury is still the
-// signer binding's address. The fold applied to the column and the fold applied
-// to the bound parameter have to be the same one, and on a base58check chain
-// that fold is the identity -- lower() there produces a string no address can
-// equal, so a folded predicate silently matches nothing and this check would
-// pass no session at all rather than failing loudly.
+// queued under. The family is resolved first because the treasury predicate is
+// a real selection: the fold on the column and on the bound parameter must be
+// the same one, and on base58check that fold is the identity.
 func lockPlanningAuthority(
 	tx *gorm.DB, session planningSessionRow,
 ) (planningPolicyRow, ProtocolProfile, error) {
@@ -851,9 +835,8 @@ func (s *Store) lockPlanningPolicy(tx *gorm.DB, session planningSessionRow) erro
 	if err != nil {
 		return err
 	}
-	// The digest binds the whole policy, including the namespace since schema
-	// version 3. A session queued under an EVM policy therefore cannot be
-	// planned under a Tron one even if both name the same asset key.
+	// The digest binds the whole policy including the namespace, so a session
+	// queued under an EVM policy cannot be planned under a Tron one.
 	if digest != session.SweepPolicyDigest {
 		return ErrPolicyUnavailable
 	}

@@ -12,9 +12,8 @@ import (
 	"fiatless/internal/models"
 )
 
-// AddressType describes the validated ledger address encoding. It is not the
-// API destination.type discriminator (address, wallet_owner, token_account),
-// which remains unchanged in persistence.
+// AddressType describes the validated ledger address encoding, not the API
+// destination.type discriminator.
 type AddressType string
 
 const (
@@ -52,14 +51,9 @@ func allZero(value []byte) bool {
 	return len(value) > 0
 }
 
-// Config is the complete, already-loaded policy input for one withdrawal.
-// ChainCode and Network come from the selected blockchain row; AssetStandard
-// and DestinationType come from the selected asset and request respectively.
-//
-// Ethereum, BSC, and strict evm-<positive-int64> dynamic chain codes share the
-// EVM codec. Memo is carried
-// so v1 can reject it fail-closed until a chain worker implements its exact
-// byte encoding and signing semantics.
+// Config is the already-loaded policy input for one withdrawal. Ethereum, BSC
+// and strict evm-<positive-int64> chain codes share the EVM codec. Memo is
+// carried so it can be refused until a chain worker implements its encoding.
 type Config struct {
 	ChainCode       string
 	Network         models.BlockchainNetwork
@@ -70,9 +64,8 @@ type Config struct {
 	Memo            *string
 }
 
-// Result is the canonical signer input. Tag and Memo, when supported, are
-// copied so caller-owned pointers cannot mutate a validated result. Memo is
-// always nil in v1 because no chain-specific memo encoder is implemented yet.
+// Result is the canonical signer input. Tag is copied so a caller-owned
+// pointer cannot mutate a validated result; Memo is always nil.
 type Result struct {
 	CanonicalAddress string
 	AddressType      AddressType
@@ -236,8 +229,7 @@ func validateDestinationType(chainFamily family, standard models.AssetStandard, 
 		allowedStandard = standard == models.AssetStandardNative || standard == models.AssetStandardEVMERC20
 		allowedType = destinationType == models.WithdrawalDestinationAddress
 	case familyTron:
-		// TRC-10 remains representable in storage but is not an enabled v1
-		// withdrawal standard.
+		// TRC-10 is representable in storage but not an enabled withdrawal standard.
 		allowedStandard = standard == models.AssetStandardNative || standard == models.AssetStandardTronTRC20
 		allowedType = destinationType == models.WithdrawalDestinationAddress
 	case familySolana:
@@ -247,13 +239,9 @@ func validateDestinationType(chainFamily family, standard models.AssetStandard, 
 			allowedType = destinationType == models.WithdrawalDestinationAddress
 		case models.AssetStandardSolanaSPL, models.AssetStandardSolanaToken2022:
 			allowedStandard = true
-			// v1 Solana destinations are OWNER addresses only. Outbound derives
-			// the associated token account itself and validates its program,
-			// mint, owner and frozen state before signing; an address that is
-			// already a token account would be taken as an owner seed and the
-			// money would leave for an account nobody named. The database
-			// refuses such a row (migration 67); refusing it here is what makes
-			// that a 4xx the caller can act on rather than a failed insert.
+			// Solana token destinations are owner addresses only: outbound derives
+			// the associated token account itself, and an address that is already
+			// a token account would be taken as an owner seed.
 			allowedType = destinationType == models.WithdrawalDestinationWalletOwner
 		}
 	case familyXRPL:

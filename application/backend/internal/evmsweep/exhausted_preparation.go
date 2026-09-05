@@ -10,97 +10,32 @@ import (
 	"gorm.io/gorm"
 )
 
-// The three reason codes migration 112 pins. They are deliberately the same
-// string: the failure code on the execution is the proof, the skip code on the
-// item is what the trigger demands beside that proof, and the release code on the
-// hold is what makes the released money traceable to it. Migration 71's rule is
-// that a released hold must always be traceable to the proof that justified it,
-// and one shared vocabulary is the cheapest way to keep that true.
+// One shared reason code: the attention code on the execution is the proof,
+// the skip code on the item is what the trigger demands beside it, and the
+// release code on the hold keeps the released money traceable to it.
 const (
 	exhaustedPreparationAttentionCode = "preparation_attempts_exhausted"
 	exhaustedPreparationSkipReason    = "preparation_attempts_exhausted"
 	exhaustedPreparationReleaseReason = "preparation_attempts_exhausted"
 )
 
-// exhaustedPreparationCandidateWindow bounds the pool one tick draws from, for
-// the reason the expired-unsent exit does: LIMIT 1 on a strict order starves the
-// lane on a single row the trigger will not accept.
+// exhaustedPreparationCandidateWindow bounds the pool one tick draws from;
+// LIMIT 1 on a strict order starves the lane on a row the trigger refuses.
 const exhaustedPreparationCandidateWindow = 20
 
 // ErrNoExhaustedPreparation reports that nothing is eligible for this exit.
 var ErrNoExhaustedPreparation = errors.New("no exhausted-preparation sweep execution")
 
 // TerminaliseExhaustedPreparation gives an EVM sweep leg that can never be
-// prepared a terminal state, and gives its fee hold back.
-//
-// # What this exists to prevent
-//
-// Before migration 112 an EVM sweep fee reservation could leave 'active' only by
-// SUCCEEDING. Settlement consumes it, and Tron's expired-unsent exit releases it
-// but is Tron-only and unportable, because its proof reads an expiration from
-// inside the signed bytes and an EVM transaction has none.
-//
-// So a leg that could never be prepared held its reservation forever. That is not
-// merely a stuck row. An active hold feeds the customer's available-balance
-// projection and the outbound solvency gate, so the balance stays understated and
-// the headroom stays consumed. Worse, active_evm_address_lanes unions active sweep
-// reservations and validate_new_evm_sweep_fee_reservation refuses a new
-// reservation whenever that view names the address — so the ADDRESS became
-// unsweepable for every asset, deferred with ErrAddressLaneBusy on every tick,
-// forever, which looks exactly like ordinary contention.
-//
-// # How a leg becomes unpreparable
-//
-// The reachable case needs no clawback token and no reorg. A two-leg ERC-20 plan's
-// token leg cannot be claimed until its gas top-up has CONFIRMED, and preparation
-// then re-checks the plan's pinned ConfirmationPolicyID, ConfirmationPolicyVersion
-// and CheckpointVersion against a fresh observation
-// (validateDependentTokenLegEvidence). An operator bumping the confirmation policy
-// inside that multi-minute window invalidates every FUTURE observation too, so the
-// leg burns its preparation attempts and stops being claimable, with the
-// treasury's gas already delivered into the deposit wallet and spent.
-//
-// # Why releasing the hold is not a loss
-//
-// A hold is a reservation, not the money: available balance is
-// posted_balance - held_balance. What the settled top-up really spent is its
-// network-fee posting, tied to this hold by an immutable evm_sweep_fee_settlements
-// row, and releasing the reservation touches neither. It credits the project for
-// nothing it did not still have — the same reasoning the Tron exit records for its
-// own two-leg case.
-//
-// # Why the item is skipped rather than cancelled
-//
-// Skipping reopens the address lane, so the next round re-enrols the same wallet
-// and plans afresh against today's policy — and because the top-up already funded
-// the address, that plan needs no second top-up. The recovery is the ordinary lane
-// rather than an operator, which is what "terminalize safely and re-plan" has to
-// mean if the money is to move at all.
-//
-// # Why the wedged state is 'signing', not 'queued'
-//
-// ClaimPreparation moves an execution to 'signing' when it claims it, and a failed
-// PrepareSignedAttempt leaves it there with its lease released. Its own reclaim arm
-// takes it back once the lease expires and it is provably unsigned, burning one
-// attempt each time — so the terminal wedge is 'signing' at the attempt ceiling.
-// protect_evm_sweep_leg_execution permits 'signing' -> 'operator_attention' and
-// REFUSES 'signing' -> 'failed', which is also the better outcome: a human should
-// know the treasury spent gas on a sweep that then could not proceed.
-//
-// The unsigned clauses in the selector are copied from that reclaim arm on purpose.
-// Anything committed is a different problem with a different exit, and
-// terminalising it here would abandon real signed bytes.
-//
-// # The order is forced
-//
-// Migration 112 gates the item's transition on its execution ALREADY being failed
-// with the pinned code, so the execution goes first. The parent and reservation
-// barriers are deferred and see only the final state.
-//
-//  1. execution   -> operator_attention, with the pinned attention code and lease
-//     columns NULLed
-//  2. item        -> skipped, with the pinned skip reason
-//  3. reservation -> released, with the pinned release reason
+// prepared (attempts exhausted, provably unsigned) a terminal state and
+// releases its fee hold. Left active, the hold understates the project's
+// balance and keeps the address in active_evm_address_lanes, so every asset on
+// it defers with ErrAddressLaneBusy forever, indistinguishable from contention.
+// Releasing loses nothing: a settled top-up's spend is its own fee posting,
+// tied to the hold by an immutable evm_sweep_fee_settlements row. The item is
+// skipped, not cancelled, so the next round re-plans the already-funded address.
+// The item trigger admits the skip only beside an execution already in
+// 'operator_attention' with this code, which forces the write order below.
 func TerminaliseExhaustedPreparation(
 	ctx context.Context,
 	db *gorm.DB,
@@ -121,12 +56,9 @@ func TerminaliseExhaustedPreparation(
 		}
 		executionID = candidate.ExecutionID
 
-		// 1. The execution. All three lease columns must go NULL in the same
-		// statement — ck_evm_sweep_leg_executions_lease requires that for any
-		// status other than 'signing'. attempt_count, last_attempt_at and the
-		// fencing token are deliberately NOT touched: the lifecycle guard forbids
-		// moving them on a status change, and they are the evidence of how many
-		// times this leg was worked, which is the whole justification for the exit.
+		// 1. The execution. ck_evm_sweep_leg_executions_lease requires all three
+		// lease columns NULL off 'signing'; the fence, attempt count and last
+		// attempt time must not move on a status change.
 		result := tx.Exec(`
 			UPDATE evm_sweep_leg_executions
 			   SET status = 'operator_attention',
@@ -160,8 +92,7 @@ func TerminaliseExhaustedPreparation(
 			return ErrExecutionConflict
 		}
 
-		// 3. The hold. This is the money coming back, and the reason code is what
-		// ties it to the proof above.
+		// 3. The hold: the money comes back, traceable by the reason code.
 		result = tx.Exec(`
 			UPDATE evm_sweep_fee_reservations
 			   SET status = 'released',
@@ -193,14 +124,10 @@ type exhaustedPreparationCandidate struct {
 	FeeReservationID uuid.UUID `gorm:"column:fee_reservation_id"`
 }
 
-// claimExhaustedPreparationCandidate finds one leg execution that has spent its
-// preparation budget and can never be claimed again, and locks it.
-//
-// It selects only rows the trigger will accept, for the practical reason the
-// expired-unsent selector gives: the trigger REFUSES a bad exit, but a worker that
-// offered one would spin on a row it can never terminalise. The trigger remains
-// the authority — if the two disagree the write fails and nothing is released,
-// which is the safe direction.
+// claimExhaustedPreparationCandidate locks one leg execution that has spent
+// its preparation budget. It selects only rows the trigger will accept, since a
+// worker offering a refused exit would spin on it; the trigger stays the
+// authority and a disagreement releases nothing.
 func claimExhaustedPreparationCandidate(
 	tx *gorm.DB,
 	blockchainIDs []uuid.UUID,
@@ -227,17 +154,10 @@ func claimExhaustedPreparationCandidate(
 	return candidate, nil
 }
 
-// exhaustedPreparationCandidateSQL is the selector, hoisted so a test can read the
-// exact predicate the store issues.
-//
-// "Nothing eligible" is this exit's ordinary answer, so a wrong join here reads as
-// a healthy lane with no wedged holds while every wedged hold sits active forever.
-// That is why the predicate is worth stating once and asserting against.
-//
-// The last clause is the narrowing the Tron exit also applies: fire only when every
-// OTHER leg on this hold has already settled, so the exhausted leg is the last one
-// and nothing still in flight is being terminalised around it. For the case this
-// exists for — a token leg whose gas top-up settled — that is exactly true.
+// exhaustedPreparationCandidateSQL is the selector, hoisted so a test can read
+// it: "nothing eligible" is this exit's ordinary answer, so a wrong join reads
+// as a healthy lane. The last clause fires only when every other leg on the
+// hold has settled, so nothing in flight is terminalised around.
 func exhaustedPreparationCandidateSQL() string {
 	return `
 		SELECT execution.id AS execution_id,

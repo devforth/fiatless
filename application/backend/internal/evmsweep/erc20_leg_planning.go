@@ -30,8 +30,7 @@ var (
 	ErrERC20PlanNode = errors.New("EVM ERC-20 sweep planning node identity is invalid")
 )
 
-// ERC20PlanningRPC is read-only and deliberately excludes pending nonce,
-// signing, keys, holds, tasks, and send.
+// ERC20PlanningRPC is read-only: no pending nonce, signing, keys, holds, or send.
 type ERC20PlanningRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	CanonicalHeaderAtHash(context.Context, common.Hash, int64) (int64, *big.Int, error)
@@ -352,9 +351,8 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	// The token standard must be this FAMILY's token standard, not a fixed
-	// constant: ERC-20 on Tron would encode an EVM contract call for a chain
-	// that cannot execute it, and TRC-20 on an EVM network the reverse.
+	// The token standard must be this family's, not a constant: ERC-20 on Tron
+	// would encode a call the chain cannot execute.
 	if digest != session.SweepPolicyDigest ||
 		authority.Standard != tokenStandardFor(profile) || authority.Decimals == nil {
 		return erc20PlanClaim{}, nil, ErrPolicyUnavailable
@@ -367,11 +365,8 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	// The replay fence the authority implies must be the one the item's
-	// observation recorded. Off EIP-155 both are zero, and the pairing that
-	// makes that safe -- a zero fence exactly when the network is not EIP-155 --
-	// is enforced in the schema by assert_sweep_chain_identity_pairing rather
-	// than being assumed here.
+	// The fence the authority implies must be the one the observation recorded;
+	// off EIP-155 both are zero, paired by assert_sweep_chain_identity_pairing.
 	authorityChainID, err := profile.chainIDFrom(authority.Reference)
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
@@ -509,18 +504,13 @@ func lockERC20PlanItem(
 	if result.Error != nil {
 		return erc20PlanItem{}, fmt.Errorf("lock ERC-20 sweep planning item: %w", result.Error)
 	}
-	// The EIP-155 fence is derived here rather than cast in SQL: `reference::bigint`
-	// raises 22P02 on a Tron reference, aborting the whole transaction with a
-	// malformed-input error that names neither the chain nor the query. Zero off
-	// EIP-155, which is what the schema stores there.
+	// Derived in Go: `reference::bigint` raises 22P02 on a non-numeric
+	// reference and aborts the transaction. Zero off EIP-155.
 	item.ChainID, err = profile.chainIDFrom(item.Reference)
 	if err != nil {
 		return erc20PlanItem{}, err
 	}
-	// Both addresses and the asset key are checked against the ITEM'S OWN family.
-	// This block previously demanded a positive EIP-155 chain id, two lowercase
-	// 0x addresses and an "evm:erc20:" key -- four gates a Tron item fails, all
-	// of which returned ErrNoERC20PlanItem, which reads as "nothing to do".
+	// Both addresses and the asset key are checked against the item's own family.
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		item.TokenChainAssetID == uuid.Nil || item.NativeChainAssetID == uuid.Nil ||
 		item.TokenChainAssetID == item.NativeChainAssetID ||
@@ -1036,9 +1026,8 @@ func validERC20Plan(
 		plan.NativeChainAssetID != claim.Item.NativeChainAssetID ||
 		plan.TokenContractAddress != claim.Item.TokenContractAddress ||
 		plan.SourceAddress != claim.Item.SourceAddress ||
-		// The session's treasury is already in canonical stored form: QueueSession
-		// writes it through the profile. Re-folding it here was idempotent on EVM
-		// and corrupted a base58check address into a string no arm can match.
+		// The session's treasury is already in canonical stored form; re-folding
+		// corrupts a base58check address.
 		plan.TreasuryAddress != claim.Session.TreasuryAddress ||
 		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
 		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||

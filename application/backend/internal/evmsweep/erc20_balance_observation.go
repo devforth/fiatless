@@ -38,12 +38,9 @@ type ERC20BalanceRPC interface {
 	) (*big.Int, error)
 }
 
-// ERC20ObservationNetwork binds one admitted network to one read-only node.
-// The token contract remains database-owned and cannot be supplied by callers.
-//
-// It is an alias of sweepChainIDObservationNetwork, the shape shared with
-// NativeObservationNetwork; see that type for why the two collapse and Tron,
-// Solana and XRPL do not.
+// ERC20ObservationNetwork binds one admitted network to one read-only node; the
+// token contract stays database-owned. It is an alias of
+// sweepChainIDObservationNetwork, shared with NativeObservationNetwork.
 type ERC20ObservationNetwork = sweepChainIDObservationNetwork[ERC20BalanceRPC]
 
 func NewERC20ObservationNetwork(
@@ -465,16 +462,13 @@ func lockERC20ObservationItem(
 	if result.Error != nil {
 		return erc20ObservationItem{}, fmt.Errorf("lock ERC-20 sweep observation item: %w", result.Error)
 	}
-	// The EIP-155 fence is derived here rather than cast in SQL: `reference::bigint`
-	// raises 22P02 on a Tron reference, aborting the whole transaction with a
-	// malformed-input error that names neither the chain nor the query. Zero off
-	// EIP-155, which is what the schema stores there.
+	// Derived in Go: `reference::bigint` raises 22P02 on a non-numeric
+	// reference and aborts the transaction. Zero off EIP-155.
 	item.ChainID, err = profile.chainIDFrom(item.Reference)
 	if err != nil {
 		return erc20ObservationItem{}, err
 	}
-	// Family-aware, for the same reason as the planning twin above: the four EVM
-	// literals that stood here refused every Tron item as "no eligible item".
+	// Checked against the item's own family.
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		item.TokenChainAssetID == uuid.Nil || item.NativeChainAssetID == uuid.Nil ||
 		item.TokenChainAssetID == item.NativeChainAssetID ||
@@ -507,14 +501,9 @@ func loadConfirmedSweepAtomic(
 	decimals int,
 	includeFee bool,
 ) (*big.Int, error) {
-	// Family-aware for exactly the reason loadConfirmedNativeAtomic is: an
-	// unconditional lower() on the column, compared against an unfolded
-	// base58check parameter, matches ZERO rows and returns 0 -- which reads as
-	// "this wallet holds nothing" and durably skips a funded one.
-	//
-	// This twin is worse than the native one, because it is called for BOTH the
-	// token and the native balance of a TRC-20 item, so a single fold zeroes the
-	// sweep amount and the gas ceiling together.
+	// Family-aware for the reason loadConfirmedNativeAtomic is: a one-sided
+	// fold matches zero rows and durably skips a funded wallet, here for both
+	// the token amount and the gas ceiling.
 	profile, _, err := readNetworkProfile(tx, blockchainID)
 	if err != nil {
 		return nil, err

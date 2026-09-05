@@ -13,27 +13,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// Node is the network boundary one withdrawal cycle needs. It is deliberately
-// small: everything else about the send is already decided and signed.
+// Node is the network boundary one withdrawal cycle needs.
 type Node interface {
 	// NowBlock supplies the reference block a signing commits to.
 	NowBlock(context.Context) (*api.BlockExtention, error)
-	// BroadcastRaw sends exact signed bytes. It must report accepted only when
-	// a node acknowledged the transaction, and must return an error rather than
-	// a rejection when the outcome is unknown.
+	// BroadcastRaw sends exact signed bytes: accepted only when a node
+	// acknowledged, and an error rather than a rejection when the outcome is unknown.
 	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
 }
 
-// WorkerConfig bounds one worker. Every value is validated at construction, so
-// a misconfigured deployment fails at startup rather than mid-withdrawal.
+// WorkerConfig bounds one worker; every value is validated at construction.
 type WorkerConfig struct {
 	Owner      string
 	NetworkIDs []uuid.UUID
 	// LeaseDuration must outlive one signing and send cycle.
 	LeaseDuration time.Duration
 	// ExpirationWindow is how long a signed transaction may remain includable.
-	// Shorter means a failed send is proven dead sooner; longer tolerates more
-	// network delay before a transaction is wasted.
 	ExpirationWindow time.Duration
 	// MaximumFeeSun is held against the project's native balance for one send.
 	MaximumFeeSun *big.Int
@@ -71,9 +66,8 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 			"%w: expiration window must be positive and at most %s",
 			ErrInvalidWorker, maxExpirationWindow)
 	}
-	// A signed transaction that outlives its own lease could be re-signed by
-	// another worker while the first is still includable, which is exactly the
-	// double send this lane exists to prevent.
+	// A transaction outliving its lease could be re-signed by another worker
+	// while still includable.
 	if config.ExpirationWindow >= config.LeaseDuration {
 		return nil, fmt.Errorf(
 			"%w: expiration window must be shorter than the lease duration",
@@ -82,11 +76,9 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }
 
-// ProcessNext claims one withdrawal, signs it, and sends it. It returns nil
-// when there is nothing to do.
-//
-// An unknown send outcome is left unresolved on purpose. Deciding it here would
-// mean guessing; the expiry sweep below decides it later with proof.
+// ProcessNext claims one withdrawal, signs it, and sends it; nil when there is
+// nothing to do. An unknown send outcome is left for the expiry proof, which
+// decides it with evidence.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -100,9 +92,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	// From here until the intent is written, every failure must give the claim
-	// back. Claim moved the row to `signing`, which only Broadcast, adoption or
-	// the expiry proof ever leave — and the last two need an intent to find.
+	// Until the intent is written every failure must give the claim back: only
+	// Broadcast, adoption or the expiry proof leave `signing`, and the last two
+	// need an intent to find.
 	block, err := w.node.NowBlock(ctx)
 	if err != nil {
 		return errors.Join(
@@ -130,8 +122,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		func(sendCtx context.Context, wire []byte) (SendOutcome, string, error) {
 			accepted, providerReference, sendErr := w.node.BroadcastRaw(sendCtx, wire)
 			if sendErr != nil {
-				// Unknown, not failed. Claiming rejection here would let a
-				// second transaction be signed while this one may still land.
+				// Unknown, not failed: a rejection here would admit a second signing.
 				return SendAmbiguous, providerReference, sendErr
 			}
 			if accepted {
@@ -142,14 +133,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// release returns a claim to the queue.
-//
-// It cannot be left to RecoverExpired: both of its endings start from
-// tron_transaction_intents, and a claim that failed before an intent was written
-// has no row there. Claim matches only `queued`, the reaper only `queued`, and
-// migration 8 refuses a `signing` lease to any other worker — so without this
-// the withdrawal sat in `signing` with an expired lease, invisible to every
-// loop, until someone ran SQL by hand.
+// release returns a claim to the queue. RecoverExpired cannot: both its
+// endings start from tron_transaction_intents, and a claim that failed before
+// an intent was written has no row there, while Claim and the reaper match
+// only `queued`.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
@@ -157,22 +144,12 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	return nil
 }
 
-// RecoverExpired resolves one withdrawal left in signing by a send whose outcome
-// was never learned. Both endings live here because the evidence is the same
-// lookup: either the signed hash is on chain, in which case the send happened
-// after all and is adopted onto the settlement path, or the window has closed
-// with the hash absent, which proves it never happened and releases the holds so
-// it can be signed again. It returns nil when there is nothing to resolve.
-//
-// Adoption runs first. A transaction that reached the chain is never a candidate
-// for the expiry proof, so the two can never both apply to one withdrawal, but
-// leaving the money frozen is the worse mistake of the two and is the one this
-// order rules out.
-//
-// This must not run ahead of the scanner: both endings read what the scanner
-// recorded, and a lagging scanner has not yet had the chance to record anything.
-// ErrStillLive is therefore not an error — it means neither ending is provable
-// yet, and the next cycle will look again.
+// RecoverExpired resolves one withdrawal left in signing by a send whose
+// outcome was never learned: the signed hash is on chain and is adopted, or
+// the window closed with the hash absent and the holds are released. Adoption
+// runs first because frozen money is the worse mistake. Both endings read
+// what the scanner recorded, so ErrStillLive means neither is provable yet,
+// not a fault.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -189,13 +166,9 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	return err
 }
 
-// ReferenceBlockOf validates a node block into the reference a signature commits
-// to.
-//
-// Exported because the SWEEP lane needs the identical validation: a 32-byte block
-// id and a non-negative height are what bind signed bytes to a fork, and a second
-// copy of those two checks would be a second place for them to drift. The sweep
-// path is internal/evmsweep/tron_signing.go.
+// ReferenceBlockOf validates a node block into the reference a signature
+// commits to. Exported because the sweep lane
+// (internal/evmsweep/tron_signing.go) needs the identical validation.
 func ReferenceBlockOf(block *api.BlockExtention) (ReferenceBlock, error) {
 	if block == nil || block.BlockHeader == nil ||
 		block.BlockHeader.RawData == nil || len(block.Blockid) != 32 {

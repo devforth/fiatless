@@ -11,10 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// SendOutcome is what a node replied to one broadcast of the exact persisted
-// bytes. Ambiguous is not a failure: it means the outcome is unknown, and on
-// Tron an unknown outcome becomes knowable once the transaction's expiration
-// passes.
+// SendOutcome is what a node replied to one broadcast. Ambiguous is not a
+// failure: on Tron an unknown outcome becomes knowable once the expiration passes.
 type SendOutcome = outbound.SendOutcome
 
 const (
@@ -23,15 +21,10 @@ const (
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// Broadcast sends the exact persisted bytes and records the outcome against the
-// started attempt. The bytes are never re-derived: re-signing would produce a
-// different transaction that could be included alongside this one.
-//
-// A send whose transport fails after the request left this process is recorded
-// ambiguous rather than rejected. Calling it rejected would be a claim this
-// code cannot support, and acting on it would risk a second transfer. A send
-// that was not accepted leaves the withdrawal in `signing`, where only the
-// expiry proof may free it.
+// Broadcast sends the exact persisted bytes and records the outcome against
+// the started attempt. A transport failure after the request left is recorded
+// ambiguous, not rejected; a send that was not accepted leaves the withdrawal
+// in `signing`, where only the expiry proof may free it.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -58,29 +51,12 @@ type AdoptedTransaction struct {
 	TxHash                    string
 }
 
-// AdoptLandedTransaction moves a withdrawal whose send outcome was never learned
-// onto the settlement path, keyed on the exact hash that was signed.
-//
-// Broadcast leaves signing only on a clean acceptance. When the node's reply was
-// ambiguous the bytes may still have propagated, and if they did, nothing else
-// would ever notice: settlement considers only broadcast and confirming, and the
-// expiry proof below refuses to requeue a transaction that reached the chain. The
-// withdrawal would sit in signing with both holds active — money the project
-// cannot spend and a customer cannot receive — until a human moved it.
-//
-// The hash appearing in chain_transactions is the same evidence an acceptance
-// would have been, arriving late, so it produces the same write. It is not
-// evidence that any transaction landed but that THIS one did: an adoption keyed
-// on anything looser than the immutable intent hash would attach the withdrawal
-// to a transfer it did not make.
-//
-// Only the live signing episode is adopted. Its holds are the active ones and its
-// intent is the one settlement picks, so binding the two to the same fence is
-// what keeps the adopted hash and the settled hash from being different rows.
-//
-// A reverted transaction is not adopted. Migration 32 treats it as never having
-// reached the chain — it is what lets a re-signing be admitted — and adopting one
-// would park the withdrawal in broadcast, where no loop looks.
+// AdoptLandedTransaction moves a withdrawal whose send outcome was never
+// learned onto the settlement path, keyed on the exact hash that was signed;
+// otherwise an ambiguous send that propagated sits in signing with both holds
+// active, since settlement reads only broadcast and confirming. Only the live
+// signing episode is adopted. A reverted transaction is not: the intent
+// insert guard treats it as never having landed, which admits a re-signing.
 func (s *Store) AdoptLandedTransaction(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -141,8 +117,7 @@ func (s *Store) AdoptLandedTransaction(
 			return ErrNothingLanded
 		}
 
-		// The same write an accepted send performs, for the same reason: nothing
-		// may re-sign a withdrawal whose transaction is already on chain.
+		// The same write an accepted send performs: nothing may re-sign a landed transaction.
 		moved := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
@@ -179,19 +154,10 @@ type DeadTransaction struct {
 }
 
 // ResolveExpiredTransaction converts an unknown send outcome into a proven
-// non-send, which is the one thing Tron makes easier than EVM.
-//
-// EVM has to reconstruct whether a transaction landed by reading account nonce
-// state and reconciling node disagreement. Tron bakes an expiration into the
-// signed bytes: once it passes, no node will ever include that transaction. So
-// if the window has closed and no chain transaction carries its hash, the
-// transfer definitively did not happen, the holds can be released, and the
-// withdrawal can be signed again.
-//
-// Both conditions are required. Expiry alone is not enough — a transaction can
-// be included right up to its expiration, and the ledger may simply not have
-// scanned it yet — which is why this also requires the canonical absence and
-// why the caller must not run it ahead of the scanner.
+// non-send. Tron bakes the expiration into the signed bytes, so once it passes
+// no node will include the transaction; with no chain transaction carrying its
+// hash, the holds can be released and the withdrawal re-signed. Both
+// conditions are required, and the caller must not run it ahead of the scanner.
 func (s *Store) ResolveExpiredTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -200,19 +166,11 @@ func (s *Store) ResolveExpiredTransaction(
 	return s.resolveDead(ctx, &lease, nil, retryDelay)
 }
 
-// RecoverNext resolves one withdrawal anywhere on these networks whose signed
-// transaction can no longer be included, without needing to hold its lease.
-//
-// It does not take the lease over, because the durable state will not allow it:
-// while a withdrawal is in signing, its lease owner, acquisition time and fence
-// are immutable. That rule is what makes a signed transaction belong to exactly
-// one signing episode, so recovery works differently — it proves the transaction
-// is dead and moves the withdrawal out of signing in a single transaction, under
-// the lease that is already there.
-//
-// Exclusivity comes from that transaction, not from ownership. Two recovery
-// replicas racing the same withdrawal serialize on the row lock, and the loser
-// finds nothing left in signing to resolve.
+// RecoverNext resolves one withdrawal on these networks whose signed
+// transaction can no longer be included, without holding its lease:
+// protect_withdrawal_lease_fence pins the lease while in signing, so recovery
+// proves the transaction dead and moves the row in one transaction under the
+// lease already there. Racing replicas serialize on the row lock.
 func (s *Store) RecoverNext(
 	ctx context.Context,
 	owner string,
@@ -232,9 +190,8 @@ type recoveryScope struct {
 	networkIDs []uuid.UUID
 }
 
-// resolveDead is the single implementation of the proof and the money it
-// releases. Either the caller holds the lease and names the withdrawal, or the
-// recovery loop scans a set of networks — the evidence required is identical.
+// resolveDead is the single implementation of the proof; only the candidate
+// selector differs.
 func (s *Store) resolveDead(
 	ctx context.Context,
 	lease *Lease,
@@ -246,9 +203,6 @@ func (s *Store) resolveDead(
 		return DeadTransaction{}, ErrInvalidStore
 	}
 
-	// The two selectors differ only in how the candidate is chosen. Everything
-	// after — expiry passed, nothing in flight, nothing on chain — is the proof,
-	// and it is the same either way.
 	var (
 		selector  string
 		arguments []any
@@ -278,23 +232,14 @@ func (s *Store) resolveDead(
 			Fence        int64     `gorm:"column:lease_fencing_token"`
 			Exhausted    bool      `gorm:"column:exhausted"`
 		}
-		// One statement carries the whole proof: the window has closed, nothing
-		// is in flight, and no chain transaction carries this hash.
-		//
 		// Three row kinds qualify. A `signing` row is a rejected or unanswered
-		// send. A `broadcast` row is an ACCEPTED send the network then dropped
-		// — forwarded by the node, never included, expired — which nothing else
-		// ever looked at again: settlement needs a confirmed chain transaction
-		// and Claim reads only `queued`, so both holds stayed active forever. A
-		// `queued` row is looked at only once its attempts are spent: the
-		// generic reaper refuses every withdrawal with a signed intent, so an
-		// exhausted row whose last episode was recovered back to the queue
-		// would otherwise sit there, terminal to nobody. And the last predicate
-		// is the schema's, not the chain's: migration 8 admits broadcast ->
-		// queued only on the XRPL absence proof, so a dropped send with attempts
-		// left is not offered a transition that would be refused on every cycle;
-		// it stays parked, holds intact, until the schema learns the Tron proof
-		// (pinned by TestADroppedTronSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue).
+		// send. A `broadcast` row is an accepted send the network dropped, which
+		// nothing else looks at again. A `queued` row counts only once its
+		// attempts are spent, since the generic reaper refuses every withdrawal
+		// with a signed intent. The last predicate is the schema's: the
+		// lifecycle trigger admits broadcast -> queued only via
+		// xrpl_signed_send_is_provably_absent, so a dropped send with attempts
+		// left stays parked, holds intact.
 		result := tx.Raw(`
 			SELECT tron_intent.withdrawal_id,
 			       tron_intent.signed_transaction_intent_id AS intent_id,
@@ -358,8 +303,7 @@ func (s *Store) resolveDead(
 			return outbound.FailExhausted(tx, row.WithdrawalID, row.Fence, actor)
 		}
 
-		// Releasing the holds is safe only because of the proof above: the
-		// money never left, so the reservation should never have consumed it.
+		// Safe only on the proof above: the money never left.
 		released := tx.Exec(`
 			UPDATE withdrawal_reservations
 			   SET status = 'released',

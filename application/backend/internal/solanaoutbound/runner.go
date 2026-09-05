@@ -18,9 +18,8 @@ type Node interface {
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
-	// DestinationAccountRent is what funding the destination's associated token
-	// account costs, and zero when it already exists. Only an SPL withdrawal
-	// asks.
+	// DestinationAccountRent is what funding the destination's token account
+	// costs, zero when it exists. Only an SPL withdrawal asks.
 	DestinationAccountRent(ctx context.Context, owner, mint string) (int64, error)
 }
 
@@ -72,19 +71,14 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	// Asked BEFORE the blockhash, because it is the slow question and the
-	// blockhash is the perishable one. Taking a window first and then spending
-	// part of its 150 blocks on an account lookup shortens the only budget the
-	// send actually has.
+	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
 	var rent int64
 	if execution.Mint != "" {
 		rent, err = w.node.DestinationAccountRent(
 			ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
-			// Two different situations, and an operator has to be able to tell
-			// them apart from the withdrawal row alone: the node could not be
-			// asked, which will pass, and the account is not one this lane may
-			// transfer into, which will not.
+			// An operator must tell the two apart from the row: the node could
+			// not be asked (will pass) versus the account is unusable (will not).
 			code := "destination_token_account_unknown"
 			if errors.Is(err, ErrDestinationAccountUnusable) {
 				code = "destination_token_account_unusable"
@@ -116,11 +110,8 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 }
 
 // RecoverExpired resolves one signed withdrawal that never reached `broadcast`.
-//
-// Adoption is tried first, and the order is the point: a transaction that landed
-// is resolved by its own hash, which is definitive, while the expiry path below
-// resolves the opposite case from an absence. Asking the definitive question
-// first means a landed transaction never depends on a timeout.
+// Adoption runs first: a landed transaction is resolved by its own hash and
+// never depends on a timeout.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -132,8 +123,7 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if !errors.Is(err, ErrStillLive) {
 		return err
 	}
-	// The height comes from the node, never from a stored value: the whole proof
-	// rests on it, and a stale one would call a live transaction dead.
+	// From the node, never stored: a stale height would call a live transaction dead.
 	height, err := w.node.BlockHeight(ctx)
 	if err != nil {
 		return fmt.Errorf("read the Solana block height: %w", err)
@@ -157,12 +147,9 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	return err
 }
 
-// ingestionHorizon states the scanner's slot watermark in block heights, which
-// is the counter an expiry is written in.
-//
-// The two reads are ordered: the slot is taken from the database first and the
-// node is asked about THAT slot. Reading the node first would measure a height
-// the scanner may not have reached.
+// ingestionHorizon states the scanner's slot watermark as a block height. The
+// slot is read first and the node asked about that slot; the other order
+// would measure a height the scanner may not have reached.
 func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error) {
 	slot, err := w.store.IngestedSlot(ctx, w.config.NetworkIDs)
 	if err != nil {
@@ -176,15 +163,9 @@ func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error)
 	return IngestionHorizon{Slot: slot, BlockHeight: height}, nil
 }
 
-// release returns a claim to the queue.
-//
-// # Why this cannot be left to RecoverExpired
-//
-// Recovery joins solana_transaction_intents: it resolves a withdrawal by proving
-// every intent's blockhash has aged out. A claim that failed BEFORE an intent was
-// written has no such row, so recovery cannot see it and Claim only matches
-// `queued` — the withdrawal would sit in `signing` forever, holding its
-// reservations, with nothing scheduled that could ever free it.
+// release returns a claim to the queue. RecoverExpired cannot: it joins
+// solana_transaction_intents, and a claim that failed before an intent was
+// written has no row there, while Claim only matches `queued`.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
@@ -193,10 +174,9 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction. It refuses while THIS claim has an intent:
-// requeueing then would let a second signing take a fresh blockhash while the
-// first is still includable — exactly the double-pay this chain has no nonce to
-// prevent — and that case belongs to RecoverExpired's proof.
+// produced no transaction. It refuses while this claim has an intent: a second
+// signing could then take a fresh blockhash while the first is still
+// includable, and that case belongs to RecoverExpired's proof.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {

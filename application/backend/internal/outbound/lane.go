@@ -1,13 +1,9 @@
-// Package outbound is the one withdrawal lane core.
-//
-// The claim, the ledger holds and the signed evidence a signing records, the
-// broadcast record, the hash-keyed settlement and the recovery endings are the
-// same statements on every chain that signs one transaction per withdrawal;
-// they lived as four copies that had already drifted from each other. What
-// differs by right — the sidecar intent table and its guard, signing, the
-// classification of a node's answer, the proof that a signed transaction can
-// no longer land, XRPL's sequence allocation, Bitcoin's coin reservation —
-// stays in the chain packages, which hand it in through the callbacks here.
+// Package outbound is the one withdrawal lane core: the claim, the ledger
+// holds and signed evidence, the broadcast record, hash-keyed settlement and
+// the recovery endings shared by every chain that signs one transaction per
+// withdrawal. What differs by chain (the sidecar intent table and its guard,
+// signing, classifying a node's answer, the proof a signed transaction cannot
+// land, XRPL's sequence, Bitcoin's coins) comes in through callbacks.
 package outbound
 
 import (
@@ -28,14 +24,12 @@ var (
 	ErrStateConflict   = errors.New("outbound state changed underneath the worker")
 	ErrNothingToSettle = errors.New("no withdrawal is ready to settle")
 	// ErrClaimSigned is ReleaseUnsignedClaim's refusal: this claim's signing
-	// committed, so a transaction may be includable and the chain's own proof
-	// of absence — not a release — owns the row from here.
+	// committed, so the chain's proof of absence owns the row.
 	ErrClaimSigned = errors.New("the claim's signing committed; recovery owns the withdrawal")
 )
 
 // SendOutcome is what a broadcast attempt established. Ambiguous is not a
-// failure: the outcome is unknown, and which chain-specific evidence makes it
-// knowable is the lane's business.
+// failure: the outcome is unknown until chain-specific evidence resolves it.
 type SendOutcome string
 
 const (
@@ -65,8 +59,7 @@ type Lane struct {
 	Namespace string
 	// Protocol is signed_transaction_intents.protocol.
 	Protocol string
-	// Serializer names the exact byte encoding of a signed intent, recorded so
-	// a rebroadcast can prove it sends the bytes a signer produced.
+	// Serializer names the byte encoding of a signed intent.
 	Serializer string
 }
 

@@ -30,15 +30,8 @@ var (
 	ErrReservationConflict = errors.New(
 		"EVM sweep fee reservation conflicts with persisted evidence",
 	)
-	// ErrInvalidReservationNetwork reports that a native-plan reservation was
-	// asked to run against a network that fails its own chain's admission
-	// check (a nil node, an unrecognised provider, a reference or policy
-	// digest that does not match the chain's shape). Before this sentinel
-	// existed, each chain's entrypoint refused inline and returned a plain,
-	// unidentified error alongside found=false -- indistinguishable, to a
-	// caller using errors.Is, from any other failure folded into the same
-	// guard clause. Declared beside ErrReservationConflict so a refused
-	// network has one identity a caller can match on.
+	// ErrInvalidReservationNetwork reports a native-plan reservation asked to
+	// run against a network that fails its chain's admission check.
 	ErrInvalidReservationNetwork = errors.New(
 		"EVM sweep native reservation network is invalid",
 	)
@@ -373,17 +366,9 @@ func (s *Store) ReserveLatestERC20Plan(
 }
 
 // nativePlanClaimant is satisfied by every claim a native-plan reservation
-// prepares under lock, and projects it to the base evidence the shared
-// freshness checks below were written against.
-//
-// nativePlanClaim (Tron and Solana's prepareNativePlan) satisfies it
-// trivially. xrplPlanClaim (XRPL's prepareXRPLNativePlan) widens the claim
-// with the account-reserve evidence validXRPLNativePlan needs and satisfies
-// it by projecting back to the embedded nativePlanClaim -- Go does not
-// convert a wider struct to an embedded field's type on its own, so without
-// this the generic body below could not call nativePlanQuoteFreshness or
-// revalidateNativeReservationFreshness, both of which take a concrete
-// nativePlanClaim.
+// prepares under lock. xrplPlanClaim widens nativePlanClaim with
+// account-reserve evidence and projects back to it, since Go will not convert
+// a wider struct to an embedded field's type on its own.
 type nativePlanClaimant interface {
 	baseNativePlanClaim() nativePlanClaim
 }
@@ -397,21 +382,12 @@ type nativePlanPreparer[C nativePlanClaimant] func(
 	tx *gorm.DB, itemID, observationID uuid.UUID, update bool,
 ) (C, *models.EVMSweepNativePlan, error)
 
-// reserveLatestNativePlan is the durable body ReserveLatestTronNativePlan,
-// ReserveLatestSolanaNativePlan and ReserveLatestXRPLNativePlan share: the
-// same replay loader, the same session lock, the same address-lane mutex,
-// the same account lock, the same freshness revalidation and the same
-// insert that ReserveLatestNativePlan (the EVM path, above -- not folded in
-// here, since EVM's claim, planner and validator already differ from these
-// three in the same shape Task 7 has yet to resolve) also uses.
-//
-// A chain contributes four functions: is this network admitted, how is a
-// plan quoted, how is a fresh claim prepared under lock, and how is a
-// persisted plan validated against it. Each closure already has its
-// network bound in by ReserveLatestTronNativePlan and its two twins, so
-// this function never needs to know which chain's network struct produced
-// it -- only C, the shape of the claim prepare hands back, varies, and only
-// because XRPL's reserve rule needs evidence Tron and Solana do not.
+// reserveLatestNativePlan is the durable body the Tron, Solana and XRPL native
+// reservations share: replay loader, session lock, address-lane mutex, account
+// lock, freshness revalidation and insert. A chain contributes four closures:
+// network admission, plan quoting, lock-scoped claim preparation, and
+// validation of the persisted plan against that claim; only C, the claim
+// shape, varies. The EVM path (ReserveLatestNativePlan) is not folded in.
 func reserveLatestNativePlan[C nativePlanClaimant](
 	s *Store,
 	ctx context.Context,
@@ -442,9 +418,8 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 
 	plan, _, err := buildPlan(ctx, request.ItemID, request.ObservationID)
 	if err != nil {
-		// The plan may have committed and the error arrived afterwards. Look for
-		// the reservation before reporting a failure: reporting one that already
-		// succeeded would strand the hold.
+		// The plan may have committed before the error; report a reservation
+		// that already succeeded rather than stranding the hold.
 		if reservation, found, replayErr := s.findNativeReservation(
 			ctx, request, blockchainID, 0,
 		); replayErr != nil || found {
@@ -501,29 +476,9 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if err != nil {
 			return err
 		}
-		// The address-lane mutex. acquire_evm_address_lane_lock did not always
-		// admit these three families -- each addition is a separate migration,
-		// verified against application/backend/migrations at tag
-		// legacy-migration-baseline-v0:
-		//   - Migration 37 made the function family-aware for Tron: before it,
-		//     the function hard-refused any address that was not
-		//     `^0x[0-9a-f]{40}$` AND required `checked_address = lower(checked_address)`,
-		//     and a Tron address is mixed-case base58check, so it failed BOTH
-		//     tests -- no Tron sweep could take the lock at all, and the failure
-		//     looked like a policy refusal, not a missing mutex.
-		//   - Migration 86 added the "solana" arm: before it, every Solana
-		//     reservation aborted with 23514 'address lane does not support
-		//     namespace solana'.
-		//   - Migration 102 added the "xrpl" arm the same way: before it, every
-		//     XRPL reservation aborted with 23514 'address lane does not support
-		//     namespace xrpl'.
-		// Each per-chain reservation entrypoint carried its own copy of this
-		// comment before Task 6 collapsed Tron, Solana and XRPL onto this shared
-		// body; it is consolidated here because the three call sites no longer
-		// exist. This repo has a standing hazard on this exact function: the
-		// advisory-lock KEY must never change in a migration that adds a family,
-		// because a changed key splits the mutex across a rolling deploy,
-		// silently.
+		// The address-lane mutex. acquire_evm_address_lane_lock is family-aware;
+		// its advisory-lock key must never change in a migration that adds a
+		// family, because a changed key splits the mutex across a rolling deploy.
 		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
 			return err
 		}
@@ -555,9 +510,8 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
 			return ErrReservationConflict
 		}
-		// Freshness is revalidated a second time, after the write. The quote was
-		// taken before any of these locks existed, so the only moment its age is
-		// authoritative is the moment the transaction is about to commit.
+		// Revalidated again after the write: the quote predates every lock, so
+		// its age is only authoritative at commit.
 		if err := revalidateNativeReservationFreshness(tx, &base, *persisted); err != nil {
 			return err
 		}
@@ -567,17 +521,10 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 	return reserved, replayed, normalizeReservationError(err)
 }
 
-// reserveLatestERC20Plan is the durable body ReserveLatestTronTRC20Plan and
-// ReserveLatestSolanaSPLPlan share -- the token twin of reserveLatestNativePlan:
-// the same replay loader, the same session lock, the same address-lane mutex
-// over EVERY leg's source (the treasury and the deposit address on a two-leg
-// TRC-20 plan, the deposit address alone on a one-leg SPL plan), the same
-// account lock, the same freshness revalidation and the same insert.
-//
-// A chain contributes three closures: is this network admitted, how are the
-// legs planned, and how is a persisted plan validated against its claim. The
-// hold is always denominated in the NATIVE asset, because fees (and rent) are
-// paid in it whichever token is being swept.
+// reserveLatestERC20Plan is the token twin of reserveLatestNativePlan, shared
+// by the TRC-20 and SPL reservations. The lane mutex covers every leg's source
+// (the treasury too on a two-leg TRC-20 plan). The hold is always in the native
+// asset, because fees and rent are paid in it whichever token is swept.
 func reserveLatestERC20Plan(
 	s *Store,
 	ctx context.Context,
@@ -763,13 +710,9 @@ func validERC20ReservationNetwork(network ERC20PlanningNetwork) bool {
 		validObservationProvider(network.provider) && err == nil && network.policyDigest == digest
 }
 
-// findNativeReservation takes the network's identity as two values rather than
-// the network struct, so the Tron reservation path can share it.
-//
-// replayFence is the EIP-155 chain id, or 0 off EIP-155 — the same convention
-// the plan column uses since migration 34 made it nullable. It is compared with
-// sameReplayFence, which treats 0 and SQL NULL as the same absence and refuses
-// a stored 0.
+// findNativeReservation takes the network identity as two values so the
+// account-model paths can share it. replayFence is the EIP-155 chain id, or 0
+// off EIP-155; sameReplayFence treats 0 and SQL NULL as the same absence.
 func (s *Store) findNativeReservation(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -791,9 +734,8 @@ func (s *Store) findNativeReservation(
 	return reservation, found, err
 }
 
-// findERC20Reservation takes the network's identity as two values rather than
-// the network struct, so the Tron TRC-20 reservation path can share it. See
-// findNativeReservation for the replayFence convention.
+// findERC20Reservation is findNativeReservation for token plans, with the same
+// replayFence convention.
 func (s *Store) findERC20Reservation(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -848,10 +790,8 @@ type nativeReservationPlanRow struct {
 	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
-	// Nullable since migration 34, and scanned as a pointer for a practical
-	// reason: database/sql refuses to convert NULL into a bare int64, so a
-	// non-EVM plan read through this struct would fail with a scan error that
-	// names a driver conversion rather than the chain.
+	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
+	// NULL into a bare int64.
 	EIP155ChainID       *int64             `gorm:"column:eip155_chain_id"`
 	PlanGeneration      int64              `gorm:"column:plan_generation"`
 	MaximumFeeAtomic    ledger.ExactAmount `gorm:"column:maximum_fee_atomic"`
@@ -935,10 +875,8 @@ type erc20ReservationPlanRow struct {
 	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
-	// Nullable since migration 34, and scanned as a pointer for a practical
-	// reason: database/sql refuses to convert NULL into a bare int64, so a
-	// non-EVM plan read through this struct would fail with a scan error that
-	// names a driver conversion rather than the chain.
+	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
+	// NULL into a bare int64.
 	EIP155ChainID       *int64             `gorm:"column:eip155_chain_id"`
 	PlanGeneration      int64              `gorm:"column:plan_generation"`
 	MaximumFeeAtomic    ledger.ExactAmount `gorm:"column:maximum_fee_atomic"`
@@ -1042,40 +980,13 @@ func validFeeReservation(
 }
 
 // lockReservationSessionForItem pins the session an item belongs to for the
-// duration of a reservation or broadcast.
-//
-// # This is FOR UPDATE, and narrowing it to FOR SHARE DEADLOCKS
-//
-// The cost is real and known: one session covers every deposit wallet of a
-// project/asset pair, and the broadcast path holds this lock while it talks to
-// the node — so a reservation for a DIFFERENT item waits out a network round
-// trip. That is what BroadcastTimeout < NodeTimeout exists to bound; the bound
-// is the mitigation, not the fix.
-//
-// The obvious fix is FOR SHARE, and it was tried on 2026-07-27. It fails, for a
-// reason worth writing down because three of the four supporting arguments are
-// sound and the fourth is not obvious:
-//
-//   - This path really does only READ the session here.
-//   - A cancelling writer really would be a separate transaction taking FOR
-//     UPDATE, which FOR SHARE would still block.
-//   - Same-item races really are caught by uq_evm_sweep_fee_reservations_item
-//     (UNIQUE on evm_sweep_item_id), surfacing as ErrReservationConflict.
-//   - BUT the transaction does not end here. prepareNativePlan is called a few
-//     lines below with update=true, and lockNativeObservationSession then takes
-//     FOR UPDATE on THIS SAME ROW. Under FOR UPDATE that re-acquire is a no-op.
-//     Under FOR SHARE it is a lock UPGRADE, and two concurrent reservations
-//     upgrade into each other: 40P01, caught immediately by
-//     TestEVMSweepReservationAndCancellationRacesRemainSingleOwner.
-//
-// So narrowing this lock is not a one-line change. It requires deciding whether
-// the plan claim still needs an exclusive session lock, and proving that
-// separately — which is what the audit meant by "needs review of shared EVM
-// locking".
-//
-// LOCK TABLE ... IN ROW SHARE MODE above is only a deadlock-ordering device; it
-// conflicts with EXCLUSIVE and ACCESS EXCLUSIVE and nothing else. This row lock
-// is what serializes.
+// duration of a reservation or broadcast. It is FOR UPDATE, and narrowing it to
+// FOR SHARE deadlocks: prepareNativePlan later takes FOR UPDATE on this same
+// row, and under FOR SHARE that is a lock upgrade two concurrent reservations
+// perform into each other (40P01). The cost is that a reservation for another
+// item waits out the broadcast path's node round trip, which BroadcastTimeout
+// bounds. The LOCK TABLE ... IN ROW SHARE MODE is only a deadlock-ordering
+// device; this row lock is what serializes.
 func lockReservationSessionForItem(
 	tx *gorm.DB,
 	itemID uuid.UUID,
@@ -1158,14 +1069,9 @@ func lockReservationSessionTable(tx *gorm.DB) error {
 }
 
 // reservationAddresses validates and de-duplicates the addresses whose lanes a
-// reservation is about to lock.
-//
-// It resolves the network's family rather than taking one, because the values it
-// returns are passed straight to acquire_evm_address_lane_lock, and migration 37
-// requires those to be in the chain's canonical stored form. Folding here — which
-// is what this did — produced, for a base58check address, a string the lock
-// function now refuses outright: fail-closed, but the operator would see a
-// reservation conflict rather than a case problem.
+// reservation locks, in the chain's canonical stored form, which is what
+// acquire_evm_address_lane_lock requires; folding a base58check address here
+// produced a string the lock function refuses.
 func reservationAddresses(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,

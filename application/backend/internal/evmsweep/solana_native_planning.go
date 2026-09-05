@@ -28,10 +28,8 @@ type SolanaPlanningNetwork struct {
 	provider     string
 	node         SolanaSweepRPC
 	policyDigest string
-	// lamportsPerSignature is the cluster's base fee. It is carried on the
-	// network rather than read per quote because it is a governance parameter
-	// this deployment states, and SolanaFeePolicyDigest hashes it — so a change
-	// makes plans quoted before and after correctly non-comparable.
+	// lamportsPerSignature is the cluster's base fee, hashed into policyDigest
+	// so a change makes plans quoted before and after non-comparable.
 	lamportsPerSignature int64
 }
 
@@ -52,16 +50,13 @@ func NewSolanaPlanningNetwork(
 			"%q is not a Solana runtime reference", reference,
 		)
 	}
-	// The base fee is validated HERE, at construction, rather than at the first
-	// quote. A misconfigured price would otherwise be discovered per item, after
-	// each one had already spent an observation and a node round trip.
+	// Validated at construction so a bad price fails once, not per item.
 	if _, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
 		LamportsPerSignature: lamportsPerSignature,
 	}); err != nil {
 		return SolanaPlanningNetwork{}, err
 	}
-	// The digest is DERIVED from the price rather than accepted alongside it, so
-	// the two cannot disagree about which policy a plan was quoted under.
+	// The digest is derived from the price so the two cannot disagree.
 	return SolanaPlanningNetwork{
 		blockchainID: blockchainID, reference: reference, provider: provider,
 		node: node, policyDigest: SolanaFeePolicyDigest(lamportsPerSignature),
@@ -69,14 +64,9 @@ func NewSolanaPlanningNetwork(
 	}, nil
 }
 
-// solanaFeeEvidence is a Solana fee quote in the form a plan row needs.
-//
-// It is a separate type from nativeFeeEvidence and from tronNativeFeeEvidence
-// for the same reason those two are separate from each other: the three share no
-// field that means the same thing. A Solana quote is a flat lamport cap with no
-// gas dimension and no resource dimension, and forcing it into either of the
-// others would leave every field zero and invite a reader to treat the zeros as
-// data.
+// solanaFeeEvidence is a Solana fee quote in the form a plan row needs: a flat
+// lamport cap with no gas or resource dimension, so it shares no field with
+// nativeFeeEvidence or tronNativeFeeEvidence.
 type solanaFeeEvidence struct {
 	maximumFeeLamports int64
 	quoteStartedAt     time.Time
@@ -85,25 +75,11 @@ type solanaFeeEvidence struct {
 }
 
 // PlanSolanaNativeLeg fixes an immutable SOL consolidation plan for one observed
-// item.
-//
-// The durable machinery is shared with the EVM and Tron paths verbatim —
-// prepareNativePlan locks and revalidates, persistNativePlan inserts. Two things
-// differ:
-//
-//  1. THE FEE QUOTE is a flat lamport cap: the cluster's base fee times the two
-//     signatures a consolidation carries. There is no gas dimension to
-//     decompose and no resource dimension to price.
-//
-//  2. THE ARITHMETIC. calculateNativePlan is deliberately NOT reused, and this
-//     is the one place a shared helper would be wrong rather than merely
-//     duplicated. It computes `amount = ceiling - retain - fee`, which is right
-//     wherever the signer pays; here the FEE PAYER IS THE TREASURY, so the
-//     deposit address gives up its whole balance and `amount = ceiling - retain`.
-//     Migration 86's outcome CHECK encodes exactly that, so the shared version
-//     would not under-sweep silently — it would make every Solana plan INSERT
-//     fail. What it WOULD do silently, if the CHECK were ever relaxed, is strand
-//     `maximum_fee` lamports in every deposit address forever.
+// item. prepareNativePlan and persistNativePlan are shared with EVM and Tron;
+// the fee is a flat lamport cap, and calculateNativePlan is NOT reused: it
+// computes amount = ceiling - retain - fee, but here the treasury pays the fee,
+// so amount = ceiling - retain. ck_evm_sweep_native_plans_outcome encodes that,
+// and the shared arithmetic would strand maximum_fee in every address forever.
 func (s *Store) PlanSolanaNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -135,10 +111,8 @@ func (s *Store) PlanSolanaNativeLeg(
 		claim.Item.ChainID != 0 {
 		return models.EVMSweepNativePlan{}, false, ErrSolanaPlanningNode
 	}
-	// A plan is immutable once written, so a replay must not re-quote. Freshness
-	// is checked FIRST, exactly as both other families do on every replay branch:
-	// a replay that only checks internal consistency hands back a plan whose
-	// quote aged past the policy window, and the caller then signs against it.
+	// A plan is immutable once written; a replay must not re-quote. Freshness
+	// first, or a replay hands back a quote that aged past the policy window.
 	if existing != nil {
 		if err := nativePlanQuoteFreshness(*existing, claim); err != nil {
 			return models.EVMSweepNativePlan{}, false, err
@@ -149,16 +123,12 @@ func (s *Store) PlanSolanaNativeLeg(
 		return *existing, true, nil
 	}
 
-	// Only quote when the item can actually be swept. On this chain the test is
-	// exact rather than conservative: nativePlanNeedsFee asks whether
-	// `ceiling - retain` clears the minimum, and that IS the Solana amount, so an
-	// item that fails it can never become sweepable by a cheaper fee.
+	// Only quote when the item can be swept. nativePlanNeedsFee tests
+	// ceiling - retain, which IS the Solana amount, so the test is exact.
 	var fee *solanaFeeEvidence
 	if nativePlanNeedsFee(claim) {
-		// The quote is stamped from the DATABASE clock, never from this process's.
-		// ck_evm_sweep_native_plans_fee_quote_started_at requires
-		// fee_quote_started_at <= planned_at, and planned_at is clock_timestamp()
-		// at insert; stamping from Go compares two unsynchronised clocks.
+		// Database clock: ck_evm_sweep_native_plans_fee_quote_started_at requires
+		// fee_quote_started_at <= planned_at, and planned_at is clock_timestamp().
 		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
 		if err != nil {
 			return models.EVMSweepNativePlan{}, false, err
@@ -200,9 +170,8 @@ func (s *Store) PlanSolanaNativeLeg(
 				return err
 			}
 		}
-		// The plan generation. persistNativePlan does NOT derive it, and a zero
-		// reaches ck_evm_sweep_native_plans_generation and is refused — which is
-		// how the Tron path shipped a lane that could never commit a plan.
+		// persistNativePlan does not derive the generation; a zero is refused by
+		// ck_evm_sweep_native_plans_generation.
 		generation, err := nextNativePlanGeneration(tx, itemID, revalidated.Observation)
 		if err != nil {
 			return err
@@ -225,9 +194,8 @@ func quoteSolanaNativeFee(
 	network SolanaPlanningNetwork,
 	quoteStartedAt time.Time,
 ) (*solanaFeeEvidence, error) {
-	// Identity first, before any price is used. A node on the wrong cluster
-	// would leave a perfectly well-formed plan quoted for a chain this
-	// transaction will never be broadcast to.
+	// Identity first: a node on the wrong cluster would quote a well-formed plan
+	// for a chain the transaction never reaches.
 	observedReference, err := network.node.NetworkReference(ctx)
 	if err != nil {
 		return nil, err
@@ -238,19 +206,15 @@ func quoteSolanaNativeFee(
 	if quoteStartedAt.IsZero() {
 		return nil, errors.New("Solana fee quote requires a database timestamp")
 	}
-	// No account rent on the native path: a SOL transfer creates no account. The
-	// destination is the treasury, which is a system account that already exists
-	// because it holds the balance this lane consolidates into.
+	// No account rent on the native path: the treasury system account exists.
 	maximumFee, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
 		LamportsPerSignature: network.lamportsPerSignature,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSolanaPlanningNode, err)
 	}
-	// The quote is anchored to the OBSERVATION's canonical block, not to the
-	// node's head. That block is where the confirmed balance was projected, so
-	// anchoring the fee anywhere else would pair a balance from one block with a
-	// fee from another.
+	// Anchored to the observation's canonical block, where the confirmed balance
+	// was projected, not to the node's head.
 	if claim.Observation.BlockHash == "" {
 		return nil, fmt.Errorf(
 			"%w: observation carries no canonical block hash", ErrSolanaPlanningNode,
@@ -264,12 +228,8 @@ func quoteSolanaNativeFee(
 	}, nil
 }
 
-// buildSolanaNativePlan renders the plan row in the shape migration 86's
-// `solana_lamports` arms accept.
-//
-// Every EVM fee field is explicitly zero rather than left to the zero value, so
-// a reader comparing this against the CHECK can see each required zero rather
-// than infer it.
+// buildSolanaNativePlan renders the plan row in the shape the solana_lamports
+// CHECK arms accept; every EVM fee field is explicitly zero.
 func buildSolanaNativePlan(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
@@ -284,10 +244,9 @@ func buildSolanaNativePlan(
 		BlockchainID: claim.Session.BlockchainID, ChainAssetID: claim.Session.ChainAssetID,
 		Outcome:       outcome,
 		SourceAddress: claim.Item.SourceAddress,
-		// Already canonical: QueueSession writes the treasury through the profile.
+		// Canonical since the session was opened.
 		DestinationAddress: claim.Session.TreasuryAddress,
-		// Zero off EIP-155, which the pairing trigger requires and the surviving
-		// `> 0` CHECK makes NULL rather than 0 in the column.
+		// Zero off EIP-155; storedReplayFence renders it NULL.
 		EIP155ChainID:            storedReplayFence(claim.Item.ChainID),
 		SweepPolicyDigest:        claim.Session.SweepPolicyDigest,
 		BalanceCeilingAtomic:     exactAtomic(claim.CeilingAtomic),
@@ -314,17 +273,13 @@ func buildSolanaNativePlan(
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
 	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeLamports))
-	// gas_limit stays 0: Solana has no gas dimension, and a non-zero here is
-	// exactly what migration 86's solana_lamports arm refuses.
+	// gas_limit stays 0: the solana_lamports fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan
 }
 
 // calculateSolanaNativePlan is the conservation rule for a chain whose fee payer
-// is not the signer.
-//
-// `amount = ceiling - retain`, with NO fee term. See PlanSolanaNativeLeg for why
-// reusing calculateNativePlan here would be a bug rather than a duplication.
+// is not the signer: amount = ceiling - retain, with no fee term.
 func calculateSolanaNativePlan(
 	ceiling *big.Int,
 	minimum *big.Int,
@@ -355,7 +310,7 @@ func validSolanaNativePlan(
 		plan.ChainAssetID != claim.Session.ChainAssetID ||
 		plan.SourceAddress != claim.Item.SourceAddress ||
 		plan.DestinationAddress != claim.Session.TreasuryAddress ||
-		// A Solana plan must carry NO EIP-155 fence, in both directions.
+		// No EIP-155 fence, in both directions.
 		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
 		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
 		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) != 0 ||
@@ -384,9 +339,8 @@ func validSolanaNativePlan(
 		plan.GasLimit != 0 {
 		return false
 	}
-	// THE CONSERVATION IDENTITY, recomputed rather than trusted: the fee is NOT
-	// subtracted, because the treasury pays it. A plan that somehow satisfied the
-	// CHECK with the fee taken out of the swept balance is still rejected here.
+	// The conservation identity, recomputed: the fee is not subtracted because
+	// the treasury pays it.
 	spent := new(big.Int).Add(
 		plan.RetainAmountAtomic.Coefficient(), plan.AmountAtomic.Coefficient(),
 	)

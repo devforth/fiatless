@@ -19,47 +19,20 @@ import (
 )
 
 // xrplSweepLedgerWindow is how many ledgers a signed consolidation stays
-// includable for.
-//
-// It is a deployment constant rather than a knob for the same reason Tron's
-// expiration window is, and it is load bearing in two opposite directions. Too
-// short and the transaction expires before a congested network includes it,
-// wasting the plan. Too long and a no-send proof -- which is what releases a
-// wedged fee hold -- cannot fire for that long, so the project's balance stays
-// understated.
-//
-// Twenty ledgers is about eighty seconds at XRPL's four-second cadence, which is
-// the same window the withdrawal lane offers by default and is well inside
-// migration 44's ceiling of 256.
+// includable for: about eighty seconds, the same window the withdrawal lane
+// offers. Too short and a congested network drops the plan; too long and a
+// no-send proof cannot release a wedged fee hold for that long.
 const xrplSweepLedgerWindow = uint32(20)
 
-// PrepareXRPLSignedAttempt signs one XRP consolidation and commits the evidence.
-//
-// It is the XRPL twin of PrepareSignedAttempt, PrepareTronSignedAttempt and
-// PrepareSolanaSignedAttempt, and it shares their locking wholesale through
-// lockPreparationAuthority -- so all four take session, item and execution in the
-// same order as ClaimPreparation and cannot deadlock against each other.
-//
-// What is genuinely different:
-//
-//   - ONE KEY. An XRPL Payment names one account, which signs it and burns its
-//     fee. The treasury is only the destination and contributes no signature, so
-//     unlike Solana there is no second identity to resolve and no second role to
-//     keep straight.
-//   - THE ACCOUNT SEQUENCE replaces the shared nonce column, and it is read from
-//     the node BEFORE the fenced transaction opens, for the same reason key
-//     resolution is: a node round trip while holding the nonce cursor and the
-//     advisory address-lane lock lets concurrent workers exhaust the pool and
-//     self-deadlock.
-//   - THE LEDGER WINDOW is what later makes a non-inclusion PROVABLE. It is
-//     chosen here rather than autofilled, because the SDK's Autofill would pick
-//     its own and this lane has to record the exact window it signed.
-//   - THE TIMESTAMPS come from the DATABASE clock inside the transaction, because
-//     the intent carries a CHECK tying them to created_at.
-//
-// Only XRP is signed here. An issued currency cannot reach this path at all: it
-// is amount_model 'xrpl_decimal' with NULL decimals, which no sweep selector
-// admits, and sweepableStandards refuses the standard by omission.
+// PrepareXRPLSignedAttempt signs one XRP consolidation and commits the
+// evidence. It shares its locking with the other families through
+// lockPreparationAuthority, so all take session, item and execution in the
+// same order as ClaimPreparation. One key signs: the treasury is only the
+// destination. The account sequence replaces the nonce column and is read
+// from the node before the fenced transaction opens, so a node round trip is
+// never made while holding the nonce cursor and the address-lane lock. The
+// ledger window is chosen here, not autofilled, so the exact window is
+// recorded. Only XRP reaches this path; an issued currency cannot be a sweep item.
 func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 	ctx context.Context,
 	lease PreparationLease,
@@ -79,9 +52,8 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		return nil, ErrExecutionConflict
 	}
 
-	// Two cheap preflight reads, neither authoritative: they keep key material
-	// out of a request that cannot sign, and keep a node call out of a retry that
-	// must replay. The transaction below re-proves both under locks.
+	// Two cheap preflight reads, neither authoritative; the transaction below
+	// re-proves both under locks.
 	live, err := s.leaseIsLive(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -106,13 +78,9 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		if err != nil {
 			return nil, normalizeExecutionError(err)
 		}
-		// The node call, outside the fenced transaction. Its answer is validated
-		// inside, against the identity the locks confirm.
-		//
-		// The SEQUENCE is read here and not reused from the observation, and that
-		// is deliberate: an observation may be minutes old, and a sequence the
-		// chain has since consumed produces a transaction the network refuses as
-		// tefPAST_SEQ after the fee hold is already taken.
+		// The node call, outside the fenced transaction. The sequence is read
+		// fresh, not reused from the observation: one the chain has since
+		// consumed yields tefPAST_SEQ after the fee hold is taken.
 		reading, err = network.node.AccountAtValidatedLedger(ctx, lease.SourceAddress)
 		if err != nil {
 			return nil, normalizeExecutionError(err)
@@ -184,9 +152,7 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		attempt = PreparedSweepAttempt{
 			ExecutionID:           lease.ExecutionID,
 			ExecutionFencingToken: lease.FencingToken,
-			// Both are REQUIRED by validInitialBroadcastAttempt. The Tron lane
-			// shipped without them once and BroadcastInitial refused every freshly
-			// signed sweep before making any node call.
+			// Both are required by validInitialBroadcastAttempt.
 			NonceStateID:            evidence.NonceStateID,
 			NonceAllocationID:       ids.NonceAllocationID,
 			AllocationFencingToken:  evidence.AllocationFencingToken,
@@ -222,28 +188,18 @@ type xrplSweepPlan struct {
 	feeDrops           int64
 }
 
-// xrplSweepPayment builds the Payment from the locked plan.
-//
-// Every value comes from a row this transaction holds a lock on, never from the
-// caller: the amount and the destination from the immutable plan, the source
-// from the execution, the sequence and the ledger window from the node reading
-// validated here. That is what makes the signature a commitment to the plan
-// rather than to whatever the worker believed.
-//
-// There is deliberately no SendMax and no partial-payment flag, exactly as on
-// the withdrawal path: both would let the ledger deliver less than the value
-// here, and this lane's accounting says the treasury received exactly what was
-// planned. There is no DestinationTag either -- the treasury is this
-// deployment's own account, not a hosted wallet that routes by tag.
+// xrplSweepPayment builds the Payment from rows this transaction holds locks
+// on, never from the caller. No SendMax, no partial-payment flag (both let
+// the ledger deliver less than planned) and no DestinationTag (the treasury is
+// this deployment's own account).
 func xrplSweepPayment(
 	authority preparationAuthority,
 	resolved ResolvedXRPLSourceSigner,
 	reading XRPLAccountReading,
 	network XRPLPlanningNetwork,
 ) (map[string]any, xrplSweepPlan, error) {
-	// An XRPL consolidation is always a native Payment. An erc20 plan reaching
-	// here is a plan from another family wearing this one's clothes -- and since
-	// no XRPL issued asset can become a sweep item, it can only be that.
+	// An XRPL consolidation is always a native Payment; no issued asset can
+	// become a sweep item.
 	if authority.Evidence.erc20Plan != nil {
 		return nil, xrplSweepPlan{}, fmt.Errorf(
 			"%w: an XRPL consolidation has no token leg", ErrExecutionConflict,
@@ -266,9 +222,7 @@ func xrplSweepPayment(
 			ErrExecutionConflict, plan.FeeMode,
 		)
 	}
-	// The signer must be the execution's source. The resolver already proved the
-	// derived address matches the identity; this re-proves it against the row the
-	// lock confirmed, because the SDK signs whatever Account it is handed.
+	// Re-proved against the locked row: the SDK signs whatever Account it is handed.
 	if resolved.Address() != authority.Execution.SourceAddress {
 		return nil, xrplSweepPlan{}, ErrCustodyIdentity
 	}
@@ -288,24 +242,17 @@ func xrplSweepPayment(
 	if err != nil {
 		return nil, xrplSweepPlan{}, err
 	}
-	// The fee actually signed must be the one the hold was sized from. Signing a
-	// larger fee than was reserved overdraws the hold; signing a smaller one
-	// leaves the transaction below the open-ledger cost and it queues forever.
+	// The signed fee must be the one the hold was sized from: larger overdraws
+	// the hold, smaller queues below the open-ledger cost forever.
 	if feeDrops != network.feeDrops {
 		return nil, xrplSweepPlan{}, fmt.Errorf(
 			"%w: the plan reserved %d drops of fee but this network offers %d",
 			ErrExecutionConflict, feeDrops, network.feeDrops,
 		)
 	}
-	// THE RESERVE, restated at the signing boundary. The database already refused
-	// a plan whose retain fell short, and this is the same rule asked of the
-	// numbers actually being signed: what the account gives up is amount + fee,
-	// and what is left must still cover the reserve that reading reports NOW.
-	//
-	// It is checked against the LIVE reading rather than the recorded one on
-	// purpose. A trust line created between planning and signing raises the
-	// reserve, and this is the last moment before the money moves at which that
-	// can be noticed.
+	// The reserve rule restated against the live reading: a trust line created
+	// between planning and signing raises the reserve, and this is the last
+	// moment to notice.
 	spend := new(big.Int).Add(big.NewInt(amount), big.NewInt(feeDrops))
 	remaining := new(big.Int).Sub(big.NewInt(reading.BalanceDrops), spend)
 	if remaining.Cmp(big.NewInt(reading.ReserveDrops())) < 0 {
@@ -333,9 +280,7 @@ func xrplSweepPayment(
 		"TransactionType": "Payment",
 		"Account":         authority.Execution.SourceAddress,
 		"Destination":     plan.DestinationAddress,
-		// A drops STRING, like every XRP amount on the wire. A JSON number would
-		// be a float64 in most decoders, and the protocol's total supply in drops
-		// is past float64's exact integer range.
+		// A drops string: the total supply in drops exceeds float64's exact range.
 		"Amount":             strconv.FormatInt(amount, 10),
 		"Fee":                strconv.FormatInt(feeDrops, 10),
 		"Sequence":           reading.Sequence,
@@ -350,12 +295,8 @@ func xrplSweepPayment(
 	}, nil
 }
 
-// decodeXRPLSignedSweep turns the signer's hex blob into the durable form.
-//
-// The hash is RE-DERIVED from the decoded bytes rather than taken from the
-// signer, and then compared against what the signer claimed. Both halves matter:
-// deriving is what binds the stored bytes to the stored id, and comparing is
-// what catches an SDK that hashed something other than what it returned.
+// decodeXRPLSignedSweep turns the signer's hex blob into the durable form. The
+// hash is re-derived from the bytes and compared with the signer's claim.
 func decodeXRPLSignedSweep(
 	blob, hash string, plan xrplSweepPlan,
 ) (XRPLSignedSweep, error) {
@@ -391,13 +332,9 @@ func decodeXRPLSignedSweep(
 	}, nil
 }
 
-// xrplDropAmount narrows a stored atomic amount to the int64 a drops field
-// carries.
-//
-// The guard is not decoration. Coefficient().Int64() on a wider value is
-// undefined and in practice wraps, which would sign a small or negative amount
-// while every address check still passed. Refusing is the only safe answer, and
-// the protocol's own supply is the real ceiling rather than int64's.
+// xrplDropAmount narrows a stored atomic amount to int64. Int64() on a wider
+// value wraps, which would sign a small or negative amount with every address
+// check still passing.
 func xrplDropAmount(amount *big.Int) (int64, error) {
 	if amount == nil || amount.Sign() <= 0 {
 		return 0, fmt.Errorf(
@@ -414,18 +351,10 @@ func xrplDropAmount(amount *big.Int) (int64, error) {
 }
 
 // loadPersistedXRPLSweepAttempt replays committed evidence, re-deriving the
-// transaction id from the stored bytes rather than trusting the row's summary of
-// itself.
-//
-// It cannot reuse loadPersistedSweepAttempt or its Tron and Solana twins: the
-// first parses the allocation's nonce unconditionally (NULL here) and decodes
-// protocol identity into the typed evmoutbound shape, and the others join
-// sidecars an XRPL intent has no row in.
-//
-// The sidecar is joined for the SEQUENCE and the WINDOW. A decoder does exist --
-// the SDK's binary-codec round-trips these bytes -- but decoding on every replay
-// to recover two integers the writer already pinned is work with no reader: the
-// typed columns are what a no-send proof compares against, as BIGINTs.
+// transaction id from the stored bytes. It cannot reuse the other families'
+// loaders: those parse a nonce (NULL here) or join sidecars an XRPL intent has
+// no row in. The sidecar's typed sequence and window are what a no-send proof
+// compares against, so they are read rather than decoded from the bytes.
 func loadPersistedXRPLSweepAttempt(
 	tx *gorm.DB,
 	lease PreparationLease,
@@ -512,18 +441,14 @@ func loadPersistedXRPLSweepAttempt(
 		row.Protocol != XRPLProfile.Namespace {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// An XRPL allocation must carry no nonce. One appearing here means the lane
-	// burned a replay slot this signature knows nothing about.
+	// An XRPL allocation must carry no nonce.
 	if row.Nonce != nil && *row.Nonce != "" {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
 	if len(row.SignedTransactionSHA256) != sha256.Size {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// A replayed attempt must be as broadcastable as a fresh one. Both of these
-	// were missing on the Tron path once, so a crash-and-retry produced an
-	// attempt BroadcastInitial refused -- the recovery path was as unbroadcastable
-	// as the path it was recovering.
+	// A replayed attempt must be as broadcastable as a fresh one.
 	if row.NonceStateID == uuid.Nil || len(row.SignedTransactionBytes) == 0 {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}

@@ -13,67 +13,33 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronSweepSerializer names the exact encoder that produced the persisted bytes.
-//
-// It is the same value the withdrawal lane records, deliberately: both lanes
-// serialize a Tron transaction with the same protobuf marshal, and a future
-// decoder reading either row must not have to know which lane wrote it.
+// tronSweepSerializer names the encoder that produced the persisted bytes; it
+// is the withdrawal lane's value, because both use the same protobuf marshal.
 const tronSweepSerializer = "tron-protobuf-raw-v1"
 
-// TronSigningInput is everything the persistence step needs that it cannot derive.
-//
-// The signed transaction is passed already built. That split is deliberate:
-// building requires a node round trip for the reference block and a signer call,
-// and neither may happen while this transaction holds the nonce cursor and the
-// advisory address-lane lock.
+// TronSigningInput is everything the persistence step needs that it cannot
+// derive. The transaction arrives already built: building needs a node round
+// trip and a signer call, neither of which may happen while this transaction
+// holds the nonce cursor and the address-lane lock.
 type TronSigningInput struct {
 	Signed tronoutbound.SignedTransaction
-	// KeyReference and KeyVersion identify the key WITHOUT revealing it. The
-	// intent row records them so a later audit can say which key signed without
-	// the key ever having been stored.
+	// KeyReference and KeyVersion identify the key without revealing it.
 	KeyReference string
 	KeyVersion   string
-	// ProviderID labels the node the initial broadcast attempt will be made
-	// through.
+	// ProviderID labels the node the initial broadcast attempt goes through.
 	ProviderID string
 }
 
 // persistTronSignedAttempt writes every durable row one Tron sweep signature
-// produces, in the order the schema requires.
-//
-// # The order is not arbitrary
-//
-// It mirrors the EVM path exactly, because the guards it relies on are the same
-// ones and several of them read rows written earlier in the sequence:
-//
-//  1. evm_account_nonce_states — taken FOR UPDATE first. That lock, not the nonce
-//     value, is what serialises two workers signing from one address, so a
-//     nonce-less chain needs it just as much. The row is shared with the
-//     withdrawal lane and keyed by (blockchain, address), so both lanes contend
-//     on the same row.
-//  2. evm_sweep_nonce_allocations INSERT 'allocated'. Two BEFORE INSERT triggers
-//     fire here: allocate_evm_sweep_account_nonce, which re-checks the signing
-//     lease, the address match, the active fee hold and the address-lane
-//     ownership; and the cross-family guard, which refuses a second non-terminal
-//     allocation on the lane. The writer does not name nonce or
-//     allocation_fencing_token -- it has no grant on them and the trigger assigns
-//     both. For Tron the assigned nonce is NULL.
-//  3. evm_sweep_signed_transaction_intents INSERT with protocol='tron'.
-//     validate_new_evm_sweep_signed_intent's tron arm requires the identity
-//     document to carry ref_block_number and expiration_ms, to carry a
-//     from_address equal to the allocation's address, and the allocation to have
-//     NO nonce.
-//  4. tron_sweep_transaction_intents — the typed sidecar. This is the row
-//     migration 36's expired_unsent proof reads: without it the exit is
-//     unreachable, so a Tron sweep that signed could never release its fee hold.
-//  5. evm_sweep_nonce_allocations UPDATE 'signed'.
-//  6. evm_sweep_broadcast_attempts INSERT 'started'. It re-reads the lease owner
-//     and fence out of the execution row inside the statement, so a stale
-//     Go-side value cannot forge attempt provenance.
-//
-// No execution status update belongs here. status='signing' was committed by the
-// claim, and the reclaim predicate keys off these evidence rows rather than off
-// status -- writing a status here would break it.
+// produces, in the order the schema's guards read them: the nonce state FOR
+// UPDATE (the lock, not the nonce, serialises two workers on one address; the
+// row is shared with the withdrawal lane), the allocation 'allocated' (its
+// triggers re-check the lease, the fee hold and the lane, and assign a NULL
+// nonce for a base58 address), the intent with protocol='tron', the
+// tron_sweep_transaction_intents sidecar the expired_unsent proof reads, the
+// allocation 'signed', and the broadcast attempt 'started'. No execution status
+// is written here: the claim committed 'signing', and the reclaim predicate
+// keys off these evidence rows.
 func persistTronSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -85,11 +51,8 @@ func persistTronSignedAttempt(
 		return tronSignedAttemptEvidence{}, err
 	}
 
-	// A Tron observation carries no pending nonce. Zero is the right value rather
-	// than a placeholder: ck_evm_account_nonce_states_next and _observed are NOT
-	// NULL and integral with next >= observed, so a nonce-less chain must still
-	// write a number, and zero is the only one that cannot be mistaken for a
-	// real cursor. GREATEST() in the upsert then leaves any existing value alone.
+	// No pending nonce: zero satisfies ck_evm_account_nonce_states_next and
+	// _observed, and GREATEST() in the upsert leaves an existing value alone.
 	observation := PendingNonceObservation{
 		PendingNonce:  0,
 		BlockchainID:  execution.BlockchainID,
@@ -107,10 +70,8 @@ func persistTronSignedAttempt(
 	if err != nil {
 		return tronSignedAttemptEvidence{}, err
 	}
-	// The trigger must NOT have assigned a nonce. If it did, the address it saw
-	// was account-model shaped, which means the allocation and this signature
-	// disagree about what chain they are on -- and the signature carries no nonce
-	// to honour the burned slot.
+	// A nonce here means the trigger saw an account-model address: the
+	// allocation and this signature disagree about which chain they are on.
 	if nonce != nil {
 		return tronSignedAttemptEvidence{}, fmt.Errorf(
 			"%w: a Tron sweep allocation was assigned nonce %d",
@@ -121,10 +82,8 @@ func persistTronSignedAttempt(
 		return tronSignedAttemptEvidence{}, ErrExecutionConflict
 	}
 
-	// The clock comes from the database, inside this transaction. Both the intent
-	// and the sidecar carry a CHECK tying their timestamps to created_at within
-	// ten minutes, and created_at defaults to the database's clock -- so a
-	// worker's own time.Now() would fail whenever the hosts drifted apart.
+	// Database clock: the intent and the sidecar both CHECK their timestamps
+	// against created_at, which defaults to the database's clock.
 	signedAt, err := loadPlanningDatabaseTime(tx)
 	if err != nil {
 		return tronSignedAttemptEvidence{}, err
@@ -166,33 +125,19 @@ func persistTronSignedAttempt(
 }
 
 // tronSignedAttemptEvidence is what the caller must carry into
-// PreparedSweepAttempt.
-//
-// The nonce-state id and the allocation fence were computed here and then
-// thrown away, and the caller built a PreparedSweepAttempt without them. That is
-// not cosmetic: validInitialBroadcastAttempt requires both, so BroadcastInitial
-// refused EVERY freshly
-// signed Tron sweep with ErrInvalidInitialBroadcast -- before making any node
-// call, and reported as an invalid broadcast rather than as missing evidence.
+// PreparedSweepAttempt; validInitialBroadcastAttempt requires both ids.
 type tronSignedAttemptEvidence struct {
 	SignedAt               time.Time
 	NonceStateID           uuid.UUID
 	AllocationFencingToken int64
 }
 
-// insertTronSweepIntentSidecar writes the typed protocol record.
-//
-// This row is the whole reason migration 36's expired_unsent exit can exist. The
-// exit's no-send proof compares `expiration` against clock_timestamp(), and a
-// TIMESTAMPTZ column is the only form that comparison can take -- the same value
-// is present in the intent's protocol_identity JSONB, but a predicate over
-// `->> 'expiration_ms'` compares text.
-//
-// Every value comes from Parameters(), never from the caller's own idea of what
-// it signed. Parameters() is returned by the builder from the transaction it
-// actually produced, so the sidecar cannot describe different bytes than the ones
-// persisted alongside it -- and the sidecar's insert trigger additionally proves
-// the hash matches the intent's.
+// insertTronSweepIntentSidecar writes the typed protocol record the
+// expired_unsent proof reads: a TIMESTAMPTZ expiration is the only form
+// protect_evm_sweep_leg_execution can compare against clock_timestamp(); the
+// JSONB expiration_ms compares as text. Every value comes from Parameters(),
+// which the builder returned from the transaction it produced, and the
+// sidecar's insert trigger proves the hash matches the intent's.
 func insertTronSweepIntentSidecar(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -200,9 +145,7 @@ func insertTronSweepIntentSidecar(
 	signed tronoutbound.SignedTransaction,
 ) error {
 	parameters := signed.Parameters()
-	// Parameters() does NOT deep-copy: RefBlockBytes and RefBlockHash share slice
-	// headers with the SignedTransaction. Copying here keeps this statement's
-	// arguments independent of anything a later caller does to that struct.
+	// Parameters() does not deep-copy the reference block slices.
 	refBlockBytes := append([]byte(nil), parameters.RefBlockBytes...)
 	refBlockHash := append([]byte(nil), parameters.RefBlockHash...)
 	if len(refBlockBytes) != 2 || len(refBlockHash) != 8 {
@@ -230,15 +173,9 @@ func insertTronSweepIntentSidecar(
 	return nil
 }
 
-// marshalTronProtocolIdentity renders the identity document the migration-35
-// trigger reads.
-//
-// The map comes from the builder, which assembles it from the transaction it
-// produced -- including a from_address recovered from the signature rather than
-// copied from the request. The trigger requires ref_block_number, expiration_ms
-// and a from_address equal to the allocation's address, so this document is not
-// decoration: it is what proves the persisted bytes belong to the lane that
-// allocated them.
+// marshalTronProtocolIdentity renders the identity document
+// validate_new_evm_sweep_signed_intent reads: ref_block_number, expiration_ms
+// and a from_address (recovered from the signature) equal to the allocation's.
 func marshalTronProtocolIdentity(
 	signed tronoutbound.SignedTransaction,
 ) ([]byte, error) {
@@ -254,8 +191,7 @@ func marshalTronProtocolIdentity(
 }
 
 // validTronSigningInput refuses an input that cannot produce a valid row before
-// any statement runs, so a failure names the missing value rather than a
-// constraint.
+// any statement runs, so a failure names the value, not a constraint.
 func validTronSigningInput(
 	input TronSigningInput,
 	execution preparationExecutionRow,
@@ -275,9 +211,8 @@ func validTronSigningInput(
 	if len(input.Signed.WireBytes()) == 0 {
 		return fmt.Errorf("%w: Tron sweep signed bytes are empty", ErrExecutionSigning)
 	}
-	// The signed transaction must spend from the address the execution row names.
-	// The builder derives its `from` from the signer, not from the request, so
-	// this is the check that the resolved key belongs to this item.
+	// The builder derives `from` from the signer, so this checks the resolved
+	// key belongs to this item.
 	parameters := input.Signed.Parameters()
 	if parameters.SourceAddress != execution.SourceAddress {
 		return fmt.Errorf(
@@ -291,9 +226,7 @@ func validTronSigningInput(
 			ErrCustodyIdentity, parameters.SourceAddress,
 		)
 	}
-	// The expiration is what makes the expired_unsent exit sound. A signature
-	// whose window has already closed could never be broadcast, and persisting it
-	// would create evidence of a send that cannot happen.
+	// A closed window would persist evidence of a send that cannot happen.
 	if !parameters.Expiration.After(parameters.TransactionTimestamp) {
 		return fmt.Errorf(
 			"%w: Tron sweep expiration %s is not after its timestamp %s",
@@ -303,13 +236,9 @@ func validTronSigningInput(
 	return nil
 }
 
-// requireTronIdentityKeys refuses a document the migration-35 trigger would.
-//
-// A present-but-nil value is as useless as an absent key: the trigger tests
-// `protocol_identity ->> 'x' IS NULL`, which a JSON null satisfies. Checking here
-// rather than letting the trigger catch it matters because by trigger time the
-// allocation row is already written, so the whole transaction rolls back and the
-// worker retries into the same wall.
+// requireTronIdentityKeys refuses a document the intent trigger would. A JSON
+// null satisfies its `->> 'x' IS NULL` test, and by trigger time the allocation
+// row is already written.
 func requireTronIdentityKeys(identity map[string]any) error {
 	for _, required := range []string{"ref_block_number", "expiration_ms", "from_address"} {
 		value, present := identity[required]

@@ -19,60 +19,43 @@ var (
 	ErrSigningFailed = outbound.ErrSigningFailed
 )
 
-// SigningPlan is everything the signer needs, and nothing it does not. It carries
-// no database handle and no lease: signing is a pure function of coins, scripts
-// and amounts.
+// SigningPlan is everything the signer needs: no database handle, no lease.
 type SigningPlan struct {
 	Coins           []bitcoinutxo.Candidate
 	RecipientScript []byte
 	RecipientSat    int64
 	ChangeScript    []byte
-	// ChangeSat is zero when the leftover was below the dust limit and went to
-	// the miner instead. That is an ordinary outcome, not exact change.
+	// ChangeSat is zero when the leftover was dust and went to the miner.
 	ChangeSat int64
 }
 
 // SignedTransaction is what a signer returns.
 type SignedTransaction struct {
-	// Wire is the exact serialized transaction to broadcast. A rebroadcast must
-	// send these bytes unchanged: re-signing produces a different transaction,
-	// and on Bitcoin both would remain valid until one of them confirms.
+	// Wire is the exact serialized transaction; a rebroadcast resends it unchanged.
 	Wire []byte
 	// TxID is 0x-prefixed and lowercase, like every hash in this deployment.
 	TxID string
-	// SHA256 is the digest of Wire, recorded so tampering between signing and
-	// broadcast is detectable.
+	// SHA256 is the digest of Wire, checked when the bytes are read back.
 	SHA256 [32]byte
-	// VSize is the transaction's virtual size, which with the fee is what proves
-	// the send clears the relay floor.
+	// VSize is the virtual size; with the fee it proves the relay floor is cleared.
 	VSize int
-	// InputSat and FeeSat are what the signer computed from the transaction it
-	// actually built — NOT what it was asked for. They exist to be compared
-	// against the reservation's own figures, which were derived independently by
-	// the selector. On a UTXO chain the fee is the difference between inputs and
-	// outputs, so two routes to it that disagree mean money leaves unaccounted.
+	// InputSat and FeeSat are measured on the built transaction, not asked for.
 	InputSat int64
 	FeeSat   int64
 }
 
-// Signer owns the keys and the network parameters. Keeping it an interface is
-// what stops btcd types and private keys reaching the durable layer at all.
+// Signer owns the keys; btcd types and private keys stay out of the durable layer.
 type Signer interface {
-	// TreasuryAddress is the address withdrawals spend from and change returns
-	// to. It must match the network's activated chain_signer_bindings row.
+	// TreasuryAddress must match the network's activated chain_signer_bindings row.
 	TreasuryAddress() string
-	// ScriptFor derives an address's locking script, refusing an address for
-	// another network.
+	// ScriptFor derives a locking script, refusing an address for another network.
 	ScriptFor(address string) ([]byte, error)
-	// SignReserved signs a transaction spending EXACTLY the coins it is given.
+	// SignReserved signs a transaction spending exactly the coins it is given.
 	SignReserved(plan SigningPlan) (SignedTransaction, error)
 }
 
-// Store is the Bitcoin withdrawal lane: the shared claim, holds, evidence and
-// broadcast record live in the lane core; what is Bitcoin's by right — the
-// coin reservation a signing spends, the bitcoin_transaction_intents sidecar
-// and its single-send guard, the re-send of persisted bytes, adoption and the
-// reservation-keyed settlement — lives here.
+// Store is the Bitcoin withdrawal lane: outbound.Store holds the shared claim,
+// holds and evidence; the reservation, re-send, adoption and settlement are here.
 type Store struct {
 	db           *gorm.DB
 	reservations *bitcoinutxo.Store
@@ -102,12 +85,10 @@ type Lease = outbound.Lease
 // Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
 	Lease Lease
-	// AmountSat is the principal in satoshis: what must REACH the recipient.
+	// AmountSat is the principal in satoshis: what must reach the recipient.
 	AmountSat int64
 	Amount    string
-	// NativeChainAssetID equals ChainAssetID on Bitcoin — there are no tokens,
-	// so principal and fee are the same asset. It is kept separate anyway so the
-	// accounting reads the same as every other chain's.
+	// NativeChainAssetID equals ChainAssetID on Bitcoin; kept for uniformity.
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
 	DestinationAddress string
@@ -126,22 +107,16 @@ type PreparedTransaction struct {
 // SignedTransactionBytes returns the exact bytes to broadcast.
 func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
-// SigningRequest carries the caller-chosen, network-derived values a signing
-// needs.
+// SigningRequest carries the caller-chosen values a signing needs.
 type SigningRequest struct {
 	// FeeRateSatPerVByte comes from the node's own estimate, bounded by policy.
 	FeeRateSatPerVByte int64
-	// CoinLeaseDuration is how long the UTXO hold survives without progress. It
-	// is NOT an expiry for the signed transaction — nothing expires on Bitcoin.
+	// CoinLeaseDuration is the UTXO hold; not an expiry, nothing expires on Bitcoin.
 	CoinLeaseDuration time.Duration
 	ProviderID        string
 }
 
-// fencedCandidateFilter keeps a withdrawal an operator case fences out of the
-// claim. Such a withdrawal is one automation has already been told it cannot
-// finish; claiming it again burns an attempt and a signing lease every cycle
-// to reach the same refusal, and would keep doing it after a human had taken
-// the case over.
+// fencedCandidateFilter keeps a withdrawal with an open operator case unclaimable.
 const fencedCandidateFilter = `
 			          AND NOT EXISTS (
 			              SELECT 1 FROM outbound_reconciliation_cases AS parked
@@ -149,11 +124,8 @@ const fencedCandidateFilter = `
 			                 AND parked.status NOT IN ('resolved', 'cancelled')
 			          )`
 
-// Claim takes the next ready Bitcoin withdrawal under a fenced lease.
-//
-// It only admits withdrawals whose network runs the canonical Bitcoin runtime,
-// so a withdrawal cannot be signed on a network the ledger is not scanning —
-// which would spend coins nothing is watching for settlement.
+// Claim takes the next ready Bitcoin withdrawal under a fenced lease, on a
+// network the canonical Bitcoin runtime scans; nothing else settles.
 func (s *Store) Claim(
 	ctx context.Context,
 	owner string,
@@ -182,28 +154,11 @@ func (s *Store) Claim(
 	return &execution, nil
 }
 
-// requeueStrandedSigning returns one withdrawal to the queue: a signing whose
-// lease lapsed before it ever signed anything, so the claim below can see it.
-//
-// # The state this recovers
-//
-// Claim moves a withdrawal to `signing` in its own transaction, and the worker
-// then reads a fee rate and signs. A process that dies in between — or one whose
-// release itself fails — leaves the row in `signing` under a lease nobody holds,
-// and nothing would ever pick it up again: the claim matches `queued` only, and
-// migration 8 refuses to hand a `signing` row to a second owner. So the recovery
-// is to finish the requeue the dead worker never reached, not to steal its
-// lease.
-//
-// # Why the started-attempt exclusion is the whole safety argument
-//
-// A withdrawal that got as far as an intent has a `started` broadcast attempt,
-// written in the same transaction, and its bytes may be on the network. That one
-// is NOT requeued here: a fresh signing generation would have to produce new
-// bytes, because migration 12 binds an attempt to its intent's fencing token and
-// a re-claim increments it. RecoverStrandedSend finishes those instead, by
-// re-sending the exact bytes that were signed. Here there is no intent at all,
-// so there is nothing on the network to conflict with and no coins are held.
+// requeueStrandedSigning requeues one withdrawal whose signing lease lapsed
+// before it signed anything; protect_withdrawal_lease_fence refuses a `signing`
+// row to a second owner, so nothing else could. A withdrawal with a `started`
+// attempt is excluded: its bytes may be on the network, and RecoverStrandedSend
+// re-sends those.
 func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 	result := tx.Exec(`
 		UPDATE withdrawals AS stranded
@@ -241,11 +196,7 @@ func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 }
 
 // loadExecution re-reads the claimed withdrawal under its lease and proves the
-// asset is still admitted for withdrawal at the revision the withdrawal names.
-//
-// Bitcoin admits only the native standard: there is no token on this chain, so a
-// withdrawal of anything else is a provisioning error and signing it would move a
-// quantity of something that does not exist here.
+// asset is still admitted at its allowlist revision; only the native standard.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       string    `gorm:"column:amount_atomic"`

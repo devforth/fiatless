@@ -23,9 +23,8 @@ var (
 )
 
 const (
-	// maxLedgerWindow mirrors migration 44's CHECK. It is stated here too so a
-	// misconfiguration fails in Go with a readable message rather than as a
-	// constraint violation from three layers down.
+	// maxLedgerWindow mirrors ck_xrpl_transaction_intents_window, so a
+	// misconfiguration fails in Go with a readable message.
 	maxLedgerWindow = 256
 	// xrpDecimals: 1 XRP is 1_000_000 drops.
 	xrpDecimals = 6
@@ -34,19 +33,18 @@ const (
 // Signer owns the account key. Keeping it an interface is what stops the SDK's
 // wallet type and the key itself reaching the durable layer.
 type Signer interface {
-	// Address is the classic r-address this lane sends from. It must match the
+	// Address is the classic r-address this lane sends from; it must match the
 	// network's activated chain_signer_bindings row.
 	Address() string
-	// Sign returns the signed blob and the transaction hash, in that order.
-	// rippled's hash is uppercase bare hex; normalising it is the caller's job.
+	// Sign returns the signed blob and the transaction hash; normalising
+	// rippled's uppercase hash is the caller's job.
 	Sign(payment map[string]any) (blob string, hash string, err error)
 }
 
-// Store is the XRPL withdrawal lane: the shared claim, holds, evidence,
-// broadcast record and settlement live in the lane core; what is XRPL's by
-// right — the account sequence allocation, the issued-currency refusals, the
-// xrpl_transaction_intents sidecar and its single-send guard, and the ledger
-// window proof — lives here.
+// Store is the XRPL withdrawal lane: claim, holds, evidence, broadcast record
+// and settlement live in the lane core; sequence allocation, issued-currency
+// refusals, the xrpl_transaction_intents sidecar and the ledger-window proof
+// live here.
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
@@ -70,21 +68,16 @@ type Lease = outbound.Lease
 // Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
 	Lease Lease
-	// Standard is 'native' or 'xrpl_issued', and it decides the SHAPE of the
-	// Payment's Amount field rather than merely which asset moved: XRP is a
-	// drops string, an issued currency is a {currency, issuer, value} object.
+	// Standard decides the shape of the Payment's Amount field: XRP is a drops
+	// string, an issued currency a {currency, issuer, value} object.
 	Standard models.AssetStandard
-	// AmountDrops is what must reach the destination. Native only — an issued
-	// currency has no drops and no fixed scale, and a zero here is meaningless
-	// rather than free.
+	// AmountDrops is native only; an issued currency has no drops.
 	AmountDrops int64
-	// Amount is the exact decimal the withdrawal is for, in display units. It is
-	// the ONLY amount an issued payment has, and it is carried as text end to
-	// end so nothing rounds it.
+	// Amount is the exact decimal in display units, the only amount an issued
+	// payment has, carried as text so nothing rounds it.
 	Amount string
-	// IssuedCurrency and IssuedIssuer are the asset's identity, read from the
-	// immutable chain_assets row. Empty for native. They travel as a pair
-	// everywhere because either alone names no asset.
+	// IssuedCurrency and IssuedIssuer travel as a pair; either alone names no
+	// asset. Empty for native.
 	IssuedCurrency     string
 	IssuedIssuer       string
 	NativeChainAssetID uuid.UUID
@@ -113,12 +106,10 @@ func (p PreparedTransaction) SignedBlob() string { return p.blob }
 
 // SigningRequest carries the network-derived values a signing needs.
 type SigningRequest struct {
-	// Account is read in one call so the sequence and the ledger cannot describe
-	// different moments.
+	// Account is read in one call so the sequence and the ledger agree.
 	Account AccountState
-	// LedgerWindow is how many ledgers the transaction stays includable for.
-	// Shorter proves a non-send sooner; longer tolerates more delay. Bounded
-	// because an unbounded window makes the proof unreachable in practice.
+	// LedgerWindow is how many ledgers the transaction stays includable for;
+	// shorter proves a non-send sooner.
 	LedgerWindow uint32
 	// FeeDrops is what the transaction offers to burn.
 	FeeDrops   int64
@@ -147,14 +138,10 @@ func (s *Store) Claim(
 	return &execution, nil
 }
 
-// loadExecution re-reads the claimed withdrawal under its lease.
-//
-// Two standards are admitted, and the join pairs each one with the amount model
-// it must carry. That pairing is the point: an issued currency stored as
-// atomic_integer would be scaled by a fixed number of decimals it does not have,
-// silently truncating the amount; a native asset stored as xrpl_decimal would
-// have no decimals to convert drops with. Either mismatch is a wrong payment
-// that looks like a valid one, so neither is claimable at all.
+// loadExecution re-reads the claimed withdrawal under its lease. The join pairs
+// each standard with the amount model it must carry: an issued currency stored
+// as atomic_integer would be scaled by decimals it does not have, and a native
+// asset as xrpl_decimal has none to convert drops with.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       *string   `gorm:"column:amount_atomic"`
@@ -244,22 +231,17 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		if row.IssuedCurrency == nil || row.IssuedIssuer == nil {
 			return Execution{}, errors.New("XRPL issued asset carries no (currency, issuer) identity")
 		}
-		// Both, never one. A currency without its issuer names no asset, and
-		// signing a Payment with a half-identity would either be malformed or,
-		// worse, resolve to some other issuer's paper.
+		// Both or neither; a half-identity could resolve to another issuer's paper.
 		execution.IssuedCurrency, execution.IssuedIssuer = *row.IssuedCurrency, *row.IssuedIssuer
 	default:
-		// The join above admits exactly two standards, so this is unreachable
-		// unless it changes. Refusing beats signing for a standard whose Amount
-		// shape this lane has never decided on.
+		// Unreachable while the join admits exactly two standards.
 		return Execution{}, fmt.Errorf(
 			"%w: XRPL withdrawals do not support asset standard %q",
 			ErrNotAdmitted, row.Standard)
 	}
 	if row.DestinationTag != nil {
-		// A destination tag routes funds inside a hosted wallet. Sending without
-		// one to an exchange that requires it loses the payment, so an
-		// out-of-range value is refused rather than truncated.
+		// A destination tag routes funds inside a hosted wallet; an out-of-range
+		// value is refused rather than truncated.
 		if *row.DestinationTag < 0 || *row.DestinationTag > 4294967295 {
 			return Execution{}, fmt.Errorf(
 				"XRPL destination tag %d is out of range", *row.DestinationTag)

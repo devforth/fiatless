@@ -18,9 +18,8 @@ var (
 	ErrSweepSettlementConflict = errors.New(
 		"EVM sweep settlement conflicts with persisted evidence",
 	)
-	// ErrSweepFeeExceedsHold means the confirmed network fee is larger than the
-	// hold frozen at planning time. The database refuses to consume it and the
-	// case needs an operator, never a silent top-up.
+	// ErrSweepFeeExceedsHold means the confirmed network fee exceeds the hold
+	// frozen at planning time; the database refuses it and an operator is needed.
 	ErrSweepFeeExceedsHold = errors.New(
 		"confirmed EVM sweep network fee exceeds its reserved maximum",
 	)
@@ -31,28 +30,22 @@ type SweepSettlementResult struct {
 	ExecutionID        uuid.UUID
 	ChainTransactionID uuid.UUID
 	Linked             bool
-	// Settled means this pass reached a terminal ACCOUNTING decision for the
-	// leg: the fee it really burned is charged and the hold is answered for. It
-	// does NOT mean the sweep delivered — read Failed for that.
+	// Settled means this pass reached a terminal accounting decision for the
+	// leg: its fee is charged and the hold answered for. Read Failed for delivery.
 	Settled bool
-	// ItemSettled reports that this was the LAST leg of its plan: the fee hold
-	// closed and the sweep item reached its terminal status, which is what
-	// releases the source address for a later session.
+	// ItemSettled reports this was the last leg of its plan: the hold closed and
+	// the item reached its terminal status, which releases the source address.
 	ItemSettled bool
-	// Failed reports that the chain executed this leg and REFUSED it. The fee
-	// was still burned and is still charged; nothing was swept, the leg is
-	// parked for an operator, and no dependent leg is unlocked.
+	// Failed reports the chain executed and refused this leg: the fee is still
+	// charged, nothing was swept, the leg is parked, no dependent leg unlocks.
 	Failed bool
 }
 
 // SettleNextCanonicalSweep links one broadcast sweep leg to the canonical
-// transaction carrying its exact signed hash, then settles it once the shared
-// confirmation runtime has proved that transaction confirmed.
-//
-// It never queries a node. Principal is an internal custody movement posted by
-// canonical ingestion on both sides, so settlement posts nothing itself: it
-// consumes the native fee hold against the exact fee posting ingestion already
-// wrote, confirms the shared nonce allocation, and marks the leg settled.
+// transaction carrying its signed hash, then settles it once the confirmation
+// runtime has confirmed that transaction. It never queries a node and posts
+// nothing: principal is posted by canonical ingestion on both sides, so it only
+// consumes the fee hold against the fee posting ingestion wrote.
 func (s *ExecutionStore) SettleNextCanonicalSweep(
 	ctx context.Context,
 	workerID string,
@@ -107,15 +100,10 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		}
 		result.Linked = linked
 
-		// A link first written against an already-confirmed transaction is
-		// ORDINARY, not an incident: findSweepSettlementCandidate orders
-		// confirmed candidates first and settles one leg per tick, so any lane
-		// with more than a handful of broadcast legs links most of them after
-		// they confirmed. The treasury credit is not lost -- the confirmation
-		// worker's claim predicate re-claims a 'confirmed' transaction that owns
-		// an unposted effect (internal/confirmationworker/processor.go, the
-		// state = 'confirmed' arm, proven by late_link_test.go), so the link
-		// written here is picked up on the next drain and the effect posts.
+		// Linking after the transaction already confirmed is ordinary: confirmed
+		// candidates sort first and one leg settles per tick. The credit is not
+		// lost; the confirmation worker re-claims a 'confirmed' transaction that
+		// owns an unposted effect (internal/confirmationworker/processor.go).
 		if candidate.TransactionState != "confirmed" {
 			// Detected and confirming transactions are linked so ingestion can
 			// admit the treasury side, but they consume no hold.
@@ -128,9 +116,8 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 				state.Intent.Protocol,
 				candidate.TransactionSender,
 				state.Execution.SourceAddress,
-				// The leg's destination. On every family whose fee payer is the
-				// signer this argument is ignored; on Solana it is the treasury,
-				// which is both the fee payer and where the money is going.
+				// Ignored where the fee payer is the signer; on Solana the
+				// treasury is both fee payer and destination.
 				state.Execution.DestinationAddress,
 			) {
 			return ErrSweepSettlementConflict
@@ -141,8 +128,7 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 			return err
 		}
 		if posting.ID == uuid.Nil {
-			// Canonical ingestion has not written the fee posting yet. The next
-			// pass settles; nothing is charged in the meantime.
+			// Ingestion has not written the fee posting yet; the next pass settles.
 			return nil
 		}
 		// Charge this leg's fee to the shared hold before the leg leaves
@@ -154,19 +140,11 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if err := confirmSweepNonceAllocation(tx, state, now); err != nil {
 			return err
 		}
-		// THE VERDICT, finally read. `transaction.succeeded IS NOT NULL` in the
-		// claim above says the scanner REACHED a verdict; it says nothing about
-		// what the verdict was, and IS NOT NULL is true for FALSE. A Tron
-		// REVERT/OUT_OF_ENERGY therefore reached exactly this line and was marked
-		// `settled` — which on a two-leg TRC-20 plan is the signal
-		// gasTopUpLegSettled reads to release the token leg. The token transfer
-		// would then be signed against a source address the failed top-up never
-		// funded, spend a second fee out of the same hold, and fail as well.
-		//
-		// The claim predicate is deliberately unchanged. Narrowing it to
-		// `succeeded = TRUE` would make every failed leg unclaimable and therefore
-		// stranded: hold active forever, item pinned on the address lane, session
-		// unable to complete, and the whole asset silently unsweepable.
+		// The verdict. `succeeded IS NOT NULL` in the claim only says the scanner
+		// reached one, and is true for FALSE: a reverted leg must park, not
+		// settle, or gasTopUpLegSettled would release a token leg the top-up
+		// never funded. The claim predicate stays wide: narrowing it to
+		// succeeded = TRUE would strand every failed leg with its hold active.
 		if candidate.TransactionSucceeded {
 			if err := markSweepExecutionSettled(tx, state, now); err != nil {
 				return err
@@ -181,11 +159,9 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if err != nil {
 			return err
 		}
-		// The hold is consumed exactly when every leg the plan called for has
-		// charged its fee, so that is also the moment this item's sweep ends.
-		// Ending it is what frees the address: until migration 71 the item
-		// stayed 'reserved' forever and uq_evm_sweep_items_active_lane kept the
-		// address out of every later session, so an address swept once, ever.
+		// The hold is consumed exactly when every leg has charged its fee, and
+		// that ends the item's sweep, which frees the address from
+		// uq_evm_sweep_items_active_lane for a later session.
 		if consumed {
 			if err := markSweepItemSettled(tx, state, now); err != nil {
 				return err
@@ -205,39 +181,12 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 }
 
 // sweepSettlementSenderMatches proves the confirmed transaction was sent by the
-// address this leg was planned and signed against, before its fee is charged.
-//
-// It was strings.EqualFold, which is the correct equality for EVM and the wrong
-// one for Tron: base58check is case-significant, so two addresses differing only
-// in case are two different addresses and folding them together lets a leg settle
-// against a sender that is not its source. EqualFold never fails loudly for
-// that — it is symmetric, so it just quietly means less than the check intended.
-//
-// An unknown protocol is a refusal rather than a fallback comparison. Reaching
-// here with one means the intent's family and this package's profiles have
-// drifted apart, and guessing the fold at that point is guessing which of two
-// different addresses the money went to.
-//
-// # Which address the sender IS
-//
-// On an account-model chain the address that signs is the address that pays, so
-// the canonical sender is the leg's source and comparing the two is a real
-// custody proof.
-//
-// On Solana it is not. internal/chainsync/solana's decoder records message
-// account zero -- the FEE PAYER -- as sender_address, deliberately, because a
-// Solana transaction names no sender: it has a fee payer and a set of per-account
-// deltas. On a consolidation the fee payer is the TREASURY, so comparing it to
-// the deposit wallet compares two addresses that are correct and different, and
-// every Solana sweep would fail settlement as an ordinary conflict: the hold
-// stays active, the item stays reserved, its address stays off the lane, and the
-// lane reports no work rather than an error.
-//
-// So the family decides which address to expect, and feePayer is the leg's
-// destination, which on a consolidation IS the treasury. It is a separate
-// parameter rather than derived here because this function has no row to read it
-// from, and defaulting it would silently accept whichever address the caller
-// happened to pass.
+// address this leg was signed against, with the family's own equality
+// (base58check is case-significant, so EqualFold is wrong off EVM). An unknown
+// protocol is a refusal, not a fallback. On Solana the canonical sender is the
+// fee payer (message account zero), which on a consolidation is the treasury,
+// so the family decides which address to expect; feePayer is the leg's
+// destination, passed in because this function has no row to read it from.
 func sweepSettlementSenderMatches(protocol, sender, source, feePayer string) bool {
 	profile, err := sweepIntentProfile(protocol)
 	if err != nil {
@@ -247,9 +196,7 @@ func sweepSettlementSenderMatches(protocol, sender, source, feePayer string) boo
 	if profile.FeePayerIsSeparate {
 		expected = feePayer
 	}
-	// An empty expectation would make the comparison meaningless rather than
-	// strict: chain_transactions only CHECKs that the trimmed sender is
-	// non-empty, so nothing downstream would notice.
+	// An empty expectation would make the comparison meaningless, not strict.
 	if strings.TrimSpace(expected) == "" {
 		return false
 	}
@@ -257,14 +204,9 @@ func sweepSettlementSenderMatches(protocol, sender, source, feePayer string) boo
 }
 
 // sweepIntentProfile resolves an evm_sweep_signed_transaction_intents.protocol
-// value to its family profile.
-//
-// That column speaks a DIFFERENT vocabulary from profileFor: migration 35 CHECKs
-// it against ('evm','tron') while profileFor is keyed by CAIP-2 namespace, where
-// the EVM family is spelled 'eip155'. The two agree on 'tron' and nowhere else,
-// so handing the column straight to profileFor refuses every EVM leg -- silently,
-// because the refusal arrives as an ordinary settlement conflict and a lane that
-// never settles looks exactly like a lane with nothing to settle.
+// value to its family profile. The column spells the EVM family 'evm' while
+// profileFor is keyed by CAIP-2 namespace ('eip155'); handing it straight to
+// profileFor refuses every EVM leg as an ordinary settlement conflict.
 func sweepIntentProfile(protocol string) (ProtocolProfile, error) {
 	if protocol == "evm" {
 		return EIP155Profile, nil
@@ -458,16 +400,15 @@ func ensureSweepTransactionLink(
 	return true, nil
 }
 
-// lockSweepFeePosting finds the exact native-fee posting canonical ingestion
-// wrote for this transaction. Returning uuid.Nil means ingestion has not posted
-// yet, which is an ordinary wait rather than a conflict.
-// sweepFeePosting is the exact native-fee debit canonical ingestion wrote for
-// one leg, with the amount the hold is charged.
+// sweepFeePosting is the native-fee debit canonical ingestion wrote for one
+// leg, with the amount the hold is charged.
 type sweepFeePosting struct {
 	ID     uuid.UUID `gorm:"column:id"`
 	Amount string    `gorm:"column:amount"`
 }
 
+// lockSweepFeePosting finds that posting for this transaction; uuid.Nil means
+// ingestion has not posted yet, an ordinary wait rather than a conflict.
 func lockSweepFeePosting(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -501,9 +442,8 @@ func lockSweepFeePosting(
 }
 
 // recordSweepFeeSettlement charges one leg's confirmed fee against the shared
-// hold. It is the fan-out a two-leg sweep needs: the hold covers the aggregate
-// of both legs, so no single leg may consume it, and the database refuses the
-// insert once the running total would exceed what was reserved.
+// hold; the database refuses the insert once the running total would exceed
+// what was reserved.
 func recordSweepFeeSettlement(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -531,14 +471,9 @@ func recordSweepFeeSettlement(
 }
 
 // consumeSweepFeeHold closes the hold once every leg the plan called for has
-// settled, and does nothing before then. Consuming early would release the
-// money the remaining leg still has to spend; the commit-time barrier enforces
-// the same rule from the other side.
-//
-// It reports whether it actually consumed, because that answer is also the
-// answer to "did this item's sweep finish": migration 71 admits the item's
-// terminal status only against a consumed hold, and only the consuming pass may
-// write it.
+// settled; consuming early would release money the remaining leg still spends.
+// It reports whether it consumed, because only the consuming pass may write the
+// item's terminal status.
 func consumeSweepFeeHold(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -549,9 +484,8 @@ func consumeSweepFeeHold(
 		Settled  int64 `gorm:"column:settled_legs"`
 		Expected int64 `gorm:"column:expected_legs"`
 	}
-	// Counted over fee settlements, matching the commit-time barrier. A leg's
-	// status is mutable — a reorg moves it back out of settled — while its fee
-	// settlement is immutable evidence that money actually left.
+	// Counted over fee settlements, like the commit-time barrier: a leg's status
+	// is mutable under reorg, a fee settlement is immutable evidence.
 	if err := tx.Raw(`
 		SELECT (
 		    SELECT count(*)
@@ -594,14 +528,9 @@ func consumeSweepFeeHold(
 	return true, nil
 }
 
-// markSweepItemSettled gives a finished item its terminal status, which is what
-// takes its address out of uq_evm_sweep_items_active_lane and lets a later
-// session enrol the same wallet again.
-//
-// The `status = 'reserved'` predicate is the fence: a second pass over an
-// already-settled item affects no row and is reported as a conflict rather than
-// silently succeeding. Migration 71's trigger re-proves the consumed hold, so a
-// writer that reached here on a still-active hold is refused by the database.
+// markSweepItemSettled gives a finished item its terminal status, which frees
+// its address from uq_evm_sweep_items_active_lane. `status = 'reserved'` is the
+// fence: a second pass affects no row and reports a conflict.
 func markSweepItemSettled(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -623,39 +552,19 @@ func markSweepItemSettled(
 	return nil
 }
 
-// sweepExecutionFailedReason is what an operator reads on a parked leg. It is
-// the same code the withdrawal lanes use for the identical chain verdict
-// (tronoutbound, xrploutbound, solanaoutbound), so one search finds every
-// landed-but-failed money path rather than one per lane.
-//
-// ck_evm_sweep_leg_executions_terminal_shape requires a non-blank reason and a
-// request timestamp for `operator_attention`, which is the schema saying a
-// parked row must state why it was parked.
+// sweepExecutionFailedReason is the same code the withdrawal lanes use for this
+// verdict (outbound.ProtocolExecutionFailed), so one search finds every
+// landed-but-failed money path. ck_evm_sweep_leg_executions_terminal_shape
+// requires a non-blank reason and a request timestamp for operator_attention.
 const sweepExecutionFailedReason = "protocol_execution_failed"
 
 // parkFailedSweepExecution is the terminal for a leg the chain executed and
-// REFUSED: included in a block, charged in full, delivering nothing.
-//
-// `operator_attention` rather than a new status, because the schema already
-// admits exactly this shape and has since migration 36 — the parked arm of
-// assert_evm_sweep_execution_parent_consistency accepts a planned session, an
-// item that is reserved or settled, and a hold that is active or consumed,
-// which is every combination a failed leg can leave behind:
-//
-//   - a single-leg plan charges its only fee, so the hold consumes and the item
-//     settles; the address leaves the lane and a later deposit sweeps again.
-//   - the token leg of a two-leg plan charges the second of two fees, same
-//     ending, with its already-settled top-up beside it.
-//   - the TOP-UP leg of a two-leg plan charges one of two, so the hold stays
-//     active and the item stays reserved. That is the case a human has to own:
-//     the treasury paid for gas that was never delivered, and the token leg is
-//     not unlocked because gasTopUpLegSettled counts `settled` and this is not
-//     it.
-//
-// `failed` is deliberately NOT used. Migration 36 refuses it outright for a
-// nonce-bearing execution ('nonce-bearing EVM sweep execution cannot be failed
-// or cancelled'), and the parent barrier treats `failed` as a leg that never
-// reached the chain — which is the opposite of what happened here.
+// refused: included, charged in full, delivering nothing. It uses
+// operator_attention because assert_evm_sweep_execution_parent_consistency
+// admits that shape with the hold active or consumed, which covers every case a
+// failed leg leaves; a failed top-up leaves the hold active and the item
+// reserved, and that one needs a human. 'failed' is refused for a nonce-bearing
+// execution and would mean a leg that never reached the chain.
 func parkFailedSweepExecution(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -727,23 +636,10 @@ func markSweepExecutionSettled(
 	return nil
 }
 
-// sweepFeeCeilingMessage is the exact text the fee-ceiling guard raises.
-//
-// It is a constant, and a test asserts the migrations still raise it, because
-// matching on message text is the only option here and it has already broken
-// once. The guard raises ERRCODE 23514, which is plain check_violation and is
-// shared with every other CHECK in the schema — classifying on the code alone
-// would report unrelated constraint failures as a fee overrun, which is worse
-// than missing one.
-//
-// # What went wrong before
-//
-// This matched "requires an exact native-fee debit", the wording migration 28
-// used. Migrations 33 and 36 each REPLACED the whole function and reworded it,
-// and nothing connected the Go string to the SQL one — so against the live
-// schema a genuine fee overrun stopped normalizing to ErrSweepFeeExceedsHold
-// and surfaced as a generic error. The caller could no longer tell a policy
-// refusal needing an operator from a transient fault worth retrying.
+// sweepFeeCeilingMessage is the exact text the consume-time fee-ceiling guard
+// raises. Matching on text is the only option: the guard raises plain 23514,
+// shared with every CHECK, so classifying on the code would report unrelated
+// failures as a fee overrun. A test pins the text against the migrations.
 const sweepFeeCeilingMessage = "consumed EVM sweep fee reservation requires " +
 	"its own fee settlements within the reserved maximum"
 

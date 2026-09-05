@@ -18,28 +18,12 @@ var ErrTronTRC20ObservationNode = errors.New(
 )
 
 // ObserveTronTRC20Balances persists the token and native-gas ceilings a TRC-20
-// sweep plan is built from.
-//
-// The durable half is reused verbatim -- prepareERC20Observation locks and
-// revalidates, persistERC20Observation inserts -- so the two families cannot
-// drift on what an observation row means. Two things differ, both forced by what
-// a Tron node can answer, and both identical in shape to the native path:
-//
-//  1. IDENTITY is the CAIP-2 reference rather than eth_chainId, asked of the
-//     node directly. Tron has no chain id.
-//
-//  2. BOTH BALANCES ARE READ AT HEAD, not at the confirmed hash, because Tron
-//     nodes serve no historical state. confirmed_*_balance_atomic stays
-//     authoritative and is computed from our own chain_effects at the confirmed
-//     block; the node numbers are a one-sided cross-check.
-//
-// The one-sided rule is applied to the TOKEN balance and NOT to the native
-// balance, and that asymmetry is deliberate. Nothing can move the token out of a
-// deposit address except this lane, which holds the address lane lock -- so the
-// head token balance can only be at or above the confirmed one. Native TRX is
-// different: a gas top-up from the treasury RAISES it between the confirmed
-// block and head, and a previous sweep attempt's fee LOWERS it. Requiring the
-// native balance to be at or above the confirmed one would fail on exactly the
+// sweep plan is built from. prepareERC20Observation and persistERC20Observation
+// are shared; identity is the CAIP-2 reference, and both balances are read at
+// head because Tron nodes serve no historical state, with the confirmed_*
+// columns authoritative. The one-sided cross-check applies to the token balance
+// only: nothing but this lane moves the token, but native TRX rises with a
+// treasury top-up and falls with an earlier attempt's fee, which is exactly the
 // case this plan exists to handle.
 func (s *Store) ObserveTronTRC20Balances(
 	ctx context.Context,
@@ -65,10 +49,8 @@ func (s *Store) ObserveTronTRC20Balances(
 	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
-	// The family is checked as well as the network. A Tron worker pointed at an
-	// EVM item would ask a Tron node about a 0x address, which answers "no such
-	// account" -- indistinguishable from an empty wallet, so the sweep would
-	// silently skip a funded one.
+	// The family is checked too: a Tron node asked about a 0x address answers
+	// "no such account", indistinguishable from an empty wallet.
 	if claim.Session.BlockchainID != network.blockchainID || claim.ChainID != 0 {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrTronTRC20ObservationNode
 	}
@@ -85,10 +67,7 @@ func (s *Store) ObserveTronTRC20Balances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrTronTRC20ObservationNode
 	}
 
-	// The signature is (contract, holder), NOT (holder, contract). These were
-	// passed the wrong way round, so every observation asked the node for the
-	// balance the token contract holds in a contract deployed at the deposit
-	// address -- a question with no meaningful answer.
+	// The signature is (contract, holder).
 	tokenBalance, err := network.node.TRC20BalanceAtHead(
 		ctx, claim.TokenContractAddress, claim.SourceAddress,
 	)
@@ -99,8 +78,7 @@ func (s *Store) ObserveTronTRC20Balances(
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrTronTRC20ObservationNode
 	}
 	tokenBalance = new(big.Int).Set(tokenBalance)
-	// The token cross-check, one-sided. See the doc comment for why this applies
-	// to the token and not to native TRX.
+	// One-sided, token only; see the doc comment.
 	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrTronBalanceBehindLedger
 	}

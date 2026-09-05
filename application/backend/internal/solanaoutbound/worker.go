@@ -13,20 +13,9 @@ import (
 )
 
 // Broadcast submits the exact encoded transaction and records what the cluster
-// said.
-//
-// # Why a failed send does NOT requeue, unlike XRPL and Bitcoin
-//
-// Those two can retry immediately because a retry is mutually exclusive with the
-// original — a reused sequence on XRPL, shared outpoints on Bitcoin. Solana has
-// neither. A retry takes a FRESH blockhash and is a second, independently
-// includable transaction, so requeuing now would either be refused by migration
-// 46 (leaving the withdrawal stuck with a confusing error) or, without that
-// guard, pay the withdrawal twice.
-//
-// So the withdrawal stays in `signing` and RecoverExpired resolves it once the
-// blockhash has aged out — which is definitive, because no validator will accept
-// an expired blockhash from anyone.
+// said. Unlike XRPL and Bitcoin, a failed send does not requeue: a retry takes
+// a fresh blockhash and is a second includable transaction, so the withdrawal
+// stays in `signing` until RecoverExpired proves the first can no longer land.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -41,23 +30,17 @@ func (s *Store) Broadcast(
 		})
 }
 
-// IngestionHorizon is how far canonical ingestion has actually progressed,
-// stated in both of Solana's counters.
-//
-// Slot is the scanner's own watermark: the newest slot it committed a block
-// for. BlockHeight is that block's height, read from the node, and it is the
-// counter a blockhash expiry is stated in. Nothing derives one from the other —
-// see NodeRPC.BlockHeightAt.
+// IngestionHorizon is how far canonical ingestion has progressed, in both of
+// Solana's counters: Slot is the scanner's watermark, BlockHeight is that
+// block's height read from the node (see NodeRPC.BlockHeightAt).
 type IngestionHorizon struct {
 	Slot        uint64
 	BlockHeight uint64
 }
 
-// IngestedSlot is the newest slot canonical ingestion has committed a block for.
-//
-// It is the checkpoint's own last block, not next_position - 1: a skipped slot
-// advances next_position without producing a block, so the two disagree by
-// however many slots the cluster's leaders missed.
+// IngestedSlot is the newest slot canonical ingestion has committed a block
+// for: the checkpoint's own last block, not next_position - 1, because a
+// skipped slot advances next_position without producing a block.
 func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint64, error) {
 	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
 		return 0, ErrInvalidStore
@@ -66,9 +49,8 @@ func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint6
 		Position uint64 `gorm:"column:position"`
 		Streams  int64  `gorm:"column:streams"`
 	}
-	// One healthy stream per configured network. A missing or halted checkpoint
-	// contributes no watermark, and the count is what stops the remaining
-	// networks' progress from standing in for it.
+	// One healthy stream per network; the count stops the others' progress
+	// from standing in for a missing one.
 	result := s.db.WithContext(ctx).Raw(`
 		SELECT COALESCE(min(block.position), 0) AS position, count(*) AS streams
 		  FROM chain_sync_checkpoints AS checkpoint
@@ -90,17 +72,11 @@ func (s *Store) IngestedSlot(ctx context.Context, networkIDs []uuid.UUID) (uint6
 	return watermark.Position, nil
 }
 
-// AdoptLanded moves a withdrawal whose signed transaction is ON CHAIN out of
-// `signing` and into the settling path, keyed on the exact hash that landed.
-//
-// Without this the lane waits for a timeout to resolve a question the chain has
-// already answered, and a timeout is the one thing that must never resolve it:
-// the recovery path below decides a transaction is dead, and the transaction
-// here is not.
-//
-// The signing lease is deliberately not required to have expired. An ambiguous
-// send leaves the lease running for the rest of its duration, which outlasts the
-// blockhash window it is racing.
+// AdoptLanded moves a withdrawal whose signed transaction is on chain out of
+// `signing` into the settling path, keyed on the exact hash that landed; a
+// timeout must never resolve a question the chain has answered. The signing
+// lease need not have expired: an ambiguous send leaves it running past the
+// blockhash window.
 func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
 		return ErrInvalidStore
@@ -171,47 +147,15 @@ func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 }
 
 // RecoverExpired resolves one withdrawal whose signed transaction has aged out
-// and never reached the chain: its holds are released, and it is signed again
-// or, with no attempts left, closed.
-//
-// # The three things that together make this a proof
-//
-//  1. The cluster's block height is past last_valid_block_height, so no validator
-//     will ever accept that transaction again.
-//  2. No canonical chain transaction carries its hash.
-//  3. Canonical ingestion has READ PAST that same last_valid_block_height.
-//
-// The third is what makes the second mean anything. A scanner that is running,
-// reporting in, and simply BEHIND is silent about a transaction for exactly the
-// same reason an unincluded transaction is silent, so its silence proves nothing
-// about blocks it has not read yet. Treating it as proof releases the holds on a
-// payment that landed and signs a second one — and on this chain a second signing
-// takes a fresh blockhash, which is a second independently includable
-// transaction, so the customer is paid twice.
-//
-// Scanner freshness deliberately does NOT appear here. "Reported in recently" is
-// a statement about the scanner's clock, never about which blocks it has read.
-//
-// # Which rows, and which ending
-//
-// A `signing` row is what a rejected or unanswered send leaves behind. A
-// `broadcast` row is an ACCEPTED send the cluster then dropped: the RPC node
-// forwarded it, congestion kept it out of every block, and its blockhash aged
-// out — and nothing else ever looked at it again, because settlement needs a
-// confirmed chain transaction and Claim reads only `queued`. The principal, the
-// fee and any rent stayed held forever. A `queued` row is looked at only once
-// its attempts are spent: the generic reaper refuses every withdrawal with a
-// signed intent, so an exhausted row whose last episode was recovered back to
-// the queue would otherwise sit there, terminal to nobody.
-//
-//	requeue  a `signing` row with attempts left; the schema admits it.
-//	fail     any row with no attempts left. Terminal, holds released.
-//	park     a `broadcast` row with attempts left. The lifecycle trigger admits
-//	         broadcast -> queued only on the XRPL absence proof, so this proven
-//	         non-send is not offered the transition — it would be refused on
-//	         every cycle — and stays parked, holds intact, until the schema
-//	         learns the Solana proof. The refusal is pinned by
-//	         TestADroppedSolanaSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue.
+// and never reached the chain: holds released, then re-signed or, with no
+// attempts left, closed. The proof needs three facts: the cluster's height is
+// past last_valid_block_height, no canonical transaction carries the hash, and
+// ingestion has read past that height. The third makes the second mean
+// anything; a scanner that is merely behind is silent for the same reason an
+// unincluded transaction is. A `signing` row requeues; any exhausted row
+// fails; a `broadcast` row (accepted send, then dropped) with attempts left
+// stays parked, holds intact, because the lifecycle trigger admits
+// broadcast -> queued only via xrpl_signed_send_is_provably_absent.
 func (s *Store) RecoverExpired(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
 	currentHeight uint64, ingested IngestionHorizon, retryDelay time.Duration,
@@ -304,14 +248,10 @@ func (s *Store) RecoverExpired(
 	})
 }
 
-// SettleNext posts the ledger side of one settled Solana withdrawal.
-//
-// A Solana transaction that FAILS was included in a block, burned its signature
-// fee, and had every instruction rolled back — including the idempotent create
-// that would have funded the destination's token account. So the fee posts and
-// nothing else: the principal and any rent are released, because the treasury
-// still holds those lamports, and the withdrawal is failed terminally, because
-// a transfer that fails on chain usually cannot succeed on a retry either.
+// SettleNext posts the ledger side of one settled Solana withdrawal. A failed
+// Solana transaction was included, burned its fee, and rolled back every
+// instruction including the idempotent create, so only the fee posts; the
+// principal and any rent are released and the withdrawal fails terminally.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore

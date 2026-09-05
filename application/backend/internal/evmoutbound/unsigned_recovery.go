@@ -102,11 +102,9 @@ func (s *Store) recoverExpiredUnsignedClaim(
 			return err
 		}
 		if status == "failed" {
-			// The terminal event belongs to the transition, and the
-			// migration-98 trigger writes it in this same transaction as
-			// `withdrawal.attempts_exhausted` — with the amount and asset this
-			// lane's payload omitted. Emitting a second `withdrawal.failed`
-			// here would tell the merchant twice that one withdrawal ended.
+			// withdrawals_lifecycle_outbox writes `withdrawal.attempts_exhausted`
+			// in this same transaction; a second `withdrawal.failed` here would
+			// tell the merchant twice that one withdrawal ended.
 			return nil
 		}
 		return appendExpiredUnsignedClaimEvent(

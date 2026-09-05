@@ -8,52 +8,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// baseNativePlanClaim projects an XRPL claim to the base evidence
-// reserveLatestNativePlan's shared freshness checks were written against.
-//
-// xrplPlanClaim widens nativePlanClaim with the account-reserve evidence
-// validXRPLNativePlan needs (ReserveDrops, RetainWithReserve) -- see
-// prepareXRPLNativePlan. Go does not convert that wider struct to its
-// embedded field's type on assignment, so this is what lets
-// reserveLatestNativePlan hand the claim to nativePlanQuoteFreshness and
-// revalidateNativeReservationFreshness, both of which take a concrete
-// nativePlanClaim, without knowing XRPL widened it.
+// baseNativePlanClaim projects an XRPL claim to the nativePlanClaim the shared
+// freshness checks take; Go does not convert the wider struct on assignment.
 func (c xrplPlanClaim) baseNativePlanClaim() nativePlanClaim { return c.nativePlanClaim }
 
-// ReserveLatestXRPLNativePlan fixes one XRP consolidation plan and takes its fee
-// hold.
-//
-// It shares reserveLatestNativePlan with its Tron and Solana twins, which
-// reuses every durable step the other three families use: the same replay
-// loader, the same session lock, the same address-lane mutex, the same account
-// lock, the same freshness revalidation and the same insert. Three things
-// differ:
-//
-//  1. the plan is built by PlanXRPLNativeLeg, whose retain carries the account
-//     reserve;
-//  2. it is validated by validXRPLNativePlan, because validNativePlan's fee
-//     switch has `default: return false` and 'xrpl_drops' is not one of its arms
-//     -- an XRPL plan sent through it would be refused as conflicting evidence
-//     rather than as an unsupported fee model;
-//  3. the replay fence is 0, i.e. absent, and sameReplayFence treats 0 and NULL
-//     as the same absence while refusing a stored 0.
-//
-// It ALSO prepares its claim through prepareXRPLNativePlan rather than
-// prepareNativePlan directly, because validXRPLNativePlan's reserve check
-// needs evidence (ReserveDrops, RetainWithReserve) neither Tron's nor
-// Solana's validator uses -- see baseNativePlanClaim.
-//
-// # The lane mutex takes the DEPOSIT address only
-//
-// Not the treasury. On XRPL the treasury signs nothing during a consolidation --
-// the deposit account signs its own Payment and burns its own fee -- so there is
-// no second signing to serialise, and taking the treasury lane would serialise
-// every concurrent XRPL consolidation behind one address for no safety gain.
-//
-// It DOES matter that the deposit address's lane is taken, and more here than
-// anywhere else: XRPL sequences are strictly ordered per account, so two workers
-// signing from one deposit account at one sequence produce two mutually
-// exclusive transactions, and the loser burns attempts until its window closes.
+// ReserveLatestXRPLNativePlan fixes one XRP consolidation plan and takes its
+// fee hold through reserveLatestNativePlan. The plan comes from
+// PlanXRPLNativeLeg (retain carries the reserve) and is validated by
+// validXRPLNativePlan, since validNativePlan has no 'xrpl_drops' arm and
+// would refuse it as a conflict; the claim comes from prepareXRPLNativePlan
+// for the reserve evidence. The lane mutex takes the deposit address only: the
+// treasury signs nothing, and XRPL sequences are strictly ordered per account,
+// so two workers signing from one deposit account produce mutually exclusive
+// transactions.
 func (s *Store) ReserveLatestXRPLNativePlan(
 	ctx context.Context,
 	request ReservePlanRequest,

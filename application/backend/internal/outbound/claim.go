@@ -9,29 +9,25 @@ import (
 	"gorm.io/gorm"
 )
 
-// unloadableClaimCode is what a parked claim records, in a safe code an
-// operator can read off the row.
+// unloadableClaimCode is what a parked claim records as its safe error code.
 const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 
 // ClaimOptions are the places the lanes' claims differ.
 type ClaimOptions struct {
-	// Before runs first in the claim transaction. Bitcoin returns a signing
-	// whose lease lapsed before it signed anything to the queue here, so the
-	// claim below can see it.
+	// Before runs first in the claim transaction (Bitcoin returns lapsed
+	// signings to the queue here so the claim can see them).
 	Before func(tx *gorm.DB) error
-	// CandidateFilter is an extra predicate on the candidate, ANDed into the
-	// subquery as written. Bitcoin skips withdrawals an operator case fences.
+	// CandidateFilter is an extra predicate ANDed into the candidate subquery
+	// as written (Bitcoin skips operator-fenced withdrawals).
 	CandidateFilter string
-	// ParkUnloadable commits a claim whose load failed back to the queue behind
-	// the lease duration instead of rolling it back. Rolling back would undo
-	// the attempt count too, and a poison row would then be claimed again on
-	// the very next cycle, forever, starving everything behind it (Solana).
+	// ParkUnloadable commits a claim whose load failed back to the queue
+	// instead of rolling back, which would undo the attempt count and reclaim
+	// a poison row every cycle (Solana).
 	ParkUnloadable bool
 }
 
 // Claim takes the next ready withdrawal under a fenced lease and hands it to
-// load in the same transaction, which is where the lane reads everything its
-// signing needs.
+// load in the same transaction.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 	options ClaimOptions, load func(tx *gorm.DB, lease Lease) error,
@@ -59,8 +55,7 @@ func (s *Store) Claim(
 			Attempts     int64     `gorm:"column:attempt_count"`
 			ExpiresAt    time.Time `gorm:"column:lease_expires_at"`
 		}
-		// next_attempt_at belongs to the queued state only; the table's own
-		// CHECK requires it cleared on the way out.
+		// ck_withdrawals_queue requires next_attempt_at NULL outside `queued`.
 		result := tx.Raw(`
 			UPDATE withdrawals AS target
 			   SET status = 'signing', next_attempt_at = NULL,
@@ -108,7 +103,7 @@ func (s *Store) Claim(
 			if parkErr := s.parkUnloadableClaim(tx, lease, leaseDuration); parkErr != nil {
 				return parkErr
 			}
-			// Committed on purpose. See ClaimOptions.ParkUnloadable.
+			// Committed; see ClaimOptions.ParkUnloadable.
 			unloadable = err
 		}
 		return nil
@@ -123,9 +118,7 @@ func (s *Store) Claim(
 }
 
 // parkUnloadableClaim returns a counted claim to the queue behind the lease's
-// own duration: the caller already chose it as how long one attempt on this
-// row may occupy the lane, and "do not come back sooner than a whole attempt
-// would have taken" is the same statement.
+// own duration: one attempt's worth of time before it comes back.
 func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time.Duration) error {
 	result := tx.Exec(`
 		UPDATE withdrawals
@@ -145,9 +138,8 @@ func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
-// produced no signed transaction, recording why in a safe code. Claim matches
-// only `queued`, so without this every ordinary signing failure would strand
-// the withdrawal permanently.
+// produced no signed transaction, recording a safe code. Claim matches only
+// `queued`, so without it every signing failure would strand the row.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -162,20 +154,12 @@ func (s *Store) ReleaseClaim(
 	})
 }
 
-// ReleaseUnsignedClaim is ReleaseClaim for a chain with no nonce.
-//
-// It refuses while THIS claim has a signed intent. The lane's prepare commits
-// the intent, the holds and the started attempt together, so an error after
-// that commit (an acknowledgement lost on the wire) means a transaction may be
-// includable and money is held against it. Requeueing then would let a second
-// signing run alongside the first, and would move the row out of the one state
-// where the chain's proof of absence — which owns releasing those holds — can
-// find it.
-//
-// Scoped to the lease's fence, not the withdrawal. An earlier episode's intent
-// is already resolved (that is how the row got back to `queued`), and counting
-// it would strand every retry whose node read failed: refused here, and
-// invisible to recovery, which would have nothing live left to prove dead.
+// ReleaseUnsignedClaim is ReleaseClaim for a chain with no nonce. It refuses
+// while this claim's fence has a signed intent: the intent, holds and started
+// attempt committed together, so a transaction may be includable and the
+// chain's proof of absence owns the row. Scoped to the fence, not the
+// withdrawal: an earlier episode's intent is already resolved, and counting it
+// would strand every retry whose node read failed.
 func (s *Store) ReleaseUnsignedClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -201,8 +185,7 @@ func (s *Store) ReleaseUnsignedClaim(
 }
 
 func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration, code string) error {
-	// last_error carries the CODE, never a raw error string: the column is
-	// surfaced, and a Go error can carry an address, an amount or a node reply.
+	// last_error carries the code, never a raw error: the column is surfaced.
 	result := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
@@ -216,8 +199,6 @@ func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration,
 		return fmt.Errorf("release the %s withdrawal claim: %w", s.lane.Name, result.Error)
 	}
 	if result.RowsAffected != 1 {
-		// Another worker already moved it, or the lease was superseded. Either
-		// way this worker has nothing left to release.
 		return ErrStateConflict
 	}
 	return nil

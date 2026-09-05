@@ -31,10 +31,8 @@ type lockedExecutionItem struct {
 	SourceAddress   string    `gorm:"column:source_address"`
 	DerivationPath  string    `gorm:"column:derivation_path"`
 	Status          string    `gorm:"column:status"`
-	// Namespace is the item's chain family, read from chain_runtime_identities
-	// rather than inferred from the address. It travels with the item because
-	// every address check downstream is family-dependent, and a check that
-	// guesses the family from the string it is checking proves nothing.
+	// Namespace is the item's family from chain_runtime_identities, not inferred
+	// from the address, because every address check downstream is family-dependent.
 	Namespace string `gorm:"-"`
 }
 
@@ -43,8 +41,7 @@ type executionPlanEvidence struct {
 	nativePlan     *models.EVMSweepNativePlan
 	erc20Plan      *models.EVMSweepERC20Plan
 	// erc20Leg is the leg this preparation signs; erc20Legs is the plan's
-	// complete persisted set. Both are needed because the fee rule spans the
-	// set even when only one leg is being signed.
+	// complete set, needed because the fee rule spans it.
 	erc20Leg  *models.EVMSweepERC20PlanLeg
 	erc20Legs []models.EVMSweepERC20PlanLeg
 }
@@ -72,8 +69,7 @@ func (e executionPlanEvidence) legID() *uuid.UUID {
 }
 
 // gasTopUp reports whether the selected leg funds the source wallet from the
-// treasury rather than moving the customer's asset to it. It is the one place
-// the direction of a sweep leg reverses, so every accessor below consults it.
+// treasury, the one case where a sweep leg's direction reverses.
 func (e executionPlanEvidence) gasTopUp() bool {
 	return e.erc20Leg != nil &&
 		e.erc20Leg.Kind == models.EVMSweepERC20PlanLegKindGasTopUp
@@ -136,9 +132,8 @@ func (e executionPlanEvidence) signerRole() SignerRole {
 	return SignerRoleDepositWallet
 }
 
-// legOrdinal is pinned to the plan leg's own ordinal by the surviving
-// fk_evm_sweep_leg_executions_erc20_leg, so it cannot be assumed to be zero:
-// the token transfer of a two-leg plan sits at ordinal 1.
+// legOrdinal is pinned to the plan leg's ordinal by
+// fk_evm_sweep_leg_executions_erc20_leg; a two-leg token transfer sits at 1.
 func (e executionPlanEvidence) legOrdinal() int16 {
 	if e.erc20Leg == nil {
 		return 0
@@ -405,11 +400,9 @@ func lockPreparationItem(
 		strings.TrimSpace(item.DerivationPath) == "" {
 		return lockedExecutionItem{}, ErrNoPreparation
 	}
-	// The address is checked against the item's own family, not against the EVM
-	// shape. canonicalLowerSweepAddress -- which is what stood here -- rejects
-	// every base58check address, so before this the whole Tron preparation lane
-	// terminated at ErrNoPreparation: a lane that never claims work is
-	// indistinguishable from a lane with no work to do, and reports nothing.
+	// Checked against the item's own family: the EVM shape refuses every
+	// base58check address, and a lane that never claims looks like a lane with
+	// no work.
 	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
 	if err != nil {
 		return lockedExecutionItem{}, err
@@ -466,10 +459,8 @@ func lockExecutionAuthority(
 		return AssetPolicy{}, ErrPolicyUnavailable
 	}
 	if digest != session.SweepPolicyDigest {
-		// The authoritative deployment policy changed after the session was
-		// planned. That invalidates the pinned plan and must not be retried,
-		// otherwise every retry burns one execution attempt and eventually
-		// wedges the item while its fee reservation still holds the lane.
+		// The deployment policy changed after the session was planned: not
+		// retryable, or every retry burns an attempt and wedges the item.
 		return AssetPolicy{}, ErrExecutionConflict
 	}
 	if err := lockPlanningCheckpoint(tx, planning); err != nil {
@@ -610,14 +601,8 @@ func lockPreparationERC20Plan(
 }
 
 // selectPreparationERC20Leg picks which leg of an ERC-20 plan this preparation
-// is for, and proves the plan's legs are shaped exactly as the planner writes
-// them before picking either.
-//
-// A one-leg plan is the ordinary case: the deposit wallet can pay for its own
-// token transfer. A two-leg plan cannot, so the treasury funds it first. The
-// order is not a preference — the token transfer spends the gas the top-up
-// delivers, so running it first would send a transaction the source cannot pay
-// for: it reverts, the fee is spent, and nothing is swept.
+// is for, after proving the legs are shaped as the planner writes them. The
+// top-up runs first because the token transfer spends the gas it delivers.
 func selectPreparationERC20Leg(
 	tx *gorm.DB,
 	plan models.EVMSweepERC20Plan,
@@ -653,8 +638,7 @@ func selectPreparationERC20Leg(
 }
 
 // validGasTopUpLeg pins the shape the planner writes for a top-up: ordinal 0,
-// no dependency, and the reversed direction — treasury pays the source wallet
-// a positive native value with no calldata.
+// no dependency, treasury pays the source a positive value with no calldata.
 func validGasTopUpLeg(
 	leg models.EVMSweepERC20PlanLeg,
 	plan models.EVMSweepERC20Plan,
@@ -698,10 +682,9 @@ func validTokenTransferLeg(
 	return leg.DependsOnLegID != nil && *leg.DependsOnLegID == *dependsOn
 }
 
-// gasTopUpLegSettled reports whether the top-up has actually landed and been
-// posted. Only 'settled' counts: a broadcast top-up may still be reorged out,
-// and migration 33's insert guard applies the identical rule, so a Go answer
-// that disagreed would simply be refused by the database.
+// gasTopUpLegSettled reports whether the top-up has landed and been posted.
+// Only 'settled' counts: a broadcast top-up may still be reorged out, and
+// validate_new_evm_sweep_leg_execution applies the same rule.
 func gasTopUpLegSettled(
 	tx *gorm.DB,
 	reservation EVMSweepFeeReservation,
@@ -743,9 +726,8 @@ func materializePreparationExecution(
 ) (preparationExecutionRow, error) {
 	for _, existing := range existingRows {
 		if existing.ExecutionID != executionID {
-			// A different execution occupying this generation's same ordinal
-			// is a conflict; the sibling leg of a two-leg plan is not, because
-			// it lives at its own ordinal.
+			// Another execution at this generation's ordinal is a conflict; the
+			// sibling leg of a two-leg plan lives at its own ordinal.
 			if existing.PlanGeneration == evidence.planGeneration() &&
 				existing.LegOrdinal == evidence.legOrdinal() {
 				return preparationExecutionRow{}, ErrExecutionConflict
@@ -755,11 +737,9 @@ func materializePreparationExecution(
 		if !samePreparationExecution(existing, session, item, evidence) {
 			return preparationExecutionRow{}, ErrExecutionConflict
 		}
-		// Migration 33 orders the two legs at INSERT, which cannot help a row
-		// that already exists. A token transfer materialized while its top-up
-		// was settled can outlive that top-up: a reorg moves the top-up back
-		// out of 'settled', and re-leasing this row would sign a transfer the
-		// source can no longer pay for.
+		// The insert guard orders the legs only at INSERT. A materialized token
+		// transfer can outlive its settled top-up (a reorg moves it back out of
+		// 'settled'), and re-leasing would sign a transfer the source cannot pay.
 		if existing.Kind == "token_transfer" && evidence.erc20Leg != nil &&
 			evidence.erc20Leg.DependsOnLegID != nil {
 			settled, err := gasTopUpLegSettledByID(

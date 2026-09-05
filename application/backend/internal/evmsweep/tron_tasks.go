@@ -12,9 +12,8 @@ import (
 type TronSweepTaskConfig struct {
 	// Enabled gates Tron sweeping. Default off, like every money path.
 	Enabled bool `env:"TRON_SWEEP_ENABLED, default=false"`
-	// PollInterval paces the loops that only read the database, including the
-	// expiry loop that returns a wedged fee hold to the project; reservation
-	// and broadcast run at a third of it.
+	// PollInterval paces the database-only loops, including the expiry loop;
+	// reservation and broadcast run at a third of it.
 	PollInterval time.Duration `env:"TRON_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
@@ -30,14 +29,9 @@ func (config TronSweepTaskConfig) WorkerConfig() TronSweepWorkerConfig {
 	}
 }
 
-// Tasks returns the durable loops that make a Tron sweep lane run.
-//
-// Seven names, one per stage, rather than one loop calling seven functions in
-// order. The stages progress at different rates and fail independently: a node
-// that is slow to answer a balance read must not stop settlement from closing
-// legs whose transactions already confirmed, and a wedged reservation must not
-// stop the expiry loop from releasing fee holds. A single loop would couple all
-// of that to its slowest step.
+// Tasks returns the durable loops that make a Tron sweep lane run, one per
+// stage so they progress and fail independently; the expiry loop is included
+// because Tron can prove a no-send.
 func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

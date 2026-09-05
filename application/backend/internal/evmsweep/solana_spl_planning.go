@@ -19,46 +19,22 @@ var (
 	// ErrSolanaSPLPlanNode reports a node that is not the expected cluster, or
 	// that answered something a fee ceiling cannot be built from.
 	ErrSolanaSPLPlanNode = errors.New("Solana SPL sweep planning node identity is invalid")
-	// ErrSolanaSPLAmountRange reports a token amount that does not fit the u64 an
-	// SPL instruction carries. It is a REFUSAL rather than a clamp: a truncated
-	// amount is a transfer of the wrong number that every address check still
-	// passes.
+	// ErrSolanaSPLAmountRange reports a token amount that does not fit the u64
+	// an SPL instruction carries. A refusal, never a clamp.
 	ErrSolanaSPLAmountRange = errors.New(
 		"Solana SPL sweep amount does not fit the instruction's u64",
 	)
 )
 
 // PlanSolanaSPLLegs fixes an immutable SPL consolidation plan for one observed
-// item.
-//
-// # ONE LEG, ALWAYS
-//
-// This is the structural difference from every other family, and it is the whole
-// reason Solana consolidation is simpler than Tron's. A Solana transaction names
-// its FEE PAYER separately from the accounts it acts on, so the treasury pays for
-// a transfer the deposit wallet authorises, in one atomic transaction carrying
-// two signatures. There is no gas top-up to send first, no dependent second leg,
-// no ordering rule to enforce, and no permanent native dust left in a deposit
-// address to pay for its own next sweep.
-//
-// Migration 86 states the same fact from the database's side: the gas_top_up arm
-// of validate_new_evm_sweep_leg_execution requires a two-leg plan, so a top-up
-// execution against one of these is refused rather than merely unused.
-//
-// # What the ceiling covers
-//
-// The base fee for two signatures, plus the rent-exempt minimum for the
-// TREASURY's associated token account when that account does not yet exist.
-// Rent is a third reservation purpose beside principal and fee — migration 62
-// made account_rent first-class in the reorg model — and it is paid by the
-// treasury, which is also the owner of the account being created, so the money
-// stays inside the project either way.
-//
-// prepareERC20Plan, buildERC20PlanWithoutFees, calculateERC20Plan and
-// persistERC20Plan are reused verbatim: the claim, the sweep arithmetic and the
-// insert are chain-neutral. A TOKEN sweep's arithmetic needs no Solana variant,
-// unlike the native one — calculateERC20Plan already subtracts no fee, because a
-// token balance never pays a fee in its own denomination on any chain.
+// item: always ONE leg, because the treasury pays for a transfer the deposit
+// wallet authorises in one transaction with two signatures, so there is no gas
+// top-up, no dependent leg and no ordering rule; the gas_top_up arm of
+// validate_new_evm_sweep_leg_execution refuses a top-up against a one-leg plan.
+// The ceiling covers two signatures plus the rent for the treasury's associated
+// token account when it does not exist yet. prepareERC20Plan,
+// buildERC20PlanWithoutFees, calculateERC20Plan and persistERC20Plan are shared:
+// a token balance never pays a fee in its own denomination on any chain.
 func (s *Store) PlanSolanaSPLLegs(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -186,12 +162,9 @@ func priceSolanaSPLPlan(
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	// The rent the TREASURY's token account may owe. Asking the node is what
-	// makes this honest in both directions: reporting rent for an account that
-	// already exists debits the project for money nothing spent, and reporting
-	// none for an account that does not exist funds it out of a hold nobody took.
-	// A node error is never flattened into "no rent needed" — DestinationAccountRent
-	// refuses instead, which stops the plan rather than guessing.
+	// Rent for the treasury's token account, asked of the node: reporting rent
+	// for an existing account debits the project for nothing, reporting none for
+	// a missing one funds it from a hold nobody took. A node error stops the plan.
 	rent, err := network.node.TokenAccountRentLamports(
 		ctx, proposed.plan.TreasuryAddress, claim.Item.TokenContractAddress,
 	)
@@ -216,15 +189,9 @@ func priceSolanaSPLPlan(
 	return proposed, nil
 }
 
-// buildSolanaSPLPlanLeg builds the one leg, in the shape migration 86's
-// `solana_lamports` and ten-byte-calldata arms accept.
-//
-// ToAddress is the MINT, matching how the Tron path names the token contract:
-// the leg's to-address is what the transaction is addressed to, and the
-// RECIPIENT lives in the accounts the instruction names. The recipient is
-// derived — never carried in a row — because an SPL instruction names ACCOUNTS
-// rather than owners, so a wrong one sends the right token to the wrong holder
-// while every check on the owner addresses still passes.
+// buildSolanaSPLPlanLeg builds the one leg in the shape the solana_lamports and
+// ten-byte-calldata arms accept. ToAddress is the mint, as Tron's is the token
+// contract; the recipient account is derived at signing, never carried in a row.
 func buildSolanaSPLPlanLeg(
 	plan models.EVMSweepERC20Plan,
 	claim erc20PlanClaim,
@@ -237,8 +204,7 @@ func buildSolanaSPLPlanLeg(
 		ID: erc20PlanLegID(plan.ID, kind), ERC20PlanID: plan.ID,
 		BlockchainID: plan.BlockchainID,
 		// Ordinal 0 with no dependency: the single-leg arm of
-		// ck_evm_sweep_erc20_plan_legs_kind_shape, and the only shape a Solana
-		// consolidation can have.
+		// ck_evm_sweep_erc20_plan_legs_kind_shape.
 		Ordinal: 0, Kind: kind, DependsOnLegID: nil,
 		FromAddress: plan.SourceAddress, ToAddress: plan.TokenContractAddress,
 		ValueAtomic: exactAtomic(new(big.Int)), Calldata: bytes.Clone(calldata),
@@ -248,8 +214,7 @@ func buildSolanaSPLPlanLeg(
 		FeeObservedBaseFeeAtomic: exactAtomic(new(big.Int)),
 		FeeProvider:              provider,
 		FeeMode:                  solanaLamportsFeeMode,
-		// Every EVM fee dimension is zero, which is what the solana_lamports arm
-		// requires. Set explicitly so a reader can see the absence is intentional.
+		// Every EVM fee dimension is zero, as the solana_lamports arm requires.
 		GasLimit:             0,
 		LegacyGasPriceAtomic: exactAtomic(new(big.Int)),
 		MaxPriorityFeeAtomic: exactAtomic(new(big.Int)),
@@ -259,13 +224,9 @@ func buildSolanaSPLPlanLeg(
 }
 
 // validSolanaSPLPlan cross-checks a persisted plan against the claim it was
-// built from, so a replay cannot accept a plan built for different evidence.
-//
-// It recomputes the outcome, the amount and the calldata rather than trusting
-// the stored ones. The schema checks that the aggregate equals the sum of the
-// legs; it cannot check that the CALLDATA encodes this plan's amount at this
-// mint's scale, and a leg whose bytes encode a different number is a transfer of
-// that number.
+// built from. It recomputes the outcome, amount and calldata: the schema checks
+// the aggregate against the legs but cannot check that the calldata encodes
+// this plan's amount at this mint's scale.
 func validSolanaSPLPlan(
 	evidence erc20PlanEvidence,
 	claim erc20PlanClaim,
@@ -285,7 +246,7 @@ func validSolanaSPLPlan(
 		plan.TokenContractAddress != claim.Item.TokenContractAddress ||
 		plan.SourceAddress != claim.Item.SourceAddress ||
 		plan.TreasuryAddress != claim.Session.TreasuryAddress ||
-		// A Solana plan carries NO EIP-155 fence, in both directions.
+		// No EIP-155 fence, in both directions.
 		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
 		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
 		plan.TokenBalanceCeilingAtomic.Cmp(exactAtomic(claim.TokenCeiling)) != 0 ||
@@ -304,9 +265,8 @@ func validSolanaSPLPlan(
 	if plan.FeeQuoteStartedAt == nil || plan.FeeQuoteStartedAt.After(plan.PlannedAt) ||
 		plan.FeePolicy != solanaSweepFeePolicy ||
 		plan.FeePolicyDigest != network.policyDigest ||
-		// EXACTLY ONE. A second leg on this chain would be a gas top-up for a
-		// shortfall that cannot exist, and the ordering rule it implies would
-		// deadlock a plan nothing can settle first.
+		// Exactly one leg: a second would be a top-up for a shortfall that
+		// cannot exist.
 		len(evidence.legs) != 1 {
 		return false
 	}
@@ -340,21 +300,15 @@ func validSolanaSPLPlan(
 		plan.AggregateMaximumFeeAtomic.Cmp(leg.MaximumFeeAtomic) == 0
 }
 
-// solanaSPLTransferData encodes the instruction payload from a plan's own
-// amount and the mint's scale.
-//
-// It delegates to internal/solanaoutbound, which is the package that SIGNS these
-// instructions, so the bytes a plan prices and pins a digest for are by
-// construction the bytes that later get signed. A second encoder here would be a
-// second implementation of one wire format on a money path.
+// solanaSPLTransferData encodes the instruction payload from a plan's own amount
+// and the mint's scale, through the package that signs it, so the bytes priced
+// and digested are by construction the bytes later signed.
 func solanaSPLTransferData(amount *big.Int, decimals int) ([]byte, error) {
 	if amount == nil || amount.Sign() <= 0 {
 		return nil, fmt.Errorf("%w: a Solana SPL sweep needs a positive amount",
 			ErrSolanaSPLPlanNode)
 	}
-	// The u64 boundary, checked BEFORE the conversion. big.Int.Uint64 on a wider
-	// value is undefined and in practice truncates, so a balance above
-	// MaxUint64 would silently become a small number and be swept as that.
+	// Checked before the conversion: Uint64 on a wider value truncates.
 	if !amount.IsUint64() {
 		return nil, ErrSolanaSPLAmountRange
 	}

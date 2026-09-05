@@ -20,9 +20,7 @@ var (
 	// ErrNothingToSettle is the ordinary idle outcome.
 	ErrNothingToSettle = errors.New("no Bitcoin withdrawal is ready to settle")
 	// ErrUnrecognisedSpend means the reserved coins were spent by a transaction
-	// this system did not sign. It is deliberately NOT a settlement and not a
-	// failure: the money left the treasury, but nothing here can say whether the
-	// payee was the withdrawal's destination. An operator has to look.
+	// this system did not sign; an operator has to look.
 	ErrUnrecognisedSpend = errors.New("Bitcoin reserved coins were spent by an unrecognised transaction")
 )
 
@@ -34,29 +32,15 @@ type settlementCandidate struct {
 	ReservationID uuid.UUID `gorm:"column:reservation_id"`
 	SpentByTxID   string    `gorm:"column:spent_by_txid"`
 	DistinctTxIDs int       `gorm:"column:distinct_txids"`
-	// SpendingChainTxID is the canonical transaction row for the spend.
-	// ck_withdrawals_confirmation_link requires a confirmed withdrawal to name
-	// one, which is the schema insisting that a settlement point at a transaction
-	// this system actually ingested rather than at a hash it merely remembers.
+	// SpendingChainTxID is the ingested row for the spend;
+	// ck_withdrawals_confirmation_link requires a confirmed withdrawal to name one.
 	SpendingChainTxID uuid.UUID `gorm:"column:spending_chain_tx_id"`
 }
 
-// SettleNext posts the ledger side of one settled Bitcoin withdrawal.
-//
-// # Why this keys on the RESERVATION and never on withdrawals.tx_hash
-//
-// tx_hash is overwritten on every accepted broadcast, and the hash it ends up
-// holding can be the one that CANNOT confirm. The reachable sequence: attempt 1
-// is accepted but its response is lost, so the lane records an unknown outcome
-// and requeues; attempt 2 fee-bumps over the same coins and the node answers
-// mempool-conflict because it still holds attempt 1; attempt 1 then confirms.
-// A settlement keyed on tx_hash waits forever for a transaction that can never
-// exist, while the money has already moved.
-//
-// The reservation is the fact that is true exactly once. Its coins are spent
-// once, by whichever transaction actually landed, and `spent_by_txid` on those
-// coins names it. Keyed this way double settlement is impossible; keyed on the
-// hash it silently never settles, which is the failure that actually happens.
+// SettleNext posts the ledger side of one settled Bitcoin withdrawal. It keys
+// on the reservation, never on withdrawals.tx_hash: the hash is overwritten on
+// every accepted broadcast and can name an attempt that cannot confirm, while
+// the reservation's coins are spent exactly once, by whichever attempt landed.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -66,9 +50,7 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err != nil {
 			return err
 		}
-		// Every reserved coin should have been spent by ONE transaction: they
-		// were all inputs to it. More than one means something outside this lane
-		// spent part of the set, and settling against either would be a guess.
+		// More than one spender means something outside this lane spent part of the set.
 		if candidate.DistinctTxIDs != 1 {
 			return fmt.Errorf(
 				"%w: reservation %s coins were spent by %d different transactions",
@@ -84,26 +66,13 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err != nil {
 			return err
 		}
-		// The project must be able to SEE the transaction its money went into.
-		// A trigger refuses a settlement posting without this link, which is the
-		// schema insisting that money leaving an account is always traceable to a
-		// transaction the project can look up — not just to a posting.
+		// The project must be able to see the transaction its money went into.
 		if err := ensureWithdrawalVisibility(tx, candidate, now); err != nil {
 			return err
 		}
-		// LINK BEFORE POSTING. validate_project_asset_posting_reference reads the
-		// transaction through withdrawal.chain_transaction_id, so a posting
-		// written before the link sees no transaction at all and is refused for a
-		// reason that names none of this. EVM's settlement has the same ordering.
-		// tx_hash is corrected HERE, in the same statement as the link.
-		//
-		// A CHECK requires the withdrawal's hash to match its linked chain
-		// transaction, and it is right to: the recorded hash can be an attempt
-		// that will never confirm. That is precisely the case this lane exists to
-		// survive — attempt 1 accepted but its response lost, attempt 2 fee-bumped
-		// and rejected as a mempool conflict, attempt 1 confirming. Linking
-		// without correcting the hash is refused, and correcting it afterwards
-		// would leave an intermediate state the CHECK forbids.
+		// Link before posting: validate_project_asset_posting_reference reads the
+		// transaction through withdrawal.chain_transaction_id. tx_hash is corrected
+		// too: validate_withdrawal_confirmation_project_link requires it to match.
 		linked := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
@@ -120,7 +89,6 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err := settleHolds(tx, candidate, feeSat, owner, now); err != nil {
 			return err
 		}
-		// Finalise. The hash and the link were corrected above.
 		result := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'confirmed', completed_at = ?, updated_at = ?
@@ -136,16 +104,10 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	})
 }
 
-// claimSettlement takes one withdrawal whose reservation is consumed.
-//
-// The reservation reaching `consumed` is written by canonical ingestion in the
-// same transaction that spends the coins, so it is the durable signal that the
-// money moved.
-//
-// It takes no row lock — an aggregate cannot — so two workers may pick the same
-// reservation. The second one loses on the holds: settleHolds locks them FOR
-// UPDATE and finds none still `active`, which is ErrStateConflict and a rollback
-// rather than a second posting.
+// claimSettlement takes one withdrawal whose reservation is `consumed`, which
+// canonical ingestion writes as it spends the coins. An aggregate takes no row
+// lock, so two workers may pick the same reservation; the second loses in
+// settleHolds, which locks the holds FOR UPDATE and finds none active.
 func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	var candidate settlementCandidate
 	result := tx.Raw(`
@@ -200,13 +162,8 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	return candidate, nil
 }
 
-// intentFeeFor is the fee of the transaction that actually landed.
-//
-// It is looked up by TXID among this withdrawal's own intents, not taken from
-// the newest one: after a fee bump the landed transaction may be an earlier
-// attempt at a lower fee, and posting the bumped figure would debit the project
-// for money no miner took. A txid matching none of them means the coins were
-// spent by something this system did not sign.
+// intentFeeFor is the fee of the intent that landed, looked up by txid: after a
+// fee bump it may be an earlier, cheaper attempt. No match is an unrecognised spend.
 func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
 	var row struct {
 		FeeSat int64 `gorm:"column:fee_sat"`
@@ -251,12 +208,8 @@ func ensureWithdrawalVisibility(
 	return nil
 }
 
-// settleHolds converts every active ledger hold into a posting.
-//
-// The principal is posted at the amount that was held; the network fee is posted
-// at what the transaction ACTUALLY paid, which is the point of looking the intent
-// up by txid. A fee held higher than the one paid leaves the difference in the
-// project's balance, which is correct — it was never spent.
+// settleHolds converts every active ledger hold into a posting: principal at
+// the held amount, network fee at what was actually paid.
 func settleHolds(
 	tx *gorm.DB,
 	candidate settlementCandidate,

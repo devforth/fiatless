@@ -32,7 +32,7 @@ var (
 	ErrNativePlanNode = errors.New("EVM native sweep planning node identity is invalid")
 )
 
-// NativePlanningRPC deliberately excludes pending nonce, signing, and send.
+// NativePlanningRPC excludes pending nonce, signing, and send.
 type NativePlanningRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	CanonicalHeaderAtHash(context.Context, common.Hash, int64) (int64, *big.Int, error)
@@ -516,19 +516,15 @@ func lockNativePlanItem(
 	if result.Error != nil {
 		return nativePlanItem{}, fmt.Errorf("lock native sweep planning item: %w", result.Error)
 	}
-	// The EIP-155 fence is derived here rather than cast in SQL: `reference::bigint`
-	// raises 22P02 on a Tron reference, aborting the whole transaction with a
-	// malformed-input error that names neither the chain nor the query. Zero off
-	// EIP-155, which is what the schema stores there.
+	// Derived in Go: `reference::bigint` raises 22P02 on a non-numeric
+	// reference and aborts the transaction. Zero off EIP-155.
 	item.ChainID, err = profile.chainIDFrom(item.Reference)
 	if err != nil {
 		return nativePlanItem{}, err
 	}
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		// The fence must be present exactly when the family has one, and the
-		// address must be in this chain's canonical stored form. The four EVM-shaped
-		// assertions this replaces — lowercase, length 42, IsHexAddress, non-zero —
-		// each refused every Tron address on its own.
+		// address must be in the chain's canonical stored form.
 		(item.ChainID > 0) != (profile.Namespace == EIP155Profile.Namespace) ||
 		!profile.canonicalStoredAddress(item.SourceAddress) {
 		return nativePlanItem{}, ErrNoNativePlanItem
@@ -837,9 +833,8 @@ func validNativePlan(
 		plan.BlockchainID != claim.Session.BlockchainID ||
 		plan.ChainAssetID != claim.Session.ChainAssetID ||
 		plan.SourceAddress != claim.Item.SourceAddress ||
-		// The session's treasury is already in canonical stored form: QueueSession
-		// writes it through the profile. Re-folding it here was idempotent on EVM
-		// and corrupted a base58check address into a string no arm can match.
+		// The session's treasury is already in canonical stored form; re-folding
+		// corrupts a base58check address.
 		plan.DestinationAddress != claim.Session.TreasuryAddress ||
 		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
 		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||

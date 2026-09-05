@@ -17,18 +17,10 @@ import (
 
 var ErrStateConflict = outbound.ErrStateConflict
 
-// Broadcast sends the exact signed bytes and records what the node said.
-//
-// BITCOIN NEEDS NO EXPIRY SWEEP, and this is why. On Tron a failed send leaves
-// the withdrawal in `signing` until its expiration proves the transaction dead;
-// on EVM a reconciliation lane reconstructs the answer from nonce state.
-// Bitcoin needs neither, because retrying is safe UNCONDITIONALLY: the next
-// attempt spends the SAME outpoints, and the chain guarantees that at most one
-// transaction spending them can ever confirm. So even a send whose outcome is
-// unknown — which might be propagating right now — can be re-signed and re-sent
-// without any risk of paying twice. The coins stay reserved. They must:
-// migration 42 refuses to release a signed reservation, and it is exactly that
-// shared coin set which makes the retry safe rather than a second payment.
+// Broadcast sends the exact signed bytes and records what the node said. A
+// rejected or unknown outcome requeues: the retry spends the same reserved
+// outpoints (reject_release_of_signed_bitcoin_reservation), so at most one
+// transaction can confirm and no expiry sweep is needed.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -42,55 +34,25 @@ func (s *Store) Broadcast(
 		func(ctx context.Context, wire []byte) (SendOutcome, string, error) {
 			outcome, providerReference, sendErr := send(ctx, wire)
 			if sendErr != nil && outcome != SendRejected {
-				// A transport failure never reached a decision. Only the node's
-				// own stated refusal is a rejection.
+				// A transport failure never reached a decision; only a stated refusal rejects.
 				outcome = SendAmbiguous
 			}
 			if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
-				// A node that answers "already in the UTXO set" acknowledges the
-				// transaction without echoing its txid, so the send returns an
-				// empty reference. The attempt row requires one for an accepted
-				// status (migration 4), and this is the ONLY recovery path for a
-				// crash after send — leaving it empty rolls the write back and
-				// re-strands exactly the withdrawal this is here to rescue.
-				//
-				// The txid is not invented: it is the identity of the bytes that
-				// were sent, which is what a provider reference means here in
-				// the first place.
+				// A node that answers "already in the UTXO set" acknowledges without
+				// echoing a txid, and ck_outbound_broadcast_attempt_result requires one
+				// for an accepted attempt. The txid is the identity of the bytes sent.
 				providerReference = prepared.TxID
 			}
 			return outcome, providerReference, sendErr
 		})
 }
 
-// RecoverStrandedSend finishes a send whose worker died before it could record
-// the outcome. It reports ErrNoWork when nothing is stranded.
-//
-// # The state, and why nothing else can move it
-//
-// Broadcast sends before it writes, for the reason above. A process that dies in
-// that window leaves the withdrawal in `signing` with a lapsed lease, its
-// broadcast attempt still `started`, and its signed bytes durable — possibly
-// already on the network. Every ordinary path is closed to that row: the claim
-// matches `queued` only, migration 8 refuses to hand a `signing` row to a second
-// owner, and migration 12 refuses a NEW attempt whose fencing token differs from
-// its intent's, which a re-claim would guarantee. Before this existed the
-// withdrawal simply stayed there forever.
-//
-// # Why it re-SENDS rather than re-signs
-//
-// The persisted bytes are the transaction. Re-signing the same reservation at
-// the same fee rate reproduces them exactly — the coins are pinned, the outputs
-// follow, and the signatures are deterministic — and the schema refuses that
-// twice over: the digest is unique per network, and the new attempt could not
-// carry the old intent's fence. Sending the same bytes again is the only
-// recovery the durable model admits, and it is safe unconditionally: an
-// identical transaction is either already in the mempool, already confirmed, or
-// absent, and a node reports the first two as acceptance rather than as a second
-// payment.
-//
-// The attempt row is fenced, not the lease: two workers that both re-send push
-// identical bytes, and only one of them can write the outcome.
+// RecoverStrandedSend re-sends a send whose worker died before recording its
+// outcome: `signing` with a lapsed lease, a `started` attempt, durable bytes
+// possibly on the network, and no ordinary path back (a new attempt could not
+// carry the old intent's fencing token). Re-sending the same bytes is safe: a
+// node reports "in mempool" and "already mined" as acceptance. The attempt row
+// fences the outcome. ErrNoWork when nothing is stranded.
 func (s *Store) RecoverStrandedSend(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -140,9 +102,8 @@ func (s *Store) RecoverStrandedSend(
 	if result.RowsAffected == 0 {
 		return "", ErrNoWork
 	}
-	// The digest is stored so tampering between signing and broadcast is
-	// detectable, and this is the one path that reads the bytes back out of the
-	// database rather than holding the ones it just signed.
+	// The one path that reads the bytes back out of the database, so the digest
+	// is checked here.
 	if digest := sha256.Sum256(stranded.Wire); !bytes.Equal(digest[:], stranded.Digest) {
 		return "", fmt.Errorf(
 			"%w: stored Bitcoin transaction %s does not match its recorded digest",
@@ -159,45 +120,18 @@ func (s *Store) RecoverStrandedSend(
 // ErrNothingLanded is the ordinary idle outcome of the adoption lane.
 var ErrNothingLanded = errors.New("no Bitcoin withdrawal has a landed transaction to adopt")
 
-// AdoptedTransaction is one signed Bitcoin transaction found on chain after its
-// withdrawal had already been requeued or left signing.
+// AdoptedTransaction is one signed Bitcoin transaction found on chain.
 type AdoptedTransaction struct {
 	WithdrawalID uuid.UUID
 	TxID         string
 }
 
 // AdoptLandedTransaction moves a withdrawal onto the settlement path when the
-// chain shows one of its own transactions, whatever state the lane left it in.
-//
-// # The state this rescues, and why nothing else could
-//
-// Broadcast requeues on any outcome that is not a clean acceptance, and that is
-// right on its own terms: the retry spends the SAME outpoints, so at most one of
-// the two can ever confirm. What it does not survive is the original confirming
-// afterwards. Canonical ingestion then marks those coins spent and CONSUMES the
-// reservation, and from that moment every route was closed:
-//
-//   - settlement claims `broadcast` and `confirming` only, so it never looked;
-//   - a retry finds no active reservation, and migration 42 refuses a second
-//     intent over different coins — correctly, because the first transaction is
-//     on chain;
-//   - so the withdrawal sat queued with both ledger holds live against a payment
-//     the recipient had already received.
-//
-// Migration 42 kept that from becoming a second payment. Nothing made it
-// finishable, which is what this does.
-//
-// # Why it adopts ANY of the withdrawal's intents, not the newest
-//
-// The reachable sequence is that an EARLIER attempt lands: attempt 1 accepted
-// but its reply lost, attempt 2 fee-bumped and refused as a mempool conflict,
-// attempt 1 confirming. Every intent of one withdrawal is bound to one
-// reservation and therefore to one set of outpoints, so whichever landed is the
-// payment this withdrawal made — and settlement already prices it by the landed
-// txid rather than by the newest intent.
-//
-// A live signing episode is left alone: its worker may be inside Broadcast right
-// now, and that path writes the same transition itself.
+// chain shows one of its own transactions. A requeued send whose original then
+// confirms has no other route: settlement claims `broadcast` and `confirming`
+// only, and a retry finds no active reservation. Any of the withdrawal's
+// intents may have landed (all spend the same outpoints). A live signing
+// episode is left alone: its worker may be inside Broadcast.
 func (s *Store) AdoptLandedTransaction(
 	ctx context.Context, networkIDs []uuid.UUID,
 ) (AdoptedTransaction, error) {
@@ -245,9 +179,8 @@ func (s *Store) AdoptLandedTransaction(
 			return ErrNothingLanded
 		}
 
-		// The same write an accepted send performs. next_attempt_at and the lease
-		// are cleared because the table's own CHECKs require both to be absent
-		// outside the states that own them.
+		// The same write an accepted send performs; ck_withdrawals_queue and
+		// ck_withdrawals_lease require next_attempt_at and the lease cleared.
 		moved := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
@@ -263,11 +196,7 @@ func (s *Store) AdoptLandedTransaction(
 			return ErrStateConflict
 		}
 
-		// A crash between send and outcome leaves the attempt open. The chain has
-		// now answered the question that attempt was asking, so it is closed with
-		// the transaction's own id as its reference — leaving it `started` forever
-		// would keep it in the stranded-send index and in every operator read of
-		// sends still in flight.
+		// Close the open attempt, or it stays in the stranded-send index forever.
 		closed := tx.Exec(`
 			UPDATE outbound_broadcast_attempts
 			   SET status = 'accepted', provider_reference = ?,
@@ -287,9 +216,8 @@ func (s *Store) AdoptLandedTransaction(
 	return adopted, nil
 }
 
-// safeErrorCode is a CODE, not a message. The column is named
-// last_safe_error_code because its contents are safe to surface, and a raw Go
-// error string is not: it can carry an address, an amount, or a node's reply.
+// safeErrorCode is a code, not a message: last_safe_error_code is surfaced, and
+// a raw Go error string can carry an address, an amount, or a node's reply.
 type safeErrorCode string
 
 const (
@@ -299,20 +227,8 @@ const (
 )
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction.
-//
-// The lane's design note — a rejected or unknown send can simply requeue, so
-// there is no expiry sweep — is about BROADCAST outcomes. It does not cover the
-// signing step, and Claim moves a withdrawal to `signing` in its own transaction
-// before PrepareSignedTransaction runs. Since Claim only ever matches `queued`,
-// anything that fails in between leaves the withdrawal in `signing` where no
-// worker can ever claim it again: a fee estimate outside policy, a treasury that
-// cannot cover the payment, more coins needed than one transaction may hold.
-// Those are the ORDINARY failures, and every one of them was terminal.
-//
-// Nothing durable is being undone here. PrepareSignedTransaction is a single
-// transaction, so a failure inside it has already rolled back its reservation and
-// its intent; what survives is only the claim itself.
+// never produced a transaction; Claim matches `queued` only, so an ordinary
+// failure would otherwise strand the row in `signing`. Nothing durable is undone.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code safeErrorCode,
 ) error {

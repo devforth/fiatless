@@ -12,8 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// NodeRPC adapts the deployment's Tron gRPC client to this lane's Node
-// boundary.
+// NodeRPC adapts the deployment's Tron gRPC client to this lane's Node boundary.
 type NodeRPC struct {
 	client *trongrpc.TronClient
 }
@@ -29,13 +28,9 @@ func (n *NodeRPC) NowBlock(ctx context.Context) (*api.BlockExtention, error) {
 	return n.client.CanonicalNowBlock(ctx)
 }
 
-// BroadcastRaw sends the exact persisted bytes.
-//
-// The distinction it draws is the important one. A node that answers with a
-// definite failure is a rejection: nothing was accepted, and the transaction
-// can be abandoned. A transport error is not — the request may well have
-// reached a node — so it becomes an error, which the worker records as an
-// unknown outcome rather than as a failure.
+// BroadcastRaw sends the exact persisted bytes. A definite failure from the
+// node is a rejection; a transport error is not, because the request may have
+// reached a node, so it becomes an error the worker records as unknown.
 func (n *NodeRPC) BroadcastRaw(
 	ctx context.Context,
 	wire []byte,
@@ -48,8 +43,7 @@ func (n *NodeRPC) BroadcastRaw(
 	}
 	var transaction core.Transaction
 	if err := proto.Unmarshal(wire, &transaction); err != nil {
-		// Refusing here is safe: bytes this process cannot even parse were
-		// never going to be a valid transaction.
+		// Unparseable bytes were never a valid transaction.
 		return false, "", fmt.Errorf("decode persisted Tron bytes: %w", err)
 	}
 	if len(transaction.Signature) == 0 {
@@ -66,8 +60,7 @@ func (n *NodeRPC) BroadcastRaw(
 	if result.Result {
 		return true, result.Code.String(), nil
 	}
-	// A definite refusal from the node. The safe code carries the node's own
-	// classification; the message is deliberately not stored.
+	// A definite refusal; the node's code is the safe code, the message is not stored.
 	return false, result.Code.String(), nil
 }
 

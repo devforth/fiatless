@@ -1,21 +1,11 @@
-// Package bitcoinutxo is Bitcoin's durable outpoint reservation lane.
-//
-// It exists for the same reason the EVM nonce lane does. On an account-model
-// chain two concurrent sends collide on a nonce; on a UTXO chain they collide on
-// an OUTPOINT. Two transactions spending the same outpoint are mutually exclusive
-// on chain — one confirms and the other is invalid forever — so a lane that lets
-// both be signed has produced a withdrawal that can never settle while its funds
-// are already committed elsewhere.
-//
-// The durable invariants live in migration 41, not here: the outpoint is unique
-// per network, a coin carries at most one reservation pointer by construction,
-// and the reservation's denormalised totals are checked against its coins by a
-// deferred constraint trigger at commit. This package is the Go path onto those
-// tables and holds no safety property the database does not also hold.
-//
-// It never sees a private key. Selecting which coins to spend and signing a
-// transaction that spends them are separate concerns, and the reservation must be
-// takeable by a worker that cannot sign.
+// Package bitcoinutxo is Bitcoin's durable outpoint reservation lane: what the
+// nonce lane is on an account-model chain. Two transactions spending the same
+// outpoint are mutually exclusive on chain, so signing both produces a
+// withdrawal that can never settle. The durable invariants live in the schema
+// (outpoint unique per network, at most one reservation pointer per coin, and
+// a deferred constraint trigger checking the reservation's totals against its
+// coins at commit); this package holds no safety property the database does
+// not also hold. It never sees a private key.
 package bitcoinutxo
 
 import (
@@ -32,19 +22,14 @@ import (
 // a corrupt row is refused rather than summed into a nonsensical total.
 const maxSupplySat int64 = 2_100_000_000_000_000
 
-// maxSelectedInputs bounds one reservation.
-//
-// A standard Bitcoin transaction may not exceed 100_000 vbytes, and a wallet
-// that has accumulated thousands of small coins will hit that ceiling before it
-// funds a large withdrawal. Refusing at a stated limit turns that into a legible
-// operator signal — consolidate — rather than a transaction the network silently
-// declines to relay.
+// maxSelectedInputs bounds one reservation: a standard transaction may not
+// exceed 100_000 vbytes, and refusing at a stated limit is a legible operator
+// signal (consolidate) rather than a transaction the network declines to relay.
 const maxSelectedInputs = 200
 
 var (
 	// ErrInsufficientFunds means the candidate set cannot cover the payment plus
-	// its own fee. It is distinct from a failure because the caller's correct
-	// response is to wait or consolidate, not to retry immediately.
+	// its fee; the caller should wait or consolidate, not retry immediately.
 	ErrInsufficientFunds = errors.New("bitcoin reservation: insufficient available funds")
 
 	// ErrTooManyInputs means funding this payment needs more coins than one
@@ -52,9 +37,7 @@ var (
 	ErrTooManyInputs = errors.New("bitcoin reservation: payment needs more inputs than one transaction may hold")
 
 	// ErrDustPayment means the payment itself is too small to be a relayable
-	// output. It is NOT ErrInsufficientFunds and must not be retried: waiting
-	// changes nothing, because the amount is what makes the transaction
-	// unrelayable, and every attempt builds the same refused output.
+	// output; waiting changes nothing, so it must not be retried.
 	ErrDustPayment = errors.New("bitcoin reservation: payment is below the dust limit for its recipient script")
 )
 
@@ -74,20 +57,16 @@ func (c Candidate) Outpoint() string { return fmt.Sprintf("%s:%d", c.TxID, c.Vou
 // SelectionRequest describes the payment a selection must fund.
 type SelectionRequest struct {
 	Candidates []Candidate
-	// TargetSat is what must REACH the recipient. The fee is computed on top of
-	// it, never taken out of it: a withdrawal that quietly delivers less than it
-	// promised is a broken payment, not a cheaper one.
+	// TargetSat is what must reach the recipient; the fee is computed on top of
+	// it, never taken out of it.
 	TargetSat          int64
 	RecipientScript    []byte
 	ChangeScript       []byte
 	FeeRateSatPerVByte int64
 }
 
-// Selection is a funded set of coins and the arithmetic that justifies it.
-//
-// InputSat = TargetSat + FeeSat + ChangeSat, exactly. That identity is asserted
-// before this value is returned, because it is the one equation whose violation
-// pays the difference to a miner.
+// Selection is a funded set of coins and the arithmetic that justifies it:
+// InputSat = TargetSat + FeeSat + ChangeSat, exactly, asserted before return.
 type Selection struct {
 	Coins     []Candidate
 	InputSat  int64
@@ -95,25 +74,17 @@ type Selection struct {
 	ChangeSat int64
 }
 
-// HasChange reports whether the transaction should carry a change output.
-//
-// A false result does not mean the inputs matched the payment exactly: it means
-// the leftover was too small to be a relayable output, so it goes to fee. That
-// case is normal and the extra fee is bounded by the dust limit.
+// HasChange reports whether the transaction carries a change output; false
+// also covers a leftover too small to relay, which goes to fee.
 func (s Selection) HasChange() bool { return s.ChangeSat > 0 }
 
-// Select chooses coins to fund a payment, largest first.
-//
-// Largest-first minimises the input count and therefore the fee, which is the
-// right default for a withdrawal lane where the alternative is a customer paying
-// for our fragmentation. Its known cost is that it leaves small coins behind and
-// the set fragments over time; the consolidation sweep, not the selector, is what
-// answers that.
+// Select chooses coins to fund a payment, largest first, which minimises the
+// input count and the fee; the consolidation sweep answers the fragmentation
+// it leaves behind.
 //
 // ponytail: largest-first, O(n) over a bounded candidate window. A
-// branch-and-bound selector (Core's) would produce changeless transactions more
-// often and leak less about wallet structure; swap it in here if fee cost or
-// privacy is measured to matter.
+// branch-and-bound selector (Core's) would produce changeless transactions
+// more often; swap it in if fee cost or privacy is measured to matter.
 func Select(request SelectionRequest) (Selection, error) {
 	if err := validateSelectionRequest(request); err != nil {
 		return Selection{}, err
@@ -158,19 +129,11 @@ func Select(request SelectionRequest) (Selection, error) {
 		ErrInsufficientFunds, inputSat, len(selected), request.TargetSat)
 }
 
-// Price computes the fee and change for a FIXED set of coins.
-//
-// It exists because a retry must spend the SAME outpoints as the attempt before
-// it — the chain is what guarantees only one of them can confirm — while the fee
-// may legitimately change, which is what a fee bump is. Selecting again would
-// risk a different set, so the coins are held fixed and only the arithmetic runs.
-//
-// It shares that arithmetic with Select rather than restating it: two routes to a
-// fee that could disagree is money leaving with no record of why.
+// Price computes the fee and change for a FIXED set of coins: a retry must
+// spend the same outpoints as the attempt before it while the fee may change
+// (a fee bump). It shares the arithmetic with Select so the two cannot disagree.
 func Price(coins []Candidate, request SelectionRequest) (Selection, error) {
-	// The coins arrive as their own parameter because they are fixed rather than
-	// chosen; the shared validator still expects to find them on the request, and
-	// without this it rejects every call as having no candidates.
+	// The shared validator expects the coins on the request.
 	request.Candidates = coins
 	if err := validateSelectionRequest(request); err != nil {
 		return Selection{}, err
@@ -214,17 +177,15 @@ func price(
 	recipientOnly, withChange [][]byte,
 	changeDust int64,
 ) (Selection, bool, error) {
-	// The cheapest form this payment can take is one output and no change. If
-	// the inputs cannot cover even that, no arrangement of outputs helps.
+	// The cheapest form is one output and no change; if that is unaffordable,
+	// nothing helps.
 	feeWithoutChange := request.FeeRateSatPerVByte *
 		int64(txsize.TransactionVBytes(inputScripts, recipientOnly))
 	if inputSat < request.TargetSat+feeWithoutChange {
 		return Selection{}, false, nil
 	}
 
-	// A change output pays for itself and for the input that will one day spend
-	// it, so it is only worth creating when what is left after that larger fee
-	// is still a relayable amount.
+	// A change output pays for itself and for the input that will one day spend it.
 	feeWithChange := request.FeeRateSatPerVByte *
 		int64(txsize.TransactionVBytes(inputScripts, withChange))
 	change := inputSat - request.TargetSat - feeWithChange
@@ -233,19 +194,14 @@ func price(
 		return priced, true, err
 	}
 
-	// The leftover is dust. Bitcoin cannot express it as an output, so it is paid
-	// to miners — and the fee this reservation must cover is therefore the WHOLE
-	// remainder, not the estimate. Reporting the estimate would leave the
-	// reservation's totals disagreeing with the transaction the signer builds.
+	// The leftover is dust and goes to miners, so the fee this reservation must
+	// cover is the whole remainder, or its totals disagree with the signed transaction.
 	priced, err := finish(selected, inputSat, inputSat-request.TargetSat, 0, request.TargetSat)
 	return priced, true, err
 }
 
-// finish asserts the value identity before handing back a selection.
-//
-// This is the last point at which a mistake is still cheap. Past it the numbers
-// become a durable reservation and then a signed transaction, and any shortfall
-// between inputs and outputs is paid to a miner with no record of why.
+// finish asserts the value identity before handing back a selection; past this
+// point a shortfall between inputs and outputs is paid to a miner.
 func finish(
 	coins []Candidate, inputSat, feeSat, changeSat, targetSat int64,
 ) (Selection, error) {
@@ -269,25 +225,17 @@ func validateSelectionRequest(request SelectionRequest) error {
 			"bitcoin selection target must be between 1 and %d sat, got %d",
 			maxSupplySat, request.TargetSat)
 	}
-	// A zero fee rate builds a transaction no node will relay, and it would look
-	// like a successful selection right up until the send silently never
-	// propagated.
+	// A zero fee rate builds a transaction no node will relay.
 	if request.FeeRateSatPerVByte <= 0 {
 		return errors.New("bitcoin selection requires a positive fee rate")
 	}
 	if len(request.RecipientScript) == 0 || len(request.ChangeScript) == 0 {
 		return errors.New("bitcoin selection requires a recipient and a change script")
 	}
-	// The RECIPIENT output obeys the same dust rule as change, and nothing else
-	// in this lane checks it — the change path does, the payment path did not.
-	//
-	// On Bitcoin that omission is unrecoverable rather than merely wasteful. A
-	// payment below the limit builds an output no node will relay, the send is
-	// refused, and the withdrawal requeues onto the SAME coins because migration
-	// 42 forbids releasing a signed reservation. Every retry then rebuilds the
-	// identical dust output until the attempt count runs out, and the coins stay
-	// held with no path back to the selectable set. Refusing before anything is
-	// reserved is the only point at which this is still cheap.
+	// The recipient output obeys the same dust rule as change. On Bitcoin a
+	// dust payment is unrecoverable: the send is refused and the withdrawal
+	// requeues onto the same coins forever, because a signed reservation cannot
+	// be released. Refusing before anything is reserved is the cheap point.
 	if dust := txsize.DustLimit(request.RecipientScript); request.TargetSat < dust {
 		return fmt.Errorf("%w (%d sat, limit %d)", ErrDustPayment, request.TargetSat, dust)
 	}
@@ -298,13 +246,8 @@ func validateSelectionRequest(request SelectionRequest) error {
 }
 
 // sortedDistinctCandidates orders coins largest first and refuses a repeated
-// outpoint.
-//
-// The unique index in migration 41 already makes one outpoint one row, so a
-// duplicate here means the caller built its candidate list wrongly — by unioning
-// two queries, say. Summing it twice would produce a reservation that believes it
-// holds value it does not, which is exactly the failure the whole lane exists to
-// prevent, so it is refused rather than deduplicated.
+// outpoint: a duplicate means the caller built its list wrongly, and summing
+// it twice would make a reservation believe it holds value it does not.
 func sortedDistinctCandidates(candidates []Candidate) ([]Candidate, error) {
 	seen := make(map[string]struct{}, len(candidates))
 	out := make([]Candidate, 0, len(candidates))
@@ -329,10 +272,8 @@ func sortedDistinctCandidates(candidates []Candidate) ([]Candidate, error) {
 		seen[outpoint] = struct{}{}
 		out = append(out, candidate)
 	}
-	// STABLE, so equal amounts keep their query order — which is ordered by id,
-	// making the same candidate window always yield the same selection. A
-	// selector that could return different coins for identical inputs makes a
-	// reservation impossible to reason about after the fact.
+	// Stable, so equal amounts keep their query order (by id) and the same
+	// window always yields the same selection.
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].AmountSat > out[j].AmountSat
 	})
@@ -340,33 +281,16 @@ func sortedDistinctCandidates(candidates []Candidate) ([]Candidate, error) {
 }
 
 // ErrNotWorthSweeping means the coins offered cannot pay for their own
-// consolidation, or barely can.
-//
-// It is a distinct error because the right response is to WAIT, not to retry and
-// not to fail the lane. Fragmented dust becomes worth sweeping when the fee rate
-// falls or when more coins arrive, and both happen on their own.
+// consolidation, or barely can; the right response is to wait, since the fee
+// rate falls and coins arrive on their own.
 var ErrNotWorthSweeping = errors.New(
 	"bitcoin consolidation: the coins do not justify their own fee")
 
-// Consolidate prices a sweep of a FIXED set of coins into one output.
-//
-// # Why this is not Select with a computed target
-//
-// Select funds a payment: the target is what must REACH the recipient and the
-// fee is added on top. A consolidation has no such promise to keep — it moves
-// the project's own coins between the project's own addresses — so the fee comes
-// OUT of the swept total and the output is whatever is left. Expressing that
-// through Select would mean choosing a target of "total minus the fee", and the
-// fee depends on the transaction, which depends on the target: circular, and the
-// usual way to break the circle is to guess.
-//
-// There is no change output, and that is the point rather than an optimisation.
-// Change would mean leaving coins behind on a deposit address, which is the
-// exact fragmentation this lane exists to remove.
-//
-// minimumSweepSat is the floor the output must clear to be worth doing. It is a
-// caller's policy rather than a constant here because it trades fee cost against
-// how long dust is left lying around, and that is a deployment's decision.
+// Consolidate prices a sweep of a FIXED set of coins into one output. Unlike
+// Select, the fee comes out of the swept total and the output is what is left;
+// there is no change output, because change would leave coins on a deposit
+// address. minimumSweepSat is the caller's policy: it trades fee cost against
+// how long dust is left lying around.
 func Consolidate(
 	coins []Candidate, recipientScript []byte, feeRateSatPerVByte, minimumSweepSat int64,
 ) (Selection, error) {
@@ -403,8 +327,7 @@ func Consolidate(
 		}
 	}
 
-	// The same vsize routine the withdrawal lane prices against, so the two
-	// cannot disagree about what a transaction of this shape costs.
+	// The same vsize routine the withdrawal lane prices against.
 	feeSat := feeRateSatPerVByte *
 		int64(txsize.TransactionVBytes(inputScripts, [][]byte{recipientScript}))
 	treasurySat := inputSat - feeSat
@@ -413,8 +336,7 @@ func Consolidate(
 			"%w (%d sat across %d coins against a %d sat fee)",
 			ErrNotWorthSweeping, inputSat, len(ordered), feeSat)
 	}
-	// Below the dust limit the output is not merely small — no node will relay a
-	// transaction carrying it, so the sweep would report success and never move.
+	// Below the dust limit no node relays the transaction; the sweep would never move.
 	if dust := txsize.DustLimit(recipientScript); treasurySat < dust {
 		return Selection{}, fmt.Errorf(
 			"%w: %d sat would reach the treasury, below the %d sat dust limit",
@@ -426,8 +348,6 @@ func Consolidate(
 			ErrNotWorthSweeping, treasurySat, minimumSweepSat)
 	}
 
-	// The identity, asserted through the same helper the withdrawal path uses:
-	// inputs = target + fee + change, with the target being the treasury output
-	// and no change by construction.
+	// The identity, through the same helper the withdrawal path uses.
 	return finish(ordered, inputSat, feeSat, 0, treasurySat)
 }
