@@ -67,10 +67,10 @@ func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) 
 
 func evmStreamKeys(blockchainID uuid.UUID) (native, token historybackfill.AdapterKey) {
 	return historybackfill.AdapterKey{
-			BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_txlist",
-		}, historybackfill.AdapterKey{
-			BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_tokentx",
-		}
+		BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_txlist",
+	}, historybackfill.AdapterKey{
+		BlockchainID: blockchainID, Provider: "etherscan_v2", Stream: "evm_tokentx",
+	}
 }
 
 // TestAResumedWalletCannotBeTrappedAtRunning covers the one state a deposit

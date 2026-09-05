@@ -474,7 +474,7 @@ check_restore_contract() {
 # The property that matters is the argv golang-migrate's CLI receives, and that
 # argv only exists after ${...} interpolation runs. Reading the YAML text is
 # not enough to see this: 'down', '-limit', '1' is a perfectly well-formed
-# three-item list, and golang-migrate v4.18.3's down subcommand only rejects
+# three-item list, and golang-migrate v4.19.1's down subcommand only rejects
 # -limit once it tries to parse that argv. So this is the one check in this
 # file that shells out, to the same `docker compose ... config` an operator's
 # own rollback command resolves through.
@@ -510,7 +510,7 @@ $(printf '%s\n' "$rendered" | sed 's/^/     /')"
 
     if [[ $count -ne 4 ]]; then
         fail PC8 "migrate-down's rendered command is $command_json ($count element(s)). golang-migrate
-     v4.18.3's down subcommand takes exactly [-path=..., -database=..., down, <count>] -- a
+     v4.19.1's down subcommand takes exactly [-path=..., -database=..., down, <count>] -- a
      positional count or -all, never a -limit flag"
     elif [[ $path_arg != -path=/migrations ]]; then
         fail PC8 "migrate-down's first argument is '$path_arg', not -path=/migrations"

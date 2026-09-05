@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:18.4-alpine3.23
+    image: postgres:18.6-alpine3.24
     environment:
       # Cluster-bootstrap credential only. API, AdminForth and migrations use
       # separate least-privilege roles provisioned by db-role-bootstrap.
@@ -20,7 +20,7 @@ services:
     restart: unless-stopped
 
   db-role-bootstrap:
-    image: postgres:18.4-alpine3.23
+    image: postgres:18.6-alpine3.24
     entrypoint: ["/bin/sh", "/bootstrap-db-roles.sh"]
     environment:
       PGHOST: db
@@ -41,7 +41,7 @@ services:
     restart: "no"
 
   migrate:
-    image: migrate/migrate:v4.18.3
+    image: migrate/migrate:v4.19.1
     command:
       - -path=/migrations
       - -database=postgres://fiatless_schema_owner:${FIATLESS_SCHEMA_OWNER_PASSWORD:-fiatless-schema-owner-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=disable

@@ -183,16 +183,16 @@ func canonicalEVMTokenBatches(
 		t.Fatal(err)
 	}
 	return canonical.Batch{
-			BlockchainID: network.blockchainID, AllowlistRevision: 2,
-			Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
-			Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-			ObservationMeta: []byte(`{"stream":"evm_tokentx"}`), Transactions: []canonical.Transaction{historyTx},
-		}, canonical.Batch{
-			BlockchainID: network.blockchainID, AllowlistRevision: 2,
-			Source: models.ChainEventSourceNode, Provider: "geth:test",
-			Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-			ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber"}`), Transactions: []canonical.Transaction{nodeTx},
-		}
+		BlockchainID: network.blockchainID, AllowlistRevision: 2,
+		Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
+		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
+		ObservationMeta: []byte(`{"stream":"evm_tokentx"}`), Transactions: []canonical.Transaction{historyTx},
+	}, canonical.Batch{
+		BlockchainID: network.blockchainID, AllowlistRevision: 2,
+		Source: models.ChainEventSourceNode, Provider: "geth:test",
+		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
+		ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber"}`), Transactions: []canonical.Transaction{nodeTx},
+	}
 }
 
 func evmConvergenceAddressTopic(address string) string {

@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1.7
 
-ARG GO_VERSION=1.26.4
-ARG NODE_VERSION=22.22.2
-ARG ALPINE_VERSION=3.23
+ARG GO_VERSION=1.27.1
+ARG NODE_VERSION=24.20.0
+ARG ALPINE_VERSION=3.24
 
-FROM golang:${GO_VERSION}-alpine3.23 AS backend-builder
+FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS backend-builder
 
 WORKDIR /src
 
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/fiatless ./cmd/fiatless
 
-FROM node:${NODE_VERSION}-alpine3.23 AS admin-builder
+FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS admin-builder
 
 ENV CI=true
 WORKDIR /code
@@ -57,7 +57,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
 ENTRYPOINT ["/app/fiatless"]
 
 # The standalone admin image uses the exact Node release used for bundling.
-FROM node:${NODE_VERSION}-alpine3.23 AS admin-runtime
+FROM node:${NODE_VERSION}-alpine${ALPINE_VERSION} AS admin-runtime
 
 ENV NODE_ENV=production
 WORKDIR /code
