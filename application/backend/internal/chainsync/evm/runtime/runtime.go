@@ -162,7 +162,6 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			return nil, fmt.Errorf("%w: network %s runtime snapshot: %v", ErrInvalidConfiguration, network.BlockchainID, err)
 		}
 		source, err := chainevm.NewRPCSource(network.Node, chainevm.RPCSourceConfig{
-			HeadsMemoWindow:     chainevm.DefaultHeadsMemoWindow,
 			ChainID:             bigChainID(network.ChainID),
 			RequireSafeTag:      snapshot.Policy.RequireSafeTag(),
 			RequireFinalizedTag: snapshot.Policy.RequireFinalizedTag(),
