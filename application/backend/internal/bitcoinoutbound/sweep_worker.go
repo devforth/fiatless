@@ -13,30 +13,46 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// SweepSettings bound the consolidation lane. They live beside the withdrawal
+// SweepSettings are the deployment-owned part of the consolidation lane: the
+// switch, the threshold and one cadence. They live beside the withdrawal
 // worker's config rather than in their own worker because the two share a
 // signer, a node and a fee source, and duplicating those is how a deployment
-// ends up sweeping under one fee policy and withdrawing under another.
+// ends up sweeping under one fee policy and withdrawing under another. The
+// lease, the coin hold and the retry delay are the worker's own bounds
+// (SweepWorkerConfig).
 type SweepSettings struct {
-	Enabled bool   `env:"BITCOIN_SWEEP_ENABLED, default=false"`
-	Owner   string `env:"BITCOIN_SWEEP_OWNER"`
+	Enabled bool `env:"BITCOIN_SWEEP_ENABLED, default=false"`
 
 	// MinimumSweepSat is what must reach the treasury for a sweep to be worth
 	// its fee. Below it the lane waits rather than failing: more coins arrive,
 	// or the fee rate falls, and both happen without intervention.
 	MinimumSweepSat int64 `env:"BITCOIN_SWEEP_MINIMUM_SAT, default=100000"`
 
-	LeaseDuration     time.Duration `env:"BITCOIN_SWEEP_LEASE_DURATION, default=120s"`
-	CoinLeaseDuration time.Duration `env:"BITCOIN_SWEEP_COIN_LEASE_DURATION, default=600s"`
-	RetryDelay        time.Duration `env:"BITCOIN_SWEEP_RETRY_DELAY, default=60s"`
+	// PollInterval paces execution, linking and settlement. Opening a
+	// consolidation runs on its own, deliberately slow, cadence (sweepOpenInterval).
+	PollInterval time.Duration `env:"BITCOIN_SWEEP_POLL_INTERVAL, default=30s"`
+}
 
-	// OpenInterval is how often the lane considers starting a consolidation.
-	// Deliberately slow: sweeping more often than deposits arrive just pays more
-	// fees to move the same coins.
-	OpenInterval       time.Duration `env:"BITCOIN_SWEEP_OPEN_INTERVAL, default=15m"`
-	ExecuteInterval    time.Duration `env:"BITCOIN_SWEEP_EXECUTE_INTERVAL, default=30s"`
-	SettlementInterval time.Duration `env:"BITCOIN_SWEEP_SETTLEMENT_INTERVAL, default=30s"`
-	BroadcastTimeout   time.Duration `env:"BITCOIN_SWEEP_BROADCAST_TIMEOUT, default=45s"`
+const (
+	sweepOwner             = "fiatless-bitcoin-sweep"
+	sweepLeaseDuration     = 120 * time.Second
+	sweepCoinLeaseDuration = 600 * time.Second
+	sweepRetryDelay        = 60 * time.Second
+	// sweepOpenInterval is how often the lane considers starting a
+	// consolidation. Deliberately slow: sweeping more often than deposits arrive
+	// just pays more fees to move the same coins.
+	sweepOpenInterval     = 15 * time.Minute
+	sweepBroadcastTimeout = 45 * time.Second
+)
+
+// SweepWorkerConfig is the consolidation worker's bounds, projected here so
+// the lane's constants and the worker cannot drift apart at the call site.
+func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfig {
+	return WorkerConfig{
+		Owner: sweepOwner, NetworkIDs: []uuid.UUID{networkID},
+		LeaseDuration: sweepLeaseDuration, CoinLeaseDuration: sweepCoinLeaseDuration,
+		RetryDelay: sweepRetryDelay, ProviderID: providerID,
+	}
 }
 
 // SweepTasks returns the consolidation lane's four loops.
@@ -53,9 +69,8 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 	if w == nil || !settings.Enabled {
 		return nil
 	}
-	open := settings.OpenInterval
-	execute := settings.ExecuteInterval
-	settle := settings.SettlementInterval
+	open := sweepOpenInterval
+	poll := settings.PollInterval
 	return []tasks.Task{
 		{
 			Name: "canonical-bitcoin-sweep-open", Timeout: time.Minute, CycleDelay: &open,
@@ -63,16 +78,16 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 		},
 		{
 			Name:       "canonical-bitcoin-sweep-execute",
-			Timeout:    settings.LeaseDuration + settings.BroadcastTimeout,
-			CycleDelay: &execute,
+			Timeout:    w.config.LeaseDuration + sweepBroadcastTimeout,
+			CycleDelay: &poll,
 			Do:         func(ctx context.Context) error { return w.SweepNext(ctx, settings) },
 		},
 		{
-			Name: "canonical-bitcoin-sweep-link", Timeout: time.Minute, CycleDelay: &settle,
+			Name: "canonical-bitcoin-sweep-link", Timeout: time.Minute, CycleDelay: &poll,
 			Do: func(ctx context.Context) error { return w.LinkSweeps(ctx, settings) },
 		},
 		{
-			Name: "canonical-bitcoin-sweep-settlement", Timeout: time.Minute, CycleDelay: &settle,
+			Name: "canonical-bitcoin-sweep-settlement", Timeout: time.Minute, CycleDelay: &poll,
 			Do: func(ctx context.Context) error { return w.SettleSweeps(ctx, settings) },
 		},
 	}
@@ -98,7 +113,7 @@ func (w *Worker) OpenSweep(
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	_, err := w.store.OpenSweep(ctx, network, w.sweepOwner(settings))
+	_, err := w.store.OpenSweep(ctx, network, w.config.Owner)
 	// A run already in flight, and no deposit coins to sweep, are both the
 	// ordinary outcome of a loop on a timer rather than faults.
 	if errors.Is(err, ErrNoSweepWork) ||
@@ -148,8 +163,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 			"error", err)
 	}
 
-	owner := w.sweepOwner(settings)
-	run, err := w.store.ClaimSweep(ctx, owner, w.config.NetworkIDs, settings.LeaseDuration)
+	run, err := w.store.ClaimSweep(ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
 	if errors.Is(err, ErrNoSweepWork) {
 		return nil
 	}
@@ -161,12 +175,12 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("price the Bitcoin consolidation: %w", err),
-			w.releaseSweep(ctx, *run, settings, "fee_rate_unavailable", SweepWaited))
+			w.releaseSweep(ctx, *run, "fee_rate_unavailable", SweepWaited))
 	}
 
 	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, SweepPolicy{
 		MinimumSweepSat:   settings.MinimumSweepSat,
-		CoinLeaseDuration: settings.CoinLeaseDuration,
+		CoinLeaseDuration: w.config.CoinLeaseDuration,
 		ProviderID:        w.config.ProviderID,
 	})
 	if err != nil {
@@ -174,9 +188,9 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		// neither has taken a reservation — so the claim goes straight back.
 		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
 			errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
-			return w.releaseSweep(ctx, *run, settings, "nothing_worth_sweeping", SweepWaited)
+			return w.releaseSweep(ctx, *run, "nothing_worth_sweeping", SweepWaited)
 		}
-		return errors.Join(err, w.releaseSweep(ctx, *run, settings, "signing_failed", SweepAttempted))
+		return errors.Join(err, w.releaseSweep(ctx, *run, "signing_failed", SweepAttempted))
 	}
 
 	// The outcome is written whatever it is. Reporting a refusal without
@@ -205,8 +219,7 @@ func (w *Worker) LinkSweeps(ctx context.Context, settings SweepSettings) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	err := w.store.LinkSweepTransaction(
-		ctx, w.sweepOwner(settings), w.config.NetworkIDs)
+	err := w.store.LinkSweepTransaction(ctx, w.config.Owner, w.config.NetworkIDs)
 	if errors.Is(err, ErrSweepNotSettled) {
 		return nil
 	}
@@ -218,7 +231,7 @@ func (w *Worker) SettleSweeps(ctx context.Context, settings SweepSettings) error
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	err := w.store.SettleSweep(ctx, w.sweepOwner(settings), w.config.NetworkIDs)
+	err := w.store.SettleSweep(ctx, w.config.Owner, w.config.NetworkIDs)
 	if errors.Is(err, ErrSweepNotSettled) {
 		return nil
 	}
@@ -226,10 +239,10 @@ func (w *Worker) SettleSweeps(ctx context.Context, settings SweepSettings) error
 }
 
 func (w *Worker) releaseSweep(
-	ctx context.Context, run SweepRun, settings SweepSettings,
+	ctx context.Context, run SweepRun,
 	code string, release SweepRelease,
 ) error {
-	err := w.store.ReleaseSweepClaim(ctx, run, settings.RetryDelay, code, release)
+	err := w.store.ReleaseSweepClaim(ctx, run, w.config.RetryDelay, code, release)
 	// A run that already holds coins cannot return to the queue — the schema
 	// forbids it, because queued means "has not selected yet". It waits out its
 	// lease instead, still bound to the same outpoints.
@@ -240,13 +253,6 @@ func (w *Worker) releaseSweep(
 		return fmt.Errorf("release the sweep claim after %s: %w", code, err)
 	}
 	return nil
-}
-
-func (w *Worker) sweepOwner(settings SweepSettings) string {
-	if settings.Owner != "" {
-		return settings.Owner
-	}
-	return w.config.Owner
 }
 
 // SweepNetworkFor builds the network descriptor a sweep runs against. The

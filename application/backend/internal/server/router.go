@@ -78,7 +78,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		blockchain_routes.NewHandler(
 			a.Repositories,
 			a.DynamicEVMProfiles,
-			a.Config.DynamicEVM.AdmissionTimeout,
+			config.DynamicEVMAdmissionTimeout,
 		).Register(router)
 		routes.NewHandler(a.Repositories, a.TokenBlockchainIDs).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)

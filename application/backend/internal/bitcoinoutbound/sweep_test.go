@@ -127,11 +127,7 @@ func (f *outboundFixture) sweepNetwork() SweepNetwork {
 }
 
 func (f *outboundFixture) sweepSettings() SweepSettings {
-	return SweepSettings{
-		Enabled: true, Owner: "sweep-worker", MinimumSweepSat: 10_000,
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		RetryDelay: time.Second,
-	}
+	return SweepSettings{Enabled: true, MinimumSweepSat: 10_000}
 }
 
 // TestAConsolidationGathersDepositCoinsIntoTheTreasury is the lane end to end:
@@ -505,15 +501,15 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
-	settings.LeaseDuration = time.Millisecond
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
 		t.Fatalf("open a sweep: %v", err)
 	}
 
+	// A lease short enough to lapse before the re-claim below.
 	run, err := fixture.store.ClaimSweep(
 		context.Background(), "sweep-worker", []uuid.UUID{fixture.blockchainID},
-		settings.LeaseDuration)
+		time.Millisecond)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -651,9 +647,16 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 
 	settings := fixture.sweepSettings()
 	settings.MinimumSweepSat = 5_000_000
-	settings.RetryDelay = 0
 	node := &stubNode{outcome: SendAccepted}
-	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
+	// No retry delay, so every cycle below can claim the run again at once.
+	worker, err := NewWorker(fixture.store, node, &stubFees{rate: 10}, fixture.sweepSigner(t), WorkerConfig{
+		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{fixture.blockchainID},
+		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
+		ProviderID: "bitcoin-core",
+	})
+	if err != nil {
+		t.Fatalf("build the sweep worker: %v", err)
+	}
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
 		t.Fatalf("open a sweep: %v", err)
 	}

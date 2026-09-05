@@ -73,16 +73,11 @@ type solanaConfig struct {
 	// claims a session.
 	SweepPoliciesJSON string `env:"SOLANA_SWEEP_POLICIES_JSON"`
 
-	// History bounds the wallet backfill lane. It lives here rather than in
-	// solanaruntime.Config because the adapter is composed by this module; the
-	// values mirror Tron's, whose lane has the same shape and the same node.
-	CheckpointMaximumAge   time.Duration `env:"SOLANA_CHECKPOINT_MAXIMUM_AGE, default=10m"`
-	HistoryMaximumAttempts int           `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"SOLANA_HISTORY_TASK_TIMEOUT"`
-	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
-	// one history cycle enrolls, so a large existing address book converges
-	// gradually instead of freezing the lane behind one huge pass.
-	ExistingWalletEnrollmentLimit int `env:"SOLANA_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed and never becomes sweepable. It lives
+	// here rather than in solanaruntime.Config because the adapter is composed
+	// by this module.
+	HistoryMaximumAttempts int `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	// HistoryFloorSlot is the oldest slot whose BLOCKS this deployment's RPC must
 	// still serve before a wallet may be called synchronized. The default of 0
 	// demands a full archive, because a pruning RPC ends a wallet's history walk
@@ -303,9 +298,6 @@ func (c *solanaChain) buildSweepWorker(
 	}
 
 	sweepConfig := c.cfg.Sweep
-	if sweepConfig.Owner == "" {
-		sweepConfig.Owner = "fiatless-solana-sweep"
-	}
 	// Its own client, not the scanner's: a balance read queued behind a backlog
 	// of slot reads is a plan quoted against a stale observation, and this lane's
 	// freshness window is minutes.
@@ -464,14 +456,13 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 		return fmt.Errorf("compose Solana history worker: %w", err)
 	}
 	hook, err := historybackfill.NewActivationEnqueuer(historysolana.ActivationPlan(
-		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
 	if err != nil {
 		return fmt.Errorf("compose Solana history activation plan: %w", err)
 	}
-	// One rule for all five families: a task deadline that cannot outlast an
-	// attempt plus the budget for recording its outcome is refused here, at
-	// Provision, rather than clamped every cycle at runtime.
-	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(c.cfg.HistoryTaskTimeout)
+	// One rule for all five families: the task deadline is derived from the
+	// attempt timeout plus the budget for recording its outcome.
+	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
 	if err != nil {
 		return fmt.Errorf("compose Solana history task timeout: %w", err)
 	}
@@ -519,15 +510,7 @@ func (c *solanaChain) historyTask() *tasks.Task {
 	}
 }
 
-// enrollmentLimit keeps the zero value usable: the env default only applies when
-// the process loaded configuration, and a directly constructed chain must not
-// silently enroll nothing.
-func (c *solanaChain) enrollmentLimit() int {
-	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
-		return c.cfg.ExistingWalletEnrollmentLimit
-	}
-	return 100
-}
+func (c *solanaChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildWithdrawalWorker binds the treasury key and the cluster's send call to
 // the durable outbound state machine. It returns (nil, nil) when Solana
@@ -553,6 +536,10 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana withdrawals require an initialized wallet manager")
+	}
+	if err := tasks.ValidatePollInterval(
+		"SOLANA_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
+		return nil, err
 	}
 	store, err := solanaoutbound.NewStore(c.deps.DB)
 	if err != nil {
@@ -582,17 +569,7 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	if err != nil {
 		return nil, err
 	}
-	owner := c.cfg.Outbound.Owner
-	if owner == "" {
-		owner = "fiatless-solana-outbound"
-	}
-	return solanaoutbound.NewWorker(store, node, signer, solanaoutbound.WorkerConfig{
-		Owner: owner, NetworkIDs: []uuid.UUID{networkID},
-		LeaseDuration: c.cfg.Outbound.LeaseDuration,
-		FeeLamports:   c.cfg.Outbound.FeeLamports,
-		RetryDelay:    c.cfg.Outbound.RetryDelay,
-		ProviderID:    "solana-jsonrpc",
-	})
+	return solanaoutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
 }
 
 // canonicalReference is the CAIP-2 reference for this cluster: the first 32
@@ -823,10 +800,6 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 // ones.
 
 const (
-	maximumSolanaSweepLeaseDuration    = 5 * time.Minute
-	maximumSolanaSweepScheduleDuration = 24 * time.Hour
-	maximumSolanaSweepPageSize         = 1000
-
 	// solanaSweepProviderID labels every observation, quote and broadcast this
 	// lane records. It is distinct from the withdrawal lane's "solana-jsonrpc"
 	// so an audit can tell which lane produced a row even though both talk to
@@ -878,45 +851,6 @@ func resolveSolanaSweepPolicies(
 		set, err := evmsweep.NewPolicySet(nil)
 		return set, false, err
 	}
-	if config.LeaseDuration.Microseconds() <= 0 ||
-		config.LeaseDuration > maximumSolanaSweepLeaseDuration {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"Solana sweep lease duration must be positive and no greater than %s",
-			maximumSolanaSweepLeaseDuration,
-		)
-	}
-	if config.PlanningPageSize <= 0 || config.PlanningPageSize > maximumSolanaSweepPageSize {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"Solana sweep planning page size must be between 1 and %d",
-			maximumSolanaSweepPageSize,
-		)
-	}
-	if config.NodeTimeout.Microseconds() <= 0 ||
-		config.BroadcastTimeout.Microseconds() <= 0 {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"Solana sweep node and broadcast timeouts must both be positive",
-		)
-	}
-	if config.NodeTimeout >= config.LeaseDuration ||
-		config.BroadcastTimeout >= config.LeaseDuration {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"Solana sweep node and broadcast timeouts must each be shorter than the lease",
-		)
-	}
-	// The broadcast holds the sweep session row FOR UPDATE while it sends, and a
-	// concurrent reservation for a different item of the same session waits on
-	// that row inside its own node budget. Requiring the broadcast budget to fit
-	// inside the reservation budget makes that wait survivable; it does not make
-	// the two concurrent. The same coupling is documented at length in
-	// tron_sweep_config.go, and the fix (narrowing that lock) is shared work.
-	if config.BroadcastTimeout >= config.NodeTimeout {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"Solana sweep broadcast timeout (%s) must be shorter than the node timeout "+
-				"(%s): a broadcast holds the sweep session row while it sends, and a "+
-				"concurrent reservation waits on that row within its own node budget",
-			config.BroadcastTimeout, config.NodeTimeout,
-		)
-	}
 	// The base fee, validated here as well as in NewSolanaPlanningNetwork. This
 	// is the reading an operator can act on: a startup failure naming the
 	// setting, rather than one naming a fee ceiling.
@@ -926,12 +860,7 @@ func resolveSolanaSweepPolicies(
 				"would quote a consolidation as costing nothing",
 		)
 	}
-	if err := validateSolanaSweepIntervals(config); err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	if err := validateSolanaSweepFreshness(
-		config.ObservationMaxAge, config.ReferenceMaxBlockGap, config.ProviderQuoteMaxAge,
-	); err != nil {
+	if err := tasks.ValidatePollInterval("SOLANA_SWEEP_POLL_INTERVAL", config.PollInterval); err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	if len(entries) == 0 {
@@ -955,9 +884,9 @@ func resolveSolanaSweepPolicies(
 			AssetKey:             entry.AssetKey,
 			MinimumSweepAmount:   entry.MinimumSweepAmount,
 			RetainAmount:         entry.RetainAmount,
-			ObservationMaxAge:    config.ObservationMaxAge,
-			ReferenceMaxBlockGap: config.ReferenceMaxBlockGap,
-			ProviderQuoteMaxAge:  config.ProviderQuoteMaxAge,
+			ObservationMaxAge:    evmsweep.DefaultObservationMaxAge,
+			ReferenceMaxBlockGap: evmsweep.SolanaReferenceMaxBlockGap,
+			ProviderQuoteMaxAge:  evmsweep.DefaultProviderQuoteMaxAge,
 		}
 		if entry.ObservationMaxAge.set {
 			policy.ObservationMaxAge = entry.ObservationMaxAge.value
@@ -970,75 +899,13 @@ func resolveSolanaSweepPolicies(
 		}
 		policies = append(policies, policy)
 	}
+	// NewPolicySet validates every policy, overrides included, against the
+	// freshness bounds in evmsweep.
 	set, err := evmsweep.NewPolicySet(policies)
 	if err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	return set, true, nil
-}
-
-func validateSolanaSweepIntervals(config evmsweep.SolanaSweepTaskConfig) error {
-	for _, interval := range []struct {
-		name  string
-		value time.Duration
-	}{
-		{"SOLANA_SWEEP_SESSION_POLL_INTERVAL", config.SessionPollInterval},
-		{"SOLANA_SWEEP_PLANNING_POLL_INTERVAL", config.PlanningPollInterval},
-		{"SOLANA_SWEEP_RESERVE_POLL_INTERVAL", config.ReservePollInterval},
-		{"SOLANA_SWEEP_BROADCAST_POLL_INTERVAL", config.BroadcastPollInterval},
-		{"SOLANA_SWEEP_SETTLEMENT_POLL_INTERVAL", config.SettlementPollInterval},
-		{"SOLANA_SWEEP_RECOVERY_POLL_INTERVAL", config.RecoveryPollInterval},
-	} {
-		if interval.value.Microseconds() <= 0 ||
-			interval.value > maximumSolanaSweepScheduleDuration {
-			return fmt.Errorf(
-				"%s must be positive and no greater than %s",
-				interval.name, maximumSolanaSweepScheduleDuration,
-			)
-		}
-	}
-	return nil
-}
-
-func validateSolanaSweepFreshness(
-	observationMaxAge time.Duration,
-	referenceMaxBlockGap int64,
-	providerQuoteMaxAge time.Duration,
-) error {
-	if observationMaxAge < evmsweep.MinimumObservationMaxAge ||
-		observationMaxAge > evmsweep.MaximumObservationMaxAge {
-		return fmt.Errorf(
-			"Solana sweep observation maximum age must be between %s and %s",
-			evmsweep.MinimumObservationMaxAge, evmsweep.MaximumObservationMaxAge,
-		)
-	}
-	// The gap is counted in the canonical scanner's own POSITION, which on this
-	// chain is a SLOT rather than a block height — slots advance on a skipped
-	// leader and block heights do not — so the usable range here sits at the
-	// upper end of the shared bounds.
-	if referenceMaxBlockGap < evmsweep.MinimumReferenceMaxBlockGap ||
-		referenceMaxBlockGap > evmsweep.MaximumReferenceMaxBlockGap {
-		return fmt.Errorf(
-			"Solana sweep reference maximum block gap must be between %d and %d",
-			evmsweep.MinimumReferenceMaxBlockGap, evmsweep.MaximumReferenceMaxBlockGap,
-		)
-	}
-	if providerQuoteMaxAge < evmsweep.MinimumProviderQuoteMaxAge ||
-		providerQuoteMaxAge > evmsweep.MaximumProviderQuoteMaxAge {
-		return fmt.Errorf(
-			"Solana sweep provider quote maximum age must be between %s and %s",
-			evmsweep.MinimumProviderQuoteMaxAge, evmsweep.MaximumProviderQuoteMaxAge,
-		)
-	}
-	// A quote may not outlive the observation it was taken against, or a plan
-	// would pin a fee ceiling derived from a block the observation itself already
-	// considers too old to trust.
-	if providerQuoteMaxAge > observationMaxAge {
-		return errors.New(
-			"Solana sweep provider quote maximum age must not exceed observation maximum age",
-		)
-	}
-	return nil
 }
 
 func (entry solanaSweepPolicyConfig) validateExplicitFreshness() error {

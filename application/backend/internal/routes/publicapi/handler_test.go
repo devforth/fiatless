@@ -1114,7 +1114,5 @@ func newTestHandler(store Store) *Handler {
 // testWebhookConfig keeps the webhook routes reachable in handler tests; the
 // unconfigured case is asserted separately.
 var testWebhookConfig = config.WebhookConfig{
-	SigningKey:     "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw",
-	RequestTimeout: 10 * time.Second,
-	LeaseDuration:  2 * time.Minute,
+	SigningKey: "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw",
 }

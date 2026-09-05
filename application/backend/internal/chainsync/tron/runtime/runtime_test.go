@@ -166,12 +166,6 @@ func testConfig(owner string) tronruntime.Config {
 	return tronruntime.Config{
 		Enabled: true, Owner: owner,
 		RequiredConfirmations: 2, MaxReorgDepth: 16,
-		ScannerPollInterval: time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -311,13 +305,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *tronruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"drain outlives its lease", func(c *tronruntime.Config) {
-			c.ScannerDrainTimeout = c.ScannerLeaseDuration
-		}, "shorter than"},
-		{"stale threshold below poll", func(c *tronruntime.Config) {
-			c.ScannerStaleAfter = c.ScannerPollInterval
-		}, "must exceed"},
-		{"unbounded live drain", func(c *tronruntime.Config) { c.LiveDrainMaxSteps = 0 }, "DRAIN_MAX_STEPS"},
 		{"no confirmations", func(c *tronruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *tronruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
 	} {

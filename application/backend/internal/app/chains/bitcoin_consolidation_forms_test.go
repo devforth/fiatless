@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/bitcoinoutbound"
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
@@ -241,7 +240,6 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	lanes := map[string]string{
 		"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
 		"BITCOIN_SWEEP_ENABLED":       "true",
-		"BITCOIN_SWEEP_OWNER":         "bitcoin-forms-sweep",
 		// Below what three coins of 0.004 BTC net out to, so the lane has a
 		// reason to move them rather than wait for more.
 		"BITCOIN_SWEEP_MINIMUM_SAT": "10000",
@@ -560,12 +558,6 @@ func bitcoinSweepRuntimeConfig() bitcoinruntime.Config {
 	return bitcoinruntime.Config{
 		Enabled: true, Owner: "bitcoin-forms-runtime",
 		RequiredConfirmations: 2, MaxReorgDepth: 1,
-		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 10 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Minute, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             time.Minute, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

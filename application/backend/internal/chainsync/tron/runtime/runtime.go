@@ -37,55 +37,49 @@ const (
 	provider = "tron-grpc"
 )
 
-// Config is every knob this runtime exposes. Zero values take the defaults
-// below; the relationships between them are validated at construction so a
-// misconfigured deployment fails at startup rather than mid-block.
+// Config is the deployment-owned part of this runtime: the switch, the
+// finality policy and the history retry budget. The schedule and the history
+// bounds are the constants below.
 type Config struct {
 	// Enabled gates the whole runtime. Default ON: the composition root
 	// refuses a deployment that turns it off (see requireCanonical).
-	Enabled bool   `env:"TRON_CANONICAL_ENABLED, default=true"`
-	Owner   string `env:"TRON_CANONICAL_OWNER"`
+	Enabled bool `env:"TRON_CANONICAL_ENABLED, default=true"`
+	// Owner identifies this replica in the scanner lease. The composition root
+	// supplies it; it is not an environment knob.
+	Owner string
 	// Tron's SR consensus solidifies a block after roughly 19 confirmations;
 	// the default leaves margin above that.
 	RequiredConfirmations int64 `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
 	// A fork deeper than this is not a reorg, it is an incident.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
 
-	ScannerPollInterval  time.Duration `env:"TRON_SCANNER_POLL_INTERVAL, default=3s"`
-	ScannerDrainTimeout  time.Duration `env:"TRON_SCANNER_DRAIN_TIMEOUT, default=60s"`
-	ScannerLeaseDuration time.Duration `env:"TRON_SCANNER_LEASE_DURATION, default=90s"`
-	ScannerStaleAfter    time.Duration `env:"TRON_SCANNER_STALE_AFTER, default=5m"`
-	LiveDrainMaxSteps    int           `env:"TRON_LIVE_DRAIN_MAX_STEPS, default=25"`
-
-	ConfirmationPollInterval         time.Duration `env:"TRON_CONFIRMATION_POLL_INTERVAL, default=5s"`
-	ConfirmationTimeout              time.Duration `env:"TRON_CONFIRMATION_TIMEOUT, default=60s"`
-	ConfirmationDrainMaxTransactions int           `env:"TRON_CONFIRMATION_DRAIN_MAX_TRANSACTIONS, default=200"`
-
-	// History bounds the wallet backfill lane. Defaults keep it gentle: a
-	// bounded import competes with the live scanner for the same node.
-	CheckpointMaximumAge   time.Duration `env:"TRON_CHECKPOINT_MAXIMUM_AGE, default=10m"`
-	HistoryMaximumAttempts int           `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"TRON_HISTORY_TASK_TIMEOUT"`
-	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit
-	// wallets one history cycle enrolls, so a large existing address book
-	// converges gradually instead of freezing the lane behind one enormous
-	// transaction.
-	ExistingWalletEnrollmentLimit int `env:"TRON_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
-	History                       historybackfill.Config
-
-	WatchdogPollInterval time.Duration `env:"TRON_WATCHDOG_POLL_INTERVAL, default=30s"`
-	WatchdogTimeout      time.Duration `env:"TRON_WATCHDOG_TIMEOUT, default=30s"`
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed and never becomes sweepable.
+	HistoryMaximumAttempts int `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	History                historybackfill.Config
 }
 
+const (
+	// checkpointMaximumAge is how stale the canonical checkpoint may be when a
+	// wallet activates: the history job is bounded at that checkpoint, and an
+	// old one would freeze a boundary nobody has verified recently.
+	checkpointMaximumAge = 10 * time.Minute
+	// existingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls, so a large existing address book converges
+	// gradually instead of freezing the lane behind one enormous transaction.
+	existingWalletEnrollmentLimit = 100
+)
+
+// shared fixes the schedule.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ScannerPollInterval: c.ScannerPollInterval, ScannerDrainTimeout: c.ScannerDrainTimeout,
-		ScannerLeaseDuration: c.ScannerLeaseDuration, ScannerStaleAfter: c.ScannerStaleAfter,
-		LiveDrainMaxSteps:        c.LiveDrainMaxSteps,
-		ConfirmationPollInterval: c.ConfirmationPollInterval, ConfirmationTimeout: c.ConfirmationTimeout,
-		ConfirmationDrainMaxTransactions: c.ConfirmationDrainMaxTransactions,
-		WatchdogPollInterval:             c.WatchdogPollInterval, WatchdogTimeout: c.WatchdogTimeout,
+		ScannerPollInterval: 3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
+		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 5 * time.Minute,
+		LiveDrainMaxSteps:        25,
+		ConfirmationPollInterval: 5 * time.Second, ConfirmationTimeout: 60 * time.Second,
+		ConfirmationDrainMaxTransactions: 200,
+		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -128,9 +122,6 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Tron runtime requires a database and a node RPC")
 	}
-	if config.ExistingWalletEnrollmentLimit == 0 {
-		config.ExistingWalletEnrollmentLimit = 100
-	}
 	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{})
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron source: %w", err)
@@ -152,9 +143,6 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	}, config.shared())
 	if err != nil {
 		return nil, err
-	}
-	if config.ExistingWalletEnrollmentLimit < 1 || config.ExistingWalletEnrollmentLimit > 10_000 {
-		return nil, errors.New("TRON_EXISTING_WALLET_ENROLLMENT_LIMIT must be between 1 and 10000")
 	}
 	return bundle, nil
 }
@@ -228,20 +216,20 @@ func composeHistory(
 		return nil, fmt.Errorf("compose Tron history worker: %w", err)
 	}
 	activation, err := historybackfill.NewActivationEnqueuer(historytron.ActivationPlan(
-		network.BlockchainID, config.CheckpointMaximumAge, config.HistoryMaximumAttempts,
+		network.BlockchainID, checkpointMaximumAge, config.HistoryMaximumAttempts,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron history activation plan: %w", err)
 	}
-	// A task deadline that cannot outlast an attempt plus the budget for
-	// recording its outcome is refused here rather than clamped every cycle.
-	taskTimeout, err := config.History.ResolveTaskTimeout(config.HistoryTaskTimeout)
+	// The task deadline is derived from the attempt timeout plus the budget for
+	// recording its outcome, so it always outlasts an attempt.
+	taskTimeout, err := config.History.ResolveTaskTimeout(0)
 	if err != nil {
-		return nil, fmt.Errorf("TRON_HISTORY_TASK_TIMEOUT: %w", err)
+		return nil, fmt.Errorf("Tron history task timeout: %w", err)
 	}
 	return &chainruntime.History{
 		Worker: worker, Activation: activation, TaskTimeout: taskTimeout,
-		EnrollmentLimit: config.ExistingWalletEnrollmentLimit,
+		EnrollmentLimit: existingWalletEnrollmentLimit,
 	}, nil
 }
 

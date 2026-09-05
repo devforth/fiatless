@@ -59,14 +59,17 @@ type Network struct {
 
 // Config is shared across the networks in one process. Per-network monetary
 // policy and assets are loaded from immutable database heads, not duplicated
-// in environment variables.
+// in environment variables. Only the finality depth and the history retry
+// budget are environment knobs; the rest is resolved from the zero value by
+// resolveConfig (Owner derives hostname:uuid) and may be set directly by a
+// test.
 type Config struct {
-	Owner                         string        `env:"EVM_RUNTIME_OWNER"`
-	MaxReorgDepth                 uint64        `env:"EVM_MAX_REORG_DEPTH"`
-	CheckpointMaximumAge          time.Duration `env:"EVM_CHECKPOINT_MAXIMUM_AGE"`
-	HistoryMaximumAttempts        int           `env:"EVM_HISTORY_MAXIMUM_ATTEMPTS"`
-	ExistingWalletEnrollmentLimit int           `env:"EVM_EXISTING_WALLET_ENROLLMENT_LIMIT"`
-	HistoryTaskTimeout            time.Duration `env:"EVM_HISTORY_TASK_TIMEOUT"`
+	Owner                         string
+	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH"`
+	CheckpointMaximumAge          time.Duration
+	HistoryMaximumAttempts        int `env:"EVM_HISTORY_MAXIMUM_ATTEMPTS"`
+	ExistingWalletEnrollmentLimit int
+	HistoryTaskTimeout            time.Duration
 	History                       historybackfill.Config
 	Schedule                      runtimeconfig.ScheduleConfig
 }

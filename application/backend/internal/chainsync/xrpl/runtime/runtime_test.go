@@ -259,12 +259,6 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 func testConfig(owner string) xrplruntime.Config {
 	return xrplruntime.Config{
 		Enabled: true, Owner: owner,
-		ScannerPollInterval: 4 * time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 2 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -514,15 +508,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *xrplruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"drain outlives its lease", func(c *xrplruntime.Config) {
-			c.ScannerDrainTimeout = c.ScannerLeaseDuration
-		}, "shorter than"},
-		{"stale threshold below poll", func(c *xrplruntime.Config) {
-			c.ScannerStaleAfter = c.ScannerPollInterval
-		}, "must exceed"},
-		{"unbounded live drain", func(c *xrplruntime.Config) {
-			c.LiveDrainMaxSteps = 0
-		}, "DRAIN_MAX_STEPS"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("xrpl-runtime-test")

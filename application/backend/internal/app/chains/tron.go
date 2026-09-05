@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"net/netip"
 	"strings"
@@ -314,9 +313,6 @@ func (c *tronChain) buildSweepWorker(
 		return nil, err
 	}
 	config := c.cfg.Sweep
-	if config.Owner == "" {
-		config.Owner = "fiatless-tron-sweep"
-	}
 
 	node, err := evmsweep.NewTronSweepNode(c.grpcClient)
 	if err != nil {
@@ -386,6 +382,10 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron withdrawals require an initialized node client")
 	}
+	if err := tasks.ValidatePollInterval(
+		"TRON_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
+		return nil, err
+	}
 	store, err := tronoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -398,21 +398,9 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if err != nil {
 		return nil, err
 	}
-	owner := c.cfg.Outbound.Owner
-	if owner == "" {
-		owner = "fiatless-tron-outbound"
-	}
 	return tronoutbound.NewWorker(
 		store, tronoutbound.NewNodeRPC(c.grpcClient), signer,
-		tronoutbound.WorkerConfig{
-			Owner: owner, NetworkIDs: []uuid.UUID{networkID},
-			LeaseDuration:    c.cfg.Outbound.LeaseDuration,
-			ExpirationWindow: c.cfg.Outbound.ExpirationWindow,
-			MaximumFeeSun:    big.NewInt(c.cfg.Outbound.MaximumFeeSun),
-			FeeLimitSun:      c.cfg.Outbound.FeeLimitSun,
-			RetryDelay:       c.cfg.Outbound.RetryDelay,
-			ProviderID:       "tron-grpc",
-		})
+		c.cfg.Outbound.WorkerConfig(networkID))
 }
 
 // ValidateTasks proves that canonical mode owns Tron's schedule exactly. The

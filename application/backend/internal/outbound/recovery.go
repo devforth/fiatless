@@ -100,20 +100,21 @@ type Loops struct {
 	Chain string
 	// BroadcastTimeout must outlive the lease acquisition plus the send, or a
 	// slow node looks like a hung task.
-	BroadcastTimeout   time.Duration
-	BroadcastInterval  time.Duration
-	RecoveryInterval   time.Duration
-	SettlementInterval time.Duration
-	ProcessNext        func(context.Context) error
-	Recover            func(context.Context) error
-	Settle             func(context.Context) error
+	BroadcastTimeout time.Duration
+	// PollInterval paces recovery and settlement, which only read the
+	// database; sign-and-send runs at a third of it (tasks.Pace), because a
+	// claimed withdrawal is holding a signed transaction against a window.
+	PollInterval time.Duration
+	ProcessNext  func(context.Context) error
+	Recover      func(context.Context) error
+	Settle       func(context.Context) error
 }
 
 // Tasks builds the durable loops: sign-and-send, recovery of a send whose
 // outcome was never learned, and settlement.
 func Tasks(loops Loops) []tasks.Task {
-	broadcast, recovery, settlement :=
-		loops.BroadcastInterval, loops.RecoveryInterval, loops.SettlementInterval
+	slow, broadcast := tasks.Pace(loops.PollInterval)
+	recovery, settlement := slow, slow
 	scheduled := []tasks.Task{{
 		Name:    "canonical-" + loops.Chain + "-withdrawal-broadcast",
 		Timeout: loops.BroadcastTimeout, CycleDelay: &broadcast, Do: loops.ProcessNext,

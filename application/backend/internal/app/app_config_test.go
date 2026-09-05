@@ -22,15 +22,7 @@ func TestNewRejectsDynamicEVMProfileCatalogBeforeDatabaseAccess(t *testing.T) {
 			HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
 			TTL:     15 * time.Minute,
 		},
-		Webhooks: config.WebhookConfig{
-			RequestTimeout: 10 * time.Second,
-			LeaseDuration:  2 * time.Minute,
-		},
-		DynamicEVM: config.DynamicEVMConfig{
-			SignerProfilesJSON: `{}`,
-			AdmissionTimeout:   15 * time.Second,
-			MaxNetworks:        32,
-		},
+		DynamicEVM: config.DynamicEVMConfig{SignerProfilesJSON: `{}`},
 		Database: config.DatabaseConfig{
 			DSN: "postgres://fiatless_runtime:secret@127.0.0.1:1/fiatless?sslmode=disable",
 		},

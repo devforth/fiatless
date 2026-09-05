@@ -42,14 +42,15 @@ const (
 	provider = "solana-rpc"
 )
 
-// Config is every knob this runtime exposes. Zero values take the defaults
-// below; the relationships between them are validated at construction so a
-// misconfigured deployment fails at startup rather than mid-slot.
+// Config is the deployment-owned part of this runtime: the switch and the
+// finality policy. The schedule is fixed in shared().
 type Config struct {
 	// Enabled gates the whole runtime. Default ON: the composition root
 	// refuses a deployment that turns it off (see requireCanonical).
-	Enabled bool   `env:"SOLANA_CANONICAL_ENABLED, default=true"`
-	Owner   string `env:"SOLANA_CANONICAL_OWNER"`
+	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
+	// Owner identifies this replica in the scanner lease. The composition root
+	// supplies it; it is not an environment knob.
+	Owner string
 	// One is the honest value. The source reads at the `finalized` commitment,
 	// and rolling back a rooted slot is a consensus failure no confirmation
 	// count survives, so N more slots would buy no safety and cost ~400ms
@@ -60,37 +61,24 @@ type Config struct {
 	// is small on purpose: a deep rewind would be reversing money the cluster
 	// said was rooted, which needs a human.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
-
-	// ScannerPollInterval is the delay between drains, not between slots: a
-	// drain consumes a whole backlog per invocation.
-	ScannerPollInterval  time.Duration `env:"SOLANA_SCANNER_POLL_INTERVAL, default=1s"`
-	ScannerDrainTimeout  time.Duration `env:"SOLANA_SCANNER_DRAIN_TIMEOUT, default=45s"`
-	ScannerLeaseDuration time.Duration `env:"SOLANA_SCANNER_LEASE_DURATION, default=90s"`
-	ScannerStaleAfter    time.Duration `env:"SOLANA_SCANNER_STALE_AFTER, default=3m"`
-	// Each step is one slot at ~150ms against a real provider. At 25 steps a
-	// cycle the lane would run under twice real time and never work off an
-	// outage; 250 makes the drain timeout the binding constraint instead.
-	LiveDrainMaxSteps int `env:"SOLANA_LIVE_DRAIN_MAX_STEPS, default=250"`
-
-	ConfirmationPollInterval time.Duration `env:"SOLANA_CONFIRMATION_POLL_INTERVAL, default=2s"`
-	ConfirmationTimeout      time.Duration `env:"SOLANA_CONFIRMATION_TIMEOUT, default=60s"`
-	// Solana packs far more transactions into a slot than any other chain
-	// here, so this budget is correspondingly larger.
-	ConfirmationDrainMaxTransactions int `env:"SOLANA_CONFIRMATION_DRAIN_MAX_TRANSACTIONS, default=1000"`
-
-	WatchdogPollInterval time.Duration `env:"SOLANA_WATCHDOG_POLL_INTERVAL, default=30s"`
-	WatchdogTimeout      time.Duration `env:"SOLANA_WATCHDOG_TIMEOUT, default=30s"`
 }
 
+// shared fixes the schedule. The scanner poll is the delay between drains,
+// not between slots: a drain consumes a whole backlog per invocation, and each
+// step is one slot at ~150ms against a real provider, so at 25 steps a cycle
+// the lane would run under twice real time and never work off an outage --
+// 250 makes the drain timeout the binding constraint instead. Solana packs far
+// more transactions into a slot than any other chain here, so the confirmation
+// budget is correspondingly larger.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ScannerPollInterval: c.ScannerPollInterval, ScannerDrainTimeout: c.ScannerDrainTimeout,
-		ScannerLeaseDuration: c.ScannerLeaseDuration, ScannerStaleAfter: c.ScannerStaleAfter,
-		LiveDrainMaxSteps:        c.LiveDrainMaxSteps,
-		ConfirmationPollInterval: c.ConfirmationPollInterval, ConfirmationTimeout: c.ConfirmationTimeout,
-		ConfirmationDrainMaxTransactions: c.ConfirmationDrainMaxTransactions,
-		WatchdogPollInterval:             c.WatchdogPollInterval, WatchdogTimeout: c.WatchdogTimeout,
+		ScannerPollInterval: time.Second, ScannerDrainTimeout: 45 * time.Second,
+		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 3 * time.Minute,
+		LiveDrainMaxSteps:        250,
+		ConfirmationPollInterval: 2 * time.Second, ConfirmationTimeout: 60 * time.Second,
+		ConfirmationDrainMaxTransactions: 1000,
+		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

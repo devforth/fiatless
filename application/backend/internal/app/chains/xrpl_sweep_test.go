@@ -33,20 +33,7 @@ import (
 // loader, not by the zero value — a test that relied on them would be testing a
 // struct nobody constructs, and would pass on a config the process refuses.
 func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
-	return evmsweep.XRPLSweepTaskConfig{
-		Enabled: true, Owner: "xrpl-sweep-composition-test",
-		LeaseDuration: 2 * time.Minute, PlanningPageSize: 250,
-		NodeTimeout: 20 * time.Second, BroadcastTimeout: 15 * time.Second,
-		FeeDrops:          20,
-		ObservationMaxAge: 2 * time.Minute, ReferenceMaxBlockGap: 30,
-		ProviderQuoteMaxAge:    15 * time.Second,
-		SessionPollInterval:    5 * time.Minute,
-		PlanningPollInterval:   30 * time.Second,
-		ReservePollInterval:    10 * time.Second,
-		BroadcastPollInterval:  5 * time.Second,
-		SettlementPollInterval: 15 * time.Second,
-		RecoveryPollInterval:   15 * time.Second,
-	}
+	return evmsweep.XRPLSweepTaskConfig{Enabled: true, FeeDrops: 20, PollInterval: 30 * time.Second}
 }
 
 const xrplSweepTestPolicies = `[{"asset_key":"native",` +
@@ -154,9 +141,9 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	chain := &xrplChain{
 		cfg: xrplConfig{
 			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
-			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
-			History: historybackfill.DefaultConfig(),
-			Sweep:   xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+			HistoryMaximumAttempts: 5,
+			History:                historybackfill.DefaultConfig(),
+			Sweep:                  xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
 		},
 		deps: Deps{DB: db},
 	}
@@ -402,13 +389,11 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"XRPL_WALLET_MNEMONIC":        xrplSweepProvisionMnemonic,
-			"XRPL_NODE_URL":               xrplSweepTestNode(t),
-			"XRPL_CANONICAL_ENABLED":      "true",
-			"XRPL_SWEEP_ENABLED":          "true",
-			"XRPL_SWEEP_POLICIES_JSON":    xrplSweepTestPolicies,
-			"XRPL_SWEEP_OWNER":            "xrpl-sweep-provision-test",
-			"XRPL_CHECKPOINT_MAXIMUM_AGE": "1h",
+			"XRPL_WALLET_MNEMONIC":     xrplSweepProvisionMnemonic,
+			"XRPL_NODE_URL":            xrplSweepTestNode(t),
+			"XRPL_CANONICAL_ENABLED":   "true",
+			"XRPL_SWEEP_ENABLED":       "true",
+			"XRPL_SWEEP_POLICIES_JSON": xrplSweepTestPolicies,
 		}),
 	}); err != nil {
 		t.Fatalf("process XRPL configuration: %v", err)
@@ -518,9 +503,9 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	chain := &xrplChain{
 		cfg: xrplConfig{
 			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
-			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
-			History: historybackfill.DefaultConfig(),
-			Sweep:   xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+			HistoryMaximumAttempts: 5,
+			History:                historybackfill.DefaultConfig(),
+			Sweep:                  xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
 		},
 		deps: Deps{DB: db},
 	}

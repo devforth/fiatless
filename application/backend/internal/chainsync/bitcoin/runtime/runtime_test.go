@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
@@ -187,12 +186,6 @@ func testConfig(owner string) bitcoinruntime.Config {
 		// The depth stays below the confirmation count, which the runtime
 		// enforces: a rewind that deep would reverse a confirmed transaction.
 		RequiredConfirmations: 2, MaxReorgDepth: 1,
-		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 10 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Minute, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             time.Minute, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -448,15 +441,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *bitcoinruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"drain outlives its lease", func(c *bitcoinruntime.Config) {
-			c.ScannerDrainTimeout = c.ScannerLeaseDuration
-		}, "shorter than"},
-		{"stale threshold below poll", func(c *bitcoinruntime.Config) {
-			c.ScannerStaleAfter = c.ScannerPollInterval
-		}, "must exceed"},
-		{"unbounded live drain", func(c *bitcoinruntime.Config) {
-			c.LiveDrainMaxSteps = 0
-		}, "DRAIN_MAX_STEPS"},
 		{"no confirmations", func(c *bitcoinruntime.Config) {
 			c.RequiredConfirmations = 0
 		}, "confirmations"},
@@ -480,18 +464,19 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	}
 
 	// And the shipped defaults satisfy the relationships they describe. The
-	// numbers live only in the struct tags, so they are loaded the way the
-	// process loads them rather than restated here where they could drift.
+	// finality numbers live only in the struct tags, so they are loaded the
+	// way the process loads them rather than restated here where they could
+	// drift; the schedule is fixed in code.
 	defaults := bitcoinruntime.Config{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: &defaults,
 		Lookuper: envconfig.MapLookuper(map[string]string{
 			"BITCOIN_CANONICAL_ENABLED": "true",
-			"BITCOIN_CANONICAL_OWNER":   "bitcoin-runtime-test",
 		}),
 	}); err != nil {
 		t.Fatalf("load the shipped Bitcoin defaults: %v", err)
 	}
+	defaults.Owner = "bitcoin-runtime-test"
 	if _, err := bitcoinruntime.New(db, node, network, defaults); err != nil {
 		t.Fatalf("the shipped Bitcoin defaults are refused: %v", err)
 	}

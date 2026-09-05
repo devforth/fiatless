@@ -34,11 +34,7 @@ func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *routes.R
 			HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
 			TTL:     15 * time.Minute,
 		},
-		config.WebhookConfig{
-			SigningKey:     signingKey,
-			RequestTimeout: 10 * time.Second,
-			LeaseDuration:  2 * time.Minute,
-		},
+		config.WebhookConfig{SigningKey: signingKey},
 	).Register(router)
 	return router
 }

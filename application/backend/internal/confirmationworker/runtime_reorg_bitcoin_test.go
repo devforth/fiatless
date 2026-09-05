@@ -107,12 +107,6 @@ func bitcoinLaneConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
 		Enabled: true, Owner: owner,
 		RequiredConfirmations: bitcoinLaneConfirmations, MaxReorgDepth: bitcoinLaneReorgDepth,
-		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 10 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Minute, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             time.Minute, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

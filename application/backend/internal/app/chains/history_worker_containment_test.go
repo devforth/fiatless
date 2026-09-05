@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -105,8 +104,8 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				chain := &solanaChain{
 					cfg: solanaConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
-						CheckpointMaximumAge: 10 * time.Minute, HistoryMaximumAttempts: 10,
-						History: history,
+						HistoryMaximumAttempts: 10,
+						History:                history,
 					},
 					deps: Deps{DB: db},
 				}
@@ -124,8 +123,8 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				chain := &xrplChain{
 					cfg: xrplConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
-						CheckpointMaximumAge: 10 * time.Minute, HistoryMaximumAttempts: 10,
-						History: history,
+						HistoryMaximumAttempts: 10,
+						History:                history,
 					},
 					deps: Deps{DB: db},
 				}
@@ -149,7 +148,7 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				chain := &bitcoinChain{
 					cfg: bitcoinConfig{
 						Mode: config.ModeTestnet, HistoryIndexURL: "http://127.0.0.1:1",
-						HistoryIndexRPS: 2, CheckpointMaximumAge: 10 * time.Minute,
+						HistoryIndexRPS:        2,
 						HistoryMaximumAttempts: 10, History: history,
 					},
 					deps: Deps{DB: db},

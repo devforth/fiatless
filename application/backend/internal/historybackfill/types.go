@@ -38,25 +38,56 @@ const (
 	DefaultShutdownBudget    = 5 * time.Second
 )
 
-// Config is environment-loadable at the composition root. Values are safe
-// testnet defaults; production values still require the mainnet ADR gate.
+// Config bounds the worker. Only the switch is environment-loadable: the
+// timings are the package constants above, applied to every zero field by
+// withDefaults, so the composition root's {Enabled: true} is the shipped
+// configuration and a test may still shorten a wait by setting a field.
 type Config struct {
 	// Enabled has exactly one admissible value. The field survives so that
 	// setting the variable to false is refused with an explanation rather than
 	// ignored as an unknown name; see Validate for why there is no off state.
-	Enabled           bool          `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
-	WorkerID          string        `env:"HISTORY_BACKFILL_WORKER_ID"`
-	LeaseDuration     time.Duration `env:"HISTORY_BACKFILL_LEASE_DURATION, default=45s"`
-	HeartbeatPeriod   time.Duration `env:"HISTORY_BACKFILL_HEARTBEAT_PERIOD, default=15s"`
-	PollPeriod        time.Duration `env:"HISTORY_BACKFILL_POLL_PERIOD, default=1s"`
-	RetryBaseDelay    time.Duration `env:"HISTORY_BACKFILL_RETRY_BASE_DELAY, default=5s"`
-	RetryMaximumDelay time.Duration `env:"HISTORY_BACKFILL_RETRY_MAX_DELAY, default=5m"`
-	AttemptTimeout    time.Duration `env:"HISTORY_BACKFILL_ATTEMPT_TIMEOUT, default=10m"`
+	Enabled bool `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
+	// WorkerID is the lease owner; empty derives hostname:uuid at construction.
+	WorkerID          string
+	LeaseDuration     time.Duration
+	HeartbeatPeriod   time.Duration
+	PollPeriod        time.Duration
+	RetryBaseDelay    time.Duration
+	RetryMaximumDelay time.Duration
+	AttemptTimeout    time.Duration
 	// ShutdownBudget is the time reserved, inside whatever deadline the task
 	// runner imposes, for persisting the outcome of an attempt. It is what
 	// separates "the attempt failed and the row says so" from "the attempt was
 	// killed and the row still looks untouched".
-	ShutdownBudget time.Duration `env:"HISTORY_BACKFILL_SHUTDOWN_BUDGET, default=5s"`
+	ShutdownBudget time.Duration
+}
+
+// withDefaults fills every zero timing with the package default. Negative
+// values are left for Validate to refuse.
+func (c Config) withDefaults() Config {
+	defaults := DefaultConfig()
+	if c.LeaseDuration == 0 {
+		c.LeaseDuration = defaults.LeaseDuration
+	}
+	if c.HeartbeatPeriod == 0 {
+		c.HeartbeatPeriod = defaults.HeartbeatPeriod
+	}
+	if c.PollPeriod == 0 {
+		c.PollPeriod = defaults.PollPeriod
+	}
+	if c.RetryBaseDelay == 0 {
+		c.RetryBaseDelay = defaults.RetryBaseDelay
+	}
+	if c.RetryMaximumDelay == 0 {
+		c.RetryMaximumDelay = defaults.RetryMaximumDelay
+	}
+	if c.AttemptTimeout == 0 {
+		c.AttemptTimeout = defaults.AttemptTimeout
+	}
+	if c.ShutdownBudget == 0 {
+		c.ShutdownBudget = defaults.ShutdownBudget
+	}
+	return c
 }
 
 func DefaultConfig() Config {
@@ -91,6 +122,7 @@ func (c Config) Validate() error {
 				"switch this chain's canonical runtime off so no history is enqueued either " +
 				"(G1 in docs/V1-DEFINITION-OF-DONE.md)")
 	}
+	c = c.withDefaults()
 	if c.LeaseDuration <= 0 {
 		return errors.New("history backfill lease duration must be positive")
 	}
@@ -125,10 +157,7 @@ func (c Config) Validate() error {
 	if c.HeartbeatPeriod+c.ShutdownBudget >= c.LeaseDuration {
 		return fmt.Errorf(
 			"history backfill lease must outlast a heartbeat period plus the "+
-				"shutdown budget: %s + %s is not shorter than %s. Raise "+
-				"HISTORY_BACKFILL_LEASE_DURATION, or lower "+
-				"HISTORY_BACKFILL_HEARTBEAT_PERIOD or "+
-				"HISTORY_BACKFILL_SHUTDOWN_BUDGET",
+				"shutdown budget: %s + %s is not shorter than %s",
 			c.HeartbeatPeriod, c.ShutdownBudget, c.LeaseDuration)
 	}
 	if len(strings.TrimSpace(c.WorkerID)) > 255 {
@@ -157,6 +186,7 @@ const MaximumTaskOverhead = 5 * time.Minute
 // state. The worker clamps the attempt to survive that at runtime; this refuses
 // the configuration that makes clamping the normal path.
 func (c Config) ResolveTaskTimeout(configured time.Duration) (time.Duration, error) {
+	c = c.withDefaults()
 	if configured == 0 {
 		overhead := c.HeartbeatPeriod + c.ShutdownBudget
 		if overhead > MaximumTaskOverhead {

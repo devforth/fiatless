@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
@@ -38,9 +37,9 @@ import (
 // chain's New returns when its runtime is switched off.
 var ErrDisabled = errors.New("canonical ingestion runtime is disabled")
 
-// Config is the chain-neutral view of a chain's tuning knobs. Each chain keeps
-// its own environment-tagged struct, with its own defaults, and converts to
-// this one.
+// Config is the chain-neutral view of a chain's runtime bounds. Each chain
+// keeps its own struct -- the switch and finality policy from the environment,
+// the schedule fixed in code -- and converts to this one.
 type Config struct {
 	// Owner identifies this replica in the durable scanner lease.
 	Owner string
@@ -65,12 +64,12 @@ type Config struct {
 	WatchdogTimeout      time.Duration
 }
 
-// validate enforces the relationships between knobs. Two of them can lose
-// money or stall the cursor silently: a drain that outlives its own lease lets
-// a second replica commit the same block, and a stale threshold below the poll
-// interval makes the watchdog alarm constantly. A refusal names the variable
-// the operator has to change, so env is the chain's variable prefix.
-func (c Config) validate(env, label string) error {
+// validate enforces the bounds on the deployment-owned values. The schedule
+// is fixed by each chain's runtime package: a drain that outlives its own
+// lease would let a second replica commit the same block, and a stale
+// threshold below the poll interval would make the watchdog alarm constantly,
+// so neither is a knob.
+func (c Config) validate(label string) error {
 	if c.Owner == "" {
 		return fmt.Errorf("canonical %s runtime requires a lease owner", label)
 	}
@@ -82,36 +81,6 @@ func (c Config) validate(env, label string) error {
 	}
 	if c.MaxReorgDepth == 0 || c.MaxReorgDepth > 100_000 {
 		return fmt.Errorf("canonical %s maximum reorg depth must be between 1 and 100000", label)
-	}
-	for _, knob := range []struct {
-		name  string
-		value time.Duration
-	}{
-		{"SCANNER_POLL_INTERVAL", c.ScannerPollInterval},
-		{"SCANNER_DRAIN_TIMEOUT", c.ScannerDrainTimeout},
-		{"SCANNER_LEASE_DURATION", c.ScannerLeaseDuration},
-		{"SCANNER_STALE_AFTER", c.ScannerStaleAfter},
-		{"CONFIRMATION_POLL_INTERVAL", c.ConfirmationPollInterval},
-		{"CONFIRMATION_TIMEOUT", c.ConfirmationTimeout},
-		{"WATCHDOG_POLL_INTERVAL", c.WatchdogPollInterval},
-		{"WATCHDOG_TIMEOUT", c.WatchdogTimeout},
-	} {
-		if knob.value <= 0 {
-			return fmt.Errorf("%s_%s must be positive", env, knob.name)
-		}
-	}
-	if c.ScannerDrainTimeout >= c.ScannerLeaseDuration {
-		return fmt.Errorf(
-			"%s_SCANNER_DRAIN_TIMEOUT must be shorter than %s_SCANNER_LEASE_DURATION", env, env)
-	}
-	if c.ScannerStaleAfter <= c.ScannerPollInterval {
-		return fmt.Errorf("%s_SCANNER_STALE_AFTER must exceed %s_SCANNER_POLL_INTERVAL", env, env)
-	}
-	if c.LiveDrainMaxSteps <= 0 || c.LiveDrainMaxSteps > 10_000 {
-		return fmt.Errorf("%s_LIVE_DRAIN_MAX_STEPS must be between 1 and 10000", env)
-	}
-	if c.ConfirmationDrainMaxTransactions <= 0 || c.ConfirmationDrainMaxTransactions > 10_000 {
-		return fmt.Errorf("%s_CONFIRMATION_DRAIN_MAX_TRANSACTIONS must be between 1 and 10000", env)
 	}
 	return nil
 }
@@ -154,9 +123,8 @@ type History struct {
 
 // Spec is everything chain-specific about one runtime.
 type Spec[O any] struct {
-	// Name is the lowercase chain name: it appears in task names and, upper
-	// cased, as the prefix of the chain's environment variables. Label is the
-	// display name errors use.
+	// Name is the lowercase chain name: it appears in task names. Label is
+	// the display name errors use.
 	Name  string
 	Label string
 	// Namespace is the CAIP-2 namespace; References are the CAIP-2 references
@@ -213,7 +181,7 @@ func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bun
 		return nil, fmt.Errorf(
 			"canonical %s runtime does not recognise network reference %q", spec.Label, network.Reference)
 	}
-	if err := config.validate(strings.ToUpper(spec.Name), spec.Label); err != nil {
+	if err := config.validate(spec.Label); err != nil {
 		return nil, err
 	}
 	// Every chain here compares addresses exactly: base58check and bech32 are

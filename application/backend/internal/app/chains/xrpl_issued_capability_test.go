@@ -120,7 +120,6 @@ func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
 	seedBuiltinBindingNetworks(t, db)
 	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), map[string]string{
 		"XRPL_SWEEP_ENABLED":       "true",
-		"XRPL_SWEEP_OWNER":         "xrpl-issued-capability-test",
 		"XRPL_SWEEP_POLICIES_JSON": xrplSweepTestPolicies,
 	})
 

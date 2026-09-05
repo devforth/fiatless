@@ -538,8 +538,8 @@ func composedSolanaHistoryOnNode(
 	chain := &solanaChain{
 		cfg: solanaConfig{
 			Mode: mode, NodeUrl: node.URL, RPS: 50,
-			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
-			History: historybackfill.DefaultConfig(),
+			HistoryMaximumAttempts: 5,
+			History:                historybackfill.DefaultConfig(),
 			// These wallets are IMPORTED — pre-cutover addresses this deployment
 			// never allocated — so they carry no activation floor and the adapter
 			// refuses to certify them from a provider's short page. The operator's
@@ -620,8 +620,8 @@ func composedXRPLHistoryNarrowing(
 	chain := &xrplChain{
 		cfg: xrplConfig{
 			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
-			CheckpointMaximumAge: time.Hour, HistoryMaximumAttempts: 5,
-			History: historybackfill.DefaultConfig(),
+			HistoryMaximumAttempts: 5,
+			History:                historybackfill.DefaultConfig(),
 		},
 		deps: Deps{DB: db},
 	}
@@ -933,8 +933,7 @@ func provisionedBitcoinChainCounting(
 	t.Cleanup(index.Close)
 
 	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
-		"BITCOIN_HISTORY_INDEX_URL":      index.URL,
-		"BITCOIN_CHECKPOINT_MAXIMUM_AGE": "1h",
+		"BITCOIN_HISTORY_INDEX_URL": index.URL,
 	})
 	if err := chain.Provision(context.Background()); err != nil {
 		t.Fatalf("provision testnet Bitcoin: %v", err)

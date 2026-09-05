@@ -11,15 +11,11 @@ import (
 	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/config"
+	"fiatless/internal/tasks"
 )
 
 func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
-	keys := []string{
-		"EVM_SWEEP_ENABLED", "EVM_SWEEP_POLICIES_JSON", "EVM_SWEEP_LEASE_DURATION",
-		"EVM_SWEEP_POLL_INTERVAL", "EVM_SWEEP_PAGE_SIZE",
-		"EVM_SWEEP_OBSERVATION_MAX_AGE", "EVM_SWEEP_REFERENCE_MAX_BLOCK_GAP",
-		"EVM_SWEEP_PROVIDER_QUOTE_MAX_AGE",
-	}
+	keys := []string{"EVM_SWEEP_ENABLED", "EVM_SWEEP_POLICIES_JSON", "EVM_SWEEP_POLL_INTERVAL"}
 	for _, key := range keys {
 		value, present := os.LookupEnv(key)
 		if present {
@@ -34,30 +30,18 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.LeaseDuration != 2*time.Minute ||
-		defaults.PollInterval != 30*time.Second || defaults.PageSize != 250 ||
-		defaults.ObservationMaxAge != 2*time.Minute || defaults.ReferenceMaxBlockGap != 12 ||
-		defaults.ProviderQuoteMaxAge != 15*time.Second {
+	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.PollInterval != 30*time.Second {
 		t.Fatalf("unexpected EVM sweep defaults: %#v", defaults)
 	}
 
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
 	t.Setenv("EVM_SWEEP_POLICIES_JSON", "[]")
-	t.Setenv("EVM_SWEEP_LEASE_DURATION", "3m")
 	t.Setenv("EVM_SWEEP_POLL_INTERVAL", "45s")
-	t.Setenv("EVM_SWEEP_PAGE_SIZE", "500")
-	t.Setenv("EVM_SWEEP_OBSERVATION_MAX_AGE", "3m")
-	t.Setenv("EVM_SWEEP_REFERENCE_MAX_BLOCK_GAP", "24")
-	t.Setenv("EVM_SWEEP_PROVIDER_QUOTE_MAX_AGE", "30s")
 	var configured evmSweepConfig
 	if err := envconfig.Process(context.Background(), &configured); err != nil {
 		t.Fatal(err)
 	}
-	if !configured.Enabled || configured.PoliciesJSON != "[]" ||
-		configured.LeaseDuration != 3*time.Minute || configured.PollInterval != 45*time.Second ||
-		configured.PageSize != 500 || configured.ObservationMaxAge != 3*time.Minute ||
-		configured.ReferenceMaxBlockGap != 24 ||
-		configured.ProviderQuoteMaxAge != 30*time.Second {
+	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.PollInterval != 45*time.Second {
 		t.Fatalf("unexpected EVM sweep overrides: %#v", configured)
 	}
 }
@@ -79,27 +63,6 @@ func TestEVMSweepConfigResolvesFreshnessOverrides(t *testing.T) {
 
 func TestEVMSweepConfigRejectsUnsafeFreshness(t *testing.T) {
 	policy := validEVMSweepPolicyJSON(1, "native")
-	for name, mutate := range map[string]func(*evmSweepConfig){
-		"short observation": func(config *evmSweepConfig) { config.ObservationMaxAge = 14 * time.Second },
-		"long observation":  func(config *evmSweepConfig) { config.ObservationMaxAge = 10*time.Minute + time.Second },
-		"zero block gap":    func(config *evmSweepConfig) { config.ReferenceMaxBlockGap = 0 },
-		"large block gap":   func(config *evmSweepConfig) { config.ReferenceMaxBlockGap = 257 },
-		"short quote":       func(config *evmSweepConfig) { config.ProviderQuoteMaxAge = time.Second - 1 },
-		"long quote":        func(config *evmSweepConfig) { config.ProviderQuoteMaxAge = time.Minute + time.Second },
-		"quote after observation": func(config *evmSweepConfig) {
-			config.ObservationMaxAge = 15 * time.Second
-			config.ProviderQuoteMaxAge = 16 * time.Second
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := validEVMSweepConfig("[" + policy + "]")
-			mutate(&config)
-			if _, _, err := config.resolve(); err == nil {
-				t.Fatal("expected unsafe global freshness to be rejected")
-			}
-		})
-	}
-
 	for name, suffix := range map[string]string{
 		"non-string observation":  `,"observation_max_age":30}`,
 		"null observation":        `,"observation_max_age":null}`,
@@ -168,12 +131,8 @@ func TestEVMSweepConfigRejectsUnsafeInput(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(*evmSweepConfig){
-		"zero lease": func(config *evmSweepConfig) { config.LeaseDuration = 0 },
-		"long lease": func(config *evmSweepConfig) { config.LeaseDuration = maximumEVMSweepLeaseDuration + time.Second },
-		"zero poll":  func(config *evmSweepConfig) { config.PollInterval = 0 },
-		"long poll":  func(config *evmSweepConfig) { config.PollInterval = maximumEVMSweepScheduleDuration + time.Second },
-		"zero page":  func(config *evmSweepConfig) { config.PageSize = 0 },
-		"large page": func(config *evmSweepConfig) { config.PageSize = maximumEVMSweepPageSize + 1 },
+		"zero poll": func(config *evmSweepConfig) { config.PollInterval = 0 },
+		"long poll": func(config *evmSweepConfig) { config.PollInterval = tasks.MaximumPollInterval + time.Second },
 	} {
 		t.Run(name, func(t *testing.T) {
 			config := validEVMSweepConfig("[" + valid + "]")
@@ -226,12 +185,7 @@ func TestEVMInitValidatesDisabledSweepConfigBeforeComposition(t *testing.T) {
 }
 
 func validEVMSweepConfig(policies string) evmSweepConfig {
-	return evmSweepConfig{
-		Enabled: true, PoliciesJSON: policies, LeaseDuration: 2 * time.Minute,
-		PollInterval: 30 * time.Second, PageSize: 250,
-		ObservationMaxAge: 2 * time.Minute, ReferenceMaxBlockGap: 12,
-		ProviderQuoteMaxAge: 15 * time.Second,
-	}
+	return evmSweepConfig{Enabled: true, PoliciesJSON: policies, PollInterval: 30 * time.Second}
 }
 
 func validEVMSweepPolicyJSON(chainID int64, assetKey string) string {

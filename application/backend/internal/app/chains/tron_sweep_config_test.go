@@ -11,20 +11,7 @@ import (
 const tronSweepTestReference = "0x2b6653dc"
 
 func enabledTronSweepConfig() evmsweep.TronSweepTaskConfig {
-	return evmsweep.TronSweepTaskConfig{
-		Enabled: true, Owner: "fiatless-tron-sweep",
-		LeaseDuration: 2 * time.Minute, PlanningPageSize: 250,
-		NodeTimeout: 20 * time.Second, BroadcastTimeout: 15 * time.Second,
-		ObservationMaxAge: 2 * time.Minute, ReferenceMaxBlockGap: 20,
-		ProviderQuoteMaxAge:    15 * time.Second,
-		SessionPollInterval:    5 * time.Minute,
-		PlanningPollInterval:   30 * time.Second,
-		ReservePollInterval:    10 * time.Second,
-		BroadcastPollInterval:  5 * time.Second,
-		SettlementPollInterval: 15 * time.Second,
-		RecoveryPollInterval:   30 * time.Second,
-		ExpiryPollInterval:     time.Minute,
-	}
+	return evmsweep.TronSweepTaskConfig{Enabled: true, PollInterval: 30 * time.Second}
 }
 
 const validTronSweepPolicies = `[{"asset_key":"trx","minimum_sweep_amount":"10","retain_amount":"0"}]`
@@ -133,62 +120,17 @@ func TestTronSweepPolicyParsingIsStrict(t *testing.T) {
 	}
 }
 
-// TestTronSweepRefusesTimeoutsAndIntervalsThatCannotWork covers the bounds whose
-// violation only shows up under load.
-func TestTronSweepRefusesTimeoutsAndIntervalsThatCannotWork(t *testing.T) {
-	tests := map[string]func(*evmsweep.TronSweepTaskConfig){
-		// Both node calls happen inside the lease. A timeout at or beyond the
-		// lease lets a slow node consume the whole window, and the signature then
-		// lands against a lease that has already expired.
-		"node timeout at the lease": func(c *evmsweep.TronSweepTaskConfig) {
-			c.NodeTimeout = c.LeaseDuration
-		},
-		"broadcast timeout past the lease": func(c *evmsweep.TronSweepTaskConfig) {
-			c.BroadcastTimeout = c.LeaseDuration + time.Second
-		},
-		// A broadcast holds the sweep session row FOR UPDATE while it sends, and
-		// a concurrent reservation for another item of the SAME session waits on
-		// that row inside its own node budget. A broadcast allowed to outlast
-		// that budget starves reservations on an otherwise healthy lane, and
-		// they fail as node timeouts pointing at the node rather than the lock.
-		"broadcast timeout at the node timeout": func(c *evmsweep.TronSweepTaskConfig) {
-			c.BroadcastTimeout = c.NodeTimeout
-		},
-		"broadcast timeout past the node timeout": func(c *evmsweep.TronSweepTaskConfig) {
-			c.BroadcastTimeout = c.NodeTimeout + time.Second
-		},
-		"lease past the execution ceiling": func(c *evmsweep.TronSweepTaskConfig) {
-			c.LeaseDuration = time.Hour
-		},
-		"page size past the planning ceiling": func(c *evmsweep.TronSweepTaskConfig) {
-			c.PlanningPageSize = maximumTronSweepPageSize + 1
-		},
-		// A quote that may outlive its observation would pin a fee ceiling
-		// derived from a block the observation itself considers too stale.
-		"quote older than the observation": func(c *evmsweep.TronSweepTaskConfig) {
-			c.ProviderQuoteMaxAge = c.ObservationMaxAge + time.Second
-		},
-		"observation age below the floor": func(c *evmsweep.TronSweepTaskConfig) {
-			c.ObservationMaxAge = time.Millisecond
-			c.ProviderQuoteMaxAge = time.Millisecond
-		},
-		"block gap past the ceiling": func(c *evmsweep.TronSweepTaskConfig) {
-			c.ReferenceMaxBlockGap = evmsweep.MaximumReferenceMaxBlockGap + 1
-		},
-		"a zero poll interval": func(c *evmsweep.TronSweepTaskConfig) {
-			c.ExpiryPollInterval = 0
-		},
-		"a poll interval past a day": func(c *evmsweep.TronSweepTaskConfig) {
-			c.SessionPollInterval = 25 * time.Hour
-		},
-	}
-	for name, mutate := range tests {
+// TestTronSweepRefusesAPollIntervalThatCannotWork: zero is a tight loop and a
+// day is a lane that looks dead, and the refusal has to name the setting.
+func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
+	for name, poll := range map[string]time.Duration{"zero": 0, "past a day": 25 * time.Hour} {
 		config := enabledTronSweepConfig()
-		mutate(&config)
-		if _, enabled, err := resolveTronSweepPolicies(
+		config.PollInterval = poll
+		_, enabled, err := resolveTronSweepPolicies(
 			config, validTronSweepPolicies, tronSweepTestReference,
-		); err == nil {
-			t.Fatalf("%s was accepted (enabled=%t)", name, enabled)
+		)
+		if err == nil || enabled || !strings.Contains(err.Error(), "TRON_SWEEP_POLL_INTERVAL") {
+			t.Fatalf("a %s poll interval: enabled=%t err=%v", name, enabled, err)
 		}
 	}
 }

@@ -816,16 +816,21 @@ func TestConfigRegistryAndRetryBounds(t *testing.T) {
 		t.Fatal("config accepted heartbeat equal to lease")
 	}
 
-	t.Setenv("DEPOSIT_WALLET_LEASE_DURATION", "1m")
-	t.Setenv("DEPOSIT_WALLET_HEARTBEAT_PERIOD", "20s")
-	t.Setenv("DEPOSIT_WALLET_RETRY_BASE_DELAY", "9s")
+	// Only the switch is loaded from the environment; the timings are the
+	// package defaults, applied to the zero fields the loader leaves behind.
 	loaded := Config{}
 	if err := envconfig.Process(context.Background(), &loaded); err != nil {
 		t.Fatalf("load worker environment config: %v", err)
 	}
-	if loaded.LeaseDuration != time.Minute || loaded.HeartbeatPeriod != 20*time.Second ||
-		loaded.RetryBaseDelay != 9*time.Second || loaded.RetryMaximumDelay != DefaultRetryMaximumDelay {
+	if !loaded.Enabled || loaded.LeaseDuration != 0 {
 		t.Fatalf("loaded worker config = %#v", loaded)
+	}
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("the loaded switch alone must validate through the defaults: %v", err)
+	}
+	if got := loaded.withDefaults(); got.LeaseDuration != DefaultLeaseDuration ||
+		got.HeartbeatPeriod != DefaultHeartbeatPeriod || got.RetryBaseDelay != DefaultRetryBaseDelay {
+		t.Fatalf("defaulted worker config = %#v", got)
 	}
 }
 

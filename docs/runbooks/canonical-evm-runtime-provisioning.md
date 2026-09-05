@@ -117,13 +117,13 @@ ADR 0005 configuration table and ADR 0006 outbound annex. At minimum:
 - select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`; the only currently
   selectable implementation is the weaker `provider_boundary_block` proxy;
 - configure built-in node endpoints/rates and `ETHERSCAN_API_KEY` as applicable;
-- configure the three dynamic profile catalogs, keep the selected profiles in
-  the same environment as root `MODE`, and record
-  `EVM_DYNAMIC_ADMISSION_TIMEOUT` and `EVM_DYNAMIC_MAX_NETWORKS` even when using
-  their `15s` and `32` defaults (hard maxima are `2m` and `256`);
-- configure `EVM_RUNTIME_OWNER`, reorg/checkpoint/history limits, all
-  `HISTORY_BACKFILL_*` worker values, and all scanner/watchdog/confirmation
-  schedule values, even when the approved value equals a code default;
+- configure the three dynamic profile catalogs and keep the selected profiles in
+  the same environment as root `MODE` (admission is bounded by a fixed 15s
+  timeout and 32 networks);
+- record `EVM_MAX_REORG_DEPTH` and `EVM_HISTORY_MAXIMUM_ATTEMPTS` even when the
+  approved value equals a code default; the scanner/watchdog/confirmation
+  schedule, the checkpoint age and the history worker timings are fixed in
+  code and need no recording;
 - keep `HISTORY_BACKFILL_WORKER_ENABLED=true`; canonical configuration rejects
   a disabled worker;
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
@@ -166,7 +166,7 @@ values and signer/node/indexer profile IDs; it never sends an environment name,
 mnemonic, passphrase, raw RPC URL, provider/RPS override, or API-key value. The
 handler strictly validates the request, rejects the four reserved built-in chain
 IDs, requires explicit `native_decimals=18`, derives the selected signer, and
-performs the RPC chain-ID probe within `EVM_DYNAMIC_ADMISSION_TIMEOUT`. It then
+performs the RPC chain-ID probe within the fixed 15s admission timeout. It then
 derives deterministic IDs from `evm-<chain_id>`, takes a transaction-scoped
 advisory lock, and creates or verifies the exact coin, logical chain, EVM
 blockchain metadata, and native token in one transaction.

@@ -30,24 +30,51 @@ const (
 	DefaultAttemptTimeout    = 10 * time.Minute
 )
 
-// Config is deliberately environment-loadable from the composition root. The
-// defaults are safe for local/testnet operation but must be recorded and
-// reviewed in the deployment ADR before mainnet.
+// Config bounds the worker. Only the switch is environment-loadable: the
+// timings are the package constants above, applied to every zero field by
+// withDefaults, so the composition root's {Enabled: true} is the shipped
+// configuration and a test may still shorten a wait by setting a field.
 type Config struct {
-	Enabled           bool          `env:"DEPOSIT_WALLET_WORKER_ENABLED, default=true"`
-	WorkerID          string        `env:"DEPOSIT_WALLET_WORKER_ID"`
-	LeaseDuration     time.Duration `env:"DEPOSIT_WALLET_LEASE_DURATION, default=45s"`
-	HeartbeatPeriod   time.Duration `env:"DEPOSIT_WALLET_HEARTBEAT_PERIOD, default=15s"`
-	PollPeriod        time.Duration `env:"DEPOSIT_WALLET_POLL_PERIOD, default=1s"`
-	RetryBaseDelay    time.Duration `env:"DEPOSIT_WALLET_RETRY_BASE_DELAY, default=5s"`
-	RetryMaximumDelay time.Duration `env:"DEPOSIT_WALLET_RETRY_MAX_DELAY, default=5m"`
-	AttemptTimeout    time.Duration `env:"DEPOSIT_WALLET_ATTEMPT_TIMEOUT, default=10m"`
+	Enabled bool `env:"DEPOSIT_WALLET_WORKER_ENABLED, default=true"`
+	// WorkerID is the lease owner; empty derives hostname:uuid at construction.
+	WorkerID          string
+	LeaseDuration     time.Duration
+	HeartbeatPeriod   time.Duration
+	PollPeriod        time.Duration
+	RetryBaseDelay    time.Duration
+	RetryMaximumDelay time.Duration
+	AttemptTimeout    time.Duration
+}
+
+// withDefaults fills every zero timing with the package default. Negative
+// values are left for Validate to refuse.
+func (c Config) withDefaults() Config {
+	if c.LeaseDuration == 0 {
+		c.LeaseDuration = DefaultLeaseDuration
+	}
+	if c.HeartbeatPeriod == 0 {
+		c.HeartbeatPeriod = DefaultHeartbeatPeriod
+	}
+	if c.PollPeriod == 0 {
+		c.PollPeriod = DefaultPollPeriod
+	}
+	if c.RetryBaseDelay == 0 {
+		c.RetryBaseDelay = DefaultRetryBaseDelay
+	}
+	if c.RetryMaximumDelay == 0 {
+		c.RetryMaximumDelay = DefaultRetryMaximumDelay
+	}
+	if c.AttemptTimeout == 0 {
+		c.AttemptTimeout = DefaultAttemptTimeout
+	}
+	return c
 }
 
 func (c Config) Validate() error {
 	if !c.Enabled {
 		return nil
 	}
+	c = c.withDefaults()
 	if c.LeaseDuration <= 0 {
 		return errors.New("deposit wallet lease duration must be positive")
 	}

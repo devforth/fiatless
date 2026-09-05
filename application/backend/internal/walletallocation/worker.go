@@ -22,6 +22,7 @@ func NewWorker(store Store, registry *Registry, config Config) (*Worker, error) 
 	if store == nil || registry == nil {
 		return nil, errors.New("deposit wallet worker requires a store and allocator registry")
 	}
+	config = config.withDefaults()
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
@@ -41,6 +42,11 @@ func NewWorker(store Store, registry *Registry, config Config) (*Worker, error) 
 		owner: owner,
 	}, nil
 }
+
+// Config is the resolved configuration the worker runs on: the composition
+// root reads its cadence and attempt budget from here, never from the
+// environment-loaded value whose timings are still zero.
+func (w *Worker) Config() Config { return w.config }
 
 func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error) error {
 	failure := normalizeFailure(allocationErr)

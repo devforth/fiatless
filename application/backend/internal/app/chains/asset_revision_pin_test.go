@@ -63,12 +63,10 @@ func loadXRPLChain(
 ) {
 	t.Helper()
 	environment := map[string]string{
-		"XRPL_WALLET_MNEMONIC":        xrplSweepProvisionMnemonic,
-		"XRPL_NODE_URL":               nodeURL,
-		"XRPL_CANONICAL_ENABLED":      "true",
-		"XRPL_OUTBOUND_ENABLED":       "true",
-		"XRPL_OUTBOUND_OWNER":         "xrpl-revision-pin-test",
-		"XRPL_CHECKPOINT_MAXIMUM_AGE": "1h",
+		"XRPL_WALLET_MNEMONIC":   xrplSweepProvisionMnemonic,
+		"XRPL_NODE_URL":          nodeURL,
+		"XRPL_CANONICAL_ENABLED": "true",
+		"XRPL_OUTBOUND_ENABLED":  "true",
 	}
 	for name, value := range overrides {
 		environment[name] = value
@@ -417,12 +415,10 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"XRPL_WALLET_MNEMONIC":        xrplSweepProvisionMnemonic,
-			"XRPL_NODE_URL":               racing.URL,
-			"XRPL_CANONICAL_ENABLED":      "true",
-			"XRPL_OUTBOUND_ENABLED":       "true",
-			"XRPL_OUTBOUND_OWNER":         "xrpl-revision-race-test",
-			"XRPL_CHECKPOINT_MAXIMUM_AGE": "1h",
+			"XRPL_WALLET_MNEMONIC":   xrplSweepProvisionMnemonic,
+			"XRPL_NODE_URL":          racing.URL,
+			"XRPL_CANONICAL_ENABLED": "true",
+			"XRPL_OUTBOUND_ENABLED":  "true",
 		}),
 	}); err != nil {
 		t.Fatalf("process XRPL configuration: %v", err)

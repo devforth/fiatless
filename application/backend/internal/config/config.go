@@ -32,13 +32,16 @@ type Config struct {
 }
 
 const (
-	defaultDynamicEVMAdmissionTimeout = 15 * time.Second
-	maximumDynamicEVMAdmissionTimeout = 2 * time.Minute
-	defaultDynamicEVMMaxNetworks      = 32
-	maximumDynamicEVMMaxNetworks      = 256
-	defaultAPICursorTTL               = 15 * time.Minute
-	minimumAPICursorTTL               = time.Minute
-	maximumAPICursorTTL               = 24 * time.Hour
+	// DynamicEVMAdmissionTimeout bounds one node identity preflight at startup
+	// and on the Back Office admission route.
+	DynamicEVMAdmissionTimeout = 15 * time.Second
+	// DynamicEVMMaxNetworks bounds the active dynamic rows admitted as one
+	// startup set.
+	DynamicEVMMaxNetworks = 32
+
+	defaultAPICursorTTL = 15 * time.Minute
+	minimumAPICursorTTL = time.Minute
+	maximumAPICursorTTL = 24 * time.Hour
 )
 
 // DynamicEVMConfig is the deployment-owned dynamic-network control plane.
@@ -46,30 +49,10 @@ const (
 // names only; actual secret values are resolved by the selected runtime
 // profiles. MODE remains Config.Mode's single process-wide source.
 type DynamicEVMConfig struct {
-	SignerProfilesJSON  string        `env:"SIGNER_PROFILES_JSON"`
-	NodeProfilesJSON    string        `env:"NODE_PROFILES_JSON"`
-	IndexerProfilesJSON string        `env:"INDEXER_PROFILES_JSON"`
-	AllowPrivateRPC     bool          `env:"ALLOW_PRIVATE_RPC, default=false"`
-	AdmissionTimeout    time.Duration `env:"ADMISSION_TIMEOUT, default=15s"`
-	MaxNetworks         int           `env:"MAX_NETWORKS, default=32"`
-}
-
-// Validate bounds startup and Back Office admission work so an accidental
-// deployment value cannot remove the timeout or admit an unbounded runtime set.
-func (c DynamicEVMConfig) Validate() error {
-	if c.AdmissionTimeout <= 0 || c.AdmissionTimeout > maximumDynamicEVMAdmissionTimeout {
-		return fmt.Errorf(
-			"EVM_DYNAMIC_ADMISSION_TIMEOUT must be positive and no greater than %s",
-			maximumDynamicEVMAdmissionTimeout,
-		)
-	}
-	if c.MaxNetworks <= 0 || c.MaxNetworks > maximumDynamicEVMMaxNetworks {
-		return fmt.Errorf(
-			"EVM_DYNAMIC_MAX_NETWORKS must be between 1 and %d",
-			maximumDynamicEVMMaxNetworks,
-		)
-	}
-	return nil
+	SignerProfilesJSON  string `env:"SIGNER_PROFILES_JSON"`
+	NodeProfilesJSON    string `env:"NODE_PROFILES_JSON"`
+	IndexerProfilesJSON string `env:"INDEXER_PROFILES_JSON"`
+	AllowPrivateRPC     bool   `env:"ALLOW_PRIVATE_RPC, default=false"`
 }
 
 // APIAuthConfig contains only hashed bootstrap API credentials. KeysJSON is a
@@ -117,10 +100,10 @@ func (c APICursorConfig) Validate() error {
 }
 
 const (
-	defaultWebhookRequestTimeout = 10 * time.Second
-	maximumWebhookRequestTimeout = time.Minute
-	defaultWebhookLeaseDuration  = 2 * time.Minute
-	maximumWebhookLeaseDuration  = 15 * time.Minute
+	// WebhookRequestTimeout bounds one delivery attempt; it must stay shorter
+	// than the lease one replica holds on the delivery.
+	WebhookRequestTimeout = 10 * time.Second
+	WebhookLeaseDuration  = 2 * time.Minute
 )
 
 // WebhookConfig owns the deployment key from which every per-endpoint webhook
@@ -132,10 +115,8 @@ const (
 // receiver; in any shared deployment it must stay false so a registered
 // endpoint cannot be pointed at internal address space.
 type WebhookConfig struct {
-	SigningKey            string        `env:"SIGNING_KEY"`
-	RequestTimeout        time.Duration `env:"REQUEST_TIMEOUT, default=10s"`
-	LeaseDuration         time.Duration `env:"LEASE_DURATION, default=2m"`
-	AllowPrivateEndpoints bool          `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
+	SigningKey            string `env:"SIGNING_KEY"`
+	AllowPrivateEndpoints bool   `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
 }
 
 // Enabled reports whether this deployment can sign and deliver webhooks.
@@ -151,20 +132,8 @@ func (c WebhookConfig) DecodedSigningKey() ([]byte, error) {
 }
 
 // Validate keeps an unusable webhook configuration from reaching startup: a key
-// that cannot sign, a timeout that cannot complete inside its own lease, or a
-// private-endpoint allowance on mainnet.
+// that cannot sign, or a private-endpoint allowance on mainnet.
 func (c WebhookConfig) Validate(mode Mode) error {
-	if c.RequestTimeout <= 0 || c.RequestTimeout > maximumWebhookRequestTimeout {
-		return fmt.Errorf("WEBHOOK_REQUEST_TIMEOUT must be positive and no greater than %s",
-			maximumWebhookRequestTimeout)
-	}
-	if c.LeaseDuration <= 0 || c.LeaseDuration > maximumWebhookLeaseDuration {
-		return fmt.Errorf("WEBHOOK_LEASE_DURATION must be positive and no greater than %s",
-			maximumWebhookLeaseDuration)
-	}
-	if c.RequestTimeout >= c.LeaseDuration {
-		return fmt.Errorf("WEBHOOK_REQUEST_TIMEOUT must be shorter than WEBHOOK_LEASE_DURATION")
-	}
 	if mode == ModeMainnet && c.AllowPrivateEndpoints {
 		return fmt.Errorf("WEBHOOK_ALLOW_PRIVATE_ENDPOINTS must be false on mainnet")
 	}
@@ -267,9 +236,6 @@ func (c Config) Validate() error {
 	}
 	if err := c.Webhooks.Validate(c.Mode); err != nil {
 		return fmt.Errorf("validate webhook config: %w", err)
-	}
-	if err := c.DynamicEVM.Validate(); err != nil {
-		return fmt.Errorf("validate dynamic EVM config: %w", err)
 	}
 	return nil
 }

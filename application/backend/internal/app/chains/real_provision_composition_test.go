@@ -112,10 +112,9 @@ func loadSolanaChain(
 ) *solanaChain {
 	t.Helper()
 	environment := map[string]string{
-		"SOLANA_WALLET_MNEMONIC":        solanaCompositionMnemonic,
-		"SOLANA_NODE_URL":               nodeURL,
-		"SOLANA_CANONICAL_ENABLED":      "true",
-		"SOLANA_CHECKPOINT_MAXIMUM_AGE": "1h",
+		"SOLANA_WALLET_MNEMONIC":   solanaCompositionMnemonic,
+		"SOLANA_NODE_URL":          nodeURL,
+		"SOLANA_CANONICAL_ENABLED": "true",
 	}
 	for name, value := range overrides {
 		environment[name] = value

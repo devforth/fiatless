@@ -22,10 +22,23 @@ const (
 	// could claim to have been planned under an EVM policy.
 	sweepPolicySchemaVersion = 3
 
+	// The freshness bounds a plan commits against: how stale a balance
+	// observation and a fee quote may be, and how far the chain may have moved
+	// past the position an observation was taken at. The defaults are the
+	// policy-level values every family uses unless a policy entry overrides
+	// them; the block gap is per family because it is counted in the canonical
+	// scanner's own POSITION -- blocks on EVM and Tron (one every three seconds
+	// there, so 20 is a minute), slots on Solana (allocated every ~400ms whether
+	// or not the leader produces, so 150 is about a minute), ledger indexes on
+	// XRPL (one every four seconds, so 30 is two minutes) -- all inside the
+	// two-minute observation age.
 	DefaultObservationMaxAge    = 2 * time.Minute
 	MinimumObservationMaxAge    = 15 * time.Second
 	MaximumObservationMaxAge    = 10 * time.Minute
 	DefaultReferenceMaxBlockGap = int64(12)
+	TronReferenceMaxBlockGap    = int64(20)
+	SolanaReferenceMaxBlockGap  = int64(150)
+	XRPLReferenceMaxBlockGap    = int64(30)
 	MinimumReferenceMaxBlockGap = int64(1)
 	MaximumReferenceMaxBlockGap = int64(256)
 	DefaultProviderQuoteMaxAge  = 15 * time.Second

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -65,7 +66,7 @@ func readEnvExample(t *testing.T) map[string]envExampleLine {
 	// vacuous: an empty environment composes nothing and would look like a
 	// configuration failure, but a near-empty one composes the code defaults and
 	// would look like a pass.
-	if len(shipped) < 200 {
+	if len(shipped) < 80 {
 		t.Fatalf("parsed only %d assignments out of .env.example; the file and "+
 			"this parser have diverged, so nothing below is reading the shipped "+
 			"configuration", len(shipped))
@@ -235,6 +236,27 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	if application.DepositWalletAllocationTask == nil {
 		t.Fatal("no deposit-wallet allocation task composed, though " +
 			"DEPOSIT_WALLET_WORKER_ENABLED defaults to true")
+	}
+	// The switch is the only thing the environment sets on this worker; its
+	// cadence and attempt budget are resolved from the package defaults. A task
+	// composed from the loaded value instead would carry a zero cycle and a
+	// zero timeout, and every allocation attempt would be cancelled at once.
+	if allocation := application.DepositWalletAllocationTask; allocation.CycleDelay == nil ||
+		*allocation.CycleDelay <= 0 || allocation.Timeout <= 0 {
+		t.Fatalf("the deposit-wallet allocation task has no cadence or budget: cycle=%v timeout=%s",
+			allocation.CycleDelay, allocation.Timeout)
+	}
+	provider, ok := application.Chains[0].(chains.TaskProvider)
+	if !ok {
+		t.Fatal("the composed chain contributes no background tasks")
+	}
+	for _, scheduled := range provider.Tasks() {
+		if scheduled.CycleDelay != nil && *scheduled.CycleDelay <= 0 {
+			t.Fatalf("recurring task %q composed with a zero cycle", scheduled.Name)
+		}
+		if scheduled.Timeout <= 0 {
+			t.Fatalf("task %q composed with no timeout", scheduled.Name)
+		}
 	}
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	if _, ok := application.DepositWalletAddressTypes[ethereum]; !ok {

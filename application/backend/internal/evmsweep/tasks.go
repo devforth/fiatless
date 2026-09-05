@@ -59,13 +59,6 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 		return nil
 	}
 	poll := config.PollInterval
-	// The node-touching loops run faster than the database-only ones: a reserved
-	// item is holding a fee against a freshness window, and a signed transaction
-	// is holding a nonce.
-	fast := config.PollInterval / 3
-	if fast <= 0 {
-		fast = config.PollInterval
-	}
 	worker := config.WorkerConfig()
 	// Ten seconds on top of the send budget: an EVM send is one JSON-RPC hop
 	// that hosted providers occasionally stall on, and a slow node must read as
@@ -73,9 +66,7 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 	broadcastTimeout := worker.BroadcastTimeout + 10*time.Second
 	scheduled := sweepLoopTasks("canonical-evm-sweep-", w, LaneTaskConfig{
 		LeaseDuration: config.LeaseDuration, NodeTimeout: worker.ObservationTimeout,
-		BroadcastTimeout: broadcastTimeout,
-		SessionInterval:  poll, PlanInterval: poll, ReserveInterval: fast,
-		BroadcastInterval: fast, SettleInterval: poll, RecoveryInterval: poll,
+		BroadcastTimeout: broadcastTimeout, PollInterval: poll,
 	})
 	return append(scheduled,
 		tasks.Task{
@@ -170,11 +161,10 @@ func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 }
 
 // LaneTaskConfig is the slice of a chain's task config that sweepTasks needs:
-// one poll interval per stage, plus the three durations LeaseDuration,
-// NodeTimeout and BroadcastTimeout derive the two node-touching timeouts
-// from. TronSweepTaskConfig, SolanaSweepTaskConfig and XRPLSweepTaskConfig
-// each project their own fields onto it at the call site, the same way they
-// already project onto their own per-chain SweepWorkerConfig.
+// the three durations the two node-touching timeouts derive from, and the one
+// poll interval every loop paces itself from (tasks.Pace): the loops that only
+// read the database run at it, and the two that hold a fee reservation or a
+// signed transaction against a freshness window run at a third of it.
 //
 // Named LaneTaskConfig, not WorkerConfig, because this package already has
 // four WorkerConfig() *methods* (on SweepTaskConfig and its three per-chain
@@ -185,16 +175,29 @@ type LaneTaskConfig struct {
 	LeaseDuration    time.Duration
 	NodeTimeout      time.Duration
 	BroadcastTimeout time.Duration
+	PollInterval     time.Duration
+}
 
-	SessionInterval   time.Duration
-	PlanInterval      time.Duration
-	ReserveInterval   time.Duration
-	BroadcastInterval time.Duration
-	SettleInterval    time.Duration
-	RecoveryInterval  time.Duration
-	// ExpiryInterval paces the expiry loop; unused on a lane whose family the
-	// schema cannot prove a no-send for.
-	ExpiryInterval time.Duration
+// The account-model lanes (Tron, Solana, XRPL) share one set of worker
+// bounds. They are constants rather than knobs because each has to satisfy an
+// inequality newChainSweepWorker enforces -- every node call fits inside the
+// lease with the persistence margin to spare, and the broadcast fits inside
+// the node budget because it holds the session row a concurrent reservation
+// waits on -- and a deployment could set one without the others.
+const (
+	accountSweepLeaseDuration    = 120 * time.Second
+	accountSweepPlanningPageSize = 250
+	accountSweepNodeTimeout      = 20 * time.Second
+	accountSweepBroadcastTimeout = 15 * time.Second
+)
+
+// accountLaneTasks projects the shared bounds and one lane's poll interval
+// onto what sweepTasks needs.
+func accountLaneTasks(poll time.Duration) LaneTaskConfig {
+	return LaneTaskConfig{
+		LeaseDuration: accountSweepLeaseDuration, NodeTimeout: accountSweepNodeTimeout,
+		BroadcastTimeout: accountSweepBroadcastTimeout, PollInterval: poll,
+	}
 }
 
 // sweepLoops are the six loops every sweep lane runs. *SweepWorker (EVM) and
@@ -226,7 +229,7 @@ func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	if !w.provesExpiryUnsent() {
 		return scheduled
 	}
-	expiry := cfg.ExpiryInterval
+	expiry, _ := tasks.Pace(cfg.PollInterval)
 	return append(scheduled, tasks.Task{
 		// The task that returns a wedged fee hold to the project. It is
 		// separate from recovery because the two answer different questions:
@@ -239,12 +242,9 @@ func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 
 // sweepLoopTasks builds the six loops under one name prefix.
 func sweepLoopTasks(prefix string, w sweepLoops, cfg LaneTaskConfig) []tasks.Task {
-	session := cfg.SessionInterval
-	planning := cfg.PlanInterval
-	reserve := cfg.ReserveInterval
-	broadcast := cfg.BroadcastInterval
-	settlement := cfg.SettleInterval
-	recovery := cfg.RecoveryInterval
+	slow, fast := tasks.Pace(cfg.PollInterval)
+	session, planning, settlement, recovery := slow, slow, slow, slow
+	reserve, broadcast := fast, fast
 
 	// Each node-touching task is allowed to outlive its own lease plus the call
 	// it makes; otherwise a slow node reads as a hung task and the supervisor

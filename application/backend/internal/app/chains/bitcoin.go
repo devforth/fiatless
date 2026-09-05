@@ -59,13 +59,6 @@ type bitcoinConfig struct {
 	// refused.
 	Canonical bitcoinruntime.Config
 
-	// UTXOIngestPollInterval drives the lane that materialises the spendable
-	// coin set from confirmed canonical transactions. It is not the scanner's
-	// interval: this lane reads durable rows, never the node, so it is cheap and
-	// its latency is bounded by confirmation depth rather than by polling.
-	UTXOIngestPollInterval time.Duration `env:"BITCOIN_UTXO_INGEST_POLL_INTERVAL, default=30s"`
-	UTXOIngestTimeout      time.Duration `env:"BITCOIN_UTXO_INGEST_TIMEOUT, default=60s"`
-
 	// Outbound is the durable withdrawal execution lane
 	// (internal/bitcoinoutbound). Default OFF, and only composed alongside the
 	// canonical runtime and its UTXO ingester: the lane spends coins those two
@@ -84,16 +77,10 @@ type bitcoinConfig struct {
 	HistoryIndexURL string  `env:"BITCOIN_HISTORY_INDEX_URL"`
 	HistoryIndexRPS float64 `env:"BITCOIN_HISTORY_INDEX_RPS, default=2"`
 
-	// History bounds the wallet backfill lane. The values mirror the other four
-	// chains', whose lane has the same shape.
-	CheckpointMaximumAge   time.Duration `env:"BITCOIN_CHECKPOINT_MAXIMUM_AGE, default=10m"`
-	HistoryMaximumAttempts int           `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"BITCOIN_HISTORY_TASK_TIMEOUT"`
-	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
-	// one history cycle enrolls, so a large existing address book converges
-	// gradually instead of freezing the lane behind one huge pass.
-	ExistingWalletEnrollmentLimit int `env:"BITCOIN_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
-	History                       historybackfill.Config
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed.
+	HistoryMaximumAttempts int `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	History                historybackfill.Config
 
 	// Sweep consolidates deposit-address coins into the treasury. Default OFF,
 	// and refused on mainnet by the same containment as Outbound.
@@ -517,14 +504,13 @@ func (c *bitcoinChain) composeHistory(
 		return fmt.Errorf("compose Bitcoin history worker: %w", err)
 	}
 	hook, err := historybackfill.NewActivationEnqueuer(historybitcoin.ActivationPlan(
-		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
 	if err != nil {
 		return fmt.Errorf("compose Bitcoin history activation plan: %w", err)
 	}
-	// One rule for all five families: a task deadline that cannot outlast an
-	// attempt plus the budget for recording its outcome is refused here, at
-	// Provision, rather than clamped every cycle at runtime.
-	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(c.cfg.HistoryTaskTimeout)
+	// One rule for all five families: the task deadline is derived from the
+	// attempt timeout plus the budget for recording its outcome.
+	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
 	if err != nil {
 		return fmt.Errorf("compose Bitcoin history task timeout: %w", err)
 	}
@@ -569,15 +555,7 @@ func (c *bitcoinChain) historyTask() *tasks.Task {
 	}
 }
 
-// enrollmentLimit keeps the zero value usable: the env default only applies when
-// the process loaded configuration, and a directly constructed chain must not
-// silently enroll nothing.
-func (c *bitcoinChain) enrollmentLimit() int {
-	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
-		return c.cfg.ExistingWalletEnrollmentLimit
-	}
-	return 100
-}
+func (c *bitcoinChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildSweepWorker composes the consolidation lane.
 //
@@ -622,6 +600,10 @@ func (c *bitcoinChain) buildSweepWorker(
 		return nil, network, errors.New(
 			"Bitcoin consolidation requires an initialized wallet manager")
 	}
+	if err := tasks.ValidatePollInterval(
+		"BITCOIN_SWEEP_POLL_INTERVAL", c.cfg.Sweep.PollInterval); err != nil {
+		return nil, network, err
+	}
 	store, err := bitcoinoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, network, err
@@ -659,18 +641,8 @@ func (c *bitcoinChain) buildSweepWorker(
 	if err != nil {
 		return nil, network, err
 	}
-	owner := c.cfg.Sweep.Owner
-	if owner == "" {
-		owner = "fiatless-bitcoin-sweep"
-	}
 	worker, err := bitcoinoutbound.NewWorker(store, broadcaster, fees, signer,
-		bitcoinoutbound.WorkerConfig{
-			Owner: owner, NetworkIDs: []uuid.UUID{networkID},
-			LeaseDuration:     c.cfg.Sweep.LeaseDuration,
-			CoinLeaseDuration: c.cfg.Sweep.CoinLeaseDuration,
-			RetryDelay:        c.cfg.Sweep.RetryDelay,
-			ProviderID:        "bitcoin-core-rpc",
-		})
+		c.cfg.Sweep.SweepWorkerConfig(networkID))
 	if err != nil {
 		return nil, network, err
 	}
@@ -732,6 +704,10 @@ func (c *bitcoinChain) buildWithdrawalWorker(
 	if c.manager == nil {
 		return nil, errors.New("Bitcoin withdrawals require an initialized wallet manager")
 	}
+	if err := tasks.ValidatePollInterval(
+		"BITCOIN_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
+		return nil, err
+	}
 	store, err := bitcoinoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -765,18 +741,8 @@ func (c *bitcoinChain) buildWithdrawalWorker(
 	if err != nil {
 		return nil, err
 	}
-	owner := c.cfg.Outbound.Owner
-	if owner == "" {
-		owner = "fiatless-bitcoin-outbound"
-	}
 	return bitcoinoutbound.NewWorker(store, broadcaster, fees, signer,
-		bitcoinoutbound.WorkerConfig{
-			Owner: owner, NetworkIDs: []uuid.UUID{networkID},
-			LeaseDuration:     c.cfg.Outbound.LeaseDuration,
-			CoinLeaseDuration: c.cfg.Outbound.CoinLeaseDuration,
-			RetryDelay:        c.cfg.Outbound.RetryDelay,
-			ProviderID:        "bitcoin-core-rpc",
-		})
+		c.cfg.Outbound.WorkerConfig(networkID))
 }
 
 // Tasks returns the canonical runtime's loops plus UTXO ingestion. An
@@ -790,11 +756,11 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 	if c.ingester == nil {
 		return out
 	}
-	cycle := c.cfg.UTXOIngestPollInterval
+	cycle := bitcoinUTXOIngestPollInterval
 	networkID := c.bundle.NetworkID()
 	out = append(out, tasks.Task{
 		Name:    "bitcoin-utxo-ingest-" + networkID.String(),
-		Timeout: c.cfg.UTXOIngestTimeout, CycleDelay: &cycle,
+		Timeout: bitcoinUTXOIngestTimeout, CycleDelay: &cycle,
 		Do: func(ctx context.Context) error {
 			_, err := c.ingester.RunOnce(ctx)
 			return err

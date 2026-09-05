@@ -47,13 +47,33 @@ type Deps struct {
 	DB *gorm.DB
 	// Dynamic EVM profile catalogs are parsed once by the composition root and
 	// shared with both runtime startup and the testnet control plane. The
-	// remaining values are bounded and validated by config.Config before this
+	// admission timeout and network cap are the config package's constants;
+	// the private-RPC switch is validated by config.Config before this
 	// dependency set is built.
 	DynamicEVMProfiles         *runtimeconfig.DynamicProfileCatalog
 	DynamicEVMAdmissionTimeout time.Duration
 	DynamicEVMMaxNetworks      int
 	DynamicEVMAllowPrivateRPC  bool
 }
+
+// History-lane bounds shared by the families composed in this package.
+const (
+	// historyCheckpointMaximumAge is how stale the canonical checkpoint may be
+	// when a wallet activates: its history job is bounded at that checkpoint,
+	// and an old one would freeze a boundary nobody has verified recently.
+	historyCheckpointMaximumAge = 10 * time.Minute
+	// existingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
+	// one history cycle enrolls, so a large existing address book converges
+	// gradually instead of freezing the lane behind one huge pass.
+	existingWalletEnrollmentLimit = 100
+
+	// The UTXO ingester materialises Bitcoin's spendable coin set from
+	// confirmed canonical transactions. It reads durable rows, never the node,
+	// so it is cheap and its latency is bounded by confirmation depth rather
+	// than by polling.
+	bitcoinUTXOIngestPollInterval = 30 * time.Second
+	bitcoinUTXOIngestTimeout      = 60 * time.Second
+)
 
 // Chain is one supported blockchain. Implementations are constructed zero-valued
 // by All(); the orchestrator fills their config via Config()+envconfig before

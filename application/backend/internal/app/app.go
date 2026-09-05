@@ -123,8 +123,8 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		Context: ctx, Mode: cfg.Mode, Repos: repos, Scheduler: a.Scheduler,
 		DB:                         database,
 		DynamicEVMProfiles:         dynamicEVMProfiles,
-		DynamicEVMAdmissionTimeout: cfg.DynamicEVM.AdmissionTimeout,
-		DynamicEVMMaxNetworks:      cfg.DynamicEVM.MaxNetworks,
+		DynamicEVMAdmissionTimeout: config.DynamicEVMAdmissionTimeout,
+		DynamicEVMMaxNetworks:      config.DynamicEVMMaxNetworks,
 		DynamicEVMAllowPrivateRPC:  cfg.DynamicEVM.AllowPrivateRPC,
 	}
 

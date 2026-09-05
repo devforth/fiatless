@@ -6,32 +6,12 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// SolanaSweepTaskConfig bounds the six recurring consolidation loops.
-//
-// Every interval is separately settable because the loops have genuinely
-// different costs. Queueing and planning touch only the database. Reservation
-// makes node round trips per item. Broadcast signs. Settlement and recovery are
-// database-only again. Forcing them onto one cadence would either hammer the
-// cluster or leave a wedged fee hold sitting for the slowest interval.
+// SolanaSweepTaskConfig is the deployment-owned part of the consolidation
+// lane: the switch, the base fee and one cadence. The worker bounds are the
+// shared account-model constants (accountLaneTasks).
 type SolanaSweepTaskConfig struct {
 	// Enabled gates Solana consolidation. Default off, like every money path.
 	Enabled bool `env:"SOLANA_SWEEP_ENABLED, default=false"`
-	// Owner identifies this replica in every sweep lease it takes.
-	Owner string `env:"SOLANA_SWEEP_OWNER"`
-	// LeaseDuration must outlive one claim-sign-broadcast cycle.
-	LeaseDuration time.Duration `env:"SOLANA_SWEEP_LEASE_DURATION, default=120s"`
-	// PlanningPageSize bounds how many deposit wallets one planning tick enrols.
-	PlanningPageSize int `env:"SOLANA_SWEEP_PLANNING_PAGE_SIZE, default=250"`
-	// NodeTimeout bounds a single observation or fee-quote round trip.
-	NodeTimeout time.Duration `env:"SOLANA_SWEEP_NODE_TIMEOUT, default=20s"`
-	// BroadcastTimeout bounds the send itself, inside the lease.
-	//
-	// It must stay SHORTER than NodeTimeout. BroadcastInitial sends inside the
-	// database transaction that holds the sweep session row FOR UPDATE, and a
-	// concurrent reservation for a different item of the same session waits on
-	// that row inside its own NodeTimeout budget. A broadcast allowed to outlast
-	// that budget starves reservations on an otherwise healthy lane.
-	BroadcastTimeout time.Duration `env:"SOLANA_SWEEP_BROADCAST_TIMEOUT, default=15s"`
 
 	// LamportsPerSignature is the cluster's base fee, and a consolidation pays it
 	// TWICE — once for the treasury as fee payer and once for the deposit wallet
@@ -43,42 +23,22 @@ type SolanaSweepTaskConfig struct {
 	// claiming one policy.
 	LamportsPerSignature int64 `env:"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE, default=5000"`
 
-	// ObservationMaxAge is how stale a balance observation may be when a plan
-	// commits against it.
-	ObservationMaxAge time.Duration `env:"SOLANA_SWEEP_OBSERVATION_MAX_AGE, default=2m"`
-	// ReferenceMaxBlockGap is how far the chain may have moved past the block an
-	// observation was taken at.
-	//
-	// It is counted in the canonical scanner's own POSITION, which on this chain
-	// is a SLOT — allocated every ~400ms whether or not its leader produces. So
-	// the default is much larger than EVM's 12 and Tron's 20: 150 slots is about
-	// a minute of wall clock, comfortably inside the two-minute observation age
-	// above, and a smaller number would expire observations during an ordinary
-	// run of skipped slots.
-	ReferenceMaxBlockGap int64 `env:"SOLANA_SWEEP_REFERENCE_MAX_BLOCK_GAP, default=150"`
-	// ProviderQuoteMaxAge is how stale a fee quote may be at commit.
-	ProviderQuoteMaxAge time.Duration `env:"SOLANA_SWEEP_PROVIDER_QUOTE_MAX_AGE, default=15s"`
-
-	SessionPollInterval  time.Duration `env:"SOLANA_SWEEP_SESSION_POLL_INTERVAL, default=5m"`
-	PlanningPollInterval time.Duration `env:"SOLANA_SWEEP_PLANNING_POLL_INTERVAL, default=30s"`
-	ReservePollInterval  time.Duration `env:"SOLANA_SWEEP_RESERVE_POLL_INTERVAL, default=10s"`
-	// BroadcastPollInterval is deliberately short. A Solana blockhash is accepted
-	// for roughly 150 blocks — about a minute — and a signed consolidation that
-	// waits for its send burns most of that window in the queue.
-	BroadcastPollInterval  time.Duration `env:"SOLANA_SWEEP_BROADCAST_POLL_INTERVAL, default=5s"`
-	SettlementPollInterval time.Duration `env:"SOLANA_SWEEP_SETTLEMENT_POLL_INTERVAL, default=15s"`
-	RecoveryPollInterval   time.Duration `env:"SOLANA_SWEEP_RECOVERY_POLL_INTERVAL, default=15s"`
+	// PollInterval paces the loops that only read the database; reservation
+	// and broadcast run at a third of it, because a signed consolidation is
+	// accepted for roughly 150 blocks — about a minute — and one that waits for
+	// its send burns most of that window in the queue.
+	PollInterval time.Duration `env:"SOLANA_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
-// WorkerConfig projects the task config onto the worker's own bounds, so the two
+// WorkerConfig projects the shared bounds onto the worker's own, so the two
 // cannot drift apart at the call site.
 func (config SolanaSweepTaskConfig) WorkerConfig() SolanaSweepWorkerConfig {
 	return SolanaSweepWorkerConfig{
-		Owner:            config.Owner,
-		LeaseDuration:    config.LeaseDuration,
-		PlanningPageSize: config.PlanningPageSize,
-		NodeTimeout:      config.NodeTimeout,
-		BroadcastTimeout: config.BroadcastTimeout,
+		Owner:            "fiatless-solana-sweep",
+		LeaseDuration:    accountSweepLeaseDuration,
+		PlanningPageSize: accountSweepPlanningPageSize,
+		NodeTimeout:      accountSweepNodeTimeout,
+		BroadcastTimeout: accountSweepBroadcastTimeout,
 	}
 }
 
@@ -95,17 +55,7 @@ func (w *SolanaSweepWorker) Tasks(config SolanaSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("solana", w, LaneTaskConfig{
-		LeaseDuration:     config.LeaseDuration,
-		NodeTimeout:       config.NodeTimeout,
-		BroadcastTimeout:  config.BroadcastTimeout,
-		SessionInterval:   config.SessionPollInterval,
-		PlanInterval:      config.PlanningPollInterval,
-		ReserveInterval:   config.ReservePollInterval,
-		BroadcastInterval: config.BroadcastPollInterval,
-		SettleInterval:    config.SettlementPollInterval,
-		RecoveryInterval:  config.RecoveryPollInterval,
-	})
+	return sweepTasks("solana", w, accountLaneTasks(config.PollInterval))
 }
 
 // TaskNames is what this lane actually schedules, DERIVED from Tasks rather than

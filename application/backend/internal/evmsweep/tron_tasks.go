@@ -6,65 +6,27 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// TronSweepTaskConfig bounds the six recurring sweep loops.
-//
-// Every interval is separately settable because the loops have genuinely
-// different costs. Queueing and planning touch only the database. Reservation
-// makes two node round trips per item. Broadcast signs. Settlement and
-// expiration are database-only again. Forcing them onto one cadence would either
-// hammer the node or leave a wedged fee hold sitting for the slowest interval.
+// TronSweepTaskConfig is the deployment-owned part of the sweep lane: the
+// switch and one cadence. The worker bounds are the shared account-model
+// constants (accountLaneTasks).
 type TronSweepTaskConfig struct {
 	// Enabled gates Tron sweeping. Default off, like every money path.
 	Enabled bool `env:"TRON_SWEEP_ENABLED, default=false"`
-	// Owner identifies this replica in every sweep lease it takes.
-	Owner string `env:"TRON_SWEEP_OWNER"`
-	// LeaseDuration must outlive one claim-sign-broadcast cycle.
-	LeaseDuration time.Duration `env:"TRON_SWEEP_LEASE_DURATION, default=120s"`
-	// PlanningPageSize bounds how many deposit wallets one planning tick enrols.
-	PlanningPageSize int `env:"TRON_SWEEP_PLANNING_PAGE_SIZE, default=250"`
-	// NodeTimeout bounds a single observation or fee-quote round trip.
-	NodeTimeout time.Duration `env:"TRON_SWEEP_NODE_TIMEOUT, default=20s"`
-	// BroadcastTimeout bounds the send itself, inside the lease.
-	//
-	// It must stay SHORTER than NodeTimeout. BroadcastInitial sends inside the
-	// database transaction that holds the sweep session row FOR UPDATE, and a
-	// concurrent reservation for a different item of the same session waits on
-	// that row inside its own NodeTimeout budget. A broadcast allowed to outlast
-	// that budget starves reservations on an otherwise healthy lane.
-	BroadcastTimeout time.Duration `env:"TRON_SWEEP_BROADCAST_TIMEOUT, default=15s"`
-
-	// ObservationMaxAge is how stale a balance observation may be when a plan
-	// commits against it.
-	ObservationMaxAge time.Duration `env:"TRON_SWEEP_OBSERVATION_MAX_AGE, default=2m"`
-	// ReferenceMaxBlockGap is how far the chain may have moved past the block an
-	// observation was taken at.
-	//
-	// The default is higher than EVM's 12 because it is counted in BLOCKS and
-	// Tron produces one every three seconds: 12 blocks is 36 seconds of slack,
-	// which a single slow node round trip can exhaust. Twenty blocks is a minute,
-	// comfortably inside the two-minute observation age above.
-	ReferenceMaxBlockGap int64 `env:"TRON_SWEEP_REFERENCE_MAX_BLOCK_GAP, default=20"`
-	// ProviderQuoteMaxAge is how stale a fee quote may be at commit.
-	ProviderQuoteMaxAge time.Duration `env:"TRON_SWEEP_PROVIDER_QUOTE_MAX_AGE, default=15s"`
-
-	SessionPollInterval    time.Duration `env:"TRON_SWEEP_SESSION_POLL_INTERVAL, default=5m"`
-	PlanningPollInterval   time.Duration `env:"TRON_SWEEP_PLANNING_POLL_INTERVAL, default=30s"`
-	ReservePollInterval    time.Duration `env:"TRON_SWEEP_RESERVE_POLL_INTERVAL, default=10s"`
-	BroadcastPollInterval  time.Duration `env:"TRON_SWEEP_BROADCAST_POLL_INTERVAL, default=5s"`
-	SettlementPollInterval time.Duration `env:"TRON_SWEEP_SETTLEMENT_POLL_INTERVAL, default=15s"`
-	RecoveryPollInterval   time.Duration `env:"TRON_SWEEP_RECOVERY_POLL_INTERVAL, default=30s"`
-	ExpiryPollInterval     time.Duration `env:"TRON_SWEEP_EXPIRY_POLL_INTERVAL, default=60s"`
+	// PollInterval paces the loops that only read the database, including the
+	// expiry loop that returns a wedged fee hold to the project; reservation
+	// and broadcast run at a third of it.
+	PollInterval time.Duration `env:"TRON_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
-// WorkerConfig projects the task config onto the worker's own bounds, so the two
+// WorkerConfig projects the shared bounds onto the worker's own, so the two
 // cannot drift apart at the call site.
 func (config TronSweepTaskConfig) WorkerConfig() TronSweepWorkerConfig {
 	return TronSweepWorkerConfig{
-		Owner:            config.Owner,
-		LeaseDuration:    config.LeaseDuration,
-		PlanningPageSize: config.PlanningPageSize,
-		NodeTimeout:      config.NodeTimeout,
-		BroadcastTimeout: config.BroadcastTimeout,
+		Owner:            "fiatless-tron-sweep",
+		LeaseDuration:    accountSweepLeaseDuration,
+		PlanningPageSize: accountSweepPlanningPageSize,
+		NodeTimeout:      accountSweepNodeTimeout,
+		BroadcastTimeout: accountSweepBroadcastTimeout,
 	}
 }
 
@@ -80,18 +42,7 @@ func (w *TronSweepWorker) Tasks(config TronSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil
 	}
-	return sweepTasks("tron", w, LaneTaskConfig{
-		LeaseDuration:     config.LeaseDuration,
-		NodeTimeout:       config.NodeTimeout,
-		BroadcastTimeout:  config.BroadcastTimeout,
-		SessionInterval:   config.SessionPollInterval,
-		PlanInterval:      config.PlanningPollInterval,
-		ReserveInterval:   config.ReservePollInterval,
-		BroadcastInterval: config.BroadcastPollInterval,
-		SettleInterval:    config.SettlementPollInterval,
-		RecoveryInterval:  config.RecoveryPollInterval,
-		ExpiryInterval:    config.ExpiryPollInterval,
-	})
+	return sweepTasks("tron", w, accountLaneTasks(config.PollInterval))
 }
 
 // TaskNames is what this lane schedules, derived from Tasks rather than

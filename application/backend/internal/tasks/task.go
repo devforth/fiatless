@@ -30,6 +30,30 @@ type Task struct {
 	Do         TaskFunc
 }
 
+// MaximumPollInterval bounds a lane's one cadence knob: past a day a lane is
+// indistinguishable from a dead one.
+const MaximumPollInterval = 24 * time.Hour
+
+// ValidatePollInterval refuses the cadence a lane cannot run on. Zero is a
+// tight loop; the refusal names the variable the operator has to change.
+func ValidatePollInterval(name string, poll time.Duration) error {
+	if poll <= 0 || poll > MaximumPollInterval {
+		return fmt.Errorf("%s must be positive and no greater than %s", name, MaximumPollInterval)
+	}
+	return nil
+}
+
+// Pace splits a lane's one poll interval into the cadence of the loops that
+// only read the database and the faster cadence of the loop that holds a
+// signed transaction or a fee reservation against a freshness window.
+func Pace(poll time.Duration) (slow, fast time.Duration) {
+	fast = poll / 3
+	if fast <= 0 {
+		fast = poll
+	}
+	return poll, fast
+}
+
 func Schedule(scheduler gocron.Scheduler, task Task) error {
 	definition := gocron.OneTimeJob(gocron.OneTimeJobStartImmediately())
 	options := []gocron.JobOption{gocron.WithName(task.Name)}

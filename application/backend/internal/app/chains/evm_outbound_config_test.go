@@ -9,40 +9,26 @@ import (
 	"time"
 
 	"github.com/sethvargo/go-envconfig"
+
+	"fiatless/internal/tasks"
 )
 
 func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
-	keys := []string{
-		"EVM_OUTBOUND_ENABLED", "EVM_OUTBOUND_POLICIES_JSON", "EVM_OUTBOUND_LEASE_DURATION",
-		"EVM_OUTBOUND_OBSERVATION_TIMEOUT", "EVM_OUTBOUND_BROADCAST_TIMEOUT", "EVM_OUTBOUND_RETRY_DELAY",
-		"EVM_OUTBOUND_BROADCAST_POLL_INTERVAL", "EVM_OUTBOUND_SETTLEMENT_POLL_INTERVAL",
-		"EVM_OUTBOUND_RECOVERY_POLL_INTERVAL", "EVM_OUTBOUND_RECONCILIATION_POLL_INTERVAL",
-	}
+	keys := []string{"EVM_OUTBOUND_ENABLED", "EVM_OUTBOUND_POLICIES_JSON", "EVM_OUTBOUND_POLL_INTERVAL"}
 	unsetEVMOutboundEnvironment(t, keys)
 
 	var defaults evmOutboundConfig
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatalf("load EVM outbound defaults: %v", err)
 	}
-	if defaults.Enabled || defaults.PoliciesJSON != "" ||
-		defaults.LeaseDuration != 2*time.Minute || defaults.ObservationTimeout != 30*time.Second ||
-		defaults.BroadcastTimeout != 30*time.Second || defaults.RetryDelay != 15*time.Second ||
-		defaults.BroadcastPollInterval != 10*time.Second || defaults.SettlementPollInterval != 15*time.Second ||
-		defaults.RecoveryPollInterval != 30*time.Second || defaults.ReconciliationPollInterval != 10*time.Second {
+	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.PollInterval != 30*time.Second {
 		t.Fatalf("unexpected EVM outbound defaults: %#v", defaults)
 	}
 
 	overrides := map[string]string{
-		"EVM_OUTBOUND_ENABLED":                      "true",
-		"EVM_OUTBOUND_POLICIES_JSON":                "[]",
-		"EVM_OUTBOUND_LEASE_DURATION":               "3m",
-		"EVM_OUTBOUND_OBSERVATION_TIMEOUT":          "40s",
-		"EVM_OUTBOUND_BROADCAST_TIMEOUT":            "45s",
-		"EVM_OUTBOUND_RETRY_DELAY":                  "20s",
-		"EVM_OUTBOUND_BROADCAST_POLL_INTERVAL":      "11s",
-		"EVM_OUTBOUND_SETTLEMENT_POLL_INTERVAL":     "16s",
-		"EVM_OUTBOUND_RECOVERY_POLL_INTERVAL":       "31s",
-		"EVM_OUTBOUND_RECONCILIATION_POLL_INTERVAL": "12s",
+		"EVM_OUTBOUND_ENABLED":       "true",
+		"EVM_OUTBOUND_POLICIES_JSON": "[]",
+		"EVM_OUTBOUND_POLL_INTERVAL": "11s",
 	}
 	for key, value := range overrides {
 		t.Setenv(key, value)
@@ -51,11 +37,7 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &configured); err != nil {
 		t.Fatalf("load EVM outbound overrides: %v", err)
 	}
-	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.LeaseDuration != 3*time.Minute ||
-		configured.ObservationTimeout != 40*time.Second || configured.BroadcastTimeout != 45*time.Second ||
-		configured.RetryDelay != 20*time.Second || configured.BroadcastPollInterval != 11*time.Second ||
-		configured.SettlementPollInterval != 16*time.Second || configured.RecoveryPollInterval != 31*time.Second ||
-		configured.ReconciliationPollInterval != 12*time.Second {
+	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.PollInterval != 11*time.Second {
 		t.Fatalf("unexpected EVM outbound overrides: %#v", configured)
 	}
 }
@@ -153,48 +135,23 @@ func TestEVMOutboundConfigRejectsDuplicateJSONMembers(t *testing.T) {
 	}
 }
 
-func TestEVMOutboundConfigRejectsUnsafeDurations(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*evmOutboundConfig)
-	}{
-		{name: "zero lease", mutate: func(config *evmOutboundConfig) { config.LeaseDuration = 0 }},
-		{name: "excessive lease", mutate: func(config *evmOutboundConfig) {
-			config.LeaseDuration = maximumEVMOutboundLeaseDuration + time.Microsecond
-		}},
-		{name: "sub-microsecond timeout", mutate: func(config *evmOutboundConfig) { config.ObservationTimeout = time.Nanosecond }},
-		{name: "excessive timeout", mutate: func(config *evmOutboundConfig) {
-			config.BroadcastTimeout = maximumEVMOutboundOperationTimeout + time.Microsecond
-		}},
-		{name: "excessive schedule", mutate: func(config *evmOutboundConfig) {
-			config.RetryDelay = maximumEVMOutboundScheduleDuration + time.Microsecond
-		}},
-		{name: "observation reaches lease", mutate: func(config *evmOutboundConfig) { config.ObservationTimeout = config.LeaseDuration }},
-		{name: "broadcast reaches lease", mutate: func(config *evmOutboundConfig) { config.BroadcastTimeout = config.LeaseDuration }},
-		{name: "combined timeouts reach lease", mutate: func(config *evmOutboundConfig) {
-			config.ObservationTimeout = time.Minute
-			config.BroadcastTimeout = time.Minute
-		}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+func TestEVMOutboundConfigRejectsAPollIntervalThatCannotWork(t *testing.T) {
+	for name, poll := range map[string]time.Duration{
+		"zero": 0, "past a day": tasks.MaximumPollInterval + time.Microsecond,
+	} {
+		t.Run(name, func(t *testing.T) {
 			config := validEVMOutboundConfig("[" + validEVMOutboundPolicyJSON(1) + "]")
-			test.mutate(&config)
-			if _, _, err := config.resolve([]int64{1}); err == nil {
-				t.Fatal("unsafe EVM outbound duration was accepted")
+			config.PollInterval = poll
+			if _, _, err := config.resolve([]int64{1}); err == nil ||
+				!strings.Contains(err.Error(), "EVM_OUTBOUND_POLL_INTERVAL") {
+				t.Fatalf("poll interval %s: err = %v, want a refusal naming the setting", poll, err)
 			}
 		})
 	}
 }
 
 func validEVMOutboundConfig(policies string) evmOutboundConfig {
-	return evmOutboundConfig{
-		Enabled: true, PoliciesJSON: policies,
-		LeaseDuration: 2 * time.Minute, ObservationTimeout: 30 * time.Second,
-		BroadcastTimeout: 30 * time.Second, RetryDelay: 15 * time.Second,
-		BroadcastPollInterval: 10 * time.Second, SettlementPollInterval: 15 * time.Second,
-		RecoveryPollInterval: 30 * time.Second, ReconciliationPollInterval: 10 * time.Second,
-	}
+	return evmOutboundConfig{Enabled: true, PoliciesJSON: policies, PollInterval: 30 * time.Second}
 }
 
 func validEVMOutboundPolicyJSON(chainID int64) string {

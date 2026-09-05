@@ -119,10 +119,9 @@ func loadTronChain(
 ) *tronChain {
 	t.Helper()
 	environment := map[string]string{
-		"TRON_WALLET_MNEMONIC":        tronCompositionMnemonic,
-		"TRON_NODE_ADDRESS":           nodeAddress,
-		"TRON_CANONICAL_ENABLED":      "true",
-		"TRON_CHECKPOINT_MAXIMUM_AGE": "1h",
+		"TRON_WALLET_MNEMONIC":   tronCompositionMnemonic,
+		"TRON_NODE_ADDRESS":      nodeAddress,
+		"TRON_CANONICAL_ENABLED": "true",
 	}
 	for name, value := range overrides {
 		environment[name] = value

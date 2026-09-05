@@ -58,9 +58,12 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	if err != nil {
 		return nil, nil, fmt.Errorf("build deposit wallet worker: %w", err)
 	}
-	cycle := config.PollPeriod
+	// The worker's config, not the loaded one: only the switch comes from the
+	// environment, and the timings are resolved when the worker is built.
+	resolved := worker.Config()
+	cycle := resolved.PollPeriod
 	return &tasks.Task{
-		Name: "deposit-wallet-allocation", Timeout: config.AttemptTimeout,
+		Name: "deposit-wallet-allocation", Timeout: resolved.AttemptTimeout,
 		CycleDelay: &cycle, Do: worker.ProcessNext,
 	}, capabilities, nil
 }

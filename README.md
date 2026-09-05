@@ -166,8 +166,8 @@ EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chai
 EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
 ```
 
-`EVM_DYNAMIC_ADMISSION_TIMEOUT` defaults to `15s` and is capped at `2m`.
-`EVM_DYNAMIC_MAX_NETWORKS` defaults to `32` and is capped at `256`.
+Each node identity preflight is bounded by a fixed 15s admission timeout, and
+at most 32 active dynamic rows are admitted as one startup set.
 `EVM_DYNAMIC_ALLOW_PRIVATE_RPC` defaults to `false`; despite its historical
 name, the exception applies to both dynamic node and indexer transports.
 

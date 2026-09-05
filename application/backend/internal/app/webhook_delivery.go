@@ -47,22 +47,22 @@ func buildWebhookDeliveryTask(
 	// move the request to a host that never passed registration.
 	client := &http.Client{
 		Transport: httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints),
-		Timeout:   configuration.RequestTimeout,
+		Timeout:   config.WebhookRequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	worker, err := webhooks.NewWorker(store, signer, client, webhooks.WorkerConfig{
 		Owner:          workerID,
-		LeaseDuration:  configuration.LeaseDuration,
-		RequestTimeout: configuration.RequestTimeout,
+		LeaseDuration:  config.WebhookLeaseDuration,
+		RequestTimeout: config.WebhookRequestTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build webhook worker: %w", err)
 	}
 	cycle := webhookDeliveryPollPeriod
 	return &tasks.Task{
-		Name: "webhook-delivery", Timeout: configuration.LeaseDuration,
+		Name: "webhook-delivery", Timeout: config.WebhookLeaseDuration,
 		CycleDelay: &cycle, Do: worker.ProcessNext,
 	}, nil
 }

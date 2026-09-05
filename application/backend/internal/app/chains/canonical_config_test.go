@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
+	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/models"
 	"fiatless/internal/tasks"
@@ -167,23 +167,22 @@ func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
 }
 
 func TestEVMConfigLoadsCanonicalRuntimeSettings(t *testing.T) {
-	t.Setenv("EVM_RUNTIME_OWNER", "operator-a")
 	t.Setenv("EVM_MAX_REORG_DEPTH", "256")
-	t.Setenv("EVM_SCANNER_POLL_INTERVAL", "20s")
-	t.Setenv("EVM_LIVE_DRAIN_MAX_STEPS", "64")
+	t.Setenv("EVM_HISTORY_MAXIMUM_ATTEMPTS", "7")
 
 	var cfg evmConfig
 	if err := envconfig.Process(context.Background(), &cfg); err != nil {
 		t.Fatalf("process EVM config: %v", err)
 	}
-	if cfg.CanonicalRuntime.Owner != "operator-a" || cfg.CanonicalRuntime.MaxReorgDepth != 256 {
-		t.Fatalf("canonical runtime identity/bounds = %#v", cfg.CanonicalRuntime)
+	if cfg.CanonicalRuntime.MaxReorgDepth != 256 || cfg.CanonicalRuntime.HistoryMaximumAttempts != 7 {
+		t.Fatalf("canonical runtime bounds = %#v", cfg.CanonicalRuntime)
 	}
-	if cfg.CanonicalRuntime.Schedule.ScannerPollInterval != 20*time.Second ||
-		cfg.CanonicalRuntime.Schedule.LiveDrainMaxSteps != 64 {
-		t.Fatalf("canonical schedule = %#v", cfg.CanonicalRuntime.Schedule)
+	// The schedule and the owner are not environment knobs: the zero value is
+	// what the runtime resolves to its defaults.
+	if cfg.CanonicalRuntime.Owner != "" || cfg.CanonicalRuntime.Schedule != (runtimeconfig.ScheduleConfig{}) {
+		t.Fatalf("canonical runtime loaded a schedule or owner from the environment: %#v", cfg.CanonicalRuntime)
 	}
-	if !cfg.CanonicalRuntime.History.Enabled || cfg.CanonicalRuntime.History.PollPeriod != time.Second {
+	if !cfg.CanonicalRuntime.History.Enabled {
 		t.Fatalf("canonical history defaults = %#v", cfg.CanonicalRuntime.History)
 	}
 }

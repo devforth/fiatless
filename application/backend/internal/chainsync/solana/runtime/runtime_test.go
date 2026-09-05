@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/chainsync/provisioning"
 	chainsolana "fiatless/internal/chainsync/solana"
@@ -199,12 +198,6 @@ func testConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
 		Enabled: true, Owner: owner,
 		RequiredConfirmations: 1, MaxReorgDepth: 16,
-		ScannerPollInterval: time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute,
-		LiveDrainMaxSteps:        25,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -471,13 +464,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *solanaruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"drain outlives its lease", func(c *solanaruntime.Config) {
-			c.ScannerDrainTimeout = c.ScannerLeaseDuration
-		}, "shorter than"},
-		{"stale threshold below poll", func(c *solanaruntime.Config) {
-			c.ScannerStaleAfter = c.ScannerPollInterval
-		}, "must exceed"},
-		{"unbounded live drain", func(c *solanaruntime.Config) { c.LiveDrainMaxSteps = 0 }, "DRAIN_MAX_STEPS"},
 		{"no confirmations", func(c *solanaruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *solanaruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
 	} {

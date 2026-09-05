@@ -48,41 +48,30 @@ const (
 	MaxReorgDepth         = uint64(1)
 )
 
-// Config is every knob this runtime exposes. Zero values take the defaults
-// below; the relationships between them are validated at construction so a
-// misconfigured deployment fails at startup rather than mid-ledger.
+// Config is the deployment-owned part of this runtime: the switch. Finality is
+// the constants above and the schedule is fixed in shared().
 type Config struct {
 	// Enabled gates the whole runtime. Default ON: the composition root
 	// refuses a deployment that turns it off (see requireCanonical).
-	Enabled bool   `env:"XRPL_CANONICAL_ENABLED, default=true"`
-	Owner   string `env:"XRPL_CANONICAL_OWNER"`
-
-	// ScannerPollInterval tracks the ~4 second ledger close interval. Polling
-	// faster only burns the node's rate limit on ledgers that have not closed.
-	ScannerPollInterval  time.Duration `env:"XRPL_SCANNER_POLL_INTERVAL, default=4s"`
-	ScannerDrainTimeout  time.Duration `env:"XRPL_SCANNER_DRAIN_TIMEOUT, default=60s"`
-	ScannerLeaseDuration time.Duration `env:"XRPL_SCANNER_LEASE_DURATION, default=90s"`
-	// Roughly thirty missed ledgers: squarely "this node stopped answering".
-	ScannerStaleAfter time.Duration `env:"XRPL_SCANNER_STALE_AFTER, default=2m"`
-	LiveDrainMaxSteps int           `env:"XRPL_LIVE_DRAIN_MAX_STEPS, default=25"`
-
-	ConfirmationPollInterval         time.Duration `env:"XRPL_CONFIRMATION_POLL_INTERVAL, default=5s"`
-	ConfirmationTimeout              time.Duration `env:"XRPL_CONFIRMATION_TIMEOUT, default=60s"`
-	ConfirmationDrainMaxTransactions int           `env:"XRPL_CONFIRMATION_DRAIN_MAX_TRANSACTIONS, default=200"`
-
-	WatchdogPollInterval time.Duration `env:"XRPL_WATCHDOG_POLL_INTERVAL, default=30s"`
-	WatchdogTimeout      time.Duration `env:"XRPL_WATCHDOG_TIMEOUT, default=30s"`
+	Enabled bool `env:"XRPL_CANONICAL_ENABLED, default=true"`
+	// Owner identifies this replica in the scanner lease. The composition root
+	// supplies it; it is not an environment knob.
+	Owner string
 }
 
+// shared fixes the schedule. The scanner poll tracks the ~4 second ledger
+// close interval -- polling faster only burns the node's rate limit on ledgers
+// that have not closed -- and the stale threshold is roughly thirty missed
+// ledgers: squarely "this node stopped answering".
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: MaxReorgDepth,
-		ScannerPollInterval: c.ScannerPollInterval, ScannerDrainTimeout: c.ScannerDrainTimeout,
-		ScannerLeaseDuration: c.ScannerLeaseDuration, ScannerStaleAfter: c.ScannerStaleAfter,
-		LiveDrainMaxSteps:        c.LiveDrainMaxSteps,
-		ConfirmationPollInterval: c.ConfirmationPollInterval, ConfirmationTimeout: c.ConfirmationTimeout,
-		ConfirmationDrainMaxTransactions: c.ConfirmationDrainMaxTransactions,
-		WatchdogPollInterval:             c.WatchdogPollInterval, WatchdogTimeout: c.WatchdogTimeout,
+		ScannerPollInterval: 4 * time.Second, ScannerDrainTimeout: 60 * time.Second,
+		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 2 * time.Minute,
+		LiveDrainMaxSteps:        25,
+		ConfirmationPollInterval: 5 * time.Second, ConfirmationTimeout: 60 * time.Second,
+		ConfirmationDrainMaxTransactions: 200,
+		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

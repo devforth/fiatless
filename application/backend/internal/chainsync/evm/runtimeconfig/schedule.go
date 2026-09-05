@@ -8,9 +8,10 @@ import (
 )
 
 // These defaults bound one scheduler invocation rather than overall catch-up.
-// They are intentionally conservative and must remain configurable per
-// deployment; app composition should call ResolveSchedule exactly once before
-// constructing scanners, watchdogs, or scheduled tasks.
+// They are the shipped schedule: nothing sets a ScheduleConfig field from the
+// environment, so app composition resolves the zero value exactly once before
+// constructing scanners, watchdogs, or scheduled tasks. A test may still set a
+// field to shorten a wait.
 const (
 	DefaultScannerPollInterval      = 10 * time.Second
 	DefaultScannerDrainTimeout      = 8 * time.Second
@@ -38,21 +39,21 @@ var ErrInvalidSchedule = errors.New("invalid EVM runtime schedule")
 // projector. A zero field requests the documented safe default. Negative
 // durations and counts are never interpreted as defaults.
 type ScheduleConfig struct {
-	ScannerPollInterval      time.Duration `env:"EVM_SCANNER_POLL_INTERVAL"`
-	ScannerDrainTimeout      time.Duration `env:"EVM_SCANNER_DRAIN_TIMEOUT"`
-	ScannerLeaseDuration     time.Duration `env:"EVM_SCANNER_LEASE_DURATION"`
-	ScannerCleanupTimeout    time.Duration `env:"EVM_SCANNER_CLEANUP_TIMEOUT"`
-	ScannerLeaseSafetyMargin time.Duration `env:"EVM_SCANNER_LEASE_SAFETY_MARGIN"`
-	ScannerStaleAfter        time.Duration `env:"EVM_SCANNER_STALE_AFTER"`
+	ScannerPollInterval      time.Duration
+	ScannerDrainTimeout      time.Duration
+	ScannerLeaseDuration     time.Duration
+	ScannerCleanupTimeout    time.Duration
+	ScannerLeaseSafetyMargin time.Duration
+	ScannerStaleAfter        time.Duration
 
-	WatchdogPollInterval time.Duration `env:"EVM_WATCHDOG_POLL_INTERVAL"`
-	WatchdogTimeout      time.Duration `env:"EVM_WATCHDOG_TIMEOUT"`
+	WatchdogPollInterval time.Duration
+	WatchdogTimeout      time.Duration
 
-	ConfirmationPollInterval time.Duration `env:"EVM_CONFIRMATION_POLL_INTERVAL"`
-	ConfirmationTimeout      time.Duration `env:"EVM_CONFIRMATION_TIMEOUT"`
+	ConfirmationPollInterval time.Duration
+	ConfirmationTimeout      time.Duration
 
-	LiveDrainMaxSteps                int `env:"EVM_LIVE_DRAIN_MAX_STEPS"`
-	ConfirmationDrainMaxTransactions int `env:"EVM_CONFIRMATION_DRAIN_MAX_TRANSACTIONS"`
+	LiveDrainMaxSteps                int
+	ConfirmationDrainMaxTransactions int
 }
 
 // ResolveSchedule applies defaults only to zero fields, then validates all

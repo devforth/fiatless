@@ -398,13 +398,7 @@ func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 // here rather than at boot.
 func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
 	worker, _ := tronWorkerFixture(t)
-	config := TronSweepTaskConfig{
-		SessionPollInterval: time.Minute, PlanningPollInterval: time.Minute,
-		ReservePollInterval: time.Minute, BroadcastPollInterval: time.Minute,
-		SettlementPollInterval: time.Minute, RecoveryPollInterval: time.Minute,
-		ExpiryPollInterval: time.Minute, LeaseDuration: time.Minute,
-		BroadcastTimeout: time.Second, NodeTimeout: time.Second,
-	}
+	config := TronSweepTaskConfig{PollInterval: time.Minute}
 	scheduled := worker.Tasks(config)
 	names := worker.TaskNames(config)
 	if len(scheduled) != len(names) {

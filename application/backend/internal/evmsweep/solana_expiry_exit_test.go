@@ -157,10 +157,7 @@ func TestALaneWithoutAnExpiryProofSaysSo(t *testing.T) {
 		t.Fatalf("TerminaliseExpired on a Solana lane = %v, want %v",
 			err, ErrExpiryProofUnavailable)
 	}
-	for _, task := range fixture.worker.Tasks(SolanaSweepTaskConfig{
-		SessionPollInterval: 1, PlanningPollInterval: 1, ReservePollInterval: 1,
-		BroadcastPollInterval: 1, SettlementPollInterval: 1, RecoveryPollInterval: 1,
-	}) {
+	for _, task := range fixture.worker.Tasks(SolanaSweepTaskConfig{PollInterval: 1}) {
 		if task.Name == "canonical-solana-sweep-expiry" {
 			t.Fatal("a Solana lane scheduled an expiry loop the trigger would " +
 				"refuse on every tick, parking each candidate as expiry_proof_refused")

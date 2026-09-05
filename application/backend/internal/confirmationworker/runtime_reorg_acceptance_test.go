@@ -76,12 +76,6 @@ func tronReorgConfig(owner string) tronruntime.Config {
 	return tronruntime.Config{
 		Enabled: true, Owner: owner,
 		RequiredConfirmations: tronRequiredConfirmations, MaxReorgDepth: 16,
-		ScannerPollInterval: time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -436,12 +430,6 @@ func solanaReorgConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
 		Enabled: true, Owner: owner,
 		RequiredConfirmations: solanaRequiredConfirmations, MaxReorgDepth: 16,
-		ScannerPollInterval: time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 5 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 
@@ -644,12 +632,6 @@ func solanaHash(t *testing.T, hash string) solanago.Hash {
 func xrplReorgConfig(owner string) xrplruntime.Config {
 	return xrplruntime.Config{
 		Enabled: true, Owner: owner,
-		ScannerPollInterval: 4 * time.Second, ScannerDrainTimeout: 10 * time.Second,
-		ScannerLeaseDuration: time.Minute, ScannerStaleAfter: 2 * time.Minute,
-		LiveDrainMaxSteps:        10,
-		ConfirmationPollInterval: time.Second, ConfirmationTimeout: 10 * time.Second,
-		ConfirmationDrainMaxTransactions: 50,
-		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

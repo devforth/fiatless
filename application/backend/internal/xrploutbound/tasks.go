@@ -7,28 +7,48 @@ import (
 
 	"fiatless/internal/outbound"
 	"fiatless/internal/tasks"
+
+	"github.com/google/uuid"
 )
 
-// TaskConfig bounds the recurring outbound loops.
+// TaskConfig is the deployment-owned part of the withdrawal lane: the switch,
+// the fee and one cadence. The lease, the retry delay and the ledger window
+// are the constants below.
 type TaskConfig struct {
-	Enabled bool   `env:"XRPL_OUTBOUND_ENABLED, default=false"`
-	Owner   string `env:"XRPL_OUTBOUND_OWNER"`
+	Enabled bool `env:"XRPL_OUTBOUND_ENABLED, default=false"`
+	// FeeDrops is what each transaction offers to burn. XRPL's base fee is 10
+	// drops; the default leaves headroom for load-based escalation.
+	FeeDrops int64 `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
+	// PollInterval paces recovery and settlement; sign-and-send runs at a
+	// third of it.
+	PollInterval time.Duration `env:"XRPL_OUTBOUND_POLL_INTERVAL, default=15s"`
+}
 
-	LeaseDuration time.Duration `env:"XRPL_OUTBOUND_LEASE_DURATION, default=120s"`
-	RetryDelay    time.Duration `env:"XRPL_OUTBOUND_RETRY_DELAY, default=15s"`
+const (
+	// Owner identifies this lane in the withdrawal lease.
+	Owner = "fiatless-xrpl-outbound"
+	// LeaseDuration must outlive one sign-and-send cycle.
+	LeaseDuration = 120 * time.Second
+	// RetryDelay defers the next attempt after a proven non-send.
+	RetryDelay = 15 * time.Second
 	// LedgerWindow is how many ledgers the signed transaction stays includable
 	// for. XRPL closes a ledger about every four seconds, so 20 is roughly 80
 	// seconds; migration 44 caps it at 256 because an unbounded window makes the
 	// no-send proof unreachable in practice.
-	LedgerWindow uint32 `env:"XRPL_OUTBOUND_LEDGER_WINDOW, default=20"`
-	// FeeDrops is what each transaction offers to burn. XRPL's base fee is 10
-	// drops; the default leaves headroom for load-based escalation.
-	FeeDrops int64 `env:"XRPL_OUTBOUND_FEE_DROPS, default=20"`
+	LedgerWindow uint32 = 20
+	// broadcastTimeout is the submit itself, on top of the lease acquisition.
+	broadcastTimeout = 30 * time.Second
+	providerID       = "xrpl-jsonrpc"
+)
 
-	BroadcastPollInterval  time.Duration `env:"XRPL_OUTBOUND_BROADCAST_POLL_INTERVAL, default=5s"`
-	RecoveryPollInterval   time.Duration `env:"XRPL_OUTBOUND_RECOVERY_POLL_INTERVAL, default=30s"`
-	SettlementPollInterval time.Duration `env:"XRPL_OUTBOUND_SETTLEMENT_POLL_INTERVAL, default=10s"`
-	BroadcastTimeout       time.Duration `env:"XRPL_OUTBOUND_BROADCAST_TIMEOUT, default=30s"`
+// WorkerConfig projects the lane's config onto the worker's own bounds, so the
+// two cannot drift apart at the call site.
+func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
+	return WorkerConfig{
+		Owner: Owner, NetworkIDs: []uuid.UUID{networkID},
+		LeaseDuration: LeaseDuration, LedgerWindow: LedgerWindow,
+		FeeDrops: config.FeeDrops, RetryDelay: RetryDelay, ProviderID: providerID,
+	}
 }
 
 // Tasks returns the three durable loops: sign-and-send, recovery, and settlement.
@@ -53,12 +73,10 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 		return nil
 	}
 	return outbound.Tasks(outbound.Loops{
-		Chain:              "xrpl",
-		BroadcastTimeout:   config.LeaseDuration + config.BroadcastTimeout,
-		BroadcastInterval:  config.BroadcastPollInterval,
-		RecoveryInterval:   config.RecoveryPollInterval,
-		SettlementInterval: config.SettlementPollInterval,
-		ProcessNext:        w.ProcessNext, Recover: w.Recover, Settle: w.SettleNext,
+		Chain:            "xrpl",
+		BroadcastTimeout: LeaseDuration + broadcastTimeout,
+		PollInterval:     config.PollInterval,
+		ProcessNext:      w.ProcessNext, Recover: w.Recover, Settle: w.SettleNext,
 	})
 }
 

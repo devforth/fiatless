@@ -764,8 +764,8 @@ func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
 	}
 	return evmsweep.SweepTaskConfig{
 		Owner:            owner,
-		LeaseDuration:    c.cfg.Sweep.LeaseDuration,
-		PlanningPageSize: c.cfg.Sweep.PageSize,
+		LeaseDuration:    evmSweepLeaseDuration,
+		PlanningPageSize: evmSweepPageSize,
 		PollInterval:     c.cfg.Sweep.PollInterval,
 	}
 }
@@ -1029,22 +1029,22 @@ func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkP
 		owner = "fiatless-evm-outbound"
 	}
 	return evmoutbound.NewWorkerWithConfig(store, evmoutbound.WorkerConfig{
-		Owner: owner, LeaseDuration: c.cfg.Outbound.LeaseDuration,
-		ObservationTimeout: c.cfg.Outbound.ObservationTimeout,
-		BroadcastTimeout:   c.cfg.Outbound.BroadcastTimeout,
-		RetryDelay:         c.cfg.Outbound.RetryDelay,
+		Owner: owner, LeaseDuration: evmOutboundLeaseDuration,
+		ObservationTimeout: evmOutboundObservationTimeout,
+		BroadcastTimeout:   evmOutboundBroadcastTimeout,
+		RetryDelay:         evmOutboundRetryDelay,
 	}, networks)
 }
 
 // withdrawalTasks are the four recurring outbound jobs: broadcast forward
 // progress, canonical settlement, expired-lease recovery, and ambiguity
-// reconciliation through known-hash lookup or exact-byte rebroadcast.
+// reconciliation through known-hash lookup or exact-byte rebroadcast. The
+// two that touch a node run at the faster pace.
 func (c *evmChain) withdrawalTasks() []tasks.Task {
-	broadcast := c.cfg.Outbound.BroadcastPollInterval
-	settlement := c.cfg.Outbound.SettlementPollInterval
-	recovery := c.cfg.Outbound.RecoveryPollInterval
-	reconciliation := c.cfg.Outbound.ReconciliationPollInterval
-	broadcastTimeout := c.cfg.Outbound.LeaseDuration + c.cfg.Outbound.BroadcastTimeout + 10*time.Second
+	slow, fast := tasks.Pace(c.cfg.Outbound.PollInterval)
+	broadcast, reconciliation := fast, fast
+	settlement, recovery := slow, slow
+	broadcastTimeout := evmOutboundLeaseDuration + evmOutboundBroadcastTimeout + 10*time.Second
 	return []tasks.Task{
 		{Name: "canonical-evm-withdrawal-broadcast", Timeout: broadcastTimeout, CycleDelay: &broadcast, Do: c.withdrawalWorker.ProcessNext},
 		{Name: "canonical-evm-withdrawal-settlement", Timeout: time.Minute, CycleDelay: &settlement, Do: c.withdrawalWorker.SettleNext},

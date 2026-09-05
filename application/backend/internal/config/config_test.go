@@ -191,12 +191,6 @@ func TestDatabaseConfigValidation(t *testing.T) {
 
 func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
 	defaults := loadConfigFromMap(t, nil).DynamicEVM
-	if defaults.AdmissionTimeout != defaultDynamicEVMAdmissionTimeout {
-		t.Fatalf("default admission timeout = %s, want %s", defaults.AdmissionTimeout, defaultDynamicEVMAdmissionTimeout)
-	}
-	if defaults.MaxNetworks != defaultDynamicEVMMaxNetworks {
-		t.Fatalf("default max networks = %d, want %d", defaults.MaxNetworks, defaultDynamicEVMMaxNetworks)
-	}
 	if defaults.AllowPrivateRPC {
 		t.Fatal("private RPC must default to disabled")
 	}
@@ -206,56 +200,20 @@ func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
 		"EVM_DYNAMIC_NODE_PROFILES_JSON":    `[{"id":"node"}]`,
 		"EVM_DYNAMIC_INDEXER_PROFILES_JSON": `[{"id":"indexer"}]`,
 		"EVM_DYNAMIC_ALLOW_PRIVATE_RPC":     "true",
-		"EVM_DYNAMIC_ADMISSION_TIMEOUT":     "45s",
-		"EVM_DYNAMIC_MAX_NETWORKS":          "64",
 	}).DynamicEVM
 	if cfg.SignerProfilesJSON != `[{"id":"signer"}]` ||
 		cfg.NodeProfilesJSON != `[{"id":"node"}]` ||
 		cfg.IndexerProfilesJSON != `[{"id":"indexer"}]` {
 		t.Fatalf("catalog environment mapping = %#v", cfg)
 	}
-	if !cfg.AllowPrivateRPC || cfg.AdmissionTimeout != 45*time.Second || cfg.MaxNetworks != 64 {
+	if !cfg.AllowPrivateRPC {
 		t.Fatalf("dynamic EVM environment mapping = %#v", cfg)
 	}
 }
 
-func TestDynamicEVMConfigValidateBounds(t *testing.T) {
-	tests := []struct {
-		name string
-		cfg  DynamicEVMConfig
-	}{
-		{name: "zero timeout", cfg: DynamicEVMConfig{MaxNetworks: 1}},
-		{name: "negative timeout", cfg: DynamicEVMConfig{AdmissionTimeout: -time.Second, MaxNetworks: 1}},
-		{name: "excessive timeout", cfg: DynamicEVMConfig{AdmissionTimeout: maximumDynamicEVMAdmissionTimeout + time.Nanosecond, MaxNetworks: 1}},
-		{name: "zero network limit", cfg: DynamicEVMConfig{AdmissionTimeout: time.Second}},
-		{name: "negative network limit", cfg: DynamicEVMConfig{AdmissionTimeout: time.Second, MaxNetworks: -1}},
-		{name: "excessive network limit", cfg: DynamicEVMConfig{AdmissionTimeout: time.Second, MaxNetworks: maximumDynamicEVMMaxNetworks + 1}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.cfg.Validate(); err == nil {
-				t.Fatalf("Validate(%#v) succeeded, want error", tt.cfg)
-			}
-		})
-	}
-	if err := validDynamicEVMConfig().Validate(); err != nil {
-		t.Fatalf("valid dynamic EVM config: %v", err)
-	}
-}
+func validWebhookConfig() WebhookConfig { return WebhookConfig{} }
 
-func validWebhookConfig() WebhookConfig {
-	return WebhookConfig{
-		RequestTimeout: defaultWebhookRequestTimeout,
-		LeaseDuration:  defaultWebhookLeaseDuration,
-	}
-}
-
-func validDynamicEVMConfig() DynamicEVMConfig {
-	return DynamicEVMConfig{
-		AdmissionTimeout: defaultDynamicEVMAdmissionTimeout,
-		MaxNetworks:      defaultDynamicEVMMaxNetworks,
-	}
-}
+func validDynamicEVMConfig() DynamicEVMConfig { return DynamicEVMConfig{} }
 
 func validAPICursorConfig() APICursorConfig {
 	return APICursorConfig{

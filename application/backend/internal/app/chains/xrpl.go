@@ -71,16 +71,11 @@ type xrplConfig struct {
 	// nothing admitted and send nothing, silently.
 	Outbound xrploutbound.TaskConfig
 
-	// History bounds the wallet backfill lane. It lives here rather than in
-	// xrplruntime.Config because the adapter is composed by this module; the
-	// values mirror Tron's, whose lane has the same shape.
-	CheckpointMaximumAge   time.Duration `env:"XRPL_CHECKPOINT_MAXIMUM_AGE, default=10m"`
-	HistoryMaximumAttempts int           `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	HistoryTaskTimeout     time.Duration `env:"XRPL_HISTORY_TASK_TIMEOUT"`
-	// ExistingWalletEnrollmentLimit bounds how many pre-cutover deposit wallets
-	// one history cycle enrolls, so a large existing address book converges
-	// gradually instead of freezing the lane behind one huge pass.
-	ExistingWalletEnrollmentLimit int `env:"XRPL_EXISTING_WALLET_ENROLLMENT_LIMIT, default=100"`
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed and never becomes sweepable. It lives
+	// here rather than in xrplruntime.Config because the adapter is composed by
+	// this module.
+	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	// HistoryFloorLedger is the oldest ledger this deployment claims its node can
 	// serve. account_tx answers with the range it ACTUALLY searched, and the
 	// adapter refuses to call a wallet synchronized when that range starts above
@@ -284,14 +279,13 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 		return fmt.Errorf("compose XRPL history worker: %w", err)
 	}
 	hook, err := historybackfill.NewActivationEnqueuer(historyxrpl.ActivationPlan(
-		networkID, c.cfg.CheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
 	if err != nil {
 		return fmt.Errorf("compose XRPL history activation plan: %w", err)
 	}
-	// One rule for all five families: a task deadline that cannot outlast an
-	// attempt plus the budget for recording its outcome is refused here, at
-	// Provision, rather than clamped every cycle at runtime.
-	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(c.cfg.HistoryTaskTimeout)
+	// One rule for all five families: the task deadline is derived from the
+	// attempt timeout plus the budget for recording its outcome.
+	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
 	if err != nil {
 		return fmt.Errorf("compose XRPL history task timeout: %w", err)
 	}
@@ -359,15 +353,7 @@ func (c *xrplChain) historyFloorLedger() int64 {
 	return historyxrpl.DefaultFloorLedger
 }
 
-// enrollmentLimit keeps the zero value usable: the env default only applies when
-// the process loaded configuration, and a directly constructed chain must not
-// silently enroll nothing.
-func (c *xrplChain) enrollmentLimit() int {
-	if c.cfg.ExistingWalletEnrollmentLimit > 0 {
-		return c.cfg.ExistingWalletEnrollmentLimit
-	}
-	return 100
-}
+func (c *xrplChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildWithdrawalWorker binds the treasury account and rippled's submit call to
 // the durable outbound state machine. It returns (nil, nil) when XRPL
@@ -394,6 +380,10 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	}
 	if c.manager == nil {
 		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
+	}
+	if err := tasks.ValidatePollInterval(
+		"XRPL_OUTBOUND_POLL_INTERVAL", c.cfg.Outbound.PollInterval); err != nil {
+		return nil, err
 	}
 	store, err := xrploutbound.NewStore(c.deps.DB)
 	if err != nil {
@@ -425,18 +415,7 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	if err != nil {
 		return nil, err
 	}
-	owner := c.cfg.Outbound.Owner
-	if owner == "" {
-		owner = "fiatless-xrpl-outbound"
-	}
-	return xrploutbound.NewWorker(store, node, signer, xrploutbound.WorkerConfig{
-		Owner: owner, NetworkIDs: []uuid.UUID{networkID},
-		LeaseDuration: c.cfg.Outbound.LeaseDuration,
-		LedgerWindow:  c.cfg.Outbound.LedgerWindow,
-		FeeDrops:      c.cfg.Outbound.FeeDrops,
-		RetryDelay:    c.cfg.Outbound.RetryDelay,
-		ProviderID:    "xrpl-jsonrpc",
-	})
+	return xrploutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
 }
 
 // buildSweepWorker composes the durable XRPL consolidation lane. It returns
@@ -532,9 +511,6 @@ func (c *xrplChain) buildSweepWorker(
 	}
 
 	sweepConfig := c.cfg.Sweep
-	if sweepConfig.Owner == "" {
-		sweepConfig.Owner = "fiatless-xrpl-sweep"
-	}
 	// Its own transports, not the scanner's: a balance read queued behind a
 	// backlog of ledger reads is a plan quoted against a stale observation, and
 	// this lane's freshness window is minutes.
@@ -818,10 +794,6 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 // forces rather than stylistic ones.
 
 const (
-	maximumXRPLSweepLeaseDuration    = 5 * time.Minute
-	maximumXRPLSweepScheduleDuration = 24 * time.Hour
-	maximumXRPLSweepPageSize         = 1000
-
 	// xrplSweepProviderID labels every observation, quote and submit this lane
 	// records. It is distinct from the withdrawal lane's "xrpl-jsonrpc" so an
 	// audit can tell which lane produced a row even though both talk to the same
@@ -885,45 +857,6 @@ func resolveXRPLSweepPolicies(
 		set, err := evmsweep.NewPolicySet(nil)
 		return set, false, err
 	}
-	if config.LeaseDuration.Microseconds() <= 0 ||
-		config.LeaseDuration > maximumXRPLSweepLeaseDuration {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"XRPL sweep lease duration must be positive and no greater than %s",
-			maximumXRPLSweepLeaseDuration,
-		)
-	}
-	if config.PlanningPageSize <= 0 || config.PlanningPageSize > maximumXRPLSweepPageSize {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"XRPL sweep planning page size must be between 1 and %d",
-			maximumXRPLSweepPageSize,
-		)
-	}
-	if config.NodeTimeout.Microseconds() <= 0 ||
-		config.BroadcastTimeout.Microseconds() <= 0 {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"XRPL sweep node and broadcast timeouts must both be positive",
-		)
-	}
-	if config.NodeTimeout >= config.LeaseDuration ||
-		config.BroadcastTimeout >= config.LeaseDuration {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"XRPL sweep node and broadcast timeouts must each be shorter than the lease",
-		)
-	}
-	// The broadcast holds the sweep session row FOR UPDATE while it submits, and
-	// a concurrent reservation for a different item of the same session waits on
-	// that row inside its own node budget. Requiring the broadcast budget to fit
-	// inside the reservation budget makes that wait survivable; it does not make
-	// the two concurrent. The same coupling is documented at length in
-	// tron_sweep_config.go, and the fix (narrowing that lock) is shared work.
-	if config.BroadcastTimeout >= config.NodeTimeout {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"XRPL sweep broadcast timeout (%s) must be shorter than the node timeout "+
-				"(%s): a broadcast holds the sweep session row while it submits, and a "+
-				"concurrent reservation waits on that row within its own node budget",
-			config.BroadcastTimeout, config.NodeTimeout,
-		)
-	}
 	// The offered fee, validated here as well as in NewXRPLPlanningNetwork. This
 	// is the reading an operator can act on: a startup failure naming the
 	// setting, rather than one naming a fee ceiling.
@@ -934,12 +867,7 @@ func resolveXRPLSweepPolicies(
 				"reference cost, so it would never be included",
 		)
 	}
-	if err := validateXRPLSweepIntervals(config); err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	if err := validateXRPLSweepFreshness(
-		config.ObservationMaxAge, config.ReferenceMaxBlockGap, config.ProviderQuoteMaxAge,
-	); err != nil {
+	if err := tasks.ValidatePollInterval("XRPL_SWEEP_POLL_INTERVAL", config.PollInterval); err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	if len(entries) == 0 {
@@ -963,9 +891,9 @@ func resolveXRPLSweepPolicies(
 			AssetKey:             entry.AssetKey,
 			MinimumSweepAmount:   entry.MinimumSweepAmount,
 			RetainAmount:         entry.RetainAmount,
-			ObservationMaxAge:    config.ObservationMaxAge,
-			ReferenceMaxBlockGap: config.ReferenceMaxBlockGap,
-			ProviderQuoteMaxAge:  config.ProviderQuoteMaxAge,
+			ObservationMaxAge:    evmsweep.DefaultObservationMaxAge,
+			ReferenceMaxBlockGap: evmsweep.XRPLReferenceMaxBlockGap,
+			ProviderQuoteMaxAge:  evmsweep.DefaultProviderQuoteMaxAge,
 		}
 		if entry.ObservationMaxAge.set {
 			policy.ObservationMaxAge = entry.ObservationMaxAge.value
@@ -978,75 +906,13 @@ func resolveXRPLSweepPolicies(
 		}
 		policies = append(policies, policy)
 	}
+	// NewPolicySet validates every policy, overrides included, against the
+	// freshness bounds in evmsweep.
 	set, err := evmsweep.NewPolicySet(policies)
 	if err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	return set, true, nil
-}
-
-func validateXRPLSweepIntervals(config evmsweep.XRPLSweepTaskConfig) error {
-	for _, interval := range []struct {
-		name  string
-		value time.Duration
-	}{
-		{"XRPL_SWEEP_SESSION_POLL_INTERVAL", config.SessionPollInterval},
-		{"XRPL_SWEEP_PLANNING_POLL_INTERVAL", config.PlanningPollInterval},
-		{"XRPL_SWEEP_RESERVE_POLL_INTERVAL", config.ReservePollInterval},
-		{"XRPL_SWEEP_BROADCAST_POLL_INTERVAL", config.BroadcastPollInterval},
-		{"XRPL_SWEEP_SETTLEMENT_POLL_INTERVAL", config.SettlementPollInterval},
-		{"XRPL_SWEEP_RECOVERY_POLL_INTERVAL", config.RecoveryPollInterval},
-	} {
-		if interval.value.Microseconds() <= 0 ||
-			interval.value > maximumXRPLSweepScheduleDuration {
-			return fmt.Errorf(
-				"%s must be positive and no greater than %s",
-				interval.name, maximumXRPLSweepScheduleDuration,
-			)
-		}
-	}
-	return nil
-}
-
-func validateXRPLSweepFreshness(
-	observationMaxAge time.Duration,
-	referenceMaxBlockGap int64,
-	providerQuoteMaxAge time.Duration,
-) error {
-	if observationMaxAge < evmsweep.MinimumObservationMaxAge ||
-		observationMaxAge > evmsweep.MaximumObservationMaxAge {
-		return fmt.Errorf(
-			"XRPL sweep observation maximum age must be between %s and %s",
-			evmsweep.MinimumObservationMaxAge, evmsweep.MaximumObservationMaxAge,
-		)
-	}
-	// The gap is counted in the canonical scanner's own POSITION, which on this
-	// chain is a LEDGER INDEX. Ledgers close about every four seconds and none is
-	// ever skipped, so the count converts cleanly to wall clock — unlike Solana's
-	// slots, which advance on a skipped leader.
-	if referenceMaxBlockGap < evmsweep.MinimumReferenceMaxBlockGap ||
-		referenceMaxBlockGap > evmsweep.MaximumReferenceMaxBlockGap {
-		return fmt.Errorf(
-			"XRPL sweep reference maximum block gap must be between %d and %d",
-			evmsweep.MinimumReferenceMaxBlockGap, evmsweep.MaximumReferenceMaxBlockGap,
-		)
-	}
-	if providerQuoteMaxAge < evmsweep.MinimumProviderQuoteMaxAge ||
-		providerQuoteMaxAge > evmsweep.MaximumProviderQuoteMaxAge {
-		return fmt.Errorf(
-			"XRPL sweep provider quote maximum age must be between %s and %s",
-			evmsweep.MinimumProviderQuoteMaxAge, evmsweep.MaximumProviderQuoteMaxAge,
-		)
-	}
-	// A quote may not outlive the observation it was taken against, or a plan
-	// would pin a fee ceiling derived from a ledger the observation itself
-	// already considers too old to trust.
-	if providerQuoteMaxAge > observationMaxAge {
-		return errors.New(
-			"XRPL sweep provider quote maximum age must not exceed observation maximum age",
-		)
-	}
-	return nil
 }
 
 func (entry xrplSweepPolicyConfig) validateExplicitFreshness() error {

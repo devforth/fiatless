@@ -46,14 +46,15 @@ type NodeRPC interface {
 	bitcoin.ChainInfoRPC
 }
 
-// Config is every knob this runtime exposes. Zero values take the defaults
-// below; the relationships between them are validated at construction so a
-// misconfigured deployment fails at startup rather than mid-block.
+// Config is the deployment-owned part of this runtime: the switch and the
+// finality policy. The schedule is fixed in shared().
 type Config struct {
 	// Enabled gates the whole runtime. Default ON: the composition root
 	// refuses a deployment that turns it off (see requireCanonical).
-	Enabled bool   `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
-	Owner   string `env:"BITCOIN_CANONICAL_OWNER"`
+	Enabled bool `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
+	// Owner identifies this replica in the scanner lease. The composition root
+	// supplies it; it is not an environment knob.
+	Owner string
 	// Six is Bitcoin's conventional finality and the near-universal exchange
 	// deposit rule. Bitcoin has no solidity tag, so depth is the only finality.
 	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
@@ -64,36 +65,22 @@ type Config struct {
 	// quiet self-repair under the default six; the deepest post-2013 mainnet
 	// reorg was four blocks.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
-
-	// A ten-minute block target makes a three-second poll two hundred wasted
-	// round trips per block.
-	ScannerPollInterval  time.Duration `env:"BITCOIN_SCANNER_POLL_INTERVAL, default=30s"`
-	ScannerDrainTimeout  time.Duration `env:"BITCOIN_SCANNER_DRAIN_TIMEOUT, default=120s"`
-	ScannerLeaseDuration time.Duration `env:"BITCOIN_SCANNER_LEASE_DURATION, default=300s"`
-	ScannerStaleAfter    time.Duration `env:"BITCOIN_SCANNER_STALE_AFTER, default=10m"`
-	// A verbosity-3 mainnet block is tens of megabytes, so ten steps is a
-	// catch-up budget, not a steady-state one.
-	LiveDrainMaxSteps int `env:"BITCOIN_LIVE_DRAIN_MAX_STEPS, default=10"`
-
-	// Confirmations only advance when a block does, so polling faster than
-	// the block target buys nothing.
-	ConfirmationPollInterval         time.Duration `env:"BITCOIN_CONFIRMATION_POLL_INTERVAL, default=60s"`
-	ConfirmationTimeout              time.Duration `env:"BITCOIN_CONFIRMATION_TIMEOUT, default=120s"`
-	ConfirmationDrainMaxTransactions int           `env:"BITCOIN_CONFIRMATION_DRAIN_MAX_TRANSACTIONS, default=200"`
-
-	WatchdogPollInterval time.Duration `env:"BITCOIN_WATCHDOG_POLL_INTERVAL, default=60s"`
-	WatchdogTimeout      time.Duration `env:"BITCOIN_WATCHDOG_TIMEOUT, default=30s"`
 }
 
+// shared fixes the schedule. A ten-minute block target makes a three-second
+// poll two hundred wasted round trips per block; confirmations only advance
+// when a block does, so polling faster than the block target buys nothing; and
+// a verbosity-3 mainnet block is tens of megabytes, so ten drain steps is a
+// catch-up budget, not a steady-state one.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ScannerPollInterval: c.ScannerPollInterval, ScannerDrainTimeout: c.ScannerDrainTimeout,
-		ScannerLeaseDuration: c.ScannerLeaseDuration, ScannerStaleAfter: c.ScannerStaleAfter,
-		LiveDrainMaxSteps:        c.LiveDrainMaxSteps,
-		ConfirmationPollInterval: c.ConfirmationPollInterval, ConfirmationTimeout: c.ConfirmationTimeout,
-		ConfirmationDrainMaxTransactions: c.ConfirmationDrainMaxTransactions,
-		WatchdogPollInterval:             c.WatchdogPollInterval, WatchdogTimeout: c.WatchdogTimeout,
+		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 120 * time.Second,
+		ScannerLeaseDuration: 300 * time.Second, ScannerStaleAfter: 10 * time.Minute,
+		LiveDrainMaxSteps:        10,
+		ConfirmationPollInterval: 60 * time.Second, ConfirmationTimeout: 120 * time.Second,
+		ConfirmationDrainMaxTransactions: 200,
+		WatchdogPollInterval:             60 * time.Second, WatchdogTimeout: 30 * time.Second,
 	}
 }
 

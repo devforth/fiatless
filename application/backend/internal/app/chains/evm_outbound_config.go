@@ -10,27 +10,28 @@ import (
 	"time"
 
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/tasks"
 )
 
+// The withdrawal worker's bounds. Constants rather than knobs: both timeouts
+// must fit inside the lease together, and a deployment could set one without
+// the others.
 const (
-	maximumEVMOutboundLeaseDuration    = 5 * time.Minute
-	maximumEVMOutboundOperationTimeout = 2 * time.Minute
-	maximumEVMOutboundScheduleDuration = 24 * time.Hour
+	evmOutboundLeaseDuration      = 2 * time.Minute
+	evmOutboundObservationTimeout = 30 * time.Second
+	evmOutboundBroadcastTimeout   = 30 * time.Second
+	evmOutboundRetryDelay         = 15 * time.Second
 )
 
 // evmOutboundConfig is disabled by default. Enabling it requires an exact,
 // deployment-owned policy for every EVM runtime network.
 type evmOutboundConfig struct {
-	Enabled                    bool          `env:"EVM_OUTBOUND_ENABLED, default=false"`
-	PoliciesJSON               string        `env:"EVM_OUTBOUND_POLICIES_JSON"`
-	LeaseDuration              time.Duration `env:"EVM_OUTBOUND_LEASE_DURATION, default=2m"`
-	ObservationTimeout         time.Duration `env:"EVM_OUTBOUND_OBSERVATION_TIMEOUT, default=30s"`
-	BroadcastTimeout           time.Duration `env:"EVM_OUTBOUND_BROADCAST_TIMEOUT, default=30s"`
-	RetryDelay                 time.Duration `env:"EVM_OUTBOUND_RETRY_DELAY, default=15s"`
-	BroadcastPollInterval      time.Duration `env:"EVM_OUTBOUND_BROADCAST_POLL_INTERVAL, default=10s"`
-	SettlementPollInterval     time.Duration `env:"EVM_OUTBOUND_SETTLEMENT_POLL_INTERVAL, default=15s"`
-	RecoveryPollInterval       time.Duration `env:"EVM_OUTBOUND_RECOVERY_POLL_INTERVAL, default=30s"`
-	ReconciliationPollInterval time.Duration `env:"EVM_OUTBOUND_RECONCILIATION_POLL_INTERVAL, default=10s"`
+	Enabled      bool   `env:"EVM_OUTBOUND_ENABLED, default=false"`
+	PoliciesJSON string `env:"EVM_OUTBOUND_POLICIES_JSON"`
+	// PollInterval paces settlement and recovery; the broadcast and
+	// reconciliation loops, which hold a signed transaction or ask a node about
+	// one, run at a third of it.
+	PollInterval time.Duration `env:"EVM_OUTBOUND_POLL_INTERVAL, default=30s"`
 }
 
 type evmOutboundPolicyConfig struct {
@@ -58,7 +59,7 @@ func (config evmOutboundConfig) resolve(
 		}
 		return nil, false, nil
 	}
-	if err := config.validateDurations(); err != nil {
+	if err := tasks.ValidatePollInterval("EVM_OUTBOUND_POLL_INTERVAL", config.PollInterval); err != nil {
 		return nil, false, err
 	}
 	if len(runtimeChainIDs) == 0 {
@@ -99,38 +100,6 @@ func (config evmOutboundConfig) resolve(
 		}
 	}
 	return policies, true, nil
-}
-
-func (config evmOutboundConfig) validateDurations() error {
-	values := []struct {
-		name  string
-		value time.Duration
-		max   time.Duration
-	}{
-		{"lease duration", config.LeaseDuration, maximumEVMOutboundLeaseDuration},
-		{"observation timeout", config.ObservationTimeout, maximumEVMOutboundOperationTimeout},
-		{"broadcast timeout", config.BroadcastTimeout, maximumEVMOutboundOperationTimeout},
-		{"retry delay", config.RetryDelay, maximumEVMOutboundScheduleDuration},
-		{"broadcast poll interval", config.BroadcastPollInterval, maximumEVMOutboundScheduleDuration},
-		{"settlement poll interval", config.SettlementPollInterval, maximumEVMOutboundScheduleDuration},
-		{"recovery poll interval", config.RecoveryPollInterval, maximumEVMOutboundScheduleDuration},
-		{"reconciliation poll interval", config.ReconciliationPollInterval, maximumEVMOutboundScheduleDuration},
-	}
-	for _, value := range values {
-		if value.value.Microseconds() <= 0 || value.value > value.max {
-			return fmt.Errorf("EVM outbound %s must be positive and no greater than %s", value.name, value.max)
-		}
-	}
-	if config.ObservationTimeout >= config.LeaseDuration {
-		return errors.New("EVM outbound observation timeout must be shorter than the lease")
-	}
-	if config.BroadcastTimeout >= config.LeaseDuration {
-		return errors.New("EVM outbound broadcast timeout must be shorter than the lease")
-	}
-	if config.ObservationTimeout+config.BroadcastTimeout >= config.LeaseDuration {
-		return errors.New("EVM outbound observation and broadcast timeouts must fit inside the lease")
-	}
-	return nil
 }
 
 func parseEVMOutboundPolicies(raw string) ([]evmOutboundPolicyConfig, error) {

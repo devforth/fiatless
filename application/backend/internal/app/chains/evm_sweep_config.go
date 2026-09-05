@@ -9,25 +9,22 @@ import (
 	"time"
 
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/tasks"
 )
 
 const (
-	maximumEVMSweepLeaseDuration    = 5 * time.Minute
-	maximumEVMSweepScheduleDuration = 24 * time.Hour
-	maximumEVMSweepPageSize         = 1000
+	// evmSweepLeaseDuration must outlive one claim-sign-broadcast cycle; the
+	// node budgets are derived from it (evmsweep.SweepTaskConfig).
+	evmSweepLeaseDuration = 2 * time.Minute
+	// evmSweepPageSize bounds how many deposit wallets one planning tick enrols.
+	evmSweepPageSize = 250
 )
 
-// evmSweepConfig is inert by default. Parsing it does not compose a task; that
-// remains gated until execution, accounting, and recovery are complete.
+// evmSweepConfig is inert by default: the switch, the policy and one cadence.
 type evmSweepConfig struct {
-	Enabled              bool          `env:"EVM_SWEEP_ENABLED, default=false"`
-	PoliciesJSON         string        `env:"EVM_SWEEP_POLICIES_JSON"`
-	LeaseDuration        time.Duration `env:"EVM_SWEEP_LEASE_DURATION, default=2m"`
-	PollInterval         time.Duration `env:"EVM_SWEEP_POLL_INTERVAL, default=30s"`
-	PageSize             int           `env:"EVM_SWEEP_PAGE_SIZE, default=250"`
-	ObservationMaxAge    time.Duration `env:"EVM_SWEEP_OBSERVATION_MAX_AGE, default=2m"`
-	ReferenceMaxBlockGap int64         `env:"EVM_SWEEP_REFERENCE_MAX_BLOCK_GAP, default=12"`
-	ProviderQuoteMaxAge  time.Duration `env:"EVM_SWEEP_PROVIDER_QUOTE_MAX_AGE, default=15s"`
+	Enabled      bool          `env:"EVM_SWEEP_ENABLED, default=false"`
+	PoliciesJSON string        `env:"EVM_SWEEP_POLICIES_JSON"`
+	PollInterval time.Duration `env:"EVM_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
 type evmSweepPolicyConfig struct {
@@ -75,24 +72,7 @@ func (config evmSweepConfig) resolve() (evmsweep.PolicySet, bool, error) {
 		set, err := evmsweep.NewPolicySet(nil)
 		return set, false, err
 	}
-	if config.LeaseDuration.Microseconds() <= 0 || config.LeaseDuration > maximumEVMSweepLeaseDuration {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"EVM sweep lease duration must be positive and no greater than %s",
-			maximumEVMSweepLeaseDuration,
-		)
-	}
-	if config.PollInterval.Microseconds() <= 0 || config.PollInterval > maximumEVMSweepScheduleDuration {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"EVM sweep poll interval must be positive and no greater than %s",
-			maximumEVMSweepScheduleDuration,
-		)
-	}
-	if config.PageSize <= 0 || config.PageSize > maximumEVMSweepPageSize {
-		return evmsweep.PolicySet{}, false, fmt.Errorf(
-			"EVM sweep page size must be between 1 and %d", maximumEVMSweepPageSize,
-		)
-	}
-	if err := config.validateFreshness(); err != nil {
+	if err := tasks.ValidatePollInterval("EVM_SWEEP_POLL_INTERVAL", config.PollInterval); err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	if len(entries) == 0 {
@@ -103,43 +83,15 @@ func (config evmSweepConfig) resolve() (evmsweep.PolicySet, bool, error) {
 		if err := entry.validateExplicitFreshness(); err != nil {
 			return evmsweep.PolicySet{}, false, err
 		}
-		policies = append(policies, entry.assetPolicy(config))
+		policies = append(policies, entry.assetPolicy())
 	}
+	// NewPolicySet validates every policy, overrides included, against the
+	// freshness bounds in evmsweep.
 	set, err := evmsweep.NewPolicySet(policies)
 	if err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
 	return set, true, nil
-}
-
-func (config evmSweepConfig) validateFreshness() error {
-	if config.ObservationMaxAge < evmsweep.MinimumObservationMaxAge ||
-		config.ObservationMaxAge > evmsweep.MaximumObservationMaxAge {
-		return fmt.Errorf(
-			"EVM sweep observation maximum age must be between %s and %s",
-			evmsweep.MinimumObservationMaxAge, evmsweep.MaximumObservationMaxAge,
-		)
-	}
-	if config.ReferenceMaxBlockGap < evmsweep.MinimumReferenceMaxBlockGap ||
-		config.ReferenceMaxBlockGap > evmsweep.MaximumReferenceMaxBlockGap {
-		return fmt.Errorf(
-			"EVM sweep reference maximum block gap must be between %d and %d",
-			evmsweep.MinimumReferenceMaxBlockGap, evmsweep.MaximumReferenceMaxBlockGap,
-		)
-	}
-	if config.ProviderQuoteMaxAge < evmsweep.MinimumProviderQuoteMaxAge ||
-		config.ProviderQuoteMaxAge > evmsweep.MaximumProviderQuoteMaxAge {
-		return fmt.Errorf(
-			"EVM sweep provider quote maximum age must be between %s and %s",
-			evmsweep.MinimumProviderQuoteMaxAge, evmsweep.MaximumProviderQuoteMaxAge,
-		)
-	}
-	if config.ProviderQuoteMaxAge > config.ObservationMaxAge {
-		return errors.New(
-			"EVM sweep provider quote maximum age must not exceed observation maximum age",
-		)
-	}
-	return nil
 }
 
 func (entry evmSweepPolicyConfig) validateExplicitFreshness() error {
@@ -155,13 +107,13 @@ func (entry evmSweepPolicyConfig) validateExplicitFreshness() error {
 	return nil
 }
 
-func (entry evmSweepPolicyConfig) assetPolicy(config evmSweepConfig) evmsweep.AssetPolicy {
+func (entry evmSweepPolicyConfig) assetPolicy() evmsweep.AssetPolicy {
 	policy := evmsweep.AssetPolicy{
 		ChainID: entry.ChainID, AssetKey: entry.AssetKey,
 		MinimumSweepAmount: entry.MinimumSweepAmount, RetainAmount: entry.RetainAmount,
-		ObservationMaxAge:    config.ObservationMaxAge,
-		ReferenceMaxBlockGap: config.ReferenceMaxBlockGap,
-		ProviderQuoteMaxAge:  config.ProviderQuoteMaxAge,
+		ObservationMaxAge:    evmsweep.DefaultObservationMaxAge,
+		ReferenceMaxBlockGap: evmsweep.DefaultReferenceMaxBlockGap,
+		ProviderQuoteMaxAge:  evmsweep.DefaultProviderQuoteMaxAge,
 	}
 	if entry.ObservationMaxAge.set {
 		policy.ObservationMaxAge = entry.ObservationMaxAge.value

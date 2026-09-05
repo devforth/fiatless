@@ -24,6 +24,7 @@ func NewWorker(store Store, registry *Registry, config Config) (*Worker, error) 
 	if interfaceIsNil(store) || registry == nil {
 		return nil, errors.New("history backfill worker requires a store and adapter registry")
 	}
+	config = config.withDefaults()
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
