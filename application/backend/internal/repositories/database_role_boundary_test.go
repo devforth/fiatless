@@ -103,6 +103,14 @@ var databaseRoleAdminReads = append(
 	// migration 89, persistent task health — the console shows an operator which
 	// loops last succeeded, so the grant is deliberate rather than incidental.
 	"task_health",
+	// Migration 11 in THIS directory (not the legacy stream): a view, and the
+	// only money object the console may read. It exists so the wallet page can
+	// show per-asset balances without the role holding chain_effects,
+	// chain_events, chain_assets or chain_runtime_identities — the up migration
+	// asserts it still holds none of those before it commits. The console reads
+	// it over its own endpoint rather than as an AdminForth resource, so this
+	// line is the grant's only declaration.
+	"wallet_asset_balances",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

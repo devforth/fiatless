@@ -14,7 +14,7 @@
 # when a migration file exists with no entry here. A reviewer sees the change as
 # a moved line in this diff, in the same commit as the edit.
 #
-# WHAT THESE TEN VERSIONS ARE — EIGHT OF BASELINE, PLUS TWO REPAIRS
+# WHAT THESE VERSIONS ARE — EIGHT OF BASELINE, PLUS THE REPAIRS ABOVE THEM
 #
 # Versions 1-8 are the compact baseline. Versions 9 and above are forward repairs on
 # top of it, and are NOT part of the baseline: they are SUPPOSED to move the schema
@@ -27,11 +27,15 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 and 10 are repairs
-# on top of it and are already taken, so the NEXT repair starts at version 11.
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9, 10 and 11 are
+# repairs on top of it and are already taken, so the
+# NEXT repair starts at version 12.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
+# TestNextFreeMigrationVersionMatchesDisk matches that sentence with a regex, so
+# keep "NEXT repair starts at version N" on ONE line: a line wrap between "at"
+# and "version" reads as no sentence at all, not as a stale one.
 #
 # READING A COMMENT THAT NAMES A MIGRATION NUMBER
 #
@@ -92,3 +96,5 @@ c7a823669c08b2d3e497208e48e074dd0548dbdcc3aa510d835cd6a61ab4765d  7_operator_aud
 ab54135a178a008b7b87236a75ad086c24c63739cebe32610fb39f12196a6d2a  9_deposit_wallets_record_their_history_floor.up.sql
 5207ec381b393a4803c15e6e8e2b06619ae08c4d76bb12602585e5e5730ec92d  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
+046c4b76a32ff322ea56283bfb760a2e9093f6cb9bc0096c30dbec9a7b152980  11_operator_console_reads_wallet_asset_balances.down.sql
+4a583c7e951fc2514127e6dd20df83992f068ae2c096e36eac5fb0031775205c  11_operator_console_reads_wallet_asset_balances.up.sql
