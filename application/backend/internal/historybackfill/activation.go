@@ -27,9 +27,9 @@ type StreamPlan struct {
 	AssetStandards []models.AssetStandard
 }
 
-// ActivationPlan is one concrete network's no-gap handoff contract. The live
-// checkpoint is locked in the wallet-allocation transaction; history owns
-// positions <= H and the node scanner sees the committed wallet from H+1.
+// ActivationPlan is one network's no-gap handoff contract: the live checkpoint
+// is locked in the wallet-allocation transaction, history owns positions <= H
+// and the scanner sees the wallet from H+1.
 type ActivationPlan struct {
 	BlockchainID     uuid.UUID
 	CheckpointStream string
@@ -125,11 +125,8 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 	return enqueuer, nil
 }
 
-// EVMActivationPlan returns the bounded Etherscan V2 streams that have parity
-// with the node-only live scanner. Internal native transfers are deliberately
-// absent: RPCSource has no trace capability, so importing them historically
-// would create a permanent history/live detection gap. Native and token jobs
-// are created only when the wallet requested the corresponding standard.
+// EVMActivationPlan returns the bounded Etherscan V2 streams. Native and token
+// jobs are created only when the wallet requested the corresponding standard.
 func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) ActivationPlan {
 	return ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: "live:evm:canonical:v1",
@@ -159,13 +156,8 @@ type activationAsset struct {
 }
 
 // WalletActivated is the allocation hook: THIS deployment is activating the
-// address right now, so the checkpoint position it observes is a trustworthy
-// history floor.
-//
-// The enrollment pass reuses the same enqueue logic for a wallet whose address
-// ALREADY existed, and for that wallet no such position exists. It calls
-// enqueueHistory directly with trustedFloor=false rather than going through here,
-// so the difference is stated at each call site instead of inferred inside.
+// address right now, so the checkpoint position is a trustworthy history
+// floor. The enrollment pass calls enqueueHistory with trustedFloor=false.
 func (e *ActivationEnqueuer) WalletActivated(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -177,11 +169,8 @@ func (e *ActivationEnqueuer) WalletActivated(
 }
 
 // enqueueHistory freezes H and creates this wallet's history jobs.
-//
-// trustedFloor says whether the caller can vouch for the bottom of the range.
-// Only allocation can: it is activating the address, so nothing on chain predates
-// it. An enrolled wallet's floor is unknown, and recording one anyway would be
-// inventing the evidence the adapters are about to rely on.
+// trustedFloor says whether the caller can vouch for the bottom of the range;
+// only allocation can, because nothing on chain predates the address.
 func (e *ActivationEnqueuer) enqueueHistory(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -269,20 +258,10 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		return fmt.Errorf("marshal frozen wallet history boundary: %w", err)
 	}
 
-	// THE TRUSTWORTHY FLOOR, recorded in the same transaction that freezes H.
-	//
-	// This deployment is activating the address right now, at the position the
-	// checkpoint stands at, so nothing on chain can predate it: the range below is
-	// not "unsearched", it is empty by construction. That is what makes this floor
-	// evidence rather than an assumption, and it is the distinction the adapters
-	// rely on when they decide whether a provider's short page may be believed.
-	//
-	// A wallet enrolled because its address ALREADY existed gets no floor from this
-	// path and none from anywhere else, so it stays NULL — the answer that refuses.
+	// The floor is recorded in the same transaction that freezes H; the range
+	// below it is empty by construction. An enrolled pre-existing address gets
+	// no floor from anywhere and stays NULL, which the adapters refuse.
 	if trustedFloor {
-		// updated_at is left alone: deposit_wallets_check4 requires it to be at
-		// least created_at, and this transaction has no business restating a row's
-		// modification time to record a fact about the chain.
 		if err := tx.Exec(`
 			UPDATE deposit_wallets
 			   SET history_floor_position = ?
@@ -365,17 +344,9 @@ func (e *ActivationEnqueuer) enqueueHistory(
 	return nil
 }
 
-// nextHistoryGeneration picks the generation this stream's new job takes.
-//
-// It is derived, not hard-coded at 1, because a terminal history job is
-// immutable by trigger: `terminal history backfill jobs are immutable; create a
-// new generation` is the schema's own instruction for what to do after a stream
-// fails, and it is the ONLY forward path an operator has. A constant 1 made that
-// instruction impossible to follow — the second insert collided with
-// uq_history_backfill_job_generation and the wallet stayed failed forever.
-//
-// Racing writers are settled by that same unique constraint rather than by a
-// lock here: two enqueues that pick the same number cannot both commit.
+// nextHistoryGeneration picks the generation this stream's new job takes: a
+// terminal job is immutable by trigger, so a resumed stream needs a new
+// generation. Racing writers are settled by uq_history_backfill_job_generation.
 func nextHistoryGeneration(
 	tx *gorm.DB, projectID, walletID uuid.UUID, provider, stream string,
 ) (int64, error) {

@@ -18,9 +18,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// RPC is the node-only subset the canonical Tron scanner uses. A public
-// explorer cannot implement it: the scanner requires a continuously verified
-// head and the complete transaction-info list for every block it commits.
+// RPC is the node-only subset the canonical Tron scanner uses.
 type RPC interface {
 	GetNowBlock(context.Context) (*api.BlockExtention, error)
 	GetBlockByNum(context.Context, int64) (*api.BlockExtention, error)
@@ -49,13 +47,8 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	return &RPCSource{rpc: rpc, clock: clock}, nil
 }
 
-// Heads reports the node's current head.
-//
-// Tron exposes no safe/finalized tags on the wallet service, so only Observed
-// is populated. The scanner treats an observed-only head as provisional and
-// anchors bootstrap behind the configured reorg window, which is the correct
-// conservative behaviour: Tron's SR consensus settles quickly but its latest
-// block is still forkable.
+// Heads reports the node's current head. Tron exposes no safe/finalized tags,
+// so only Observed is populated.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	block, err := s.rpc.GetNowBlock(ctx)
 	if err != nil {
@@ -76,9 +69,8 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	return blockHeaderOf(block)
 }
 
-// Block returns a complete observation set or fails. A block whose
-// transaction-info list is missing an entry is refused rather than committed
-// with a zero fee: a silently absent fee is money the ledger never sees leave.
+// Block returns a complete observation set or fails; a transaction with no
+// info entry would otherwise commit with a zero fee.
 func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
@@ -181,9 +173,9 @@ func blockHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
 }
 
 // observationOf returns (observation, include, error). A transaction that
-// charges nothing and emits no logs under a contract type this runtime does not
-// model is reported with include=false: it moves no value the ledger tracks.
-// Anything that costs money is either attributed or refused.
+// charges nothing and emits no logs under an unmodelled contract type is
+// reported with include=false; anything that costs money is attributed or
+// refused.
 func observationOf(
 	header scan.BlockHeader,
 	index uint64,
@@ -258,11 +250,9 @@ func observationOf(
 		observation.To = &target
 
 	default:
-		// Every other contract type still burns bandwidth or energy, so a fee
-		// must be attributed to somebody. Tron puts owner_address first in every
-		// contract body, which is readable from the wire format without knowing
-		// the concrete message — but a fee whose payer cannot be read is refused
-		// rather than posted to nobody.
+		// Every other contract type still burns bandwidth or energy, so the fee
+		// must be attributed to somebody; a fee whose payer cannot be read is
+		// refused rather than posted to nobody.
 		owner, err := ownerAddressOf(contract)
 		if err != nil {
 			if info.Fee == 0 && len(info.Log) == 0 {
@@ -292,8 +282,7 @@ func logObservationsOf(info *core.TransactionInfo) ([]LogObservation, error) {
 		for _, topic := range log.Topics {
 			topics = append(topics, "0x"+hex.EncodeToString(topic))
 		}
-		// Log addresses are bare 20-byte TVM words; NormalizeAddress adds the
-		// network prefix.
+		// Log addresses are bare 20-byte TVM words.
 		logs = append(logs, LogObservation{
 			ContractAddress: "0x" + hex.EncodeToString(log.Address),
 			Topics:          topics,
@@ -304,35 +293,16 @@ func logObservationsOf(info *core.TransactionInfo) ([]LogObservation, error) {
 	return logs, nil
 }
 
-// ownerAddressOf reads owner_address (field 1) straight off the contract body's
-// protobuf wire format. Every Tron contract message declares it first, so the
-// payer of an unmodelled contract type is still attributable without this
-// package growing a case for each of Tron's several dozen contract types.
+// ownerAddressOf reads owner_address from the contract body BY NAME, so the
+// payer of an unmodelled contract type is attributable without a case per
+// type. Never by field number: TransferAssetContract puts asset_name first,
+// and an asset name of the right length would parse as an address. The
+// message is resolved from the contract's type enum, which is always
+// populated, not from the Any's type_url.
 func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 	if contract == nil || contract.Parameter == nil {
 		return "", errors.New("contract has no parameter")
 	}
-	// Resolve the concrete contract message and read owner_address BY NAME.
-	//
-	// This used to scan the wire format for field NUMBER 1, on the stated
-	// assumption that "Tron puts owner_address first in every contract body".
-	// TransferAssetContract -- an ordinary TRC-10 transfer -- does not: its
-	// asset_name is field 1 and owner_address is field 2
-	// (pkg/proto/tron/core/asset_issue_contract.pb.go). The scan therefore
-	// returned the ASSET ID as the fee payer, and because that id is an ASCII
-	// string such as "1005416" it failed NormalizeAddress at 7 bytes. One such
-	// transfer, by anyone, in any block, permanently stalled the live scanner
-	// for the whole chain: observed on Nile at block 70185733, where the lane
-	// sat still while the chain advanced 94 blocks.
-	//
-	// The length check is what made it loud. An asset name that happened to be
-	// 20 or 21 bytes would have PARSED, silently attributing the fee to an
-	// address that never paid it, which is the worse failure this replaces.
-	// The concrete message is resolved from the contract's TYPE ENUM, not from
-	// the Any's type_url: Tron's enum values are named exactly after the
-	// messages they carry, and the enum is always populated, while a type_url
-	// is not something this code should require a node -- or a fixture -- to
-	// set.
 	name := protoreflect.FullName("protocol." + contract.Type.String())
 	messageType, err := protoregistry.GlobalTypes.FindMessageByName(name)
 	if err != nil {
@@ -352,11 +322,9 @@ func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 	return NormalizeAddress(hex.EncodeToString(message.ProtoReflect().Get(field).Bytes()))
 }
 
-// transactionSucceeded requires agreement from both the transaction's own
-// result and its info record. A smart-contract call additionally has to report
-// a successful receipt: Tron marks the transaction itself SUCCESS while the
-// contract reverted, and treating that as success would credit value that never
-// moved.
+// transactionSucceeded requires agreement from the transaction's own result,
+// its info record and, for a contract call, its receipt: Tron marks the
+// transaction SUCCESS while the contract reverted.
 func transactionSucceeded(transaction *core.Transaction, info *core.TransactionInfo) bool {
 	if info.Result != core.TransactionInfo_SUCESS {
 		return false

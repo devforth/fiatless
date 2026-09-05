@@ -13,38 +13,25 @@ import (
 	"fiatless/internal/models"
 )
 
-// SignerBinding is the custody identity a network signs with: which key
-// namespace produced its treasury address, and what that address is.
-//
-// # Why this has to be provisioned rather than inferred
-//
-// chain_signer_bindings is an INNER JOIN in withdrawal admission on Tron,
-// Bitcoin, Solana and XRPL, and in Bitcoin's treasury UTXO ingestion. Without a
-// row, every withdrawal on those chains fails as "not admitted" — the same
-// error an allowlist miss produces, so the operator is sent to look at asset
-// configuration for a custody problem.
-//
-// It is also IMMUTABLE by trigger and keyed on blockchain_id. Writing it is a
-// one-way door: a wrong address permanently binds the network to funds this
-// deployment may not control, and the only recovery is a new blockchain UUID.
-// That is why mainnet refuses to auto-activate one.
+// SignerBinding is the custody identity a network signs with. The row is an
+// inner join in withdrawal admission (without it every withdrawal is "not
+// admitted") and immutable by trigger, keyed on blockchain_id: a wrong address
+// binds the network permanently to funds this deployment may not control,
+// which is why mainnet refuses to auto-activate one.
 type SignerBinding struct {
-	// Profile names the custody system, not the chain — "local" for an
+	// Profile names the custody system, not the chain: "local" for an
 	// in-process mnemonic, or a KMS identifier.
 	Profile string
-	// DerivationScheme is the BIP the path follows: bip44, bip84, bip86.
-	// Bitcoin's varies with the address type, which is why it is a parameter
-	// rather than a constant.
+	// DerivationScheme is the BIP the path follows (bip44, bip84, bip86);
+	// Bitcoin's varies with the address type.
 	DerivationScheme string
 	// CoinType is the SLIP-44 number the path was derived under.
 	CoinType uint32
-	// MainAddress and MainDerivationPath must DESCRIBE EACH OTHER: the path is
-	// what produced the address. They are recorded together so a later audit can
-	// re-derive and compare.
+	// MainAddress and MainDerivationPath must describe each other, so a later
+	// audit can re-derive and compare.
 	MainAddress        string
 	MainDerivationPath string
-	// Mainnet switches off auto-activation. A production custody binding is a
-	// reviewed, deliberate act, not something a process does because it booted.
+	// Mainnet switches off auto-activation.
 	Mainnet bool
 	// ChangeReason is audit evidence and is required by the schema.
 	ChangeReason string
@@ -61,12 +48,9 @@ var ErrSignerBindingRequired = errors.New(
 	"mainnet network requires an explicitly provisioned signer binding")
 
 // ErrSignerBindingMismatch means a binding exists but does not describe the
-// custody identity this process is configured with.
-//
-// This is the alarm that matters most. The usual cause is a changed mnemonic:
-// the recorded address is where the funds actually are, and the running process
-// would sign for somewhere else. Continuing would issue deposit addresses
-// nobody holds keys for.
+// configured custody identity, usually a changed mnemonic: the recorded
+// address is where the funds are, and continuing would issue deposit
+// addresses nobody holds keys for.
 var ErrSignerBindingMismatch = errors.New(
 	"signer binding does not match this deployment's custody identity")
 
@@ -92,22 +76,14 @@ func (binding SignerBinding) validate() error {
 	return nil
 }
 
-// seedSignerBinding verifies an existing custody binding, or activates one on a
-// non-mainnet network.
-//
-// The three outcomes are deliberately different:
-//
-//   - A matching row: nothing to do. This is every restart after the first.
-//   - A DIFFERING row: refuse loudly. Never overwrite — the trigger would
-//     reject it anyway, and the row is the record of where funds actually are.
-//   - No row: activate on testnet, refuse on mainnet.
+// seedSignerBinding verifies an existing custody binding, or activates one on
+// a non-mainnet network. A differing row is refused, never overwritten; no row
+// activates on testnet and refuses on mainnet.
 func seedSignerBinding(
 	tx *gorm.DB, blockchainID uuid.UUID, binding *SignerBinding, owner string,
 ) error {
 	if binding == nil {
-		// A network that supplies no custody identity is deposit-only as far as
-		// this seeder is concerned. It is not an error: EVM provisions its own
-		// binding through the dynamic-network path.
+		// Deposit-only; EVM provisions its own binding elsewhere.
 		return nil
 	}
 	if err := binding.validate(); err != nil {
@@ -131,10 +107,8 @@ func seedSignerBinding(
 			ErrSignerBindingRequired, blockchainID)
 	}
 
-	// Database time, not the process clock. The schema requires
-	// activated_at >= created_at, and created_at defaults to the server's
-	// CURRENT_TIMESTAMP — an app clock running a second behind writes a row the
-	// CHECK refuses, intermittently and only under clock skew.
+	// Database time: the schema compares activated_at to a server-defaulted
+	// created_at, and an app clock a second behind fails the CHECK.
 	var databaseNow time.Time
 	if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Row().Scan(&databaseNow); err != nil {
 		return fmt.Errorf("read database time for signer activation: %w", err)
@@ -159,17 +133,10 @@ func seedSignerBinding(
 	return nil
 }
 
-// verifySignerBinding compares a stored binding field by field.
-//
-// Every field is compared, including the ones that look cosmetic. The profile
-// and scheme identify which key material produced the address; a deployment
-// that switched from an in-process mnemonic to a KMS would derive the same
-// address only by coincidence, and a silent match on address alone would hide
-// that the custody model changed.
-//
-// Addresses are compared EXACTLY. base58check, bech32 and base58 are all case
-// significant, and only EVM hex is safely foldable — folding here would let two
-// spellings of one identity both "match".
+// verifySignerBinding compares a stored binding field by field: profile and
+// scheme identify which key material produced the address, and a match on
+// address alone would hide a changed custody model. Addresses compare exactly;
+// base58check and bech32 are case-significant.
 func verifySignerBinding(
 	stored models.ChainSignerBinding, configured SignerBinding, blockchainID uuid.UUID,
 ) error {

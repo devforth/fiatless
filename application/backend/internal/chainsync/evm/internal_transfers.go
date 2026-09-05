@@ -8,10 +8,8 @@ import (
 )
 
 // traceTransferEvent is the one place a non-root native transfer becomes an
-// event, for the live block walk (Observation.InternalTransfers) and the
-// historical trace stream (DecodeTraceTransfer) alike, so the same internal
-// transfer imported by either is one event key. A zero value is a valid
-// observation with no event. Errors are already ErrInvalidObservation.
+// event. A zero value is a valid observation with no event. Errors are
+// already ErrInvalidObservation.
 func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic string) (Event, string, bool, error) {
 	path, err := canonicalTracePath(tracePath)
 	if err != nil {
@@ -48,9 +46,8 @@ func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic st
 }
 
 // internalTransferEvents decodes a successful transaction's internal native
-// transfers in trace order. A reverted transaction cannot carry any: the
-// source lists only transfers of successful frames in successful
-// transactions, so their presence means the adapter lied, as with logs.
+// transfers in trace order; a reverted transaction carrying any means the
+// adapter lied, as with logs.
 func (d *Decoder) internalTransferEvents(txHash string, observation Observation) ([]Event, error) {
 	if len(observation.InternalTransfers) == 0 {
 		return nil, nil

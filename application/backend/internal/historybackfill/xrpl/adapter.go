@@ -1,32 +1,10 @@
 // Package xrpl implements bounded, historical XRP Ledger imports.
 //
-// # Why the node is both the discovery source and the ledger source
-//
-// EVM needs Etherscan and Tron needs Tronscan because a node of those chains
-// cannot answer "what has this address ever done". rippled can: account_tx is a
-// first-class node method over the account's own transaction index. So there is
-// no explorer here and no second trust domain.
-//
-// What account_tx is deliberately NOT used for is the contents of a
-// transaction. It returns the whole thing — tx_json, metaData, the lot — and
-// decoding that here would be a second derivation of the same money, differing
-// from the live scanner's by whatever the two implementations disagree about.
-// Instead this adapter takes the one answer only account_tx can give, WHICH
-// LEDGERS touched this address, and reads those ledgers through the same Source
-// the live scanner uses, decoded by the same Decoder. History and live therefore
-// produce identical canonical output by construction rather than by careful
-// agreement.
-//
-// The cost is one `ledger` call per ledger that actually touched the wallet. For
-// a freshly allocated deposit wallet that is usually zero.
-//
-// # One stream, native only
-//
-// Issued currencies are not decoded in this deployment (see
-// internal/chainsync/xrpl/runtimeassets for why that absence is the safety
-// mechanism), so there is exactly one asset standard and one walk. That is why
-// this adapter has no per-asset phase machinery: there is no second thing to
-// walk, and inventing one would be a cursor position nothing advances.
+// rippled's account_tx is used only for WHICH ledgers touched the account;
+// those ledgers are read through the same Source and Decoder the live scanner
+// uses, so history and live agree by construction. account_tx lists every
+// transaction of the account regardless of asset, so there is one walk and no
+// per-asset phase machinery.
 package xrpl
 
 import (
@@ -47,8 +25,7 @@ import (
 	"fiatless/internal/historybackfill"
 )
 
-// sentinels are the proven conditions Classify may call permanent: a decoder
-// complaint about the data, and rippled refusing the account itself.
+// sentinels are the conditions Classify may call permanent.
 var sentinels = []historybackfill.Sentinel{
 	{Err: chainxrpl.ErrInvalidObservation, Code: "history_xrpl_malformed_observation"},
 	{Err: chainxrpl.ErrInvalidConfiguration, Code: "history_xrpl_malformed_observation"},
@@ -56,24 +33,19 @@ var sentinels = []historybackfill.Sentinel{
 }
 
 const (
-	// ProviderRippled names the discovery source. It names the node's wire
-	// protocol rather than a vendor because the cursor encodes account_tx's
-	// marker semantics: resuming one against a differently-paginated index would
-	// replay from the wrong place.
+	// ProviderRippled names the discovery source; the cursor encodes account_tx's
+	// marker semantics and must never be resumed against another index.
 	ProviderRippled = "rippled"
 	StreamHistory   = "xrpl_history"
 
 	cursorVersion = 1
-	// defaultPageSize is well under rippled's own clamp: every discovered ledger
-	// costs a full `ledger` read, and a bounded backfill competes with the live
-	// scanner for the same node.
+	// defaultPageSize is well under rippled's clamp because every discovered
+	// ledger costs a full `ledger` read on the node the live scanner shares.
 	defaultPageSize = 100
 	maximumPageSize = 400
 
-	// MainnetFloorLedger is the oldest ledger version that exists on the XRP
-	// Ledger mainnet at all: ledgers 1-32569 were lost in 2012 and no server can
-	// serve them. It is therefore the strongest floor a mainnet deployment can
-	// demand, and demanding anything lower would fail against a perfect archive.
+	// MainnetFloorLedger is the oldest ledger that exists on mainnet: ledgers
+	// 1-32569 were lost in 2012, so a lower floor fails against a perfect archive.
 	MainnetFloorLedger int64 = 32570
 	// DefaultFloorLedger is the floor for a network whose whole history is
 	// available from its first ledger.
@@ -81,13 +53,9 @@ const (
 )
 
 // DiscoveryPage is one page of the forward walk over an account's transaction
-// index. Marker is rippled's opaque resume token, absent on the last page of a
-// range.
-//
-// SearchedMin/SearchedMax are the range the SERVER reports having searched.
-// They exist because "no more pages" and "this node pruned the rest" arrive on
-// the wire as the same empty answer, and only the server's own account of the
-// range it covered separates them.
+// index. Marker is rippled's opaque resume token, absent on the last page.
+// SearchedMin/SearchedMax are the range the SERVER reports having searched:
+// "no more pages" and "this node pruned the rest" are otherwise the same answer.
 type DiscoveryPage struct {
 	Ledgers     []int64
 	Marker      json.RawMessage
@@ -95,13 +63,9 @@ type DiscoveryPage struct {
 	SearchedMax int64
 }
 
-// Discovery is the node capability this adapter needs: which ledgers has an
-// account appeared in, inside one closed range.
-//
-// The range is passed in and never chosen here. rippled defines a marker only
-// within the [min,max] query that issued it, so the bounds and the marker are
-// one indivisible position — which is exactly what makes the frozen boundary
-// enforceable rather than advisory.
+// Discovery is the node capability this adapter needs. rippled defines a
+// marker only within the [min,max] query that issued it, so the bounds and the
+// marker are one indivisible position.
 type Discovery interface {
 	LedgersForAccount(
 		ctx context.Context,
@@ -112,9 +76,8 @@ type Discovery interface {
 	) (DiscoveryPage, error)
 }
 
-// LedgerSource produces the observations for one validated ledger.
-// *chainxrpl.Source satisfies it, which is the point: the live scanner reads
-// through the same call, and it refuses an unvalidated ledger for both of them.
+// LedgerSource produces the observations for one validated ledger;
+// *chainxrpl.Source satisfies it and refuses an unvalidated ledger.
 type LedgerSource interface {
 	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chainxrpl.Observation], error)
 }
@@ -122,16 +85,9 @@ type LedgerSource interface {
 type Config struct {
 	PageSize int
 	// FloorLedger is the oldest ledger this deployment asserts its node can
-	// serve, and it is the completeness contract of the whole lane: the walk is
-	// issued against [FloorLedger, H] and every response must report having
-	// searched at least that range. A pruning node clamps the range instead of
-	// erroring, so without this the lane would drain, find nothing older than the
-	// node's retention window, and mark the wallet 'completed' — a permanent,
-	// silent claim to have read history it never saw.
-	//
-	// Zero is refused rather than defaulted. The right value is a property of the
-	// network and of the node an operator provisioned, and guessing it here would
-	// reintroduce exactly the unproven assumption this field exists to remove.
+	// serve: the walk is issued against [FloorLedger, H] and every response must
+	// report having searched at least that range, because a pruning node clamps
+	// the range instead of erroring. Zero is refused, not defaulted.
 	FloorLedger int64
 }
 
@@ -191,24 +147,12 @@ func NewAdapter(
 
 func (a *Adapter) Key() historybackfill.AdapterKey { return a.key }
 
-// cursor carries TWO positions, and both are load-bearing.
-//
-// Max is the ceiling the walk was issued against, and it is repeated here rather
-// than re-derived because a marker is meaningless outside the exact range that
-// produced it. Checking it against the job's frozen boundary on every delivery is
-// what makes "history never chases the head" a property of the code rather than
-// of the caller: there is no path here that reads the node's current validated
-// ledger, and a cursor whose ceiling is not the frozen one is refused instead of
-// being resumed against a range it was not issued for.
-//
-// Marker is where inside that range the walk has reached. An absent marker on a
-// returned page means the range is fully drained, and only then is the job done.
-//
-// The walk is FORWARD (oldest first). rippled's default is newest-first, and a
-// backward walk's progress is a suffix of the range: an interrupted one leaves
-// its unread pages at the OLD end, so a resume that lost its marker would skip
-// them permanently. Forward makes progress a true prefix, which is recoverable
-// by re-reading — and re-reading is free, because canonical events are keyed.
+// cursor carries the ceiling the walk was issued against (a marker is
+// meaningless outside the exact range that produced it) and the marker itself;
+// an absent marker on a returned page means the range is drained. The walk is
+// FORWARD: a backward walk's unread pages sit at the OLD end, so a lost marker
+// would skip them permanently, while a forward prefix is recoverable by
+// re-reading.
 type cursor struct {
 	Version int             `json:"v"`
 	Max     int64           `json:"max"`
@@ -263,10 +207,8 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_invalid", err)
 	}
-	// The frozen boundary is the ONLY ceiling this adapter ever queries. A cursor
-	// carrying a different one holds a marker issued against a range that is not
-	// this job's, and sending it would ask the node to resume a walk it never
-	// started.
+	// A cursor with another ceiling holds a marker issued against a range that
+	// is not this job's.
 	if state.Max != 0 && state.Max != boundary.Position {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_range_drift",
 			fmt.Errorf("cursor ceiling %d is not the frozen boundary %d",
@@ -286,9 +228,7 @@ func (a *Adapter) fetchPage(
 	if err := verifySearchedRange(discovered, a.config.FloorLedger, boundary.Position); err != nil {
 		return historybackfill.Page{}, err
 	}
-	// Defence in depth against a node that ignores ledger_index_max. Live
-	// scanning owns everything from H+1, so importing above it would read a
-	// ledger the live lane is still responsible for.
+	// Defence in depth against a node that ignores ledger_index_max.
 	kept := discovered.Ledgers[:0]
 	for _, ledger := range discovered.Ledgers {
 		if ledger > 0 && ledger <= boundary.Position {
@@ -305,23 +245,18 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_batch_invalid", err)
 	}
-	// rippled omits the marker on the last page of a range, but nothing stops a
-	// node or a proxy from spelling it as an explicit JSON null, and encoding/json
-	// decodes that into a FOUR-BYTE RawMessage rather than a nil one. Both
-	// spellings have to mean the same thing here: treating null as a live marker
-	// sends it straight back, the identical next response trips the stall guard
-	// below, and a healthy wallet fails permanently at history_sync_status.
+	// A proxy may spell the absent marker as an explicit JSON null, which
+	// encoding/json decodes into a four-byte RawMessage; treating that as a
+	// live marker would trip the stall guard on a healthy wallet.
 	if isAbsentMarker(discovered.Marker) {
-		// A terminal page must not advance the cursor — the worker compares it
-		// against the previous one and a terminal page is allowed to repeat.
+		// A terminal page must not advance the cursor; the worker allows it to repeat.
 		return historybackfill.Page{
 			OpaqueCursor: append(json.RawMessage(nil), job.OpaqueCursor...),
 			Payload:      batch, Done: true,
 		}, nil
 	}
 	if bytes.Equal(discovered.Marker, state.Marker) {
-		// The node handed back the marker it was given. Accepting it walks one
-		// page until the attempt budget is gone; refusing says so once.
+		// The node handed back the marker it was given.
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_cursor_stalled",
 			errors.New("XRPL account_tx returned the marker it was resumed from"))
 	}
@@ -334,20 +269,10 @@ func (a *Adapter) fetchPage(
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
 }
 
-// verifySearchedRange turns the server's own account of what it read into a
-// refusal, and it is the difference between a proof and a proxy.
-//
-// account_tx does not fail when it cannot serve the range it was given: it
-// silently narrows the search to the ledgers the server holds and reports the
-// narrowed bounds. The page that comes back from a pruned node is therefore
-// indistinguishable from the last page of a complete walk — same shape, no
-// marker, no error — and accepting it marks the wallet 'completed' having never
-// read the history it claims to have imported. That claim is permanent: nothing
-// re-runs a completed job, and every consolidation query trusts the flag.
-//
-// A missing range is refused too, rather than assumed complete. A proxy or a
-// server that omits the fields has told us nothing, and "told us nothing" must
-// not read as "told us it was fine".
+// verifySearchedRange refuses a page whose server-reported searched range does
+// not cover [floor, boundary]. account_tx silently narrows the search to what
+// the server holds, so a pruned node's page is otherwise indistinguishable
+// from the last page of a complete walk. A missing range is refused too.
 func verifySearchedRange(page DiscoveryPage, floor, boundary int64) error {
 	if page.SearchedMin <= 0 || page.SearchedMax <= 0 {
 		return historybackfill.PermanentFailure("history_xrpl_range_unproven",
@@ -370,13 +295,8 @@ func isAbsentMarker(marker json.RawMessage) bool {
 }
 
 // importLedgers reads each ledger from the node and keeps only the transactions
-// that touch this wallet.
-//
-// A ledger carries everyone's transactions, so the filter is what stops a
-// backfill for one deposit address from importing the whole chain. It matches on
-// the DECODED effect addresses rather than on the transaction's Account or
-// Destination, which is what makes it agree with the live scanner: an XRPL
-// balance change can land on an account that appears in neither field.
+// whose DECODED effects name this wallet: a balance change can land on an
+// account that is neither Account nor Destination.
 func (a *Adapter) importLedgers(
 	ctx context.Context, job historybackfill.Job, positions []int64,
 ) ([]canonical.Transaction, error) {
@@ -392,7 +312,6 @@ func (a *Adapter) importLedgers(
 			return nil, err
 		}
 		// A ledger appears once per transaction of this wallet it contains.
-		// Reading it twice is harmless but pointless.
 		if _, repeat := seen[position]; repeat {
 			continue
 		}
@@ -406,10 +325,8 @@ func (a *Adapter) importLedgers(
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				// A stranger's transaction is not this wallet's problem, however
-				// it is shaped. Only one whose raw accounts name this wallet can
-				// fail the job, and that one is permanent: the same ledger
-				// decodes the same way on every retry.
+				// A stranger's malformed transaction is not this wallet's problem;
+				// one naming this wallet fails the job permanently.
 				if !observationNames(observation, job.Address) {
 					continue
 				}
@@ -430,10 +347,8 @@ func (a *Adapter) importLedgers(
 }
 
 // observationNames reports whether the RAW observation could involve this
-// wallet: signer, destination, or any affected AccountRoot or trust line. It
-// is consulted only when decoding failed, so it must be a superset of what
-// the decoder would have attributed. rippled spells every account in
-// canonical classic form, so an exact comparison is the decoder's own.
+// wallet. It is consulted only when decoding failed, so it must be a superset
+// of what the decoder would have attributed.
 func observationNames(observation chainxrpl.Observation, address string) bool {
 	candidates := []string{observation.Account}
 	if observation.Destination != nil {

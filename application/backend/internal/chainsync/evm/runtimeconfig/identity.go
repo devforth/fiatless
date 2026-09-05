@@ -7,8 +7,7 @@ import (
 	"math/big"
 )
 
-// ChainIDRPC is the authoritative node identity capability used during
-// startup. Public indexers are intentionally not accepted here.
+// ChainIDRPC is the authoritative node identity capability used at startup.
 type ChainIDRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 }

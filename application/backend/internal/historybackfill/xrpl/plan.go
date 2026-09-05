@@ -11,20 +11,10 @@ import (
 )
 
 // ActivationPlan enqueues XRPL's single history stream inside the
-// wallet-allocation transaction.
-//
-// It lives beside the adapter, and is built from the same two constants the
-// adapter's Key() is, because the pair has to match EXACTLY for the lane to
-// work: the worker claims only rows whose (blockchain, provider, stream) is a
-// registered adapter key. A plan naming a stream no adapter serves still
-// enqueues a durable row — it is simply never claimed, the wallet stays at
-// history_sync_status = 'pending' forever, every sweep query skips it, and
-// nothing anywhere errors.
-//
-// Native is the only standard because it is the only one either side can serve:
-// the XRPL decoder emits XRP effects alone, so an issued currency is invisible
-// to the import. A wallet requesting one is refused at activation rather than
-// reported as synchronised having imported nothing of it.
+// wallet-allocation transaction. Its (provider, stream) must equal the
+// adapter's Key() exactly: a row no adapter serves is never claimed and the
+// wallet stays 'pending' forever with no error. Only the native standard is
+// planned, so a wallet requesting an issued currency is refused at activation.
 func ActivationPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
 ) historybackfill.ActivationPlan {

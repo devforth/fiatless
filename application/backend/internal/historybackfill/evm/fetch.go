@@ -17,17 +17,10 @@ import (
 )
 
 // An indexer contributes exactly one thing to this adapter: WHICH transactions
-// to read. Nothing else it returns is written.
-//
-// It used to write amounts, recipients, success flags and ERC-20 log contents
-// straight from the account and log endpoints, cross-checked against the same
-// provider's proxy module — which is the provider checking its own homework.
-// Every value below now comes from the node the live scanner reads, through the
-// same RPCSource and the same Decoder, so an indexer that reports a different
-// amount, asset, recipient, log set or outcome changes nothing about what lands
-// in the ledger. It can only make this adapter read a transaction it would
-// otherwise have skipped, or fail to mention one — and the second is what the
-// terminal coverage verifier exists to catch.
+// to read. Every value written comes from the node through the live scanner's
+// RPCSource and Decoder; an indexer can only make this adapter read a
+// transaction or fail to mention one, which the terminal coverage verifier
+// exists to catch.
 
 func (a *Adapter) fetchNormal(
 	ctx context.Context,
@@ -89,14 +82,9 @@ func (a *Adapter) fetchTokenLogs(
 	return transactions, len(logs), err
 }
 
-// importCandidates reads each candidate transaction from the node and keeps the
-// ones that touch this wallet.
-//
-// The decoder is the live scanner's, built from the job's immutable asset
-// snapshot, so the events and effects produced here are the same events and
-// effects the live scanner would have produced for the same transaction — same
-// keys, same amounts, same fee. That is what makes history and live import one
-// transaction once instead of twice with two opinions.
+// importCandidates reads each candidate transaction from the node and keeps
+// the ones that touch this wallet, decoded with the live scanner's decoder
+// built from the job's immutable asset snapshot.
 func (a *Adapter) importCandidates(
 	ctx context.Context,
 	job historybackfill.Job,
@@ -144,9 +132,7 @@ func (a *Adapter) importCandidates(
 }
 
 // canonicalEvidence reads one transaction from the node and holds it to the
-// frozen boundary. A node call that fails, or evidence that cannot be proven
-// canonical, returns an error — never a partial or an indexer-shaped fallback,
-// so the page commits nothing and the cursor does not move.
+// frozen boundary; there is never an indexer-shaped fallback.
 func (a *Adapter) canonicalEvidence(
 	ctx context.Context,
 	hash string,
@@ -156,9 +142,7 @@ func (a *Adapter) canonicalEvidence(
 	if err != nil {
 		return chainevm.CanonicalTransactionEvidence{}, err
 	}
-	// Evidence the node did return but that contradicts the request or the
-	// frozen boundary is permanent: the node's placement is canonical, so
-	// re-asking yields the same contradiction.
+	// Evidence that contradicts the request or the boundary is permanent.
 	observation := evidence.Observation
 	if observation.TxHash != hash {
 		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
@@ -195,9 +179,8 @@ func transactionCandidates(field string, rows []etherscan.Transaction) ([]string
 	return hashes, nil
 }
 
-// dedupeHashes preserves order. One transaction can appear on several indexer
-// rows — several traces, several token logs — and reading it once per row is
-// pointless, not wrong.
+// dedupeHashes preserves order; one transaction can appear on several token
+// log rows.
 func dedupeHashes(hashes []string) []string {
 	seen := make(map[string]struct{}, len(hashes))
 	unique := make([]string, 0, len(hashes))
@@ -211,9 +194,7 @@ func dedupeHashes(hashes []string) []string {
 	return unique
 }
 
-// touchesAddress reports whether any decoded effect names this wallet. It is
-// what stops a candidate transaction that happens to share a block or a
-// contract with the wallet from importing someone else's money.
+// touchesAddress reports whether any decoded effect names this wallet.
 func touchesAddress(decoded chainevm.DecodedTransaction, wallet string) bool {
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {

@@ -59,11 +59,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	// Before any store call. A deadline too short to record an outcome used to
-	// be discovered AFTER Claim had taken the lease: the job was held by a
-	// worker that then returned without writing anything, so the row kept its
-	// attempt_count and waited out the lease for a replica that would do the
-	// same. Nothing is claimed until there is room to account for it.
+	// Before any store call: nothing is claimed until there is room to record
+	// its outcome.
 	attemptCtx, cancel, err := w.attemptContext(ctx)
 	if err != nil {
 		return false, err
@@ -90,9 +87,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 	adapter, ok := w.registry.Adapter(job.Key())
 	if !ok {
-		// Exact-key Claim should make this unreachable. Do not terminally mutate
-		// the row when a buggy store violates its capability filter; the lease
-		// expires and an operator can restore the matching adapter safely.
+		// Unreachable with an exact-key Claim; let the lease expire rather than
+		// terminally mutate the row.
 		return true, fmt.Errorf("%w: %s", ErrAdapterUnavailable, job.Key())
 	}
 
@@ -103,24 +99,13 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return fetchErr
 	})
 	if heartbeatErr != nil {
-		// A LOST lease is the one heartbeat failure that must write nothing: the
-		// row belongs to another replica now, and two workers recording outcomes
-		// for one job is worse than neither doing it.
+		// A lost lease must write nothing: the row belongs to another replica.
 		if errors.Is(heartbeatErr, ErrLeaseLost) {
 			return true, heartbeatErr
 		}
-		// Every other heartbeat failure happened while the lease was still ours,
-		// so the attempt is real and has to be paid for. Without this the cycle
-		// ends having moved nothing: the claim query re-takes the row on
-		// `status = 'running' AND lease_expires_at <= now`, bumps delivery_count
-		// and leaves attempt_count alone while gating on it — so the job is
-		// retried without limit, and the wallet stays at
-		// history_sync_status = 'pending', which every consolidation query
-		// requires to be 'completed'.
-		//
-		// Detached and budgeted for the same reason the cancelled branch is: the
-		// heartbeat cancels the attempt context when it fails, so the context
-		// this would otherwise write on is already dead.
+		// Any other heartbeat failure happened under our lease, so the attempt
+		// must be paid for or the job retries without limit. Detached: the
+		// heartbeat cancelled the attempt context when it failed.
 		writeCtx, release := context.WithTimeout(
 			context.WithoutCancel(ctx), w.config.ShutdownBudget)
 		defer release()
@@ -134,10 +119,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if failureErr := w.callFailure(ctx, attemptCtx, *job, adapterErr); failureErr != nil {
 		return true, failureErr
 	}
-	// The adapter has already read this page from the provider. If the process
-	// was cancelled while it did, committing on the cancelled context throws
-	// that work away and charges the attempt for nothing — the shutdown budget
-	// exists to persist exactly one outcome, and a successful page is one.
+	// A page read during a cancellation is still committed, on the shutdown
+	// budget: a successful page is the one outcome the budget exists for.
 	writeCtx := ctx
 	if ctx.Err() != nil {
 		var release context.CancelFunc
@@ -162,8 +145,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return true, w.handleFailure(writeCtx, *job, commitPageFailure(err))
 	}
 
-	// Store.CommitPage has reset the durable consecutive failure count. Keep
-	// the fence object passed to the next transition consistent with that row.
+	// CommitPage reset the durable failure count; keep the fence consistent.
 	job.AttemptCount = 0
 	job.OpaqueCursor = append(job.OpaqueCursor[:0:0], page.OpaqueCursor...)
 	if page.Done {
@@ -207,29 +189,17 @@ func commitPageFailure(err error) *SafeError {
 	}
 }
 
-// attemptContext keeps one attempt strictly inside whatever deadline the task
-// runner imposed, with the shutdown budget left over to record its outcome.
-//
-// Without this the two deadlines are unrelated numbers set in different files:
-// four chains ship a 120s history task timeout against a 10m attempt timeout,
-// so the task deadline always wins, the attempt is killed before its own
-// timeout can fire, and the killed attempt is the one case that used to persist
-// nothing. The row keeps its old attempt_count, the lease expires, another
-// replica claims it, and the same 120s produces the same nothing — a job
-// retried without limit that never reaches a terminal state.
-//
-// Clamping is deliberately not a refusal. A short task timeout is a legitimate
-// way to run a lane in small slices; what must not happen is an attempt that
-// cannot outlive its own failure record.
+// attemptContext keeps one attempt strictly inside the task runner's deadline
+// with the shutdown budget left over to record its outcome; a killed attempt
+// persists nothing and the job would retry without limit. Clamping is not a
+// refusal: a short task timeout is a legitimate way to run a lane in slices.
 func (w *Worker) attemptContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
 		return attemptCtx, cancel, nil
 	}
-	// An absolute deadline, not a duration: a duration is measured from the
-	// moment it is computed, so it would leave the budget short by however long
-	// this function itself took.
+	// An absolute deadline, or the budget is short by this function's own time.
 	latest := deadline.Add(-w.config.ShutdownBudget)
 	if !latest.After(time.Now()) {
 		return nil, nil, fmt.Errorf(
@@ -271,39 +241,21 @@ func (w *Worker) RetryDelay(failureCount int) time.Duration {
 	return delay
 }
 
-// callFailure persists the outcome of one adapter attempt.
-//
-// The interesting case is the cancelled one. The task timeout and process
-// shutdown cancel the PARENT context, and this used to return that error
-// immediately — abandoning the attempt with nothing written. The row keeps its
-// old attempt_count, the lease expires, another replica claims it, and if the
-// attempt is slower than the task timeout the loop repeats forever: a job that
-// is retried without limit, makes no progress, and never reaches a terminal
-// state, because the only evidence of the failure was a returned error.
-//
-// So a cancelled attempt is recorded like any other failed attempt, on a
-// context detached from the cancellation, bounded by the shutdown budget. The
-// attempt is consumed exactly once — the same single Retry/Exhaust/Fail
-// transition every other failure takes.
+// callFailure persists the outcome of one adapter attempt. A cancelled attempt
+// is recorded like any other failure, on a context detached from the
+// cancellation and bounded by the shutdown budget: abandoning it with nothing
+// written leaves a job retried without limit.
 func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, adapterErr error) error {
-	// An attempt that produced a page has no failure to record, whichever
-	// deadline elapsed while the page was being handed back. Recording one
-	// discards work the provider has already been paid for AND charges the
-	// attempt for it, so the next replica re-reads the same page from scratch.
-	// RunOnce commits it on the shutdown budget instead.
+	// An attempt that produced a page has no failure to record; RunOnce
+	// commits it on the shutdown budget.
 	if adapterErr == nil {
 		return nil
 	}
 	cancelled := parentCtx.Err() != nil
 	switch {
 	case errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && !cancelled:
-		// On the shutdown budget, detached, for the same reason the cancelled
-		// branch is: the parent is alive at this instant but nothing keeps it
-		// alive, and a timed-out attempt is precisely when the parent is closest
-		// to expiring — the attempt deadline is the task deadline minus this
-		// budget whenever the task bounded it. Writing on the parent means a
-		// SIGTERM arriving mid-write loses the only evidence the attempt
-		// happened, and the row goes back to being retried without limit.
+		// Detached: a timed-out attempt is exactly when the parent is closest
+		// to expiring, and a SIGTERM mid-write would lose the only evidence.
 		writeCtx, cancel := context.WithTimeout(
 			context.WithoutCancel(parentCtx), w.config.ShutdownBudget)
 		defer cancel()
@@ -314,8 +266,7 @@ func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, ada
 			Cause:         context.DeadlineExceeded,
 		})
 	case cancelled:
-		// The adapter's own failure is recorded as itself; only a failure that
-		// IS the cancellation is relabelled.
+		// Only a failure that IS the cancellation is relabelled.
 		failure := adapterErr
 		if errors.Is(adapterErr, context.Canceled) || errors.Is(adapterErr, context.DeadlineExceeded) {
 			failure = &SafeError{

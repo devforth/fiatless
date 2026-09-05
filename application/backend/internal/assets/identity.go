@@ -77,7 +77,7 @@ type CanonicalAsset struct {
 // Key returns the canonical, blockchain-scoped asset key.
 func (a CanonicalAsset) Key() AssetKey { return a.key }
 
-// Standard returns the migration-1-compatible chain asset standard.
+// Standard returns the chain_assets.standard value.
 func (a CanonicalAsset) Standard() Standard { return a.standard }
 
 // IdentityJSON returns an independent copy of the JSON object stored in
@@ -179,9 +179,7 @@ func NewXRPLIssued(currency, issuer string) (CanonicalAsset, error) {
 func newCanonicalAsset(key AssetKey, standard Standard, identity any) CanonicalAsset {
 	encoded, err := json.Marshal(identity)
 	if err != nil {
-		// Every caller supplies a fixed string-only struct, for which encoding/json
-		// cannot fail. Panic keeps an impossible programming error from producing
-		// an asset with invalid or missing identity metadata.
+		// Every caller supplies a fixed string-only struct; encoding cannot fail.
 		panic(fmt.Sprintf("marshal canonical asset identity: %v", err))
 	}
 
@@ -259,9 +257,8 @@ func canonicalXRPLCurrency(input string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: custom currency must be hexadecimal", ErrInvalidXRPLCurrency)
 		}
-		// Per the XRPL binary format, a custom/nonstandard 160-bit currency
-		// must have a nonzero first byte. Values starting with 0x00 belong to
-		// the standard/reserved encoding space and are not accepted as custom.
+		// A custom 160-bit currency must have a nonzero first byte; 0x00 is
+		// the standard/reserved encoding space.
 		if decoded[0] == 0 {
 			return "", fmt.Errorf("%w: custom currency must start with a nonzero byte", ErrInvalidXRPLCurrency)
 		}

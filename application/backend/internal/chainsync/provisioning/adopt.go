@@ -11,12 +11,10 @@ import (
 
 var (
 	// ErrScannerBusy means a live scanner lease is held on a checkpoint that
-	// must move. Adoption refuses rather than changing the revision under a
-	// scanner that is mid-cycle. The caller retries: the lease is only held
-	// during a cycle, so a window opens between blocks.
+	// must move; the caller retries between blocks.
 	ErrScannerBusy = errors.New("canonical scanner holds a live checkpoint lease")
-	// ErrCheckpointHalted means a checkpoint is halted for operator attention.
-	// Adoption will not quietly re-point a checkpoint someone is investigating.
+	// ErrCheckpointHalted means a checkpoint is halted for operator attention
+	// and will not be re-pointed.
 	ErrCheckpointHalted = errors.New("canonical checkpoint is halted")
 )
 
@@ -29,17 +27,11 @@ type AdoptionResult struct {
 
 // adoptWithinTransaction re-points a network's live canonical state at the
 // newest activated allowlist revision, in the same transaction that publishes
-// it. Callers must already hold the network lock.
-//
-// Publishing without adopting is a chain-wide outage: one family of gates
-// requires an object's revision to equal the CHECKPOINT's, the other requires
-// it to equal the NEWEST ACTIVATED revision, and both hold only while the two
-// agree — so revision N+1 stops every withdrawal, broadcast and sweep on the
-// chain being selected. A restart does not repair the split: the runtime pins
-// itself to the newest revision and refuses to start against a checkpoint that
-// still says N. Adoption is fenced, not forced: a checkpoint under a live lease
-// is left alone, or its scanner would commit a block tagged N under a row that
-// now reads N+1.
+// it. Callers must already hold the network lock. Publishing without adopting
+// is a chain-wide outage: one family of gates compares against the
+// checkpoint's revision and the other against the newest activated one, and a
+// restart cannot repair the split. A checkpoint under a live lease is refused,
+// not moved.
 func adoptWithinTransaction(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,
@@ -58,10 +50,8 @@ func adoptWithinTransaction(
 			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
 	}
 
-	// Lock every checkpoint for this network first, and refuse the whole
-	// adoption if any of them is unsafe to move. Moving some and not others
-	// would leave the chain in exactly the split state this function exists to
-	// prevent.
+	// Refuse the whole adoption if any checkpoint is unsafe to move; moving
+	// some and not others is the split state this function prevents.
 	type checkpointRow struct {
 		ID                uuid.UUID  `gorm:"column:id"`
 		AllowlistRevision int64      `gorm:"column:allowlist_revision"`
@@ -114,10 +104,8 @@ func adoptWithinTransaction(
 		moved++
 	}
 
-	// Existing assets must move too. The gates compare an asset state's own
-	// revision against the newest activated one, so an asset left behind at N
-	// stops being selectable for withdrawal or sweep the moment N+1 activates —
-	// a token that was working yesterday silently stops today.
+	// An asset state left behind at N stops being selectable for withdrawal or
+	// sweep the moment N+1 activates.
 	states := tx.Exec(`
 		UPDATE chain_asset_states
 		   SET allowlist_revision = ?, updated_at = ?

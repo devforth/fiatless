@@ -1,7 +1,5 @@
 // Package evm normalizes EVM transaction observations into source-independent
-// canonical events and signed exact ledger effects. It deliberately contains
-// no RPC or persistence concerns: node and historical-indexer adapters must
-// provide the same observation and therefore converge on the same keys.
+// canonical events and signed exact ledger effects.
 package evm
 
 import (
@@ -34,21 +32,16 @@ var (
 	ErrInvalidObservation   = errors.New("invalid EVM observation")
 )
 
-// Asset identifies an allowlisted chain asset. Decimals is the display scale
-// used to convert its unsigned EVM atomic integers into ExactAmount values.
+// Asset identifies an allowlisted chain asset and its display scale.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
 // Observation is the source-neutral input for one included EVM transaction.
-//
-// ValueAtomic and FeeAtomic must be canonical unsigned base-10 integers. Fee
-// is the complete amount charged to the sender; the adapter is responsible for
-// accounting for network-specific fee components (for example blob or L1
-// data fees) before calling Decode. A nil To is valid for contract creation,
-// but a successful positive-value observation then cannot be represented and
-// is rejected unless the adapter supplies its effective recipient in To.
+// FeeAtomic is the complete amount charged to the sender, blob and L1 data
+// fees included. A nil To is contract creation; a successful positive-value
+// one is rejected unless the adapter supplies the effective recipient.
 type Observation struct {
 	TxHash           string
 	BlockHash        string
@@ -61,15 +54,13 @@ type Observation struct {
 	Input            string
 	Succeeded        bool
 	Logs             []LogObservation
-	// InternalTransfers are the native transfers made below the root call,
-	// present only when the node could trace the block. A reverted
-	// transaction carries none.
+	// InternalTransfers are the native transfers below the root call, present
+	// only when the node could trace the block.
 	InternalTransfers []InternalTransfer
 }
 
-// LogObservation contains the receipt fields required to identify and decode
-// an ERC-20 Transfer event. LogIndex is the receipt's canonical block-wide log
-// index, not its position in this slice.
+// LogObservation contains the receipt fields required to decode an ERC-20
+// Transfer. LogIndex is the block-wide log index, not the slice position.
 type LogObservation struct {
 	ContractAddress string
 	Topics          []string
@@ -148,7 +139,7 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 	}
 
 	// The zero address is a legitimate sender: bor's state-sync transactions
-	// (Polygon block 93117280) deliver every PoS-bridge deposit from it.
+	// deliver every PoS-bridge deposit from it.
 	from, _, err := normalizeFixedHex("sender address", observation.From, 20)
 	if err != nil {
 		return DecodedTransaction{}, observationError(err)
@@ -306,7 +297,7 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
 	// Three topics or it is not an ERC-20 Transfer: ERC-721 shares the
-	// signature with the tokenId as a fourth topic (Ethereum block 25894766).
+	// signature with the tokenId as a fourth topic.
 	if !allowlisted || len(log.topics) != 3 || log.topics[0] != ERC20TransferTopic {
 		return Event{}, false, nil
 	}
@@ -396,8 +387,7 @@ func parseAtomic(field, value string) (*big.Int, error) {
 	if value[0] < '1' || value[0] > '9' {
 		return nil, fmt.Errorf("%s must be a canonical unsigned decimal integer", field)
 	}
-	// A uint256 is at most 78 decimal digits. Bound the input before SetString
-	// so malformed provider data cannot force an unbounded allocation.
+	// A uint256 is at most 78 decimal digits; bound before SetString.
 	if len(value) > 78 {
 		return nil, fmt.Errorf("%s exceeds uint256", field)
 	}

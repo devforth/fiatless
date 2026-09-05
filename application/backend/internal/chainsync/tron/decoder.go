@@ -1,8 +1,5 @@
-// Package tron normalizes Tron transaction observations into source-independent
-// canonical events and signed exact ledger effects. Like the EVM package it
-// contains no RPC or persistence concerns: a node adapter and a historical
-// adapter must produce the same observation and therefore converge on the same
-// canonical keys.
+// Package tron normalizes Tron transaction observations into
+// source-independent canonical events and signed exact ledger effects.
 package tron
 
 import (
@@ -23,26 +20,22 @@ import (
 )
 
 const (
-	// TRC20TransferTopic is keccak256("Transfer(address,address,uint256)"). The
-	// TVM is EVM-compatible, so the signature is identical to ERC-20's; only the
-	// address encoding differs.
+	// TRC20TransferTopic is keccak256("Transfer(address,address,uint256)"),
+	// identical to ERC-20's; only the address encoding differs.
 	TRC20TransferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 
 	EventKindNativeTransfer = "tron_native_transfer"
 	EventKindTRC20Transfer  = "tron_trc20_transfer"
 	EventKindTransactionFee = "tron_transaction_fee"
 
-	// ContractTypeTransfer moves TRX itself. Every other contract type moves
-	// value only through logs, if at all.
+	// ContractTypeTransfer is the only contract type that moves TRX itself.
 	ContractTypeTransfer      = "TransferContract"
 	ContractTypeTriggerSmart  = "TriggerSmartContract"
 	ContractTypeTransferAsset = "TransferAssetContract"
 
-	// ZeroAddress is Tron's black-hole account, the base58check spelling of
-	// 0x41 followed by twenty zero bytes. It is a real counterparty on chain:
-	// TRX burns are transfers to it, and TRC-20 mints and burns log it as the
-	// sender or recipient. It can never sign, so it is refused only as a
-	// sender. The schema's burn exclusions name this exact spelling.
+	// ZeroAddress is Tron's black-hole account (0x41 plus twenty zero bytes), a
+	// real counterparty in burns and mints. It can never sign, so it is refused
+	// only as a sender.
 	ZeroAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 )
 
@@ -51,21 +44,15 @@ var (
 	ErrInvalidObservation   = errors.New("invalid Tron observation")
 )
 
-// Asset identifies an allowlisted chain asset. Decimals is the display scale
-// used to convert unsigned Tron atomic integers into ExactAmount values; TRX
-// itself has 6.
+// Asset identifies an allowlisted chain asset; TRX itself has 6 decimals.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
 // Observation is the source-neutral input for one included Tron transaction.
-//
-// Addresses may be supplied base58check ("T...") or hex; both are normalized to
-// base58check, which is the form deposit wallets and operators use. ValueSun
-// and FeeSun must be canonical unsigned base-10 integers. FeeSun is the total
-// charged to the sender, covering both bandwidth and energy — the adapter is
-// responsible for summing Tron's fee components before calling Decode.
+// Addresses may be base58check or hex. FeeSun is the total charged to the
+// sender, bandwidth and energy summed by the adapter.
 type Observation struct {
 	TxHash           string
 	BlockHash        string
@@ -80,9 +67,8 @@ type Observation struct {
 	Logs             []LogObservation
 }
 
-// LogObservation carries the fields required to identify a TRC-20 Transfer.
-// ContractAddress may be base58check or hex; topics and data are hex as the
-// node reports them. LogIndex is the transaction-info-wide index.
+// LogObservation carries the fields required to identify a TRC-20 Transfer;
+// LogIndex is the transaction-info-wide index.
 type LogObservation struct {
 	ContractAddress string
 	Topics          []string
@@ -132,8 +118,7 @@ func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error)
 
 // Decode validates an observation and emits deterministic events, ordered as
 // native root transfer, TRC-20 transfers by log index, then fee. A failed
-// transaction emits only its fee event: Tron charges for failed energy, and
-// that charge is real money leaving the account.
+// transaction emits only its fee event: Tron charges for failed energy.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf(
@@ -188,8 +173,6 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	if err != nil {
 		return scan.DecodedTransaction{}, observationError(err)
 	}
-	// Only TransferContract moves TRX directly. A positive value on any other
-	// contract type would mean the adapter mapped something it should not have.
 	if value.Sign() > 0 && observation.ContractType != ContractTypeTransfer {
 		return scan.DecodedTransaction{}, observationError(fmt.Errorf(
 			"contract type %s cannot carry a native TRX value", observation.ContractType))
@@ -316,8 +299,7 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 }
 
 // decodeTransferLog reports (event, true, nil) for an allowlisted TRC-20
-// Transfer and (_, false, nil) for anything else. An unallowlisted contract is
-// silently ignored: the allowlist is what makes an asset canonical.
+// Transfer and (_, false, nil) for anything else.
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
 	if !allowlisted {
@@ -339,8 +321,7 @@ func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event
 		return scan.Event{}, false, observationError(err)
 	}
 	if value.Sign() == 0 || from == to {
-		// A self-transfer moves nothing, and TRC-20 contracts log it all the
-		// same (Nile block 70617189). No balance event; the fee is separate.
+		// A self-transfer moves nothing, and TRC-20 contracts log it all the same.
 		return scan.Event{}, false, nil
 	}
 	effects, err := transferEffects(asset, from, to, value)
@@ -393,21 +374,10 @@ func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]s
 	}, nil
 }
 
-// NormalizeAddress converts any accepted Tron address encoding to base58check.
-// Deposit wallets, operator configuration and the public API all use that form,
-// so admitting hex here and normalizing once keeps a single canonical spelling
-// in the ledger.
-//
-// The returned string comes from TronAddress.String(), which appends the
-// base58check checksum. TronAddress.Base58() looks like the obvious choice and
-// is not: it encodes the raw bytes with no checksum, producing a string that
-// cannot be parsed back. Deposit wallets are stored with String(), so emitting
-// anything else here would make every Tron deposit fail to match its wallet.
-//
-// The all-zero account normalizes like any other, to ZeroAddress. Whether a
-// zero address is acceptable is the caller's question: a burn observed on
-// chain must be read, a withdrawal to it must be refused. Refusing it here
-// once froze a whole chain on one stranger's burn (Nile block 70199763).
+// NormalizeAddress converts any accepted Tron address encoding to base58check
+// with checksum (TronAddress.String()), the form deposit wallets are stored
+// in. The all-zero account normalizes to ZeroAddress like any other: a burn
+// observed on chain must be read, and refusing it here would halt the chain.
 func NormalizeAddress(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -432,8 +402,7 @@ func NormalizeAddress(value string) (string, error) {
 			return "", errors.New("21-byte address must start with the 0x41 mainnet prefix")
 		}
 	case 20:
-		// TVM log topics carry bare 20-byte addresses; Tron's canonical form
-		// prepends the network prefix.
+		// TVM log topics carry bare 20-byte addresses.
 		raw = append([]byte{0x41}, raw...)
 	default:
 		return "", fmt.Errorf("hex address must be 20 or 21 bytes, got %d", len(raw))

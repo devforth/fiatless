@@ -7,24 +7,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrInvalidDrainConfiguration reports a programmer or composition error. A
-// confirmation drain needs a processor and a positive per-invocation bound.
+// ErrInvalidDrainConfiguration reports a missing processor or work bound.
 var ErrInvalidDrainConfiguration = errors.New("invalid confirmation drain configuration")
 
-// Runner is the single-transaction boundary used by Drain. Processor
-// implements Runner and retains ownership of its independent DB transaction.
-// skip lists transactions this cycle has already failed on; the runner must
-// not claim them again.
+// Runner is the single-transaction boundary used by Drain; Processor
+// implements it. skip lists transactions this cycle already failed on.
 type Runner interface {
 	ProcessNext(ctx context.Context, blockchainID uuid.UUID, stream string, skip ...uuid.UUID) error
 }
 
-// TransactionError is the failure of one claimed transaction's decision — a
-// closed project account, events that no longer match — as opposed to a
-// failure to reach the database at all. Drain parks the transaction for the
-// rest of its cycle and moves on, because the claim serves the oldest row
-// first: left in place, one such row is claimed first on every cycle and
-// nothing behind it is ever confirmed.
+// TransactionError is the failure of one claimed transaction's decision, as
+// opposed to a failure to reach the database. Drain parks the transaction for
+// the rest of its cycle: the claim serves the oldest row first, so one such
+// row left in place would block everything behind it forever.
 type TransactionError struct {
 	TransactionID uuid.UUID
 	Err           error
@@ -41,8 +36,7 @@ type DrainDisposition string
 const (
 	// DrainCaughtUp means the processor found no eligible transaction.
 	DrainCaughtUp DrainDisposition = "caught_up"
-	// DrainLimitReached means the invocation consumed its configured work
-	// budget and should yield to the scheduler.
+	// DrainLimitReached means the invocation consumed its work budget.
 	DrainLimitReached DrainDisposition = "limit_reached"
 )
 
@@ -51,11 +45,10 @@ type DrainResult struct {
 	Processed   int
 }
 
-// Drain processes at most maxTransactions independent transactions. The
-// ErrNoTransaction sentinel is normal caught-up state. A TransactionError
-// parks that transaction for the rest of the cycle and counts against the
-// budget; the parked failures are returned together once the cycle ends, so
-// the scheduler still sees them. Any other error is returned at once.
+// Drain processes at most maxTransactions independent transactions. A
+// TransactionError parks that transaction for the rest of the cycle and is
+// returned with the others once the cycle ends; any other error returns at
+// once.
 func Drain(
 	ctx context.Context,
 	runner Runner,

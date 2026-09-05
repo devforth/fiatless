@@ -14,41 +14,25 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// RPC is the node-only subset the canonical Bitcoin scanner uses.
-//
-// Block returns the raw JSON result rather than a decoded map because the
-// monetary fields must never pass through float64 — see satoshisOf. A client
-// that hands back map[string]interface{} has already lost satoshis by the time
-// this package sees the block, which is why the existing
-// pkg/blockchains/bitcoin/client helpers are deliberately not reused here.
-//
-// An address-index explorer cannot implement this: it has no block contents and
-// no continuously verified head.
+// RPC is the node-only subset the canonical Bitcoin scanner uses. Block returns
+// the raw JSON because the monetary fields must never pass through float64; a
+// decoded map has already lost satoshis. See satoshisOf.
 type RPC interface {
 	BlockCount(context.Context) (uint64, error)
 	BlockHash(context.Context, uint64) (string, error)
 	Block(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
 }
 
-// ErrPrevoutUnavailable means the node answered `getblock … 3` without the
-// per-input `prevout` object.
-//
-// It is a distinct sentinel because it is an OPERATIONAL fault with one fix —
-// run Bitcoin Core >= 25.0, unpruned past the scan range — and it must not be
-// mistaken for a malformed block. Core omits prevout silently when block undo
-// data is missing, so without this check the scanner would see every input as
-// addressless and value-less: every debit dropped and every fee wrong.
+// ErrPrevoutUnavailable means the node answered `getblock ... 3` without the
+// per-input `prevout` object, which Core omits silently when undo data is
+// missing. The fix is Bitcoin Core >= 25.0, unpruned past the scan range.
 var ErrPrevoutUnavailable = errors.New("Bitcoin node did not return input prevouts")
 
-// blockVerbosity is 3, not 2, because an input names only the outpoint it
-// spends. The address and value being spent live in the PREVIOUS block, and a
-// pure decoder cannot go fetch them. Verbosity 3 inlines them (Core >= 25.0);
-// the alternative — getrawtransaction per input — needs -txindex and multiplies
-// RPC calls by input count.
+// blockVerbosity is 3 so each input's prevout (address and value, which live
+// in an earlier block) arrives inline; Core >= 25.0.
 const blockVerbosity = 3
 
-// headerVerbosity is 1: hash, height, time and previousblockhash with only the
-// txid list, which the ancestry walk and checkpoint provisioning never read.
+// headerVerbosity is 1: identity fields plus a txid list nothing reads.
 const headerVerbosity = 1
 
 // RPCSource converts authoritative node blocks into the pure decoder's
@@ -75,12 +59,8 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 
 var _ scan.Source[Observation] = (*RPCSource)(nil)
 
-// Heads reports the node's current tip.
-//
-// Bitcoin has no safe or finalized tag — confirmation depth is the only
-// finality it offers — so Safe and Finalized stay nil and the scanner anchors
-// bootstrap behind the configured reorg window. Claiming a tag Bitcoin does not
-// have would let the cursor treat a forkable block as settled.
+// Heads reports the node's current tip. Bitcoin has no safe or finalized tag,
+// so Safe and Finalized stay nil.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	position, err := s.rpc.BlockCount(ctx)
 	if err != nil {
@@ -116,10 +96,8 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	return headerOf(position, header)
 }
 
-// Block returns a complete observation set or fails. There is no arm that
-// commits a block with an input it could not resolve: an unresolved input is a
-// debit the ledger would never see, and the balance it leaves behind looks
-// exactly like a deposit that never got spent.
+// Block returns a complete observation set or fails; an unresolved input is a
+// debit the ledger would never see.
 func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
@@ -143,9 +121,7 @@ func (s *RPCSource) Block(
 		return scan.BlockEnvelope[Observation]{}, err
 	}
 	if len(block.Tx) == 0 {
-		// Every block has at least its coinbase. An empty list means verbosity 3
-		// was not honoured or the response was truncated, and committing it would
-		// record "nothing happened in this block" forever.
+		// Every block has at least its coinbase.
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
 			"Bitcoin block %d returned no transactions", position)
 	}
@@ -169,9 +145,7 @@ func (s *RPCSource) blockHash(ctx context.Context, position uint64) (string, err
 	if position > math.MaxInt64 {
 		return "", fmt.Errorf("Bitcoin block position %d exceeds the node range", position)
 	}
-	// The node's bare-hex spelling is what goes back out on the wire: getblock
-	// rejects a 0x-prefixed hash. Normalization happens only on the way into the
-	// scan types.
+	// Bare hex goes back out on the wire: getblock rejects a 0x prefix.
 	hash, err := s.rpc.BlockHash(ctx, position)
 	if err != nil {
 		return "", fmt.Errorf("read Bitcoin block hash at %d: %w", position, err)
@@ -182,9 +156,8 @@ func (s *RPCSource) blockHash(ctx context.Context, position uint64) (string, err
 	return hash, nil
 }
 
-// rpcHeader is the identity subset of a getblock response at any verbosity.
-// Height and Time are pointers so a response missing them fails loudly instead
-// of decoding as block 0 at the Unix epoch.
+// rpcHeader is the identity subset of a getblock response. Height and Time are
+// pointers so a missing field does not decode as block 0 at the epoch.
 type rpcHeader struct {
 	Hash              string  `json:"hash"`
 	Height            *uint64 `json:"height"`
@@ -204,8 +177,7 @@ type rpcTransaction struct {
 }
 
 type rpcVin struct {
-	// Coinbase carries the arbitrary script of a block's generation input and
-	// replaces txid/vout entirely. Its presence is how a coinbase is recognised.
+	// Coinbase replaces txid/vout entirely; its presence marks a coinbase.
 	Coinbase string      `json:"coinbase"`
 	TxID     string      `json:"txid"`
 	Vout     *uint32     `json:"vout"`
@@ -224,9 +196,8 @@ type rpcVout struct {
 	ScriptPubKey rpcScriptPubKey  `json:"scriptPubKey"`
 }
 
-// rpcScriptPubKey.Address is absent whenever the script has no well-defined
-// address — OP_RETURN, bare multisig, P2PK, anything non-standard. That is real
-// data, not a read failure, and it is passed through empty rather than guessed.
+// rpcScriptPubKey.Address is absent for OP_RETURN, bare multisig, P2PK and
+// anything non-standard; it is passed through empty rather than guessed.
 type rpcScriptPubKey struct {
 	Address string `json:"address"`
 }
@@ -236,9 +207,7 @@ func headerOf(position uint64, header rpcHeader) (scan.BlockHeader, error) {
 	if err != nil {
 		return scan.BlockHeader{}, err
 	}
-	// Genesis carries no previousblockhash, so this refuses block 0 outright.
-	// That is correct: the scanner requires a parent hash on its anchor block,
-	// and "0x" would be a hash no block ever equals.
+	// Genesis carries no previousblockhash, so block 0 is refused outright.
 	parentHash, err := normalizeHash("block parent hash", header.PreviousBlockHash)
 	if err != nil {
 		return scan.BlockHeader{}, err
@@ -247,8 +216,6 @@ func headerOf(position uint64, header rpcHeader) (scan.BlockHeader, error) {
 		return scan.BlockHeader{}, fmt.Errorf("Bitcoin block %s reports no height", hash)
 	}
 	if *header.Height != position {
-		// A node answering with a different block than the one asked for would
-		// advance the cursor past blocks nobody ever read.
 		return scan.BlockHeader{}, fmt.Errorf(
 			"Bitcoin node returned block %d for position %d", *header.Height, position)
 	}
@@ -273,10 +240,8 @@ func observationOf(
 	}
 
 	isCoinbase := len(transaction.Vin) > 0 && transaction.Vin[0].Coinbase != ""
-	// Position and shape are cross-checked rather than assumed. Marking a
-	// transaction coinbase suppresses its input effects and its fee, so trusting
-	// "index 0" alone would erase every debit of a real transaction the moment a
-	// node returned a list in an unexpected order.
+	// Marking a transaction coinbase suppresses its input effects and fee, so
+	// position and shape are cross-checked rather than trusting index 0.
 	if isCoinbase != (index == 0) {
 		return Observation{}, fmt.Errorf(
 			"Bitcoin block %d transaction %d has coinbase=%t at that position",
@@ -309,9 +274,8 @@ func observationOf(
 	}
 
 	for position, vout := range transaction.Vout {
-		// n is the outpoint's index and is half of the effect's identity; taking
-		// the array position instead would misattribute every output of a
-		// response that was truncated at the front.
+		// n is half of the effect's identity; a truncated response would
+		// misattribute every output if the array position were used instead.
 		if vout.N == nil || uint64(*vout.N) != uint64(position) {
 			return Observation{}, fmt.Errorf(
 				"Bitcoin transaction %s output %d reports index %v", txID, position, vout.N)
@@ -327,9 +291,7 @@ func observationOf(
 		}
 		observation.Outputs = append(observation.Outputs, Output{
 			Index: *vout.N,
-			// Verbatim. base58check and bech32 are case-significant, and a folded
-			// address is a string no real address equals — every predicate over it
-			// matches nothing, silently.
+			// Verbatim: base58check and bech32 are case-significant.
 			Address:  vout.ScriptPubKey.Address,
 			ValueSat: value,
 		})
@@ -357,24 +319,16 @@ func inputOf(vin rpcVin) (Input, error) {
 	return Input{
 		PrevTxID: vin.TxID,
 		PrevVout: *vin.Vout,
-		// An empty address here means the spent script had no address (bare
-		// multisig, anything non-standard). It is passed through EMPTY rather than
-		// guessed, and the decoder then counts its value toward the fee while
-		// emitting no effect for it — see decoder.go's input loop. It must not be
-		// made an error: mainnet legitimately contains such spends, and a decode
-		// failure does not advance the cursor, so one would halt ingestion forever.
+		// Empty when the spent script has no address (bare multisig,
+		// non-standard); the decoder then counts the value toward the fee.
+		// Mainnet contains such spends, so it must not be an error.
 		Address:  vin.Prevout.ScriptPubKey.Address,
 		ValueSat: value,
 	}, nil
 }
 
-// satoshisOf converts a node's BTC amount to an exact integer satoshi count.
-//
-// Bitcoin reports value as a JSON decimal in BTC, and 0.00012345 has no exact
-// binary representation: a float64 round-trip loses satoshis, and multiplying a
-// float by 1e8 loses more. The whole conversion therefore stays in base-10 — a
-// shift of the decimal point — and a result that is not a whole satoshi is a
-// node answering nonsense rather than something to round.
+// satoshisOf converts a node's BTC decimal to an exact satoshi count in
+// base-10; a float64 round-trip loses satoshis.
 func satoshisOf(value decimal.Decimal) (int64, error) {
 	satoshis := value.Shift(bitcoinDecimals)
 	if !satoshis.IsInteger() {

@@ -1,24 +1,10 @@
 // Package bitcoin decodes canonical Bitcoin observations into the chain-neutral
 // scan contract.
 //
-// # Why Bitcoin needs its own shape rather than another account-model decoder
-//
-// Every decoder before this one describes a transfer: one sender, one recipient,
-// one amount. A Bitcoin transaction has N inputs and M outputs and no sender at
-// all — the closest thing is "whoever controlled these N outpoints", which is a
-// set, not an address. Three consequences run through this file:
-//
-//  1. DecodedTransaction.SenderAddress is left EMPTY, which the shared mapper
-//     writes as SQL NULL. Naming the first input's address would be a summary
-//     that reads as a fact, and `chain_transactions.sender_address` is a column
-//     other code joins on.
-//  2. Effects do not net to zero. Inputs exceed outputs by exactly the miner
-//     fee, and that is the transaction's true double entry. Account-model
-//     decoders emit a matched -x/+x pair; this one emits N debits and M credits.
-//  3. An input is only decodable if its PREVOUT has been resolved to an address
-//     and a value. That resolution is the Source's job, not this file's — see
-//     the Observation type — because a decoder is pure and the prevout lives in
-//     an earlier block.
+// A transaction has N inputs, M outputs and no sender, so SenderAddress is
+// left empty (SQL NULL), the effects are N debits and M credits that differ by
+// exactly the miner fee, and an input is decodable only once the Source has
+// resolved its prevout to an address and a value.
 package bitcoin
 
 import (
@@ -36,14 +22,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// EventKindTransfer is this chain's canonical event kind. Each family namespaces
-// its own ("evm_native_transfer", "tron_native_transfer") so a query can tell
-// which decoder produced a row.
-//
-// Bitcoin emits ONE kind, not a transfer plus a separate fee event as the
-// account-model decoders do. The fee is not a distinct movement here: it is
-// exactly what the inputs spent and the outputs did not claim, so it is already
-// implied by the effects and recorded on the transaction row.
+// EventKindTransfer is this chain's single canonical event kind: the fee is
+// implied by the effects and recorded on the transaction row, not emitted as
+// its own event.
 const EventKindTransfer = "bitcoin_transfer"
 
 var (
@@ -51,14 +32,10 @@ var (
 	ErrInvalidObservation   = errors.New("invalid Bitcoin observation")
 )
 
-// bitcoinDecimals is fixed by the protocol: 1 BTC is 10^8 satoshis, and every
-// amount on the wire is an integer count of them. It is a constant rather than
-// configuration because a network that disagreed would not be Bitcoin.
+// bitcoinDecimals is fixed by the protocol: 1 BTC is 10^8 satoshis.
 const bitcoinDecimals = 8
 
-// maxMoneySat is the whole supply. Any observation above it is a node answering
-// nonsense, and quietly accepting one would credit a wallet with money that
-// cannot exist.
+// maxMoneySat is the whole supply; an observation above it is a broken node.
 const maxMoneySat = int64(21_000_000) * 100_000_000
 
 // Asset binds the decoder to the native chain asset it credits and debits.
@@ -66,17 +43,10 @@ type Asset struct {
 	ChainAssetID uuid.UUID
 }
 
-// Input is one spent outpoint with its PREVIOUS output already resolved.
-//
-// Address and ValueSat do not appear in the spending transaction — they live in
-// the output being spent, in an earlier block. The Source resolves them (Bitcoin
-// Core ≥ 25 returns them inline via `getblock` verbosity 3) and fails with
-// ErrPrevoutUnavailable rather than inventing them, because an unresolved input
-// is a debit this system would silently fail to record.
-//
-// Address may still be legitimately EMPTY once resolved — a bare-multisig or
-// non-standard script has no address — and that is NOT an error: see the input
-// loop in effects, which counts the value toward the fee and emits no effect.
+// Input is one spent outpoint with its previous output already resolved by the
+// Source (Bitcoin Core >= 25, `getblock` verbosity 3). Address may legitimately
+// be empty: a bare-multisig or non-standard script has none, and the value then
+// counts toward the fee without an effect.
 type Input struct {
 	PrevTxID string
 	PrevVout uint32
@@ -98,8 +68,7 @@ type Observation struct {
 	BlockHash        string
 	BlockNumber      uint64
 	BlockTime        time.Time
-	// IsCoinbase marks the block's first transaction, which creates value rather
-	// than moving it: it has no real inputs and pays no fee.
+	// IsCoinbase marks the block's first transaction: no real inputs, no fee.
 	IsCoinbase bool
 	Inputs     []Input
 	Outputs    []Output
@@ -117,11 +86,6 @@ func NewDecoder(native Asset) (*Decoder, error) {
 }
 
 // Decode maps one observation onto the canonical contract.
-//
-// It is total in the sense that matters: every path either returns a complete
-// DecodedTransaction or an error. There is no arm that returns a transaction
-// with some effects quietly dropped, because a dropped effect is money this
-// system never learns about.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf(
@@ -137,9 +101,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		return scan.DecodedTransaction{}, err
 	}
 	if len(observation.Outputs) == 0 {
-		// Every Bitcoin transaction has at least one output. Zero means the
-		// observation was truncated, and a truncated observation decoded as
-		// "nothing was received" is the silent kind of wrong.
+		// Every transaction has at least one output; zero means a truncated read.
 		return scan.DecodedTransaction{}, fmt.Errorf(
 			"%w: transaction %s carries no outputs", ErrInvalidObservation, txID)
 	}
@@ -159,14 +121,10 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		BlockHash:        blockHash,
 		BlockNumber:      observation.BlockNumber,
 		TransactionIndex: observation.TransactionIndex,
-		// DELIBERATELY EMPTY. A Bitcoin transaction has no single sender, and the
-		// shared mapper turns an empty string into SQL NULL precisely so a chain
-		// can say so. Naming an input's address here would put a guess in a
-		// column that other code treats as authoritative.
+		// No single sender exists; the shared mapper writes "" as SQL NULL.
 		SenderAddress:    "",
 		RecipientAddress: nil,
-		// A confirmed Bitcoin transaction in a block succeeded by definition:
-		// there is no revert, and an invalid transaction is simply not included.
+		// An included transaction succeeded by definition; there is no revert.
 		Succeeded: true,
 		Fee:       fee,
 		RawFee:    rawFee,
@@ -179,10 +137,8 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	}, nil
 }
 
-// effects emits one debit per spent input and one credit per created output.
-//
-// The two totals are returned alongside because the fee is their difference and
-// recomputing it from the same slices twice invites the two to disagree.
+// effects emits one debit per spent input and one credit per created output,
+// plus the two totals whose difference is the fee.
 func (d *Decoder) effects(
 	observation Observation,
 ) (decoded []scan.Effect, inputTotal, outputTotal int64, err error) {
@@ -196,9 +152,7 @@ func (d *Decoder) effects(
 			if hashErr != nil {
 				return nil, 0, 0, hashErr
 			}
-			// The outpoint identifies the input. A repeat inside one transaction
-			// is a node bug or a truncated read; accepting it would double-count
-			// the debit and understate the balance.
+			// A repeated outpoint would double-count the debit.
 			outpoint := fmt.Sprintf("%s:%d", prevTxID, input.PrevVout)
 			if _, duplicate := seen[outpoint]; duplicate {
 				return nil, 0, 0, fmt.Errorf(
@@ -207,20 +161,10 @@ func (d *Decoder) effects(
 			}
 			seen[outpoint] = struct{}{}
 
-			// VALUE FIRST, ADDRESS SECOND — and an unattributable input is not
-			// fatal.
-			//
-			// This ordering is not cosmetic. Bitcoin Core emits no
-			// scriptPubKey.address for P2PK and bare-multisig outputs, so an
-			// input spending one legitimately arrives with no address. Checking
-			// the address first and returning an error made Decode fail, which
-			// the scanner records as decode_failed WITHOUT advancing its cursor
-			// — so the first mainnet block containing such a spend would halt
-			// Bitcoin ingestion permanently, and early coinbase P2PK outputs do
-			// still get spent.
-			//
-			// Counting the value before the attribution keeps the fee exact,
-			// which is the same reasoning the output loop below already used.
+			// Value first, address second: Bitcoin Core emits no address for P2PK
+			// and bare-multisig outputs, so an input spending one legitimately has
+			// none, and refusing it would halt ingestion on a legal block. The
+			// value still counts toward the fee.
 			value, valueErr := boundedSat("input", input.ValueSat)
 			if valueErr != nil {
 				return nil, 0, 0, valueErr
@@ -233,14 +177,11 @@ func (d *Decoder) effects(
 
 			address, addrErr := normalizeAddress("input", input.Address)
 			if addrErr != nil {
-				// Spent by a script this system cannot attribute to an address.
-				// The value still counts toward the fee; it simply belongs to
-				// nobody we can name.
+				// Spent by a script that has no address.
 				continue
 			}
-			// A zero-value input moves nothing, so it is not a balance effect.
-			// Zero-value outputs are consensus-valid and spendable, so this is
-			// reachable rather than defensive.
+			// Zero-value outputs are consensus-valid and spendable, so a
+			// zero-value input is reachable; it moves nothing.
 			if value == 0 {
 				continue
 			}
@@ -275,15 +216,11 @@ func (d *Decoder) effects(
 
 		address, addrErr := normalizeAddress("output", output.Address)
 		if addrErr != nil {
-			// An output with no decodable address is real and common: a bare
-			// script, a data carrier, a non-standard spend. It moves value we
-			// cannot attribute to anyone, so it must still count toward the
-			// output total (or the fee would be overstated) but it cannot be a
-			// balance effect.
+			// A bare script, data carrier or non-standard output has no address;
+			// it still counts toward the total or the fee would be overstated.
 			continue
 		}
-		// A zero-value output (OP_RETURN carries data, not money) is not a
-		// balance change.
+		// OP_RETURN carries data, not money.
 		if value == 0 {
 			continue
 		}
@@ -306,11 +243,8 @@ func (d *Decoder) effects(
 	return effects, inputTotal, outputTotal, nil
 }
 
-// fee is inputs minus outputs, and is absent on a coinbase.
-//
-// A coinbase creates the block subsidy plus the block's fees; it pays nothing.
-// Computing a "fee" from its phantom input would report the entire subsidy as a
-// cost, which is the opposite of what happened.
+// fee is inputs minus outputs, and is absent on a coinbase, which creates the
+// subsidy rather than paying anything.
 func (d *Decoder) fee(
 	observation Observation, inputTotal, outputTotal int64,
 ) (*ledger.ExactAmount, *string, error) {
@@ -318,9 +252,7 @@ func (d *Decoder) fee(
 		return nil, nil, nil
 	}
 	if inputTotal < outputTotal {
-		// Outputs exceeding inputs is money created from nothing. A node cannot
-		// legitimately report it, so this is a truncated or corrupt observation
-		// and must not be decoded into a ledger.
+		// Outputs exceeding inputs is money from nothing: a truncated read.
 		return nil, nil, fmt.Errorf(
 			"%w: transaction %s spends %d sat but creates %d",
 			ErrInvalidObservation, observation.TxID, inputTotal, outputTotal)
@@ -334,12 +266,8 @@ func (d *Decoder) fee(
 	return &amount, &raw, nil
 }
 
-// normalizeHash puts a Bitcoin hash into this deployment's single spelling.
-//
-// Bitcoin's RPC returns bare lowercase hex; every hash in this database is
-// 0x-prefixed (ADR 0010 section 1a). Accepting both spellings would be two
-// identities for one transaction, and a row stored bare could never join the
-// ones stored prefixed.
+// normalizeHash turns the RPC's bare lowercase hex into the 0x-prefixed
+// spelling every hash in this database uses.
 func normalizeHash(label, value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -362,12 +290,8 @@ func normalizeHash(label, value string) (string, error) {
 	return "0x" + lowered, nil
 }
 
-// normalizeAddress trims and validates, and deliberately does NOT fold case.
-//
-// bech32 is lowercase and base58check is mixed-case, and on base58check two
-// strings differing in case are two different addresses. Folding would produce
-// a string no valid address equals — the failure mode that has cost this project
-// the most time, and it is not repeated here.
+// normalizeAddress trims and validates without folding case: base58check is
+// case-significant, and a folded address matches nothing.
 func normalizeAddress(label, value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -376,12 +300,8 @@ func normalizeAddress(label, value string) (string, error) {
 	return trimmed, nil
 }
 
-// boundedSat admits ZERO and refuses only the impossible.
-//
-// Zero-value outputs are consensus-valid — OP_RETURN carries data, not money —
-// and they are spendable, so a zero-value INPUT is reachable too. Refusing
-// either would halt the scanner on a legal block. Negative is not
-// representable on chain, and above the supply is a node answering nonsense.
+// boundedSat admits zero (OP_RETURN outputs are consensus-valid) and refuses
+// only the impossible.
 func boundedSat(label string, value int64) (int64, error) {
 	if value < 0 {
 		return 0, fmt.Errorf("%w: %s value %d is negative", ErrInvalidObservation, label, value)

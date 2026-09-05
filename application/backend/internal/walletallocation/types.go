@@ -1,7 +1,6 @@
 // Package walletallocation owns durable deposit-wallet job leasing and
-// allocation. Public API commands enqueue rows; workers in any replica claim
-// those rows through PostgreSQL leases and attach a deterministic legacy wallet
-// only after the allocation succeeds.
+// allocation: the API enqueues rows, workers in any replica claim them
+// through PostgreSQL leases.
 package walletallocation
 
 import (
@@ -30,10 +29,8 @@ const (
 	DefaultAttemptTimeout    = 10 * time.Minute
 )
 
-// Config bounds the worker. Only the switch is environment-loadable: the
-// timings are the package constants above, applied to every zero field by
-// withDefaults, so the composition root's {Enabled: true} is the shipped
-// configuration and a test may still shorten a wait by setting a field.
+// Config bounds the worker. Only the switch is environment-loadable; every
+// zero timing takes the package default.
 type Config struct {
 	Enabled bool `env:"DEPOSIT_WALLET_WORKER_ENABLED, default=true"`
 	// WorkerID is the lease owner; empty derives hostname:uuid at construction.
@@ -173,7 +170,6 @@ func normalizeFailure(err error) SafeError {
 }
 
 func internalFailureText(failure SafeError) string {
-	// Do not put RPC payloads, keys, or arbitrary adapter messages in durable
-	// storage. The original cause is returned to structured process logs.
+	// Never RPC payloads, keys or adapter messages in durable storage.
 	return "wallet allocation failed with code " + failure.Code
 }

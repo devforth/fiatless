@@ -12,8 +12,7 @@ import (
 )
 
 const (
-	// Retry backoff is exponential and capped, so a long outage costs a bounded
-	// number of attempts rather than a hot loop.
+	// Retry backoff is exponential and capped.
 	retryBaseDelay = 10 * time.Second
 	retryMaxDelay  = 6 * time.Hour
 
@@ -36,12 +35,10 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// FanOut turns unpublished outbox events into per-endpoint deliveries and marks
-// each event published in the same transaction. Publishing means "every active
-// endpoint now has a durable delivery row", never "the network was reached".
-//
-// An event for a project with no active endpoint is still published, so the
-// outbox cannot grow without bound when nobody is listening.
+// FanOut turns unpublished outbox events into per-endpoint deliveries and
+// marks each event published in the same transaction; published means "every
+// active endpoint has a delivery row", never "the network was reached". An
+// event for a project with no active endpoint is still published.
 func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 	if s == nil || s.db == nil || ctx == nil || limit <= 0 || limit > 1000 {
 		return 0, ErrInvalidDelivery
@@ -125,9 +122,8 @@ type Claim struct {
 	Payload       []byte
 }
 
-// ClaimNext leases one due delivery. The claim advances the fence and the
-// attempt exactly once, so a second replica cannot deliver the same attempt.
-// Expired leases are reclaimed by returning them to pending first.
+// ClaimNext leases one due delivery, advancing the fence and the attempt
+// exactly once. Expired leases are returned to pending first.
 func (s *Store) ClaimNext(
 	ctx context.Context,
 	owner string,
@@ -142,8 +138,7 @@ func (s *Store) ClaimNext(
 
 	var claim Claim
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Return expired in-flight attempts to the queue first; their outcome is
-		// unknown, and at-least-once delivery prefers a duplicate to a loss.
+		// At-least-once delivery prefers a duplicate to a loss.
 		if err := tx.Exec(`
 			UPDATE webhook_deliveries
 			   SET status = 'pending', next_attempt_at = clock_timestamp(),
@@ -263,8 +258,8 @@ func (s *Store) MarkDelivered(
 }
 
 // MarkAttemptFailed reschedules with capped exponential backoff, or
-// dead-letters once the bounded attempts are exhausted. Endpoint response
-// bodies are never stored; only a status code and a bounded safe code.
+// dead-letters once the attempts are exhausted. Response bodies are never
+// stored.
 func (s *Store) MarkAttemptFailed(
 	ctx context.Context,
 	claim Claim,
@@ -318,12 +313,7 @@ func (s *Store) MarkAttemptFailed(
 }
 
 // MarkPermanentlyFailed dead-letters a delivery regardless of how many
-// attempts remain, recording the endpoint's actual status code.
-//
-// It exists for responses that make retrying meaningless — HTTP 410, where the
-// endpoint has stated it is gone forever. Routing those through
-// MarkAttemptFailed cannot work: its terminal decision reads the attempt
-// count, and no argument can override that.
+// attempts remain, for responses that make retrying meaningless (HTTP 410).
 func (s *Store) MarkPermanentlyFailed(
 	ctx context.Context,
 	claim Claim,

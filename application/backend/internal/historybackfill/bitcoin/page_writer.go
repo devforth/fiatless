@@ -14,27 +14,12 @@ import (
 	"fiatless/internal/historybackfill"
 )
 
-// PageWriter commits a Bitcoin history page and, in the same transaction, tells
-// the UTXO lane it owes outpoints below its high-water mark.
-//
-// # Why the two writes cannot be split
-//
-// The shared CanonicalPageWriter is enough on an account-model chain: canonical
-// rows are the whole answer, and a balance follows from them. On Bitcoin they
-// are only half. The spendable set lives in bitcoin_utxos, materialised by
-// internal/bitcoinutxo walking a MONOTONIC cursor forward over confirmed
-// canonical transactions — and imported history lands at the height it was
-// mined, which for a pre-cutover address is far below wherever that cursor has
-// already reached. Those rows would confirm normally and never be examined.
-//
-// Nothing about that failure is visible. The wallet reaches
-// history_sync_status = 'completed', the deposit is credited from chain_effects,
-// and bitcoin_utxos holds none of the wallet's coins — so every withdrawal and
-// every consolidation reports insufficient funds against money the operator can
-// see in the ledger. Pulling the trailing cursor back is what makes the import
-// reachable, and doing it inside the page transaction is what makes the
-// obligation exactly as durable as the rows that created it: there is no window
-// in which imported history exists with no record that its outpoints are owed.
+// PageWriter commits a Bitcoin history page and, in the same transaction,
+// pulls the UTXO lane's monotonic cursor back below the imported heights.
+// Imported history lands far below wherever that cursor has reached, so
+// without the pull-back the rows would confirm, credit the ledger, and never
+// enter bitcoin_utxos: every withdrawal would report insufficient funds
+// against money visible in the ledger.
 type PageWriter struct {
 	canonical *historybackfill.CanonicalPageWriter
 }
@@ -61,11 +46,9 @@ func (w *PageWriter) WriteHistoryPage(
 		return fmt.Errorf("%w: Bitcoin history payload has type %T, want ImportedPage",
 			historybackfill.ErrInvalidPage, page.Payload)
 	}
-	// The canonical write FIRST, so its validation — network, allowlist
-	// revision, provider, and every transaction being at or below the frozen
-	// boundary — has refused a bad page before anything else is written for it.
-	// Only the batch is handed over: the shared writer refuses a history
-	// transaction that carries a block ID, and it is right to.
+	// The canonical write first, so its validation refuses a bad page before
+	// anything else is written. Only the batch: the shared writer refuses a
+	// history transaction that carries a block ID.
 	inner := historybackfill.Page{
 		OpaqueCursor: page.OpaqueCursor, Payload: imported.Batch, Done: page.Done,
 	}
@@ -73,9 +56,7 @@ func (w *PageWriter) WriteHistoryPage(
 		return err
 	}
 	if len(imported.Batch.Transactions) == 0 {
-		// A page that imported nothing owes nothing. This is the ordinary case
-		// for the first pages of a wallet with post-cutover traffic, whose
-		// discovery rows are all above the boundary.
+		// A page that imported nothing owes nothing.
 		return nil
 	}
 	if err := w.recordBlocks(tx, job, imported); err != nil {
@@ -87,29 +68,17 @@ func (w *PageWriter) WriteHistoryPage(
 			oldest = transaction.Block.Position
 		}
 	}
-	// The OLDEST position on the page, not the newest and not each of them.
-	// Pulling back to the oldest re-covers every height above it, which is what
-	// makes the lane immune to the order Esplora served these in: a coin
-	// discovered after the transaction that spent it still gets created before
-	// that spend is re-applied.
+	// The OLDEST position on the page: re-covering every height above it means
+	// a coin discovered after the transaction that spent it is still created
+	// before that spend is re-applied.
 	return bitcoinutxo.ReplayFrom(tx, job.BlockchainID, oldest)
 }
 
-// recordBlocks gives every imported transaction the block provenance a coin has
-// to name.
-//
-// bitcoin_utxos.observed_block_id is NOT NULL and references chain_blocks, so
-// without this the imported rows are canonical, confirmable, credited — and
-// unmaterialisable. The identity written here is the node's, carried out of the
-// same envelope the effects were decoded from, never the address index's.
-//
-// The insert is deliberately narrow. An existing row for the same
-// (position, hash) is left completely alone: its status and finality belong to
-// the live scanner, and history has no standing to promote or demote a block the
-// scanner has an opinion about. A canonical row at the same position with a
-// DIFFERENT hash is not reconciled either — the unique index refuses the insert
-// and the page fails, which is the correct outcome for two blocks claiming one
-// height.
+// recordBlocks gives every imported transaction the block provenance a coin
+// must name: bitcoin_utxos.observed_block_id is NOT NULL and references
+// chain_blocks. An existing (position, hash) row is left alone, its status
+// being the live scanner's; a different hash at the same position fails the
+// page on the unique index, correctly.
 func (w *PageWriter) recordBlocks(
 	tx *gorm.DB, job historybackfill.Job, imported ImportedPage,
 ) error {
@@ -121,9 +90,8 @@ func (w *PageWriter) recordBlocks(
 			return fmt.Errorf("%w: imported Bitcoin block %d has an incomplete identity",
 				historybackfill.ErrInvalidPage, block.Position)
 		}
-		// finality is `provisional`, matching the batch. History promotes
-		// nothing: the confirmation worker owns every advance past provisional
-		// for imported and live rows alike.
+		// Provisional, matching the batch: the confirmation worker owns every
+		// advance past it.
 		if err := tx.Exec(`
 			INSERT INTO chain_blocks (
 				id, blockchain_id, position, block_hash, parent_hash, block_time,
@@ -140,11 +108,9 @@ func (w *PageWriter) recordBlocks(
 	if len(positions) == 0 {
 		return nil
 	}
-	// The link is pinned to the exact position AND hash the transaction was
-	// written with, and only fills a NULL. A transaction the live scanner
-	// already anchored keeps the scanner's block. The position list bounds the
-	// statement to this page rather than to every unanchored transaction on the
-	// network, which on a long-running deployment is an unbounded scan.
+	// Pinned to the exact position and hash, and only fills a NULL: a
+	// transaction the live scanner anchored keeps the scanner's block. The
+	// position list bounds the statement to this page.
 	if err := tx.Exec(`
 		UPDATE chain_transactions AS ct
 		   SET inclusion_block_id = block.id, updated_at = clock_timestamp()
@@ -161,10 +127,8 @@ func (w *PageWriter) recordBlocks(
 	return nil
 }
 
-// HandleHistoryPageRollback delegates to the canonical writer, which persists a
-// content conflict as durable evidence after the page transaction has rolled
-// back. Nothing is owed to the UTXO lane in that path: the canonical rows this
-// writer would have replayed for did not commit.
+// HandleHistoryPageRollback delegates to the canonical writer; the rolled-back
+// rows owe the UTXO lane nothing.
 func (w *PageWriter) HandleHistoryPageRollback(
 	ctx context.Context,
 	job historybackfill.Job,

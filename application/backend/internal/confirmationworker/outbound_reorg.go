@@ -20,9 +20,7 @@ const (
 	outboundCanonicalReorgReason        = "canonical_chain_reorg"
 	outboundCanonicalReorgAccountReason = "outbound_canonical_reorg"
 	// outboundEVMProtocol is the one signed_transaction_intents.protocol value
-	// that owns an EVM nonce allocation. It is the only place this lane branches
-	// on a family: everything else about an orphaned outbound transaction —
-	// the reversal, the fences, the generation — is identical on every chain.
+	// that owns an EVM nonce allocation; nothing else here branches on a family.
 	outboundEVMProtocol = "evm"
 )
 
@@ -36,17 +34,12 @@ type outboundCanonicalReorgCandidate struct {
 	TxHash                    string                  `gorm:"column:tx_hash"`
 	SignedTransactionIntentID uuid.UUID               `gorm:"column:signed_transaction_intent_id"`
 	Protocol                  string                  `gorm:"column:protocol"`
-	// EVMNonceAllocationID is uuid.Nil off EIP-155, where the column is NULL.
-	// google/uuid scans a NULL into the zero value without error, so the two are
-	// indistinguishable here on purpose: the database is the referee, and its
-	// insert guard refuses any case whose allocation is not exactly the intent's.
+	// EVMNonceAllocationID is uuid.Nil off EIP-155, where the column is NULL;
+	// the database's insert guard is the referee for the pairing.
 	EVMNonceAllocationID uuid.UUID `gorm:"column:evm_nonce_allocation_id"`
-	// SigningGeneration is the matched intent's own attempt number. Every lane
-	// writes it into withdrawal_reservations.generation in the same transaction
-	// that writes the intent, so it is the only key that says which holds paid
-	// for THIS signed transaction. A re-signed withdrawal keeps every earlier
-	// generation's rows forever, and reading across all of them is what made a
-	// second-attempt payment unprojectable.
+	// SigningGeneration is the matched intent's attempt number, the only key
+	// that says which holds paid for THIS signed transaction: a re-signed
+	// withdrawal keeps every earlier generation's rows forever.
 	SigningGeneration        int64                        `gorm:"column:signing_generation"`
 	FormerTransactionState   models.ChainTransactionState `gorm:"column:former_transaction_state"`
 	FormerInclusionBlockID   uuid.UUID                    `gorm:"column:former_inclusion_block_id"`
@@ -219,13 +212,9 @@ func loadOutboundCanonicalReorgCandidate(
 	return candidate, true, nil
 }
 
-// validOutboundReorgNonceEvidence enforces the nonce pairing this lane used to
-// get for free from `intent.protocol = 'evm'`.
-//
-// The plain `== uuid.Nil` test it replaced is what made the lane EVM-only even
-// after the query stopped saying so: off EIP-155 the column is NULL, which scans
-// to the zero UUID, and the old test read that as missing evidence and refused
-// every Tron, Solana, XRPL and Bitcoin withdrawal as "incomplete".
+// validOutboundReorgNonceEvidence enforces the nonce pairing per family: off
+// EIP-155 the column is NULL, which scans to the zero UUID and is not missing
+// evidence.
 func validOutboundReorgNonceEvidence(candidate outboundCanonicalReorgCandidate) bool {
 	if candidate.Protocol == outboundEVMProtocol {
 		return candidate.EVMNonceAllocationID != uuid.Nil
@@ -442,13 +431,8 @@ func reverseOutboundCanonicalSettlementTips(
 }
 
 // validOutboundCanonicalSettlementRootShape states what a settled withdrawal
-// may have debited, by role rather than by a count.
-//
-// The count it replaced was two, which is what a native transfer costs. An SPL
-// payment that had to open the destination's token account debits a third root
-// for the rent, and a hard-coded two turned that ordinary payment into a
-// projection error inside the scanner's rollback transaction — so the chain
-// could not rewind past it at all.
+// may have debited, by role rather than by a count: an SPL payment that had
+// to open the destination's token account debits a third root for the rent.
 func validOutboundCanonicalSettlementRootShape(
 	status models.WithdrawalStatus,
 	roots []models.ProjectAssetPosting,

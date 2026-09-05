@@ -1,11 +1,7 @@
 // Package runtimeassets loads one immutable decoder configuration from
-// PostgreSQL. It is intentionally separate from the pure decoders and the live
-// scanner so neither depends on application composition or mutable API state.
-//
-// Nothing here is chain-specific. Selecting the newest activated revision,
-// decoding the manifest, proving every entry matches its immutable chain_assets
-// row, and requiring exactly one native asset are identical for every chain. A
-// chain supplies only the token standards it recognises and how to key them.
+// PostgreSQL: the newest activated revision, its manifest proved against the
+// immutable chain_assets rows, and exactly one native asset. A chain supplies
+// only the token standards it recognises and how to key them.
 package runtimeassets
 
 import (
@@ -34,23 +30,19 @@ type Asset struct {
 }
 
 // Snapshot is the exact allowlist revision consumed by one live scanner and
-// its bounded-history adapters. Maps are owned by the snapshot and never
-// expose database-backed mutable storage. Token keys are whatever the chain's
-// binding produced — a contract address for EVM and Tron, a mint for Solana.
+// its history adapters. Token keys are whatever the chain's binding produced:
+// a contract address for EVM and Tron, a mint for Solana.
 type Snapshot struct {
 	Revision int64
 	Native   Asset
 	Tokens   map[string]Asset
-	// Excluded names every allowlisted asset a quarantined standard kept out of
-	// Tokens, ordered as the manifest is. It is a RETURN VALUE rather than a log
-	// line so a caller cannot mistake a quarantined asset for one the revision
-	// never contained: the two states are indistinguishable from Tokens alone,
-	// and only one of them means money the decoder will not see.
+	// Excluded names every allowlisted asset a quarantined standard kept out
+	// of Tokens; from Tokens alone it is indistinguishable from an asset the
+	// revision never contained.
 	Excluded []ExcludedAsset
 }
 
-// ExcludedAsset is one allowlisted asset the snapshot deliberately does not
-// decode.
+// ExcludedAsset is one allowlisted asset the snapshot does not decode.
 type ExcludedAsset struct {
 	ChainAssetID uuid.UUID
 	AssetKey     string
@@ -58,22 +50,15 @@ type ExcludedAsset struct {
 	Reason       string
 }
 
-// TokenBinding teaches the loader one token standard. Key validates the stored
-// identity against the chain's canonical form and returns the map key the
-// chain's decoder expects; returning an error fails the whole snapshot, because
-// an asset that cannot be keyed must never be silently omitted from parsing.
-//
-// A binding either decodes its standard or quarantines it, never both. A
-// quarantine binding carries no Key and an ExcludeReason instead: its assets are
-// kept out of Tokens and listed in Snapshot.Excluded, and the REST of the
-// revision still loads. Without one, a single asset of an unhandled standard
-// refuses the whole snapshot, which takes the chain's entire runtime down rather
-// than the one asset.
+// TokenBinding teaches the loader one token standard. Key validates the
+// stored identity and returns the decoder's map key; an error fails the whole
+// snapshot, because an asset that cannot be keyed must never be silently
+// omitted. A binding with an ExcludeReason instead of a Key quarantines its
+// standard into Snapshot.Excluded while the rest of the revision still loads.
 type TokenBinding struct {
 	Standard models.AssetStandard
 	Key      func(identity json.RawMessage, assetKey string) (string, error)
-	// ExcludeReason is why this standard is not decoded. Recorded on every
-	// excluded asset, so the exclusion is answerable rather than inferred.
+	// ExcludeReason is why this standard is not decoded.
 	ExcludeReason string
 }
 
@@ -93,12 +78,9 @@ type revisionRow struct {
 	AssetCount int
 }
 
-// Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows. An UNKNOWN standard still
-// fails closed instead of being silently omitted from live parsing; a standard
-// the chain has deliberately quarantined is excluded from the snapshot and named
-// in Excluded, which is the difference between losing one asset and losing the
-// chain.
+// Load selects the newest activated revision and validates every manifest
+// entry against its chain_assets row. An unknown standard fails closed; a
+// quarantined one is named in Excluded.
 func Load(
 	ctx context.Context,
 	db *gorm.DB,
@@ -113,9 +95,7 @@ func Load(
 		if !binding.Standard.Valid() || binding.Standard == models.AssetStandardNative {
 			return Snapshot{}, errors.New("runtime asset token binding is invalid")
 		}
-		// Exactly one of the two. A binding with both would leave which of them
-		// applied up to this loop's order, and a binding with neither would drop
-		// its standard's assets with no reason recorded.
+		// Exactly one of Key and ExcludeReason.
 		if (binding.Key == nil) == (strings.TrimSpace(binding.ExcludeReason) == "") {
 			return Snapshot{}, errors.New("runtime asset token binding is invalid")
 		}
@@ -173,10 +153,8 @@ func Load(
 		if !exists || !manifestMatchesAsset(entry, row) {
 			return Snapshot{}, fmt.Errorf("runtime manifest differs from immutable asset %s", entry.AssetID)
 		}
-		// Before any check on the row's own contents. A quarantined standard is
-		// excluded whatever its decimals or amount model say, because the point
-		// of the quarantine is that this one asset cannot refuse the revision the
-		// rest of the chain runs on.
+		// Before any check on the row's contents: a quarantined asset must not
+		// be able to refuse the revision the rest of the chain runs on.
 		if quarantine, bound := byStandard[row.Standard]; bound && quarantine.Key == nil {
 			snapshot.Excluded = append(snapshot.Excluded, ExcludedAsset{
 				ChainAssetID: row.ID, AssetKey: row.AssetKey,
@@ -242,8 +220,6 @@ func decodeManifest(raw []byte, expectedCount int) ([]manifestEntry, error) {
 			return nil, fmt.Errorf("runtime allowlist entry %d is incomplete", index)
 		}
 	}
-	// Deterministic ordering makes validation and callers independent of JSON
-	// array construction order while preserving duplicate detection.
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].AssetKey != entries[j].AssetKey {
 			return entries[i].AssetKey < entries[j].AssetKey
@@ -282,8 +258,7 @@ func jsonEqual(left, right []byte) bool {
 	return reflect.DeepEqual(l, r)
 }
 
-// DecodeIdentity strictly decodes a stored asset identity. A trailing or
-// unknown field means the row is not the canonical form a binding expects.
+// DecodeIdentity strictly decodes a stored asset identity.
 func DecodeIdentity(raw json.RawMessage, target any) error {
 	return decodeObject(raw, target)
 }

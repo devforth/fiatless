@@ -16,9 +16,8 @@ import (
 
 var ErrCheckpointUnavailable = errors.New("scanner health checkpoint is unavailable")
 
-// Result describes durable writes made by one watchdog pass. Stale is true
-// when the selected checkpoint required failure projection, including when the
-// checkpoint had already been marked stale by a scanner failure.
+// Result describes durable writes made by one watchdog pass; Stale is true
+// when the checkpoint required failure projection.
 type Result struct {
 	Stale             bool
 	CheckpointWrites  int64
@@ -50,9 +49,7 @@ func NewWatchdog(db *gorm.DB, blockchainID uuid.UUID, stream string, staleAfter 
 	if staleAfter <= 0 {
 		return nil, errors.New("checkpoint health watchdog requires a positive stale interval")
 	}
-	// PostgreSQL stores these timestamps with microsecond precision. Round a
-	// positive sub-microsecond duration up so the configured interval never
-	// becomes zero when passed to the database.
+	// A sub-microsecond interval must not become zero in the database.
 	staleAfterMicros := (staleAfter-1)/time.Microsecond + 1
 	return &Watchdog{
 		db:               db,
@@ -67,10 +64,8 @@ type checkpointSnapshot struct {
 	ShouldMarkStale bool      `gorm:"column:should_mark_stale"`
 }
 
-// RunOnce evaluates health using PostgreSQL's wall clock and atomically
-// projects a failure into unresolved transaction snapshots. The checkpoint is
-// locked before either write so a successful scanner commit cannot interleave
-// with the stale decision.
+// RunOnce evaluates health on PostgreSQL's clock and projects a failure into
+// unresolved transaction snapshots under the checkpoint lock.
 func (w *Watchdog) RunOnce(ctx context.Context) (Result, error) {
 	if w == nil || w.db == nil || ctx == nil {
 		return Result{}, errors.New("invalid checkpoint health watchdog request")

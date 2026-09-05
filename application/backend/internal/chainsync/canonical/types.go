@@ -1,6 +1,6 @@
 // Package canonical transactionally persists source-neutral chain events and
-// signed exact effects. Inputs intentionally contain no wallet or project IDs:
-// controlled ownership is derived from network-scoped database state.
+// signed exact effects. Inputs carry no wallet or project IDs; ownership is
+// derived from database state.
 package canonical
 
 import (

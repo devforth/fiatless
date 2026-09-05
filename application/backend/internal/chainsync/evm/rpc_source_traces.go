@@ -15,8 +15,7 @@ import (
 
 // InternalTransfer is one native value transfer made by a CALL below the
 // transaction's root call, as the node's own trace reports it. TracePath is
-// the call's position in the call tree ("3", "2_0_4_0"): the same numbering
-// the historical trace stream uses, so both name one event.
+// the call's position in the call tree ("3", "2_0_4_0").
 type InternalTransfer struct {
 	TracePath   string
 	From        string
@@ -65,12 +64,10 @@ type parityTrace struct {
 }
 
 // blockInternalTransfers returns, per transaction, the internal transfers of
-// the block's successful transactions, or nil when the node cannot trace.
-//
-// The first block read probes debug_traceBlockByNumber, then trace_block; a
-// node with neither is logged once and read without traces from then on.
-// Once a method has answered, its later failures are errors: dropping traces
-// on a bad day would credit a deposit or not depending on latency.
+// the block's successful transactions, or nil when the node cannot trace. The
+// first block read probes debug_traceBlockByNumber, then trace_block; once a
+// method has answered, its later failures are errors, or a deposit would be
+// credited or not depending on latency.
 func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
 ) ([][]InternalTransfer, error) {
@@ -246,9 +243,7 @@ func undone(address []uint64, errored [][]uint64) bool {
 
 // callTransfer keeps a frame only when value actually moved between two
 // accounts: a CALL that did not revert (nor any ancestor), with a positive
-// value, to another address. A contract calling itself with value moves
-// nothing (Polygon 93117280 and Ethereum 25894910 both carry such frames),
-// and a value under a reverted ancestor was undone.
+// value, to another address. A contract calling itself moves nothing.
 //
 // ponytail: SELFDESTRUCT/suicide beneficiaries and CREATE endowments are not
 // transfers here; add a frame type when a deposit wallet receives one.

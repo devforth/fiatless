@@ -1,11 +1,7 @@
 // Package runtime is Solana's canonical ingestion: the shared runtime in
-// chainsync/runtime over a Solana RPC node.
-//
-// The scanner timings are nothing like the other chains' because Solana
-// positions are SLOTS: one arrives every ~400ms whether or not its leader
-// produced anything, so this lane must consume ~2.5 positions per second just
-// to hold station, and one delivery per position is the shared scanner's
-// contract.
+// chainsync/runtime over a Solana RPC node. Positions are slots, one every
+// ~400ms whether or not a block was produced, so the lane must consume ~2.5
+// positions per second just to hold station.
 package runtime
 
 import (
@@ -25,8 +21,7 @@ import (
 )
 
 // Solana's CAIP-2 references are the first 32 characters of each cluster's
-// genesis hash (CAIP-30), truncated to the 32-character reference limit the
-// provisioning seeder's database CHECK mirrors.
+// genesis hash (CAIP-30).
 const (
 	MainnetReference = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
 	DevnetReference  = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
@@ -34,42 +29,30 @@ const (
 
 	// Namespace is Solana's CAIP-2 namespace.
 	Namespace = "solana"
-	// NativeDecimals is SOL's scale: 1 SOL is 1_000_000_000 lamports. The
-	// decoder pins the same constant and refuses any other value, so a
-	// misprovisioned network fails at startup instead of crediting 1000x.
+	// NativeDecimals is SOL's scale: 1 SOL is 1_000_000_000 lamports.
 	NativeDecimals = 9
 
 	provider = "solana-rpc"
 )
 
-// Config is the deployment-owned part of this runtime: the switch and the
-// finality policy. The schedule is fixed in shared().
+// Config is the deployment-owned part of this runtime; the schedule is fixed
+// in shared().
 type Config struct {
-	// Enabled gates the whole runtime. Default ON: the composition root
-	// refuses a deployment that turns it off (see requireCanonical).
+	// Enabled gates the whole runtime; the composition root refuses false.
 	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease. The composition root
-	// supplies it; it is not an environment knob.
+	// Owner identifies this replica in the scanner lease.
 	Owner string
-	// One is the honest value. The source reads at the `finalized` commitment,
-	// and rolling back a rooted slot is a consensus failure no confirmation
-	// count survives, so N more slots would buy no safety and cost ~400ms
-	// each. One means "the scanner has durably processed the transaction's
-	// own slot".
+	// One: the source reads at the `finalized` commitment, and rolling back a
+	// rooted slot is a consensus failure no confirmation count survives.
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=1"`
-	// Reading at finalized, any fork at all is already an incident, so this
-	// is small on purpose: a deep rewind would be reversing money the cluster
-	// said was rooted, which needs a human.
+	// Small: at finalized any fork is already an incident that needs a human.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
 }
 
-// shared fixes the schedule. The scanner poll is the delay between drains,
-// not between slots: a drain consumes a whole backlog per invocation, and each
-// step is one slot at ~150ms against a real provider, so at 25 steps a cycle
-// the lane would run under twice real time and never work off an outage --
-// 250 makes the drain timeout the binding constraint instead. Solana packs far
-// more transactions into a slot than any other chain here, so the confirmation
-// budget is correspondingly larger.
+// shared fixes the schedule. A drain step is one slot at ~150ms, so 25 steps a
+// cycle would never work off an outage; 250 makes the drain timeout the
+// binding constraint. A slot holds far more transactions than another chain's
+// block, hence the larger confirmation budget.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
@@ -82,11 +65,8 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-// NodeRPC is the scanner's read methods plus the one startup-only question the
-// scanner never asks. getGenesisHash is deliberately NOT on solana.RPC, so the
-// Source's fakes need not implement it; requiring the pair here is compile-time
-// proof that no bundle can exist without the ability to prove which cluster
-// its node is on.
+// NodeRPC is the scanner's read methods plus getGenesisHash, the startup-only
+// question that proves which cluster the node is on.
 type NodeRPC interface {
 	solana.RPC
 	GetGenesisHash(ctx context.Context) (solanago.Hash, error)
@@ -101,10 +81,8 @@ type (
 
 var (
 	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node serves a different Solana cluster than
-	// this runtime is configured for. Nothing downstream can detect that:
-	// devnet slots ingested under a mainnet identity produce deposits that
-	// look exactly like real ones.
+	// ErrNetworkMismatch means the node serves a different cluster; devnet
+	// slots ingested under a mainnet identity look exactly like real deposits.
 	ErrNetworkMismatch = errors.New("Solana node serves a different cluster")
 )
 
@@ -116,10 +94,8 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Solana runtime requires a database and a node RPC")
 	}
-	// The zero config leaves the source at the `finalized` commitment.
-	// Commitment is not a knob because lowering it to `confirmed` would
-	// silently weaken every deposit while the policy above still said one
-	// confirmation was enough.
+	// The zero config reads at `finalized`; commitment is not a knob because
+	// RequiredConfirmations=1 is only honest at that commitment.
 	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana source: %w", err)
@@ -153,9 +129,8 @@ func loadAssets(
 	return chainruntime.Assets[solana.Observation]{Revision: snapshot.Revision, Decoder: decoder}, nil
 }
 
-// verifyGenesis refuses a node that is not serving this runtime's cluster. The
-// CAIP-2 reference IS the first 32 characters of the base58 genesis hash, so
-// the node proves its own identity in one call with no lookup table to drift.
+// verifyGenesis refuses a node whose genesis hash does not start with this
+// runtime's CAIP-2 reference.
 func verifyGenesis(ctx context.Context, rpc NodeRPC, reference string) error {
 	hash, err := rpc.GetGenesisHash(ctx)
 	if err != nil {

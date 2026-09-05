@@ -1,17 +1,9 @@
 // Package scan owns the chain-neutral canonical live-ingestion lane: the
 // lease, the cursor, reorg detection and rewind, the spend fence, and the
-// atomic checkpoint advance.
-//
-// None of that is EVM-specific. A chain supplies exactly two things — a Source
-// that reads its node and a Decoder that turns one node observation into the
-// canonical envelope below — and gets the whole durable ingestion contract.
-// The observation type stays chain-owned, which is why Source, Decoder and
-// Scanner are parameterised over it: an EVM receipt log and a Bitcoin output
-// have nothing in common, and pretending otherwise would push chain detail into
-// the shared machinery.
-//
-// Historical indexers deliberately cannot implement Source: they do not expose
-// a continuously verified head and complete block contents.
+// atomic checkpoint advance. A chain supplies a Source that reads its node and
+// a Decoder that turns one observation into the canonical envelope; the
+// observation type stays chain-owned. A historical indexer cannot implement
+// Source: it has no continuously verified head.
 package scan
 
 import (
@@ -31,16 +23,15 @@ import (
 
 var emptyMetadata = json.RawMessage(`{}`)
 
-// Head is a hash-bound node position. Persist both fields together; a height
-// without its hash cannot be used for reorg detection.
+// Head is a hash-bound node position; a height without its hash cannot be
+// used for reorg detection.
 type Head struct {
 	Position uint64
 	Hash     string
 }
 
-// Heads is one node observation. Safe and Finalized remain nil when the node
-// does not implement the corresponding standard tags and they are not required
-// by configuration.
+// Heads is one node observation. Safe and Finalized are nil when the node has
+// no such tag and configuration does not require one.
 type Heads struct {
 	Observed   Head
 	Safe       *Head
@@ -49,8 +40,7 @@ type Heads struct {
 }
 
 // BlockHeader is the contents-free block identity used for checkpoint
-// provisioning and reorg ancestry walks. Those paths must not fetch every
-// transaction's contents merely to compare a block hash.
+// provisioning and reorg ancestry walks.
 type BlockHeader struct {
 	Position   uint64
 	Hash       string
@@ -58,9 +48,8 @@ type BlockHeader struct {
 	BlockTime  time.Time
 }
 
-// BlockEnvelope is a complete node observation for one block. A scanner may
-// advance its checkpoint only after every observation has been decoded and the
-// envelope has committed atomically with the checkpoint.
+// BlockEnvelope is a complete node observation for one block; the checkpoint
+// advances only after every observation has committed with it.
 type BlockEnvelope[O any] struct {
 	Position     uint64
 	Hash         string
@@ -69,9 +58,7 @@ type BlockEnvelope[O any] struct {
 	Observations []O
 }
 
-// Header is the envelope's block identity without its contents. Block-row
-// persistence needs only this, which is what keeps that path free of the
-// chain-specific observation type.
+// Header is the envelope's block identity without its contents.
 func (e BlockEnvelope[O]) Header() BlockHeader {
 	return BlockHeader{
 		Position: e.Position, Hash: e.Hash,
@@ -94,9 +81,8 @@ type DecodedTransaction struct {
 	Events           []Event
 }
 
-// Event is a source- and network-independent canonical event. Blockchain,
-// source, finality, allowlist revision, and block-row identity are persistence
-// concerns and intentionally are not part of this pure output.
+// Event is a source- and network-independent canonical event; blockchain,
+// source, finality, revision and block identity are persistence concerns.
 type Event struct {
 	EventKey        string
 	TxID            string
@@ -119,8 +105,8 @@ type Effect struct {
 }
 
 // CanonicalTransaction maps a pure decoder output into the shared write
-// contract. observationPrefix identifies the concrete node/provider record;
-// canonical monetary identity remains EventKey and is source-independent.
+// contract. observationPrefix identifies the node/provider record; canonical
+// monetary identity remains EventKey.
 func CanonicalTransaction(
 	decoded DecodedTransaction,
 	blockID *uuid.UUID,
@@ -134,11 +120,8 @@ func CanonicalTransaction(
 	if decoded.BlockNumber > math.MaxInt64 || decoded.TransactionIndex > math.MaxInt64 {
 		return canonical.Transaction{}, errors.New("decoded position exceeds persistence range")
 	}
-	// Pointers are shared with the decoder output rather than copied: a
-	// DecodedTransaction is built per delivery and read once, and the writer
-	// normalises what it persists. The event time is the one field copied,
-	// into UTC, so a batch never carries a location-bearing node time: events
-	// are compared structurally before the writer folds them.
+	// The event time is copied into UTC: events are compared structurally, so
+	// a batch must never carry a location-bearing node time.
 	if eventTime != nil {
 		utc := eventTime.UTC()
 		eventTime = &utc
@@ -191,9 +174,8 @@ func CanonicalTransaction(
 	return transaction, nil
 }
 
-// canonicalEventMetadata carries the contract identity of a token event. Both
-// fields are optional: a native transfer has neither, and every contract-event
-// chain the runtime targets reports both.
+// canonicalEventMetadata carries the contract identity of a token event; a
+// native transfer has neither field.
 func canonicalEventMetadata(event Event) (json.RawMessage, error) {
 	metadata := struct {
 		ContractAddress *string `json:"contract_address,omitempty"`
@@ -210,17 +192,8 @@ func canonicalEventMetadata(event Event) (json.RawMessage, error) {
 }
 
 // stringPointer maps a decoder's plain string onto a nullable column, treating
-// the empty string as ABSENT rather than as a value.
-//
-// This matters for chains with no single sender. chain_transactions.sender_address
-// is nullable but CHECK-constrained to `IS NULL OR btrim(...) <> ”`, so a
-// pointer to "" is refused outright. A Bitcoin transaction has N inputs and no
-// sender at all; before this it could not say so, because DecodedTransaction
-// carries SenderAddress as a plain string and every value became a non-nil
-// pointer.
-//
-// This is a no-op for the account-model decoders: an empty sender would already
-// have been refused by that CHECK, so none of them can be emitting one.
+// "" as absent: chain_transactions.sender_address refuses an empty string but
+// accepts NULL, which is how a Bitcoin transaction says it has no sender.
 func stringPointer(value string) *string {
 	if strings.TrimSpace(value) == "" {
 		return nil

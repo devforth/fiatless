@@ -26,43 +26,31 @@ const (
 
 	// Namespace is XRPL's CAIP-2 namespace.
 	Namespace = "xrpl"
-	// NativeDecimals is XRP's scale, defined once next to the decoder's own
-	// fixed drops scale so the two cannot drift apart.
+	// NativeDecimals is XRP's scale.
 	NativeDecimals = runtimeassets.NativeDecimals
 
 	provider = "xrpl-jsonrpc"
 )
 
-// RequiredConfirmations and MaxReorgDepth are constants rather than knobs
-// because on XRPL neither is a tuning decision. A validated ledger is final
-// the moment it is committed: one confirmation is exactly that, and more would
-// only delay every deposit by multiples of four seconds. MaxReorgDepth is a
-// tripwire, not a window: a validated ledger cannot be replaced, so the scanner
-// reaching its reorg path at all means a node served a forked history or the
-// wrong network. 1 is the floor scan.Config accepts, so anything divergent
-// beyond a single ledger halts the lane with reorg_depth_exceeded — and,
-// through migration 31, stops admitting withdrawals — instead of quietly
-// rewriting "final" ledgers.
+// RequiredConfirmations and MaxReorgDepth are constants: a validated ledger
+// is final the moment it is committed, and a rewind deeper than one ledger
+// means a node served a forked history or the wrong network, which halts the
+// lane with reorg_depth_exceeded rather than rewriting "final" ledgers.
 const (
 	RequiredConfirmations = int64(1)
 	MaxReorgDepth         = uint64(1)
 )
 
-// Config is the deployment-owned part of this runtime: the switch. Finality is
-// the constants above and the schedule is fixed in shared().
+// Config is the deployment-owned part of this runtime; the schedule is fixed
+// in shared().
 type Config struct {
-	// Enabled gates the whole runtime. Default ON: the composition root
-	// refuses a deployment that turns it off (see requireCanonical).
+	// Enabled gates the whole runtime; the composition root refuses false.
 	Enabled bool `env:"XRPL_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease. The composition root
-	// supplies it; it is not an environment knob.
+	// Owner identifies this replica in the scanner lease.
 	Owner string
 }
 
-// shared fixes the schedule. The scanner poll tracks the ~4 second ledger
-// close interval -- polling faster only burns the node's rate limit on ledgers
-// that have not closed -- and the stale threshold is roughly thirty missed
-// ledgers: squarely "this node stopped answering".
+// shared fixes the schedule around the ~4 second ledger close interval.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: MaxReorgDepth,
@@ -77,10 +65,7 @@ func (c Config) shared() chainruntime.Config {
 
 type (
 	// Network is the single XRPL network this runtime serves. Issued
-	// currencies are ADMITTED against an operator-approved issuer, and the
-	// runtime picks them up from the activated allowlist revision; one the
-	// decoder cannot key fails startup loudly rather than ingesting ledgers
-	// with an asset's movements missing.
+	// currencies are admitted, not provisioned here.
 	Network = chainruntime.Network
 	Bundle  = chainruntime.Bundle[chainxrpl.Observation]
 )
@@ -91,11 +76,9 @@ var (
 	ErrNetworkMismatch = errors.New("XRPL node serves a different network")
 )
 
-// New composes the runtime. It returns (nil, nil) when the runtime is disabled.
-//
-// node carries the rippled JSON-RPC endpoint and the deployment's rate-limited
-// HTTP client: the XRPL Source speaks JSON-RPC itself, so unlike the other
-// chains there is no node adapter interface in between.
+// New composes the runtime. It returns (nil, nil) when the runtime is
+// disabled. The XRPL Source speaks JSON-RPC itself, so node is its config
+// rather than an adapter interface.
 func New(
 	db *gorm.DB, node chainxrpl.SourceConfig, network Network, config Config,
 ) (*Bundle, error) {
@@ -123,9 +106,7 @@ func New(
 	}, network, config.shared())
 }
 
-// loadAssets builds the decoder from the SAME loader and the same Decoder()
-// the bounded-history adapter uses, so live ingestion and backfill parse
-// identically by construction.
+// loadAssets builds the decoder from the same loader the history adapter uses.
 func loadAssets(
 	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID,
 ) (chainruntime.Assets[chainxrpl.Observation], error) {
@@ -141,13 +122,9 @@ func loadAssets(
 	return chainruntime.Assets[chainxrpl.Observation]{Revision: snapshot.Revision, Decoder: decoder}, nil
 }
 
-// verifyNetwork refuses a node that is not serving this runtime's network.
-// Genesis cannot answer this on XRPL — mainnet's history below ledger 32570
-// was lost — so server_info's network_id is the only signal, and it reports
-// exactly the ordinals this package uses as references. A node that cannot
-// name its network is refused rather than assumed: see
-// chainxrpl.ErrNetworkIDUnavailable for why silence would otherwise read as
-// Mainnet.
+// verifyNetwork refuses a node whose server_info network_id is not this
+// runtime's reference; a node that cannot name its network is refused rather
+// than assumed (see chainxrpl.ErrNetworkIDUnavailable).
 func verifyNetwork(ctx context.Context, source *chainxrpl.Source, reference string) error {
 	id, err := source.NetworkID(ctx)
 	if err != nil {

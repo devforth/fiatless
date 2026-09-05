@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	// Response bodies are read only far enough to drain the connection; they are
-	// never stored or logged.
+	// Response bodies are drained, never stored or logged.
 	maxDrainedResponse = 4 << 10
 
 	fanOutBatchSize = 100
@@ -25,9 +24,7 @@ const (
 
 var ErrInvalidWorker = errors.New("invalid webhook worker")
 
-// Envelope is the JSON body an integrator receives. It carries safe event
-// identity only: no signer material, no signed transaction bytes, no internal
-// lease or attempt state.
+// Envelope is the JSON body an integrator receives: safe event identity only.
 type Envelope struct {
 	ID            uuid.UUID       `json:"id"`
 	Type          string          `json:"type"`
@@ -38,8 +35,8 @@ type Envelope struct {
 	Data          json.RawMessage `json:"data"`
 }
 
-// Worker delivers one webhook per invocation. It is safe to run on several
-// replicas: every attempt is leased and fenced in the database.
+// Worker delivers one webhook per invocation; every attempt is leased and
+// fenced in the database, so replicas are safe.
 type Worker struct {
 	store   *Store
 	signer  *Signer
@@ -70,8 +67,7 @@ func NewWorker(
 		config.RequestTimeout >= config.LeaseDuration {
 		return nil, ErrInvalidWorker
 	}
-	// Two replicas must never share a lease owner, so an unset owner becomes a
-	// per-process identity rather than a shared constant.
+	// Two replicas must never share a lease owner.
 	owner := strings.TrimSpace(config.Owner)
 	if owner == "" {
 		hostname, err := os.Hostname()
@@ -110,8 +106,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 
 	body, err := envelopeBody(*claim)
 	if err != nil {
-		// A malformed stored payload can never be delivered; burn the attempt
-		// rather than retrying an impossible request forever.
+		// A malformed stored payload can never be delivered.
 		return w.store.MarkAttemptFailed(ctx, *claim, 0, "envelope_encode_failed")
 	}
 
@@ -130,13 +125,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	case statusCode >= 200 && statusCode < 300:
 		return w.store.MarkDelivered(ctx, *claim, statusCode)
 	case statusCode == http.StatusGone:
-		// The endpoint states it is permanently gone; stop wasting attempts.
-		//
-		// This previously passed claim.MaxAttempts where the STATUS CODE
-		// belongs — out of the 100–599 range, so nothing was recorded — while
-		// the terminal decision kept reading the attempt count, so the first
-		// 410 was retried despite the comment above. Dead-lettering has to be
-		// an explicit store operation, not a smuggled argument.
+		// The endpoint states it is permanently gone.
 		return w.store.MarkPermanentlyFailed(ctx, *claim, statusCode, "endpoint_gone")
 	default:
 		return w.store.MarkAttemptFailed(ctx, *claim, statusCode, "endpoint_rejected")

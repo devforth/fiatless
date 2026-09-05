@@ -43,25 +43,21 @@ const (
 
 var emptyMetadata = json.RawMessage(`{}`)
 
-// Client is the historical Etherscan capability used by the adapter. It
-// enumerates candidate transactions and nothing else: the proxy endpoints are
-// deliberately absent, because a provider confirming its own account rows
-// through its own proxy module proves nothing about the chain.
+// Client is the historical Etherscan capability used by the adapter: it
+// enumerates candidate transactions and nothing else.
 type Client interface {
 	ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
 	ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error)
 }
 
-// CanonicalSource is the node capability every written value comes from.
-// *chainevm.RPCSource satisfies it, which is the point: the live scanner reads
-// the same transactions through the same type.
+// CanonicalSource is the node capability every written value comes from;
+// *chainevm.RPCSource satisfies it.
 type CanonicalSource interface {
 	TransactionByHash(context.Context, string) (chainevm.CanonicalTransactionEvidence, error)
 }
 
 // AssetSnapshot is loaded from history_backfill_job_assets for every
-// delivery. Implementations must return only the immutable rows owned by the
-// job and the exact revision captured at activation.
+// delivery: the immutable rows the job froze at activation.
 type AssetSnapshot struct {
 	Revision int64
 	Native   *chainevm.Asset
@@ -108,9 +104,7 @@ type Adapter struct {
 	now      func() time.Time
 }
 
-// NewAdapters returns the exact registry capabilities for one network. The
-// canonical node is not optional: an adapter without one has no way to prove
-// anything the indexer said, so there is no constructor that omits it.
+// NewAdapters returns the exact registry capabilities for one network.
 func NewAdapters(
 	blockchainID uuid.UUID,
 	chainID int64,
@@ -128,8 +122,8 @@ func NewAdapters(
 	if err != nil {
 		return nil, err
 	}
-	// No internal-transfer stream: a trace has no receipt and no log, so an
-	// indexer-claimed one could credit a wallet that never received anything.
+	// No internal-transfer stream: an indexer-claimed trace has no receipt or
+	// log to prove it.
 	streams := []string{StreamTxList, StreamTokenTx}
 	adapters := make([]historybackfill.Adapter, 0, len(streams))
 	for _, stream := range streams {
@@ -206,9 +200,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_conflicting_observation", err)
 	}
-	// A short page is a provider assertion that this query has been exhausted.
-	// Never advance past that assertion until an explicitly configured verifier
-	// proves coverage through the immutable live-scanner boundary.
+	// A short page is only the provider's assertion of exhaustion.
 	if rowCount < a.config.PageSize {
 		if err := a.verifyTerminal(ctx, job, boundary); err != nil {
 			return historybackfill.Page{}, err

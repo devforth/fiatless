@@ -16,27 +16,23 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// PageWriter validates and persists an adapter-owned payload. It runs inside
-// the same PostgreSQL transaction that advances the opaque history cursor, so
-// a crash can expose neither partial canonical records nor cursor-only
-// progress. Implementations must be idempotent by canonical event/effect key.
+// PageWriter validates and persists an adapter-owned payload inside the
+// transaction that advances the cursor. Implementations must be idempotent by
+// canonical event/effect key.
 type PageWriter interface {
 	WriteHistoryPage(context.Context, *gorm.DB, Job, Page) error
 }
 
-// PageRollbackHandler is an optional post-rollback extension for durable
-// evidence that must outlive a failed page transaction (for example a
-// canonical content conflict). The handler runs only after payload and cursor
-// mutations have rolled back and must recognize/ignore unrelated causes.
+// PageRollbackHandler is an optional post-rollback hook for evidence that must
+// outlive a failed page transaction (a canonical content conflict). It must
+// ignore unrelated causes.
 type PageRollbackHandler interface {
 	HandleHistoryPageRollback(context.Context, Job, Page, error) error
 }
 
-// pageRollbackHandlerError preserves errors.Is/errors.As access to both the
-// rolled-back commit cause and the evidence persistence failure while keeping
-// the returned text bounded. The worker treats this wrapper as retryable: a
-// deterministic conflict must not become terminal until its evidence is
-// durable.
+// pageRollbackHandlerError wraps both the commit cause and the evidence
+// failure. The worker treats it as retryable: a deterministic conflict must
+// not become terminal until its evidence is durable.
 type pageRollbackHandlerError struct {
 	commitErr  error
 	handlerErr error
@@ -332,17 +328,10 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			return err
 		}
 
-		// Serialize the wallet's streams against each other before asking whether
-		// they are all finished. Two streams completing at once would otherwise
-		// each take a snapshot in which the other is still running, both decide
-		// the wallet is unfinished, and leave it at 'running' with no work left to
-		// do and nothing reporting it — the same permanent invisibility a wrong
-		// count produces, arrived at by a race.
-		//
-		// Taken AFTER this job's own row, which is the order every other writer
-		// here uses (Claim, Retry, terminalFailure, FinalizeExhausted all move the
-		// job then the wallet). Locking the wallet first would invert that against
-		// them.
+		// Serialize the wallet's streams before asking whether all are finished:
+		// two completing at once would each see the other still running and
+		// leave the wallet at 'running' forever. Locked AFTER the job row, the
+		// order every other writer here uses.
 		var lockedWallet int
 		if err := tx.Raw(`
 			SELECT 1 FROM deposit_wallets WHERE id = ? FOR UPDATE
@@ -359,27 +348,13 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		}
 		if remaining != 0 {
 			if live != 0 {
-				// Ordinary: a sibling stream is still working. It will ask this
-				// same question when it finishes.
+				// A sibling stream is still working and will ask again when done.
 				return nil
 			}
-			// Every unfinished stream's newest generation is terminal, so no
-			// completion can ever fire and no job is claimable. Left at 'running'
-			// the wallet is unreachable by every path: the enrollment task only
-			// selects 'pending' wallets, so the failed stream never gets its next
-			// generation, and ResumeWalletHistory refuses anything but 'failed'.
-			// Six consolidation queries require 'completed', so the wallet's
-			// deposits would be permanently unsweepable with nothing reporting it.
-			//
-			// The reachable sequence is ordinary rather than adversarial: a stream
-			// fails, an operator resumes, and a SIBLING job queued since the
-			// original enrollment is claimed before the enrollment task next runs
-			// — which moves the wallet out of 'pending' and closes the window the
-			// repair depends on.
-			//
-			// 'failed' is the truthful answer: a stream's latest word IS a
-			// failure. It is also the operable one, because it is the only status
-			// the resume command accepts.
+			// Every unfinished stream is terminal, so nothing will ever move this
+			// wallet again: left at 'running' it is unreachable by enrollment
+			// (which selects 'pending') and by ResumeWalletHistory (which accepts
+			// only 'failed'). 'failed' is both truthful and operable.
 			return failWalletForUnrepairedStream(tx, job, now)
 		}
 		result = tx.Exec(`
@@ -403,36 +378,12 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 }
 
 // unsynchronizedStreams counts the wallet's streams whose NEWEST generation is
-// not 'completed'. Zero is the only state in which the wallet has actually been
-// read end to end, and it is what Complete requires before it writes the flag
-// six consolidation queries treat as permanent truth.
-//
-// Neither simpler question works, and they fail in opposite directions:
-//
-//   - "no job is unfinished" (status <> 'completed' over every row) counts the
-//     terminal failed generations a resume deliberately leaves behind as
-//     evidence. A wallet whose failure an operator repaired through
-//     `fiatless history-resume` then imports its whole history at generation 2
-//     and STILL never reaches 'completed', because generation 1 is still
-//     'failed' and always will be — terminal jobs are immutable by trigger. The
-//     wallet is silently unsweepable forever, which is the exact shape the
-//     resume path exists to remove.
-//   - "no job can still make progress" (excluding failed/dead/cancelled) marks
-//     the wallet synchronized while one of its streams is sitting in a terminal
-//     failure that nobody repaired. On a two-stream chain that means the token
-//     stream can fail permanently and the wallet is still published as fully
-//     read.
-//
-// The newest generation per (provider, stream) answers both: a repaired stream
-// is judged by its repair, and a stream whose latest word is a failure is not
-// finished. deposit_wallet_id is a canonical (job_protocol = 1) wallet, and
-// uq_history_backfill_job_generation makes (provider, stream, generation)
-// unique per wallet, so DISTINCT ON picks exactly one row per stream.
-// It returns both how many streams are unfinished and how many of those can
-// still make progress. The second number is what separates "wait for the
-// sibling" from "nothing will ever move this wallet again", and the terminal
-// set is migration-owned: ck_history_backfill_jobs_terminal names exactly
-// completed, failed, dead and cancelled.
+// not 'completed', and how many of those can still make progress. The newest
+// generation per (provider, stream) is the only question that works: counting
+// every row never completes a wallet a resume repaired (the failed generation
+// stays failed, terminal jobs being immutable), and excluding terminal rows
+// completes a wallet whose token stream failed unrepaired. The terminal set
+// matches ck_history_backfill_jobs_terminal.
 func unsynchronizedStreams(
 	tx *gorm.DB, depositWalletID uuid.UUID,
 ) (remaining, live int64, err error) {
@@ -648,27 +599,12 @@ func validateHistoryLease(job Job) error {
 	return nil
 }
 
-// failWalletForUnrepairedStream records the wallet's truthful terminal state
-// when a completing stream finds every sibling already terminal.
-//
-// It is deliberately NOT markDepositHistoryFailed, for two reasons a separate
-// verifier established against a real database:
-//
-//  1. THE EVIDENCE. Every other terminal transition appends its
-//     wallet.history_sync.failed outbox row in the same transaction —
-//     terminalFailure and FinalizeExhausted both do. This branch did not, so a
-//     wallet moved to 'failed' with nothing reporting it, which is the exact
-//     silent-state property this unit exists to remove.
-//
-//  2. THE CONCURRENT ORDERING. markDepositHistoryFailed errors when its UPDATE
-//     matches no row, which rolls the whole Complete transaction back. Two
-//     replicas may legally hold one wallet's two streams — Claim only requires
-//     the wallet at pending/running — so replica B can exhaust its stream and
-//     set the wallet 'failed' before replica A's stream completes. A's UPDATE
-//     then matches nothing, A's transaction rolls back, and A's job is left
-//     running with its page work discarded. Reaching the SAME terminal state by
-//     another route is not a conflict, so it is accepted here rather than
-//     treated as an error. Any OTHER status still is one.
+// failWalletForUnrepairedStream records the wallet's terminal state when a
+// completing stream finds every sibling already terminal. Unlike
+// markDepositHistoryFailed it appends the outbox evidence, and it accepts a
+// wallet another replica already moved to 'failed': two replicas may hold one
+// wallet's two streams, and rolling back here would discard this job's page
+// work.
 func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 	failure := normalizeFailure(&SafeError{
 		Code: "history_backfill_stream_unrepaired",
@@ -688,8 +624,7 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 			result.Error)
 	}
 	if result.RowsAffected == 0 {
-		// The wallet is already terminal. Only 'failed' is a benign explanation:
-		// another replica recorded the same truth first.
+		// Only 'failed' is benign: another replica recorded the same truth first.
 		var current string
 		if err := tx.Raw(
 			`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`,
@@ -702,7 +637,6 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 		}
 		return nil
 	}
-	// The transition and its evidence commit together, or neither does.
 	return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
 		"failed", now, map[string]any{"code": failure.Code})
 }

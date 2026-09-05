@@ -7,11 +7,8 @@ import (
 	"time"
 )
 
-// These defaults bound one scheduler invocation rather than overall catch-up.
-// They are the shipped schedule: nothing sets a ScheduleConfig field from the
-// environment, so app composition resolves the zero value exactly once before
-// constructing scanners, watchdogs, or scheduled tasks. A test may still set a
-// field to shorten a wait.
+// These defaults bound one scheduler invocation rather than overall catch-up;
+// nothing sets a ScheduleConfig field from the environment.
 const (
 	DefaultScannerPollInterval      = 10 * time.Second
 	DefaultScannerDrainTimeout      = 8 * time.Second
@@ -34,10 +31,9 @@ const (
 
 var ErrInvalidSchedule = errors.New("invalid EVM runtime schedule")
 
-// ScheduleConfig is the complete timing and work-budget contract shared by
-// one canonical EVM network's scanner, checkpoint watchdog, and confirmation
-// projector. A zero field requests the documented safe default. Negative
-// durations and counts are never interpreted as defaults.
+// ScheduleConfig is the timing and work-budget contract shared by one EVM
+// network's scanner, watchdog and confirmation projector. A zero field takes
+// the default; a negative one is refused.
 type ScheduleConfig struct {
 	ScannerPollInterval      time.Duration
 	ScannerDrainTimeout      time.Duration
@@ -56,9 +52,8 @@ type ScheduleConfig struct {
 	ConfirmationDrainMaxTransactions int
 }
 
-// ResolveSchedule applies defaults only to zero fields, then validates all
-// scheduler, lease, health, and bounded-drain relationships. The returned
-// value is safe to freeze into runtime composition.
+// ResolveSchedule applies defaults to zero fields, then validates the
+// scheduler, lease, health and drain relationships.
 func ResolveSchedule(config ScheduleConfig) (ScheduleConfig, error) {
 	applyScheduleDefaults(&config)
 

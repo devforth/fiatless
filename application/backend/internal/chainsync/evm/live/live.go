@@ -6,8 +6,5 @@ package live
 
 import "fiatless/internal/chainsync/scan"
 
-// ReorgFenceWaitTimeout is scan.ReorgFenceWaitTimeout: the upper bound for
-// persisting the scanner's pre-rewind spend fence while an authorized network
-// send drains. Outbound worker construction rejects broadcast budgets that do
-// not leave their persistence margin strictly inside it.
+// ReorgFenceWaitTimeout is scan.ReorgFenceWaitTimeout.
 const ReorgFenceWaitTimeout = scan.ReorgFenceWaitTimeout

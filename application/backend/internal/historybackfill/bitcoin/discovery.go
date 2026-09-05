@@ -16,23 +16,15 @@ import (
 	"fiatless/pkg/services/esplora"
 )
 
-// esploraPageSize is what /address/:addr/txs/chain returns per page. It is fixed
-// server-side and is not a tuning knob, which is why a SHORT page is the index's
-// own statement that a walk has reached the bottom of an address's history.
+// esploraPageSize is what /address/:addr/txs/chain returns per page, fixed
+// server-side; a short page is the index's own statement that the walk is done.
 const esploraPageSize = 25
 
-// addressStatsTimeout bounds the one call this type makes outside the shared
-// client. It is generous: the call happens once per job.
+// addressStatsTimeout bounds the calls this type makes outside the shared client.
 const addressStatsTimeout = 30 * time.Second
 
-// EsploraDiscovery answers the three questions the adapter asks of an address
-// index.
-//
-// Two of them are the shared pkg/services/esplora client's, reused verbatim so
-// there is one place that knows how this API pages and how it spells a
-// transaction id. The third — the address's confirmed transaction count, which
-// is what a terminal page is held to — is not on that client, so it is fetched
-// here against the same base URL.
+// EsploraDiscovery answers the adapter's questions of an address index, via
+// the shared pkg/services/esplora client where it can.
 type EsploraDiscovery struct {
 	client  *esplora.Client
 	baseURL string
@@ -76,19 +68,13 @@ func (d *EsploraDiscovery) Transactions(
 	page := DiscoveryPage{Transactions: make([]DiscoveredTransaction, 0, len(rows))}
 	for _, row := range rows {
 		page.Transactions = append(page.Transactions, DiscoveredTransaction{
-			// Verbatim. Esplora spells a transaction id as bare lowercase hex
-			// and rejects the 0x-prefixed form this deployment stores, so the
-			// resume point must go back out exactly as it came in.
+			// Verbatim: the resume point goes back out as it came in.
 			TxID:      strings.TrimSpace(row.TxID),
 			Height:    row.Status.BlockHeight,
 			Confirmed: row.Status.Confirmed,
 		})
 	}
-	// Judged on a SHORT page rather than on any total the index reports here:
-	// a short page is a statement about the rows actually returned, and being
-	// wrong in the "not exhausted yet" direction costs one more empty request,
-	// which the next call resolves. Being wrong the other way ends the walk
-	// early, which ConfirmedCount is what catches.
+	// A short page; ending the walk early is what ConfirmedCount catches.
 	page.Exhausted = len(rows) < esploraPageSize
 	return page, nil
 }
@@ -101,13 +87,8 @@ func (d *EsploraDiscovery) TipHeight(ctx context.Context) (int64, error) {
 	return d.client.TipHeight(ctx)
 }
 
-// addressStats is the subset of /address/:addr this lane reads.
-//
-// chain_stats counts CONFIRMED history only; mempool_stats is the unconfirmed
-// tail and is deliberately not decoded. Mixing them would inflate the count the
-// walk is held to by transactions the confirmed-history endpoint will never
-// serve, and the job would then fail as incomplete every time the address had
-// anything in flight.
+// addressStats is the subset of /address/:addr this lane reads: chain_stats
+// counts confirmed history only, which is all the walk can be held to.
 type addressStats struct {
 	ChainStats struct {
 		TxCount *int64 `json:"tx_count"`
@@ -124,8 +105,6 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 	if address == "" {
 		return 0, errors.New("Bitcoin history discovery requires an address")
 	}
-	// The address goes in the PATH, so it is escaped. A bech32 address is safe,
-	// but escaping is not conditional on the caller having sent one.
 	endpoint := d.baseURL + "/address/" + url.PathEscape(address)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -156,9 +135,7 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 		return 0, fmt.Errorf("esplora address stats: malformed response: %w", err)
 	}
 	if stats.ChainStats.TxCount == nil {
-		// A pointer, and this is why: a missing count decoding as 0 would be a
-		// walk held to no standard at all, silently. The whole completeness
-		// check would pass on any response shape.
+		// A pointer: a missing count decoding as 0 would hold the walk to nothing.
 		return 0, errors.New("esplora address stats: response carries no chain_stats.tx_count")
 	}
 	if *stats.ChainStats.TxCount < 0 {
@@ -168,20 +145,9 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 	return *stats.ChainStats.TxCount, nil
 }
 
-// BlockHashAt returns the block hash the INDEX has at one height.
-//
-// It is how this deployment finds out whether the address index it is asking
-// about a signet address is a signet index. The failure it exists to catch is
-// not exotic: NewEsploraDiscovery("") falls back to the public MAINNET
-// endpoint, so a signet deployment that forgets to set the Esplora URL asks
-// mainnet about a signet address, is told — correctly — that the address has no
-// history, and marks the wallet history_sync_status='completed'. Every coin the
-// address holds is then invisible, permanently, with no error anywhere and a
-// green status page.
-//
-// A bare 404 is not distinguished from any other missing block here: at a
-// height the node has already produced, an index that does not have it is not
-// an index this lane can use either way.
+// BlockHashAt returns the block hash the INDEX has at one height: an empty
+// base URL falls back to the public mainnet endpoint, which would answer a
+// signet address with an empty history and mark the wallet completed.
 func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (string, error) {
 	if d == nil || d.http == nil {
 		return "", errors.New("Bitcoin history discovery is not composed")
@@ -210,9 +176,7 @@ func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (strin
 			Err:  fmt.Errorf("esplora block hash: http %d", response.StatusCode),
 		}
 	}
-	// The endpoint answers with the bare hash as text. The bound is generous
-	// against a 64-character answer and is here so a proxy returning an HTML
-	// error page with a 200 cannot be read into memory.
+	// The endpoint answers with the bare hash as text.
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<10))
 	if err != nil {
 		return "", fmt.Errorf("esplora block hash: read response: %w", err)

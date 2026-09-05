@@ -1,6 +1,6 @@
 // Package runtime is Bitcoin's canonical ingestion: the shared runtime in
-// chainsync/runtime over Bitcoin Core, plus the one startup question no other
-// chain has to ask — can this node serve prevouts?
+// chainsync/runtime over Bitcoin Core, plus the startup question no other
+// chain asks: can this node serve prevouts?
 package runtime
 
 import (
@@ -19,9 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// Bitcoin's CAIP-2 references are the first 32 hex characters of each network's
-// genesis block hash (CAIP-2 bip122): a full hash exceeds the 32-character
-// reference limit that both the spec and the database CHECK enforce.
+// Bitcoin's CAIP-2 references are the first 32 hex characters of each
+// network's genesis block hash (bip122).
 const (
 	MainnetReference  = "000000000019d6689c085ae165831e93"
 	Testnet3Reference = "000000000933ea01ad0ee984209779ba"
@@ -33,45 +32,34 @@ const (
 	Namespace = "bip122"
 	// NativeDecimals is BTC's scale: 1 BTC is 10^8 satoshis.
 	NativeDecimals = 8
-	// Provider records which kind of node produced a checkpoint. Only Bitcoin
-	// Core can: verbosity 3 is what resolves an input's prevout.
+	// Provider records which kind of node produced a checkpoint.
 	Provider = "bitcoin-core"
 )
 
-// NodeRPC is everything this runtime needs from a Bitcoin node: the scanner's
-// read methods plus the startup-only capability report that proves the node
-// can serve prevouts. An unproven node mis-ingests silently.
+// NodeRPC is the scanner's read methods plus the startup-only capability
+// report that proves the node can serve prevouts.
 type NodeRPC interface {
 	bitcoin.RPC
 	bitcoin.ChainInfoRPC
 }
 
-// Config is the deployment-owned part of this runtime: the switch and the
-// finality policy. The schedule is fixed in shared().
+// Config is the deployment-owned part of this runtime; the schedule is fixed
+// in shared().
 type Config struct {
-	// Enabled gates the whole runtime. Default ON: the composition root
-	// refuses a deployment that turns it off (see requireCanonical).
+	// Enabled gates the whole runtime; the composition root refuses false.
 	Enabled bool `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease. The composition root
-	// supplies it; it is not an environment knob.
+	// Owner identifies this replica in the scanner lease.
 	Owner string
-	// Six is Bitcoin's conventional finality and the near-universal exchange
-	// deposit rule. Bitcoin has no solidity tag, so depth is the only finality.
+	// Six is Bitcoin's conventional finality; depth is the only finality it has.
 	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
-	// MaxReorgDepth must stay BELOW RequiredConfirmations, which New enforces:
-	// a rewind of d blocks reverses one that had d confirmations, and on
-	// Bitcoin a confirmed coin is already in the spendable set — possibly
-	// reserved, signed or spent — which no rewind can undo. Five is the deepest
-	// quiet self-repair under the default six; the deepest post-2013 mainnet
-	// reorg was four blocks.
+	// MaxReorgDepth must stay BELOW RequiredConfirmations (New enforces it): a
+	// confirmed coin is already in the spendable set, possibly reserved, signed
+	// or spent, which no rewind can undo.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
 }
 
-// shared fixes the schedule. A ten-minute block target makes a three-second
-// poll two hundred wasted round trips per block; confirmations only advance
-// when a block does, so polling faster than the block target buys nothing; and
-// a verbosity-3 mainnet block is tens of megabytes, so ten drain steps is a
-// catch-up budget, not a steady-state one.
+// shared fixes the schedule around a ten-minute block target; a verbosity-3
+// mainnet block is tens of megabytes, so ten drain steps is a catch-up budget.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
@@ -93,10 +81,8 @@ type (
 
 var (
 	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node serves a different Bitcoin network than
-	// this runtime is configured for. Nothing downstream can detect that:
-	// signet blocks ingested under a mainnet identity produce deposits that
-	// look exactly like real ones.
+	// ErrNetworkMismatch means the node serves a different network; signet
+	// blocks ingested under a mainnet identity look exactly like real deposits.
 	ErrNetworkMismatch = errors.New("Bitcoin node serves a different network")
 )
 
@@ -152,16 +138,14 @@ func loadAssets(
 	return chainruntime.Assets[bitcoin.Observation]{Revision: snapshot.Revision, Decoder: decoder}, nil
 }
 
-// node answers the two startup questions the scanner's Source cannot: it only
-// ever reads forward from a cursor.
+// node answers the two startup questions the scanner's Source cannot.
 type node struct {
 	rpc       NodeRPC
 	reference string
 }
 
-// verifyGenesis refuses a node that is not serving this runtime's network.
-// The CAIP-2 reference IS the truncated genesis hash, so the node proves its
-// own identity in one call with no lookup table to drift.
+// verifyGenesis refuses a node whose genesis hash does not start with this
+// runtime's CAIP-2 reference.
 func (n node) verifyGenesis(ctx context.Context) error {
 	hash, err := n.rpc.BlockHash(ctx, 0)
 	if err != nil {
@@ -174,12 +158,9 @@ func (n node) verifyGenesis(ctx context.Context) error {
 	return nil
 }
 
-// preflightPrevouts proves the node can serve `getblock … 3` over the range
-// this checkpoint is about to scan. Core omits prevout rather than reporting
-// that it cannot produce one, so a pre-25.0 or over-pruned node would
-// otherwise be discovered only after it had silently dropped every debit in a
-// block. It runs as the provisioning gate because that is the one moment the
-// exact resume position is known and no checkpoint has been written.
+// preflightPrevouts proves the node can serve `getblock ... 3` over the range
+// this checkpoint is about to scan, at the one moment the resume position is
+// known and no checkpoint has been written.
 func (n node) preflightPrevouts(ctx context.Context, boundaries []scan.ProvisionBoundary) error {
 	for _, boundary := range boundaries {
 		if boundary.Position < 0 {

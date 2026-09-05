@@ -16,33 +16,19 @@ import (
 	"fiatless/internal/chainsync/scan"
 )
 
-// maxLedgerResponseBytes bounds one rippled response. A full ledger with
-// transactions is a few megabytes; past this the node is not answering a
-// question this scanner asked.
+// maxLedgerResponseBytes bounds one rippled response; a full ledger is a few
+// megabytes.
 const maxLedgerResponseBytes = 32 << 20
 
-// rippleEpochOffset converts the Ripple epoch (2000-01-01T00:00:00Z) to Unix
-// seconds. rippled reports close_time in its own epoch and nothing warns you.
+// rippleEpochOffset converts the Ripple epoch (2000-01-01T00:00:00Z), which
+// close_time is reported in, to Unix seconds.
 const rippleEpochOffset = 946684800
 
 // Source reads validated ledgers from a rippled JSON-RPC endpoint and converts
-// them into the pure decoder's observations.
-//
-// # Why this speaks JSON-RPC directly instead of using pkg/blockchains/xrpl
-//
-// Two reasons, both about correctness rather than taste:
-//
-//  1. xrpl-go's rpc.Client.Request builds its own context.Background() per
-//     attempt and time.Sleeps between up to four retries. Source is handed a
-//     context by the scanner, and a cancelled scan that cannot reach an
-//     in-flight node call keeps a lease alive it no longer owns.
-//  2. xrpl-go models a ledger's expanded transactions as []any and nothing
-//     more, so using it would mean re-marshalling every element and guessing
-//     the rippled API version anyway. Owning the wire shape here lets this file
-//     accept BOTH spellings (see ledgerTransaction) instead of betting on one.
-//
-// The SDK keeps owning wallet derivation and withdrawal submission, which need
-// none of the above.
+// them into the pure decoder's observations. It speaks JSON-RPC directly
+// because xrpl-go's client ignores the caller's context (its own
+// context.Background() and sleeps across retries, which keeps a lease alive
+// after a cancelled scan) and models expanded transactions as []any.
 type Source struct {
 	url    string
 	client *http.Client
@@ -54,9 +40,8 @@ var _ scan.Source[Observation] = (*Source)(nil)
 type SourceConfig struct {
 	// URL is the rippled JSON-RPC endpoint.
 	URL string
-	// Client should carry the deployment's rate-limited transport. Nil is
-	// refused rather than defaulted: an unlimited scanner against a shared
-	// public node gets the deployment banned, silently, at 3am.
+	// Client should carry the deployment's rate-limited transport; nil is
+	// refused rather than defaulted.
 	Client *http.Client
 	Clock  func() time.Time
 }
@@ -75,17 +60,8 @@ func NewSource(config SourceConfig) (*Source, error) {
 	return &Source{url: strings.TrimSpace(config.URL), client: config.Client, clock: clock}, nil
 }
 
-// Heads reports the validated ledger as all three heads.
-//
-// XRPL has no reorgs of validated ledgers: consensus either validates a ledger
-// or it does not, and a validated one is final immediately. So Observed, Safe
-// and Finalized are the same position, which makes every committed ledger
-// finalized on arrival.
-//
-// Deliberately NOT the closed ledger. Reporting a closed-but-unvalidated head
-// as Observed would push the scanner one ledger ahead of what Block will serve
-// (which refuses unvalidated ledgers), and the scanner would spend its life
-// failing to read a block that is not final yet.
+// Heads reports the validated ledger as all three heads: a validated ledger is
+// final immediately. Not the closed ledger, which Block refuses to serve.
 func (s *Source) Heads(ctx context.Context) (scan.Heads, error) {
 	result, err := s.ledger(ctx, map[string]any{"ledger_index": "validated"})
 	if err != nil {
@@ -113,11 +89,8 @@ func (s *Source) Header(ctx context.Context, position uint64) (scan.BlockHeader,
 	return s.headerAt(result, position)
 }
 
-// Block returns a complete observation set for one validated ledger or fails.
-//
-// Every refusal in here is the same refusal: a ledger whose transactions cannot
-// all be read must not be committed, because the scanner would advance its
-// checkpoint past payments it never saw and never look again.
+// Block returns a complete observation set for one validated ledger or fails:
+// a ledger whose transactions cannot all be read must not be committed.
 func (s *Source) Block(ctx context.Context, position uint64) (scan.BlockEnvelope[Observation], error) {
 	result, err := s.ledger(ctx, map[string]any{
 		"ledger_index": position,
@@ -164,23 +137,14 @@ func (s *Source) ledger(ctx context.Context, params map[string]any) (ledgerResul
 	return result, nil
 }
 
-// ErrNetworkIDUnavailable means the node's `server_info` carried no network_id.
-//
-// A distinct sentinel because it is an OPERATIONAL fault with one fix — run
-// rippled 1.11 or newer, which is when server_info started reporting the field.
-// It must never collapse into "this node is on network 0": an omitted field
-// decodes to the zero value, and zero is Mainnet's own id, so a node that
-// cannot say what it is would silently PASS a mainnet check. That is a
-// fail-open in exactly the case the check exists for.
+// ErrNetworkIDUnavailable means the node's `server_info` carried no network_id
+// (rippled before 1.11). It must never collapse into "network 0": zero is
+// Mainnet's id, so an old node would silently pass a mainnet check.
 var ErrNetworkIDUnavailable = errors.New("XRPL node did not report a network_id")
 
-// NetworkID asks the node which XRP Ledger network it is serving: 0 Mainnet,
-// 1 Testnet, 2 Devnet — the same ordinals this deployment uses as its CAIP-2
-// references, so the answer needs no lookup table that could drift.
-//
-// There is no genesis ledger to ask for instead. Mainnet's history below index
-// 32570 was lost early in the network's life, so `server_info` is the only
-// thing that identifies the network at all.
+// NetworkID asks the node which network it serves: 0 Mainnet, 1 Testnet,
+// 2 Devnet, the same ordinals as this deployment's CAIP-2 references. There is
+// no genesis ledger to ask for instead: mainnet history below 32570 is lost.
 func (s *Source) NetworkID(ctx context.Context) (uint32, error) {
 	var result serverInfoResult
 	if err := s.call(ctx, "server_info", map[string]any{}, &result); err != nil {
@@ -194,10 +158,7 @@ func (s *Source) NetworkID(ctx context.Context) (uint32, error) {
 }
 
 // call issues one rippled JSON-RPC command and decodes its `result` object.
-//
-// api_version is deliberately not sent. Pinning it would trade one unknown for
-// another — an older node rejects v2, a newer default is v2 — and the response
-// parser accepts both layouts anyway, so there is nothing left to pin.
+// api_version is not sent: the parser accepts both layouts.
 func (s *Source) call(ctx context.Context, method string, params map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{
 		"method": method,
@@ -224,9 +185,6 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 	var envelope struct {
 		Result json.RawMessage `json:"result"`
 	}
-	// Bounded, like every other node client here: an endless body from a
-	// compromised or misrouted endpoint is otherwise buffered until the process
-	// dies, and this client is the scanner every deposit depends on.
 	if err := json.NewDecoder(io.LimitReader(response.Body, maxLedgerResponseBytes)).
 		Decode(&envelope); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
@@ -251,11 +209,9 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 // serverInfoResult is the sliver of `server_info` this package reads.
 type serverInfoResult struct {
 	Info struct {
-		// A POINTER, and that is the whole point: rippled before 1.11 omits
-		// network_id entirely, and an omitted int decodes to 0 — Mainnet's id.
-		// Only presence distinguishes "this is Mainnet" from "I cannot tell".
+		// A pointer: an omitted network_id would decode to 0, Mainnet's id.
 		NetworkID *uint32 `json:"network_id"`
-		// BuildVersion is carried only to name the offending node in the error.
+		// BuildVersion names the offending node in the error.
 		BuildVersion string `json:"build_version"`
 	} `json:"info"`
 }
@@ -274,15 +230,12 @@ type ledgerBody struct {
 	ParentHash  string      `json:"parent_hash"`
 	CloseTime   int64       `json:"close_time"`
 	Closed      bool        `json:"closed"`
-	// Transactions is left raw because each element is either an expanded
-	// object or a bare hash string, and the difference is the difference
-	// between reading a ledger's payments and reading none of them.
+	// Transactions is raw: each element is an expanded object or a bare hash.
 	Transactions []json.RawMessage `json:"transactions"`
 }
 
-// ledgerIndex accepts rippled's two spellings of a sequence number: the ledger
-// object reports ledger_index as a quoted string while the enclosing result
-// reports it as a number.
+// ledgerIndex accepts rippled's two spellings: a quoted string in the ledger
+// object, a number in the enclosing result.
 type ledgerIndex uint64
 
 func (l *ledgerIndex) UnmarshalJSON(data []byte) error {
@@ -296,9 +249,8 @@ func (l *ledgerIndex) UnmarshalJSON(data []byte) error {
 }
 
 func headerOf(result ledgerResult) (scan.BlockHeader, error) {
-	// A ledger the network has not validated may still be replaced. Committing
-	// one would put transactions in this database that never happened, and XRPL
-	// gives the scanner no reorg path to take them back out.
+	// An unvalidated ledger may still be replaced, and XRPL gives the scanner no
+	// reorg path to take it back out.
 	if !result.Validated {
 		return scan.BlockHeader{}, errors.New("XRPL ledger is not validated")
 	}
@@ -333,17 +285,12 @@ func headerOf(result ledgerResult) (scan.BlockHeader, error) {
 	}, nil
 }
 
-// ledgerTransaction is one element of a ledger's expanded transactions array.
-//
-// rippled spells this two ways and only the api_version distinguishes them:
+// ledgerTransaction is one element of a ledger's expanded transactions array,
+// in either api_version spelling; guessing wrong would yield a zero-valued
+// struct, not an error:
 //
 //	v1: {"Account":..., "Fee":..., "hash":..., "metaData":{...}}
 //	v2: {"tx_json":{"Account":..., "Fee":...}, "hash":..., "meta":{...}}
-//
-// Both are accepted because guessing wrong yields a zero-valued struct rather
-// than an error — empty hashes and empty metadata, which is silently lost money
-// rather than a loud failure. The embedded transactionBody reads the v1 inline
-// fields; TxJSON reads the v2 nested ones.
 type ledgerTransaction struct {
 	Hash   string           `json:"hash"`
 	TxJSON *transactionBody `json:"tx_json"`
@@ -354,9 +301,8 @@ type ledgerTransaction struct {
 }
 
 type transactionBody struct {
-	// Hash covers the v2 nodes that repeat the hash inside tx_json. At the
-	// envelope level the outer Hash field shadows this one, which is what makes
-	// the v1 inline layout work.
+	// Hash covers v2 nodes that repeat the hash inside tx_json; the envelope's
+	// outer Hash shadows it for the v1 layout.
 	Hash            string  `json:"hash"`
 	Account         string  `json:"Account"`
 	Destination     *string `json:"Destination"`
@@ -386,25 +332,17 @@ type metaNode struct {
 
 type metaFields struct {
 	Account string `json:"Account"`
-	// Balance is raw because its JSON type carries meaning: a quoted drops
-	// integer on an AccountRoot, a {currency,issuer,value} object on a
-	// RippleState. Typing it as a string would make every issued-currency
-	// transaction fail to parse and take the whole ledger down with it.
+	// Balance is raw: a quoted drops integer on an AccountRoot, a
+	// {currency,issuer,value} object on a RippleState.
 	Balance json.RawMessage `json:"Balance"`
-	// LowLimit and HighLimit name a trust line's two sides. Their `issuer` field
-	// is the SIDE'S OWN account — the two accounts the line is between — which is
-	// not what the word suggests and is the only place the entry records them.
-	// Balance.issuer on a RippleState is the ACCOUNT_ONE placeholder and names
-	// nobody.
+	// LowLimit/HighLimit `issuer` is the SIDE'S OWN account, the only place the
+	// entry records its two sides; Balance.issuer is the ACCOUNT_ONE placeholder.
 	LowLimit  *issuedAmountJSON `json:"LowLimit"`
 	HighLimit *issuedAmountJSON `json:"HighLimit"`
 }
 
-// issuedAmountJSON is rippled's {currency, issuer, value} object.
-//
-// Value stays a STRING all the way to the decoder. Decoding it into a float64
-// would round a 16-significant-digit balance in its last digits before anything
-// in this process ever saw the real number.
+// issuedAmountJSON is rippled's {currency, issuer, value} object. Value stays
+// a string all the way to the decoder; float64 would round it.
 type issuedAmountJSON struct {
 	Currency string `json:"currency"`
 	Issuer   string `json:"issuer"`
@@ -420,8 +358,7 @@ func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Obser
 	for index, entry := range entries {
 		trimmed := bytes.TrimSpace(entry)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
-			// A bare hash string means the node ignored expand=true. Committing
-			// the ledger now would record it as having no payments at all.
+			// A bare hash string means the node ignored expand=true.
 			return nil, fmt.Errorf(
 				"XRPL ledger %d transaction %d is not expanded", header.Position, index)
 		}
@@ -449,9 +386,7 @@ func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Obser
 			rawMeta = decoded.MetaData
 		}
 		if len(rawMeta) == 0 {
-			// Without metadata there is no record of what moved. This is the one
-			// failure that must never be tolerated: the transaction would decode
-			// as a fee-only burn and every deposit in it would vanish.
+			// Without metadata the transaction would decode as a fee-only burn.
 			return nil, fmt.Errorf(
 				"XRPL transaction %s in ledger %d has no metadata", hash, header.Position)
 		}
@@ -484,8 +419,7 @@ func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Obser
 		})
 	}
 
-	// The transactions array is in SHAMap order, not execution order. The
-	// canonical position of a transaction is its metadata TransactionIndex.
+	// The array is in SHAMap order; the canonical position is TransactionIndex.
 	sort.Slice(observations, func(i, j int) bool {
 		return observations[i].TransactionIndex < observations[j].TransactionIndex
 	})
@@ -517,8 +451,7 @@ func affectedNodeOf(node *metaNode, created bool) AffectedNode {
 		converted.Account = fields.Account
 		converted.Balance = dropsOf(fields.Balance)
 		converted.IssuedBalance = issuedOf(fields.Balance)
-		// A trust line's two sides are on the CURRENT fields only: rippled lists
-		// just the changed fields in PreviousFields, and the sides never change.
+		// The sides never change, so they are on the current fields only.
 		if fields.LowLimit != nil {
 			converted.LowAccount = fields.LowLimit.Issuer
 		}
@@ -544,20 +477,15 @@ func dropsOf(raw json.RawMessage) *string {
 }
 
 // issuedOf returns the issued-currency Balance object, or nil when the field is
-// absent or is a plain drops string.
-//
-// The two functions are exclusive by JSON type, which is what lets one Balance
-// field carry both models: an AccountRoot's quoted integer fails to decode as an
-// object, and a RippleState's object fails to decode as a string.
+// absent or is a plain drops string; dropsOf and issuedOf are exclusive by
+// JSON type.
 func issuedOf(raw json.RawMessage) *IssuedAmount {
 	var value issuedAmountJSON
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return nil
 	}
 	if value.Currency == "" || value.Value == "" {
-		// A Balance object with neither is not an amount. Returning it anyway
-		// would make the decoder refuse the whole ledger over a field rippled
-		// never wrote.
+		// A Balance object with neither is not an amount.
 		return nil
 	}
 	return &IssuedAmount{

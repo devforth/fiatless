@@ -19,9 +19,8 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// RPC is the node-only subset used by the canonical EVM scanner. Public
-// indexers deliberately cannot implement this interface: they are bounded
-// historical sources, never the live chain authority.
+// RPC is the node-only subset used by the canonical EVM scanner; a public
+// indexer cannot implement it.
 type RPC interface {
 	BlockNumber(context.Context) (uint64, error)
 	HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
@@ -29,54 +28,36 @@ type RPC interface {
 	TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error)
 }
 
-// RawRPC is the untyped JSON-RPC call the production client exposes. The
-// source uses it for everything go-ethereum's typed client cannot do: decode
-// a block whose transaction types it does not know (bor's 0x7f state-sync
-// transaction, Polygon block 93117280), read every receipt of a block in one
-// eth_getBlockReceipts call, and trace a block for internal transfers.
-//
-// It is optional only so the typed-only node doubles elsewhere in the tree
-// keep compiling. A node without it reads typed blocks and one receipt per
+// RawRPC is the untyped JSON-RPC call, used for what go-ethereum's typed
+// client cannot do: decode unknown transaction types (bor's 0x7f state-sync),
+// read a block's receipts in one eth_getBlockReceipts call, and trace internal
+// transfers. A node without it reads typed blocks, one receipt per
 // transaction, and cannot see internal transfers.
 type RawRPC interface {
 	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
-// TransactionRPC is the by-hash node capability the historical importer needs.
-//
-// It is deliberately NOT part of RPC. Live scanning walks whole blocks and has
-// no use for it, and folding it into RPC would force every existing node
-// implementation to grow a method for a caller it does not have.
+// TransactionRPC is the by-hash node capability the historical importer
+// needs; live scanning walks whole blocks and has no use for it.
 type TransactionRPC interface {
 	TransactionByHash(context.Context, common.Hash) (*types.Transaction, bool, error)
 }
 
 // ErrTransactionByHashUnsupported is returned when a node cannot answer
-// eth_getTransactionByHash. History that cannot read the node has no canonical
-// evidence and must not fall back to what an indexer claims.
+// eth_getTransactionByHash; history must not fall back to an indexer's claims.
 var ErrTransactionByHashUnsupported = errors.New("EVM node does not expose eth_getTransactionByHash")
 
 // CanonicalTransactionEvidence is one included transaction read only from the
-// node. Observation is byte-identical to what the live scanner builds for the
-// same transaction, which is what makes the historical and live imports of one
-// transaction the same canonical events rather than two agreeing guesses.
+// node; Observation is what the live scanner would build for it.
 type CanonicalTransactionEvidence struct {
 	Observation Observation
 	BlockTime   time.Time
 }
 
-// DefaultHeadsMemoWindow is the window the runtime should hand to
-// RPCSourceConfig.HeadsMemoWindow. The scanner re-reads heads on every step
-// of a drain (three to four RPCs each); within the window those steps share
-// one read, so a drain of 25 steps costs one heads read per second at most.
-//
-// Reusing a head is safe because nothing is credited on a head's say-so. The
-// scanner accepts a block only when its ParentHash names the last committed
-// block, and when the block sits at the observed head it also requires the
-// block hash to equal the head's hash, failing the step (a retry) otherwise.
-// A stale head can therefore only make the scanner end a drain one block
-// early or retry one cycle later; it can never make it commit a block the
-// chain does not have. MaximumHeadsMemoWindow keeps that lag at one second.
+// DefaultHeadsMemoWindow is how long one Heads answer is shared across drain
+// steps. Reusing a head is safe because nothing is credited on a head's
+// say-so: the scanner checks every block's ParentHash and, at the observed
+// head, its hash. A stale head can only end a drain a block early.
 const (
 	DefaultHeadsMemoWindow = time.Second
 	MaximumHeadsMemoWindow = time.Second
@@ -111,10 +92,8 @@ type RPCSource struct {
 	headsAt   time.Time
 	headsHeld bool
 
-	// Capabilities are probed by the first block read and remembered for the
-	// life of the source: a node does not grow or lose eth_getBlockReceipts or
-	// a trace method between two blocks, and re-probing would cost a failing
-	// call per block on every node that lacks them.
+	// Capabilities are probed by the first block read and remembered, or every
+	// block would pay a failing call on a node that lacks them.
 	capabilityMu             sync.Mutex
 	blockReceiptsUnsupported bool
 	traceMode                traceMode
@@ -150,8 +129,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 }
 
 // Heads returns the node's observed/safe/finalized heads, reusing the previous
-// answer for up to the configured memo window (see DefaultHeadsMemoWindow for
-// why that is safe).
+// answer for up to the memo window.
 func (s *RPCSource) Heads(ctx context.Context) (Heads, error) {
 	s.headsMu.Lock()
 	defer s.headsMu.Unlock()
@@ -354,9 +332,8 @@ func (s *RPCSource) readBlock(ctx context.Context, position uint64) (blockRead, 
 }
 
 // typedTransaction reduces a go-ethereum transaction to the node fields the
-// observation builder reads, recovering the sender locally. The chain-ID
-// check must run before recovery: the configured signer would otherwise
-// report a foreign-chain signature as an unrecoverable sender.
+// observation builder reads, recovering the sender locally. The chain-ID check
+// must precede recovery or a foreign-chain signature reads as unrecoverable.
 func (s *RPCSource) typedTransaction(transaction *types.Transaction) (nodeTransaction, error) {
 	if transaction == nil {
 		return nodeTransaction{}, errors.New("nil transaction")
@@ -378,19 +355,10 @@ func (s *RPCSource) typedTransaction(transaction *types.Transaction) (nodeTransa
 	}, nil
 }
 
-// TransactionByHash reads one transaction straight from the node.
-//
-// The historical importer uses an indexer only to learn WHICH transaction to
-// read; every value it then writes comes from here. Native value is the node's
-// eth_getTransactionByHash value, ERC-20 effects come from the node receipt's
-// own logs, and success is the receipt status — so an indexer that reports a
-// different amount, asset, recipient, log set or outcome changes nothing about
-// what is written.
-//
-// The header read is not redundant with the receipt: it is what proves the
-// receipt's block is the canonical block at that height, and therefore that
-// this transaction is on the chain the scanner is following rather than in an
-// orphaned one the node still serves by hash.
+// TransactionByHash reads one transaction straight from the node; the
+// historical importer uses an indexer only to learn WHICH hash to read. The
+// header read proves the receipt's block is canonical at that height, not an
+// orphan the node still serves by hash.
 func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (CanonicalTransactionEvidence, error) {
 	byHash, supported := s.rpc.(TransactionRPC)
 	if !supported {
@@ -465,12 +433,9 @@ func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (Canonic
 }
 
 // nodeTransaction is the part of a node transaction the observation builder
-// reads. It is deliberately not *types.Transaction: go-ethereum refuses to
-// decode transaction types it does not know (bor's 0x7f state-sync, Polygon
-// block 93117280), and a block the source cannot read is a chain that never
-// advances. On the raw path every field is the node's own answer, including
-// From: the node recovered the signer, and for a system transaction that has
-// no signature it reports the zero address, which the decoder accepts.
+// reads. Not *types.Transaction: go-ethereum refuses unknown transaction
+// types (bor's 0x7f state-sync). On the raw path From is the node's own
+// answer, the zero address for an unsigned system transaction.
 type nodeTransaction struct {
 	Hash     common.Hash
 	From     common.Address
@@ -482,9 +447,7 @@ type nodeTransaction struct {
 }
 
 // observation is the single place a node transaction plus its receipt becomes
-// a canonical Observation. The raw block walk, the typed block walk and the
-// by-hash read all go through it, so history and live cannot drift apart by
-// editing one of them.
+// a canonical Observation, for the raw, typed and by-hash paths alike.
 func (s *RPCSource) observation(
 	blockHash common.Hash,
 	blockNumber uint64,
@@ -523,9 +486,7 @@ func (s *RPCSource) observation(
 	}
 
 	// A reverted transaction credits nothing but its fee, so its logs are not
-	// carried: Polygon's bor emits LogFeeTransfer from the MRC20 contract
-	// 0x...1010 on every transaction, reverted or not (block 93117280,
-	// transaction 13), and the decoder's reverted-means-no-logs rule stands.
+	// carried: bor emits LogFeeTransfer on every transaction, reverted or not.
 	var receiptLogs []*types.Log
 	if receipt.Status == types.ReceiptStatusSuccessful {
 		receiptLogs = receipt.Logs

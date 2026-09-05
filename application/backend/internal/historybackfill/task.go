@@ -9,19 +9,10 @@ import (
 )
 
 // DrainWithEnrollment is the whole body of a chain's history task: one bounded
-// pre-cutover enrollment pass, then one page of import work.
-//
-// Both halves are here because neither is any use alone. Enrollment without a
-// drain fills a queue nothing empties; a drain without enrollment reaches only
-// wallets allocated after the canonical cutover, and every deposit address that
-// already existed stays at deposit_wallets.history_sync_status = 'pending'
-// forever — which the six consolidation queries require to be 'completed', so
-// those wallets are permanently unsweepable and nothing anywhere reports it.
-//
-// The two errors are JOINED rather than short-circuited. A single wallet that
-// cannot be enrolled — a requested asset stranded on a superseded allowlist
-// revision, say — must not starve the drain of every OTHER wallet's pages,
-// which is what returning early on the enrollment error does.
+// pre-cutover enrollment pass, then one page of import work. Without
+// enrollment every pre-existing address stays 'pending' and unsweepable
+// forever. The two errors are joined, not short-circuited: one wallet that
+// cannot be enrolled must not starve every other wallet's pages.
 func DrainWithEnrollment(
 	ctx context.Context,
 	db *gorm.DB,

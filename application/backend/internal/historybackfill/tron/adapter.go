@@ -1,33 +1,10 @@
 // Package tron implements bounded, historical Tron imports.
 //
-// # Why this is not "fetch the history from Tronscan"
-//
-// It is the obvious design and it cannot work, for two separate reasons that
-// were found before any of this was written:
-//
-//   - Tronscan returns NO BLOCK HASH. canonical/writer.go refuses a transaction
-//     with an empty Block.Hash, so a Tronscan-only adapter cannot produce a
-//     committable row at all. Synthesising one would be worse than failing: the
-//     writer compares inclusion_block_hash to decide whether an incoming
-//     transaction matches the incumbent, so a fabricated hash makes the history
-//     path and the live path disagree about the same block — which is exactly
-//     the input reorg handling trusts.
-//   - Tronscan returns NO LOG INDEX. The live decoder keys a TRC-20 event
-//     "tron:<hash>:log:<index>". Without the real index this adapter would have
-//     to invent one, and an invented key does not fail — it makes the same
-//     on-chain transfer land as two canonical events, one from history and one
-//     from live, and be counted twice.
-//
-// So the split is by what each source can actually answer. Tronscan answers
-// "WHICH BLOCKS has this address ever appeared in", which a node cannot. The
-// node then supplies those blocks through the same RPCSource the live scanner
-// uses, decoded by the same Decoder. History and live therefore produce
-// identical canonical output by construction rather than by careful agreement,
-// and both the block hash and the log index are real node data.
-//
-// The cost is one GetBlockByNum plus one GetTransactionInfoByBlockNum per block
-// that actually touched the wallet. For a freshly allocated deposit wallet that
-// is usually zero.
+// Tronscan returns neither a block hash nor a log index, and the canonical
+// writer needs both (an invented log index would land one TRC-20 transfer as
+// two events). So Tronscan answers only WHICH blocks touched the address, and
+// the node supplies them through the same RPCSource and Decoder the live
+// scanner uses, so history and live agree by construction.
 package tron
 
 import (
@@ -47,22 +24,18 @@ import (
 	"fiatless/internal/historybackfill"
 )
 
-// sentinels are the proven conditions Classify may call permanent. A decoder
-// complaint is about the DATA, not the transport: re-reading the block
-// produces the same complaint forever.
+// sentinels are the conditions Classify may call permanent: a decoder
+// complaint is about the data, and re-reading the block repeats it.
 var sentinels = []historybackfill.Sentinel{
 	{Err: chaintron.ErrInvalidObservation, Code: "history_tron_malformed_observation"},
 	{Err: chaintron.ErrInvalidConfiguration, Code: "history_tron_malformed_observation"},
 }
 
 const (
-	// ProviderTronscan names the discovery source. The node is not a second
-	// provider: it is how this provider's answers are made committable.
+	// ProviderTronscan names the discovery source.
 	ProviderTronscan = "tronscan"
-	// StreamHistory is one stream covering both TRX and TRC-20. The EVM adapter
-	// needs two because Etherscan exposes them as separate endpoints with
-	// separate shapes; here a decoded block yields both at once, so splitting
-	// would mean importing every block twice.
+	// StreamHistory covers both TRX and TRC-20: a decoded block yields both at
+	// once, so splitting would import every block twice.
 	StreamHistory = "tron_history"
 
 	cursorVersion   = 1
@@ -74,20 +47,13 @@ const (
 )
 
 // DiscoveryPage is one page of the offset walk over one Tronscan endpoint.
-//
-// Rows and Total are the completeness evidence and are why this is a struct
-// rather than the ([]int64, bool) it used to be. Exhausted is a SHORT PAGE,
-// which is Tronscan's own claim to have run out — the identical answer a
-// truncating endpoint gives — and a claim is not a proof. Total is the row
-// count Tronscan independently reports for the same query, so the two can
-// disagree, and that disagreement is the only thing this adapter can hold the
-// provider to. See verifyWalkCoverage.
+// Exhausted is a short page, which a truncating endpoint also returns; Total
+// is Tronscan's independent row count, the one thing that can contradict it.
+// See verifyWalkCoverage.
 type DiscoveryPage struct {
 	Blocks []int64
-	// Rows is how many transfer rows the endpoint returned, which is NOT
-	// len(Blocks): a row carrying no block number is dropped from Blocks but
-	// still occupies a position in the offset walk, and counting the filtered
-	// slice would understate how far the walk has actually reached.
+	// Rows is how many rows the endpoint returned, NOT len(Blocks): a row with
+	// no block number is dropped from Blocks but still occupies an offset.
 	Rows int
 	// Total is the number of rows Tronscan says exist for this query.
 	Total int64
@@ -95,26 +61,22 @@ type DiscoveryPage struct {
 	Exhausted bool
 }
 
-// Discovery is the Tronscan capability this adapter needs: which blocks has an
-// address appeared in. Bounded by nothing but the page offset — the frozen
-// boundary is applied here, on block height, never through Tronscan's
-// timestamp filter, because a millisecond range cannot express "at or below
-// block H".
+// Discovery is the Tronscan capability this adapter needs. The frozen boundary
+// is applied by the caller on block height, never through Tronscan's timestamp
+// filter.
 type Discovery interface {
 	BlocksForAddress(ctx context.Context, address string, offset, limit int) (DiscoveryPage, error)
 	BlocksForToken(ctx context.Context, address, contract string, offset, limit int) (DiscoveryPage, error)
 }
 
-// BlockSource produces the observations for one block. *chaintron.RPCSource
-// satisfies it, which is the point: the live scanner reads through the same
-// call.
+// BlockSource produces the observations for one block; *chaintron.RPCSource
+// satisfies it.
 type BlockSource interface {
 	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chaintron.Observation], error)
 }
 
-// AssetSnapshot is the allowlist revision this job was frozen against. Token
-// discovery walks exactly these contracts and no others, so an asset admitted
-// after the wallet was created cannot silently widen an in-flight import.
+// AssetSnapshot is the allowlist revision this job was frozen against; an asset
+// admitted later cannot widen an in-flight import.
 type AssetSnapshot struct {
 	Revision  int64
 	Contracts []string
@@ -181,13 +143,9 @@ func NewAdapter(
 func (a *Adapter) Key() historybackfill.AdapterKey { return a.key }
 
 // cursor walks TRX discovery first, then each allowlisted TRC-20 contract.
-//
-// Offset paging rather than timestamp paging is deliberate. Tronscan returns
-// newest-first, so a growing result set shifts rows down and an offset can
-// re-read a row it has already seen — a duplicate, which the writer absorbs
-// because canonical events are keyed and unique. Timestamp paging instead
-// SKIPS rows that share a millisecond with the page edge, and a skip is silent
-// and permanent. Duplicates are recoverable; skips are not.
+// Offset paging over a newest-first result can re-read a row, which the keyed
+// writer absorbs; timestamp paging would SKIP rows sharing a millisecond with
+// the page edge, silently and permanently.
 type cursor struct {
 	Version    int    `json:"v"`
 	Phase      string `json:"phase"`
@@ -263,8 +221,7 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
-	// Checked the moment Tronscan claims this walk is over, and only then: an
-	// unexhausted page makes no completeness claim, and a mid-walk row count is
+	// Only a short page makes a completeness claim; a mid-walk row count is
 	// allowed to move under an offset pager.
 	if discovered.Exhausted {
 		if err := verifyWalkCoverage(state, discovered); err != nil {
@@ -272,10 +229,8 @@ func (a *Adapter) fetchPage(
 		}
 	}
 
-	// The boundary is applied HERE, on block height, and it is the only place
-	// it is applied. Anything above it belongs to live scanning, which owns
-	// everything from H+1 — importing it would double-count against the very
-	// scanner this backfill was bounded to hand off to.
+	// The boundary is applied here and only here; live scanning owns everything
+	// above it.
 	kept := discovered.Blocks[:0]
 	for _, position := range discovered.Blocks {
 		if position >= 0 && position <= boundary.Position {
@@ -298,8 +253,7 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_batch_invalid", err)
 	}
 	if done {
-		// A terminal page must not advance the cursor — the worker compares it
-		// against the previous one and a terminal page is allowed to repeat.
+		// A terminal page must not advance the cursor; the worker allows it to repeat.
 		return historybackfill.Page{
 			OpaqueCursor: append(json.RawMessage(nil), job.OpaqueCursor...),
 			Payload:      batch, Done: true,
@@ -319,9 +273,8 @@ func (a *Adapter) discover(
 		return page, err
 	case phaseTRC20:
 		if state.AssetIndex >= len(contracts) {
-			// Nothing left to walk. Not an error: an allowlist with no TRC-20
-			// assets is an ordinary configuration. Nothing was asked, so nothing
-			// is claimed and the coverage check below has nothing to disagree with.
+			// An allowlist with no TRC-20 assets is an ordinary configuration;
+			// nothing was asked, so the coverage check has nothing to disagree with.
 			return DiscoveryPage{Exhausted: true}, nil
 		}
 		page, err := a.discovery.BlocksForToken(
@@ -333,32 +286,13 @@ func (a *Adapter) discover(
 	}
 }
 
-// verifyWalkCoverage holds Tronscan to its own row count, and it is the whole
-// difference between this walk being proven and being taken on trust.
-//
-// A finished walk is signalled by a SHORT PAGE, which is the provider saying
-// "that is all there is". It is exactly what a truncating endpoint returns too,
-// and Tronscan truncates for reasons that have nothing to do with the address:
-// its `start` offset is capped, and any proxy or degraded shard in front of it
-// can return fewer rows than it holds. Both spellings of "no more" are
-// byte-identical, and accepting the wrong one marks the wallet
-// history_sync_status='completed' — permanent, since nothing re-runs a completed
-// job and every consolidation query treats the flag as proof the address was
-// read to its beginning. The oldest deposits simply never exist.
-//
-// The one thing the endpoint offers that can CONTRADICT that claim is `total`,
-// the row count it reports for the same query. It is still Tronscan's word, as
-// XRPL's searched range is still rippled's word — the proof is that it is a
-// SECOND, independent statement, so a truncated page and an honest count
-// disagree, and the disagreement is visible here.
-//
-// A silent count is refused rather than assumed complete, for the reason a
-// missing XRPL searched range is: an endpoint that reported nothing has told us
-// nothing, and "told us nothing" must not read as "told us it was fine".
+// verifyWalkCoverage holds Tronscan to its own row count. A short page is
+// what a truncating endpoint returns too (the `start` offset is capped, and a
+// proxy can return fewer rows than it holds), and accepting one marks the
+// wallet completed permanently. `total` is a second, independent statement
+// that a truncated walk contradicts. A missing count is refused, not assumed.
 func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
-	// Tronscan's `start` is a ROW offset, so this is the row the walk has
-	// reached — not a count of the blocks kept, which drops rows and would
-	// understate coverage against `total`.
+	// `start` is a ROW offset, so coverage is counted in rows, not kept blocks.
 	consumed := int64(state.Offset) + int64(page.Rows)
 	if page.Total < 0 || (consumed > 0 && page.Total == 0) {
 		return historybackfill.PermanentFailure("history_tron_coverage_unproven",
@@ -380,11 +314,7 @@ func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 // advanceCursor moves through TRX, then every token, then terminates.
 func advanceCursor(state cursor, contracts, pageSize int, exhausted bool) (cursor, bool) {
 	if !exhausted {
-		// Offset is Tronscan's ROW offset (its `start` parameter), so a full
-		// page advances by the page size. This was `Offset++`, which re-read
-		// 49 of every 50 rows — harmless for correctness because canonical
-		// events are keyed and duplicates are absorbed, but a ~50× request
-		// amplification against a rate-limited public API.
+		// Offset is Tronscan's ROW offset (its `start` parameter).
 		state.Offset += pageSize
 		return state, false
 	}
@@ -398,13 +328,8 @@ func advanceCursor(state cursor, contracts, pageSize int, exhausted bool) (curso
 }
 
 // importBlocks reads each block from the node and keeps only the transactions
-// that touch this wallet.
-//
-// A block carries everyone's transactions, so the filter is what stops a
-// backfill for one deposit address from importing the whole chain. It matches
-// on the DECODED effect addresses rather than on raw fields, which is what
-// makes it agree with the live scanner's own notion of who a transaction
-// touched — base58check normalisation included.
+// whose DECODED effects name this wallet, as the live scanner would attribute
+// them.
 func (a *Adapter) importBlocks(
 	ctx context.Context, job historybackfill.Job, positions []int64,
 ) ([]canonical.Transaction, error) {
@@ -419,9 +344,7 @@ func (a *Adapter) importBlocks(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// A block can appear in more than one discovery page when it holds
-		// several of this wallet's transfers. Reading it twice is harmless but
-		// pointless.
+		// A block appears once per transfer of this wallet it holds.
 		if _, repeat := seenBlock[position]; repeat {
 			continue
 		}
@@ -435,10 +358,8 @@ func (a *Adapter) importBlocks(
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				// A stranger's transaction is not this wallet's problem, however
-				// it is shaped. Only one the raw fields name this wallet can fail
-				// the job, and that one is permanent: the same block decodes the
-				// same way on every retry.
+				// A stranger's malformed transaction is not this wallet's problem;
+				// one naming this wallet fails the job permanently.
 				if !observationNames(observation, job.Address) {
 					continue
 				}
@@ -459,11 +380,8 @@ func (a *Adapter) importBlocks(
 }
 
 // observationNames reports whether the RAW observation could involve this
-// wallet: sender, recipient, or a Transfer log topic. It is consulted only
-// when decoding failed, so it must be a superset of what the decoder would
-// have attributed — a field that cannot be read counts as naming the wallet,
-// because skipping a wallet's own malformed transaction is silent and
-// failing a stranger's is visible.
+// wallet. It is consulted only when decoding failed, so it must be a superset
+// of what the decoder would have attributed: an unreadable field counts.
 func observationNames(observation chaintron.Observation, address string) bool {
 	for _, raw := range []string{observation.From, derefString(observation.To)} {
 		if raw == "" {

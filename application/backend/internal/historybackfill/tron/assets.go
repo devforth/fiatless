@@ -14,13 +14,8 @@ import (
 )
 
 // SQLAssetLoader reads the assets frozen with the job, never the live
-// allowlist.
-//
-// history_backfill_job_assets is written inside the wallet-allocation
-// transaction and never changes afterwards. Reading the live allowlist instead
-// would let an asset admitted mid-import silently widen what this job walks —
-// and the job's boundary was frozen against the older revision, so the extra
-// asset's history would be imported against the wrong ceiling.
+// allowlist: an asset admitted mid-import must not widen a walk whose
+// boundary was frozen for the older revision.
 type SQLAssetLoader struct {
 	db *gorm.DB
 }
@@ -59,10 +54,9 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			if err := json.Unmarshal(row.Identity, &identity); err != nil {
 				return AssetSnapshot{}, errors.New("Tron token asset identity is invalid")
 			}
-			// Round-tripped through the canonical constructor rather than trusted
-			// as stored. base58check is case significant and carries a checksum;
-			// a contract that does not re-derive to its own asset key would send
-			// discovery to an address that is not the one the allowlist admitted.
+			// Round-tripped through the canonical constructor rather than trusted:
+			// a contract that does not re-derive to its own key would send
+			// discovery to the wrong address.
 			canonicalAsset, err := assets.NewTronTRC20(identity.ContractAddress)
 			if err != nil {
 				return AssetSnapshot{}, fmt.Errorf("Tron token asset identity is invalid: %w", err)
@@ -78,9 +72,6 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 		}
 	}
 	if !native {
-		// The native asset is what the TRX discovery phase imports against. A
-		// snapshot without it would walk only tokens and silently miss every TRX
-		// deposit.
 		return AssetSnapshot{}, errors.New("Tron history snapshot has no native asset")
 	}
 	return snapshot, nil

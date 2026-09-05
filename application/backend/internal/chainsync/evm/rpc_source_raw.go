@@ -18,17 +18,13 @@ import (
 )
 
 // receiptWorkers bounds the concurrent eth_getTransactionReceipt calls of the
-// per-transaction fallback used when a node has no eth_getBlockReceipts. The
-// measured cost of the sequential read, the pool and eth_getBlockReceipts on
-// a 339-transaction block is recorded on TestNetworkBlockReadCost in
-// pkg/blockchains/ethereum/utils/client. A wider fan-out trips hosted rate
-// limits sooner than it saves time.
+// per-transaction fallback; a wider fan-out trips hosted rate limits sooner
+// than it saves time.
 const receiptWorkers = 8
 
 // rpcTransaction is the node's eth_getBlockByNumber transaction object,
-// decoded field by field so a type go-ethereum does not know is carried
-// through instead of refused. The identity fields are optional on the wire
-// and checked against the block when present.
+// decoded field by field so an unknown transaction type is carried through
+// instead of refused.
 type rpcTransaction struct {
 	Hash             common.Hash     `json:"hash"`
 	From             common.Address  `json:"from"`
@@ -93,9 +89,7 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	if header.Number == nil || !header.Number.IsUint64() || header.Number.Uint64() != position {
 		return blockRead{}, fmt.Errorf("node returned position %s", header.Number)
 	}
-	// The hash the node reports is the identity receipts and child blocks
-	// name; the header we hold must be the one that produced it, or every
-	// later check compares against a block the chain does not have.
+	// The header held must be the one that produced the reported hash.
 	if computed := header.Hash(); computed != body.Hash {
 		return blockRead{}, fmt.Errorf("node block hash %s differs from the hash of its header %s", body.Hash.Hex(), computed.Hex())
 	}
@@ -122,10 +116,9 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	return read, nil
 }
 
-// blockReceipts returns one receipt per transaction, index-aligned. A node
-// with eth_getBlockReceipts answers in one call; a node without it (the
-// method is missing, not failing) is remembered and read one receipt per
-// transaction through a bounded worker pool.
+// blockReceipts returns one receipt per transaction, index-aligned: one
+// eth_getBlockReceipts call, or one receipt per transaction on a node that
+// lacks the method (missing, not failing).
 func (s *RPCSource) blockReceipts(ctx context.Context, position uint64, block blockRead) ([]*types.Receipt, error) {
 	raw, ok := s.rpc.(RawRPC)
 	if ok && !s.blockReceiptsDisabled() {
@@ -225,9 +218,8 @@ func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTra
 	return receipts, nil
 }
 
-// resultMessageError is a JSON-RPC result that is a string where an array
-// was expected. Some hosted providers answer an unsupported method with a
-// successful response whose result is the refusal text.
+// resultMessageError is a string JSON-RPC result where an array was expected:
+// some hosted providers answer an unsupported method that way.
 type resultMessageError struct{ message string }
 
 func (e *resultMessageError) Error() string {
@@ -249,11 +241,7 @@ func decodeResult(payload json.RawMessage, target any) error {
 	return json.Unmarshal(payload, target)
 }
 
-// unsupportedPhrases are how nodes and hosted providers say "not this
-// method", observed on: geth/bor/erigon (-32601 "the method X does not
-// exist/is not available"), 1rpc (-32600 "Method X not allowed"), drpc's free
-// tier (HTTP 400 "method is not available on free plan"), zan.top (a string
-// result "Method X is not available for unregistered accounts").
+// unsupportedPhrases are how nodes and hosted providers say "not this method".
 var unsupportedPhrases = []string{
 	"method not found", "does not exist", "not available", "not allowed",
 	"not supported", "unsupported", "not whitelisted", "not enabled",
@@ -270,14 +258,9 @@ func unsupportedPhrase(message string) bool {
 }
 
 // isUnsupportedMethod reports whether err says the node does not offer the
-// method, as opposed to failing to answer it. Only the former may switch a
-// capability off: a timeout, a rate limit or a 5xx is a retry, never a reason
-// to read receipts one at a time or stop seeing internal transfers.
-//
-// HTTP statuses are read from go-ethereum's HTTPError (plain client) and from
-// the restricted transport's opaque status error (production client). The
-// restricted transport drops the body, so a provider that refuses a method
-// with HTTP 400 plus a body can only be classified through the plain client.
+// method, as opposed to failing to answer it; only the former may switch a
+// capability off. The restricted transport drops the body, so an HTTP 400
+// refusal with a body is classified only through the plain client.
 func isUnsupportedMethod(err error) bool {
 	if err == nil {
 		return false

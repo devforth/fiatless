@@ -9,9 +9,8 @@ import (
 )
 
 // NodeRPC adapts the deployment's Tron gRPC client to the scanner's RPC
-// boundary. It deliberately binds the error-returning canonical calls rather
-// than the older nil-on-error ones: on an ingestion path, a swallowed RPC error
-// looks exactly like an empty block.
+// boundary through the error-returning calls: a swallowed RPC error looks
+// exactly like an empty block.
 type NodeRPC struct {
 	client *trongrpc.TronClient
 }

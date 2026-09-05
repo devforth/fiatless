@@ -1,7 +1,6 @@
 // Package runtimeconfig loads the immutable, startup-time configuration for
-// one canonical EVM runtime. It deliberately combines the asset revision and
-// active confirmation policy in one repeatable-read transaction so a scanner
-// can never start from a mixed configuration snapshot.
+// one canonical EVM runtime: the asset revision and the active confirmation
+// policy in one repeatable-read transaction, never a mixed snapshot.
 package runtimeconfig
 
 import (
@@ -53,11 +52,8 @@ type policyRow struct {
 	TargetPhase               *models.ConfirmationPhase     `gorm:"column:target_phase"`
 }
 
-// LoadEVMRuntimeSnapshot fails closed unless the network has both a currently
-// activated immutable allowlist revision and a currently activated EVM-native
-// confirmation policy. Solana commitment and XRPL validated policies are
-// rejected even if a corrupt or manually altered database associates them
-// with an EVM network.
+// LoadEVMRuntimeSnapshot fails closed unless the network has an activated
+// allowlist revision and an activated EVM-native confirmation policy.
 func LoadEVMRuntimeSnapshot(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err

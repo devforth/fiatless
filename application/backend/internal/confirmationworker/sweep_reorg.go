@@ -22,11 +22,10 @@ const (
 	sweepCanonicalReorgAccountReason = "evm_sweep_canonical_reorg"
 )
 
-// A sweep's principal and fee postings are chain-effect derived, so the generic
-// reversal in ReverseReorgTx already unwinds them and materializeConfirmedEffects
-// already re-applies them when the transaction returns. This file owns only the
-// part with no other owner: the sweep state machine and the account fences that
-// keep the swept balance unspendable while the transaction's fate is unknown.
+// A sweep's postings are chain-effect derived, so ReverseReorgTx and
+// materializeConfirmedEffects already handle them. This file owns the sweep
+// state machine and the account fences that keep the swept balance
+// unspendable while the transaction's fate is unknown.
 
 type sweepCanonicalReorgCandidate struct {
 	ExecutionID               uuid.UUID                    `gorm:"column:execution_id"`
@@ -49,9 +48,8 @@ type sweepCanonicalReorgCandidate struct {
 }
 
 // projectSweepCanonicalReorg opens the fail-closed overlay for a settled sweep
-// leg whose transaction was just reverted. It runs inside the live scanner's own
-// rewind transaction, so the leg stops being settled and the affected balances
-// stop being spendable at the same instant the chain evidence changes.
+// leg whose transaction was just reverted, inside the scanner's own rewind
+// transaction.
 func (p *Processor) projectSweepCanonicalReorg(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -69,8 +67,8 @@ func (p *Processor) projectSweepCanonicalReorg(
 			candidate.ExecutionID, models.EVMSweepCanonicalReorgStatusResolved).
 		First(&existing)
 	if existingResult.Error == nil {
-		// Replaying the same rewind must be a no-op, but a *different* orphaned
-		// transaction for the same leg means our evidence is inconsistent.
+		// Replaying the same rewind is a no-op; a different orphaned transaction
+		// for the same leg is inconsistent evidence.
 		if existing.ChainTransactionID != candidate.ChainTransactionID ||
 			existing.TxHash != candidate.TxHash ||
 			existing.FormerInclusionBlockHash != candidate.FormerInclusionBlockHash {
@@ -194,12 +192,8 @@ func loadSweepCanonicalReorgCandidate(
 	if result.RowsAffected == 0 {
 		return sweepCanonicalReorgCandidate{}, false, nil
 	}
-	// gorm's Scan into a struct silently keeps the first row and discards the
-	// rest. One canonical transaction settles one execution today, so more than
-	// one row means the join no longer describes reality — and handling only the
-	// first would open a reorg case for one execution while its siblings stayed
-	// 'settled' against a reverted transaction, with their accounts never
-	// fenced. Fail closed instead of recovering part of the damage.
+	// gorm's Scan into a struct silently keeps the first row; a second one
+	// would leave a sibling execution settled against a reverted transaction.
 	if result.RowsAffected > 1 {
 		return sweepCanonicalReorgCandidate{}, false, fmt.Errorf(
 			"reverted transaction %s matched %d settled sweep executions, expected one",
@@ -235,9 +229,7 @@ func nextSweepCanonicalReorgGeneration(tx *gorm.DB, executionID uuid.UUID) (int6
 }
 
 // freezeSweepCanonicalReorgAccounts fences the swept asset's account and, when
-// the fee is paid in a different asset, the native account too. Freezing is what
-// stops a withdrawal from spending a balance whose backing transaction has left
-// the chain.
+// the fee is paid in a different asset, the native account too.
 func freezeSweepCanonicalReorgAccounts(
 	tx *gorm.DB,
 	reorgCase models.EVMSweepCanonicalReorgCase,
@@ -266,8 +258,7 @@ func freezeSweepCanonicalReorgAccounts(
 				candidate.ProjectID, candidate.BlockchainID, target.assetID).
 			First(&account).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			// A settled sweep always posted through its account; a missing one
-			// means the settlement evidence and the ledger disagree.
+			// A settled sweep always posted through its account.
 			return errors.New("EVM sweep canonical reorg cannot fence a missing project asset account")
 		}
 		if err != nil {
@@ -326,8 +317,7 @@ func markSweepExecutionReorgPending(tx *gorm.DB, executionID uuid.UUID, now time
 }
 
 // resolveSweepCanonicalReorg closes a case when the exact same transaction
-// becomes canonical again. Anything else about it that changed — a different
-// outcome, a different sender — parks the case for a human instead.
+// becomes canonical again; any divergence parks the case for a human.
 func (p *Processor) resolveSweepCanonicalReorg(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -352,9 +342,6 @@ func (p *Processor) resolveSweepCanonicalReorg(
 		return fmt.Errorf("load EVM sweep canonical reorg resolution case: %w", result.Error)
 	}
 
-	// The reappearing transaction must be the same transaction in every respect
-	// that mattered when it settled. A divergence here is exactly the case the
-	// operator has to look at; it must never be resolved automatically.
 	if attention := sweepReappearanceDivergence(reorgCase, transaction); attention != "" {
 		return p.parkSweepCanonicalReorg(tx, reorgCase, attention, now)
 	}
@@ -376,9 +363,8 @@ func (p *Processor) resolveSweepCanonicalReorg(
 		reorgCase.ReappearedAt = &now
 	}
 
-	// Re-settle the leg before resolving the case: the leg guard requires a
-	// 'reappeared' case, and the deferred fence barrier requires the case to be
-	// resolved only once nothing depends on the fences.
+	// Re-settle before resolving: the leg guard requires a 'reappeared' case,
+	// and the fence barrier requires nothing to depend on the fences.
 	if err := resettleSweepExecution(tx, reorgCase.EVMSweepLegExecutionID, now); err != nil {
 		return err
 	}
@@ -415,8 +401,6 @@ func sweepReappearanceDivergence(
 		return "reappeared_outcome_unknown"
 	}
 	if !*transaction.Succeeded {
-		// The sweep settled on a successful transfer; a failed reappearance
-		// means the swept value never moved.
 		return "reappeared_transaction_failed"
 	}
 	if transaction.SenderAddress == nil ||
@@ -426,32 +410,15 @@ func sweepReappearanceDivergence(
 	return ""
 }
 
-// evmAddressShape is the only address form in this deployment that compares
-// case-insensitively. Nothing else can wear it: base58check starts 'T' or a
-// base58 digit, bech32 carries its human-readable prefix, and none of them is
-// 0x-prefixed 20-byte hex.
+// evmAddressShape is the only address form that compares case-insensitively;
+// no base58check or bech32 address is 0x-prefixed 20-byte hex.
 var evmAddressShape = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
-// sameChainAddress is address equality for two canonically stored addresses.
-//
-// It replaced strings.EqualFold, which is the right equality for EVM and the
-// wrong one for every other chain this lane carries. Folding is SYMMETRIC, so it
-// always matches — that is exactly what makes it dangerous here: on Tron two
-// base58check addresses differing only in case are two DIFFERENT addresses, and
-// folding them together makes a custody gate report a match on a mismatch. The
-// gate this feeds decides whether a reappeared transaction may re-settle money
-// automatically, so a false match spends against the wrong sender.
-//
-// The EVM fold is kept rather than dropped, gated on the shape above. Canonical
-// ingestion stores an EVM address lowercased, so exact comparison would be
-// enough today; keeping the fold means a checksummed spelling that reaches one
-// side parks nothing for an operator, while a Tron address still compares byte
-// for byte.
-//
-// It is duplicated from evmsweep.ProtocolProfile.sameAddress rather than shared:
-// evmsweep depends on evmoutbound, whose tests depend on this package, so an
-// import in that direction is a cycle. If a third home for chain families ever
-// exists, both belong there.
+// sameChainAddress is address equality for two canonically stored addresses:
+// case-folded for EVM, byte-for-byte for everything else, because two Tron
+// base58check addresses differing only in case are different addresses and a
+// false match here re-settles money against the wrong sender. Duplicated from
+// evmsweep rather than shared because importing it would be a cycle.
 func sameChainAddress(left, right string) bool {
 	left, right = strings.TrimSpace(left), strings.TrimSpace(right)
 	if evmAddressShape.MatchString(left) && evmAddressShape.MatchString(right) {
@@ -460,9 +427,8 @@ func sameChainAddress(left, right string) bool {
 	return left == right
 }
 
-// parkSweepCanonicalReorg is deliberately absorbing: it leaves every account
-// frozen and the leg in operator_attention, so no automated path can spend or
-// re-settle value whose chain history is in dispute.
+// parkSweepCanonicalReorg leaves every account frozen and the leg in
+// operator_attention, so no automated path can spend disputed value.
 func (p *Processor) parkSweepCanonicalReorg(
 	tx *gorm.DB,
 	reorgCase models.EVMSweepCanonicalReorgCase,
@@ -518,7 +484,7 @@ func resettleSweepExecution(tx *gorm.DB, executionID uuid.UUID, now time.Time) e
 }
 
 // unfreezeResolvedSweepReorgAccounts thaws only accounts no other unresolved
-// case still owns, so two overlapping reorgs cannot unfence each other's money.
+// case still owns.
 func unfreezeResolvedSweepReorgAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
 	var accounts []models.ProjectAssetAccount
 	if err := tx.Raw(`
@@ -546,8 +512,7 @@ func unfreezeResolvedSweepReorgAccounts(tx *gorm.DB, caseID uuid.UUID, now time.
 		if otherOwners > 0 {
 			continue
 		}
-		// An outbound withdrawal reorg may hold the same account. Its own
-		// resolution thaws it; this one must not.
+		// An outbound withdrawal reorg may hold the same account.
 		var outboundOwners int64
 		if err := tx.Table("outbound_canonical_reorg_account_fences AS fence").
 			Joins("JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id").

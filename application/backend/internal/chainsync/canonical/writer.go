@@ -58,11 +58,9 @@ func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	}
 }
 
-// WithClock replaces the process clock behind the GORM-conventional
-// created_at/updated_at/confirmation_calculated_at stamps. Observation and
-// detection times never come from it: they are read from the database inside
-// the writing transaction or statement, which is what a test injecting a
-// skewed clock proves.
+// WithClock replaces the process clock behind the created_at/updated_at
+// stamps. Observation and detection times never come from it: they are read
+// from the database inside the writing transaction.
 func WithClock(now func() time.Time) Option {
 	return func(writer *Writer) error {
 		if now == nil {
@@ -73,10 +71,9 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// WithExpectedConfirmationPolicy pins one network to the immutable policy
-// version admitted by its runtime preflight. Every batch, including an empty
-// block/page, verifies that the mutable policy head still selects this exact
-// version before any block, cursor, or checkpoint transaction may commit.
+// WithExpectedConfirmationPolicy pins one network to the policy version its
+// runtime preflight admitted; every batch, including an empty one, verifies
+// the head still selects it.
 func WithExpectedConfirmationPolicy(blockchainID, policyID uuid.UUID, version int64) Option {
 	return func(writer *Writer) error {
 		if blockchainID == uuid.Nil || policyID == uuid.Nil || version <= 0 {
@@ -231,8 +228,7 @@ func (w *Writer) PersistConflict(ctx context.Context, conflict *ContentConflictE
 		Status:               models.ChainIngestConflictStatusOpen,
 		Details:              datatypes.JSON(details),
 	}
-	// detected_at is left to its column default so the database clock stamps
-	// it, as it does the sibling columns; a Go-stamped time compared to
+	// detected_at is left to its column default: a Go-stamped time compared to
 	// clock_timestamp() is the two-clock bug.
 	return w.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
 		Omit(clause.Associations, "detected_at").Create(&record).Error
@@ -474,10 +470,8 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 		return Result{}, nil
 	}
 	if batch.ObservedAt.IsZero() {
-		// Unset means "now", and now is the database's: the observation
-		// columns' siblings default to its clock, and a Go-stamped time
-		// compared to clock_timestamp() is the two-clock bug. Read once, inside
-		// the transaction, so every observation in the batch carries one instant.
+		// Unset means the database's now, read once so the batch carries one
+		// instant; a Go-stamped time is the two-clock bug.
 		var now time.Time
 		if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
 			return Result{}, fmt.Errorf("read database clock: %w", err)
@@ -801,9 +795,8 @@ func (w *Writer) reconcileTransactionInclusion(
 		}
 	}
 	if !sameCoordinates && incumbent.State != models.ChainTransactionStateReverted && orphanedEvents == 0 {
-		// Inclusion coordinates are provenance, not monetary content. Retain the
-		// incumbent authoritative inclusion until the reorg handler marks it
-		// reverted/orphaned; the incoming observation still records its claim.
+		// Inclusion coordinates are provenance, not monetary content: the
+		// incumbent keeps its inclusion until the reorg handler orphans it.
 		return nil
 	}
 	if sameCoordinates && incumbent.State != models.ChainTransactionStateReverted {

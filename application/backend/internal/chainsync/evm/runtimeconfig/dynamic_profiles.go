@@ -172,7 +172,7 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 
 // Resolve proves that all selected profiles exist, belong to the process
 // environment, bind the same EIP-155 identity, and have resolvable secrets.
-// Errors deliberately identify only profile IDs, never env names or values.
+// Errors identify only profile IDs, never env names or values.
 func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signerID, nodeID, indexerID string) (ResolvedDynamicProfiles, error) {
 	if c == nil || !validDynamicEnvironment(environment) || chainID <= 0 {
 		return ResolvedDynamicProfiles{}, errors.New("dynamic EVM profile resolution requires a catalog, environment, and positive chain ID")

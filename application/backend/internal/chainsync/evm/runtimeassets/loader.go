@@ -1,7 +1,6 @@
 // Package runtimeassets loads one immutable EVM decoder configuration from
-// PostgreSQL. Selecting and validating the allowlist revision is shared with
-// every chain and lives in chainsync/runtimeassets; this package supplies only
-// what is EVM's own — the ERC-20 token binding and the concrete decoder.
+// PostgreSQL: the ERC-20 token binding and the concrete decoder over the
+// shared chainsync/runtimeassets loader.
 package runtimeassets
 
 import (
@@ -36,9 +35,8 @@ func (s Snapshot) Decoder() (*chainevm.Decoder, error) {
 	return chainevm.NewDecoder(s.Native, s.Tokens)
 }
 
-// Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows. Unknown standards fail
-// closed instead of being silently omitted from live parsing.
+// Load selects the newest activated revision and validates every manifest
+// entry against its chain_assets row; an unknown standard fails closed.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID, erc20Binding())
 	if err != nil {
@@ -60,11 +58,9 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	return snapshot, nil
 }
 
-// erc20Binding keys ERC-20 assets by their lowercase contract address, which is
-// what the EVM decoder matches receipt logs against.
-// Binding exposes this chain's ERC-20 key derivation to the asset
-// admission entrypoint, so an admitted asset is keyed by exactly the
-// same rule the runtime loader uses to find it.
+// Binding exposes this chain's ERC-20 key derivation (lowercase contract
+// address, what the decoder matches logs against) to asset admission, so an
+// admitted asset is keyed by the rule the runtime loader finds it with.
 func Binding() shared.TokenBinding { return erc20Binding() }
 
 func erc20Binding() shared.TokenBinding {

@@ -1,18 +1,7 @@
 // Package runtimeassets loads one immutable Bitcoin decoder configuration from
-// PostgreSQL. Selecting and validating the allowlist revision is shared with
-// every chain and lives in chainsync/runtimeassets; this package supplies only
-// what is Bitcoin's own — which is, deliberately, nothing but the native coin.
-//
-// # Why there are no token bindings
-//
-// Bitcoin has no token standard. There is no contract, no mint and no issued
-// asset a canonical decoder could read from a block, so shared.Load is called
-// with NO bindings at all. That is not an omission to be filled in later: it
-// makes any non-native asset in the allowlist fail the whole snapshot closed
-// with "unsupported standard" instead of being silently skipped. An asset the
-// decoder cannot see is money the ledger never records, and on this chain there
-// is no decoder that could ever be taught to see one — so the only safe answer
-// is to refuse to start.
+// PostgreSQL. Bitcoin has no token standard, so shared.Load is called with no
+// bindings and any non-native asset in the allowlist fails the snapshot
+// closed rather than being silently skipped.
 package runtimeassets
 
 import (
@@ -27,15 +16,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// nativeDecimals is BTC's scale: 1 BTC is 10^8 satoshis. The decoder hardcodes
-// the same number because a network that disagreed would not be Bitcoin, and
-// the runtime seeds it into the canonical asset row. Asserting it here closes
-// the loop between those two copies: if they ever drift, startup fails loudly
-// instead of every amount being ingested at the wrong scale.
+// nativeDecimals is BTC's scale; Load asserts the seeded asset row agrees.
 const nativeDecimals = 8
 
-// Snapshot is the exact allowlist revision consumed by one Bitcoin live
-// scanner. It carries no token map, for the reason in the package comment.
+// Snapshot is the exact allowlist revision consumed by one Bitcoin live scanner.
 type Snapshot struct {
 	Revision int64
 	Native   chainbitcoin.Asset

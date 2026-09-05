@@ -1,7 +1,6 @@
 // Package runtimeassets loads one immutable Tron decoder configuration from
-// PostgreSQL. Selecting and validating the allowlist revision is shared with
-// every chain and lives in chainsync/runtimeassets; this package supplies only
-// what is Tron's own — the TRC-20 token binding and the concrete decoder.
+// PostgreSQL: the TRC-20 token binding and the concrete decoder over the
+// shared chainsync/runtimeassets loader.
 package runtimeassets
 
 import (
@@ -34,10 +33,8 @@ func (s Snapshot) Decoder() (*chaintron.Decoder, error) {
 	return chaintron.NewDecoder(s.Native, s.Tokens)
 }
 
-// Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows. An unsupported standard
-// fails the whole snapshot rather than being silently dropped: an asset the
-// decoder cannot see is money the ledger never records.
+// Load selects the newest activated revision and validates every manifest
+// entry against its chain_assets row; an unsupported standard fails closed.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID, trc20Binding())
 	if err != nil {
@@ -61,17 +58,12 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	return snapshot, nil
 }
 
-// trc20Binding keys TRC-20 assets by their base58check contract address, which
-// is the form the Tron decoder normalises every log's contract to.
-//
-// Tron addresses are case-sensitive, so unlike ERC-20 there is no lowercase
-// normalisation to assert here — case-folding one would produce a different,
-// unreachable address.
-// Binding exposes this chain's TRC-20 key derivation to the asset
-// admission entrypoint, so an admitted asset is keyed by exactly the
-// same rule the runtime loader uses to find it.
+// Binding exposes this chain's TRC-20 key derivation to asset admission, so an
+// admitted asset is keyed by the rule the runtime loader finds it with.
 func Binding() shared.TokenBinding { return trc20Binding() }
 
+// trc20Binding keys TRC-20 assets by their base58check contract address, the
+// form the decoder normalises every log's contract to; never case-folded.
 func trc20Binding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard: models.AssetStandardTronTRC20,
@@ -90,9 +82,7 @@ func trc20Binding() shared.TokenBinding {
 				canonical.Standard().String() != string(models.AssetStandardTronTRC20) {
 				return "", errors.New("stored identity is not the canonical TRC-20 form")
 			}
-			// The decoder matches logs against its own normalised spelling, so
-			// the key must go through the same normalisation rather than trust
-			// the stored string.
+			// The key must match the decoder's own normalised spelling.
 			normalized, err := chaintron.NormalizeAddress(stored.ContractAddress)
 			if err != nil {
 				return "", err

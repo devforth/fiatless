@@ -18,13 +18,8 @@ import (
 const DefaultEnrollmentMaxAttempts = 10
 
 // ExistingWalletEnrollmentResult reports durable wallet enrollments and the
-// number still eligible after this bounded pass. Remaining can include rows
-// currently locked by another replica; a later pass will re-evaluate them.
-//
-// A wallet this pass could not enroll is deliberately not counted here. The
-// count would be the third place that failure is reported and the least useful
-// one: the durable record is on the wallet row, and the reason is in the
-// returned error.
+// number still eligible after this bounded pass (including rows locked by
+// another replica). Failures are on the wallet row and in the returned error.
 type ExistingWalletEnrollmentResult struct {
 	Processed int
 	Remaining int64
@@ -46,9 +41,7 @@ type existingActiveWallet struct {
 }
 
 // EnqueueExistingWallets enrolls at most limit pre-cutover active wallets into
-// canonical history. Each wallet commits in its own transaction, so one bad
-// checkpoint cannot roll back an earlier wallet and callers can bounded-drain
-// using Remaining.
+// canonical history, each in its own transaction.
 func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	ctx context.Context,
 	db *gorm.DB,
@@ -60,11 +53,8 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 		return ExistingWalletEnrollmentResult{}, err
 	}
 
-	// A wallet this pass already failed is excluded from its own remaining
-	// selections. Without it the pass re-selects the same row immediately —
-	// the durable ORDER BY only takes effect on the NEXT pass, because the
-	// attempt counter it sorts by was written by the failure that just
-	// happened.
+	// A wallet this pass already failed is excluded from its remaining
+	// selections; the durable ORDER BY only takes effect on the next pass.
 	skip := make([]uuid.UUID, 0, limit)
 	result := ExistingWalletEnrollmentResult{}
 	var failures []error
@@ -77,9 +67,7 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 				break
 			}
 			if selected == uuid.Nil {
-				// The failure is not attributable to a wallet — the selection
-				// itself failed — so there is nothing to record and nothing to
-				// skip. Stopping is correct: the next row would fail the same way.
+				// The selection itself failed; the next row would fail the same way.
 				failures = append(failures, enqueueErr)
 				break
 			}
@@ -108,16 +96,10 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	return result, errors.Join(failures...)
 }
 
-// recordEnrollmentFailure writes why one wallet could not be enrolled.
-//
-// It runs in its own transaction because the enrollment transaction has already
-// rolled back — that rollback is what removes the half-created jobs, and it is
-// also what used to remove every trace that the attempt happened.
-//
-// A deterministic failure does not spend the budget one attempt at a time.
-// "This network has no history plan" and "a requested asset no stream covers"
-// answer the same way on every retry, so retrying is a slower way to reach the
-// same terminal state with the reason buried in a log line.
+// recordEnrollmentFailure writes why one wallet could not be enrolled, in its
+// own transaction because the enrollment transaction has rolled back. A
+// deterministic failure fails the wallet at once rather than spending the
+// budget one attempt at a time.
 func recordEnrollmentFailure(
 	ctx context.Context,
 	db *gorm.DB,
@@ -164,8 +146,7 @@ func recordEnrollmentFailure(
 		return fmt.Errorf("record history enrollment failure for wallet %s: %w", walletID, result.Error)
 	}
 	if result.RowsAffected == 0 {
-		// Another replica moved the row while this attempt was failing. Its
-		// state is that replica's to own; nothing here is lost.
+		// Another replica moved the row while this attempt was failing.
 		return nil
 	}
 	return nil
@@ -184,10 +165,8 @@ func enrollmentFailureCode(cause error) (string, bool) {
 		}
 		return "history_enrollment_failed", safe.Retryable
 	}
-	// An unrecognized failure is treated as retryable: it is far more likely to
-	// be a database or transport fault than a permanent property of the wallet,
-	// and the attempt bound turns a wrong guess into a bounded delay rather than
-	// a permanent one.
+	// An unrecognized failure is more likely transport than a property of the
+	// wallet, and the attempt bound makes a wrong guess a bounded delay.
 	return "history_enrollment_failed", true
 }
 
@@ -231,10 +210,8 @@ func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
 	return networks, nil
 }
 
-// enqueueNextExistingWallet enrolls one wallet. It returns which wallet it
-// selected so a failure can be recorded against that exact row: without the id,
-// a failed attempt is anonymous and the only thing the caller can do with it is
-// stop.
+// enqueueNextExistingWallet enrolls one wallet and returns which one it
+// selected, so a failure can be recorded against that row.
 func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 	ctx context.Context,
 	db *gorm.DB,
@@ -282,16 +259,9 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 		}
 		selectedID = wallet.ID
 
-		// Recheck the durable fence while holding the wallet lock. All cutover
-		// replicas use this lock; the stream-generation uniqueness constraints
-		// remain the final defense against any non-cooperating writer.
-		//
-		// TERMINAL jobs are deliberately not a fence. A wallet whose history
-		// failed is put back to 'pending' only by an audited operator action
-		// (internal/ops history-resume), and that action is worthless if the row
-		// it unblocks is then skipped forever because a dead job exists. The
-		// wallet's own history_sync_status is the gate; a terminal job is history,
-		// not work in flight.
+		// Recheck under the wallet lock. Terminal jobs are not a fence: a
+		// wallet history-resume put back to 'pending' would otherwise be skipped
+		// forever because a dead job exists.
 		var canonicalJobExists bool
 		if err := tx.Raw(`
 			SELECT EXISTS (
@@ -323,23 +293,14 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			WalletID: wallet.WalletID, Address: wallet.Address,
 			ActualAddressType: wallet.ActualAddressType, RoutingTag: wallet.RoutingTag,
 		}
-		// trustedFloor=false: this wallet's address existed before this deployment
-		// saw it, so there is no position below which the chain is provably empty.
-		// The adapters refuse to certify such a walk rather than believe a
-		// newest-first provider's short page.
+		// trustedFloor=false: the address predates this deployment, so there is
+		// no position below which the chain is provably empty.
 		if err := e.enqueueHistory(ctx, tx, job, allocation, false); err != nil {
 			return fmt.Errorf("enroll existing deposit wallet %s in history: %w", wallet.ID, err)
 		}
-		// A successful enrollment ends the failure streak this counter measures,
-		// in the same transaction that created the jobs.
-		//
-		// It used to fall only on the failed transition, so the attempts a wallet
-		// spent before succeeding stayed on the row forever. They were then
-		// charged against the NEXT enrollment cycle — after a job failed and
-		// `fiatless history-resume` returned the row to 'pending' — which starts
-		// mid-budget and can fail a healthy wallet on its first transient
-		// reason. The stale error is cleared with it: a row that is enrolled and
-		// running must not still read as one whose enrollment failed.
+		// A successful enrollment ends the failure streak, or the attempts spent
+		// before succeeding would be charged against the next cycle after a
+		// history-resume.
 		if err := tx.Exec(`
 			UPDATE deposit_wallets
 			SET history_enrollment_attempts = 0,
@@ -360,8 +321,8 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 	return selectedID, enrolled, nil
 }
 
-// uuidArray renders ids for `= ANY(?)`. GORM expands a Go slice into an IN list,
-// which is empty-unsafe; a real array parameter is not.
+// uuidArray renders ids for `= ANY(?)`; GORM's IN-list expansion of a Go slice
+// is empty-unsafe.
 func uuidArray(ids []uuid.UUID) string {
 	rendered := make([]string, 0, len(ids))
 	for _, id := range ids {

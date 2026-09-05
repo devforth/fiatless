@@ -49,14 +49,10 @@ func PermanentFailure(code string, cause error) error {
 }
 
 // Classify decides retryable versus permanent once, at the boundary of an
-// adapter. prefix is the family's code namespace, e.g. "history_tron".
-//
-// The only permanent arms are a SafeError the adapter already minted, a
-// sentinel the family named, and a 4xx from the provider. Everything else —
-// transport, database, an error nothing recognises — is retried against the
-// job's attempt budget: a wrong permanent verdict strands a funded wallet at
-// history_sync_status='failed' until an operator resumes it, while a wrong
-// retryable one costs max_attempts deliveries and lands in the same state.
+// adapter; prefix is the family's code namespace, e.g. "history_tron". Only a
+// minted SafeError, a named sentinel and a provider 4xx are permanent;
+// everything else is retried against the attempt budget, because a wrong
+// permanent verdict strands a funded wallet until an operator resumes it.
 func Classify(ctx context.Context, prefix string, err error, sentinels ...Sentinel) error {
 	if err == nil {
 		return nil

@@ -1,16 +1,11 @@
-// Package runtime composes one chain's canonical ingestion — the live scanner,
-// the confirmation worker and the checkpoint watchdog — over the chain-neutral
-// machinery in chainsync/scan. Bitcoin, Solana, XRPL and Tron each supply a
-// Spec and nothing else: which node to read, how to prove it serves the
-// configured network, and how to load the decoder pinned to the activated
-// allowlist revision. EVM keeps its own runtime (chainsync/evm/runtime): it
-// serves many networks per process from database-held policy, which is a
-// different shape.
+// Package runtime composes one chain's canonical ingestion (live scanner,
+// confirmation worker, checkpoint watchdog) over chainsync/scan. Bitcoin,
+// Solana, XRPL and Tron each supply a Spec: which node to read, how to prove
+// it serves the configured network, and how to load the pinned decoder. EVM
+// keeps its own runtime because it serves many networks per process.
 //
-// Enabled by default, and required: canonical ingestion is the only ingestion
-// path a chain has, so the composition root (internal/app/chains,
-// requireCanonical) refuses a deployment that turns it off rather than starting
-// idle.
+// Canonical ingestion is the only ingestion path, so the composition root
+// refuses a deployment that turns it off.
 package runtime
 
 import (
@@ -37,17 +32,14 @@ import (
 // chain's New returns when its runtime is switched off.
 var ErrDisabled = errors.New("canonical ingestion runtime is disabled")
 
-// Config is the chain-neutral view of a chain's runtime bounds. Each chain
-// keeps its own struct -- the switch and finality policy from the environment,
-// the schedule fixed in code -- and converts to this one.
+// Config is the chain-neutral view of a chain's runtime bounds.
 type Config struct {
 	// Owner identifies this replica in the durable scanner lease.
 	Owner string
 	// RequiredConfirmations is the count-based policy seeded at provisioning.
 	RequiredConfirmations int64
-	// MaxReorgDepth bounds how far the scanner rewinds before halting for an
-	// operator: a rewind within it is repaired quietly, one beyond it stops the
-	// lane with reorg_depth_exceeded.
+	// MaxReorgDepth bounds how far the scanner rewinds before halting with
+	// reorg_depth_exceeded.
 	MaxReorgDepth uint64
 
 	ScannerPollInterval  time.Duration
@@ -64,11 +56,8 @@ type Config struct {
 	WatchdogTimeout      time.Duration
 }
 
-// validate enforces the bounds on the deployment-owned values. The schedule
-// is fixed by each chain's runtime package: a drain that outlives its own
-// lease would let a second replica commit the same block, and a stale
-// threshold below the poll interval would make the watchdog alarm constantly,
-// so neither is a knob.
+// validate enforces the bounds on the deployment-owned values; the schedule
+// is fixed by each chain's runtime package.
 func (c Config) validate(label string) error {
 	if c.Owner == "" {
 		return fmt.Errorf("canonical %s runtime requires a lease owner", label)
@@ -85,28 +74,24 @@ func (c Config) validate(label string) error {
 	return nil
 }
 
-// Network is the single network a bundle serves. Tokens are not provisioned
-// here: an asset becomes canonical through the admission path, which publishes
-// a superseding allowlist revision the decoder is rebuilt from.
+// Network is the single network a bundle serves. Tokens become canonical
+// through the admission path, not here.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
 
-	// Signer is the custody identity this network signs with, recorded once
-	// and immutably in chain_signer_bindings. Nil means deposit-only: that
-	// table is an inner join in withdrawal admission, so every withdrawal on
-	// the network is then refused as "not admitted".
+	// Signer is the custody identity recorded immutably in
+	// chain_signer_bindings. Nil means deposit-only: withdrawal admission
+	// inner-joins that table.
 	Signer *provisioning.SignerBinding
-	// SweepEnabled makes the native asset eligible for consolidation. The flag
-	// has no other writer and every sweep claim query requires it, so leaving
-	// it false means the sweep lane runs its schedule and selects nothing.
+	// SweepEnabled makes the native asset eligible for consolidation; the flag
+	// has no other writer.
 	SweepEnabled bool
 }
 
-// Assets is what a chain loads at Provision: the activated allowlist revision
-// and the decoder pinned to it. A chain that runs its bounded history import
-// inside the runtime (Tron) composes it here too, against the same decoder, so
-// live and history can never parse a revision two ways.
+// Assets is what a chain loads at Provision: the activated allowlist revision,
+// the decoder pinned to it, and any history lane composed against that same
+// decoder.
 type Assets[O any] struct {
 	Revision int64
 	Decoder  scan.Decoder[O]
@@ -123,30 +108,29 @@ type History struct {
 
 // Spec is everything chain-specific about one runtime.
 type Spec[O any] struct {
-	// Name is the lowercase chain name: it appears in task names. Label is
-	// the display name errors use.
+	// Name is the lowercase chain name used in task names; Label is the
+	// display name errors use.
 	Name  string
 	Label string
-	// Namespace is the CAIP-2 namespace; References are the CAIP-2 references
-	// this runtime accepts.
+	// Namespace is the CAIP-2 namespace; References are the accepted CAIP-2
+	// references.
 	Namespace  string
 	References []string
 	// NativeDecimals is the native asset's scale, seeded at provisioning.
 	NativeDecimals int
-	// Stream is the durable cursor the live lane owns. It is persisted
-	// checkpoint identity and must never change for a deployed network.
+	// Stream is the durable cursor the live lane owns and must never change
+	// for a deployed network.
 	Stream string
 	// Provider records which kind of node produced a checkpoint.
 	Provider string
 	Source   scan.Source[O]
-	// VerifyIdentity refuses a node that is not serving the configured
-	// network. It runs before anything durable is written: the CAIP-2 identity
-	// row is immutable, and a mainnet identity over testnet blocks credits
-	// worthless coins as real deposits with no error anywhere.
+	// VerifyIdentity refuses a node not serving the configured network. It
+	// runs before anything durable is written: the CAIP-2 identity row is
+	// immutable, and a mainnet identity over testnet blocks credits worthless
+	// coins as real deposits.
 	VerifyIdentity func(context.Context) error
-	// LoadAssets loads the activated allowlist revision and builds the decoder
-	// pinned to it. It runs after Seed, which is what creates the revision on a
-	// fresh deployment.
+	// LoadAssets builds the decoder pinned to the activated revision; it runs
+	// after Seed, which creates the revision on a fresh deployment.
 	LoadAssets func(context.Context) (Assets[O], error)
 	// Preflight, when set, is the provisioning admission gate run with the
 	// exact boundary about to be persisted (Bitcoin's prevout check).
@@ -167,9 +151,8 @@ type Bundle[O any] struct {
 	provisioned bool
 }
 
-// New composes the runtime. The scanner is deliberately not built here: its
-// decoder comes from the activated allowlist revision, which on a fresh
-// deployment does not exist until Provision seeds it.
+// New composes the runtime. The scanner is built in Provision, once the
+// allowlist revision its decoder is pinned to exists.
 func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bundle[O], error) {
 	if db == nil {
 		return nil, fmt.Errorf("canonical %s runtime requires a database", spec.Label)
@@ -184,9 +167,7 @@ func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bun
 	if err := config.validate(spec.Label); err != nil {
 		return nil, err
 	}
-	// Every chain here compares addresses exactly: base58check and bech32 are
-	// case-significant, so folding either would produce a string no real
-	// address equals and could collide two addresses onto one balance.
+	// base58check and bech32 are case-significant, so addresses compare exactly.
 	writer, err := canonical.NewWriter(
 		db, canonical.WithAddressMode(network.BlockchainID, canonical.AddressExact))
 	if err != nil {
@@ -202,10 +183,9 @@ func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bun
 	}, nil
 }
 
-// Provision verifies the node, seeds the network's immutable canonical
-// configuration and establishes the scanner's checkpoint. It must succeed
-// before Tasks are scheduled; a runtime that has not provisioned contributes
-// none. It is idempotent.
+// Provision verifies the node, seeds the network's canonical configuration
+// and establishes the scanner's checkpoint. Idempotent; Tasks are empty until
+// it succeeds.
 func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if b == nil {
 		return ErrDisabled
@@ -218,9 +198,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		Namespace:    b.spec.Namespace, Reference: b.network.Reference,
 		NativeDecimals: b.spec.NativeDecimals, RequiredConfirmations: b.config.RequiredConfirmations,
 		ProvisioningReason: "canonical " + b.spec.Label + " provisioning",
-		// Names no network on purpose: it is written verbatim onto the native
-		// asset's lifecycle row, and which network that is belongs to the
-		// CAIP-2 identity row, verified above against the node.
+		// Names no network: which network belongs to the CAIP-2 identity row.
 		VerificationSource: "provisioning:" + b.spec.Name,
 		Signer:             b.network.Signer, SweepEnabled: b.network.SweepEnabled,
 	}}, b.config.Owner); err != nil {
@@ -272,8 +250,7 @@ func (b *Bundle[O]) NetworkID() uuid.UUID {
 }
 
 // Tasks returns the three durable loops: ingest, confirm, and watch for a
-// stalled cursor. An unprovisioned bundle contributes none, so a partially
-// composed runtime can never half-run.
+// stalled cursor. An unprovisioned bundle contributes none.
 func (b *Bundle[O]) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
@@ -315,11 +292,8 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 }
 
 // HistoryTask is the bounded import loop, or nil when the chain composed no
-// history lane, so a deployment without one schedules nothing rather than
-// polling an empty queue. It enrolls pre-cutover wallets as well as draining
-// pages: without that half, every address that existed before the runtime was
-// switched on would stay at history_sync_status = 'pending' — and out of
-// consolidation — for the life of the deployment.
+// history lane. It enrolls pre-cutover wallets as well as draining pages, or
+// every address that predates the runtime would stay 'pending' forever.
 func (b *Bundle[O]) HistoryTask() *tasks.Task {
 	if !b.Ready() || b.history == nil || b.history.Worker == nil || b.history.Activation == nil {
 		return nil
@@ -339,8 +313,7 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 }
 
 // ActivationHook freezes H and enqueues an H-bounded history job inside the
-// wallet-allocation transaction. Nil when there is no history lane, which the
-// composition root treats as "allocate wallets normally".
+// wallet-allocation transaction; nil when there is no history lane.
 func (b *Bundle[O]) ActivationHook() walletallocation.ActivationHook {
 	if !b.Ready() || b.history == nil || b.history.Activation == nil {
 		return nil

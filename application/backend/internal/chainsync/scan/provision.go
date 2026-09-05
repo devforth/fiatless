@@ -16,8 +16,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// preparedProvision is deliberately free of the observation type. Bootstrap
-// anchors carry no transactions — only a block identity — so multi-network
+// preparedProvision is free of the observation type, so multi-network
 // provisioning can bundle scanners of different chains in one transaction.
 type preparedProvision struct {
 	index              int
@@ -61,10 +60,8 @@ type preparedExistingCheckpoint struct {
 	header       BlockHeader
 }
 
-// ProvisionBoundary is the immutable H boundary that a scanner will persist
-// if every admission gate succeeds. It is deliberately small so callers can
-// preflight historical-provider coverage without receiving scanner or DB
-// internals.
+// ProvisionBoundary is the immutable H boundary a scanner will persist if
+// every admission gate succeeds.
 type ProvisionBoundary struct {
 	BlockchainID      uuid.UUID
 	Position          int64
@@ -76,9 +73,9 @@ type ProvisionBoundary struct {
 // before the shared checkpoint transaction starts.
 type ProvisionPreflight func(context.Context, []ProvisionBoundary) error
 
-// ProvisionAll establishes every supplied scanner's H/H+1 handoff atomically.
-// All node RPC observations are prepared before the shared PostgreSQL
-// transaction begins. Results preserve scanner input order.
+// ProvisionAll establishes every supplied scanner's H/H+1 handoff atomically;
+// node reads happen before the shared transaction begins. Results preserve
+// input order.
 func ProvisionAll(ctx context.Context, scanners ...ProvisionScanner) ([]Result, error) {
 	return provisionAll(ctx, nil, scanners...)
 }
@@ -135,9 +132,8 @@ func provisionAll(
 	})
 	results := make([]Result, len(scanners))
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Acquire every network lock in deterministic order before mutating any
-		// checkpoint. Concurrent overlapping bundles therefore cannot deadlock or
-		// observe a partially established provisioning set.
+		// Every network lock in deterministic order before any mutation, so
+		// overlapping bundles cannot deadlock.
 		for _, provision := range ordered {
 			lockKey := provision.identity.blockchainID.String() + ":" + provision.identity.stream
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", lockKey).Error; err != nil {
@@ -254,11 +250,9 @@ func (s *Scanner[O]) prepareProvision(ctx context.Context, index int) (preparedP
 		anchorHash = heads.Finalized.Hash
 	}
 	if heads.Safe == nil && heads.Finalized == nil {
-		// An observed-only head is intentionally provisional. Starting exactly
-		// there would leave no stored H-1 ancestor and turn a one-block fork at
-		// bootstrap into an unrecoverable canonical-chain gap. Begin behind the
-		// configured accepted reorg window instead; the scanner then parses that
-		// bounded live tail while public indexers remain limited to <= H.
+		// An observed-only head is provisional: anchoring exactly there would
+		// turn a one-block fork at bootstrap into an unrecoverable chain gap, so
+		// begin behind the accepted reorg window.
 		taggedAnchor = false
 		if anchorPosition > s.config.MaxReorgDepth {
 			anchorPosition -= s.config.MaxReorgDepth

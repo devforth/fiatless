@@ -43,9 +43,8 @@ func NewWorker(store Store, registry *Registry, config Config) (*Worker, error) 
 	}, nil
 }
 
-// Config is the resolved configuration the worker runs on: the composition
-// root reads its cadence and attempt budget from here, never from the
-// environment-loaded value whose timings are still zero.
+// Config is the resolved configuration the worker runs on, with every zero
+// timing defaulted.
 func (w *Worker) Config() Config { return w.config }
 
 func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error) error {
@@ -68,17 +67,10 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error
 	return fmt.Errorf("deposit wallet allocation failed permanently with code %s", failure.Code)
 }
 
-// RunOnce claims one ready allocation job and drives it to a terminal state,
-// reporting whether it processed anything.
-//
-// An empty queue is (false, nil). A job that ended in a persisted retry or a
-// persisted failure is (true, err): the durable state is already correct, and
-// the error exists only so the task log carries the safe cause.
-//
-// When nothing is claimable the worker still reaps: a replica that crashed
-// holding the lease on a final attempt leaves a row no Claim can take, because
-// its attempts are already spent. FinalizeExhausted is what moves that row to
-// its terminal state instead of stranding it forever.
+// RunOnce claims one ready allocation job and drives it to a terminal state.
+// An empty queue is (false, nil); a persisted retry or failure is (true, err)
+// so the task log carries the safe cause. When nothing is claimable it still
+// reaps a row whose attempts were spent under a crashed replica's lease.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if w == nil || ctx == nil {
 		return false, errors.New("invalid deposit wallet allocation worker")
@@ -99,8 +91,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	// Claim is scoped to the registry's networks, so a missing allocator means
-	// the registry changed under us. Fail closed rather than allocate blind.
+	// Claim is scoped to the registry's networks; a missing allocator means
+	// the registry changed under us.
 	allocator, ok := w.registry.Allocator(job.BlockchainID)
 	if !ok {
 		return true, w.handleFailure(ctx, *job, &SafeError{
@@ -110,34 +102,28 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		})
 	}
 
-	// The attempt is bounded independently of the lease: the heartbeat keeps
-	// the lease alive for as long as the adapter runs, so without this an
-	// adapter that never returns would hold the job forever.
+	// The heartbeat keeps the lease alive as long as the adapter runs, so the
+	// attempt needs its own bound.
 	attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
 	defer cancel()
 
 	allocation, allocationErr, heartbeatErr := w.allocateWithHeartbeat(
 		attemptCtx, *job, allocator,
 	)
-	// A lost heartbeat is reported first: the lease may already belong to
-	// another replica, so nothing this attempt produced can be trusted.
+	// A lost heartbeat first: the lease may already belong to another replica.
 	if heartbeatErr != nil {
 		return true, w.handleFailure(ctx, *job, heartbeatErr)
 	}
 	if allocationErr != nil {
 		return true, w.handleFailure(ctx, *job, allocationErr)
 	}
-	// Completion re-proves the lease and the pinned asset inside its own
-	// transaction, so a refusal here is an ordinary attempt failure.
 	if err := w.store.Complete(ctx, *job, allocation); err != nil {
 		return true, w.handleFailure(ctx, *job, err)
 	}
 	return true, nil
 }
 
-// ProcessNext adapts RunOnce to the background task signature. An empty queue
-// is success; a persisted retry/failure still returns its cause for structured
-// task logs while the durable state remains authoritative.
+// ProcessNext adapts RunOnce to the background task signature.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	_, err := w.RunOnce(ctx)
 	return err

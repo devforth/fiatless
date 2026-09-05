@@ -22,14 +22,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// maximumAllowlistAssets bounds one network's manifest. The manifest is read in
-// full by every runtime at startup and re-read on every revision change, and an
-// unbounded list would turn a misconfigured admission into a startup stall.
+// maximumAllowlistAssets bounds one network's manifest, which every runtime
+// reads in full at startup.
 const maximumAllowlistAssets = 512
 
 var (
 	// ErrAssetAlreadyAdmitted means this exact asset is already in the live
-	// manifest. It is not a failure: admission is idempotent.
+	// manifest; admission is idempotent.
 	ErrAssetAlreadyAdmitted = errors.New("asset is already in the live allowlist")
 	ErrInvalidAdmission     = errors.New("invalid canonical asset admission")
 	// ErrAllowlistRaced means another admission published a revision while this
@@ -37,13 +36,10 @@ var (
 	ErrAllowlistRaced = errors.New("asset allowlist revision was superseded concurrently")
 )
 
-// AdmitAsset is one asset to add to a network's canonical allowlist.
-//
-// Asset carries the key, standard and identity as ONE value, built by
-// internal/assets (NewEVMERC20, NewTronTRC20, ...). They are not three
-// independent fields on purpose: the runtime binding re-derives the key from
-// the identity and refuses the manifest if they disagree, and a manifest that
-// does not load is uncorrectable once published.
+// AdmitAsset is one asset to add to a network's canonical allowlist. Asset
+// carries key, standard and identity as one value built by internal/assets:
+// the runtime re-derives the key from the identity and refuses a manifest
+// where they disagree, and a published manifest cannot be corrected.
 type AdmitAsset struct {
 	BlockchainID uuid.UUID
 	Asset        assets.CanonicalAsset
@@ -74,26 +70,12 @@ type AdmissionResult struct {
 }
 
 // AdmitCanonicalAsset adds one asset to a network's allowlist by publishing a
-// superseding revision, in a single transaction.
-//
-// The shape of this is dictated by three schema facts that cannot be worked
-// around:
-//
-//   - A revision's manifest is a complete SNAPSHOT, not a delta. Revision N+1
-//     must repeat every asset in N, or those assets silently vanish from the
-//     runtime the moment N+1 activates.
-//   - Revisions are immutable and undeletable by trigger. A wrong manifest can
-//     never be corrected, only superseded — so it is validated before insert.
-//   - chain_assets.registered_revision is a foreign key into the revision, and
-//     the column is immutable. The revision row must therefore be written
-//     first, and it must already contain the asset that does not exist yet.
-//     That works only because the asset's ID is derived deterministically from
-//     (blockchain, asset_key).
-//
-// The new asset is admitted INERT: state 'pending' with deposit, withdraw and
-// sweep all disabled. Publishing a revision makes the runtime able to decode
-// the asset; it does not make the asset spendable. Enabling it is a separate,
-// audited act.
+// superseding revision, in a single transaction. A manifest is a complete
+// snapshot, not a delta; revisions are immutable and undeletable by trigger;
+// and chain_assets.registered_revision is an FK into the revision, so the
+// revision is written first, already naming the asset whose ID is derived
+// from (blockchain, asset_key). The asset is admitted inert: decodable, with
+// deposit, withdraw and sweep disabled.
 func AdmitCanonicalAsset(
 	ctx context.Context,
 	db *gorm.DB,
@@ -119,10 +101,8 @@ func AdmitCanonicalAsset(
 			activateAt = now
 		}
 
-		// Lock the blockchain row so two concurrent admissions on one network
-		// serialize. Without it both would read the same head revision and the
-		// loser would fail on the primary key — correct, but as a confusing
-		// constraint violation rather than a clean retry.
+		// Serialize concurrent admissions on one network; without the lock the
+		// loser fails on the primary key instead of retrying cleanly.
 		if err := lockAdmissionNetwork(tx, normalized.BlockchainID); err != nil {
 			return err
 		}
@@ -162,11 +142,7 @@ func AdmitCanonicalAsset(
 			Decimals:    admittedDecimals(normalized),
 			Identity:    normalized.Asset.IdentityJSON(),
 		})
-		// Ordered by asset_key. No migration ever writes a revision — revision 1
-		// is the first one this same function publishes, via head.Revision+1
-		// below — so this ordering is the ONLY thing that defines it. The
-		// order is part of the bytes the content hash covers, so an unstable
-		// order would make the same asset set hash differently every time.
+		// The order is part of the bytes the content hash covers.
 		sort.Slice(entries, func(i, j int) bool {
 			return entries[i].AssetKey < entries[j].AssetKey
 		})
@@ -177,8 +153,6 @@ func AdmitCanonicalAsset(
 		}
 		revision := head.Revision + 1
 
-		// The revision must land before the asset: chain_assets.registered_revision
-		// is an FK into it.
 		if err := insertAllowlistRevision(tx, allowlistRevisionRow{
 			BlockchainID: normalized.BlockchainID, Revision: revision,
 			Manifest: manifest, AssetCount: len(entries), ContentHash: contentHash,
@@ -192,14 +166,10 @@ func AdmitCanonicalAsset(
 			return err
 		}
 
-		// Prove the runtime can actually load what was just written, INSIDE the
-		// transaction, so a manifest it would reject rolls back instead of
-		// being published. This is the whole reason admission is not a plain
-		// INSERT: a revision cannot be edited or deleted, so a bad one would
-		// refuse to load at every startup, forever, with no way back.
+		// A revision cannot be edited or deleted, so the runtime load is proved
+		// inside the transaction and a bad manifest rolls back.
 		if activateAt.After(now) {
-			// Staged for the future: the loader reads the live head, which is
-			// still the old revision, so there is nothing to prove yet.
+			// Staged: the loader reads the live head, so there is nothing to prove yet.
 			result = AdmissionResult{
 				ChainAssetID: chainAssetID, Revision: revision,
 				AssetCount: len(entries), ContentHash: contentHash,
@@ -207,10 +177,8 @@ func AdmitCanonicalAsset(
 			}
 			return nil
 		}
-		// Adopt in the SAME transaction that publishes. A published-but-unadopted
-		// revision is a chain-wide outage: every gate that compares an object's
-		// revision to the newest activated one stops matching, for every asset,
-		// and a restart cannot repair it. The two steps must never be separable.
+		// Adopt in the SAME transaction: a published-but-unadopted revision is a
+		// chain-wide outage that a restart cannot repair.
 		adoption, err := adoptWithinTransaction(tx, normalized.BlockchainID, now)
 		if err != nil {
 			return err
@@ -247,21 +215,16 @@ func AdmitCanonicalAsset(
 	return result, nil
 }
 
-// manifestEntry mirrors the runtime loader's decode target exactly. That loader
-// uses DisallowUnknownFields, so an extra key here breaks every runtime on the
-// network at startup — this struct and internal/chainsync/runtimeassets must
-// stay in lockstep.
+// manifestEntry mirrors the runtime loader's decode target exactly; the loader
+// uses DisallowUnknownFields, so an extra key here breaks every runtime.
 type manifestEntry struct {
 	AssetID       uuid.UUID  `json:"asset_id"`
 	LegacyTokenID *uuid.UUID `json:"legacy_token_id,omitempty"`
 	AssetKey      string     `json:"asset_key"`
 	Standard      string     `json:"standard"`
 	AmountModel   string     `json:"amount_model"`
-	// A POINTER, because a NULL decimals is a real state and not a zero one. An
-	// xrpl_decimal asset has no scale, its chain_assets row stores NULL, and the
-	// runtime loader compares the manifest to that row field by field — so a
-	// manifest spelling it 0 would differ from the immutable row and refuse to
-	// load, permanently, on a revision nobody can edit.
+	// A pointer: an xrpl_decimal asset stores NULL decimals, and the loader
+	// compares the manifest to the row field by field.
 	Decimals *int            `json:"decimals"`
 	Identity json.RawMessage `json:"identity"`
 }
@@ -273,10 +236,8 @@ type allowlistHead struct {
 	ActivatedAt time.Time      `gorm:"column:activated_at"`
 }
 
-// liveAllowlistHead reads the revision the runtimes are currently using: the
-// newest one already activated. A revision staged for the future is
-// deliberately not the head, but it IS still a real row, so the new revision
-// number is taken from the maximum, not from the head.
+// liveAllowlistHead reads the newest activated revision. A revision staged for
+// the future is not the head but still occupies its number.
 func liveAllowlistHead(
 	tx *gorm.DB, blockchainID uuid.UUID, now time.Time,
 ) (allowlistHead, error) {
@@ -296,8 +257,6 @@ func liveAllowlistHead(
 			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
 	}
 
-	// A revision staged for a future activation already occupies its number.
-	// Building on the live head alone would collide with it.
 	var maximum int64
 	if err := tx.Raw(`
 		SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions
@@ -344,9 +303,7 @@ type allowlistRevisionRow struct {
 }
 
 func insertAllowlistRevision(tx *gorm.DB, row allowlistRevisionRow) error {
-	// No ON CONFLICT: a collision here means another admission won the race,
-	// and silently doing nothing would leave the asset referencing a revision
-	// whose manifest does not contain it.
+	// No ON CONFLICT: a collision means another admission won the race.
 	result := tx.Create(&models.AssetAllowlistRevision{
 		BlockchainID: row.BlockchainID, Revision: row.Revision,
 		Manifest: row.Manifest, AssetCount: row.AssetCount,
@@ -360,8 +317,6 @@ func insertAllowlistRevision(tx *gorm.DB, row allowlistRevisionRow) error {
 }
 
 // insertAdmittedAsset writes the immutable asset and its inert lifecycle state.
-// Nothing is enabled: publishing a revision teaches the runtime to decode the
-// asset, and that is all it should do.
 func insertAdmittedAsset(
 	tx *gorm.DB,
 	asset AdmitAsset,
@@ -395,13 +350,9 @@ func insertAdmittedAsset(
 	return nil
 }
 
-// admittedDecimals is the scale an asset's row and its manifest entry both
-// carry, and it is derived ONCE so the two cannot disagree.
-//
-// nil for xrpl_decimal. The row must store NULL (ck_chain_assets_amount_model),
-// and the runtime loader compares the manifest to the row field by field, so a
-// manifest that spelled the missing scale as 0 would produce a revision that
-// refuses to load — on a table where a revision can never be corrected.
+// admittedDecimals is the scale the row and the manifest entry both carry,
+// derived once so they cannot disagree; nil for xrpl_decimal, whose row must
+// store NULL (ck_chain_assets_amount_model).
 func admittedDecimals(asset AdmitAsset) *int {
 	if asset.AmountModel == ledger.AmountModelXRPLDecimal {
 		return nil
@@ -426,15 +377,10 @@ func lockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) error {
 	return nil
 }
 
-// admissionDatabaseTime returns the TRANSACTION-START time, not clock_timestamp().
-//
-// This is the difference between an admission that works and one that publishes
-// an invisible revision. Every consumer resolves the live manifest with
-// `activated_at <= CURRENT_TIMESTAMP`, and CURRENT_TIMESTAMP is fixed at
-// transaction start. A revision stamped with clock_timestamp() is therefore
-// activated *after* the instant its own transaction is comparing against —
-// invisible to the pre-commit load check, and briefly invisible to any
-// concurrent reader whose transaction began first.
+// admissionDatabaseTime returns the transaction-start time, not
+// clock_timestamp(): consumers resolve the live manifest with
+// `activated_at <= CURRENT_TIMESTAMP`, so a later stamp would be invisible to
+// the pre-commit load check.
 func admissionDatabaseTime(tx *gorm.DB) (time.Time, error) {
 	var now time.Time
 	if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Scan(&now).Error; err != nil {
@@ -443,9 +389,8 @@ func admissionDatabaseTime(tx *gorm.DB) (time.Time, error) {
 	return now.UTC(), nil
 }
 
-// normalizeAdmission validates and canonicalises before anything is written.
-// Every rule here exists because the revision it would produce is immutable:
-// there is no correcting a bad manifest, only superseding it.
+// normalizeAdmission validates and canonicalises before anything is written;
+// the revision it would produce is immutable.
 func normalizeAdmission(asset AdmitAsset) (AdmitAsset, error) {
 	asset.Owner = strings.TrimSpace(asset.Owner)
 	if asset.Owner == "" {
@@ -464,20 +409,13 @@ func normalizeAdmission(asset AdmitAsset) (AdmitAsset, error) {
 		return AdmitAsset{}, fmt.Errorf(
 			"%w: asset key must be 1-100 characters", ErrInvalidAdmission)
 	}
-	// The native asset is provisioned, never admitted: exactly one must exist
-	// per network and the seeder owns it.
+	// The native asset is provisioned, never admitted.
 	if key == nativeAssetKey || asset.Asset.Standard().String() == string(models.AssetStandardNative) {
 		return AdmitAsset{}, fmt.Errorf(
 			"%w: the native asset is provisioned, not admitted", ErrInvalidAdmission)
 	}
-	// Every amount model this deployment holds, and the scale each one demands.
-	//
-	// atomic_integer is exact only if the scale is known and fixed. xrpl_decimal
-	// has NO scale at all — an XRPL issued value is a decimal with up to 16
-	// significant digits and its own exponent — so it must not carry one, and
-	// ck_chain_assets_amount_model refuses the row if it does. Giving it decimals
-	// would not be harmless metadata: every consumer that scales by them would
-	// truncate the amount to a precision the asset does not have.
+	// xrpl_decimal has no fixed scale and must not carry one: every consumer
+	// that scaled by it would truncate the amount.
 	switch asset.AmountModel {
 	case ledger.AmountModelAtomicInteger:
 		if asset.Decimals < 0 || asset.Decimals > 38 {

@@ -14,9 +14,8 @@ import (
 
 const EVMRuntimeIdentityNamespace = "eip155"
 
-// LoadEVMRuntimeIdentity resolves the explicitly provisioned, immutable
-// UUID-to-protocol binding. It deliberately does not derive or seed a binding
-// from application configuration or from the RPC endpoint being verified.
+// LoadEVMRuntimeIdentity resolves the provisioned, immutable UUID-to-protocol
+// binding; it never derives one from configuration or from the node.
 func LoadEVMRuntimeIdentity(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (int64, error) {
 	if ctx == nil {
 		return 0, errors.New("EVM runtime identity requires a context")

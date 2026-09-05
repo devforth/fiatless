@@ -57,12 +57,9 @@ type Network struct {
 	TerminalVerifier historyevm.TerminalVerifier
 }
 
-// Config is shared across the networks in one process. Per-network monetary
-// policy and assets are loaded from immutable database heads, not duplicated
-// in environment variables. Only the finality depth and the history retry
-// budget are environment knobs; the rest is resolved from the zero value by
-// resolveConfig (Owner derives hostname:uuid) and may be set directly by a
-// test.
+// Config is shared across the networks in one process; per-network policy and
+// assets come from immutable database heads. Zero values are resolved by
+// resolveConfig.
 type Config struct {
 	Owner                         string
 	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH"`
@@ -84,8 +81,7 @@ type networkRuntime struct {
 	watchdog          *checkpointhealth.Watchdog
 }
 
-// Bundle is immutable after construction. Its task and network snapshots are
-// copied when exposed so application code cannot create partial coverage.
+// Bundle is immutable after construction.
 type Bundle struct {
 	db              *gorm.DB
 	networks        []networkRuntime
@@ -105,9 +101,8 @@ type preparedNetwork struct {
 	source     *chainevm.RPCSource
 }
 
-// NewBundle validates every network before returning any runtime. It performs
-// node identity/tag preflights and immutable database reads, but no checkpoint
-// or job writes; Provision owns those explicit startup transitions.
+// NewBundle validates every network before returning any runtime; it reads
+// but never writes, which Provision owns.
 func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Config) (*Bundle, error) {
 	if interfaceNil(ctx) {
 		return nil, fmt.Errorf("%w: context is required", ErrInvalidConfiguration)
@@ -143,8 +138,6 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		seenChainIDs[network.ChainID] = network.BlockchainID
 	}
 
-	// Do not make any database or RPC call until the complete immutable input
-	// set has passed pure validation and collision checks.
 	prepared := make([]preparedNetwork, 0, len(configured))
 	for _, network := range configured {
 		boundChainID, err := runtimeconfig.LoadEVMRuntimeIdentity(ctx, db, network.BlockchainID)
@@ -298,9 +291,8 @@ func (b *Bundle) Provision(ctx context.Context) error {
 	if b == nil || interfaceNil(ctx) {
 		return fmt.Errorf("%w: runtime bundle is unavailable", ErrInvalidConfiguration)
 	}
-	// Reverify the complete identity set before the first scanner is allowed to
-	// persist an anchor. This closes the construction-to-provision gap and makes
-	// a switched/misrouted endpoint fail with zero startup writes.
+	// Reverify node identity before the first anchor is persisted, so a
+	// misrouted endpoint fails with zero startup writes.
 	for _, network := range b.networks {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -309,9 +301,6 @@ func (b *Bundle) Provision(ctx context.Context) error {
 			return fmt.Errorf("provision canonical EVM network %s node identity: %w", network.id, err)
 		}
 	}
-	// Provisioning accepts scanners of any chain so one transaction can bootstrap
-	// a mixed network set; Go has no covariant slices, so the conversion is
-	// explicit.
 	scanners := make([]scan.ProvisionScanner, len(b.networks))
 	for index := range b.networks {
 		scanners[index] = b.networks[index].scanner
@@ -349,29 +338,12 @@ func (b *Bundle) preflightHistoryCoverage(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
-			// "Can this runtime provision?" and "can this activation certify
-			// completion?" are different questions, and only the first belongs in
-			// a provisioning gate.
-			//
-			// This gate exists to catch a provider that cannot ANSWER for the
-			// boundary about to be frozen — unreachable, wrong key, wrong chain,
-			// indexed below H, evidence that does not match. Each of those is
-			// transient or a misconfiguration, and provisioning through one would
-			// hand out activations that retry forever against a provider that was
-			// never going to serve them. Refusing before the checkpoint write is
-			// the right answer there, and stays the right answer here.
-			//
-			// ErrTerminalCoverageUnprovable is the opposite condition. It is not a
-			// provider that is failing; it is a verifier that is working exactly as
-			// designed and reporting, permanently, that what it can prove is not
-			// what completion asserts — which is what mainnet's
-			// provider_boundary_block selection deliberately returns. Retrying it
-			// is meaningless and so is blocking on it: the durable answer already
-			// lands where it belongs, one layer down, where Adapter.verifyTerminal
-			// turns it into a PERMANENT job failure and the wallet into 'failed'.
-			// Completion is still refused for every mainnet EVM activation, exactly
-			// as before. Only the deposit lane — which never reads history
-			// completion — stops being taken down with it.
+			// This gate catches a provider that cannot ANSWER for the boundary
+			// (unreachable, wrong key, wrong chain, indexed below H). A verifier
+			// that reports, permanently, that it cannot prove completion is a
+			// different question: Adapter.verifyTerminal turns that into a
+			// permanent job failure, and blocking the deposit lane on it would
+			// change nothing.
 			if errors.Is(err, historyevm.ErrTerminalCoverageUnprovable) {
 				continue
 			}
@@ -384,10 +356,8 @@ func (b *Bundle) preflightHistoryCoverage(
 	return nil
 }
 
-// Ready reports whether every configured network passed the explicit startup
-// transition. Tasks and wallet activation remain unavailable until this is
-// true, so a forgotten or partially failed Provision call cannot run money
-// processing accidentally.
+// Ready reports whether Provision succeeded; Tasks and wallet activation are
+// unavailable until it did.
 func (b *Bundle) Ready() bool {
 	return b != nil && b.provisioned.Load()
 }
@@ -410,8 +380,7 @@ func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
 }
 
 // EnqueueExistingWallets performs one bounded canonical-cutover pass over the
-// exact provisioned network set. It deliberately remains unavailable before
-// Provision for the same reason as new-wallet activation.
+// provisioned network set.
 func (b *Bundle) EnqueueExistingWallets(
 	ctx context.Context,
 	limit int,
@@ -424,9 +393,8 @@ func (b *Bundle) EnqueueExistingWallets(
 	return b.activation.EnqueueExistingWallets(ctx, b.db, b.networkIDs, limit)
 }
 
-// Tasks returns exactly three independent canonical jobs per network plus one
-// bounded global historical-page worker. No legacy EVMBlocks or WalletSync
-// task can be emitted by this bundle.
+// Tasks returns three canonical jobs per network plus one global
+// historical-page worker.
 func (b *Bundle) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
@@ -469,12 +437,8 @@ func (b *Bundle) Tasks() []tasks.Task {
 	out = append(out, tasks.Task{
 		Name: "canonical-evm-history-backfill", Timeout: b.historyTimeout,
 		CycleDelay: &historyCycle, Do: func(ctx context.Context) error {
-			// DrainWithEnrollment rather than the two calls in sequence: this
-			// task used to return the enrollment error before draining, so one
-			// wallet that could never be enrolled — a stranded allowlist
-			// revision, say — starved every already-created job on every EVM
-			// network of its pages, indefinitely and silently. The four other
-			// chains already share this body.
+			// Never the two calls in sequence: one wallet that can never be
+			// enrolled would starve every existing job of its pages.
 			return historybackfill.DrainWithEnrollment(
 				ctx, b.db, b.activation, b.historyWorker, b.networkIDs, b.enrollmentLimit,
 			)
@@ -531,10 +495,6 @@ func resolveConfig(config Config) (Config, error) {
 		return Config{}, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
 	}
 	config.Schedule = resolvedSchedule
-	// The task timeout must outlast a whole attempt AND the budget reserved for
-	// writing that attempt's outcome, or the task deadline kills the attempt
-	// before its own timeout can record anything. Shared with the other four
-	// families so one rule governs all five rather than one file each.
 	taskTimeout, err := config.History.ResolveTaskTimeout(config.HistoryTaskTimeout)
 	if err != nil {
 		return Config{}, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
@@ -553,10 +513,8 @@ func validateNetwork(network Network) error {
 	if network.TerminalVerifier.Name() == "" {
 		return fmt.Errorf("%w: network %s terminal verifier has no name", ErrInvalidConfiguration, network.BlockchainID)
 	}
-	// History reads every value it writes from the node by hash. A node that
-	// cannot answer eth_getTransactionByHash would fail every history page at
-	// run time instead of at startup, and a lane that fails forever looks
-	// exactly like a lane with nothing to do.
+	// History reads every value it writes from the node by hash; refuse at
+	// startup rather than failing every page at run time.
 	if _, byHash := network.Node.(chainevm.TransactionRPC); !byHash {
 		return fmt.Errorf(
 			"%w: network %s node cannot answer eth_getTransactionByHash, which historical import requires",

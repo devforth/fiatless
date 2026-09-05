@@ -20,46 +20,27 @@ import (
 
 const maximumDefaultCleanupTimeout = 5 * time.Second
 
-// ReorgFenceWaitTimeout is the shared upper bound for persisting the scanner's
-// pre-rewind spend fence while a previously authorized network send drains.
-// EVM outbound worker construction rejects broadcast budgets that do not leave
-// its persistence safety margin strictly inside this duration.
+// ReorgFenceWaitTimeout bounds persisting the pre-rewind spend fence while an
+// authorized network send drains; the outbound and sweep workers refuse a
+// broadcast budget that does not fit inside it.
 const ReorgFenceWaitTimeout = 3 * time.Minute
 
 var (
 	ErrInvalidConfiguration = errors.New("invalid canonical live scanner configuration")
 	ErrNotProvisioned       = errors.New("canonical live scanner checkpoint is not provisioned")
 	ErrLeaseUnavailable     = errors.New("canonical live scanner lease is unavailable")
-	// ErrAllowlistRevisionDrift means the durable checkpoint has adopted a
-	// different asset allowlist revision than this process was pinned to at
-	// construction. The scanner cannot simply continue: its decoder's token map
-	// came from the old revision, so it would tag events with a revision the
-	// checkpoint no longer claims. The process must be restarted to re-pin.
-	//
-	// This is deliberately NOT ErrLeaseUnavailable. That error means "another
-	// replica holds the lease", which Drain treats as benign contention — and a
-	// drift reported as contention freezes the cursor silently, with no halt,
-	// no last_error, and nothing to distinguish it from a healthy standby until
-	// the staleness watchdog eventually notices.
+	// ErrAllowlistRevisionDrift means the checkpoint adopted a different
+	// allowlist revision than this process was pinned to; the decoder's token
+	// map is stale and the process must restart. It is distinct from
+	// ErrLeaseUnavailable, which Drain treats as benign contention.
 	ErrAllowlistRevisionDrift = errors.New(
 		"canonical live scanner checkpoint adopted a different allowlist revision",
 	)
-	// ErrNoBlockAtPosition reports that a position PERMANENTLY holds no block,
-	// and is the only way a Source may ask the scanner to advance past one.
-	//
-	// It exists for slot-based chains. Solana allocates a slot to a leader who
-	// may fail to produce, so empty slots are routine and permanent, and the
-	// next real block's PreviousBlockhash names its nearest NON-skipped
-	// ancestor. Without this the scanner treats the gap as a read failure and
-	// never advances: Solana ingestion halts on its first skipped slot, which in
-	// practice is within minutes.
-	//
-	// A Source MUST NOT return this for a block it merely could not fetch — a
-	// pruned range, a lagging replica, a transport error. Those are transient,
-	// and mapping one to a permanent skip silently walks past real blocks and
-	// loses every deposit in them. The distinction is the Source's to make
-	// because only it can read the node's own answer: Solana's RPC, for
-	// instance, distinguishes "slot skipped" from "block not available".
+	// ErrNoBlockAtPosition reports that a position PERMANENTLY holds no block
+	// (a Solana slot whose leader produced nothing) and is the only way a
+	// Source may ask the scanner to advance past one. A Source must never
+	// return it for a block it merely could not fetch: a transient failure
+	// mapped to a skip silently loses every deposit in the block.
 	ErrNoBlockAtPosition = errors.New("canonical live scanner position holds no block")
 
 	ErrLeaseLost = errors.New("canonical live scanner lease was lost")
@@ -79,9 +60,8 @@ type Decoder[O any] interface {
 	Decode(O) (DecodedTransaction, error)
 }
 
-// Writer is the transaction-bound canonical monetary writer. A production
-// scanner receives *canonical.Writer; the interface also permits atomic fault
-// injection in adversarial tests.
+// Writer is the transaction-bound canonical monetary writer (*canonical.Writer
+// in production).
 type Writer interface {
 	WriteTx(context.Context, *gorm.DB, canonical.Batch) (canonical.Result, error)
 	PersistConflict(context.Context, *canonical.ContentConflictError) error
@@ -212,15 +192,9 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	position := lease.NextPosition
 	envelope, err := s.source.Block(ctx, uint64(position))
 	if errors.Is(err, ErrNoBlockAtPosition) {
-		// Advance past a permanently empty position WITHOUT writing a block row
-		// and WITHOUT touching last_block_hash.
-		//
-		// Both omissions are load bearing. Synthesising a block row would put an
-		// on-chain identity that does not exist into chain_blocks, and the
-		// parent-hash chain must keep pointing at the last REAL block, because
-		// that is what the next real block's ParentHash names. Leaving the hash
-		// alone preserves reorg detection exactly: a fork still shows up as a
-		// ParentHash that does not match.
+		// Advance past a permanently empty position without writing a block row
+		// and without touching last_block_hash: the next real block's ParentHash
+		// names the last REAL block, which keeps reorg detection intact.
 		return s.commitSkippedPosition(ctx, lease, heads, position)
 	}
 	if err != nil {
@@ -233,11 +207,9 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return s.handleReorg(ctx, lease, heads, envelope.ParentHash)
 	}
 	if uint64(position) == heads.Observed.Position && envelope.Hash != heads.Observed.Hash {
-		// Heads and Block are two reads, and an RPC pool or a lagging tip
-		// answers them a block apart routinely. The block is a good child of
-		// the anchor (checked above), so this is a stale tip, not a fault:
-		// release the lease and read again. A real fork shows in the parent
-		// hash and takes the reorg path above.
+		// Heads and Block are two reads and an RPC pool answers them a block
+		// apart routinely; the block is a good child of the anchor, so this is a
+		// stale tip, not a fork. Release the lease and read again.
 		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
 	}
 
@@ -282,11 +254,10 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	return result, nil
 }
 
-// claim takes the lease. The candidate is locked NO KEY UPDATE, the strength
-// the UPDATE itself takes (no key column changes), so a confirmation decision
-// in flight — which holds the row KEY SHARE — does not make the claim skip it
-// as another replica's lease. A rewind or block commit still cannot overlap a
-// decision: those go through lockLease's FOR UPDATE, which KEY SHARE refuses.
+// claim takes the lease. The candidate is locked NO KEY UPDATE so an in-flight
+// confirmation decision (KEY SHARE) does not make the claim skip the row; a
+// rewind or commit still cannot overlap a decision because lockLease takes
+// FOR UPDATE.
 func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, error) {
 	leaseMicros := s.config.LeaseDuration.Microseconds()
 	var checkpoint models.ChainSyncCheckpoint
@@ -319,8 +290,7 @@ func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, err
 		return checkpoint, nil
 	}
 
-	// The claim matched nothing. Work out why, because the reasons are not
-	// equally benign and the predicate above cannot tell them apart.
+	// The claim matched nothing; the reasons are not equally benign.
 	var state struct {
 		Exists            bool
 		HaltedAt          *time.Time
@@ -347,23 +317,16 @@ func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, err
 	return models.ChainSyncCheckpoint{}, ErrLeaseUnavailable
 }
 
-// commitSkippedPosition durably advances one position that holds no block.
-//
-// It writes nothing but the checkpoint. There is no canonical block, no
-// transaction and no effect to record, because nothing happened at this
-// position — the leader simply produced no block.
+// commitSkippedPosition durably advances one position that holds no block,
+// writing nothing but the checkpoint.
 func (s *Scanner[O]) commitSkippedPosition(
 	ctx context.Context,
 	lease models.ChainSyncCheckpoint,
 	heads Heads,
 	position int64,
 ) (Result, error) {
-	// A skip is only representable once a real block anchors the chain. Carrying
-	// "nothing" forward would write a zero UUID and an empty hash into the
-	// checkpoint, destroying the very anchor the next block's ParentHash is
-	// compared against — so this halts instead. Provisioning always establishes
-	// a block first, which is why this is a corruption check rather than an
-	// ordinary path.
+	// A skip is only representable once a real block anchors the chain;
+	// provisioning always establishes one, so this is a corruption check.
 	if lease.LastBlockID == nil || lease.LastBlockHash == nil {
 		return Result{}, s.halt(ctx, lease, heads, "skip_without_anchor",
 			errors.New("cannot skip a position before any block anchors the checkpoint"))
@@ -376,8 +339,7 @@ func (s *Scanner[O]) commitSkippedPosition(
 		if err := lockLease(tx, lease); err != nil {
 			return err
 		}
-		// The previous block identity is carried forward unchanged. A skipped
-		// position cannot be the parent of anything.
+		// A skipped position cannot be the parent of anything.
 		lastBlockID := *lease.LastBlockID
 		lastBlockHash := *lease.LastBlockHash
 		return updateCheckpointSuccess(
@@ -423,9 +385,9 @@ func (s *Scanner[O]) commitBlock(
 		if marshalErr != nil {
 			return marshalErr
 		}
-		// Empty blocks still cross the runtime policy fence. Skipping the writer
-		// here would let a mutable policy-head change advance the live checkpoint
-		// until a monetary transaction happened to expose the drift.
+		// Empty blocks still cross the writer's policy fence, or a policy-head
+		// change would advance the checkpoint until a monetary transaction
+		// exposed the drift.
 		writeResult, err = s.writer.WriteTx(ctx, tx, canonical.Batch{
 			BlockchainID: s.config.BlockchainID, AllowlistRevision: s.config.AllowlistRevision,
 			Source: models.ChainEventSourceNode, Provider: s.config.Provider,
@@ -458,12 +420,9 @@ func (s *Scanner[O]) handleReorg(
 	heads Heads,
 	nodeHashAtTip string,
 ) (Result, error) {
-	// Rewind and monetary projection intentionally share one transaction, so a
-	// projector failure rolls both back. Persist the network spend fence as soon
-	// as the node/stored-anchor mismatch is observed: no balance or outbound
-	// worker may keep trusting the old fork while ancestry is investigated. A
-	// successful rewind clears this flag in updateCheckpointSuccess; every
-	// failure path leaves it fail closed.
+	// The spend fence is persisted as soon as the mismatch is observed, so no
+	// balance or outbound worker trusts the old fork while ancestry is
+	// investigated. A successful rewind clears it; every failure leaves it set.
 	if err := s.markReorgPending(ctx, lease); err != nil {
 		return Result{}, s.fail(ctx, lease, "reorg_fence_failed", err)
 	}
@@ -474,9 +433,7 @@ func (s *Scanner[O]) handleReorg(
 	if haltReason != "" {
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
 	}
-	// A rewind either completes or fails: it cannot halt on its own. The only
-	// halt reachable from here is the fatal one below, which the transaction
-	// signals by error rather than by outcome.
+	// A rewind signals a fatal halt by error, not by outcome.
 	if err := s.rewind(ctx, lease, heads, ancestor, depth); err != nil {
 		var fatal *fatalReorgError
 		if errors.As(err, &fatal) {
@@ -516,24 +473,10 @@ type blockAnchor struct {
 	ParentHash *string
 }
 
-// findCommonAncestor walks back through STORED CANONICAL BLOCKS, not through
-// positions.
-//
-// # Why the distinction is load-bearing
-//
-// It used to step `tip - depth` and halt with canonical_chain_gap the moment no
-// canonical block sat at that exact number. That is correct on a chain whose
-// positions are contiguous and WRONG on one that skips them. Solana skips slots
-// constantly — a leader that produces nothing simply leaves its slot empty — so
-// the very first reorg would step onto an empty slot and halt the scanner
-// permanently, on an entirely healthy chain.
-//
-// Walking "the greatest canonical position below this one" is identical to
-// `-1` where positions are contiguous, so EVM and Bitcoin are unaffected, and it
-// is the only formulation that is right on both.
-//
-// The returned depth therefore counts BLOCKS WALKED, not the position delta.
-// rewind relies on that: it compares the count against the blocks it locks.
+// findCommonAncestor walks back through STORED CANONICAL BLOCKS, not positions:
+// a chain that skips positions (Solana) would otherwise halt on its first
+// reorg. The returned depth counts blocks walked, not the position delta, and
+// rewind compares it against the blocks it locks.
 func (s *Scanner[O]) findCommonAncestor(
 	ctx context.Context,
 	lease models.ChainSyncCheckpoint,
@@ -564,9 +507,8 @@ func (s *Scanner[O]) findCommonAncestor(
 			return blockAnchor{}, depth, "", result.Error
 		}
 		if result.RowsAffected != 1 || stored.ID == uuid.Nil || stored.BlockHash == "" {
-			// Nothing canonical at or below here. At depth 0 the checkpoint
-			// points into empty space; deeper, the walk ran off the oldest block
-			// this deployment has ever stored without finding agreement.
+			// At depth 0 the checkpoint points into empty space; deeper, the walk
+			// ran off the oldest stored block without finding agreement.
 			if depth == 0 {
 				return blockAnchor{}, depth, "canonical_chain_gap", nil
 			}
@@ -580,15 +522,11 @@ func (s *Scanner[O]) findCommonAncestor(
 
 		nodeHash := nodeHashAtTip
 		if depth != 0 {
-			// Asked at the position a block IS stored at, which is why the walk
-			// had to find it rather than compute it: a skipped slot has no
-			// header to read and the node would answer with nothing.
+			// Asked at a position a block IS stored at; a skipped slot has no header.
 			header, err := s.source.Header(ctx, uint64(stored.Position))
 			if errors.Is(err, ErrNoBlockAtPosition) {
-				// The node has no block where one was stored — at `confirmed`
-				// commitment a Solana slot can lose its block. That is the node
-				// disagreeing with the stored block, not a read failure: keep
-				// descending, as the forward path skips such a slot.
+				// At `confirmed` commitment a Solana slot can lose its block: the
+				// node disagrees with the stored block, so keep descending.
 				continue
 			}
 			if err != nil {
@@ -635,17 +573,8 @@ func (s *Scanner[O]) rewind(
 		if len(blocks) != int(depth) {
 			return &fatalReorgError{reason: "canonical_reorg_range_changed"}
 		}
-		// Continuity is checked through PARENT HASHES, not through positions.
-		//
-		// The position arithmetic that used to be here — expecting each block at
-		// ancestor.Position + n — encodes the same contiguity assumption
-		// findCommonAncestor had, and breaks on the same chains: a skipped Solana
-		// slot makes a perfectly linked range look discontinuous and turns a
-		// routine rewind into a fatal halt.
-		//
-		// The parent-hash chain is the stronger check anyway. Positions can agree
-		// while ancestry does not; ancestry cannot agree while the chain is
-		// broken, which is the property the rewind actually depends on.
+		// Continuity is checked through parent hashes, not positions: a skipped
+		// slot makes a perfectly linked range look discontinuous.
 		olderHash := ancestor.BlockHash
 		olderPosition := ancestor.Position
 		for index := len(blocks) - 1; index >= 0; index-- {
@@ -723,12 +652,9 @@ func (s *Scanner[O]) rewind(
 		if transactionUpdate.RowsAffected != int64(len(affectedTransactionIDs)) {
 			return errors.New("EVM reorg transaction set changed while locked")
 		}
-		// The projector also owns outbound reorg fencing. A withdrawal may be
-		// linked while its transaction is only detected/confirming, so limiting
-		// projection to confirmed transactions would strand its durable holds and
-		// repeatedly feed reverted evidence to the settlement worker. Production
-		// always configures the projector; nil remains supported for scanner tests
-		// that do not cross a confirmed accounting boundary.
+		// Every affected transaction is projected, not only confirmed ones: a
+		// withdrawal linked while its transaction is still confirming would
+		// otherwise strand its holds. nil is for scanner tests only.
 		if s.config.ReorgProjector != nil {
 			for _, transactionID := range affectedTransactionIDs {
 				if err := s.config.ReorgProjector.ReverseReorgTx(ctx, tx, transactionID, reorgTime); err != nil {

@@ -1,21 +1,7 @@
-// Package assets constructs canonical, chain-scoped asset identities for the
-// chain_assets table introduced by migration 1.
-//
-// Asset keys deliberately do not contain a network or blockchain identifier:
-// chain_assets scopes them with blockchain_id. Consequently every network's
-// native asset has the key "native".
-//
-// Canonicalization follows the protocols' binary identities, not display
-// symbols:
-//   - EVM contracts are 20-byte addresses rendered as lowercase 0x-prefixed hex.
-//   - TRON contracts are checksum-valid 0x41 Base58Check addresses.
-//   - Solana fungible assets include both the token program and mint public key.
-//   - XRPL issued currencies include the exact currency bytes and classic issuer.
-//
-// Protocol references:
-//   - EIP-55: https://eips.ethereum.org/EIPS/eip-55
-//   - TRON accounts: https://developers.tron.network/docs/account
-//   - Solana payments: https://solana.com/docs/payments/how-payments-work
-//   - XRPL binary format: https://xrpl.org/docs/references/protocol/binary-format
-//   - XRPL basic types: https://xrpl.org/docs/references/protocol/data-types/basic-data-types
+// Package assets constructs canonical, chain-scoped asset identities for
+// chain_assets. Keys carry no network identifier (blockchain_id scopes them),
+// so every network's native asset is "native". Canonicalization follows the
+// protocols' binary identities: lowercase 0x hex for EVM contracts,
+// checksum-valid 0x41 Base58Check for TRON, token program plus mint for
+// Solana, exact currency bytes plus classic issuer for XRPL.
 package assets

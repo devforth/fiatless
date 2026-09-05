@@ -14,13 +14,9 @@ import (
 	"fiatless/internal/models"
 )
 
-// SQLAssetLoader reads the assets frozen with the job, never the live allowlist.
-//
-// history_backfill_job_assets is written inside the wallet-allocation
-// transaction and never changes afterwards. Reading the live allowlist instead
-// would let an asset admitted mid-import silently widen what this job walks —
-// and the job's boundary was frozen against the older revision, so the extra
-// asset's history would be imported against the wrong ceiling.
+// SQLAssetLoader reads the assets frozen with the job, never the live
+// allowlist: an asset admitted mid-import must not widen a walk whose
+// boundary was frozen for the older revision.
 type SQLAssetLoader struct {
 	db *gorm.DB
 }
@@ -60,11 +56,9 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			if err := json.Unmarshal(row.Identity, &identity); err != nil {
 				return AssetSnapshot{}, errors.New("Solana token asset identity is invalid")
 			}
-			// Round-tripped through the canonical constructor rather than trusted
-			// as stored. The stored asset_key is program-qualified while discovery
-			// needs the mint alone, so a row whose key, program and mint disagree
-			// would send discovery to a token account that is not the one the
-			// allowlist admitted.
+			// Round-tripped through the canonical constructor rather than trusted:
+			// a row whose key, program and mint disagree would send discovery to
+			// the wrong token account.
 			canonicalAsset, err := assets.NewSolanaFungible(identity.TokenProgramID, identity.Mint)
 			if err != nil {
 				return AssetSnapshot{}, fmt.Errorf("Solana token asset identity is invalid: %w", err)
@@ -73,9 +67,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 				return AssetSnapshot{}, fmt.Errorf(
 					"Solana token asset key %q does not match its mint identity", row.AssetKey)
 			}
-			// base58 is case significant and carries no checksum, so the mint is
-			// put through the same normalisation the decoder's allowlist uses. A
-			// mint in any other spelling matches no token balance the node reports.
+			// The same normalisation the decoder's allowlist uses.
 			mint, err := chainsolana.NormalizeAddress(identity.Mint)
 			if err != nil {
 				return AssetSnapshot{}, fmt.Errorf("Solana token mint is invalid: %w", err)
@@ -85,18 +77,13 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			}
 			snapshot.Mints = append(snapshot.Mints, mint)
 		default:
-			// Token-2022 lands here deliberately. Its confidential-transfer
-			// extension moves balances the decoder cannot observe, so the runtime
-			// allowlist quarantines those mints; importing history for one would
-			// record a zero movement as the truth.
+			// Token-2022 lands here: its confidential transfers are unobservable,
+			// and importing history for one would record zero movement as truth.
 			return AssetSnapshot{}, fmt.Errorf(
 				"Solana history snapshot carries unsupported standard %q", row.Standard)
 		}
 	}
 	if !native {
-		// The native asset is what the SOL discovery phase imports against. A
-		// snapshot without it would walk only tokens and silently miss every SOL
-		// deposit.
 		return AssetSnapshot{}, errors.New("Solana history snapshot has no native asset")
 	}
 	return snapshot, nil

@@ -1,25 +1,12 @@
 // Package xrpl decodes canonical XRP Ledger observations into the chain-neutral
 // scan contract.
 //
-// # Why this decoder does not read the Payment amount
-//
-// Every other decoder in this tree reads the movement off the instruction: an
-// EVM value field, a Tron TransferContract amount, a TRC-20 log. XRPL states the
-// outcome instead of the intent, and the two differ often enough that trusting
-// the intent would post amounts that never moved:
-//
-//   - a Payment may deliver less than Amount (partial payment), may cross offers
-//     on the way, and may consume several paths;
-//   - a transaction that failed with a tec code is still in the ledger and still
-//     took its fee;
-//   - the fee leaves the sender's balance whether or not the payment worked.
-//
-// metaData.AffectedNodes is what consensus actually agreed happened, so this
-// file reads only that: for each AccountRoot the transaction touched, the delta
-// between its Balance before and after. The fee needs no separate arithmetic
-// because it is already inside the sender's delta — which is also why this
-// decoder emits NO separate fee effect, unlike the account-model decoders.
-// Emitting one would debit the fee twice.
+// Unlike the other decoders it never reads the instructed Payment amount: a
+// Payment may deliver less than Amount, cross offers, or fail with a tec code
+// and still take its fee. metaData.AffectedNodes is what consensus agreed
+// happened, so the effects are the before/after Balance delta of each touched
+// AccountRoot and trust line. The fee is already inside the sender's delta,
+// which is why no separate fee effect is emitted: one would debit it twice.
 package xrpl
 
 import (
@@ -40,34 +27,27 @@ import (
 	"github.com/google/uuid"
 )
 
-// EventKindBalanceChange is this chain's canonical event kind. It is named for
-// what it carries rather than "transfer": the effects are net account deltas
-// derived from metadata, not the legs of one instructed transfer.
+// EventKindBalanceChange is this chain's canonical event kind: net account
+// deltas derived from metadata, not the legs of one instructed transfer.
 const EventKindBalanceChange = "xrpl_balance_change"
 
 const (
-	// ResultSuccess is the only transaction result that moved value on purpose.
-	// Everything else is a tec-class failure, which is still included in the
-	// ledger and still charges its fee.
+	// ResultSuccess is the only result that moved value; every tec-class failure
+	// is still in the ledger and still charges its fee.
 	ResultSuccess = "tesSUCCESS"
 
 	// EntryTypeAccountRoot is the only ledger entry that holds XRP.
 	EntryTypeAccountRoot = "AccountRoot"
 
-	// EntryTypeRippleState is the trust line: the only ledger entry that holds
-	// an issued currency. One entry is one (currency, low account, high account)
-	// triple, and its Balance is signed from the LOW account's point of view.
+	// EntryTypeRippleState is the trust line, one per (currency, low account,
+	// high account) triple; its Balance is signed from the LOW account's side.
 	EntryTypeRippleState = "RippleState"
 )
 
-// xrpDecimals is fixed by the protocol: 1 XRP is 10^6 drops, and every XRP
-// amount on the wire is an integer count of them. It is a constant rather than
-// configuration because a network that disagreed would not be the XRP Ledger.
+// xrpDecimals is fixed by the protocol: 1 XRP is 10^6 drops.
 const xrpDecimals = 6
 
-// maxDrops is the whole supply, 100e9 XRP. A balance above it is a node
-// answering nonsense, and accepting one would credit a wallet with money that
-// cannot exist.
+// maxDrops is the whole supply, 100e9 XRP; a balance above it is a broken node.
 var maxDrops = new(big.Int).SetUint64(100_000_000_000 * 1_000_000)
 
 var (
@@ -80,12 +60,8 @@ type Asset struct {
 	ChainAssetID uuid.UUID
 }
 
-// IssuedAsset is one allowlisted trust-line asset.
-//
-// Its identity is the PAIR. Two issuers' "USD" are different money, and a map
-// keyed on the code alone would credit one issuer's holders from the other's
-// payments — which is why Currency and Issuer are two fields here and are only
-// ever joined by IssuedAssetKey below.
+// IssuedAsset is one allowlisted trust-line asset. Its identity is the
+// (currency, issuer) pair: two issuers' "USD" are different money.
 type IssuedAsset struct {
 	// Currency is the canonical wire spelling: a 3-character code with its case
 	// preserved, or 40 uppercase hex characters. Never case-folded.
@@ -95,34 +71,20 @@ type IssuedAsset struct {
 	ChainAssetID uuid.UUID
 }
 
-// IssuedAssetKey is the one spelling of a trust-line asset's identity, and it is
-// deliberately identical to the chain_assets.asset_key that
-// assets.NewXRPLIssued produces. Deriving it here rather than accepting a
-// pre-built key means the decoder and the allowlist cannot disagree about what
-// "this asset" means.
+// IssuedAssetKey spells a trust-line asset's identity exactly as the
+// chain_assets.asset_key that assets.NewXRPLIssued produces.
 func IssuedAssetKey(currency, issuer string) string {
 	return "xrpl:" + currency + ":" + issuer
 }
 
-// AffectedNode is one element of metaData.AffectedNodes, reduced to the single
-// field that moves XRP.
-//
-// rippled reports NewFields for a created entry and FinalFields for a modified
-// or deleted one, and PreviousFields lists ONLY the fields the transaction
-// changed. Both facts are load bearing:
-//
-//   - Created means the entry did not exist, so its balance before is zero
-//     rather than unknown;
-//   - a nil PreviousBalance on an entry that already existed means the balance
-//     did not move, which is a delta of zero and not a missing observation.
-//
-// EntryType is carried rather than filtered by the Source so the decoder can
-// prove it ignores the entries it does not model.
+// AffectedNode is one element of metaData.AffectedNodes, reduced to the fields
+// that move value. rippled lists ONLY changed fields in PreviousFields, so a
+// nil PreviousBalance on an existing entry means the balance did not move;
+// Created means the balance before was zero, not unknown.
 type AffectedNode struct {
 	EntryType string
 	Created   bool
 	// Account is the AccountRoot owner as reported in NewFields/FinalFields.
-	// rippled never repeats it in PreviousFields, so one field covers both.
 	Account string
 	// Balance and PreviousBalance are unsigned drops integers as strings, nil
 	// where rippled omitted the field or reported a non-XRP balance.
@@ -130,10 +92,8 @@ type AffectedNode struct {
 	PreviousBalance *string
 
 	// The RippleState half. LowAccount and HighAccount come from LowLimit.issuer
-	// and HighLimit.issuer, which is where a trust line records its two sides;
-	// Balance.issuer on a RippleState is the ACCOUNT_ONE placeholder and names
-	// nobody, so reading the issuer from there would key every trust line in the
-	// ledger onto one fictional account.
+	// and HighLimit.issuer; Balance.issuer on a RippleState is the ACCOUNT_ONE
+	// placeholder and names nobody.
 	LowAccount            string
 	HighAccount           string
 	IssuedBalance         *IssuedAmount
@@ -141,13 +101,8 @@ type AffectedNode struct {
 }
 
 // IssuedAmount is one {currency, issuer, value} object as rippled writes it.
-//
-// Value is carried as the wire STRING and parsed exactly. It is a decimal with
-// up to 16 significant digits and an exponent — "1e-15" and "0.000000000000001"
-// are both valid spellings of one amount — and it is emphatically not an
-// integer scaled by a fixed number of decimals like every other asset here.
-// Nothing in this file converts one through float64: 0.1 has no float64, and
-// rounding somebody's balance is the failure this type exists to prevent.
+// Value is the wire string: a decimal with up to 16 significant digits and an
+// exponent, parsed exactly and never through float64.
 type IssuedAmount struct {
 	Currency string
 	Issuer   string
@@ -155,11 +110,7 @@ type IssuedAmount struct {
 }
 
 // Observation is the source-neutral input for one transaction included in a
-// validated ledger.
-//
-// FeeDrops, LedgerHash and TxHash come from the transaction envelope;
-// TransactionIndex and TransactionResult come from its metadata. Addresses are
-// classic "r..." base58check and are validated, never case-folded.
+// validated ledger. Addresses are classic base58check, never case-folded.
 type Observation struct {
 	TxHash           string
 	LedgerHash       string
@@ -169,17 +120,13 @@ type Observation struct {
 	Account string
 	// Destination is present on Payment-shaped transactions only.
 	Destination *string
-	// DestinationTag identifies a deposit within a shared account. This runtime
-	// derives one account per deposit wallet and does not use tags, and the scan
-	// contract has nowhere to persist one, so it is parsed and carried but never
-	// reaches the ledger. It is here so a tag-addressed deposit scheme does not
-	// have to rediscover where the value was dropped.
+	// DestinationTag is parsed and carried but never persisted: this runtime
+	// derives one account per deposit wallet and does not use tags.
 	DestinationTag  *uint32
 	TransactionType string
 	FeeDrops        string
-	// TransactionResult is the metadata's verbatim result code, e.g. tesSUCCESS
-	// or tecUNFUNDED_PAYMENT. It is not pre-reduced to a boolean because an
-	// empty string must be distinguishable from a failure.
+	// TransactionResult is the metadata's verbatim result code; an empty string
+	// must stay distinguishable from a failure.
 	TransactionResult string
 	AffectedNodes     []AffectedNode
 }
@@ -187,22 +134,14 @@ type Observation struct {
 // Decoder is immutable after construction and safe for concurrent use.
 type Decoder struct {
 	native Asset
-	// issued is keyed by IssuedAssetKey. Empty means this deployment holds no
-	// trust-line asset, and every RippleState entry is then ignored — which is
-	// what the decoder did before issued currencies existed, unchanged.
+	// issued is keyed by IssuedAssetKey; empty means every RippleState is ignored.
 	issued map[string]Asset
 }
 
 var _ scan.Decoder[Observation] = (*Decoder)(nil)
 
 // NewDecoder binds the native asset and, optionally, the allowlisted trust-line
-// assets.
-//
-// issued is variadic so a native-only caller reads the same as it always did.
-// Passing none is not a degraded mode: a RippleState this decoder cannot key is
-// somebody else's money moving through the same ledgers, and ignoring it is
-// correct. What would NOT be correct is keying it on the currency code alone,
-// so the key is built here from both halves and nowhere else.
+// assets. A RippleState this decoder cannot key is somebody else's money.
 func NewDecoder(native Asset, issued ...IssuedAsset) (*Decoder, error) {
 	if native.ChainAssetID == uuid.Nil {
 		return nil, fmt.Errorf("%w: native chain asset ID is required", ErrInvalidConfiguration)
@@ -237,8 +176,7 @@ func NewDecoder(native Asset, issued ...IssuedAsset) (*Decoder, error) {
 }
 
 // IssuedAssetIDs is the allowlisted trust-line assets this decoder will credit,
-// keyed as IssuedAssetKey spells them. Composition reads it to prove the lane it
-// wired matches the revision it loaded.
+// keyed as IssuedAssetKey spells them.
 func (d *Decoder) IssuedAssetIDs() map[string]uuid.UUID {
 	if d == nil || len(d.issued) == 0 {
 		return nil
@@ -250,13 +188,9 @@ func (d *Decoder) IssuedAssetIDs() map[string]uuid.UUID {
 	return out
 }
 
-// Decode maps one observation onto the canonical contract.
-//
-// It is total in the sense that matters: every path either returns a complete
-// DecodedTransaction or an error. The one arm that returns no events at all is
-// a transaction that both charged nothing and moved nothing — a pseudo-
-// transaction such as EnableAmendment or SetFee, which appears in every flag
-// ledger and must not halt ingestion.
+// Decode maps one observation onto the canonical contract. A transaction that
+// charged nothing and moved nothing (a pseudo-transaction such as EnableAmendment
+// or SetFee, present in every flag ledger) decodes to no events, not an error.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf(
@@ -280,10 +214,8 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 			errors.New("transaction index exceeds persistence range"))
 	}
 	if strings.TrimSpace(observation.TransactionResult) == "" {
-		// Defaulting an absent result to "failed" would decode a successful
-		// payment as a fee burn and lose the deposit; defaulting it to
-		// "succeeded" would credit a payment that never landed. Neither is
-		// admissible, so a truncated metadata read is refused.
+		// Neither default is admissible: "failed" would lose a deposit as a fee
+		// burn, "succeeded" would credit a payment that never landed.
 		return scan.DecodedTransaction{}, observationError(
 			errors.New("transaction result is required"))
 	}
@@ -328,20 +260,15 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 				fmt.Errorf("transaction fee: %w", amountErr))
 		}
 		rawFee := fee.String()
-		// The fee is recorded on the transaction row only. It is already inside
-		// the sender's AccountRoot delta, so adding a fee EFFECT here would post
-		// the same drops to the ledger twice.
+		// Transaction row only: the fee is already inside the sender's AccountRoot
+		// delta, so a fee effect would post the same drops twice.
 		decoded.Fee = &feeAmount
 		decoded.RawFee = &rawFee
 	}
 
-	// Every XRPL transaction charges its fee to Account, so metadata that never
-	// reports the payer's XRP balance is incomplete, and committing it would
-	// record everyone else's movement while losing the payer's. The AccountRoot
-	// must be PRESENT, not necessarily changed: rippled lists only changed
-	// fields in PreviousFields, and an offer crossing that returns exactly the
-	// fee leaves the balance where it was (testnet ledger 20443073). Only an
-	// AccountRoot with an XRP balance counts; a trust-line effect cannot vouch.
+	// The fee is charged to Account, so metadata that never reports the payer's
+	// XRP balance is incomplete. The AccountRoot must be PRESENT, not changed: an
+	// offer crossing that returns exactly the fee leaves the balance where it was.
 	if fee.Sign() > 0 && !slices.ContainsFunc(observation.AffectedNodes, func(node AffectedNode) bool {
 		return node.EntryType == EntryTypeAccountRoot && node.Balance != nil && node.Account == account
 	}) {
@@ -370,14 +297,9 @@ type accountDelta struct {
 }
 
 // effects emits one signed effect per balance that moved: per AccountRoot whose
-// XRP balance changed, and per allowlisted trust line whose holder's balance
-// changed.
-//
-// These do not net to zero and are not supposed to: the fee is destroyed, so a
-// simple payment debits sender by amount+fee and credits recipient by amount.
-// An issued currency does net to zero across a rippling path, but only the legs
-// whose asset this deployment holds are emitted, so the effects here will not
-// look like they do.
+// XRP balance changed and per allowlisted trust line whose holder's balance
+// changed. They do not net to zero: the fee is destroyed, and only the legs
+// whose asset this deployment holds are emitted.
 func (d *Decoder) effects(
 	observation Observation, account string, succeeded bool, fee *big.Int,
 ) ([]scan.Effect, error) {
@@ -396,9 +318,8 @@ func (d *Decoder) effects(
 				continue
 			}
 			if _, duplicate := seenLines[effect.EffectKey]; duplicate {
-				// One (currency, low, high) triple owns exactly one RippleState,
-				// so a repeat means the metadata was misassembled. Posting both
-				// would double-count somebody's balance.
+				// One triple owns exactly one RippleState; a repeat is misassembled
+				// metadata and posting both would double-count.
 				return nil, observationError(fmt.Errorf(
 					"trust line %s appears in two affected nodes", effect.EffectKey))
 			}
@@ -410,11 +331,8 @@ func (d *Decoder) effects(
 			continue
 		}
 		if node.Balance == nil {
-			// An AccountRoot touched without reporting a FINAL balance moved no
-			// XRP only if it reported no PREVIOUS one either. If a prior balance
-			// was recorded and the final one is absent, the balance did change
-			// and we cannot say to what — an AccountDelete leaves exactly that
-			// shape. Skipping it silently drops a real movement.
+			// A previous balance with no final one (an AccountDelete) means the
+			// balance changed to an unknown value; skipping would drop a movement.
 			if node.PreviousBalance != nil {
 				return nil, observationError(fmt.Errorf(
 					"affected node %d records a previous balance but no final one", index))
@@ -451,8 +369,7 @@ func (d *Decoder) effects(
 			return nil, err
 		}
 		if _, duplicate := seen[address]; duplicate {
-			// One account owns exactly one AccountRoot, so a repeat means the
-			// metadata was misassembled. Posting both would double-count.
+			// One account owns exactly one AccountRoot; posting both double-counts.
 			return nil, observationError(fmt.Errorf(
 				"account %s appears in two affected nodes", address))
 		}
@@ -467,10 +384,8 @@ func (d *Decoder) effects(
 			return nil, observationError(fmt.Errorf("account %s delta: %w", delta.address, err))
 		}
 		// A tec-class failure charges the fee and nothing else, so that lone debit
-		// is a network fee rather than a transfer and posts under the fee role.
-		// The test is exact on purpose: on a SUCCESSFUL payment the sender's delta
-		// is amount+fee, and labelling that whole sum "network fee" would be a
-		// large accounting lie.
+		// posts under the fee role. The comparison is exact: on a successful
+		// payment the sender's delta is amount+fee and is not a fee.
 		kind := models.ChainEffectKindBalanceDelta
 		if !succeeded && delta.address == account && delta.drops.Cmp(negatedFee) == 0 {
 			kind = models.ChainEffectKindFee
@@ -485,16 +400,9 @@ func (d *Decoder) effects(
 		})
 	}
 
-	// AffectedNodes arrives in rippled's internal ledger-index order, which is
-	// deterministic but carries no meaning here. Sorting by effect key pins
-	// EffectIndex to the CONTENT of the transaction, so re-reading the same
-	// transaction from a different node cannot produce a different canonical
-	// digest. Byte order, never case-folded: see normalizeAddress.
-	//
-	// The key rather than the address, because two effects can now share an
-	// address — a holder who moved XRP and their own trust line in one
-	// transaction — and sorting by address would leave those two in whatever
-	// order the node happened to list them.
+	// Sorting by effect key pins EffectIndex to the transaction's content, so a
+	// different node cannot produce a different canonical digest. The key rather
+	// than the address: a holder can move XRP and a trust line in one transaction.
 	sort.Slice(effects, func(i, j int) bool {
 		return effects[i].EffectKey < effects[j].EffectKey
 	})
@@ -507,41 +415,20 @@ func (d *Decoder) effects(
 // trustLineEffect reads one RippleState node and emits the holder's movement in
 // an allowlisted issued currency, if any.
 //
-// # Which side is the holder
-//
-// A trust line has a LOW and a HIGH account, ordered by their account IDs, and
-// its Balance is signed from the LOW account's point of view: positive means the
-// low account holds that much of the high account's issuance. So the DELTA is
-// the low account's, and the high account's is its negation.
-//
-// Neither side is marked "the issuer" on the entry. This deployment decides it
-// the only way that cannot be spoofed: the allowlist names (currency, issuer),
-// so whichever side that pair matches is the issuer and the OTHER side is the
-// holder whose balance this deployment tracks. A line neither side matches is
-// somebody else's asset and is skipped.
-//
-// # Why an unreadable currency is skipped rather than refused
-//
-// Every ledger this scanner reads carries STRANGERS' trust lines, in currency
-// codes nobody here chose. A 160-bit code is opaque: anyone may create one that
-// this deployment's canonical spelling rejects — a reserved encoding, or the hex
-// form of XRP. Refusing those would let any account on the network halt this
-// chain's ingestion for everyone by creating one trust line.
-//
-// Skipping loses nothing, and that is provable rather than hopeful: every
-// allowlisted currency went through canonicalIssuedCurrency at NewDecoder, so a
-// spelling this function rejects cannot equal an allowlisted key. It is somebody
-// else's asset by construction. The strict checks below — a changed currency, an
-// unparseable value — apply only AFTER the line is known to be one of ours,
-// where a wrong answer would be this deployment's money.
+// The Balance is signed from the LOW account's side, so the delta is the low
+// account's and the high account's is its negation. Neither side is marked as
+// the issuer: whichever side the allowlisted (currency, issuer) pair matches is
+// the issuer and the other is the holder. An unreadable currency is skipped, not
+// refused: anyone can create a trust line in a reserved encoding, and every
+// allowlisted currency already passed canonicalIssuedCurrency at NewDecoder, so
+// a rejected spelling cannot be one of ours.
 func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bool, error) {
 	if len(d.issued) == 0 {
 		return scan.Effect{}, false, nil
 	}
 	if node.IssuedBalance == nil {
-		// Same rule as an AccountRoot: a final balance that is absent while a
-		// previous one was reported means the balance DID change and we cannot
-		// say to what. Skipping that silently drops a real movement.
+		// Same rule as an AccountRoot: a previous balance with no final one is a
+		// change to an unknown value.
 		if node.PreviousIssuedBalance != nil {
 			return scan.Effect{}, false, observationError(fmt.Errorf(
 				"affected node %d records a previous trust-line balance but no final one", index))
@@ -553,10 +440,8 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 		return scan.Effect{}, false, nil
 	}
 
-	// The sides ARE the identity, so an unreadable one is refused rather than
-	// skipped: without them this cannot tell whether the line is one of ours, and
-	// guessing wrong in the permissive direction drops our own money. rippled
-	// writes both on every RippleState, so this is broken metadata, not a stranger.
+	// The sides are the identity, so an unreadable one is broken metadata rather
+	// than a stranger's line, and is refused.
 	low, err := normalizeAddress(fmt.Sprintf("affected node %d low account", index), node.LowAccount)
 	if err != nil {
 		return scan.Effect{}, false, err
@@ -570,13 +455,8 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 	highAsset, highIssues := d.issued[IssuedAssetKey(currency, high)]
 	switch {
 	case lowIssues && highIssues:
-		// A line BETWEEN two issuers this deployment approved, of the same code.
-		// It is a real ledger state once two issuers of one currency are listed,
-		// and which asset it holds depends on the balance's sign. Neither side is
-		// an address this deployment can own — an issuer is a third party whose
-		// key nobody here holds — so there is no deposit to lose, and skipping is
-		// what refusing to guess looks like when halting the chain is not on the
-		// table.
+		// A line between two approved issuers of one code: neither side is an
+		// address this deployment can own, so there is no deposit to lose.
 		return scan.Effect{}, false, nil
 	case !lowIssues && !highIssues:
 		return scan.Effect{}, false, nil
@@ -585,9 +465,7 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 	if node.PreviousIssuedBalance != nil {
 		previousCurrency, currencyErr := canonicalIssuedCurrency(node.PreviousIssuedBalance.Currency)
 		if currencyErr != nil || previousCurrency != currency {
-			// One trust line holds one currency for its whole life. Two spellings
-			// across the same node means the two balances describe different
-			// assets, and subtracting them would invent a delta.
+			// One trust line holds one currency for its whole life.
 			return scan.Effect{}, false, observationError(fmt.Errorf(
 				"affected node %d changes currency from %q to %s",
 				index, node.PreviousIssuedBalance.Currency, currency))
@@ -609,9 +487,7 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 			return scan.Effect{}, false, err
 		}
 	case !node.Created:
-		// An existing entry with no PreviousFields.Balance: rippled lists only the
-		// fields a transaction changed, so the balance did not move. A created one
-		// has no previous balance because it had none, which is an exact zero.
+		// Existing entry with no PreviousFields.Balance: the balance did not move.
 		return scan.Effect{}, false, nil
 	}
 
@@ -624,9 +500,8 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 		return scan.Effect{}, false, nil
 	}
 
-	// The delta above is the LOW account's. When the low account is the issuer,
-	// the holder is the high account and its movement is the negation — an
-	// issuer's balance going more negative is its holder being credited.
+	// The delta is the LOW account's; when the low account is the issuer, the
+	// holder's movement is its negation.
 	holder, asset := low, highAsset
 	if lowIssues {
 		holder, asset, delta = high, lowAsset, delta.Neg()
@@ -640,24 +515,18 @@ func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bo
 		ChainAssetID: asset.ChainAssetID,
 		Address:      holder,
 		Amount:       delta,
-		// The exact decimal, canonically spelled. Never the wire string: rippled
-		// writes "1e-15" and "0.000000000000001" for one amount, and storing
-		// whichever arrived would give one balance two raw spellings.
+		// Canonical spelling, never the wire string: rippled writes "1e-15" and
+		// "0.000000000000001" for one amount.
 		RawAmount: delta.String(),
 		Kind:      models.ChainEffectKindBalanceDelta,
 	}, true, nil
 }
 
 // maxIssuedSignificantDigits is the protocol's mantissa width for an issued
-// amount. The database's own outbound guard refuses more, so a node reporting
-// more is reporting something the ledger cannot hold.
+// amount.
 const maxIssuedSignificantDigits = 16
 
-// parseIssuedValue reads one issued-currency value exactly.
-//
-// It goes nowhere near float64, and that is the whole point: strconv.ParseFloat
-// on "0.1" is already wrong in the 17th digit, and an IOU carries 16 — so a
-// balance round-tripped through a float is a balance that silently changed.
+// parseIssuedValue reads one issued-currency value exactly, never via float64.
 func parseIssuedValue(label, value string) (ledger.ExactAmount, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -678,18 +547,11 @@ func parseIssuedValue(label, value string) (ledger.ExactAmount, error) {
 	return amount, nil
 }
 
-// canonicalIssuedCurrency puts a wire currency code into the ONE spelling this
-// deployment keys assets by.
-//
-// rippled writes a standard currency as its three characters and a custom one as
-// 160 bits of hex, and the same currency can legally arrive either way: "USD"
-// also has the hex form 0x00...5553440000000000. Accepting both spellings
-// without joining them would give one asset two keys, and a payment arriving
-// under the unmapped one would be silently ignored — a deposit that happened on
-// chain and never reached the ledger.
-//
-// Case is never folded. A three-character code's ASCII bytes ARE its protocol
-// identity, so "usd" and "USD" are different assets.
+// canonicalIssuedCurrency puts a wire currency code into the one spelling this
+// deployment keys assets by. A standard code can legally arrive as its three
+// characters or as 160 bits of hex ("USD" is also 0x00...5553440000000000);
+// both must map to one key or a payment under the other spelling is ignored.
+// Case is never folded: "usd" and "USD" are different assets.
 func canonicalIssuedCurrency(value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	switch len(trimmed) {
@@ -726,16 +588,11 @@ func canonicalIssuedCurrency(value string) (string, error) {
 }
 
 // standardCurrencyCharacters is the protocol's alphabet for a three-character
-// code. It matches assets.NewXRPLIssued's, because an asset admitted there must
-// be keyable here.
+// code; it must match the one in assets.NewXRPLIssued.
 const standardCurrencyCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*<>(){}[]|"
 
-// normalizeHash puts an XRPL hash into this deployment's single spelling.
-//
-// rippled returns hashes as UPPERCASE bare hex; every hash in this database is
-// 0x-prefixed lowercase (ADR 0010 section 1a). Accepting both spellings would be
-// two identities for one transaction, and a row stored one way could never join
-// the rows stored the other.
+// normalizeHash turns rippled's uppercase bare hex into the 0x-prefixed
+// lowercase spelling every hash in this database uses.
 func normalizeHash(label, value string) (string, error) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(value), "0x")
 	if len(trimmed) != 64 {
@@ -754,19 +611,10 @@ func normalizeHash(label, value string) (string, error) {
 	return "0x" + lowered, nil
 }
 
-// normalizeAddress canonicalizes an XRPL classic address and deliberately does
-// NOT fold case.
-//
-// base58check on the ripple alphabet is case-significant: lowering "rN7n..."
-// yields a string no valid address equals, so every predicate over it silently
-// matches nothing — the failure mode that has cost this project the most time.
-// Decoding to the account ID and re-encoding is the only safe canonicalization,
-// and it rejects a corrupted checksum as a side effect.
-//
-// ACCOUNT_ZERO is accepted here, unlike in the withdrawal-destination validator
-// where sending TO it burns money. Pseudo-transactions (EnableAmendment, SetFee,
-// UNLModify) are signed by ACCOUNT_ZERO and appear in every flag ledger;
-// refusing them would halt the scanner roughly every fifteen minutes.
+// normalizeAddress canonicalizes an XRPL classic address without folding case:
+// base58check is case-significant, and a lowered address silently matches
+// nothing. ACCOUNT_ZERO is accepted, unlike in the withdrawal-destination
+// validator: pseudo-transactions in every flag ledger are signed by it.
 func normalizeAddress(label, value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -786,12 +634,8 @@ func normalizeAddress(label, value string) (string, error) {
 	return canonical, nil
 }
 
-// parseDrops reads a canonical unsigned integer count of drops.
-//
-// Every XRP amount on the wire is a decimal STRING of an integer — never a JSON
-// number, never a float — because 1 XRP is exactly 1000000 drops and no other
-// spelling of that is admitted. A sign or a leading zero would be a second
-// spelling of one amount.
+// parseDrops reads a canonical unsigned integer count of drops; a sign or a
+// leading zero would be a second spelling of one amount.
 func parseDrops(label, value string) (*big.Int, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
