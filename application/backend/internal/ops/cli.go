@@ -13,9 +13,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// Usage is printed for an unknown or absent subcommand. Keeping it in one
-// place means an operator reading `fiatless help` sees every action that
-// exists, and nothing that does not.
+// Usage is printed for an unknown or absent subcommand.
 const Usage = `fiatless <command> [flags]
 
 Operator actions (each records an audit_events row):
@@ -305,11 +303,8 @@ It is INERT until activated. Grant capabilities with:
 	return nil
 }
 
-// runApproveXRPLIssuer is the terminal surface for the policy decision that
-// precedes listing any of an issuer's currencies: whether this deployment will
-// hold that company's paper at all. Without it the approval exists only as
-// callable Go, and an operator cannot state the policy the withdrawal path
-// refuses against.
+// runApproveXRPLIssuer records whether this deployment will hold an issuer's
+// paper at all, which precedes listing any of its currencies.
 func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("approve-xrpl-issuer", flag.ContinueOnError)
 	set.SetOutput(output)

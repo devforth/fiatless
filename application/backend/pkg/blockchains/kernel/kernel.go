@@ -1,12 +1,6 @@
-// Package kernel holds the dependency-free domain value types shared between the
-// reusable blockchain libraries under pkg/ and the application code under
-// internal/. These types carry no persistence concern (no GORM tags, no DB
-// dependency); they are pure domain vocabulary — network identifiers and the
-// token/transaction classifications.
-//
-// Keeping them here lets pkg/ reference them without importing internal/
-// (preserving the one-way cmd → internal → pkg dependency rule), while
-// internal/models re-exports them so existing persistence code is unaffected.
+// Package kernel holds the dependency-free domain value types (network
+// identifiers, token and transaction classifications) shared by pkg/ and
+// internal/, so pkg/ never imports internal/. internal/models re-exports them.
 package kernel
 
 // TokenType classifies a token by its on-chain standard.

@@ -37,16 +37,10 @@ type TronClient struct {
 	conn   *grpc.ClientConn
 }
 
-// NewTronClient dials the Tron gRPC node. When useTLS is true the connection is
-// encrypted with the system roots; otherwise it falls back to an insecure
-// (plaintext) transport. Public TronGrid endpoints on :50051 are plaintext, so
-// insecure remains the default for those; production deployments behind a
-// TLS-terminating node should enable useTLS so signed-transaction traffic is
-// not sent in the clear.
-//
-// A non-empty apiKey is attached to every call as the TRON-PRO-API-KEY
-// metadata header, which TronGrid requires for anything beyond its unauthenticated
-// rate limit. It is sent only as request metadata and never logged.
+// NewTronClient dials the Tron gRPC node, encrypted with the system roots when
+// useTLS is set and plaintext otherwise (public TronGrid :50051 is plaintext).
+// A non-empty apiKey is attached to every call as TRON-PRO-API-KEY metadata
+// and never logged.
 func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*TronClient, error) {
 	rateLimiter := grpcclient.NewRateLimitedInterceptor(rps)
 
@@ -55,8 +49,7 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 		creds = credentials.NewTLS(&tls.Config{})
 	}
 
-	// Chain the interceptors so the API key header and the rate limiter can
-	// coexist (grpc.WithUnaryInterceptor allows only one).
+	// grpc.WithUnaryInterceptor allows only one, so the two are chained.
 	interceptors := make([]grpc.UnaryClientInterceptor, 0, 2)
 	if apiKey != "" {
 		interceptors = append(interceptors, apiKeyInterceptor(apiKey))

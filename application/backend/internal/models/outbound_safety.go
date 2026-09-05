@@ -85,8 +85,8 @@ type WithdrawalReservationPurpose string
 const (
 	WithdrawalReservationPurposePrincipal  WithdrawalReservationPurpose = "principal"
 	WithdrawalReservationPurposeNetworkFee WithdrawalReservationPurpose = "network_fee"
-	// WithdrawalReservationPurposeAccountRent is migration 59's third hold: the
-	// lamports an SPL payment funds a fresh destination token account with.
+	// WithdrawalReservationPurposeAccountRent is the lamports an SPL payment
+	// funds a fresh destination token account with.
 	WithdrawalReservationPurposeAccountRent WithdrawalReservationPurpose = "account_rent"
 )
 

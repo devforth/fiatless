@@ -32,9 +32,8 @@ type OutboundCanonicalReorgAccountPurpose string
 const (
 	OutboundCanonicalReorgAccountPurposePrincipal  OutboundCanonicalReorgAccountPurpose = "principal"
 	OutboundCanonicalReorgAccountPurposeNetworkFee OutboundCanonicalReorgAccountPurpose = "network_fee"
-	// The fence purpose is spelled with the RESERVATION's vocabulary, not the
-	// posting's: a rent hold is 'account_rent' and its settlement posting role
-	// is 'rent'. Migration 62 maps between the two where it has to.
+	// The fence purpose uses the RESERVATION's vocabulary, not the posting's: a
+	// rent hold is 'account_rent' and its settlement posting role is 'rent'.
 	OutboundCanonicalReorgAccountPurposeAccountRent OutboundCanonicalReorgAccountPurpose = "account_rent"
 )
 

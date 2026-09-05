@@ -21,7 +21,7 @@ var ErrUninitialized = errors.New("ethereum client is not initialized")
 var ErrInvalidCanonicalStateResponse = errors.New("invalid ethereum canonical state response")
 
 // CanonicalStateRPCError keeps provider responses and transport details out of
-// ordinary logs while retaining the cause for deliberate classification.
+// ordinary logs while retaining the cause for classification.
 type CanonicalStateRPCError struct{ cause error }
 
 func (e *CanonicalStateRPCError) Error() string {
@@ -98,9 +98,9 @@ func (c *EthereumClient) CallContext(ctx context.Context, result any, method str
 	return c.rpcClient.CallContext(ctx, result, method, args...)
 }
 
-// BalanceAtCanonicalHash reads native balance at one exact canonical block.
-// The raw EIP-1898 selector is intentional: ethclient.BalanceAtHash uses
-// requireCanonical=false and is therefore not sufficient for spend evidence.
+// BalanceAtCanonicalHash reads native balance at one exact canonical block via
+// the raw EIP-1898 selector; ethclient.BalanceAtHash uses
+// requireCanonical=false, which is not sufficient for spend evidence.
 func (c *EthereumClient) BalanceAtCanonicalHash(
 	ctx context.Context,
 	account common.Address,

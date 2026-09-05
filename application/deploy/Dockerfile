@@ -31,13 +31,8 @@ COPY application/frontend/admin-app/api ./api
 COPY application/frontend/admin-app/custom ./custom
 COPY application/frontend/admin-app/resources ./resources
 # A glob, not an enumerated list: package.json's "test" script runs every
-# *.test.ts at this level by explicit path, and go test -run taught this repo
-# (docs/V1-DEFINITION-OF-DONE.md, ci.yml) that a runner given an explicit path
-# that doesn't exist skips it silently rather than failing. An enumerated COPY
-# list is exactly that trap in Dockerfile form -- it previously listed source
-# files but not roles.test.ts/consoleAudit.test.ts, so the image ran 26 of the
-# 42 tests package.json declares and reported success. The glob makes the next
-# top-level *.ts file (source or test) ship without a Dockerfile edit.
+# *.test.ts at this level by explicit path, and a runner given a missing path
+# skips it silently, so an enumerated COPY would drop tests without failing.
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
 RUN npm run build
 
@@ -55,10 +50,8 @@ COPY --from=backend-builder --chown=fiatless:fiatless /src/migrations ./migratio
 
 USER fiatless
 EXPOSE 8080
-# The image, not the orchestrator, owns the liveness definition: a deployment
-# that forgets to declare a probe still gets one. /readyz is the schema/task
-# readiness endpoint, so an image that starts but cannot serve money paths is
-# reported unhealthy rather than "running".
+# The image owns the liveness definition so a deployment that forgets a probe
+# still gets one; /readyz reports an image that cannot serve money paths as unhealthy.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
     CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/readyz" || exit 1
 ENTRYPOINT ["/app/fiatless"]

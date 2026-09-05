@@ -1,22 +1,13 @@
 // Package schemaupgrade holds the migration-stream equivalence tests: a
-// database that upgraded through the pinned historical migration files must end
-// up with the same schema as one installed fresh from the frozen baseline range,
-// migrations 1-8. Version 9 onward is forward evolution that is SUPPOSED to move
-// the schema away from the audited one, so it is deliberately out of scope —
-// comparing the whole directory would fail by construction on every new migration.
-//
-// It is test-only. This file carries just the pg_catalog queries the tests
-// compare, because they are long and their exact shape is the whole argument.
+// database upgraded through the historical migration files must end up with
+// the same schema as one installed fresh from the frozen baseline (migrations
+// 1-8); later versions are forward evolution and out of scope. Test-only.
 package schemaupgrade
 
-// catalogProbe is one comparison dimension. Each query returns exactly one text
-// column; the test compares the two databases' sorted result sets verbatim.
-//
-// Everything is read from pg_catalog rather than from the migration SQL. This
-// project has been wrong three times out of ten reading SQL text: CREATE OR
-// REPLACE hides which definition is live, a column-level CHECK and a table-level
-// one with the same expression are the same catalog row, and MATCH SIMPLE is a
-// default that never appears in the file that relies on it.
+// catalogProbe is one comparison dimension: each query returns one text column
+// and the test compares the two databases' sorted result sets verbatim.
+// Everything is read from pg_catalog, never from migration SQL text, which
+// hides what is live (CREATE OR REPLACE, column- vs table-level CHECK, defaults).
 type catalogProbe struct {
 	name  string
 	query string
@@ -40,10 +31,8 @@ SELECT 'COLUMN|' || c.relname || '|' || a.attname || '|' ||
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p')
    AND a.attnum > 0 AND NOT a.attisdropped`},
 
-	// Ordinal position matters because it is how a repair betrays itself: a
-	// forward migration that fixes a column with ADD COLUMN lands it at the end
-	// of the table, while a fresh install has it in the middle. Same name, same
-	// type, different tuple layout.
+	// Ordinal position is how a repair betrays itself: ADD COLUMN lands at the
+	// end of the table while a fresh install has the column in the middle.
 	{"column order", `
 SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
   FROM pg_class c
@@ -52,50 +41,15 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p')
    AND a.attnum > 0 AND NOT a.attisdropped`},
 
-	// A view's BODY, which "relations" and "columns" do not compare: they see the
-	// name and the output columns, and a view whose WHERE clause changed has both
-	// of those unchanged. The AUDITED stream reached for CREATE OR REPLACE on a
-	// view, which is exactly the shape that hides an in-place edit — the upgraded
-	// database keeps whichever body it last ran, and nothing on either side says
-	// which one that was. The compact baseline does not: it declares its views
-	// once. This probe guards the shape, not a count, because the count was
-	// wrong here twice over — the comment said "two of its views across three
-	// migrations" when exactly ONE view was ever replaced, by two statements.
-	//
-	// pg_get_viewdef renders the parse tree rather than the submitted text, so
-	// two views that MEAN the same thing print identically however they were
-	// spelled.
-	//
-	// reloptions are compared in the SAME row because pg_get_viewdef omits them
-	// entirely, and they are view SEMANTICS rather than decoration:
-	// security_invoker decides whose privileges apply to the underlying tables —
-	// and these views are granted to the runtime role, so it is a privilege
-	// boundary — while check_option decides whether writes through the view are
-	// validated. Without this, adding WITH (security_barrier = true) to a
-	// migration's CREATE VIEW in place compares equal on all sixteen dimensions.
-	// Same reasoning as "foreign key match and actions" below, which exists
-	// because pg_get_constraintdef omits defaults.
-	//
-	// THREE ACCEPTED EXCEPTIONS, recorded here because the clause requires zero
-	// UNDOCUMENTED ones. Said TWO over a list of three until 2026-08-15 -- the
-	// third was added and documented, and the count above it was not. Nothing
-	// was undocumented, so the argument held; the count is simply the part of
-	// this comment that nothing reads.
-	//
-	//  1. The whitespace collapse also flattens whitespace INSIDE quoted
-	//     literals, so `SELECT 'a  b'` and `SELECT 'a b'` compare equal. An
-	//     earlier version of this comment claimed the collapse "cannot make two
-	//     different bodies equal", which is false. It is accepted because no
-	//     view body in this schema contains a literal with internal whitespace;
-	//     if one ever does, narrow the regexp rather than widen this note.
-	//  2. The comparison is schema-public-only, because no migration creates a
-	//     view anywhere else. A view outside public would go unreported.
-	//  3. A materialised view's POPULATED state (pg_class.relispopulated) is
-	//     deliberately uncompared. REFRESH toggles it at runtime rather than
-	//     through a migration, so comparing it would report divergence between
-	//     two databases that were built identically — the same reason the seed
-	//     counts below carry no signal. There are no materialised views today;
-	//     if a migration ever creates one, revisit this.
+	// A view's body, which "relations" and "columns" do not see: a WHERE clause
+	// can change with the name and output columns unchanged, and CREATE OR
+	// REPLACE hides an in-place edit. pg_get_viewdef renders the parse tree, so
+	// two views that mean the same thing print identically. reloptions are in
+	// the same row because pg_get_viewdef omits them and they are semantics:
+	// security_invoker is a privilege boundary, check_option validates writes.
+	// Accepted gaps: the whitespace collapse also flattens whitespace inside
+	// quoted literals (no view body has one); only schema public is compared;
+	// a materialised view's populated state is not, since REFRESH toggles it.
 	{"view definitions", `
 SELECT 'VIEWDEF|' || c.relname || '|' ||
        btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g')) ||
@@ -116,8 +70,8 @@ SELECT 'CONSTRAINT|' || COALESCE(rel.relname, '') || '|' || con.conname || '|' |
   LEFT JOIN pg_class rel ON rel.oid = con.conrelid
  WHERE n.nspname = 'public'`},
 
-	// Foreign-key match/action types are not in pg_get_constraintdef when they
-	// are the default, and migration 14's edit turned on the default explicitly.
+	// Foreign-key match/action types are omitted by pg_get_constraintdef when
+	// they are the default.
 	{"foreign key match and actions", `
 SELECT 'FKMATCH|' || con.conname || '|' || con.confmatchtype::text || '|' ||
        con.confupdtype::text || '|' || con.confdeltype::text
@@ -157,8 +111,7 @@ SELECT 'RELGRANT|' || c.relname || '|' ||
             AS a(grantor, grantee_oid, privilege_type, is_grantable)
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p','S')`},
 
-	// Column-level grants are separate ACLs and migration 61 uses one
-	// (GRANT UPDATE (completed_at)). A relation-level comparison alone misses it.
+	// Column-level grants are separate ACLs a relation-level comparison misses.
 	{"column grants", `
 SELECT 'COLGRANT|' || c.relname || '|' || att.attname || '|' ||
        COALESCE(pg_get_userbyid(a.grantee_oid), 'PUBLIC') || '|' || a.privilege_type
@@ -185,8 +138,8 @@ SELECT 'SCHEMAGRANT|' || n.nspname || '|' ||
             AS a(grantor, grantee_oid, privilege_type, is_grantable)
  WHERE n.nspname = 'public'`},
 
-	// Migration 24's default privileges decide what a FUTURE table is reachable
-	// by. They live on the role, not on any object, so nothing else catches them.
+	// Default privileges live on the role, not on any object, so nothing else
+	// catches them.
 	{"default privileges", `
 SELECT 'DEFACL|' || COALESCE(pg_get_userbyid(d.defaclrole), '?') || '|' ||
        d.defaclobjtype::text || '|' ||
@@ -194,11 +147,8 @@ SELECT 'DEFACL|' || COALESCE(pg_get_userbyid(d.defaclrole), '?') || '|' ||
   FROM pg_default_acl d
  CROSS JOIN LATERAL aclexplode(d.defaclacl) AS a(grantor, grantee_oid, privilege_type, is_grantable)`},
 
-	// No sequence probe. Every key in this schema is a UUID, so pg_sequence is
-	// empty and a probe over it would compare nothing while looking like
-	// coverage. The "relations" probe already includes relkind 'S', so the day a
-	// migration adds a sequence its existence is compared; add the parameter
-	// probe then, with rows to compare.
+	// No sequence probe: every key is a UUID, so pg_sequence is empty. The
+	// "relations" probe includes relkind 'S', so a future sequence is noticed.
 
 	{"comments", `
 SELECT 'COMMENT|' || c.relname || '|' || COALESCE(a.attname, '') || '|' || d.description
@@ -208,9 +158,8 @@ SELECT 'COMMENT|' || c.relname || '|' || COALESCE(a.attname, '') || '|' || d.des
   LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
  WHERE n.nspname = 'public'`},
 
-	// Accounting invariant: migrations seed rows, and a seed that differs between
-	// the two streams is a data divergence no schema probe can see. created_at and
-	// updated_at are excluded because they are stamped by the clock at apply time.
+	// A seed that differs between the two streams is a data divergence no schema
+	// probe can see; created_at and updated_at are stamped at apply time.
 	{"seeded rows", `
 SELECT 'SEED|projects|' || p.id::text || '|' || p.slug || '|' || p.name || '|' ||
        p.status || '|' || p.metadata::text

@@ -15,16 +15,11 @@ const DATABASE_POLICY_ERROR =
   "DATABASE_URL does not satisfy the AdminForth database identity/TLS policy.";
 
 /**
- * Session-secret rules.
- *
- * AdminForth checks only that ADMINFORTH_SECRET is non-empty. That accepts
- * every value this repository ships as a placeholder — the local compose
- * default `local-development-secret-change-me` among them — and the secret
- * signs the session cookie of the console that administers a money system. A
- * guessed secret is a forged operator session.
- *
- * Testnet keeps a low floor so a local stack still boots; mainnet demands
- * length, variety, and the absence of any marker that says "nobody chose this".
+ * Session-secret rules. AdminForth checks only that ADMINFORTH_SECRET is
+ * non-empty, which accepts every placeholder this repository ships, and the
+ * secret signs the session cookie of a console that administers a money
+ * system. Testnet keeps a low floor; mainnet demands length, variety and no
+ * placeholder marker.
  */
 const SECRET_MINIMUM_LENGTH = { mainnet: 32, testnet: 16 } as const;
 const SECRET_MINIMUM_DISTINCT_CHARACTERS = 12;
@@ -61,9 +56,8 @@ function assertStrongSessionSecret(
   }
   if (mode !== "mainnet") return;
 
-  // Markers first: a placeholder is usually also low-variety, and "this looks
-  // like the value you copied from the example file" is the more actionable of
-  // the two messages.
+  // Markers first: "this looks like the example value" is the more actionable
+  // of the two messages.
   const normalized = secret.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (SECRET_PLACEHOLDER_MARKERS.some((marker) => normalized.includes(marker))) {
     throw new Error(
@@ -84,8 +78,7 @@ export function readAdminRuntimeConfig(
   if (mode !== "testnet" && mode !== "mainnet") {
     throw new Error("MODE must be exactly testnet or mainnet.");
   }
-  // Deliberately not returned. The secret is read here to be refused, not to be
-  // carried around; AdminForth takes it from the environment itself.
+  // The secret is read here to be refused, not returned; AdminForth reads it itself.
   assertStrongSessionSecret(environment.ADMINFORTH_SECRET, mode);
 
   const databaseUrl = environment.DATABASE_URL;

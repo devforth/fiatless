@@ -73,9 +73,8 @@ func (Handler) String() string   { return "publicapi.Handler{redacted}" }
 func (Handler) GoString() string { return "publicapi.Handler{redacted}" }
 
 // NewHandler requires the deployment-owned cursor configuration so no
-// composition root can silently issue process-local or unsigned cursors. An
-// unconfigured webhook key is a valid deployment: the webhook routes then
-// answer 503 instead of handing out endpoints nothing can sign for.
+// composition root can issue unsigned cursors. An unconfigured webhook key is
+// valid: the webhook routes then answer 503.
 func NewHandler(
 	store Store,
 	cursorConfiguration config.APICursorConfig,
@@ -108,9 +107,8 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/wallets", adaptError(h.CreateWallet))
 	router.Handle("GET /api/v1/wallets", adaptError(h.ListWallets))
 	router.Handle("GET /api/v1/wallets/{id}", adaptError(h.GetWallet))
-	// Balances are project scoped, and the resource says so. The removed
-	// /wallets/{id}/balances read the same project numbers behind a wallet
-	// path, which promised a per-wallet balance the ledger cannot produce.
+	// Balances are project scoped, and the resource says so; there is no
+	// per-wallet balance the ledger can produce.
 	router.Handle("GET /api/v1/balances", adaptError(h.ListBalances))
 	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
 	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
@@ -308,9 +306,8 @@ func (h *Handler) GetWallet(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, toWalletResponse(*record))
 }
 
-// ListBalances answers the project's custody on one network. It is not
-// paginated: the row count is the number of assets the project holds on that
-// network, which is bounded by the operator's allowlist.
+// ListBalances answers the project's custody on one network, unpaginated: the
+// row count is bounded by the operator's allowlist.
 func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
@@ -612,12 +609,10 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		request.Destination.Type = "address"
 	}
 	switch request.Destination.Type {
-	// `token_account` is deliberately absent. v1 destinations are owner
-	// addresses: outbound derives the associated token account itself and
-	// validates its program, mint, owner and frozen state, so an address that
-	// is already a token account would be taken as an owner seed and the
-	// transfer would leave for an account nobody named. Refused here, in
-	// withdrawaldestination, and by the database (migration 67).
+	// No `token_account`: destinations are owner addresses, and outbound derives
+	// the associated token account itself, so a token account given here would
+	// be taken as an owner seed and the transfer would leave for an account
+	// nobody named. Refused here, in withdrawaldestination, and by the database.
 	case "address", "wallet_owner":
 	default:
 		return ledger.ExactAmount{}, invalidField("destination.type", nil)

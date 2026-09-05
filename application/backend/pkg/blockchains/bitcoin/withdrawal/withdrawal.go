@@ -18,15 +18,15 @@ import (
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
-// WithdrawProcessor builds and signs Bitcoin transactions using btcwallet's txauthor.
-// It expects callers to provide pkg-local UTXOs with signing material.
+// WithdrawProcessor builds and signs Bitcoin transactions over caller-supplied
+// coins that carry their own signing material.
 type WithdrawProcessor struct {
 	PrivateKey  *btcec.PrivateKey
 	Network     kernel.BitcoinNetwork
 	AddressType address.BitcoinAddressType
 }
 
-// NewWithdrawProcessor creates a new processor instance.
+// NewWithdrawalProcessor creates a processor.
 func NewWithdrawalProcessor(priv *btcec.PrivateKey, network kernel.BitcoinNetwork, addrType address.BitcoinAddressType) *WithdrawProcessor {
 	return &WithdrawProcessor{
 		PrivateKey:  priv,
@@ -35,22 +35,11 @@ func NewWithdrawalProcessor(priv *btcec.PrivateKey, network kernel.BitcoinNetwor
 	}
 }
 
-// SignReservedInputs signs a transaction spending EXACTLY the coins it is given.
-//
-// # Why this does not select
-//
-// On the canonical path selection already happened, durably, when these coins were
-// reserved — one outpoint, one reservation, recorded with the totals the payment
-// was quoted against. Re-selecting here could spend a subset of them, and then the
-// reservation would hold coins the transaction does not spend while its recorded
-// totals describe a transaction that was never built. Nothing would report an
-// error; the extra coins would simply stay held until something noticed.
-//
-// So the caller supplies the coins and the exact output amounts, and this function
-// spends all of them or fails. The fee is what is left over, and it is returned
-// rather than computed, because on a UTXO chain the fee is not a field — it is the
-// difference between the inputs and the outputs, and that difference is the only
-// number a miner will actually take.
+// SignReservedInputs signs a transaction spending exactly the coins it is
+// given. Selection already happened, durably, when the coins were reserved;
+// re-selecting could spend a subset and leave the reservation holding coins
+// the transaction does not spend. The fee is what is left over and is
+// returned, not computed: on a UTXO chain it is inputs minus outputs.
 func (p *WithdrawProcessor) SignReservedInputs(
 	coins []Coin,
 	recipientScript []byte, recipientSat int64,
@@ -62,20 +51,10 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	if recipientSat <= 0 || len(recipientScript) == 0 {
 		return nil, 0, errors.New("a positive recipient amount and script are required")
 	}
-	// The recipient is held to ITS OWN script's dust limit, for the same reason
-	// the change below is: an output under the limit makes the WHOLE transaction
-	// unrelayable, so the node rejects a send that is otherwise perfectly formed.
-	//
-	// The limit is not one number — a witness output is cheaper to spend, so
-	// P2WPKH's 294 is little more than half P2PKH's 546 — which is why this asks
-	// txsize.DustLimit about this exact script rather than comparing against a
-	// constant. A threshold that happens to be right for one form is wrong for
-	// the other three.
-	//
-	// Refusing here rather than at broadcast is the point. By the time signing
-	// runs the coins are reserved and the intent is immutable, so a send that
-	// cannot relay costs an attempt and leaves an ambiguity to reconcile over an
-	// amount that was knowably unspendable before anything was signed.
+	// The recipient is held to its own script's dust limit: an output under the
+	// limit makes the whole transaction unrelayable, and the limit differs per
+	// script form (P2WPKH's 294 is little more than half P2PKH's 546). Refused
+	// here because by signing time the coins are reserved and the intent immutable.
 	if dust := txsize.DustLimit(recipientScript); recipientSat < dust {
 		return nil, 0, fmt.Errorf(
 			"recipient amount of %d sat is below the %d sat dust limit for its "+
@@ -89,10 +68,8 @@ func (p *WithdrawProcessor) SignReservedInputs(
 		if len(changeScript) == 0 {
 			return nil, 0, errors.New("change amount given with no change script")
 		}
-		// Below the dust limit an output is unrelayable, so a transaction
-		// carrying one is rejected by the network rather than by us. Refusing
-		// here turns that into a caller error instead of a send that appears to
-		// succeed and never propagates.
+		// Below the dust limit an output is unrelayable; refusing here makes it a
+		// caller error rather than a send that never propagates.
 		if dust := txsize.DustLimit(changeScript); changeSat < dust {
 			return nil, 0, fmt.Errorf(
 				"change of %d sat is below the %d sat dust limit", changeSat, dust)
@@ -116,17 +93,10 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	tx := wire.NewMsgTx(wire.TxVersion)
 	for i := range coins {
 		input := wire.NewTxIn(&coins[i].OutPoint, nil, nil)
-		// OPT IN TO REPLACE-BY-FEE (BIP125).
-		//
-		// wire.NewTxIn defaults Sequence to 0xffffffff, the maximum, which signals
-		// neither RBF nor a relative locktime. A fee bump over the same outpoints
-		// would then be refused by any node that has not enabled full-RBF —
-		// txn-mempool-conflict — while the original sits in the mempool and
-		// confirms at the old rate. Full-RBF only became the default in Core 28,
-		// so relying on it would make the retry path silently version-dependent.
-		//
-		// 0xfffffffd is the standard opt-in value: below 0xfffffffe, so BIP125
-		// signals replaceability, and it leaves nLockTime inactive.
+		// Opt in to replace-by-fee (BIP125). The default sequence 0xffffffff
+		// signals neither RBF nor a locktime, so a fee bump over the same
+		// outpoints would be refused by any node without full-RBF (the default
+		// only since Core 28). 0xfffffffd signals replaceability, locktime inactive.
 		input.Sequence = wire.MaxTxInSequenceNum - 2
 		tx.AddTxIn(input)
 	}
@@ -140,37 +110,23 @@ func (p *WithdrawProcessor) SignReservedInputs(
 	return tx, btcutil.Amount(fee), nil
 }
 
-// signSupportedInputs signs P2PKH, P2SH-P2WPKH, P2WPKH and P2TR keypath inputs
-// using the per-coin private key. The set it handles is what address.Signable
-// declares; nothing may be allocated that does not land in one of these arms.
-//
-// The P2SH arm is narrower than its type: address.Signable admits P2SH because
-// the wallet's own P2SH addresses are BIP-49 wrapped P2WPKH, and the arm proves
-// that per coin by rebuilding the redeem script and hashing it. Any other P2SH
-// script fails that check and is refused, so the type being signable does not
-// make an arbitrary script spendable.
+// signSupportedInputs signs P2PKH, P2SH-P2WPKH, P2WPKH and P2TR keypath inputs,
+// the set address.Signable declares. The P2SH arm is narrower than its type:
+// it rebuilds the BIP-49 redeem script and hashes it, so any other P2SH script
+// is refused rather than signed.
 func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) error {
-	// ONE fetcher over the WHOLE coin set, not one canned to each input.
-	//
-	// BIP341's sighash commits to the amounts and scriptPubKeys of every input,
-	// so a taproot signature is only valid if the signer saw all of them. A
-	// per-input CannedPrevOutputFetcher answers with the same output for every
-	// outpoint, which produces the right preimage exactly when the coins happen
-	// to be identical — one address, one value — and the wrong one as soon as
-	// they are not. A consolidation sweeps many addresses of differing value, so
-	// that is the normal case, and the resulting transaction is rejected by the
-	// network rather than by anything here.
+	// One fetcher over the whole coin set: BIP341's sighash commits to the
+	// amounts and scriptPubKeys of every input, so a per-input canned fetcher
+	// produces the right preimage only when every coin happens to be identical,
+	// and a consolidation sweeps many addresses of differing value.
 	prevOuts := make(map[wire.OutPoint]*wire.TxOut, len(coins))
 	for i := range coins {
 		prevOuts[coins[i].OutPoint] = &wire.TxOut{
 			Value: int64(coins[i].Value), PkScript: coins[i].PkScript,
 		}
 	}
-	// Check coverage BEFORE handing the fetcher to btcd: NewTxSigHashes reads
-	// every input's previous output to decide which midstates to compute, and a
-	// fetcher that has no answer returns nil, which it dereferences. The loop
-	// below would have reported the missing coin by name; a panic inside the
-	// signer reports it as a crash.
+	// Check coverage before handing the fetcher to btcd: NewTxSigHashes
+	// dereferences a nil answer, so a missing coin would be a panic, not an error.
 	for idx, txIn := range tx.TxIn {
 		if prevOuts[txIn.PreviousOutPoint] == nil {
 			return fmt.Errorf("missing coin for input %d", idx)
@@ -187,12 +143,8 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 
 		if txscript.IsPayToPubKeyHash(c.PkScript) {
 			// Legacy inputs carry their unlocking data in the scriptSig, with no
-			// witness and no witness discount — txsize prices them at 148 vB.
-			//
-			// The key check mirrors the witness arm below: a signature made with a
-			// key that does not hash to this output is not rejected here by btcd,
-			// only by the network, and by then the coins are reserved and the
-			// withdrawal intent is written.
+			// witness discount. The key check mirrors the witness arm: btcd does
+			// not reject a wrong key, only the network does.
 			pubBytes := c.PrivKey.PubKey().SerializeCompressed()
 			// OP_DUP OP_HASH160 OP_PUSHBYTES_20 [20-byte hash] OP_EQUALVERIFY OP_CHECKSIG
 			if !bytes.Equal(btcaddress.Hash160(pubBytes), c.PkScript[3:23]) {
@@ -208,15 +160,9 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 		}
 
 		if txscript.IsPayToScriptHash(c.PkScript) {
-			// BIP-49, and the ONLY P2SH this wallet can spend.
-			//
-			// A P2SH scriptPubKey commits to nothing but a hash, so the redeem
-			// script has to come from somewhere else. This wallet can produce
-			// exactly one — the P2WPKH witness program for the key this coin
-			// carries — and the hash check below is what keeps that from
-			// becoming "any P2SH": a multisig, a timelock or any other script
-			// hashes to something else and is refused here rather than signed
-			// into a transaction no node will accept.
+			// BIP-49, the only P2SH this wallet can spend. A P2SH scriptPubKey
+			// commits to nothing but a hash, so the redeem script is rebuilt for
+			// this key and checked against it; any other script is refused.
 			redeemScript := address.P2SHWitnessRedeemScript(c.PrivKey.PubKey())
 			// OP_HASH160 OP_PUSHBYTES_20 [20-byte script hash] OP_EQUAL
 			if !bytes.Equal(btcaddress.Hash160(redeemScript), c.PkScript[2:22]) {
@@ -224,19 +170,16 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 					"input %d is a P2SH output whose redeem script this wallet cannot "+
 						"reconstruct: only P2SH-P2WPKH for a key it derives is spendable", idx)
 			}
-			// The scriptSig is the redeem script and nothing else. Everything
-			// that would be a scriptSig on a legacy input lives in the witness,
-			// which is why txsize prices this at 91 vB — the P2WPKH cost plus
-			// these 23 undiscounted bytes.
+			// The scriptSig is the redeem script and nothing else; the rest lives
+			// in the witness (txsize prices this at 91 vB).
 			sigScript, err := txscript.NewScriptBuilder().AddData(redeemScript).Script()
 			if err != nil {
 				return fmt.Errorf("failed to build redeem scriptSig for input %d: %w", idx, err)
 			}
 			tx.TxIn[idx].SignatureScript = sigScript
-			// BIP143 signs over the scriptCode implied by the WITNESS program,
-			// not by the P2SH scriptPubKey. Passing c.PkScript here would commit
-			// to the wrong preimage — btcd would still return a witness, and only
-			// the network would reject it.
+			// BIP143 signs over the scriptCode implied by the witness program, not
+			// the P2SH scriptPubKey; the wrong one yields a witness only the
+			// network rejects.
 			witness, err := txscript.WitnessSignature(tx, sigHashes, idx, int64(c.Value),
 				redeemScript, txscript.SigHashAll, c.PrivKey, true)
 			if err != nil {
@@ -255,7 +198,6 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 				return fmt.Errorf("private key does not match P2WPKH input %d scriptPubKey", idx)
 			}
 
-			// Proceed to sign
 			witness, err := txscript.WitnessSignature(tx, sigHashes, idx, int64(c.Value), c.PkScript, txscript.SigHashAll, c.PrivKey, true)
 			if err != nil {
 				return fmt.Errorf("failed to create witness for input %d: %w", idx, err)
@@ -293,7 +235,7 @@ func (p *WithdrawProcessor) signSupportedInputs(tx *wire.MsgTx, coins []Coin) er
 	return nil
 }
 
-// Coin is an internal representation used by the InputSource
+// Coin is one reserved output with its signing key.
 type Coin struct {
 	OutPoint wire.OutPoint
 	Value    btcutil.Amount

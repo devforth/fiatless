@@ -38,8 +38,7 @@ func ToTokenResponses(tokens []models.Token) GetTokensResponse {
 }
 
 // ListTokensForBlockchain is the shared body of every per-chain
-// GET /{chain}/tokens handler: filter by blockchain (active-only unless
-// includeInactive) and map to the response.
+// GET /{chain}/tokens handler.
 func ListTokensForBlockchain(ctx context.Context, repos *repositories.Repositories, blockchainID uuid.UUID, includeInactive bool) (GetTokensResponse, error) {
 	filter := &models.Token{BlockchainID: blockchainID}
 	var tokens []models.Token
@@ -61,9 +60,8 @@ func RespondMainWalletAddress(w http.ResponseWriter, address string) error {
 	return utils.RespondWithJSON(w, http.StatusOK, GetMainWalletAddressResponse{Address: address})
 }
 
-// RespondValidateAddress is the shared body of POST /{chain}/validate-address:
-// decode the body, run the chain-specific parse func and return the standard
-// valid/invalid result. A nil parse error means the address is valid.
+// RespondValidateAddress is the shared body of POST /{chain}/validate-address;
+// a nil parse error means the address is valid.
 func RespondValidateAddress(w http.ResponseWriter, r *http.Request, parse func(string) error) error {
 	var body *ValidateAddressRequestBody
 	if err := DecodeJSON(r, &body); err != nil {

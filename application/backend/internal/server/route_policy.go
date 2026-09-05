@@ -18,10 +18,9 @@ type routePolicyDefinition struct {
 	scopes []apiauth.Scope
 }
 
-// apiRoutePolicyDefinitions is deliberately exhaustive. Authentication fails
-// closed when a registered /api/v1 method/template has no entry, making route
-// addition and authorization policy one reviewed change rather than relying on
-// path-prefix or handler-name heuristics.
+// apiRoutePolicyDefinitions is exhaustive: authentication fails closed when a
+// registered /api/v1 method/template has no entry, so a route and its policy
+// are one reviewed change.
 var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/assets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -84,9 +83,8 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)
 
-// publicErrorContractRoutes is intentionally separate from the authorization
-// scope map: legacy routes retain their historical error body during the v1
-// migration, while the chain-neutral contract is structured from day one.
+// publicErrorContractRoutes is separate from the scope map: legacy routes keep
+// their historical error body, the chain-neutral contract is structured.
 var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodGet, "/api/v1/networks"}:          {},
 	{http.MethodGet, "/api/v1/assets"}:            {},

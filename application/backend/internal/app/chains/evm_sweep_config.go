@@ -85,8 +85,7 @@ func (config evmSweepConfig) resolve() (evmsweep.PolicySet, bool, error) {
 		}
 		policies = append(policies, entry.assetPolicy())
 	}
-	// NewPolicySet validates every policy, overrides included, against the
-	// freshness bounds in evmsweep.
+	// NewPolicySet validates every policy, overrides included.
 	set, err := evmsweep.NewPolicySet(policies)
 	if err != nil {
 		return evmsweep.PolicySet{}, false, err

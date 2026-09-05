@@ -109,11 +109,9 @@ func (e *RPCTransportError) Unwrap() error {
 }
 
 // NewRestrictedEthereumClient keeps the real endpoint below the public error
-// boundary while enforcing a connection-time DNS policy, disabling environment
-// proxies, and refusing all redirects. Dynamic profiles normally disallow
-// private addresses; deployment-owned built-ins may pass an explicit private
-// endpoint allowance. WebSocket endpoints are deliberately unsupported because
-// this HTTP transport cannot apply its resolved-IP guarantee to a WS dialer.
+// boundary, enforces a connection-time DNS policy, disables environment
+// proxies and refuses redirects. WebSocket endpoints are unsupported: this
+// HTTP transport cannot apply its resolved-IP guarantee to a WS dialer.
 func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) (*EthereumClient, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" ||

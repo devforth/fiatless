@@ -1,11 +1,6 @@
-// Package apperr is the typed HTTP error model and the handler adapter that maps
-// errors to responses.
-//
-// Handlers return an error instead of writing one. Wrap turns an error-returning
-// handler into an http.HandlerFunc: it maps the error to a status + a safe,
-// client-facing message, logs the full internal chain server-side with the
-// request ID, and writes the shared JSON error body. Internal causes are never
-// sent to clients.
+// Package apperr is the typed HTTP error model: handlers return an error, and
+// Wrap maps it to a status and a safe message, logging the full chain
+// server-side. Internal causes are never sent to clients.
 package apperr
 
 import (
@@ -70,9 +65,8 @@ func (k Kind) Status() int {
 // APIHandler is an HTTP handler that returns an error instead of writing it.
 type APIHandler func(http.ResponseWriter, *http.Request) error
 
-// statusWriter records whether the response has been started, so Wrap never
-// writes a second header/body after a handler already began responding (e.g. a
-// write failure partway through a successful 200).
+// statusWriter records whether the response has started, so Wrap never writes
+// a second header/body after a handler already began responding.
 type statusWriter struct {
 	http.ResponseWriter
 	started bool
@@ -88,8 +82,7 @@ func (sw *statusWriter) Write(b []byte) (int, error) {
 	return sw.ResponseWriter.Write(b)
 }
 
-// Wrap adapts an error-returning handler into an http.HandlerFunc. The logger is
-// read from the process-wide applog accessor (the package-accessor tradeoff).
+// Wrap adapts an error-returning handler into an http.HandlerFunc.
 func Wrap(h APIHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
@@ -115,9 +108,7 @@ func Wrap(h APIHandler) http.HandlerFunc {
 			slog.Any("err", err),
 		)
 
-		// If the handler already started the response (e.g. a post-header write
-		// failure during a successful 200), the status is on the wire — do NOT
-		// write a second response.
+		// The status is already on the wire; never write a second response.
 		if sw.started {
 			return
 		}

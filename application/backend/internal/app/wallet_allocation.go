@@ -22,26 +22,21 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	if err := config.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("deposit wallet worker config: %w", err)
 	}
-	// The registry, and therefore the address-type map, is built by the chains
-	// package so the public API capability tests can obtain the same map from
-	// the same call instead of restating it.
+	// The registry, and so the address-type map, is built by the chains package
+	// so the public API capability tests obtain the same map from the same call.
 	registry, err := chains.DepositWalletAllocatorRegistry(enabled)
 	if err != nil {
 		return nil, nil, err
 	}
 	capabilities := registry.AddressTypes()
 	if !config.Enabled {
-		// This flag controls local execution, not API admission. Keeping the
-		// runtime capability snapshot available lets an API-only replica enqueue
-		// work for a separate worker replica without changing request semantics.
+		// The flag controls local execution, not API admission: an API-only
+		// replica still enqueues work for a separate worker replica.
 		return nil, capabilities, nil
 	}
-	// Attach canonical history activation hooks (if chains contribute them)
-	// so wallet allocation atomically freezes H and enqueues H-bounded history
-	// jobs inside the same lease-fenced transaction. The composite routes by
-	// network, so a canonical EVM hook cannot reject an unrelated Tron/Solana/
-	// XRPL/Bitcoin allocation. NewSQLStore rejects a nil element, so the hook is
-	// only appended when present.
+	// Canonical history activation hooks run inside the same lease-fenced
+	// allocation transaction. The composite routes by network, so one chain's
+	// hook cannot reject another's allocation. NewSQLStore rejects a nil element.
 	hook, err := collectActivationHook(enabled)
 	if err != nil {
 		return nil, nil, err
@@ -68,10 +63,8 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	}, capabilities, nil
 }
 
-// collectActivationHook returns one network-routing wallet-allocation hook, or
-// nil if no enabled chain contributes one. Each contributed chain owns every
-// runtime network it reports. Multiple chains may contribute hooks, but two
-// hooks claiming the same network are a fail-closed composition error.
+// collectActivationHook returns one network-routing hook, or nil if no enabled
+// chain contributes one; two hooks claiming the same network is a composition error.
 func collectActivationHook(enabled []chains.Chain) (walletallocation.ActivationHook, error) {
 	router := networkActivationHooks{byNetwork: make(map[uuid.UUID]walletallocation.ActivationHook)}
 	owners := make(map[uuid.UUID]string)
@@ -105,10 +98,8 @@ func collectActivationHook(enabled []chains.Chain) (walletallocation.ActivationH
 	return router, nil
 }
 
-// networkActivationHooks is the one hook accepted by walletallocation.SQLStore.
-// Networks without a canonical hook deliberately no-op; their chain module
-// retains responsibility for its own history handoff until its canonical slice
-// is promoted.
+// networkActivationHooks is the one hook walletallocation.SQLStore accepts;
+// networks without a canonical hook no-op.
 type networkActivationHooks struct {
 	byNetwork map[uuid.UUID]walletallocation.ActivationHook
 }

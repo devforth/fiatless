@@ -13,30 +13,19 @@ import (
 	"go.uber.org/ratelimit"
 )
 
-// MaximumResponseBytes bounds one Solana JSON-RPC response body.
-//
-// solana-go's own constructors read the body with no ceiling, so a node that
-// answers getSignaturesForAddress or getBlock with an endless stream — a
-// compromised endpoint, a proxy returning a log file, a provider bug — is
-// buffered into memory until the process dies. Every other provider client in
-// this repository already bounds its body; the Solana node was the exception,
-// and it is the one client the scanner, the history lane, the withdrawal lane
-// and the consolidation lane all speak through.
-//
-// The limit matches the Tronscan and Etherscan clients. A real getBlock for a
-// full Solana slot is a few megabytes.
+// MaximumResponseBytes bounds one Solana JSON-RPC response body. solana-go's
+// own constructors read the body with no ceiling, so an endless answer would
+// be buffered until the process dies. The limit matches the Tronscan and
+// Etherscan clients; a real getBlock for a full slot is a few megabytes.
 const MaximumResponseBytes = 32 << 20
 
 // requestTimeout matches solana-go's own default. Stated here because this
 // package builds the HTTP client rather than inheriting theirs.
 const requestTimeout = 5 * time.Minute
 
-// NewRPC builds the Solana JSON-RPC client this deployment uses: a bounded
-// response body, and the caller's own rate limit when one is configured.
-//
-// Each lane composes its own client on purpose — a balance read queued behind a
-// backlog of slot reads is a plan quoted against a stale observation — so the
-// rate limit is per client, not per process.
+// NewRPC builds the Solana JSON-RPC client: a bounded response body and the
+// caller's own rate limit. Each lane composes its own client, so the rate
+// limit is per client, not per process.
 func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	httpClient := &http.Client{
 		Timeout:   requestTimeout,
@@ -52,11 +41,8 @@ func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	})
 }
 
-// boundedTransport caps every response body. It refuses past the ceiling rather
-// than truncating: a truncated JSON body fails to parse with an error that
-// looks like a malformed node, and the difference between "this node is broken"
-// and "this node is answering with more data than we will ever accept" is one
-// an operator needs.
+// boundedTransport refuses a body past the ceiling rather than truncating it:
+// a truncated JSON body would look like a malformed node.
 type boundedTransport struct{ next http.RoundTripper }
 
 func (t *boundedTransport) RoundTrip(request *http.Request) (*http.Response, error) {

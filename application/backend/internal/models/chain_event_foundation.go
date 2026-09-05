@@ -108,7 +108,7 @@ func (k ChainEffectKind) Valid() bool {
 }
 
 // AssetAllowlistRevision is a complete immutable parsing snapshot for a
-// concrete network. There is intentionally no UpdatedAt field.
+// concrete network; it has no UpdatedAt.
 type AssetAllowlistRevision struct {
 	BlockchainID uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	Revision     int64          `gorm:"primaryKey"`

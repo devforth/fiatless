@@ -1,10 +1,7 @@
-// Package ops holds authorized operator actions: the small set of state
-// changes a human must be able to make on a running deployment, each one
-// leaving audit evidence behind.
-//
-// They live outside the request path deliberately. Nothing here may be reached
-// by an API caller, and every action refuses rather than guesses when the
-// state it finds is not the state it was asked to repair.
+// Package ops holds authorized operator actions: the state changes a human
+// must be able to make on a running deployment, each leaving audit evidence.
+// Nothing here is reachable by an API caller, and every action refuses rather
+// than guesses when the state it finds is not the one it was asked to repair.
 package ops
 
 import (
@@ -18,26 +15,24 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrNotHalted reports that the checkpoint is already running. It is a refusal
-// rather than a no-op success: an operator clearing a halt they did not
-// diagnose should learn that the halt they were told about is not there.
+// ErrNotHalted reports that the checkpoint is already running: an operator
+// clearing a halt they did not diagnose should learn it is not there.
 var ErrNotHalted = errors.New("checkpoint is not halted")
 
 // ErrLeaseHeld reports that a scanner still holds the row. Clearing under a
 // live lease would race the process that owns the checkpoint.
 var ErrLeaseHeld = errors.New("checkpoint lease is still held by a running scanner")
 
-// ClearHaltRequest identifies the checkpoint and the human accountable for the
-// change. Both operator and reason are mandatory: the audit row is the only
-// record of why a chain was restarted.
+// ClearHaltRequest identifies the checkpoint and the human accountable; the
+// audit row is the only record of why a chain was restarted.
 type ClearHaltRequest struct {
 	CheckpointID uuid.UUID
 	Operator     string
 	Reason       string
 }
 
-// ClearHaltResult describes what was actually cleared, so the caller can print
-// the halt the operator just discarded rather than a bare "ok".
+// ClearHaltResult describes what was cleared, so the caller can print the halt
+// the operator discarded rather than a bare "ok".
 type ClearHaltResult struct {
 	CheckpointID uuid.UUID
 	BlockchainID uuid.UUID
@@ -47,20 +42,11 @@ type ClearHaltResult struct {
 	AuditEventID uuid.UUID
 }
 
-// ClearHalt returns a halted canonical scanner to service.
-//
-// A halt is terminal without this: the scanner clears halted_at only through
-// updateCheckpointSuccess, which runs after lockLease, and lockLease requires
-// halted_at IS NULL. The claim query excludes halted rows too. So a halted
-// chain can never scan again, and never scanning is exactly what stops it
-// clearing its own halt — the whole chain stays frozen until a human
-// intervenes, with no supported way to intervene.
-//
-// Clearing the halt does NOT reopen spending on its own: the canonical spend
-// gate additionally requires a fresh, non-stale, sufficiently advanced
-// checkpoint (migrations 15 and 31 say so in the constraint itself). Money
-// admission resumes only once the scanner has proven itself healthy again,
-// which is the property that makes this action safe to hand to an operator.
+// ClearHalt returns a halted canonical scanner to service. A halt is terminal
+// without this: the scanner clears halted_at only after lockLease, which
+// requires halted_at IS NULL. Clearing does not reopen spending on its own;
+// the canonical spend gate also requires a fresh, sufficiently advanced
+// checkpoint, so money admission resumes only once the scanner proves healthy.
 func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (ClearHaltResult, error) {
 	var result ClearHaltResult
 	if db == nil || ctx == nil {
@@ -85,8 +71,7 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 			LeaseStillAlive bool       `gorm:"column:lease_still_alive"`
 		}
 		// Locked for the whole transaction so the audit row describes the state
-		// that was actually replaced, and clock_timestamp() answers whether the
-		// lease is live — the app's clock has no standing here.
+		// replaced; clock_timestamp() decides whether the lease is live.
 		found := tx.Raw(`
 			SELECT id, blockchain_id, halted_at, halt_reason, last_error,
 			       lease_owner, lease_expires_at,

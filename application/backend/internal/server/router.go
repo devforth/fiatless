@@ -47,33 +47,25 @@ type routeRegistrar interface {
 func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	verifier, err := apiauth.NewVerifier(a.Config.APIAuth.KeysJSON)
 	if err != nil {
-		// LoadConfig validates this before the app is constructed. Keeping this
-		// guard here ensures alternate composition roots and tests also fail
-		// closed rather than starting an unauthenticated API.
+		// Config validates this earlier; the guard keeps alternate composition
+		// roots and tests from starting an unauthenticated API.
 		panic(fmt.Errorf("invalid API auth configuration: %w", err))
 	}
 
-	// Outermost first: requestID sets the correlation ID so recoverPanic (and
-	// every handler) can read it; recoverPanic turns a panic into a logged 500;
-	// limitBody caps request body size; authorizeAPI runs before any request
-	// decoding or handler and fails closed for an unclassified API route.
+	// Outermost first: requestID before recoverPanic so the panic log carries
+	// the ID; authorizeAPI runs before any decoding and fails closed for an
+	// unclassified API route.
 	router := routes.NewRouter(requestID, recoverPanic, limitBody, authorizeAPI(verifier, appDatabase(a)))
 
 	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
 
-	// The chain-neutral contract is backed only by durable commands and
-	// project-scoped read models. It is registered independently from the
-	// legacy chain-specific compatibility handlers below.
 	publicAPI.Register(router)
-	// Registered here rather than alongside the health probes so the route-policy
-	// walk covers it: an operational read of every project's volume must fail
-	// closed exactly like the money routes do.
+	// Registered here rather than with the health probes so the route-policy
+	// walk covers it: a read of every project's volume must fail closed too.
 	registerMetricsRoute(router, newMetricsCollector(appDatabase(a)))
 
-	// Legacy configuration and chain-specific handlers synchronously mutate
-	// configuration or broadcast money. They remain available only for testnet
-	// compatibility until their durable v1 replacements pass the chain exit
-	// gates. Mainnet exposes only the neutral, durable public API above.
+	// Legacy chain-specific handlers mutate configuration or broadcast money
+	// synchronously; testnet only. Mainnet exposes only the durable public API.
 	if a.Config.Mode != config.ModeMainnet {
 		blockchain_routes.NewHandler(
 			a.Repositories,

@@ -41,46 +41,35 @@ import (
 )
 
 type xrplConfig struct {
-	// Mode is injected from config.Config before any network-derived value is
-	// read. It deliberately has no env tag: MODE has one process-wide owner.
+	// Mode is injected from config.Config; it has no env tag.
 	Mode       config.Mode
 	Mnemonic   string  `env:"XRPL_WALLET_MNEMONIC"`
 	Passphrase string  `env:"XRPL_WALLET_PASSPHRASE"`
 	NodeUrl    string  `env:"XRPL_NODE_URL"`
 	RPS        float64 `env:"XRPL_RPS, default=10"`
 
-	// Canonical XRPL runtime (internal/chainsync/xrpl/runtime). Default OFF.
-	// This chain has no legacy ingestion task, so the canonical lane is its only
-	// writer when enabled.
+	// Canonical is the only thing that ingests XRPL; switching it off is refused.
 	Canonical xrplruntime.Config
 
-	// Sweep is the durable XRPL consolidation lane (internal/evmsweep, the
-	// chain-neutral engine behind the EVM name). Default OFF.
+	// Sweep is the XRPL consolidation lane (internal/evmsweep).
 	Sweep evmsweep.XRPLSweepTaskConfig
-	// SweepPoliciesJSON is the per-asset consolidation policy, in the same JSON
-	// shape the other chains use. Only "native" is admissible today: an XRPL
-	// issued currency is amount_model 'xrpl_decimal' with NULL decimals, which no
-	// sweep selector admits, so a policy naming one is refused at startup rather
-	// than starting a lane that claims nothing.
+	// SweepPoliciesJSON admits only "native": an issued currency is amount_model
+	// 'xrpl_decimal' with NULL decimals, which no sweep selector admits, so a
+	// policy naming one is refused at startup.
 	SweepPoliciesJSON string `env:"XRPL_SWEEP_POLICIES_JSON"`
 
-	// Outbound is the durable withdrawal execution lane (internal/xrploutbound).
-	// Default OFF, and only composed alongside the canonical runtime: the
-	// database's spend gate proves a withdrawal is covered from canonically
-	// observed effects, so a lane running without that runtime would find
-	// nothing admitted and send nothing, silently.
+	// Outbound is composed only alongside the canonical runtime: the spend gate
+	// proves coverage from canonically observed effects, so without that runtime
+	// nothing is ever admitted.
 	Outbound xrploutbound.TaskConfig
 
 	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable. It lives
-	// here rather than in xrplruntime.Config because the adapter is composed by
-	// this module.
+	// past it the wallet is marked failed and never becomes sweepable.
 	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	// HistoryFloorLedger is the oldest ledger this deployment claims its node can
-	// serve. account_tx answers with the range it ACTUALLY searched, and the
+	// serve. account_tx answers with the range it actually searched, and the
 	// adapter refuses to call a wallet synchronized when that range starts above
-	// this floor — see historyxrpl.Config.FloorLedger for why a short page is not
-	// proof of completeness. Zero takes the network default.
+	// this floor. Zero takes the network default.
 	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
 	History            historybackfill.Config
 }
@@ -98,30 +87,24 @@ type xrplChain struct {
 	// sweepWorker is the consolidation lane, non-nil only when it is switched on.
 	sweepWorker *evmsweep.XRPLSweepWorker
 
-	// sweepAssetKeys are the asset keys the composed policy names on this network.
-	// The published sweep capability is ANDed with membership of this set, so a
-	// gate opened on an asset no policy covers is not advertised while it waits
-	// for the restart that refuses it.
+	// sweepAssetKeys are the asset keys the composed policy names; the published
+	// sweep capability is ANDed with membership.
 	sweepAssetKeys []string
 
-	// The bounded history lane. All three are assigned together in Provision,
-	// after the canonical runtime has provisioned: the boundary a history job
-	// freezes IS that runtime's checkpoint, so there is nothing to enqueue
-	// against before it exists.
+	// The bounded history lane, assigned together in Provision after the
+	// canonical runtime provisions: a history job's boundary is that checkpoint.
 	historyWorker      *historybackfill.Worker
 	historyHook        *historybackfill.ActivationEnqueuer
 	historyNetworkID   uuid.UUID
 	historyTaskTimeout time.Duration
 
-	// assetRevision is the immutable allowlist revision every decoder this
-	// process composed for XRPL is pinned to. Published with the capability; see
-	// pinAssetRevision.
+	// assetRevision is the allowlist revision every decoder this process
+	// composed is pinned to; see pinAssetRevision.
 	assetRevision int64
 }
 
-// Provision composes and provisions the canonical XRPL runtime when
-// XRPL_CANONICAL_ENABLED is set. It runs after Init and before any worker
-// starts, satisfying chains.Provisioner, and is idempotent.
+// Provision composes and provisions the canonical XRPL runtime. It runs after
+// Init and before any worker starts, and is idempotent.
 func (c *xrplChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
 		return requireCanonical(
@@ -134,17 +117,14 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	if config.Owner == "" {
 		config.Owner = "fiatless-xrpl"
 	}
-	// The Source speaks rippled's JSON-RPC itself rather than going through the
-	// SDK, so it needs this deployment's rate-limited transport handed to it.
-	// It refuses a nil client rather than defaulting: an unlimited scanner
-	// against a shared public node gets the deployment banned, silently.
+	// The Source speaks rippled's JSON-RPC directly and refuses a nil client:
+	// an unlimited scanner against a shared public node gets the deployment banned.
 	signer, err := c.signerBinding()
 	if err != nil {
 		return err
 	}
-	// Read before the first loader composes. The live runtime, the history
-	// decoder, the withdrawal lane and the consolidation lane all select their
-	// assets between this read and the one at the end of Provision.
+	// Read before the first loader composes; every lane selects its assets
+	// between this read and the one at the end of Provision.
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetXRPLBlockchainID(c.network()))
 	if err != nil {
@@ -161,10 +141,8 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		Reference:    c.canonicalReference(),
 		Signer:       signer,
 		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
-		// which defaults to false and has no other writer. Provisioning is the only
-		// place it is set, so a lane switched on without this would run its whole
-		// schedule and consolidate nothing — the "column with no writer" shape this
-		// project has already shipped twice.
+		// which defaults to false and has no other writer; a lane switched on
+		// without this would run its schedule and consolidate nothing.
 		SweepEnabled: c.cfg.Sweep.Enabled,
 	}, config)
 	if err != nil {
@@ -204,20 +182,11 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// composeHistory builds the bounded wallet-history lane.
-//
-// It runs after the canonical runtime has provisioned, and it must: the adapter
-// needs a decoder pinned to the activated allowlist revision, and on a fresh
-// deployment that revision does not exist until provisioning seeds it. The
-// decoder is loaded from that same revision through the same loader the live
-// scanner uses, so history and live parse identically rather than by agreement.
-//
-// There is no "off" path. Every other chain's history lane can be composed away
-// by leaving an explorer credential unset; this one talks only to the node the
-// scanner already talks to, so an XRPL deployment that provisions canonically
-// always has one. That matters because the absence is invisible: without this
-// lane every deposit wallet stays at history_sync_status = 'pending' forever and
-// any future consolidation lane silently claims nothing.
+// composeHistory builds the bounded wallet-history lane. It runs after the
+// canonical runtime has provisioned: the decoder is loaded from the activated
+// allowlist revision through the same loader the live scanner uses. There is
+// no "off" path: without this lane every deposit wallet stays at
+// history_sync_status = 'pending' forever and consolidation claims nothing.
 func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
 	snapshot, err := xrplruntimeassets.Load(ctx, c.deps.DB, networkID)
 	if err != nil {
@@ -227,9 +196,8 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 	if err != nil {
 		return fmt.Errorf("compose XRPL history decoder: %w", err)
 	}
-	// Its own transport, not the scanner's: a bounded backfill sharing a rate
-	// limiter with a live scanner lets either starve the other, and the scanner
-	// falling behind is what makes deposits late.
+	// Its own transport, not the scanner's: a backfill sharing a rate limiter
+	// with the live scanner lets either starve the other.
 	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, &http.Client{
 		Timeout:   xrplNodeTimeout,
 		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
@@ -257,10 +225,8 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 	if err != nil {
 		return fmt.Errorf("compose XRPL history registry: %w", err)
 	}
-	// AddressExact must match the runtime writer's mode for this network. XRPL
-	// classic addresses are case-sensitive base58check, so folding would let two
-	// distinct addresses collide onto one balance — and the two writers
-	// disagreeing about it would make history and live credit different wallets.
+	// AddressExact must match the runtime writer's mode: classic addresses are
+	// case-sensitive base58check, and two writers disagreeing credit different wallets.
 	writer, err := canonical.NewWriter(
 		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
 	if err != nil {
@@ -283,8 +249,7 @@ func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) err
 	if err != nil {
 		return fmt.Errorf("compose XRPL history activation plan: %w", err)
 	}
-	// One rule for all five families: the task deadline is derived from the
-	// attempt timeout plus the budget for recording its outcome.
+	// The task deadline is the attempt timeout plus the budget for recording its outcome.
 	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
 	if err != nil {
 		return fmt.Errorf("compose XRPL history task timeout: %w", err)
@@ -303,18 +268,10 @@ func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
 	return c.historyHook
 }
 
-// historyTask is the bounded import loop. Nil when no history lane exists, so a
-// deployment without one schedules nothing rather than polling an empty queue.
-//
-// It enrolls pre-cutover wallets as well as draining pages. Without that half,
-// only wallets allocated after this runtime was switched on ever reach
-// history_sync_status = 'completed', and every address that already existed is
-// silently excluded from consolidation for the life of the deployment.
-//
-// The gate is the composed lane rather than the bundle: composeHistory runs only
-// after the bundle provisions, so the two are equivalent in production, and
-// naming the lane lets a test drive this exact closure without inventing a
-// bundle — which would prove nothing about whether the lane is reachable.
+// historyTask is the bounded import loop; nil when no history lane exists. It
+// also enrolls pre-cutover wallets: without that, only wallets allocated after
+// this runtime was switched on ever reach 'completed'. Gated on the composed
+// lane so a test can drive this closure without inventing a bundle.
 func (c *xrplChain) historyTask() *tasks.Task {
 	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
 		return nil
@@ -333,16 +290,10 @@ func (c *xrplChain) historyTask() *tasks.Task {
 	}
 }
 
-// historyFloorLedger is the oldest ledger this deployment's node must prove it
-// searched before a wallet may be called synchronized.
-//
-// Mainnet's floor is a fact of the network rather than a preference: ledgers
-// 1-32569 were lost in 2012, so 32570 is the oldest ledger any server can hold
-// and an archive node reports exactly it. Other networks are reset periodically
-// and start again at 1; an operator running against a node that was provisioned
-// after a reset raises XRPL_HISTORY_FLOOR_LEDGER to that node's earliest
-// available ledger, which is a deliberate, recorded statement about how far back
-// this deployment's history actually reaches.
+// historyFloorLedger is the oldest ledger the node must prove it searched
+// before a wallet may be called synchronized. Mainnet ledgers 1-32569 were
+// lost in 2012, so 32570 is the oldest any server holds; other networks reset
+// and start again at 1. XRPL_HISTORY_FLOOR_LEDGER overrides either.
 func (c *xrplChain) historyFloorLedger() int64 {
 	if c.cfg.HistoryFloorLedger > 0 {
 		return c.cfg.HistoryFloorLedger
@@ -356,17 +307,10 @@ func (c *xrplChain) historyFloorLedger() int64 {
 func (c *xrplChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildWithdrawalWorker binds the treasury account and rippled's submit call to
-// the durable outbound state machine. It returns (nil, nil) when XRPL
-// withdrawals are switched off, which is the default.
-//
-// Mainnet is refused OUTRIGHT while the lane's A0 defects stand (see
-// docs/V1-DEFINITION-OF-DONE.md): an ambiguous submit is requeued and
-// re-signed exactly like a rejection while the first signed transaction can
-// still validate inside its LastLedgerSequence window — a double-pay path —
-// and migration 44's single-send rule enforces only window closure in SQL,
-// not hash absence. No consolidation lane funds the treasury either.
-// Deposit-only mainnet is allowed. The refusal is removed in the same commit
-// that completes XRPL's A0/A4 work.
+// the durable outbound state machine; (nil, nil) when switched off. Mainnet is
+// refused while the A0 defects in docs/V1-DEFINITION-OF-DONE.md stand: an
+// ambiguous submit is re-signed like a rejection while the original can still
+// validate inside its LastLedgerSequence window, a double-pay path.
 func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
 		return nil, nil
@@ -397,17 +341,16 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	if err != nil {
 		return nil, err
 	}
-	// The signer derived its own address from the key; the manager derived one
-	// from the path. They must be the same account, and a mismatch means the
-	// lane would sign for an account the ledger does not consider the payer —
-	// every transaction rejected as tefBAD_AUTH after being recorded as sent.
+	// The signer derived its address from the key, the manager from the path; a
+	// mismatch means every transaction is rejected tefBAD_AUTH after being
+	// recorded as sent.
 	if address := mainWallet.GetAddress().String(); signer.Address() != address {
 		return nil, fmt.Errorf(
 			"XRPL treasury signer holds %s but the wallet manager derived %s",
 			signer.Address(), address)
 	}
-	// Its own client, not the scanner's: a submit queued behind a backlog of
-	// ledger reads is a withdrawal whose LastLedgerSequence expires in the queue.
+	// Its own client, not the scanner's: a submit queued behind ledger reads is
+	// a withdrawal whose LastLedgerSequence expires in the queue.
 	node, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
 		Timeout:   xrplNodeTimeout,
 		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
@@ -418,31 +361,13 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	return xrploutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
 }
 
-// buildSweepWorker composes the durable XRPL consolidation lane. It returns
-// (nil, nil) when XRPL_SWEEP_ENABLED is unset, which is the default.
-//
-// # Mainnet is refused, and for a reason of its own
-//
-// Not the withdrawal lane's reason. This lane cannot double-pay: an XRPL
-// consolidation carries a per-account SEQUENCE, so two signings at one sequence
-// are mutually exclusive on chain, and a consolidation moves the deposit
-// account's balance to the treasury — a second one after an ambiguous submit
-// moves nothing the first did not.
-//
-// What it cannot yet do is RELEASE a fee hold for a consolidation that never
-// lands. protect_evm_sweep_leg_execution's no-send proof reads
-// tron_sweep_transaction_intents by name, so an XRPL leg cannot reach
-// `expired_unsent` at all — its hold stays active, which understates the
-// project's available balance and shrinks what it may withdraw, permanently and
-// silently. Migration 103 records last_ledger_sequence as an integer precisely
-// so that exit becomes a trigger change rather than a data migration; until it
-// lands, mainnet XRPL consolidates nothing. See docs/V1-DEFINITION-OF-DONE.md,
-// U7.
-//
-// It is composed AFTER composeHistory deliberately. nextReservableSweepItem
-// requires deposit.history_sync_status = 'completed', and the XRPL history lane
-// is the only writer of that value — a consolidation lane composed without it
-// would claim nothing, forever, while reporting success on every tick.
+// buildSweepWorker composes the XRPL consolidation lane; (nil, nil) when
+// XRPL_SWEEP_ENABLED is unset. Mainnet is refused for the lane's own reason:
+// a consolidation that never lands cannot release its fee hold, because the
+// no-send proof in protect_evm_sweep_leg_execution reads only the Tron sidecar,
+// so the hold stays active and understates the project's balance permanently.
+// Composed after composeHistory: nextReservableSweepItem requires
+// history_sync_status = 'completed', which only the history lane writes.
 func (c *xrplChain) buildSweepWorker(
 	networkID uuid.UUID,
 ) (*evmsweep.XRPLSweepWorker, error) {
@@ -468,40 +393,32 @@ func (c *xrplChain) buildSweepWorker(
 	if c.cfg.NodeUrl == "" {
 		return nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")
 	}
-	// Refused rather than dereferenced. Every check below reads the database, and
-	// a chain whose Init never ran — no mnemonic, so no wallet manager and no
-	// deps — would panic inside assertSweepableAssets instead of saying which
-	// dependency is missing.
+	// Refused rather than dereferenced: a chain whose Init never ran has no
+	// deps, and every check below reads the database.
 	if c.deps.DB == nil {
 		return nil, errors.New(
 			"XRPL consolidation requires an initialized chain: set XRPL_WALLET_MNEMONIC")
 	}
-	// The lane's own claim query requires an active asset with sweep_enabled.
-	// Provisioning sets that from XRPL_SWEEP_ENABLED, so this normally passes —
-	// it catches the asset being quarantined afterwards, which would otherwise
-	// turn the lane silent rather than stopping it.
+	// Provisioning sets sweep_enabled from XRPL_SWEEP_ENABLED, so this normally
+	// passes; it catches an asset quarantined afterwards, which would otherwise
+	// silence the lane rather than stop it.
 	if err := assertSweepableAssets(
 		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_ENABLED"); err != nil {
 		return nil, err
 	}
-	// And the converse: every asset that CARRIES the capability must be one this
-	// process can plan. Without this an operator's `enable-asset -sweep` on a token
-	// XRPL_SWEEP_POLICIES_JSON does not name is permanent and silent — the planner
-	// resolves no policy for it and skips it, while the merchant API advertises
-	// consolidation for it. Ran on EVM only until this landed.
+	// The converse: every asset carrying the capability must be one this process
+	// can plan, or an operator's `enable-asset -sweep` on a token the policy does
+	// not name is a permanent, silent skip advertised as consolidation.
 	if err := refuseUnpolicedSweepAssets(
 		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_POLICIES_JSON",
 		policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference),
 	); err != nil {
 		return nil, err
 	}
-	// Kept for PublicAssetCapabilities: the same set the guard just checked the
-	// database against is what may be advertised.
+	// The same set the guard checked is what may be advertised.
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference)
-	// The history lane is the second precondition, and it is checked on the
-	// composed lane rather than on a config flag: composeHistory has already run
-	// by the time this is called, and a nil worker here means no deposit account
-	// will ever leave history_sync_status = 'pending'.
+	// Checked on the composed lane, not a flag: a nil worker here means no
+	// deposit account ever leaves history_sync_status = 'pending'.
 	if c.historyWorker == nil || c.historyHook == nil {
 		return nil, errors.New(
 			"XRPL consolidation requires the wallet-history lane: every deposit " +
@@ -511,9 +428,8 @@ func (c *xrplChain) buildSweepWorker(
 	}
 
 	sweepConfig := c.cfg.Sweep
-	// Its own transports, not the scanner's: a balance read queued behind a
-	// backlog of ledger reads is a plan quoted against a stale observation, and
-	// this lane's freshness window is minutes.
+	// Its own transports, not the scanner's: a balance read queued behind
+	// ledger reads is a plan quoted against a stale observation.
 	identitySource, err := chainxrpl.NewSource(chainxrpl.SourceConfig{
 		URL: c.cfg.NodeUrl,
 		Client: &http.Client{
@@ -541,10 +457,8 @@ func (c *xrplChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The fee policy digest is DERIVED from the offered fee inside
-	// NewXRPLPlanningNetwork, never configured beside it. A configured digest
-	// would stay constant while the fee it claims to describe changed, and plans
-	// quoted under both would claim to share a policy.
+	// The fee policy digest is derived from the offered fee inside
+	// NewXRPLPlanningNetwork; a configured one would go stale against the fee.
 	planning, err := evmsweep.NewXRPLPlanningNetwork(
 		networkID, reference, xrplSweepProviderID, node, sweepConfig.FeeDrops,
 	)
@@ -565,11 +479,8 @@ func (c *xrplChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The broadcaster is a SEPARATE argument from the node above, and
-	// deliberately so: XRPLSweepNode cannot submit by construction, which is what
-	// stops an observation or fee-quote path from moving money by mistake. Both
-	// happen to be backed by the same JSON-RPC client here; the split is at the
-	// call site, where it can be checked.
+	// The broadcaster is a separate argument: XRPLSweepNode cannot submit by
+	// construction, so an observation or fee-quote path cannot move money.
 	return evmsweep.NewXRPLSweepWorker(
 		store, executions, observation, planning, accountNode,
 		sweepConfig.WorkerConfig(),
@@ -595,10 +506,9 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	return out
 }
 
-// canonicalReference is the CAIP-2 reference for this network, which on XRPL is
-// the network id itself. The runtime verifies it against the node's server_info
-// before provisioning, and refuses a rippled too old to name its own network
-// rather than reading the silence as Mainnet.
+// canonicalReference is the CAIP-2 reference, the network id itself. The
+// runtime verifies it against server_info before provisioning and refuses a
+// rippled too old to name its network rather than reading silence as Mainnet.
 func (c *xrplChain) canonicalReference() string {
 	if c.network() == models.XRPLMainnet {
 		return xrplruntime.MainnetReference
@@ -654,8 +564,7 @@ func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAlloca
 			if err != nil {
 				return "", err
 			}
-			// V1 uses one derived XRPL account per deposit wallet. It does not
-			// invent a destination tag for this mode.
+			// One derived XRPL account per deposit wallet, no destination tag.
 			return wallet.GetAddress().String(), nil
 		},
 	)
@@ -665,13 +574,8 @@ func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAlloca
 	return []*walletallocation.ManagerAllocator{allocator}, nil
 }
 
-// ValidateTasks proves that canonical mode owns XRPL's schedule exactly.
-//
-// XRPL has no legacy ingestion task, so unlike Bitcoin and Solana there is
-// nothing today that could double-count. The check still earns its place on the
-// other half: a canonical lane short one loop starts cleanly and then simply
-// does not do that part of its job, which is the failure mode this codebase has
-// hit repeatedly.
+// ValidateTasks proves canonical mode owns XRPL's schedule exactly; a lane
+// short one loop starts cleanly and then does not do that part of its job.
 func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -699,36 +603,14 @@ func (c *xrplChain) network() models.XRPLNetwork {
 	return models.XRPLTestnet
 }
 
-// PublicAssetCapabilities reports what THIS process composed for XRPL, which is
-// the only thing the public API may admit money for.
-//
-// It reads composed values, never configuration. On mainnet
-// XRPL_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so
-// mainnet XRPL advertises deposit-only truthfully.
-//
-// Both standards are advertised for WITHDRAWAL. The decoder reads RippleState
-// deltas and xrploutbound's claim query admits asset.standard = 'xrpl_issued',
-// so an issued currency is visible to both halves — and leaving it out here
-// would make the whole lane unreachable however the operator configured it,
-// because admission ANDs this capability with the database flag and
-// CreateQueuedWithdrawal is the only writer of withdrawals rows.
-//
-// # Why an issued DEPOSIT is not advertised
-//
-// An XRPL account cannot receive an IOU until it holds a trust line to that
-// (currency, issuer), and nothing in this process creates one for a deposit
-// wallet: allocation derives an address and stops. Advertising the deposit
-// promises an address that is guaranteed to reject the payment — the money
-// never moves, so it is not lost, but the merchant is told a working address
-// exists when none does. The trust line is G6's work in
-// docs/V1-DEFINITION-OF-DONE.md; until a deposit wallet's activation path
-// creates and verifies one, the honest answer is that this replica takes no
-// issued deposits.
-//
-// This says what this PROCESS composed, not what any particular asset may do.
-// An issued currency is still admitted inert and enabled by a separate audited
-// act, its issuer must be approved first, and every payment is refused unless
-// both ends' trust lines have been observed.
+// PublicAssetCapabilities reports what this process composed, never
+// configuration: mainnet refuses the outbound worker outright. Both standards
+// are advertised for withdrawal: the decoder reads RippleState deltas and
+// xrploutbound's claim query admits 'xrpl_issued', and admission ANDs this
+// capability with the database flag. No issued deposit: an account cannot
+// receive an IOU without a trust line, and nothing here creates one for a
+// deposit wallet (G6 in docs/V1-DEFINITION-OF-DONE.md). An issued currency is
+// still admitted inert and enabled by a separate audited act.
 func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
@@ -741,9 +623,8 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			AllowlistRevision: c.assetRevision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
-			// The COMPOSED worker, not XRPL_SWEEP_ENABLED. The two can disagree —
-			// mainnet refuses the worker outright — and advertising a capability
-			// this process did not compose is how a lane looks live and is not.
+			// The composed worker, not XRPL_SWEEP_ENABLED: mainnet refuses the
+			// worker outright.
 			SweepEnabled:   c.sweepWorker != nil,
 			SweepAssetKeys: c.sweepAssetKeys,
 		},
@@ -751,11 +632,11 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardXRPLIssued,
 			AllowlistRevision: c.assetRevision,
-			// No trust line, no deposit. See the comment above.
+			// No trust line, no deposit.
 			DepositEnabled: false,
-			// The same decoder and the same worker, so an IOU is paid OUT exactly
-			// as XRP is: the destination's own trust line is the merchant's, and
-			// xrploutbound refuses the payment unless it has been observed.
+			// The same decoder and worker, so an IOU is paid out as XRP is;
+			// xrploutbound refuses the payment unless the destination's trust
+			// line has been observed.
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}
@@ -787,36 +668,22 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 }
 
 // ── The XRPL consolidation lane's configuration and custody boundary ────────
-//
-// It lives beside xrpl.go rather than inside it because xrpl.go is already the
-// canonical runtime, the history lane and the withdrawal lane; the shape is
-// deliberately Solana's, and the differences below are the ones the chain
-// forces rather than stylistic ones.
 
 const (
-	// xrplSweepProviderID labels every observation, quote and submit this lane
-	// records. It is distinct from the withdrawal lane's "xrpl-jsonrpc" so an
-	// audit can tell which lane produced a row even though both talk to the same
-	// node through the same client.
+	// xrplSweepProviderID labels this lane's rows; distinct from the withdrawal
+	// lane's "xrpl-jsonrpc" so an audit can tell which lane wrote one.
 	xrplSweepProviderID = "xrpl-sweep-jsonrpc"
 
-	// xrplSweepSignerKeyReferenceLabel names the ONE role this lane resolves. An
-	// XRPL Payment names one account, which signs it and burns its fee, so unlike
-	// Solana there is no treasury label — the treasury is only the destination.
+	// xrplSweepSignerKeyReferenceLabel names the one role this lane resolves: an
+	// XRPL Payment is signed by the account the money leaves, so there is no
+	// treasury label.
 	xrplSweepSignerKeyReferenceLabel = "xrpl-sweep-source"
-	// xrplSweepSignerKeyVersion names the derivation contract, not the key. It
-	// changes only if the way an address is derived from a key changes.
+	// xrplSweepSignerKeyVersion names the derivation contract, not the key.
 	xrplSweepSignerKeyVersion = "xrpl-address-v1"
 )
 
-// xrplSweepPolicyConfig is the per-asset policy entry for
-// XRPL_SWEEP_POLICIES_JSON.
-//
-// It carries no namespace or reference: those are the deployment's, supplied
-// from the network this chain composed. The only asset key XRPL admits today is
-// "native" — an issued currency is amount_model 'xrpl_decimal' with NULL
-// decimals, which no sweep selector admits, so a policy naming one is refused at
-// PolicySet construction rather than starting a lane that claims nothing.
+// xrplSweepPolicyConfig is the per-asset entry of XRPL_SWEEP_POLICIES_JSON;
+// only "native" is admissible (see SweepPoliciesJSON).
 type xrplSweepPolicyConfig struct {
 	AssetKey             string                   `json:"asset_key"`
 	MinimumSweepAmount   string                   `json:"minimum_sweep_amount"`
@@ -826,17 +693,10 @@ type xrplSweepPolicyConfig struct {
 	ProviderQuoteMaxAge  evmSweepDurationOverride `json:"provider_quote_max_age"`
 }
 
-// resolveXRPLSweepPolicies validates the consolidation configuration and returns
-// the policy set, plus whether consolidation is actually on.
-//
-// # The retain amount is NOT the reserve, and both are required
-//
-// RetainAmount here is the operator's own choice about what to leave behind on
-// top of the ledger's reserve. The reserve itself is read from the chain per
-// account and added by the planner, because it moves with the account's
-// owner_count and with network amendments — a configured value would be wrong
-// for every account that holds a trust line, and wrong in the direction that
-// burns a fee for nothing.
+// resolveXRPLSweepPolicies validates the consolidation configuration and
+// returns the policy set plus whether consolidation is on. RetainAmount is what
+// to leave on top of the ledger's reserve; the reserve itself is read from the
+// chain per account, because it moves with owner_count and amendments.
 func resolveXRPLSweepPolicies(
 	config evmsweep.XRPLSweepTaskConfig,
 	policiesJSON string,
@@ -847,8 +707,7 @@ func resolveXRPLSweepPolicies(
 		return evmsweep.PolicySet{}, false, err
 	}
 	if !config.Enabled {
-		// A policy present with the switch off is a configuration mistake worth
-		// naming: the operator believes consolidation is configured and it is not.
+		// A policy present with the switch off is a configuration mistake worth naming.
 		if len(entries) != 0 {
 			return evmsweep.PolicySet{}, false, errors.New(
 				"XRPL sweep policies require XRPL_SWEEP_ENABLED=true",
@@ -857,9 +716,7 @@ func resolveXRPLSweepPolicies(
 		set, err := evmsweep.NewPolicySet(nil)
 		return set, false, err
 	}
-	// The offered fee, validated here as well as in NewXRPLPlanningNetwork. This
-	// is the reading an operator can act on: a startup failure naming the
-	// setting, rather than one naming a fee ceiling.
+	// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
 	if config.FeeDrops <= 0 {
 		return evmsweep.PolicySet{}, false, errors.New(
 			"XRPL_SWEEP_FEE_DROPS must be positive: a zero fee would quote a " +
@@ -882,10 +739,8 @@ func resolveXRPLSweepPolicies(
 			return evmsweep.PolicySet{}, false, err
 		}
 		policy := evmsweep.AssetPolicy{
-			// Namespace and Reference identify the network; ChainID stays zero,
-			// which is what the schema's chain-identity pairing requires off
-			// EIP-155. Setting it to anything would make the policy unmatchable and
-			// the lane silently idle.
+			// ChainID stays zero off EIP-155, as the schema's chain-identity pairing
+			// requires; anything else makes the policy unmatchable and the lane idle.
 			Namespace:            "xrpl",
 			Reference:            reference,
 			AssetKey:             entry.AssetKey,
@@ -906,8 +761,7 @@ func resolveXRPLSweepPolicies(
 		}
 		policies = append(policies, policy)
 	}
-	// NewPolicySet validates every policy, overrides included, against the
-	// freshness bounds in evmsweep.
+	// NewPolicySet validates every policy, overrides included.
 	set, err := evmsweep.NewPolicySet(policies)
 	if err != nil {
 		return evmsweep.PolicySet{}, false, err
@@ -928,13 +782,9 @@ func (entry xrplSweepPolicyConfig) validateExplicitFreshness() error {
 	return nil
 }
 
-// parseXRPLSweepPolicies decodes strictly: unknown fields, duplicate members and
-// trailing data are all refused.
-//
-// Strictness is what makes a typo a startup failure instead of a silent default.
-// A misspelled "retain_amount" that decoded to the zero value would consolidate
-// an address down to its bare reserve, and nothing about the resulting plan
-// would look wrong.
+// parseXRPLSweepPolicies decodes strictly: unknown fields, duplicate members
+// and trailing data are refused, so a misspelled "retain_amount" is a startup
+// failure rather than a zero that consolidates an address to its bare reserve.
 func parseXRPLSweepPolicies(raw string) ([]xrplSweepPolicyConfig, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -961,9 +811,8 @@ func parseXRPLSweepPolicies(raw string) ([]xrplSweepPolicyConfig, error) {
 	return entries, nil
 }
 
-// xrplBIP32KeyGenerator is the slice of the wallet package this resolver needs.
-// It is an interface so a test can drive the resolver without a mnemonic, and
-// narrow so nothing else about key generation leaks into this boundary.
+// xrplBIP32KeyGenerator is the slice of the wallet package the resolver needs;
+// an interface so a test can drive it without a mnemonic.
 type xrplBIP32KeyGenerator interface {
 	CreateBIP32Key(
 		coinType uint32, account uint32, chain uint32, addressIndex uint32,
@@ -971,11 +820,9 @@ type xrplBIP32KeyGenerator interface {
 }
 
 // registryXRPLSweepSourceSignerResolver derives the key for one XRPL
-// consolidation identity and returns it wrapped, never raw.
-//
-// It serves ONE role. An XRPL Payment names one account, which signs it and
-// burns its fee, so only the deposit wallet's key is ever needed — and a
-// treasury identity reaching here is a bug, refused rather than served.
+// consolidation identity and returns it wrapped, never raw. It serves one role:
+// an XRPL Payment is signed by the account the money leaves, so a treasury
+// identity reaching here is refused.
 type registryXRPLSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
 	keyGenerator xrplBIP32KeyGenerator
@@ -996,15 +843,10 @@ func newXRPLSweepSourceSignerResolver(
 	}, nil
 }
 
-// ResolveXRPLSourceSigner derives the key and proves it owns the recorded
-// address before returning it.
-//
-// The order matters. The identity is validated first, then the key derived, then
-// the DERIVED address compared against the one the identity recorded. Deriving
-// first and trusting the result would mean a wallet index that had been
-// re-pointed produced a valid signer for the wrong address — and because the
-// SDK signs whatever Account map it is handed, the transaction would be rejected
-// as tefBAD_AUTH only after this lane had recorded it as sent.
+// ResolveXRPLSourceSigner validates the identity, derives the key, then
+// compares the derived address against the recorded one: a re-pointed wallet
+// index would otherwise sign for the wrong address, and the SDK signs whatever
+// Account it is handed, so the tefBAD_AUTH would come after the send was recorded.
 func (resolver *registryXRPLSweepSourceSignerResolver) ResolveXRPLSourceSigner(
 	ctx context.Context,
 	identity evmsweep.SourceSignerIdentity,
@@ -1028,25 +870,20 @@ func (resolver *registryXRPLSweepSourceSignerResolver) ResolveXRPLSourceSigner(
 	if derivationErr != nil || key == nil {
 		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
-	// The SAME construction the wallet manager uses, reached through the same
-	// helper. Deriving the classic address a second way here is how two spellings
-	// of one account appear.
+	// The same construction the wallet manager uses; deriving the classic
+	// address a second way is how two spellings of one account appear.
 	signer, err := xrploutbound.NewKeySigner(xrplwallet.FromBip32Key(key))
 	if err != nil {
 		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
-	// Compared EXACTLY. Base58check is case-significant, so a folded comparison
-	// here would accept an address that is not this key's.
+	// Compared exactly: base58check is case-significant.
 	if signer.Address() != identity.SourceAddress {
 		return evmsweep.ResolvedXRPLSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
 
-	// The reference records WHICH key without revealing it, and must be lowercase
-	// throughout. Every component is a UUID or a number, so no base58 address
-	// (and therefore no significant case) enters it.
-	//
-	// There is no chain-id component, unlike the EVM reference: XRPL has none,
-	// and writing a zero would read as "chain zero" rather than "not applicable".
+	// The reference records which key without revealing it and must be lowercase
+	// throughout, so every component is a UUID or a number. No chain-id component:
+	// XRPL has none, and a zero would read as "chain zero".
 	reference := fmt.Sprintf(
 		"local://%s/%s/%s/%s/%s/%s/%d/%d",
 		xrplSweepSignerKeyReferenceLabel,
@@ -1067,17 +904,10 @@ func (resolver *registryXRPLSweepSourceSignerResolver) ResolveXRPLSourceSigner(
 	return resolved, nil
 }
 
-// validIdentity re-checks every field the resolver is entitled to check.
-//
-// The ROLE must be the deposit wallet. An XRPL consolidation is signed by the
-// account the money leaves and by nothing else, so a treasury identity reaching
-// here means a leg kind this lane does not have — and serving it would hand out
-// the treasury's key for a transaction nobody planned.
-//
-// The EIP-155 chain id must be ZERO. A non-zero value would mean the identity
-// was built for an EVM network, and returning an XRPL key for it would sign
-// bytes no EVM node accepts — or worse, pass a secp256k1 key into a signing path
-// where the chain id is a real replay fence.
+// validIdentity re-checks every field the resolver is entitled to check. The
+// role must be the deposit wallet: a treasury identity is a leg kind this lane
+// does not have, and serving it would hand out the treasury's key. The EIP-155
+// chain id must be zero: an EVM signing path uses it as a replay fence.
 func (resolver *registryXRPLSweepSourceSignerResolver) validIdentity(
 	identity evmsweep.SourceSignerIdentity,
 ) bool {

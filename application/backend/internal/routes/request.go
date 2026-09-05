@@ -8,8 +8,8 @@ import (
 	"fiatless/internal/apperr"
 )
 
-// Request decoding. The public error names the Go field the value used to be
-// decoded into, as httpin's did, so the bodies clients see are unchanged.
+// Request decoding. The public error names the Go field the value decodes
+// into, as httpin's did, so the bodies clients see are unchanged.
 
 func invalidField(field string, cause error) error {
 	return apperr.E(apperr.Invalid, "invalid request field: "+field, cause)

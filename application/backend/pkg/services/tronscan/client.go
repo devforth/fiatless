@@ -55,19 +55,9 @@ type TokenInfo struct {
 	TokenDecimal int `json:"tokenDecimal"`
 }
 
-// FlexBool is a JSON boolean that Tronscan spells inconsistently.
-//
-// The SAME deployment answers /api/token_trc20/transfers with
-// "confirmed": true and /api/transfer/trx with "confirmed": 1, for identically
-// named fields. Declaring plain bool made every TRX-phase page fail to decode
-// with "cannot unmarshal number into Go struct field ... of type bool" -- and
-// because that error is not a provider call failure it fell through to the
-// history classifier's PERMANENT arm, so on Nile no wallet could ever finish
-// its history walk and every one of them became unsweepable. Observed live on
-// 2026-08-18; see docs/testnet/2026-08-18-tron-nile-run.md.
-//
-// The struct comments already anticipated that field NAMES vary between
-// deployments. Their TYPES vary too, between endpoints of one deployment.
+// FlexBool is a JSON boolean that Tronscan spells inconsistently: the same
+// deployment answers "confirmed": true on one endpoint and "confirmed": 1 on
+// another, and a plain bool fails to decode every TRX-phase page.
 type FlexBool bool
 
 func (b *FlexBool) UnmarshalJSON(data []byte) error {
@@ -84,13 +74,9 @@ func (b *FlexBool) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("tronscan: cannot read %s as a boolean", data)
 }
 
-// reportedTotal prefers the uncapped count.
-//
-// Tronscan caps `total` at 10000 and reports the true figure in `rangeTotal`.
-// Taking the LARGER is deliberate: a walk must never be told it has fewer rows
-// to read than it really has, because verifyWalkCoverage reads this as proof
-// the address was read to its beginning. Under-reporting here marks an
-// incomplete history 'completed' and hands an unread wallet to the sweep.
+// reportedTotal prefers the uncapped count: Tronscan caps `total` at 10000 and
+// reports the true figure in `rangeTotal`. Under-reporting would let
+// verifyWalkCoverage mark an unread wallet 'completed' and hand it to the sweep.
 func reportedTotal(total, rangeTotal int64) int64 {
 	if rangeTotal > total {
 		return rangeTotal
@@ -142,17 +128,10 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 
 	var envelope struct {
 		Total int64 `json:"total"`
-		// RangeTotal is the row count that is NOT capped. Tronscan pins `total`
-		// at 10000 on mainnet for every busy address while `rangeTotal` reports
-		// the real figure -- measured 2026-08-18: three mainnet addresses all
-		// returned total=10000 against rangeTotal of 237,965 / 930,188 /
-		// 2,688,980. Believing `total` would let a walk that consumed 10000 rows
-		// declare a 230,000-row history complete, and history_sync_status
-		// 'completed' is what seven sweep sites read as "this address was read
-		// to its beginning". On small addresses the two agree exactly.
+		// RangeTotal is the row count that is not capped; `total` pins at 10000
+		// on busy mainnet addresses.
 		RangeTotal int64 `json:"rangeTotal"`
-		// The documented field is token_transfers; some deployments answer
-		// with data. Accept either.
+		// The documented field is token_transfers; some deployments answer with data.
 		TokenTransfers []TRC20Transfer `json:"token_transfers"`
 		Data           []TRC20Transfer `json:"data"`
 	}
@@ -224,26 +203,12 @@ type TransactionPage struct {
 	Rows  []TransactionRow
 }
 
-// ListTransactions returns one page of EVERY transaction touching the address,
-// whatever contract type it carries.
-//
-// This replaces /api/transfer/trx for the native phase, for two measured
-// reasons (2026-08-18, both nileapi.tronscan.org and apilist.tronscanapi.com):
-//
-//   - /api/transfer/trx reports NO row count. Not capped -- absent, with
-//     `count=true` and `db_version=1` on the query exactly as this client sends
-//     them. Its response keys are code, contractMap, data, page_size,
-//     tokenInfo. verifyWalkCoverage therefore refused every native walk as
-//     unproven, so no Tron wallet could ever reach history_sync_status
-//     'completed' on any network, and none could be swept.
-//   - /api/transfer/trx only reports TRX transfers. A wallet whose activity is a
-//     TRC-10 receive, a freeze, or a delegation had those blocks discovered by
-//     nothing, so history could not see them even had the count existed.
-//
-// /api/transaction answers both: it reports rangeTotal, and it covers every
-// contract type. Discovering additional blocks is safe by construction --
-// importBlocks keeps only transactions that touch the wallet -- and costs node
-// reads, not correctness.
+// ListTransactions returns one page of every transaction touching the address,
+// whatever contract type. It replaces /api/transfer/trx for the native phase:
+// that endpoint reports no row count, so verifyWalkCoverage refused every
+// native walk, and it lists only TRX transfers, so a TRC-10 receive or a
+// freeze was discovered by nothing. Extra blocks are safe: importBlocks keeps
+// only transactions that touch the wallet.
 func (c *Client) ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TransactionPage, error) {
 	q := url.Values{
 		"address": {address},
@@ -286,9 +251,7 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 		"reverse":   {"true"},
 		"fee":       {"true"},
 		// Tronscan omits `total` unless asked, and history holds this endpoint
-		// to its own count to prove a walk covered the range. Without it every
-		// native-TRX walk reports total 0 and is refused as unproven. The TRC-20
-		// lister has always sent it.
+		// to its own count to prove a walk covered the range.
 		"count":      {"true"},
 		"db_version": {"1"},
 	}

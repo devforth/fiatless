@@ -21,9 +21,8 @@ func (s ProjectStatus) Valid() bool {
 	return s == ProjectStatusActive || s == ProjectStatusSuspended
 }
 
-// APIScope is a durable authorization capability stored in APIKey.Scopes.
-// Money-moving and operator scopes are intentionally distinct from read-only
-// access even while temporary route containment still exists.
+// APIScope is a durable authorization capability stored in APIKey.Scopes;
+// money-moving and operator scopes are distinct from read-only access.
 type APIScope string
 
 const (

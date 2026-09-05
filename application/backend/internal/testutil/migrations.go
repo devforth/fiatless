@@ -11,9 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// applyMigrations runs every *.up.sql migration, in version order, against db.
-// It mirrors the `migrate ... up` step from deploy/init-db.sh but runs
-// in-process so tests need no external migrate tooling.
+// applyMigrations runs every *.up.sql migration in version order, in-process,
+// so tests need no external migrate tooling.
 func applyMigrations(db *gorm.DB) error {
 	dir, err := migrationsDir()
 	if err != nil {
@@ -34,25 +33,10 @@ func applyMigrations(db *gorm.DB) error {
 		return err
 	}
 
-	// golang-migrate creates its own bookkeeping table BEFORE it applies
-	// anything, so in every database this repository's scripts build, migration
-	// 1 already runs with public.schema_migrations present. This harness execs
-	// the files directly instead, and that one omission is a divergence a
-	// migration can trip over rather than a cosmetic difference: version 10
-	// GRANTs on that relation, and a GRANT naming a relation that does not
-	// exist aborts the whole template build.
-	//
-	// Two test files already hand-rolled this same CREATE to compensate
-	// (internal/release's installSchemaMigrations, internal/server's
-	// installSchemaMigrationsRow); both are CREATE ... IF NOT EXISTS and keep
-	// working unchanged. The DDL is golang-migrate's own, verbatim from its
-	// postgres driver's ensureVersionTable.
-	//
-	// No version row is inserted. `migrate` writes one per version as it goes,
-	// and the two callers above insert exactly the row their assertion needs;
-	// seeding one here would collide with them on the primary key. An empty
-	// table is a case readiness already handles explicitly — see checkSchema,
-	// which scans into a slice precisely because it must not assume a row.
+	// golang-migrate creates its bookkeeping table before applying anything, so
+	// migration 1 normally runs with public.schema_migrations present, and
+	// version 10 GRANTs on it. The DDL is golang-migrate's own. No version row
+	// is inserted; tests that need one insert it themselves.
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
 		version bigint NOT NULL PRIMARY KEY,
 		dirty boolean NOT NULL
@@ -97,17 +81,8 @@ func sortMigrationNames(names []string) error {
 	return nil
 }
 
-// MigrationsDirEnv points the whole test suite at a migration directory other than
-// the committed one.
-//
-// G0 step 8 requires representative behavioural probes against BOTH the audited
-// stream and the compact baseline, and step 11 requires the full suite against the
-// compact one. Neither is possible while this path is a constant: proving them by
-// swapping files in place would mean the suite could only ever see one stream, and
-// a failure would leave the checkout mid-swap.
-//
-// Unset — which is every ordinary run, including CI — resolves to the committed
-// directory exactly as before.
+// MigrationsDirEnv points the whole test suite at a migration directory other
+// than the committed one; unset resolves to the committed directory.
 const MigrationsDirEnv = "FIATLESS_MIGRATIONS_DIR"
 
 func migrationsDir() (string, error) {

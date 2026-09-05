@@ -35,9 +35,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Operator actions run against the same configuration the server uses and
-	// then exit. They are deliberately not reachable over HTTP: clearing a halt
-	// is a human decision, and this way it cannot be one an API caller makes.
+	// Operator actions run against the server's configuration and exit; they
+	// are not reachable over HTTP, so clearing a halt is never an API caller's call.
 	if len(os.Args) > 1 {
 		database, dbErr := db.Connect(ctx, cfg.Database.ConnectionString())
 		if dbErr != nil {

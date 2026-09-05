@@ -9,18 +9,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// auditEntry is one operator action, as recorded in audit_events.
-//
-// Every action in this package writes one. The table has existed since
-// migration 7 and had no writer at all, which meant an operator could change
-// the deployment's behaviour and leave nothing behind saying so.
+// auditEntry is one operator action, as recorded in audit_events; every
+// action in this package writes one.
 type auditEntry struct {
 	Operator string
 	Action   string
-	// ProjectID scopes the row to one tenant. Most operator actions are
-	// deployment-wide and leave it nil; a few must set it, because the row is
-	// referenced by a table that checks the tenant matches — resolving an
-	// outbound reconciliation case is refused outright when it does not.
+	// ProjectID scopes the row to one tenant; nil for deployment-wide actions.
+	// A reconciliation case resolution is refused unless it matches.
 	ProjectID  *uuid.UUID
 	TargetType string
 	TargetID   string
@@ -53,8 +48,7 @@ func recordAuditTx(tx *gorm.DB, entry auditEntry) (uuid.UUID, error) {
 	}
 
 	id := uuid.New()
-	// occurred_at comes from the database, never from this process: the row is
-	// compared against other database timestamps, and an app clock that drifts
+	// occurred_at comes from the database clock; an app clock that drifts
 	// would reorder the audit trail.
 	result := tx.Exec(`
 		INSERT INTO audit_events (

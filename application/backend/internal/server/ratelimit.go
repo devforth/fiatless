@@ -11,17 +11,11 @@ import (
 	"fiatless/internal/apiauth"
 )
 
-// The 429 contract, in one place.
-//
-// Every authenticated response carries the three RateLimit-* headers for the
-// binding ceiling — the one closest to being exceeded, which may be the key's
-// or the whole project's. A client that reads them never has to be refused to
-// discover its budget.
-//
-// A refusal adds Retry-After, in seconds, which is the only header a client is
-// required to honour: wait that long, then retry. Retrying sooner is counted
-// and refused again, because the counter is incremented before the verdict —
-// a client cannot spend its way out by hammering.
+// The 429 contract: every authenticated response carries the three RateLimit-*
+// headers for the binding ceiling (key or project), so a client never has to
+// be refused to learn its budget. A refusal adds Retry-After in seconds;
+// retrying sooner is counted and refused again, because the counter is
+// incremented before the verdict.
 const (
 	headerRateLimit          = "RateLimit-Limit"
 	headerRateLimitRemaining = "RateLimit-Remaining"
@@ -54,15 +48,10 @@ type rateCounterRow struct {
 	ResetAfter   int    `gorm:"column:reset_after"`
 }
 
-// consumeRateLimit counts one request against both the key's and the project's
-// fixed one-minute window and returns the binding verdict.
-//
-// The counters live in PostgreSQL, not in this process. An in-process counter
-// is per-replica: behind N replicas a single client observes N x the limit an
-// operator set, and no replica can see that the client is over budget. Since
-// every authenticated request already resolved its credential from this
-// database, the counter costs one more statement on a connection that is
-// already open.
+// consumeRateLimit counts one request against both the key's and the
+// project's fixed one-minute window and returns the binding verdict. The
+// counters live in PostgreSQL: an in-process counter is per-replica, so behind
+// N replicas a client sees N x the limit.
 //
 // ponytail: fixed minute window. A client that spends its allowance at :59 and
 // again at :00 briefly sees 2x inside one rolling minute. Upgrade path is a
@@ -75,13 +64,10 @@ func consumeRateLimit(ctx context.Context, db *gorm.DB, principal apiauth.Princi
 	}
 
 	var rows []rateCounterRow
-	// Both subjects move in one statement, ordered by subject_type, so every
-	// replica takes the two rows in the same order and concurrent requests
-	// queue instead of deadlocking.
-	//
-	// window_start is the database's own clock_timestamp(), never this
-	// process's: replicas whose clocks disagree would otherwise disagree about
-	// which minute a request belongs to and each grant a fresh allowance.
+	// Both subjects move in one statement, ordered by subject_type, so replicas
+	// take the rows in the same order and queue instead of deadlocking.
+	// window_start is the database's clock_timestamp(): replicas whose clocks
+	// disagree would each grant a fresh allowance.
 	err := db.WithContext(ctx).Raw(`
 		WITH subject (subject_type, subject_id, limit_per_minute) AS (
 			VALUES ('api_key', ?::text, ?::int), ('project', ?::text, ?::int)
@@ -115,9 +101,8 @@ func consumeRateLimit(ctx context.Context, db *gorm.DB, principal apiauth.Princi
 		return rateVerdict{}, fmt.Errorf("consume API rate limit: %w", err)
 	}
 	if len(rows) != 2 {
-		// Both subjects must be counted. One row means the statement stopped
-		// counting a subject, and a limiter that silently stops counting looks
-		// exactly like a client that stopped calling.
+		// Both subjects must be counted; a limiter that silently stops counting
+		// looks exactly like a client that stopped calling.
 		return rateVerdict{}, fmt.Errorf("consume API rate limit: counted %d subjects, want 2", len(rows))
 	}
 

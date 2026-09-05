@@ -34,53 +34,38 @@ import (
 )
 
 type tronConfig struct {
-	// Mode is injected from config.Config before any network-derived value is
-	// read. It deliberately has no env tag: MODE has one process-wide owner.
+	// Mode is injected from config.Config; it has no env tag.
 	Mode       config.Mode
 	Mnemonic   string `env:"TRON_WALLET_MNEMONIC"`
 	Passphrase string `env:"TRON_WALLET_PASSPHRASE"`
-	// NodeAddress has no static default: the right gRPC endpoint depends on
-	// MODE, so it is resolved per network in nodeAddress().
+	// NodeAddress has no static default: the endpoint depends on MODE; see nodeAddress().
 	NodeAddress string  `env:"TRON_NODE_ADDRESS"`
 	NodeTLS     bool    `env:"TRON_NODE_TLS, default=false"`
 	NodeAPIKey  string  `env:"TRON_API_KEY"`
 	RPS         float64 `env:"TRON_RPS, default=10"`
 
-	// Tronscan is the DISCOVERY source of the bounded history lane
-	// (internal/historybackfill/tron): it answers which blocks an address
-	// appears in, and the node supplies every value that reaches the ledger.
-	//
-	// TronscanBaseURL has no static default: mainnet and Nile have different
-	// Tronscan hosts, so it is resolved per network in tronscanBaseURL().
+	// Tronscan is the discovery source of the bounded history lane: it answers
+	// which blocks an address appears in; the node supplies every value that
+	// reaches the ledger. TronscanBaseURL has no static default; see tronscanBaseURL().
 	TronscanBaseURL string  `env:"TRONSCAN_BASE_URL"`
 	TronscanAPIKey  string  `env:"TRONSCAN_API_KEY"`
 	TronscanRPS     float64 `env:"TRONSCAN_RPS, default=5"`
 
-	// Canonical Tron runtime (internal/chainsync/tron/runtime). Default ON: it
-	// composes the live/confirmation/watchdog lane over the shared machinery in
-	// chainsync/scan, and it is the only thing that ingests Tron, so a
-	// deployment that switches it off records nothing and is refused.
+	// Canonical is the only thing that ingests Tron; switching it off is refused.
 	Canonical tronruntime.Config
-	// CanonicalConfirmationsApproved is the operator restating, by value, the
-	// confirmation depth mainnet is allowed to seed. See
-	// requireApprovedTronConfirmations for why a restatement and not a boolean.
+	// CanonicalConfirmationsApproved restates, by value, the confirmation depth
+	// mainnet may seed; see requireApprovedTronConfirmations.
 	CanonicalConfirmationsApproved int64 `env:"TRON_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
 
-	// Outbound is the durable Tron withdrawal lane. It requires the canonical
-	// runtime, because an accepted send is settled by the canonical scanner and
-	// by nothing else.
+	// Outbound requires the canonical runtime: an accepted send is settled by
+	// the canonical scanner and nothing else.
 	Outbound tronoutbound.TaskConfig
 
-	// Sweep is the durable Tron sweep lane: deposit wallets are swept to the
-	// treasury. Like Outbound it requires the canonical runtime, because a sweep
-	// is settled by the canonical scanner and its fee is posted by canonical
-	// ingestion. Unlike Outbound it is NOT required on mainnet -- a deployment
-	// that never sweeps merely leaves balances on deposit addresses, which is a
-	// cost decision, not stuck customer money.
+	// Sweep requires the canonical runtime too (settlement and fee posting) but,
+	// unlike Outbound, is not required on mainnet: unswept balances are a cost
+	// decision, not stuck customer money.
 	Sweep evmsweep.TronSweepTaskConfig
-	// SweepPolicies is the per-asset sweep policy, in the same JSON shape
-	// EVM_SWEEP_POLICIES_JSON uses. It is parsed by the shared strict parser so
-	// the two chains cannot drift into different policy dialects.
+	// SweepPoliciesJSON uses the same JSON shape and strict parser as EVM_SWEEP_POLICIES_JSON.
 	SweepPoliciesJSON string `env:"TRON_SWEEP_POLICIES_JSON"`
 }
 
@@ -95,20 +80,17 @@ type tronChain struct {
 	bundle *tronruntime.Bundle
 
 	// grpcClient is retained for the outbound lane, which needs the raw
-	// broadcast call the ingestion view deliberately does not expose.
+	// broadcast call the ingestion view does not expose.
 	grpcClient       *tron_grpc.TronClient
 	withdrawalWorker *tronoutbound.Worker
 	sweepWorker      *evmsweep.TronSweepWorker
 
-	// sweepAssetKeys are the asset keys the composed policy names on this network.
-	// The published sweep capability is ANDed with membership of this set, so a
-	// gate opened on an asset no policy covers is not advertised while it waits
-	// for the restart that refuses it.
+	// sweepAssetKeys are the asset keys the composed policy names; the published
+	// sweep capability is ANDed with membership.
 	sweepAssetKeys []string
 
-	// assetRevision is the immutable allowlist revision every decoder this
-	// process composed for Tron is pinned to. Published with the capability; see
-	// pinAssetRevision.
+	// assetRevision is the allowlist revision every decoder this process
+	// composed is pinned to; see pinAssetRevision.
 	assetRevision int64
 }
 
@@ -133,9 +115,8 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
-	// Before the dial, never after: NewTronClient attaches the API key to every
-	// call as gRPC metadata, so a client built on an insecure channel has already
-	// decided to put the credential on the wire.
+	// Before the dial: NewTronClient attaches the API key to every call as gRPC
+	// metadata, so an insecure channel has already put the credential on the wire.
 	if err := tronTransportGate(
 		c.cfg.Mode, c.nodeAddress(), c.cfg.NodeTLS, c.cfg.NodeAPIKey,
 	); err != nil {
@@ -157,13 +138,9 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	return true, nil
 }
 
-// Provision composes and provisions the canonical Tron runtime when
-// TRON_CANONICAL_ENABLED is set. It runs after Init and before any worker
-// starts, satisfying chains.Provisioner, and is idempotent.
-//
-// Fail-closed: a configured-but-unprovisionable runtime aborts startup rather
-// than starting with no ingestion at all, which is indistinguishable from a
-// chain that simply has no deposits.
+// Provision composes and provisions the canonical Tron runtime. It runs after
+// Init and before any worker starts, and is idempotent. Fail-closed: an
+// unprovisionable runtime aborts startup rather than running with no ingestion.
 func (c *tronChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
 		return requireCanonical(
@@ -186,9 +163,8 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Read before the first loader composes. The live runtime, the bounded
-	// history discovery, the withdrawal lane and the consolidation lane all
-	// select their assets between this read and the one at the end of Provision.
+	// Read before the first loader composes; every lane selects its assets
+	// between this read and the one at the end of Provision.
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetTronBlockchainID(c.network()))
 	if err != nil {
@@ -199,10 +175,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: c.historyDiscovery(),
-		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
-		// and nothing else in the system sets it. Deriving it from the operator's
-		// own switch is what stops TRON_SWEEP_ENABLED=true from starting a lane
-		// that consolidates nothing.
+		// The sweep lane's claim queries require chain_asset_states.sweep_enabled
+		// and nothing else sets it; deriving it from the operator's switch keeps
+		// the flag and the lane in agreement.
 		SweepEnabled: c.cfg.Sweep.Enabled,
 	}, config)
 	if err != nil {
@@ -239,13 +214,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// buildSweepWorker composes the durable Tron sweep lane. It returns (nil, nil)
-// when TRON_SWEEP_ENABLED is unset, which is the default.
-//
-// Unlike the withdrawal worker there is no mainnet requirement. A deployment that
-// never sweeps leaves balances sitting on deposit addresses -- a cost and
-// operational choice, not stuck customer money -- so refusing to start would be
-// imposing a policy rather than preventing a fault.
+// buildSweepWorker composes the Tron sweep lane; (nil, nil) when
+// TRON_SWEEP_ENABLED is unset. Unlike the withdrawal worker there is no mainnet
+// requirement: unswept balances are a cost decision, not stuck customer money.
 func (c *tronChain) buildSweepWorker(
 	bundle *tronruntime.Bundle,
 ) (*evmsweep.TronSweepWorker, error) {
@@ -263,52 +234,27 @@ func (c *tronChain) buildSweepWorker(
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron sweeping requires an initialized node client")
 	}
-	// The lane's own claim query requires an active asset with sweep_enabled.
-	// Provisioning sets that from TRON_SWEEP_ENABLED, so this normally passes —
-	// it catches the asset being quarantined afterwards, which would otherwise
-	// turn the lane silent rather than stopping it.
+	// Provisioning sets sweep_enabled from TRON_SWEEP_ENABLED, so this normally
+	// passes; it catches an asset quarantined afterwards, which would otherwise
+	// silence the lane rather than stop it.
 	if err := assertSweepableAssets(
 		c.deps.DB, networkID, "Tron", "TRON_SWEEP_ENABLED"); err != nil {
 		return nil, err
 	}
-	// And the converse: every asset that CARRIES the capability must be one this
-	// process can plan. Without this an operator's `enable-asset -sweep` on a token
-	// TRON_SWEEP_POLICIES_JSON does not name is permanent and silent — the planner
-	// resolves no policy for it and skips it, while the merchant API advertises
-	// consolidation for it. Ran on EVM only until this landed.
+	// The converse: every asset carrying the capability must be one this process
+	// can plan, or an operator's `enable-asset -sweep` on a token the policy does
+	// not name is a permanent, silent skip advertised as consolidation.
 	if err := refuseUnpolicedSweepAssets(
 		c.deps.DB, networkID, "Tron", "TRON_SWEEP_POLICIES_JSON",
 		policies.AssetKeys(evmsweep.TronProfile.Namespace, reference),
 	); err != nil {
 		return nil, err
 	}
-	// Kept for PublicAssetCapabilities: the same set the guard just checked the
-	// database against is what may be advertised.
+	// The same set the guard checked is what may be advertised.
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.TronProfile.Namespace, reference)
-	// The SECOND precondition, and it cannot currently be satisfied.
-	//
-	// nextReservableItem requires deposit.history_sync_status = 'completed'
-	// (evmsweep/tron_worker.go). The only writer of that value is
-	// historybackfill, which ships an adapter for EVM and nothing else — Tron's
-	// runtime registers no ActivationHookProvider, so its deposit wallets are
-	// created 'pending' and stay there. Every wallet is therefore invisible to
-	// the lane forever.
-	//
-	// This refuses rather than warns because the alternative is worse than doing
-	// nothing: with sweep_enabled set by provisioning, the database would show
-	// the lane fully configured while it consolidated nothing. A silent no-op
-	// that LOOKS correct is harder to diagnose than one that never started.
-	//
-	// The adapter now exists, so this is no longer a permanent refusal — it is a
-	// configuration one. Without a Tronscan base URL no history lane composes,
-	// no wallet leaves history_sync_status = 'pending', and the sweep lane can
-	// never claim one.
-	// Checked on the bundle PARAMETER, not on c.bundle. Provision assigns
-	// c.bundle only after this function returns, so a field read here is nil on
-	// every fresh provision — which is exactly what happened: the gate refused
-	// the lane even when Tronscan was fully configured, fail-closed but
-	// unstartable, with no positive test to say so. Taking the bundle as a
-	// parameter makes that ordering mistake unrepresentable.
+	// Checked on the bundle parameter, not on c.bundle, which Provision assigns
+	// only after this returns. Without a composed history lane no wallet ever
+	// leaves history_sync_status = 'pending' and the lane claims nothing.
 	if err := tronSweepHistoryGate(bundle.ActivationHook()); err != nil {
 		return nil, err
 	}
@@ -324,9 +270,8 @@ func (c *tronChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The fee policy digest is DERIVED from the fee model, not configured. See
-	// evmsweep.TronFeePolicyDigest for why a configured one would go stale
-	// against the constants it claims to describe.
+	// The fee policy digest is derived from the fee model, not configured; see
+	// evmsweep.TronFeePolicyDigest.
 	planning, err := evmsweep.NewTronPlanningNetwork(
 		networkID, reference, tronSweepProviderID, node,
 		evmsweep.TronFeePolicyDigest(),
@@ -349,9 +294,8 @@ func (c *tronChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The broadcaster is a SEPARATE value from the node above, and deliberately
-	// so: TronSweepNode cannot broadcast by construction, which is what stops an
-	// observation or fee-quote path from moving money even by mistake.
+	// The broadcaster is a separate value: TronSweepNode cannot broadcast by
+	// construction, so an observation or fee-quote path cannot move money.
 	return evmsweep.NewTronSweepWorker(
 		store, executions, observation, planning,
 		tronoutbound.NewNodeRPC(c.grpcClient), config.WorkerConfig(),
@@ -359,16 +303,10 @@ func (c *tronChain) buildSweepWorker(
 }
 
 // buildWithdrawalWorker binds the treasury key and the node's broadcast call to
-// the durable outbound state machine. It returns (nil, nil) when Tron
-// withdrawals are switched off, which is the default.
-//
-// Mainnet is refused OUTRIGHT while the lane's A0 defect stands (see
-// docs/V1-DEFINITION-OF-DONE.md): a send that lands on chain while the node
-// reports it ambiguously strands the withdrawal in `signing` forever —
-// settlement only rescues broadcast/confirming — freezing customer money
-// until manual surgery. Deposit-only mainnet is allowed (Tron's sweep lane
-// composes independently of outbound). The refusal is removed in the same
-// commit that lands Tron's exact-hash adoption.
+// the durable outbound state machine; (nil, nil) when switched off. Mainnet is
+// refused while the A0 defect in docs/V1-DEFINITION-OF-DONE.md stands: a send
+// that lands while the node reports it ambiguously strands the withdrawal in
+// `signing` forever, since settlement only rescues broadcast/confirming.
 func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
 		return nil, nil
@@ -403,10 +341,8 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 		c.cfg.Outbound.WorkerConfig(networkID))
 }
 
-// ValidateTasks proves that canonical mode owns Tron's schedule exactly. The
-// hazard it exists to catch is a loop that is scheduled and unexpected, or
-// expected and missing: the first double-counts money if it ever writes
-// deposits, and the second stalls a lane silently.
+// ValidateTasks proves canonical mode owns Tron's schedule exactly: an
+// unexpected loop double-counts money, a missing one stalls silently.
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -418,10 +354,7 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
-	// Both lanes name their own loops. Restating them here is how one goes
-	// missing: this check listed only broadcast and recovery while the
-	// withdrawal lane grew a settlement loop, which would have refused every
-	// canonical Tron start the moment withdrawals were switched on.
+	// Both lanes name their own loops; restating them here is how one goes missing.
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
@@ -431,9 +364,8 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	return validateCanonicalTaskCoverage("Tron", provided, expected)
 }
 
-// canonicalReference maps the process mode's Tron network to its CAIP-2
-// reference. It is written to an immutable runtime-identity row, so a wrong
-// value is not correctable in place.
+// canonicalReference maps the mode to the CAIP-2 reference. It is written to an
+// immutable runtime-identity row, so a wrong value is not correctable in place.
 func (c *tronChain) canonicalReference() string {
 	if c.network() == models.TronMainnet {
 		return tronruntime.MainnetReference
@@ -442,8 +374,7 @@ func (c *tronChain) canonicalReference() string {
 }
 
 func (c *tronChain) RegisterRoutes(router *routes.Router) {
-	// No chain-specific create-wallet route — see evmChain.RegisterRoutes.
-	// Deposit addresses come only from the chain-neutral allocation lane.
+	// No chain-specific create-wallet route; see evmChain.RegisterRoutes.
 	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler).Register(router)
 }
 
@@ -474,8 +405,7 @@ func (c *tronChain) network() models.TronNetwork {
 }
 
 // nodeAddress returns the configured gRPC endpoint, or the public TronGrid
-// endpoint for the active network when unset — mainnet on mainnet, Nile
-// testnet otherwise.
+// endpoint for the active network when unset.
 func (c *tronChain) nodeAddress() string {
 	if c.cfg.NodeAddress != "" {
 		return c.cfg.NodeAddress
@@ -486,9 +416,8 @@ func (c *tronChain) nodeAddress() string {
 	return "grpc.nile.trongrid.io:50051"
 }
 
-// tronscanBaseURL returns the configured Tronscan API base, or the public host
-// for the active network when unset. Mainnet and Nile are served by different
-// Tronscan deployments, so a single static default would be wrong in one mode.
+// tronscanBaseURL returns the configured Tronscan base, or the public host for
+// the active network when unset; mainnet and Nile are different deployments.
 func (c *tronChain) tronscanBaseURL() string {
 	if c.cfg.TronscanBaseURL != "" {
 		return c.cfg.TronscanBaseURL
@@ -500,10 +429,8 @@ func (c *tronChain) tronscanBaseURL() string {
 }
 
 func (c *tronChain) Tasks() []tasks.Task {
-	// Canonical mode owns ingestion end to end, and nothing else ingests Tron.
-	// An unprovisioned bundle therefore contributes NO tasks rather than a
-	// partial schedule; startup refuses that state (requireCanonical) instead of
-	// letting a chain run with no ingestion and look healthy.
+	// An unprovisioned bundle contributes no tasks rather than a partial
+	// schedule; startup refuses that state (requireCanonical).
 	if c.bundle == nil {
 		return nil
 	}
@@ -520,12 +447,10 @@ func (c *tronChain) Tasks() []tasks.Task {
 	return out
 }
 
-// signerBinding describes the custody identity this deployment signs Tron with.
-//
-// The address and the path are read from the SAME manager the outbound lane
-// signs through, never reconstructed from a coin type — chain_signer_bindings is
-// immutable, so a path recorded there that does not produce the recorded address
-// is a permanent misstatement of where the treasury is.
+// signerBinding is the custody identity this deployment signs Tron with. The
+// address and path come from the same manager the outbound lane signs through:
+// chain_signer_bindings is immutable, so a path that does not produce the
+// recorded address is a permanent misstatement of where the treasury is.
 func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 	if c.manager == nil {
 		return nil, errors.New("Tron custody binding requires an initialized wallet manager")
@@ -545,15 +470,10 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 	}, nil
 }
 
-// historyDiscovery builds the Tronscan source the bounded history lane walks.
-//
-// It is deliberately its OWN client instance rather than one shared with any
-// other Tronscan reader: a bounded backfill sharing a rate limiter with another
-// lane would let either starve the other.
-//
-// Returns nil without an API base URL. That is not silent — Provision refuses a
-// Tron sweep lane when history cannot advance, so the consequence is reported
-// where it matters rather than discovered as an idle consolidation lane.
+// historyDiscovery builds the Tronscan source the bounded history lane walks,
+// on its own client so no other lane shares its rate limiter. Returns nil
+// without a base URL; Provision then refuses a Tron sweep lane, so the
+// consequence is reported rather than discovered as an idle lane.
 func (c *tronChain) historyDiscovery() historytron.Discovery {
 	base := c.tronscanBaseURL()
 	if strings.TrimSpace(base) == "" {
@@ -577,22 +497,12 @@ func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
 	return c.bundle.ActivationHook()
 }
 
-// PublicAssetCapabilities reports what THIS process composed for Tron, which is
-// the only thing the public API may admit money for.
-//
-// It reads composed values, never configuration. On mainnet
-// TRON_OUTBOUND_ENABLED=true refuses the worker outright (A0 containment), so a
-// capability that restated the switch would advertise a withdrawal lane that
-// does not exist and queue payouts nothing can claim. Mainnet Tron therefore
-// advertises deposit-only, truthfully.
-//
-// The bundle field is the deposit signal because Provision assigns it only
-// after the canonical runtime has provisioned — the same field Tasks() reads,
-// so what is advertised and what is scheduled cannot disagree.
-//
-// Both standards appear because both sides can serve them: the canonical
-// decoder binds native and TRC-20, and tronoutbound's claim query admits
-// exactly those two.
+// PublicAssetCapabilities reports what this process composed, never
+// configuration: mainnet refuses the outbound worker outright, and restating
+// the switch would queue payouts nothing can claim. The bundle field is the
+// deposit signal because Tasks() reads the same field, so what is advertised
+// and what is scheduled cannot disagree. Both standards appear because the
+// decoder binds native and TRC-20 and tronoutbound's claim query admits both.
 func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil
@@ -623,30 +533,14 @@ var (
 
 // tronSolidifiedConfirmations is Tron's own solidification depth: the SR set
 // signs a block solid after 19 confirmations, and below that a block can still
-// be forked away by consensus rather than by an incident.
-//
-// It is the floor an operator may approve, not a default. 19 is also the number
-// the pinned back-office regression renders (5 / 19, 14 remaining) — that value
-// is read from chain_transactions and is untouched by this gate, which refuses
-// at COMPOSITION time and writes nothing.
+// be forked away by consensus. It is the floor an operator may approve, not a default.
 const tronSolidifiedConfirmations = 19
 
 // requireApprovedTronConfirmations refuses a mainnet Tron runtime whose
-// confirmation depth nobody approved.
-//
-// TRON_CANONICAL_CONFIRMATIONS carries `default=25`, and provisioning seeds that
-// number into an IMMUTABLE confirmation-policy revision on first run. A default
-// is exactly the wrong shape for that: the one number deciding when Tron money
-// is treated as final would be chosen by whoever wrote the struct tag, on a
-// deployment that never mentioned Tron confirmations at all, and could not be
-// corrected in place afterwards.
-//
-// The approval is a RESTATEMENT of the value rather than a boolean for the same
-// reason. An operator who sets TRON_CANONICAL_CONFIRMATIONS_APPROVED=true and
-// then someone else raises or lowers the depth has approved a number they never
-// saw; requiring the two to agree makes the approval false the moment the policy
-// moves. Testnet is unaffected — a wrong depth there costs a re-provision, not
-// money.
+// confirmation depth nobody approved: provisioning seeds
+// TRON_CANONICAL_CONFIRMATIONS into an immutable policy revision, so a struct
+// tag default must not decide it. The approval restates the value rather than
+// being a boolean, so it becomes false the moment the depth moves.
 func requireApprovedTronConfirmations(mode config.Mode, required, approved int64) error {
 	if mode != config.ModeMainnet {
 		return nil
@@ -675,34 +569,14 @@ func requireApprovedTronConfirmations(mode config.Mode, required, approved int64
 	return nil
 }
 
-// tronTransportGate refuses the two gRPC transports that leak.
-//
-// # The credential, in every mode
-//
-// NewTronClient attaches TRON-PRO-API-KEY to every unary call as gRPC metadata.
-// On an insecure channel that is HTTP/2 cleartext: the key is readable by
-// anything on the path, and a stolen provider key is billable, rate-limitable
-// and attributable to this deployment. There is no mode in which that is
-// acceptable, and there is no deployment that needs it — a self-hosted node on a
-// private link does not issue TronGrid keys. So the answer is a refusal rather
-// than dropping the header silently, which would look like a working deployment
-// until the provider started returning anonymous rate limits.
-//
-// # The channel, on public mainnet
-//
-// The default mainnet endpoint is grpc.trongrid.io:50051, plaintext, with
-// TRON_NODE_TLS defaulting to false. Every signed sweep and withdrawal this
-// process broadcasts would cross the public internet in the clear, where a path
-// observer sees the transaction before the network does and an active one can
-// drop or delay it. TLS is therefore required for a mainnet endpoint that is not
-// on this host or a private network — the same public/private split
-// httpclient.NewRestrictedTransport draws, decided here on the configured host
-// because this runs once at startup rather than per dial.
-//
-// The classification is deliberately literal: a hostname is treated as PUBLIC
-// unless it is loopback by name or a private/loopback IP literal. Resolving it
-// would make startup depend on DNS and would let a rebind answer the question
-// twice; guessing wrong in the safe direction only ever asks for TLS.
+// tronTransportGate refuses the two gRPC transports that leak. TRON-PRO-API-KEY
+// is attached to every call as metadata, so an insecure channel puts it on the
+// wire in cleartext in every mode. On mainnet a public endpoint requires TLS:
+// signed sweeps and withdrawals would otherwise cross the internet in the
+// clear, where an observer sees the transaction before the network does. The
+// host classification is literal: only a loopback name or a private/loopback
+// IP literal counts as local, so DNS never decides and a wrong guess only ever
+// asks for TLS.
 func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey string) error {
 	if strings.TrimSpace(apiKey) != "" && !useTLS {
 		return errors.New(
@@ -746,14 +620,8 @@ func publicTronEndpoint(address string) bool {
 }
 
 // tronSweepHistoryGate refuses a consolidation lane whose wallets can never
-// become claimable.
-//
-// The sweep claim query selects only deposit wallets at
-// history_sync_status = 'completed', and only the history backfill advances
-// that column. No composed history lane means every wallet stays 'pending'
-// forever and the lane runs a full, healthy-looking schedule that consolidates
-// nothing — the exact silence this project keeps re-learning to refuse at
-// startup instead.
+// become claimable: the claim query selects only deposit wallets at
+// history_sync_status = 'completed', which only the history backfill advances.
 func tronSweepHistoryGate(hook walletallocation.ActivationHook) error {
 	if hook == nil {
 		return errors.New(

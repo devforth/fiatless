@@ -10,10 +10,8 @@ import (
 	"gorm.io/datatypes"
 )
 
-// The domain value types live in pkg/blockchains/kernel so the reusable pkg/
-// libraries can reference them without importing internal/. They are re-exported
-// here (aliases + constant re-exports) so existing persistence code keeps using
-// models.* names unchanged.
+// The domain value types live in pkg/blockchains/kernel so pkg/ can reference
+// them without importing internal/; they are re-exported here as aliases.
 type (
 	TokenType         = kernel.TokenType
 	BlockchainNetwork = kernel.BlockchainNetwork
@@ -71,12 +69,8 @@ type Coin struct {
 	Tokens      []Token `gorm:"foreignKey:CoinID"`
 }
 
-// Chain is the logical blockchain family (e.g. Tron). The concrete networks
-// (Tron MAINNET, Tron NILE) are Blockchain rows that point back here via
-// Blockchain.ChainID. NativeCoinID is the chain's native asset (TRX, ETH, …).
-//
-// Naming: Chain = logical family; Blockchain = concrete network. Keep that
-// distinction in mind — the two are easy to confuse.
+// Chain is the logical blockchain family (e.g. Tron); the concrete networks
+// are Blockchain rows pointing back via Blockchain.ChainID.
 type Chain struct {
 	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
 	Code         string    `gorm:"uniqueIndex"`

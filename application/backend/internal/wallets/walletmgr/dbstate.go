@@ -19,17 +19,11 @@ func EnsureInit(ctx context.Context, repositories *repositories.Repositories, bl
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// The lookup above is keyed by address, so it cannot see a custody
-			// root derived from a DIFFERENT seed. Without this check a rotated
-			// mnemonic inserts a second root for the same chain and address
-			// indexing restarts at 0 — every address already given to a
-			// customer stops being derivable by this process, silently, and
-			// funds sent to them are no longer swept or spendable.
-			//
-			// Refusing is the only safe answer: which seed owns the money
-			// already received is an operator decision, not one a startup path
-			// may make. The database refuses the second row as well (migration
-			// 54); this exists to say WHY rather than surfacing a bare unique
-			// violation.
+			// root derived from a different seed. A rotated mnemonic would insert
+			// a second root and restart address indexing at 0, and every address
+			// already given to a customer would stop being derivable. Which seed
+			// owns the money is an operator decision; the database refuses the
+			// second row too, this says why.
 			if existing, lookupErr := repositories.WalletMeta.GetWalletMetaByBlockchainID(ctx, blockchainId); lookupErr == nil {
 				if existing != nil && existing.MainWallet != mainWalletAddress {
 					return uuid.Nil, fmt.Errorf(
@@ -97,10 +91,9 @@ func validateMainWallet(wallet *models.Wallet, metaID uuid.UUID, address, deriva
 	return nil
 }
 
-// IncrementLastAddressIndex atomically allocates the next address index for a
-// wallet and returns it. Unlike a GetLastAddressIndex + SetLastAddressIndex
-// pair, this cannot hand the same index to two concurrent CreateWallet calls.
-// The wallet meta row must already exist (created by EnsureInit at startup).
+// IncrementLastAddressIndex atomically allocates the next address index, so
+// two concurrent CreateWallet calls cannot share one. The wallet meta row must
+// already exist.
 func IncrementLastAddressIndex(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string) (uint32, error) {
 	return repositories.WalletMeta.IncrementLastIndex(ctx, blockchainId, mainWalletAddress)
 }

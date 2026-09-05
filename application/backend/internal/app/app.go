@@ -1,11 +1,7 @@
-// Package app is the composition root for the fiatless backend. It owns the
-// dependency graph that used to live in the package-level globals of
-// internal/vars: the database-backed repositories, the configured chains and
-// the background task system.
-//
-// App is constructed exactly once by cmd/fiatless. Each supported blockchain is
-// a self-contained module in internal/app/chains; New simply loops over them,
-// loads each one's config and wires it up. Nothing here names a concrete chain.
+// Package app is the composition root for the fiatless backend: the
+// database-backed repositories, the configured chains and the background task
+// system. App is constructed once by cmd/fiatless; New loops over the chain
+// modules in internal/app/chains and never names a concrete chain.
 package app
 
 import (
@@ -30,12 +26,9 @@ import (
 	"fiatless/internal/withdrawalreaper"
 )
 
-// App holds every long-lived service the process needs. It is the single,
-// explicit replacement for the former internal/vars globals.
-//
-// Chains holds only the chains the configuration enabled; the router and task
-// scheduler iterate over it and probe each chain for optional HTTP routes and
-// background tasks, so neither needs to know which chains exist.
+// App holds every long-lived service the process needs. Chains holds only the
+// chains the configuration enabled; the router and scheduler probe each for
+// optional routes and tasks.
 type App struct {
 	Config             *config.Config
 	Repositories       *repositories.Repositories
@@ -44,32 +37,27 @@ type App struct {
 	Chains []chains.Chain
 
 	Scheduler gocron.Scheduler
-	// DepositWalletAllocationTask is a process-local scheduler trigger backed
-	// by PostgreSQL leases. Singleton scheduling avoids local overlap while the
-	// DB lease remains authoritative across replicas.
+	// DepositWalletAllocationTask is a process-local scheduler trigger; the
+	// PostgreSQL lease stays authoritative across replicas.
 	DepositWalletAllocationTask *tasks.Task
-	// WithdrawalExhaustionTask closes withdrawals that spent every attempt. It
-	// is chain-neutral: each lane refuses to claim such a row, so without this
-	// nothing owns it and it sits queued forever.
+	// WithdrawalExhaustionTask closes withdrawals that spent every attempt; no
+	// lane claims such a row, so without this it sits queued forever.
 	WithdrawalExhaustionTask *tasks.Task
 
 	// WebhookDeliveryTask is nil when no signing key is configured; delivery is
 	// then off for this deployment rather than sending unsigned callbacks.
 	WebhookDeliveryTask *tasks.Task
-	// DepositWalletAddressTypes is the immutable runtime capability map used by
-	// POST /wallets. A network absent from the map cannot accept allocation
-	// commands, including when the worker is explicitly disabled.
+	// DepositWalletAddressTypes is the runtime capability map POST /wallets
+	// admits against; a network absent from it cannot accept allocation commands.
 	DepositWalletAddressTypes map[uuid.UUID]string
 
-	// TokenBlockchainIDs is the set of blockchain IDs the cross-chain token
-	// endpoints (/api/v1/tokens) filter by. It is the union of every chain's
-	// config-derived blockchain IDs, enabled or not, so the filter is stable.
+	// TokenBlockchainIDs is the union of every chain's config-derived blockchain
+	// IDs, enabled or not, so the /api/v1/tokens filter is stable.
 	TokenBlockchainIDs []uuid.UUID
 }
 
 // New connects the database, seeds reference data and wires up every chain the
-// configuration enables. It returns an error instead of crashing so the caller
-// (main) owns the process lifecycle.
+// configuration enables; the caller (main) owns the process lifecycle.
 func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("application config is required")
@@ -86,8 +74,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse dynamic EVM profile catalog: %w", err)
 	}
-	// Configure the process-wide structured logger before anything logs: text in
-	// dev (testnet), JSON in prod (mainnet).
+	// Text logs on testnet, JSON on mainnet.
 	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
@@ -97,11 +84,8 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	applog.L().Info("database connection established")
 
 	repos := repositories.NewRepositories(database)
-	// Before anything can be scheduled: every scheduled task records its own
-	// last start, success and failure into task_health, and /readyz refuses
-	// traffic when a money lane stops heart-beating. Wired here rather than
-	// threaded through each chain's task constructor — the write belongs to the
-	// task runner, not to any lane.
+	// Before anything is scheduled: every task records its heartbeat into
+	// task_health, and /readyz refuses traffic when a money lane stops beating.
 	tasks.UseHeartbeats(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {
 		return nil, err
@@ -134,16 +118,14 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		if err := envconfig.Process(ctx, chain.Config()); err != nil {
 			return nil, fmt.Errorf("%s config: %w", chain.Name(), err)
 		}
-		// MODE has exactly one owner: the validated root config. Apply it before
-		// BlockchainIDs, endpoint defaults, or Init can resolve a network. This
-		// also covers disabled chains retained in the token reference catalog.
+		// MODE has one owner, the validated root config; applied before anything
+		// can resolve a network, disabled chains included.
 		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
 			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
 		}
 	}
-	// Collected from every chain (not just enabled chains) only after root mode
-	// injection. The helper de-duplicates and sorts the IDs, keeping the token
-	// filter stable across mnemonic rotation and chain registration order.
+	// Collected from every chain, not just enabled ones, after mode injection;
+	// de-duplicated and sorted so the token filter is stable.
 	a.TokenBlockchainIDs = chains.ConfiguredBlockchainIDs(configuredChains)
 
 	for _, chain := range configuredChains {
@@ -158,12 +140,9 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.Chains = append(a.Chains, chain)
 	}
 
-	// Explicit, context-bound startup transition for chains that need one (the
-	// canonical EVM runtime verifies node identity and freezes its authoritative
-	// H/H+1 checkpoint). It runs after every chain is initialized and before the
+	// Provision runs after every chain is initialized and before the
 	// deposit-wallet worker is built, so a chain's activation hook exists before
-	// the allocation store is created and no money worker ever starts against a
-	// partially provisioned runtime.
+	// the allocation store and no money worker starts against a partial runtime.
 	for _, chain := range a.Chains {
 		provisioner, ok := chain.(chains.Provisioner)
 		if !ok {
@@ -196,16 +175,10 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	return a, nil
 }
 
-// PublicAPIStore builds the chain-neutral public API store this deployment
-// serves every merchant command from. server.NewRouter calls it and hands the
-// result to publicapi.NewHandler.
-//
-// It lives on App, and nothing may restate it, because every input is a runtime
-// fact only the composed application holds: which chain modules actually
-// initialized, whether THIS replica runs the deposit-wallet worker, and the
-// address types that worker's allocators derive. A test that rebuilds the store
-// from a fixture instead is testing its fixture — the divergence a public asset
-// admission matrix exists to rule out.
+// PublicAPIStore builds the chain-neutral public API store server.NewRouter
+// hands to publicapi.NewHandler. It lives on App because every input is a
+// runtime fact only the composed application holds: which chains initialized,
+// whether this replica runs the deposit-wallet worker, and its address types.
 func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
 		a.Chains,
@@ -227,8 +200,7 @@ func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 }
 
 // buildWithdrawalExhaustionTask composes the chain-neutral lane that closes
-// withdrawals whose attempts are spent. It returns nil when no chain is
-// enabled, which is the only configuration with nothing for it to do.
+// withdrawals whose attempts are spent; nil when no chain is enabled.
 func buildWithdrawalExhaustionTask(
 	database *gorm.DB, enabled []chains.Chain,
 ) (*tasks.Task, error) {
@@ -245,11 +217,9 @@ func buildWithdrawalExhaustionTask(
 }
 
 // markComposedChains makes chains.is_active mean "composed in the running
-// deployment". Every sweep and outbound selector joins on it, and the seed sets
-// it true for all six families, so without this writer the column reported six
-// live chains whatever the process actually ran. A chain row is active when at
-// least one of its networks composed a runtime here; every other row, including
-// one left true by an earlier deployment, goes false in the same statement.
+// deployment": every sweep and outbound selector joins on it, and the seed sets
+// it true for every family. A chain row is active when at least one of its
+// networks composed a runtime here; every other row goes false.
 func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
 	err := database.WithContext(ctx).Exec(`
 		UPDATE chains

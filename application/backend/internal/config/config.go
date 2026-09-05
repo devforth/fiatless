@@ -45,9 +45,7 @@ const (
 )
 
 // DynamicEVMConfig is the deployment-owned dynamic-network control plane.
-// Catalog JSON stores public profile metadata and secret environment-variable
-// names only; actual secret values are resolved by the selected runtime
-// profiles. MODE remains Config.Mode's single process-wide source.
+// Catalog JSON stores public profile metadata and secret env-var NAMES only.
 type DynamicEVMConfig struct {
 	SignerProfilesJSON  string `env:"SIGNER_PROFILES_JSON"`
 	NodeProfilesJSON    string `env:"NODE_PROFILES_JSON"`
@@ -55,9 +53,8 @@ type DynamicEVMConfig struct {
 	AllowPrivateRPC     bool   `env:"ALLOW_PRIVATE_RPC, default=false"`
 }
 
-// APIAuthConfig contains only hashed bootstrap API credentials. KeysJSON is a
-// JSON array of apiauth.KeyConfig values supplied through API_AUTH_KEYS_JSON.
-// There is deliberately no disabled mode or built-in credential.
+// APIAuthConfig contains only hashed bootstrap API credentials: a JSON array
+// of apiauth.KeyConfig in API_AUTH_KEYS_JSON. No disabled mode, no built-in credential.
 type APIAuthConfig struct {
 	KeysJSON string `env:"KEYS_JSON"`
 }
@@ -106,14 +103,10 @@ const (
 	WebhookLeaseDuration  = 2 * time.Minute
 )
 
-// WebhookConfig owns the deployment key from which every per-endpoint webhook
-// secret is derived. Leaving SigningKey empty turns delivery off: no key means
-// no signature can be produced, so the honest behavior is to refuse the feature
-// rather than send unauthenticated callbacks.
-//
-// AllowPrivateEndpoints exists only for local development against a loopback
-// receiver; in any shared deployment it must stay false so a registered
-// endpoint cannot be pointed at internal address space.
+// WebhookConfig owns the deployment key every per-endpoint webhook secret is
+// derived from. An empty SigningKey turns delivery off rather than sending
+// unauthenticated callbacks. AllowPrivateEndpoints exists only for local
+// development against a loopback receiver.
 type WebhookConfig struct {
 	SigningKey            string `env:"SIGNING_KEY"`
 	AllowPrivateEndpoints bool   `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
@@ -161,9 +154,8 @@ type DatabaseConfig struct {
 const runtimeDatabaseRole = "fiatless_runtime"
 
 // Validate makes the API identity and mainnet transport fail closed before a
-// connection is attempted. Passwordless certificate/IAM/peer authentication
-// remains valid, but the known legacy shared-owner credential is never a
-// default and no DSN may select a role other than the fixed runtime identity.
+// connection is attempted: the legacy shared-owner credential is never a
+// default and no DSN may select another role.
 func (c DatabaseConfig) Validate(mode Mode) error {
 	parsed, err := pgconn.ParseConfig(c.ConnectionString())
 	if err != nil {
@@ -217,8 +209,7 @@ func LoadConfig() (*Config, error) {
 }
 
 // Validate rejects ambiguous environment selection and unsafe authentication
-// before any database connection, migration, or chain initialization can
-// write state. An unknown MODE must never inherit testnet behavior.
+// before anything writes state; an unknown MODE must never inherit testnet behavior.
 func (c Config) Validate() error {
 	switch c.Mode {
 	case ModeTestnet, ModeMainnet:

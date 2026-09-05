@@ -1,18 +1,7 @@
 // Package esplora is a thin client for the Esplora HTTP API, the address-history
-// index this deployment uses for Bitcoin.
-//
-// # Why Esplora rather than the node
-//
-// EVM history comes from Etherscan and Tron's from Tronscan, because a full node
-// answers "what is in this block" but not "what has this address ever done".
-// Bitcoin Core is the same: without an address index it cannot enumerate a
-// wallet's history at all, and enabling one is a re-index of the entire chain.
-// Esplora is the equivalent index, is open source, and is self-hostable — which
-// matters for a single-tenant deployment that should not depend on a third party
-// to know its own balances.
-//
-// Transport concerns only: rate limiting, pagination, decoding. No wallet or
-// ledger knowledge lives here.
+// index this deployment uses for Bitcoin: Core has no address index, and
+// enabling one is a full re-index. Esplora is self-hostable. Transport
+// concerns only: rate limiting, pagination, decoding.
 package esplora
 
 import (
@@ -105,21 +94,11 @@ type Transaction struct {
 	Status   Status `json:"status"`
 }
 
-// ListAddressTransactions returns one page of an address's CONFIRMED history,
-// newest first, resuming after lastSeenTxID.
-//
-// # Why the cursor is a transaction id rather than a height
-//
-// Esplora pages by `last_seen_txid`, not by block. That is why the caller
-// resumes on a transaction id (historybackfill/bitcoin's Discovery threads one
-// through as lastSeenTxID): a height cursor cannot resume inside a block, and a
-// Bitcoin address can easily have more than one page of history in a single
-// block. This endpoint returns 25 rows per page and the caller stops when a page
-// is short.
-//
-// The /chain/ path deliberately excludes mempool transactions. History sync must
-// only ever record confirmed money; an unconfirmed transaction that later
-// vanishes would leave a credit with no chain behind it.
+// ListAddressTransactions returns one page of an address's confirmed history,
+// newest first, resuming after lastSeenTxID. Esplora pages by `last_seen_txid`
+// rather than by height because an address can have more than one page in a
+// single block; 25 rows per page, and the caller stops on a short page. The
+// /chain/ path excludes mempool transactions: history records confirmed money only.
 func (c *Client) ListAddressTransactions(
 	ctx context.Context, address, lastSeenTxID string,
 ) ([]Transaction, error) {
@@ -127,8 +106,7 @@ func (c *Client) ListAddressTransactions(
 	if address == "" {
 		return nil, errors.New("esplora: address is required")
 	}
-	// The address is placed in the PATH, so it must be escaped. A bech32 address
-	// is safe, but escaping is not conditional on the caller having sent one.
+	// The address is in the path, so it is escaped unconditionally.
 	path := "/address/" + url.PathEscape(address) + "/txs/chain"
 	if trimmed := strings.TrimSpace(lastSeenTxID); trimmed != "" {
 		path += "/" + url.PathEscape(strings.TrimPrefix(trimmed, "0x"))
@@ -140,11 +118,9 @@ func (c *Client) ListAddressTransactions(
 	return out, nil
 }
 
-// TipHeight returns the index's current chain tip.
-//
-// It is the safety bound on a backfill: history may only be trusted up to a
-// height the index has actually reached, and an index lagging the node would
-// otherwise look like an address with no recent activity.
+// TipHeight returns the index's current chain tip, the safety bound on a
+// backfill: an index lagging the node would otherwise look like an address
+// with no recent activity.
 func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet, c.baseURL+"/blocks/tip/height", nil)
@@ -196,11 +172,9 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// statusError maps HTTP status onto errors the caller can branch on.
-//
-// Rate limiting is distinguished from every other failure because the engine
-// must back off rather than treat a throttled window as "no history" — which is
-// what an undifferentiated error would look like after the retry budget ran out.
+// statusError maps HTTP status onto errors the caller can branch on; rate
+// limiting is distinguished so the engine backs off rather than reading a
+// throttled window as "no history".
 func statusError(path string, resp *http.Response) error {
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests,

@@ -121,10 +121,8 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		item.mainAddress = mainWallet.GetAddress().String()
 		item.mainDerivationPath = generator.GetDerivationPath(item.runtime.slip44, 0, 0, 0)
-		// Compose the sweep signer HERE, while the resolved secret is still in
-		// scope. The publish loop below deliberately drops the mnemonic, so a
-		// resolver built later could never derive; keeping the resolver instead
-		// of the secret preserves both properties.
+		// Composed here, while the resolved secret is in scope: the publish loop
+		// drops the mnemonic, so a resolver built later could never derive.
 		sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(
 			item.manager, generator, item.runtime.chainID, item.runtime.slip44)
 		if err != nil {
@@ -153,13 +151,9 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		c.canonicalRPC[item.runtime.chainID] = item.rpc
 		c.dynamicIndexer[item.runtime.chainID] = item.runtime.indexer
-		// Retain only non-secret provenance needed after initialization. Resolved
-		// mnemonics, passphrases and credential-bearing RPC URLs must not become
-		// long-lived application state.
-		//
-		// slip44 is provenance, not a secret, and the composed sweep resolver
-		// travels beside it — so the mnemonic and passphrase stay dropped while
-		// a dynamic network can still sweep.
+		// Retain only non-secret provenance: resolved mnemonics, passphrases and
+		// credential-bearing RPC URLs must not become long-lived state. The
+		// composed sweep resolver travels beside slip44 so the network can still sweep.
 		c.dynamicRuntime[item.runtime.chainID] = dynamicEVMRuntime{
 			blockchainID:   item.runtime.blockchainID,
 			chainID:        item.runtime.chainID,
@@ -344,21 +338,10 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicE
 	return out, nil
 }
 
-// decodeDynamicEVMSpec admits metadata v1 and nothing else.
-//
-// There is deliberately no fallback for the pre-v1 shape. addDynamic refuses at
-// requireCanonicalEVM before this runs, so a deployment reaching here always has
-// EVM_CANONICAL_ENABLED=true, and the old `strict` disjunction
-// (mode == mainnet || CanonicalEnabled) was unconditionally true — the legacy
-// branch had already stopped being reachable in production, kept compiling, and
-// was invisible to `deadcode` because its gate was a runtime bool.
-//
-// Removing it narrows what a `blockchains.meta` row can decide: v1 names
+// decodeDynamicEVMSpec admits metadata v1 and nothing else: the row names
 // deployment-owned profile IDs, so the node RPC URL, the signer secret and the
-// indexer API-key env all come from EVM_DYNAMIC_{SIGNER,NODE,INDEXER}_PROFILES_JSON
-// and are validated there. The pre-v1 shape carried a raw `rpc_url` in the row
-// itself. A row without `schema_version` now fails on the missing required
-// field, which is the right refusal and names itself.
+// indexer API-key env all come from EVM_DYNAMIC_{SIGNER,NODE,INDEXER}_PROFILES_JSON.
+// A row without `schema_version` fails on the missing required field.
 func (c *evmChain) decodeDynamicEVMSpec(
 	blockchain *models.Blockchain,
 	profiles *runtimeconfig.DynamicProfileCatalog,
@@ -416,8 +399,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 	if err != nil {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s profile admission failed: %w", blockchain.ID, err)
 	}
-	// The legacy EVM manager/parser/outbound surface still represents native
-	// units with 18 decimals. Until that surface is removed or parameterized,
+	// The EVM manager/outbound surface represents native units with 18 decimals;
 	// admitting any other value would split money interpretation between lanes.
 	if meta.NativeDecimals != 18 {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s requires native_decimals=18 in v1", blockchain.ID)

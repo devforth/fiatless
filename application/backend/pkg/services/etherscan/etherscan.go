@@ -1,8 +1,6 @@
-// Package etherscan is a thin client for the Etherscan V2 multichain API
-// (https://docs.etherscan.io/v2-migration). Every request carries an explicit
-// chainid, so one client (one API key) serves every EVM chain Etherscan
-// supports. The client owns transport concerns only — rate limiting, typed
-// errors, decoding — and knows nothing about wallets or ledgers.
+// Package etherscan is a thin client for the Etherscan V2 multichain API;
+// every request carries an explicit chainid, so one client serves every EVM
+// chain. Transport concerns only: rate limiting, typed errors, decoding.
 package etherscan
 
 import (
@@ -22,9 +20,8 @@ import (
 
 const DefaultBaseURL = "https://api.etherscan.io/v2/api"
 
-// Typed provider errors, so callers can distinguish an operator problem (bad
-// key), a pacing problem (rate limit) and a configuration problem (chain not
-// served by Etherscan V2) from a transient failure.
+// Typed provider errors: a bad key, a rate limit and an unserved chain are
+// distinguishable from a transient failure.
 var (
 	ErrRateLimited      = errors.New("etherscan: rate limited")
 	ErrInvalidAPIKey    = errors.New("etherscan: invalid api key")
@@ -84,9 +81,8 @@ func (c *Client) ListNormalTransactions(ctx context.Context, chainID int64, addr
 }
 
 // ListInternalTransactionsByBlockRange returns every internal transfer in the
-// block range regardless of address — the mode the RPC block scanner uses to
-// enrich its own block parsing. page/offset <= 0 lets Etherscan apply its
-// defaults, preserving the previous (V1) scanner behavior.
+// block range regardless of address; page/offset <= 0 lets Etherscan apply
+// its defaults.
 func (c *Client) ListInternalTransactionsByBlockRange(ctx context.Context, chainID int64, startBlock, endBlock int64, page, offset int) ([]Transaction, error) {
 	return c.list(ctx, chainID, "txlistinternal", nil, startBlock, endBlock, page, offset)
 }
@@ -159,13 +155,9 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 	return rows, nil
 }
 
-// classifyError maps Etherscan's NOTOK detail strings onto the typed errors.
-// The API key never appears in these messages.
-// notOKError classifies a NOTOK envelope. The result is usually a
-// human-readable string; when the provider sends something else, the decode
-// failure is joined to the provider error rather than dropped, so the error
-// names both what the provider said and why its detail could not be read. An
-// absent result is not a decode failure.
+// notOKError maps a NOTOK envelope onto the typed errors. A detail that fails
+// to decode is joined to the provider error rather than dropped; an absent
+// result is not a decode failure. The API key never appears in these messages.
 func notOKError(action, message string, result json.RawMessage) error {
 	var detail string
 	var decodeErr error

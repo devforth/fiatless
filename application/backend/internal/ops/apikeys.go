@@ -18,39 +18,26 @@ import (
 	"fiatless/internal/apiauth"
 )
 
-// ErrAPIKeyNotFound reports that no api_keys row carries the given id. It is a
-// refusal rather than a silent success: "the key you tried to revoke does not
-// exist" and "the key is now revoked" must never look the same to an operator
-// dealing with a compromised credential.
+// ErrAPIKeyNotFound reports that no api_keys row carries the id; a missing key
+// and a revoked key must never look the same to an operator.
 var ErrAPIKeyNotFound = errors.New("api key not found")
 
-// ErrAPIKeyAlreadyRevoked reports a second revocation of the same key. The
-// first revocation's operator and reason are the record; overwriting them
-// would erase who actually withdrew the credential.
+// ErrAPIKeyAlreadyRevoked reports a second revocation; the first revocation's
+// operator and reason are the record.
 var ErrAPIKeyAlreadyRevoked = errors.New("api key is already revoked")
 
-// ErrAPIKeyDigestExists reports that the presented digest is already stored.
-// Adopting it twice would create two rows for one credential, and revoking one
-// of them would leave the credential alive — which is the failure this whole
-// lane exists to remove.
+// ErrAPIKeyDigestExists reports a digest already stored; two rows for one
+// credential would leave it alive after revoking one.
 var ErrAPIKeyDigestExists = errors.New("api key digest is already stored")
 
-// apiKeyHashAlgorithm is the one digest this deployment stores.
-//
-// SHA-256 of a 256-bit random secret, deliberately not a password KDF: the
-// credential has full entropy, so there is no dictionary to slow down, and a
-// KDF would put an Argon2 pass on every authenticated request. It is also the
-// digest API_AUTH_KEYS_JSON already publishes, which is what lets a bootstrap
-// key be adopted into the table by its digest alone — without anybody having
-// to produce the plaintext again.
+// apiKeyHashAlgorithm is SHA-256 of a 256-bit random secret, not a password
+// KDF: the credential has full entropy, and it is the digest API_AUTH_KEYS_JSON
+// publishes, so a bootstrap key can be adopted by its digest alone.
 const apiKeyHashAlgorithm = "sha256"
 
-// CreateAPIKeyRequest issues or adopts one durable credential.
-//
-// SHA256Digest is optional. When empty a fresh secret is generated and returned
-// once. When set, that digest is adopted: the credential itself is never seen
-// by this process, which is how a key that exists only in API_AUTH_KEYS_JSON
-// becomes revocable without anybody re-issuing it to the integration.
+// CreateAPIKeyRequest issues or adopts one durable credential. SHA256Digest is
+// optional: empty generates a fresh secret returned once; set adopts a digest
+// that exists only in API_AUTH_KEYS_JSON, making that key revocable.
 type CreateAPIKeyRequest struct {
 	ProjectID       uuid.UUID
 	ProjectName     string
@@ -76,12 +63,8 @@ type CreateAPIKeyResult struct {
 	AuditEventID   uuid.UUID
 }
 
-// CreateAPIKey issues a durable API key, creating its project when needed.
-//
-// The project is created here because nothing else in this deployment creates
-// one. Without that, the first command an operator runs on a fresh database
-// fails on a foreign key and the durable authority is unreachable — in exactly
-// the way it was unreachable for every release before this one.
+// CreateAPIKey issues a durable API key, creating its project when needed;
+// nothing else creates one, and a fresh database would fail on a foreign key.
 func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest) (CreateAPIKeyResult, error) {
 	var result CreateAPIKeyResult
 	if db == nil || ctx == nil {
@@ -135,10 +118,8 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 		}
 		result.ProjectCreated = created
 
-		// expires_at is derived from the database clock, never this process's:
-		// ck_api_keys_expiry compares it to created_at, which the row's own
-		// DEFAULT takes from CURRENT_TIMESTAMP. A Go-stamped value fails that
-		// CHECK intermittently on any host whose clock drifts.
+		// expires_at is derived from the database clock: ck_api_keys_expiry
+		// compares it to created_at, and a Go-stamped value fails on clock drift.
 		insert := tx.Exec(`
 			INSERT INTO api_keys (
 				id, project_id, name, key_prefix, key_hash, hash_algorithm,
@@ -154,9 +135,8 @@ func CreateAPIKey(ctx context.Context, db *gorm.DB, request CreateAPIKeyRequest)
 			digest, apiKeyHashAlgorithm, scopeJSON(scopes),
 			request.ExpiresIn.Seconds(), request.ExpiresIn.Seconds(), limit)
 		if insert.Error != nil {
-			// Either constraint means the same thing: this digest is already
-			// stored. key_prefix is derived from the digest, so whichever index
-			// Postgres checks first is reporting one credential, not two.
+			// Either constraint means the digest is already stored: key_prefix is
+			// derived from the digest.
 			message := insert.Error.Error()
 			if strings.Contains(message, "uq_api_keys_key_hash") ||
 				strings.Contains(message, "api_keys_key_prefix_key") {
@@ -221,13 +201,9 @@ type RevokeAPIKeyResult struct {
 	AuditEventID uuid.UUID
 }
 
-// RevokeAPIKey stops a credential without a deploy.
-//
-// The runtime resolves every request against api_keys before it consults
-// API_AUTH_KEYS_JSON, and a matching row wins even when it is revoked. So this
-// takes effect on the very next request, including for a digest still listed in
-// the environment variable — which is the case that matters, because that is
-// the credential an operator could not otherwise withdraw.
+// RevokeAPIKey stops a credential without a deploy. The runtime resolves every
+// request against api_keys before API_AUTH_KEYS_JSON, and a matching row wins
+// even when revoked, so this takes effect on the next request.
 func RevokeAPIKey(ctx context.Context, db *gorm.DB, request RevokeAPIKeyRequest) (RevokeAPIKeyResult, error) {
 	var result RevokeAPIKeyResult
 	if db == nil || ctx == nil {
@@ -268,15 +244,10 @@ type RotateAPIKeyResult struct {
 	Revoked RevokeAPIKeyResult
 }
 
-// RotateAPIKey issues a replacement and revokes the original in ONE
-// transaction.
-//
-// Doing it as two commands leaves a window in which either both keys work or
-// neither does, depending on the order, and an operator rotating a credential
-// they believe is compromised is exactly the person who must not be handed a
-// window. The replacement inherits the original's project, scopes, rate limit
-// and remaining lifetime, so a rotation cannot quietly widen a grant or drop an
-// expiry — which is the other way rotation goes wrong.
+// RotateAPIKey issues a replacement and revokes the original in one
+// transaction, so an operator rotating a compromised credential is never
+// handed a window in which both keys work or neither does. The replacement
+// inherits the original's project, scopes, rate limit and remaining lifetime.
 func RotateAPIKey(ctx context.Context, db *gorm.DB, request RotateAPIKeyRequest) (RotateAPIKeyResult, error) {
 	var result RotateAPIKeyResult
 	if db == nil || ctx == nil {
@@ -325,8 +296,7 @@ func RotateAPIKey(ctx context.Context, db *gorm.DB, request RotateAPIKeyRequest)
 		}
 
 		// UNIQUE (project_id, name) forbids reusing the name, so the successor
-		// is suffixed with its own short id: an operator reading the list can
-		// still see which key replaced which.
+		// is suffixed with its own short id.
 		name := truncateName(current.Name) + " #" + newKeyID.String()[:8]
 		prefix := keyPrefixFor(digest)
 		insert := tx.Exec(`
@@ -417,12 +387,9 @@ type SetAPIRateLimitResult struct {
 }
 
 // SetAPIRateLimit changes a per-key or per-project ceiling without a deploy.
-//
 // The counters are keyed by subject, not by limit, so a lowered ceiling applies
-// to the window already in progress: a client that has already spent more than
-// the new limit is refused immediately rather than at the top of the next
-// minute. That is deliberate — the reason to lower a limit in a hurry is a
-// client that is hurting the deployment right now.
+// to the window in progress: the reason to lower a limit in a hurry is a
+// client hurting the deployment right now.
 func SetAPIRateLimit(ctx context.Context, db *gorm.DB, request SetAPIRateLimitRequest) (SetAPIRateLimitResult, error) {
 	var result SetAPIRateLimitResult
 	if db == nil || ctx == nil {
@@ -438,8 +405,7 @@ func SetAPIRateLimit(ctx context.Context, db *gorm.DB, request SetAPIRateLimitRe
 		return result, errors.New("set api rate limit requires both an operator and a reason")
 	}
 
-	// The table name is chosen from a two-value switch, never interpolated from
-	// caller input.
+	// The table name comes from a two-value switch, never from caller input.
 	table, subject, id := "api_keys", "api_key", request.KeyID
 	if request.ProjectID != uuid.Nil {
 		table, subject, id = "projects", "project", request.ProjectID
@@ -509,12 +475,8 @@ type APIKeySummary struct {
 	RevokedBy *string    `gorm:"column:revoked_by"`
 }
 
-// ListAPIKeys returns every durable key, newest first.
-//
-// Revoking a key needs its id, and an id an operator cannot look up is an
-// action they cannot take under pressure. Status is computed by the database
-// clock, so an expired key reads as expired even where this process's clock
-// disagrees with the one the runtime authenticates against.
+// ListAPIKeys returns every durable key, newest first; revoking needs an id an
+// operator can look up. Status is computed by the database clock.
 func ListAPIKeys(ctx context.Context, db *gorm.DB, projectID uuid.UUID) ([]APIKeySummary, error) {
 	if db == nil || ctx == nil {
 		return nil, errors.New("list api keys requires a database and context")
@@ -537,9 +499,8 @@ func ListAPIKeys(ctx context.Context, db *gorm.DB, projectID uuid.UUID) ([]APIKe
 	return rows, nil
 }
 
-// revokeAPIKeyTx is the single write that withdraws a credential. Both the
-// standalone revocation and the rotation go through it, so the audit evidence
-// and the "already revoked" refusal cannot diverge between them.
+// revokeAPIKeyTx is the single write that withdraws a credential; revocation
+// and rotation both go through it so the audit evidence cannot diverge.
 func revokeAPIKeyTx(tx *gorm.DB, keyID uuid.UUID, operator, reason string, successor *uuid.UUID) (RevokeAPIKeyResult, error) {
 	var result RevokeAPIKeyResult
 	var current struct {
@@ -567,8 +528,8 @@ func revokeAPIKeyTx(tx *gorm.DB, keyID uuid.UUID, operator, reason string, succe
 	}
 
 	// revoked_at comes from the database clock because ck_api_keys_revocation
-	// compares it to created_at. The WHERE clause keeps the write idempotent
-	// under a concurrent revocation even though the row is already locked.
+	// compares it to created_at; the WHERE keeps the write idempotent under a
+	// concurrent revocation.
 	updated := tx.Exec(`
 		UPDATE api_keys
 		   SET revoked_at = clock_timestamp(), revoked_by = ?, revocation_reason = ?,
@@ -620,10 +581,9 @@ func revokeAPIKeyTx(tx *gorm.DB, keyID uuid.UUID, operator, reason string, succe
 	}, nil
 }
 
-// ensureProject creates the tenant row when it is absent, and reports whether
-// it did. The slug carries the project's short id so two projects named the
-// same never collide on the UNIQUE slug and force an operator to rename one
-// mid-incident.
+// ensureProject creates the tenant row when absent and reports whether it did.
+// The slug carries the project's short id so two projects with one name never
+// collide on the UNIQUE slug.
 func ensureProject(tx *gorm.DB, projectID uuid.UUID, name string) (bool, error) {
 	var exists []bool
 	if err := tx.Raw(`SELECT true FROM projects WHERE id = ?`, projectID).Scan(&exists).Error; err != nil {
@@ -653,8 +613,7 @@ func readKeyExpiry(tx *gorm.DB, keyID uuid.UUID) (*time.Time, error) {
 	return row.ExpiresAt, nil
 }
 
-// resolveKeyMaterial either generates a new secret or adopts a digest that
-// already exists elsewhere — in API_AUTH_KEYS_JSON, specifically.
+// resolveKeyMaterial generates a new secret or adopts a digest from API_AUTH_KEYS_JSON.
 func resolveKeyMaterial(presented string) (digest []byte, secret string, adopted bool, err error) {
 	if strings.TrimSpace(presented) == "" {
 		secret, digest = newAPIKeySecret()
@@ -679,9 +638,8 @@ func newAPIKeySecret() (secret string, digest []byte) {
 	return secret, sum[:]
 }
 
-// keyPrefixFor derives the non-secret handle from the digest, which is itself
-// stored. It leaks nothing about the plaintext, and it is unique because
-// uq_api_keys_key_hash makes the digest unique.
+// keyPrefixFor derives the non-secret handle from the stored digest; unique
+// because uq_api_keys_key_hash makes the digest unique.
 func keyPrefixFor(digest []byte) string {
 	return "fk_" + hex.EncodeToString(digest)[:12]
 }

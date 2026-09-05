@@ -6,10 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TokenIDNamespace seeds deterministic token UUIDs. A token's identity is
-// derived from its blockchain and contract address, so the same (chain,
-// contract) pair always maps to the same UUID — there are no hand-maintained
-// token-ID constants to keep in sync.
+// TokenIDNamespace seeds deterministic token UUIDs from (blockchain, contract),
+// so there are no hand-maintained token-ID constants.
 var TokenIDNamespace = uuid.MustParse("b6c0f8a2-1d3e-4c5a-9f6b-0e1d2c3b4a59")
 
 // CoinIDNamespace seeds deterministic coin UUIDs from a coin's stable Code, so
@@ -61,9 +59,8 @@ func (c Coin) CoinID() uuid.UUID {
 	return DeriveCoinID(c.Code)
 }
 
-// Coins is the single source of truth for every supported asset. Add a coin (or
-// a new-network deployment of an existing coin) here; db_init seeds token rows
-// from it and their IDs follow from DeriveTokenID.
+// Coins is the single source of truth for every supported asset; db_init seeds
+// token rows from it.
 var Coins = []Coin{
 	// ---- Native coins ----
 	{

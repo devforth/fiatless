@@ -10,8 +10,8 @@ import (
 )
 
 // EstimateGasAtCanonicalHash estimates one simple sweep call against an exact
-// canonical state. Fee fields are deliberately omitted so an ERC-20 source
-// with no native balance can still be simulated before its gas-funding leg.
+// canonical state. Fee fields are omitted so an ERC-20 source with no native
+// balance can still be simulated before its gas-funding leg.
 func (c *EthereumClient) EstimateGasAtCanonicalHash(
 	ctx context.Context,
 	call ethereum.CallMsg,

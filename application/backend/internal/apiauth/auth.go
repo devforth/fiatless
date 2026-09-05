@@ -18,8 +18,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Scope is one explicitly granted API capability. Phase 0 intentionally has
-// no wildcard or scope implication: every powerful capability must be listed.
+// Scope is one explicitly granted API capability. There is no wildcard or
+// scope implication: every capability must be listed.
 type Scope string
 
 const (
@@ -71,9 +71,7 @@ type Principal struct {
 	projectID uuid.UUID
 	scopes    map[Scope]struct{}
 	// Inbound ceilings carried with the identity so the limiter has one code
-	// path: a durable key supplies its own, a bootstrap key the package
-	// defaults. Zero means "unlimited" and is only produced by the zero
-	// Principal, which never authenticates.
+	// path; zero means "unlimited" and only the zero Principal produces it.
 	keyLimit     int
 	projectLimit int
 }
@@ -87,9 +85,8 @@ func (p Principal) RateLimits() (perKey, perProject int) {
 // KeyID returns the configured, non-secret identifier for the credential.
 func (p Principal) KeyID() string { return p.keyID }
 
-// ProjectID returns the tenant bound to the credential configuration. Callers
-// must scope every canonical query and mutation with this value, never a
-// project identifier supplied by an HTTP request.
+// ProjectID returns the tenant bound to the credential; every query and
+// mutation must be scoped with it, never with a request-supplied project id.
 func (p Principal) ProjectID() uuid.UUID { return p.projectID }
 
 // HasAll reports whether the principal has every required scope.

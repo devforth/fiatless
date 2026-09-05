@@ -138,9 +138,8 @@ func (s ProjectTransactionSource) Valid() bool {
 		s == ProjectTransactionSourceSweep || s == ProjectTransactionSourceManual
 }
 
-// CanonicalAsset maps the chain_assets table, including its logical CoinID.
-// Both the table and that column live in migration 1. ChainAsset remains the
-// compatibility type used by earlier code.
+// CanonicalAsset maps the chain_assets table, including its logical CoinID;
+// ChainAsset remains the compatibility type.
 type CanonicalAsset struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
 	LegacyTokenID      *uuid.UUID

@@ -29,26 +29,21 @@ var ErrAssetNotAdmitted = errors.New("asset has not been admitted on this networ
 var ErrAssetAlreadyActive = errors.New("asset is already active")
 
 // ErrCheckpointUnusable reports that the network cannot supply a verification
-// point: activation records the exact chain position it was approved at, and
-// an unscanned or halted chain has no honest answer.
+// point: activation records the chain position it was approved at.
 var ErrCheckpointUnusable = errors.New("network has no usable canonical checkpoint to verify against")
 
 // AdmitAssetRequest describes one token to add to a network's allowlist.
 type AdmitAssetRequest struct {
 	BlockchainID uuid.UUID
-	// Standard is the canonical asset standard: evm_erc20, tron_trc20,
-	// solana_spl or xrpl_issued.
+	// Standard is evm_erc20, tron_trc20, solana_spl or xrpl_issued.
 	Standard models.AssetStandard
-	// Contract is the token's on-chain identity: the contract address for
-	// ERC-20/TRC-20, the mint for a Solana fungible, or the CURRENCY CODE for an
-	// XRPL issued currency.
+	// Contract is the token's on-chain identity: the contract address, the
+	// Solana mint, or the CURRENCY CODE of an XRPL issued currency.
 	Contract string
 	// TokenProgram is Solana's token program id. Ignored elsewhere.
 	TokenProgram string
-	// Issuer is the XRPL account that issues the currency. It is half of the
-	// asset's identity, not a label: two issuers' "USD" are different money, and
-	// an admission that named only the code would list an asset nobody can say
-	// who owes.
+	// Issuer is the XRPL account that issues the currency; it is half of the
+	// asset's identity, since two issuers' "USD" are different money.
 	Issuer string
 	// Decimals is the token's own scale. It must be omitted for an XRPL issued
 	// currency, which has none.
@@ -65,30 +60,19 @@ type ApproveXRPLIssuerRequest struct {
 	BlockchainID uuid.UUID
 	// Issuer is the exact classic address. Case significant, never folded.
 	Issuer string
-	// RequiresAuthorization is whether the issuer sets the RequireAuth account
-	// flag. It is stated rather than observed because it decides whether an UNSET
-	// authorization flag on a trust line is normal or is a refusal, and reading a
-	// missing flag as "fine" on a RequireAuth issuer is a payment that burns its
-	// fee and delivers nothing.
+	// RequiresAuthorization is whether the issuer sets RequireAuth. Stated rather
+	// than observed because it decides whether an unset authorization flag on a
+	// trust line is normal or a refusal; reading it wrong burns a fee for nothing.
 	RequiresAuthorization bool
 	Operator              string
 	Reason                string
 }
 
-// ApproveXRPLIssuer records the operator policy migration 92 refuses admission
-// against.
-//
-// Without it xrpl_supported_issuers is a table nothing writes, and its INSERT
-// trigger on chain_assets then refuses every issued currency forever: the lane
-// would be schema, decoder and worker with no way to reach any of it. Approving
-// is deliberately a separate act from admitting, because it is a different
-// decision — "we will hold this company's paper at all" comes before "we list
-// their USD".
-//
-// Idempotent by (blockchain, issuer). Re-approving with a DIFFERENT
-// RequireAuth answer is refused rather than updated: migration 92 makes the row
-// immutable, and silently keeping the old flag would leave the operator
-// believing a policy that is not in force.
+// ApproveXRPLIssuer records the policy the chain_assets INSERT trigger checks
+// against xrpl_supported_issuers; without it every issued currency is refused.
+// Approving is separate from admitting because it is a different decision.
+// Idempotent by (blockchain, issuer); a different RequireAuth answer is
+// refused rather than updated, because the row is immutable.
 func ApproveXRPLIssuer(
 	ctx context.Context, db *gorm.DB, request ApproveXRPLIssuerRequest,
 ) error {
@@ -101,10 +85,8 @@ func ApproveXRPLIssuer(
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return errors.New("approve XRPL issuer requires both an operator and a reason")
 	}
-	// Validated through the SAME constructor that builds an admitted asset's
-	// identity, so an address this accepts is one admission can key. A separate
-	// regex here would eventually disagree with that one, and the approval nobody
-	// could admit against would look like a policy that was applied.
+	// Validated through the same constructor that builds an admitted asset's
+	// identity, so an address this accepts is one admission can key.
 	probe, err := assets.NewXRPLIssued("USD", request.Issuer)
 	if err != nil {
 		return fmt.Errorf("approve XRPL issuer: %w", err)
@@ -159,11 +141,7 @@ func ApproveXRPLIssuer(
 }
 
 // AdmitAsset publishes a superseding allowlist revision containing the asset,
-// leaving it INERT — the runtime can decode it, nothing may move it yet.
-//
-// This is the production caller of provisioning.AdmitCanonicalAsset, which had
-// none: the admission machinery existed in full and could only be reached from
-// tests, so a deployment could not list a token at all.
+// leaving it inert: the runtime can decode it, nothing may move it yet.
 func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (provisioning.AdmissionResult, error) {
 	var empty provisioning.AdmissionResult
 	if db == nil || ctx == nil {
@@ -184,10 +162,9 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		return empty, err
 	}
 
-	// The amount model follows the STANDARD, never the caller. An XRPL issued
-	// currency is a decimal with its own exponent and no fixed scale; admitting
-	// one as atomic_integer would make every consumer scale it by decimals it
-	// does not have, and the revision that said so could never be corrected.
+	// The amount model follows the standard, never the caller: an XRPL issued
+	// currency is a decimal with no fixed scale, and an immutable revision that
+	// said otherwise could never be corrected.
 	amountModel, decimals := ledger.AmountModelAtomicInteger, request.Decimals
 	if request.Standard == models.AssetStandardXRPLIssued {
 		amountModel, decimals = ledger.AmountModelXRPLDecimal, 0
@@ -204,10 +181,9 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		return empty, err
 	}
 
-	// Audit is written outside the admission transaction on purpose: the
-	// revision is immutable once published, so a failure here must not roll
-	// back a revision that other replicas may already have adopted. A missing
-	// audit row is recoverable; a vanished revision is not.
+	// Audit is written outside the admission transaction: the revision is
+	// immutable once published, and a failure here must not roll back one other
+	// replicas may already have adopted.
 	if err := recordAudit(ctx, db, auditEntry{
 		Operator:   request.Operator,
 		Action:     "chain_asset.admit",
@@ -236,9 +212,8 @@ type EnableAssetRequest struct {
 	Sweep        bool
 	Operator     string
 	Reason       string
-	// VerificationSource names how the operator satisfied themselves that the
-	// asset is what it claims to be (a block explorer, the issuer, an internal
-	// ticket). It is recorded with the activation and cannot be blank.
+	// VerificationSource names how the operator verified the asset is what it
+	// claims to be; recorded with the activation and cannot be blank.
 	VerificationSource string
 }
 
@@ -252,14 +227,9 @@ type EnableAssetResult struct {
 }
 
 // EnableAsset moves an admitted asset from pending_validation to active with
-// the requested capabilities.
-//
-// Nothing else in the system does this: assets were admitted inert and the
-// four-phase asset_activation_jobs machine had no runner, so an admitted token
-// stayed unusable forever. The verification point is not taken on trust — it
-// is read from the network's own canonical checkpoint, so an active asset
-// always carries the real chain position it was approved at, which is what the
-// schema's verification constraint is for.
+// the requested capabilities. The verification point is read from the
+// network's own canonical checkpoint, so an active asset carries the real
+// chain position it was approved at.
 func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (EnableAssetResult, error) {
 	var result EnableAssetResult
 	if db == nil || ctx == nil {
@@ -417,9 +387,8 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 			return empty, binding, err
 		}
 		// The identity constructor decides the standard from the program id, so
-		// a Token-2022 mint submitted as solana_spl would be admitted under a
-		// binding that cannot key it. Refuse rather than publish an immutable
-		// revision the loader will not resolve.
+		// a Token-2022 mint submitted as solana_spl would be published under a
+		// binding the loader cannot key.
 		if asset.Standard().String() != string(models.AssetStandardSolanaSPL) {
 			return empty, binding, fmt.Errorf(
 				"token program %s produces %s, not solana_spl; Token-2022 admission is not supported yet",
@@ -432,17 +401,13 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 				"an XRPL issued currency requires its issuer: the currency code alone names no asset")
 		}
 		if request.Decimals != 0 {
-			// Not silently ignored. An operator who passed -decimals believes the
-			// asset has a scale, and every amount they reason about afterwards
-			// would be wrong by that many places.
+			// An operator who passed -decimals believes the asset has a scale.
 			return empty, binding, errors.New(
 				"an XRPL issued currency has no decimals: its value is an exact decimal with its own exponent")
 		}
-		// Currency and issuer are validated and canonicalised together here.
-		// NewXRPLIssued refuses XRP itself, refuses a non-canonical classic
-		// address, and preserves the case of a three-character code — whose ASCII
-		// bytes are the protocol identity, so folding it would admit a different
-		// asset from the one the operator named.
+		// NewXRPLIssued refuses XRP itself and a non-canonical address, and
+		// preserves the case of a three-character code, whose ASCII bytes are
+		// the protocol identity.
 		asset, err := assets.NewXRPLIssued(request.Contract, request.Issuer)
 		return asset, xrplassets.Binding(), err
 	default:

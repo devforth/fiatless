@@ -10,9 +10,8 @@ import (
 )
 
 var (
-	// ErrNonPublicAddress means that at least one address returned for a
-	// restricted endpoint was not publicly routable. The error deliberately
-	// omits the host and address so deployment credentials cannot enter logs.
+	// ErrNonPublicAddress means a restricted endpoint resolved to a non-public
+	// address; it omits the host so credentials cannot enter logs.
 	ErrNonPublicAddress = errors.New("restricted HTTP endpoint resolved to a non-public address")
 	// ErrNoResolvedAddress means DNS returned no usable address for the requested
 	// network family.

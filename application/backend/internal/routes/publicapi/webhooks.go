@@ -50,10 +50,9 @@ func toWebhookEndpointResponse(record repositories.WebhookEndpointRecord) webhoo
 	}
 }
 
-// RegisterWebhookEndpoint returns the signing secret exactly once, in the
-// response that creates or rotates it. Re-registering the same URL returns the
-// existing endpoint together with its current secret, so a client that lost the
-// response to a timeout can recover without creating a duplicate destination.
+// RegisterWebhookEndpoint returns the signing secret in the response that
+// creates or rotates it; re-registering the same URL returns the existing
+// endpoint with its current secret, so a lost response is recoverable.
 func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
@@ -173,10 +172,8 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 	return writeJSON(w, http.StatusOK, response)
 }
 
-// webhookDeliveryResponse is the delivery evidence, not the payload: the event
-// body is what the endpoint was sent and the endpoint's response body is never
-// stored at all. `last_status_code` and `last_error_code` are the whole of what
-// the receiver told us.
+// webhookDeliveryResponse is the delivery evidence, not the payload; the
+// endpoint's response body is never stored, only its status and error code.
 type webhookDeliveryResponse struct {
 	ID               string     `json:"id"`
 	EndpointID       string     `json:"endpoint_id"`
@@ -284,11 +281,9 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, nextCursor))
 }
 
-// ReplayWebhookDelivery re-dispatches one dead-lettered delivery and is safe to
-// call twice: the second call returns the replay the first call created and
-// queues nothing further. It answers 200 in both cases, because "the replay
-// exists" is the outcome the caller asked for either way; `replay_generation`
-// and `replayed_from_delivery_id` identify which replay it is.
+// ReplayWebhookDelivery re-dispatches one dead-lettered delivery. A second
+// call returns the replay the first created and answers 200 too, because "the
+// replay exists" is the outcome asked for either way.
 func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {

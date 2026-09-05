@@ -7,9 +7,8 @@ import (
 	"gorm.io/datatypes"
 )
 
-// Sweep models begin with migration 18 planning evidence. Later migrations add
-// inert pre-sign reservation state without granting nonce, signing, or send
-// authority.
+// Sweep models: planning evidence and inert pre-sign reservation state,
+// granting no nonce, signing or send authority.
 
 type EVMSweepSessionStatus string
 
@@ -60,8 +59,7 @@ type EVMSweepSession struct {
 	CancelledAt       *time.Time
 	// CompletedAt closes the session's enrolment window: its items are all out
 	// of 'queued' and no fee hold is active, so the asset is free for a fresh
-	// session that can see wallets created since. Status stays 'planned' —
-	// migration 61 explains why the completion is a timestamp and not a status.
+	// session that can see wallets created since. Status stays 'planned'.
 	CompletedAt *time.Time
 	CreatedBy   string         `gorm:"not null"`
 	Metadata    datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
@@ -76,9 +74,8 @@ type EVMSweepItemStatus string
 const (
 	EVMSweepItemStatusQueued   EVMSweepItemStatus = "queued"
 	EVMSweepItemStatusReserved EVMSweepItemStatus = "reserved"
-	// Settled is what makes sweeping repeatable: migration 71 writes it when a
-	// leg's hold is consumed, which is what frees the address lane for the next
-	// round. It is terminal and the trigger makes it immutable.
+	// Settled is written when a leg's hold is consumed, which frees the address
+	// lane for the next round; terminal and immutable by trigger.
 	EVMSweepItemStatusSettled   EVMSweepItemStatus = "settled"
 	EVMSweepItemStatusSkipped   EVMSweepItemStatus = "skipped"
 	EVMSweepItemStatusCancelled EVMSweepItemStatus = "cancelled"

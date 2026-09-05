@@ -22,13 +22,9 @@ func DeriveBlockchainID(key string) uuid.UUID {
 	return uuid.NewSHA1(BlockchainIDNamespace, []byte(key))
 }
 
-// ChainInfo is a logical blockchain family (Tron, Ethereum, …). The concrete
-// networks are the blockchain rows seeded in db_init; BlockchainIDs lists the
-// network IDs that belong to this chain so the seed can set their chain_id.
-//
-// Symbol is the native gas symbol and is also carried as a denormalized display
-// field; it is sourced here (from the native coin), never from blockchains.symbol
-// (which holds "BSC", not the native "BNB").
+// ChainInfo is a logical blockchain family; BlockchainIDs lists its concrete
+// network rows. Symbol is the native gas symbol, sourced here and never from
+// blockchains.symbol (which holds "BSC", not the native "BNB").
 type ChainInfo struct {
 	Code           string
 	Name           string
@@ -44,9 +40,7 @@ func (c ChainInfo) ChainID() uuid.UUID { return DeriveChainID(c.Code) }
 // NativeCoinID is the deterministic UUID of this chain's native coin.
 func (c ChainInfo) NativeCoinID() uuid.UUID { return DeriveCoinID(c.NativeCoinCode) }
 
-// Chains is the source of truth for logical blockchain identities. Each entry
-// groups the concrete network rows (see db_init initBlockchains) under one
-// logical parent.
+// Chains is the source of truth for logical blockchain identities.
 var Chains = []ChainInfo{
 	{Code: "tron", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", NativeCoinCode: "trx",
 		BlockchainIDs: []string{TronMainnetBlockchainID, TronNileBlockchainID}},

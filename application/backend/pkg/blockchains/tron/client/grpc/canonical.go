@@ -9,12 +9,10 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// The canonical scanner needs calls that report failure. GetNowBlock and
-// GetBlockByNum above return a nil block on any RPC error, which is
-// indistinguishable from a node that simply has no such block — on an ingestion
-// path that difference decides whether the cursor stalls or silently skips a
-// block full of deposits. These variants take the caller's context and return
-// the error.
+// The canonical scanner needs calls that report failure: GetNowBlock and
+// GetBlockByNum return a nil block on any RPC error, indistinguishable from a
+// node with no such block, which on an ingestion path is the difference
+// between a stalled cursor and silently skipped deposits.
 
 // CanonicalNowBlock reads the node's current head.
 func (c *TronClient) CanonicalNowBlock(ctx context.Context) (*api_tronpb.BlockExtention, error) {

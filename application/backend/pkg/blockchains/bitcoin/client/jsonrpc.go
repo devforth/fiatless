@@ -122,11 +122,9 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 	return &response, nil
 }
 
-// EstimateSmartFee asks the node for the fee rate (in satoshis per virtual byte)
-// needed for a transaction to confirm within confTarget blocks. Bitcoin Core's
-// `estimatesmartfee` reports the rate in BTC/kvB; we convert to sat/vB (×1e8
-// sat/BTC ÷ 1000 vB/kvB = ×1e5). It returns an error when the node has
-// insufficient data to estimate, so callers can fall back to a configured rate.
+// EstimateSmartFee returns the sat/vB rate needed to confirm within confTarget
+// blocks (Core reports BTC/kvB; ×1e5). It errors when the node has
+// insufficient data, so callers can fall back to a configured rate.
 func (c *BitcoinClient) EstimateSmartFee(confTarget int) (decimal.Decimal, error) {
 	response, err := c.Call("estimatesmartfee", []interface{}{confTarget})
 	if err != nil {
@@ -263,16 +261,13 @@ func (c *BitcoinClient) SendRawTransaction(txHex string) (string, error) {
 	return txid, nil
 }
 
-// GetBlocks retrieves blocks within a specified height range
-// minHeight: minimum block height (inclusive)
-// maxHeight: maximum block height (inclusive)
-// verbose: verbosity level for block data (0=hex, 1=json, 2=json with tx details)
+// GetBlocks retrieves blocks in [minHeight, maxHeight] at the given verbosity
+// (0=hex, 1=json, 2=json with tx details).
 func (c *BitcoinClient) GetBlocks(minHeight, maxHeight uint64, verbose int) ([]map[string]interface{}, error) {
 	if minHeight > maxHeight {
 		return nil, fmt.Errorf("minHeight (%d) cannot be greater than maxHeight (%d)", minHeight, maxHeight)
 	}
 
-	// Limit the range to prevent excessive requests
 	const maxBlocksPerRequest = 1000
 	if maxHeight-minHeight+1 > maxBlocksPerRequest {
 		return nil, fmt.Errorf("block range too large, maximum %d blocks allowed per request", maxBlocksPerRequest)
@@ -281,19 +276,16 @@ func (c *BitcoinClient) GetBlocks(minHeight, maxHeight uint64, verbose int) ([]m
 	var blocks []map[string]interface{}
 
 	for height := minHeight; height <= maxHeight; height++ {
-		// Get block hash for this height
 		blockHash, err := c.GetBlockHash(int(height))
 		if err != nil {
 			return nil, fmt.Errorf("failed to get block hash for height %d: %w", height, err)
 		}
 
-		// Get block data
 		block, err := c.GetBlock(blockHash, verbose)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get block at height %d (hash: %s): %w", height, blockHash, err)
 		}
 
-		// Ensure height is included in the block data
 		block["height"] = height
 		blocks = append(blocks, block)
 	}

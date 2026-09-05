@@ -1,20 +1,10 @@
 /**
- * The console's authorization matrix.
- *
- * Before this file the console had one privilege level — `superadmin` — copied
- * as a private helper into five resources, three of which never used their
- * copy. "Least privilege" cannot be reviewed when the policy is scattered, so
- * it lives here once: every role, every privileged action, and the exact grant
- * between them. Resources and routes both consume this table, and
- * roles.test.ts asserts every cell of it plus the absence of any console
- * mutation that is not in it.
- *
- * The database is the outer boundary, not this file. AdminForth connects as
- * `fiatless_admin`, which holds SELECT on the operator read model, CRUD on
- * `admin_users`, and INSERT on `audit_events` restricted to the
- * `admin_console.` namespace. No role defined here can widen
- * that: a route bug cannot make the console write a withdrawal, because the
- * grant does not exist.
+ * The console's authorization matrix: every role, every privileged action
+ * and the exact grant between them, consumed by resources and routes alike;
+ * roles.test.ts asserts every cell. The database is the outer boundary:
+ * `fiatless_admin` holds SELECT on the operator read model, CRUD on
+ * `admin_users` and INSERT on `audit_events` in the `admin_console.`
+ * namespace, so no role defined here can widen that.
  */
 
 export const ADMIN_ROLES = ["observer", "operator", "security_admin"] as const;
@@ -22,12 +12,9 @@ export const ADMIN_ROLES = ["observer", "operator", "security_admin"] as const;
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 
 /**
- * Every privileged thing the console can do.
- *
- * `console.read` is the operator read model — chains, withdrawals, cases,
- * checkpoints, audit events. All three roles hold it: a console nobody can
- * read is not a console. The separation is in what a role may CHANGE, and in
- * who may see the identity table.
+ * Every privileged thing the console can do. All three roles hold
+ * `console.read`; the separation is in what a role may CHANGE and who may see
+ * the identity table.
  */
 export const ADMIN_ACTIONS = [
   "console.read",
@@ -41,10 +28,9 @@ export const ADMIN_ACTIONS = [
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 
 /**
- * The matrix. Separation of duty is deliberate and runs both ways: the human
- * who configures a network cannot grant themselves or anybody else access, and
- * the human who administers access cannot configure a network. Neither can
- * quietly become the other without a second person.
+ * Separation of duty runs both ways: the human who configures a network
+ * cannot grant access, and the human who administers access cannot configure
+ * a network.
  */
 const GRANTS: Readonly<Record<AdminRole, readonly AdminAction[]>> = {
   observer: ["console.read"],
@@ -63,10 +49,8 @@ export function isAdminRole(value: unknown): value is AdminRole {
 }
 
 /**
- * Fail closed. An unrecognised role string — a legacy `superadmin` row, a typo,
- * a null — grants nothing rather than everything. The `ck_admin_users_role`
- * CHECK makes such a row impossible to write; this makes one that somehow
- * exists harmless.
+ * Fail closed: an unrecognised role grants nothing. The `ck_admin_users_role`
+ * CHECK makes such a row impossible to write; this makes one harmless.
  */
 export function can(role: unknown, action: AdminAction): boolean {
   if (!isAdminRole(role)) return false;
@@ -80,9 +64,8 @@ export function roleOf(adminUser: { dbUser?: { role?: unknown } } | undefined | 
 }
 
 /**
- * An `allowedActions` entry bound to one action. AdminForth calls it per
- * request with the authenticated user, so the check is on the session rather
- * than on anything the browser sent.
+ * An `allowedActions` entry bound to one action; AdminForth calls it per
+ * request with the authenticated user, so the check is on the session.
  */
 export function allowedFor(action: AdminAction) {
   return async ({ adminUser }: { adminUser: { dbUser?: { role?: unknown } } }): Promise<boolean> =>

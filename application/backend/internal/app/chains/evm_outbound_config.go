@@ -13,9 +13,8 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// The withdrawal worker's bounds. Constants rather than knobs: both timeouts
-// must fit inside the lease together, and a deployment could set one without
-// the others.
+// The withdrawal worker's bounds; constants rather than knobs because both
+// timeouts must fit inside the lease together.
 const (
 	evmOutboundLeaseDuration      = 2 * time.Minute
 	evmOutboundObservationTimeout = 30 * time.Second
@@ -23,14 +22,13 @@ const (
 	evmOutboundRetryDelay         = 15 * time.Second
 )
 
-// evmOutboundConfig is disabled by default. Enabling it requires an exact,
-// deployment-owned policy for every EVM runtime network.
+// evmOutboundConfig is off by default; enabling it requires a policy for every
+// EVM runtime network.
 type evmOutboundConfig struct {
 	Enabled      bool   `env:"EVM_OUTBOUND_ENABLED, default=false"`
 	PoliciesJSON string `env:"EVM_OUTBOUND_POLICIES_JSON"`
-	// PollInterval paces settlement and recovery; the broadcast and
-	// reconciliation loops, which hold a signed transaction or ask a node about
-	// one, run at a third of it.
+	// PollInterval paces settlement and recovery; broadcast and reconciliation,
+	// which hold a signed transaction or ask a node, run at a third of it.
 	PollInterval time.Duration `env:"EVM_OUTBOUND_POLL_INTERVAL, default=30s"`
 }
 

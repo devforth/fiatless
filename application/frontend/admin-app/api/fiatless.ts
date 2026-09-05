@@ -6,11 +6,9 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
 /**
- * The console-to-backend proxy carries a static service key, so nothing the
- * backend records about a call through it can name a person. The console
- * therefore writes its own append-only `audit_events` row naming the
- * authenticated human BEFORE the call goes out, so the attempt is attributed
- * whatever the backend does with it.
+ * The proxy carries a static service key, so the backend cannot name a person;
+ * the console writes its own `audit_events` row naming the human BEFORE the
+ * call goes out.
  */
 /** Fields of a network-configuration request that are safe to keep forever. */
 export const AUDITED_BLOCKCHAIN_FIELDS = [
@@ -26,9 +24,8 @@ export const AUDITED_BLOCKCHAIN_FIELDS = [
 ] as const;
 
 /**
- * Route-level half of the role matrix. The resource half lives in each
- * resource's `allowedActions`; both call the same `can`, so a route and a
- * resource cannot drift into disagreeing about who may do what.
+ * Route-level half of the role matrix; the resource half is each resource's
+ * `allowedActions`, and both call the same `can`.
  */
 export function requireAction(
   action: AdminAction,
@@ -36,8 +33,8 @@ export function requireAction(
 ) {
   return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
     if (!can(roleOf(req.adminUser), action)) {
-      // Deliberately not "you need role X": an authorization failure should not
-      // teach the caller which role to go and acquire.
+      // Not "you need role X": a refusal should not teach the caller which
+      // role to acquire.
       res.status(403).json({ error: `Your role may not perform ${action}` });
       return;
     }

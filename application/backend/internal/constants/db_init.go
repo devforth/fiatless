@@ -12,12 +12,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// InitDatabaseData initializes all reference data using code instead of SQL.
-//
-// Seeding runs in dependency order: coins and chains are the logical parents,
-// then the concrete blockchain networks (which reference chains) and token
-// deployments (which reference coins and blockchains). Every step is an
-// idempotent upsert keyed by deterministic UUID, so re-running is safe.
+// InitDatabaseData seeds reference data in dependency order: coins and chains,
+// then blockchains and tokens. Every step is an idempotent upsert keyed by
+// deterministic UUID.
 func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) error {
 	if err := initCoins(ctx, repos); err != nil {
 		return err
@@ -96,7 +93,7 @@ func initChains(ctx context.Context, repos *repositories.Repositories) error {
 	return nil
 }
 
-// initBlockchains creates all blockchain records
+// initBlockchains seeds one row per concrete network.
 func initBlockchains(ctx context.Context, repos *repositories.Repositories) error {
 	blockchains := []models.Blockchain{
 		{
@@ -229,7 +226,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		}
 		blockchain.ChainID = chainID
 
-		// Check if blockchain already exists
 		existing, err := repos.Blockchain.GetBlockchainByID(ctx, blockchain.ID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -244,10 +240,8 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	return nil
 }
 
-// initTokens creates one token row per Coin deployment. The Coins registry is
-// the single source of truth; each row's ID is derived from its blockchain and
-// contract address, so this seed and every runtime lookup agree without any
-// hand-maintained ID constants.
+// initTokens seeds one token row per Coin deployment, with IDs derived from
+// blockchain and contract address.
 func initTokens(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
 		for _, deployment := range coin.Deployments {
@@ -272,7 +266,6 @@ func initTokens(ctx context.Context, repos *repositories.Repositories) error {
 				UpdatedAt:       time.Now(),
 			}
 
-			// Check if token already exists
 			existing, err := repos.Token.GetToken(ctx, &models.Token{ID: token.ID})
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err

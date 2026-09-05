@@ -17,14 +17,9 @@ import (
 const bearerChallenge = `Bearer realm="fiatless"`
 
 // authorizeAPI authenticates, rate limits and authorizes every registered
-// /api/v1 route. A protected route missing from the explicit policy table
-// fails closed.
-//
-// db is the durable authority behind the static bootstrap key set: it is what
-// makes a revoked or expired key stop working without a restart, and it is
-// where the shared rate-limit counters live. A nil db degrades to the
-// pre-existing behaviour — bootstrap keys only, no revocation, no limiting —
-// which is what a composition root with no database can honestly offer.
+// /api/v1 route; a route missing from the policy table fails closed. db is the
+// durable authority behind the bootstrap key set and holds the shared
+// rate-limit counters; nil degrades to bootstrap keys only, no revocation, no limiting.
 func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) http.Handler {
 	authority := apiauth.NewAuthority(verifier, db)
 	return func(next http.Handler) http.Handler {
@@ -60,11 +55,8 @@ func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) ht
 			principal, err := authority.Authenticate(r.Context(), secret)
 			if err != nil {
 				// The three credential refusals are one 401 to the caller and
-				// three distinct log lines to the operator: a client learns
-				// nothing actionable from being told which of them it hit,
-				// while "this key is revoked" is exactly what an operator needs
-				// when an integration goes quiet. Anything else is the database
-				// failing to answer "is this revoked?", which is not a "no".
+				// three distinct log lines to the operator. Anything else is the
+				// database failing to answer "is this revoked?", which is not a "no".
 				switch {
 				case errors.Is(err, apiauth.ErrCredentialUnknown):
 				case errors.Is(err, apiauth.ErrCredentialRevoked),
@@ -86,17 +78,10 @@ func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) ht
 			}
 
 			// Counted before authorization, so a credential cannot spend an
-			// unlimited number of requests being refused for scope.
-			//
-			// BOUNDARY, stated rather than left to be discovered: this limiter
-			// keys on the authenticated principal, so a request presenting an
-			// UNKNOWN credential is refused above and never counted here. That
-			// is deliberate — there is no principal to charge, and keying on a
-			// source address is a different mechanism with different failure
-			// modes (shared NAT, proxy headers) that belongs at the ingress the
-			// deployment already terminates TLS on. It means this limiter is
-			// not brute-force protection for credential guessing, and the
-			// production contract must not be read as providing it.
+			// unlimited number of requests being refused for scope. The limiter
+			// keys on the authenticated principal, so an unknown credential is
+			// refused above and never counted: this is not brute-force
+			// protection for credential guessing, which belongs at the ingress.
 			if db != nil {
 				verdict, err := consumeRateLimit(r.Context(), db, principal)
 				if err != nil {

@@ -13,20 +13,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// Default inbound ceilings for a credential that has no durable row — that is,
-// a deployment still authenticating from API_AUTH_KEYS_JSON. They are
-// deliberately generous: an upgrade must not throttle a working integration
-// that has not been migrated yet. A durable key carries its own limits and
-// ignores these.
+// Default inbound ceilings for a credential with no durable row, i.e. one still
+// authenticating from API_AUTH_KEYS_JSON. Generous, so an upgrade does not
+// throttle an unmigrated integration; a durable key carries its own limits.
 const (
 	DefaultKeyRequestsPerMinute     = 600
 	DefaultProjectRequestsPerMinute = 1200
 )
 
-// The three refusals a caller can act on. They are deliberately distinct here
-// and deliberately indistinguishable at the HTTP boundary: an operator needs to
-// know from the log why a key stopped working, a client learns nothing useful
-// from being told which of the three it hit.
+// The three refusals a caller can act on: distinct in the log, indistinguishable
+// at the HTTP boundary.
 var (
 	// ErrCredentialUnknown is returned for an absent or unrecognised secret.
 	ErrCredentialUnknown = errors.New("api credential is not recognised")
@@ -37,24 +33,17 @@ var (
 )
 
 // Authority is the runtime authentication authority. It consults the durable
-// api_keys table first and the static bootstrap key set only when no durable
-// row carries the presented digest.
-//
-// That order is the whole point. A digest present in BOTH the table and
-// API_AUTH_KEYS_JSON resolves from the table, so revoking it there actually
-// stops it — falling through to the environment on a revoked row would make
-// revocation a no-op for exactly the credentials an operator is most likely to
-// want gone.
+// api_keys table first and the bootstrap key set only when no row carries the
+// digest, so a digest present in both resolves from the table and revoking it
+// there actually stops it.
 type Authority struct {
 	bootstrap *Verifier
 	db        *gorm.DB
 }
 
 // NewAuthority binds the bootstrap key set to a database. A nil db yields a
-// bootstrap-only authority: no durable keys are read and none can be revoked.
-// Production always passes the application database; the nil form exists for
-// composition roots that have no database at all, which cannot serve money
-// routes either.
+// bootstrap-only authority, for composition roots that have no database and
+// serve no money routes.
 func NewAuthority(bootstrap *Verifier, db *gorm.DB) *Authority {
 	return &Authority{bootstrap: bootstrap, db: db}
 }
@@ -70,11 +59,9 @@ type durableKey struct {
 	ProjectLimit int    `gorm:"column:project_limit"`
 }
 
-// Authenticate resolves a presented plaintext credential to a principal.
-//
-// A returned error that is none of ErrCredential* is an infrastructure
-// failure, and the caller must fail the request closed rather than retrying
-// against the bootstrap set: a database that cannot answer "is this key
+// Authenticate resolves a presented plaintext credential to a principal. An
+// error that is none of ErrCredential* is an infrastructure failure and the
+// caller must fail closed: a database that cannot answer "is this key
 // revoked?" has not answered "no".
 func (a *Authority) Authenticate(ctx context.Context, secret string) (Principal, error) {
 	if a == nil || secret == "" {
@@ -103,14 +90,9 @@ func (a *Authority) Authenticate(ctx context.Context, secret string) (Principal,
 
 func (a *Authority) authenticateDurable(ctx context.Context, digest []byte) (Principal, bool, error) {
 	var rows []durableKey
-	// Expiry is evaluated by the database clock, never this process's: the
-	// column is written against CURRENT_TIMESTAMP and an app clock that drifts
-	// forward would refuse a live key, or backward would honour a dead one.
-	//
-	// Looking up by digest rather than by a prefix parsed out of the credential
-	// leaks nothing: the value compared is derived entirely from what the caller
-	// already supplied, so a timing difference tells an attacker only whether
-	// their own guess exists — which the response already tells them.
+	// Expiry is evaluated by the database clock, which wrote the column. Looking
+	// up by digest leaks nothing: the compared value derives entirely from what
+	// the caller supplied.
 	err := a.db.WithContext(ctx).Raw(`
 		SELECT key.id::text AS id,
 		       key.project_id::text AS project_id,
@@ -131,9 +113,8 @@ func (a *Authority) authenticateDurable(ctx context.Context, digest []byte) (Pri
 		return Principal{}, false, nil
 	}
 	if len(rows) > 1 {
-		// uq_api_keys_key_hash makes this unreachable. If it ever is reached the
-		// schema has drifted, and "which of these two rows is authoritative?"
-		// must not be answered by row order.
+		// uq_api_keys_key_hash makes this unreachable; if reached, the schema has
+		// drifted and row order must not decide which row is authoritative.
 		return Principal{}, false, fmt.Errorf("durable API key digest matches %d rows", len(rows))
 	}
 	row := rows[0]
@@ -151,8 +132,7 @@ func (a *Authority) authenticateDurable(ctx context.Context, digest []byte) (Pri
 	}
 	scopes, err := decodeScopes(row.Scopes)
 	if err != nil {
-		// Fail closed. A row naming a scope this build does not implement is a
-		// grant nobody can reason about, so it grants nothing.
+		// Fail closed: a scope this build does not implement grants nothing.
 		return Principal{}, false, fmt.Errorf("durable API key %s: %w", row.ID, err)
 	}
 
@@ -183,10 +163,8 @@ func decodeScopes(raw []byte) (map[Scope]struct{}, error) {
 	return scopes, nil
 }
 
-// ParseScopeList turns an operator's comma-separated scope list into the
-// canonical, sorted, de-duplicated set stored on a key. A typo is refused here,
-// at the terminal, rather than becoming a stored key that authenticates and
-// then silently authorizes nothing.
+// ParseScopeList turns a comma-separated scope list into the canonical, sorted,
+// de-duplicated set; a typo is refused at the terminal rather than stored.
 func ParseScopeList(list string) ([]Scope, error) {
 	values := make([]Scope, 0, 4)
 	for _, field := range strings.Split(list, ",") {

@@ -18,9 +18,8 @@ import (
 	"fiatless/internal/db"
 )
 
-// gormConfig installs the logger the runtime connection uses, held at Error:
-// a statement the database refuses is logged without its bound parameters, and
-// nothing else prints, so a slow migration is not dumped into test output.
+// gormConfig installs the runtime logger at Error: a refused statement is
+// logged without its bound parameters, and nothing else prints.
 func gormConfig() *gorm.Config {
 	return &gorm.Config{Logger: db.Logger().LogMode(gormlogger.Error)}
 }
@@ -54,14 +53,11 @@ var (
 	dbSeq    atomic.Uint64
 )
 
-// StartSharedPostgres boots a single Postgres container for the whole test
-// binary and prepares a migrated template database. Call it once from a
-// package's TestMain, before any NewPostgresDB call, and run the returned
-// cleanup when the tests finish.
-//
-// Sharing one container (the expensive part, ~seconds) and cloning cheap
-// per-test databases from a pre-migrated template keeps each test fully
-// isolated without paying container startup or migration cost per test.
+// StartSharedPostgres boots one Postgres container for the whole test binary
+// and prepares a migrated template database; call it once from TestMain before
+// any NewPostgresDB, and run the returned cleanup after. Per-test databases
+// are cloned from the template, so each test is isolated without paying
+// container startup or migration cost.
 func StartSharedPostgres() (func(), error) {
 	ctx := context.Background()
 
@@ -116,9 +112,8 @@ func StartSharedPostgres() (func(), error) {
 		}
 	}
 
-	// Build the template once: create it, apply migrations, then close the
-	// connection so it has no open sessions (a prerequisite for being used as a
-	// CREATE DATABASE template).
+	// Build the template once, then close the connection: a template database
+	// may have no open sessions.
 	if err := admin.Exec("CREATE DATABASE " + templateDBName + " OWNER " + PostgresSchemaOwner).Error; err != nil {
 		terminate()
 		return nil, fmt.Errorf("create template db: %w", err)
@@ -159,10 +154,8 @@ func StartSharedPostgres() (func(), error) {
 	return cleanup, nil
 }
 
-// NewPostgresDB returns a fresh, isolated database cloned from the migrated
-// template prepared by StartSharedPostgres. Cloning is a millisecond-scale file
-// copy, so each test gets its own empty schema cheaply. The database is dropped
-// via t.Cleanup.
+// NewPostgresDB returns a fresh database cloned from the migrated template (a
+// millisecond-scale file copy), dropped via t.Cleanup.
 func NewPostgresDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
@@ -179,9 +172,8 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 	)).Error; err != nil {
 		t.Fatalf("create test db %s: %v", name, err)
 	}
-	// CREATE DATABASE does not copy the template database's catalog ACL. Mirror
-	// migration 24's database-level boundary before opening the clone; schema,
-	// relation and routine ACLs are already part of the copied template.
+	// CREATE DATABASE does not copy the template's catalog ACL, so the
+	// database-level boundary is mirrored before opening the clone.
 	if err := s.admin.Exec(fmt.Sprintf(
 		"REVOKE ALL PRIVILEGES ON DATABASE %s FROM PUBLIC, %s, %s, %s",
 		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
@@ -215,8 +207,7 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 }
 
 // PostgresRoleDSN returns a connection string for a fixed application role in
-// db's isolated test database. It supports real-login tests in addition to the
-// faster SET ROLE helper below.
+// db's isolated test database, for real-login tests.
 func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 	t.Helper()
 
@@ -240,9 +231,8 @@ func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 }
 
 // WithPostgresRole pins one physical test-superuser connection to db's cloned
-// database, assumes a known restricted application role for the duration of
-// run, and resets it before returning. The sweep writer is deliberately a
-// NOLOGIN role, matching production before its dedicated worker is enabled.
+// database, assumes a restricted application role for run, and resets it
+// after. The sweep writer is a NOLOGIN role, matching production.
 func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)) {
 	t.Helper()
 
@@ -294,9 +284,8 @@ func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)
 		if currentUser != role {
 			return fmt.Errorf("current postgres role is %q, want %q", currentUser, role)
 		}
-		// Give the callback its own GORM statement chain. Permission-denial
-		// assertions intentionally produce errors; they must not poison the
-		// pinned connection handle needed by the deferred RESET ROLE.
+		// The callback gets its own statement chain: permission-denial errors
+		// must not poison the pinned handle the deferred RESET ROLE needs.
 		run(roleDB.Session(&gorm.Session{NewDB: true}))
 		return nil
 	})

@@ -1,9 +1,7 @@
-// Package core holds the generic wallet-manager shared by the account-model
-// chains (Tron, Solana, XRPL, and any future chain that fits the HD-wallet
-// shape). Each chain instantiates Manager[W, A] with its concrete wallet type W
-// and address type A and supplies a Driver with the handful of chain-specific
-// operations; everything else — init-once state, atomic index allocation, the
-// concurrency-safe metaID read — lives here, once.
+// Package core holds the generic wallet manager shared by the account-model
+// chains. Each chain instantiates Manager[W, A] with a Driver of chain-specific
+// operations; init-once state, atomic index allocation and the
+// concurrency-safe metaID read live here.
 package core
 
 import (
@@ -28,11 +26,9 @@ type Driver[W any, A any] struct {
 	// DerivationPath returns the full BIP-style path string recorded for the
 	// wallet at the given address index.
 	DerivationPath func(index uint32) string
-	// Derive builds the chain wallet for the given address index (the former
-	// per-chain createWalletWithIndex).
+	// Derive builds the chain wallet for the given address index.
 	Derive func(index uint32) (W, error)
-	// AddressOf returns a wallet's canonical address string (used for DB lookups
-	// and the main-wallet comparison); == wallet.GetAddress().String().
+	// AddressOf returns a wallet's canonical address string.
 	AddressOf func(W) string
 	// ParseAddress parses a stored address string into the chain address type.
 	ParseAddress func(string) (A, error)
@@ -76,13 +72,11 @@ func (m *Manager[W, A]) Init() error {
 }
 
 // CreateWalletWithID creates or recovers a wallet using a caller-reserved
-// durable identity. Deposit-wallet allocation reserves its command ID before
-// doing key derivation; reusing that ID here closes the crash window between
-// inserting the legacy wallet row and attaching it to the public resource.
-//
-// A retry never allocates a new address when the reserved row already exists.
-// Recovery fails closed if the ID belongs to another manager or if the stored
-// derivation data no longer reproduces the stored address.
+// durable identity, closing the crash window between inserting the wallet row
+// and attaching it to the public resource. A retry never allocates a new
+// address when the reserved row exists; recovery fails closed if the ID
+// belongs to another manager or the stored derivation no longer reproduces
+// the address.
 func (m *Manager[W, A]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, error) {
 	var zero W
 	if ctx == nil {
@@ -127,9 +121,8 @@ func (m *Manager[W, A]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W
 		MetaID:         metaID,
 	}
 	if err := m.d.Repos.Wallet.CreateWallet(ctx, record); err != nil {
-		// Another lease holder may have won the same reserved-ID race after
-		// this worker allocated an index. The resulting index gap is harmless;
-		// recovering the winner prevents a second wallet for the command.
+		// Another lease holder may have won the reserved-ID race after this
+		// worker allocated an index; the gap is harmless, a second wallet is not.
 		existing, recoveryErr := m.d.Repos.Wallet.GetWalletByID(ctx, id)
 		if recoveryErr == nil {
 			return m.recoverReservedWallet(existing, metaID)
@@ -158,8 +151,7 @@ func (m *Manager[W, A]) recoverReservedWallet(record *models.Wallet, metaID uuid
 }
 
 // metaID returns the wallet meta id under a read lock, or an error if Init has
-// not completed. Reading initialized and walletsMetaId together under the lock
-// is what makes the manager safe to use concurrently with Init.
+// not completed; reading both fields under the lock is what makes Init concurrency-safe.
 func (m *Manager[W, A]) metaID() (uuid.UUID, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -175,14 +167,10 @@ func (m *Manager[W, A]) GetMainWallet() (W, error) {
 	return m.d.Derive(0)
 }
 
-// MainDerivationPath is the BIP path index 0 was derived at.
-//
-// It exists so custody provisioning can record the path ALONGSIDE the address
-// it produced, rather than a caller reconstructing the path from a coin type
-// and hoping the two agree. chain_signer_bindings is immutable by trigger, so a
-// path recorded there that does not actually produce the recorded address is a
-// permanent lie about where this deployment's funds live — and the only fix is
-// a new blockchain UUID.
+// MainDerivationPath is the BIP path index 0 was derived at, recorded alongside
+// the address it produced. chain_signer_bindings is immutable, so a path that
+// does not produce the recorded address is a permanent misstatement fixable
+// only by a new blockchain UUID.
 func (m *Manager[W, A]) MainDerivationPath() string {
 	return m.d.DerivationPath(0)
 }

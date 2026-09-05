@@ -11,29 +11,23 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrCaseNotAwaitingOperator reports that the case is not in
-// operator_attention. Automation still owns a pending, retrying or running
-// case; taking it away mid-flight is how two writers end up disagreeing about
-// an outbound transaction.
+// ErrCaseNotAwaitingOperator reports a case automation still owns; taking it
+// away mid-flight is how two writers disagree about an outbound transaction.
 var ErrCaseNotAwaitingOperator = errors.New("reconciliation case is not awaiting an operator")
 
-// ErrCaseResolvedDifferently reports that the case is already terminal with a
-// different conclusion than the one being asked for. It is a refusal rather
-// than a silent success: a second operator reaching a different verdict must
-// find that out, not overwrite it — the row is immutable once terminal anyway.
+// ErrCaseResolvedDifferently reports a case already terminal with another
+// conclusion; a second operator's verdict must not overwrite the first.
 var ErrCaseResolvedDifferently = errors.New("reconciliation case was already resolved differently")
 
-// Resolutions an operator may record. The database allows
-// operator_attention -> resolved | cancelled and nothing else; this is the same
-// set, named where the CLI can validate it before touching a row.
+// Resolutions an operator may record: the database allows
+// operator_attention -> resolved | cancelled and nothing else.
 const (
 	CaseResolved  = "resolved"
 	CaseCancelled = "cancelled"
 )
 
 // ResolveCaseRequest closes one reconciliation case. Every field is mandatory:
-// the audit row is the only durable record of a human's conclusion about an
-// ambiguous outbound transaction.
+// the audit row is the only durable record of the human's conclusion.
 type ResolveCaseRequest struct {
 	CaseID uuid.UUID
 	// Outcome is CaseResolved when the operator established what happened on
@@ -46,9 +40,8 @@ type ResolveCaseRequest struct {
 	Reason   string
 }
 
-// ResolveCaseResult describes the case as it was found and as it was left, so
-// the CLI can print the attention state the operator just closed rather than a
-// bare "ok".
+// ResolveCaseResult describes the case as found and as left, so the CLI can
+// print the state the operator closed rather than a bare "ok".
 type ResolveCaseResult struct {
 	CaseID          uuid.UUID
 	ProjectID       uuid.UUID
@@ -59,33 +52,17 @@ type ResolveCaseResult struct {
 	AttentionReason string
 	AttentionSince  time.Time
 	AuditEventID    uuid.UUID
-	// AlreadyResolved reports that this exact resolution was already recorded.
-	// Re-running the command is then a no-op that prints the original evidence,
-	// so an operator who lost the output — or a runbook step that got repeated —
-	// does not have to guess whether it took effect.
+	// AlreadyResolved reports that this exact resolution was already recorded;
+	// re-running the command prints the original evidence.
 	AlreadyResolved bool
 }
 
-// ResolveCase closes a reconciliation case that automation escalated to a human.
-//
-// A case reaches operator_attention when the outbound worker exhausted its
-// attempts, or found evidence it cannot interpret, and stopped rather than
-// guess about a signed transaction. From there the database allows exactly two
-// transitions, resolved and cancelled, and migration 8's identity guard refuses
-// both unless resolution_audit_event_id points at an audit row belonging to the
-// same project:
-//
-//	'operator reconciliation resolution requires an audit event'
-//
-// So the table has required this action since migration 8 and had no
-// implementation: a case escalated to a human was visible in the console and
-// could not be closed by anybody, forever. That is what this fixes.
-//
-// What it deliberately does NOT do is move money. Closing the case records a
-// human's conclusion about an ambiguous broadcast; the withdrawal's own status,
-// its reservation and its postings stay owned by the outbound lane, which
-// settles them from canonical evidence. An operator action that could also
-// re-post a withdrawal would be a second writer on the money path.
+// ResolveCase closes a reconciliation case that automation escalated to a
+// human. The database allows exactly two transitions from operator_attention,
+// resolved and cancelled, and refuses both unless resolution_audit_event_id
+// points at an audit row of the same project. It does not move money: the
+// withdrawal's status, reservation and postings stay owned by the outbound
+// lane, which settles them from canonical evidence.
 func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (ResolveCaseResult, error) {
 	var result ResolveCaseResult
 	if db == nil || ctx == nil {
@@ -125,8 +102,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			ResolvedAt           *time.Time `gorm:"column:resolved_at"`
 		}
 		// Locked for the whole transaction so the audit row describes the state
-		// that was actually replaced, and so a worker cannot reclaim the case
-		// between the read and the write.
+		// replaced and a worker cannot reclaim the case between read and write.
 		found := tx.Raw(`
 			SELECT id, project_id, blockchain_id, withdrawal_id,
 			       signed_transaction_intent_id, generation, status, reason_code,
@@ -204,9 +180,8 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			return err
 		}
 
-		// Same transaction as the audit row, and fenced on the status it was read
-		// at: evidence that can be lost while the effect survives is not evidence,
-		// and a worker that reclaimed the case in between must lose this write.
+		// Same transaction as the audit row, fenced on the status it was read at:
+		// a worker that reclaimed the case in between must lose this write.
 		resolved := tx.Exec(`
 			UPDATE outbound_reconciliation_cases
 			   SET status = ?,

@@ -13,25 +13,15 @@ import (
 )
 
 // slogLogger routes GORM's logging through the process logger. GORM's default
-// logger gets three things wrong for a payment gateway, each pinned by
-// TestConnectLoggerNeverPrintsBoundParameters:
-//
-//   - it prints to stdout, outside the configured sink and without a level;
-//   - it treats a First()/Take() miss as an error, which the seed's
-//     get-then-insert turns into ~30 ERROR lines on every boot;
-//   - it interpolates bound parameters into the logged SQL, so a failing
-//     outbound statement writes tx hashes and addresses into log aggregation.
-//
-// The knobs are GORM's own logger.Config so each means what its documentation
-// says; ParameterizedQueries takes effect through ParamsFilter, which GORM
-// consults before rendering a statement for the log.
+// prints to stdout without a level, treats a First()/Take() miss as an error,
+// and interpolates bound parameters into the logged SQL, so a failing outbound
+// statement would write tx hashes and addresses into log aggregation.
+// ParameterizedQueries takes effect through ParamsFilter.
 type slogLogger struct {
 	gormlogger.Config
 }
 
-// Logger is the GORM logger every connection in this process installs: Connect
-// for the runtime, testutil for test handles (at Error, so nothing but a
-// refused statement prints there).
+// Logger is the GORM logger every connection in this process installs.
 func Logger() gormlogger.Interface {
 	return slogLogger{Config: gormlogger.Config{
 		SlowThreshold:             200 * time.Millisecond,

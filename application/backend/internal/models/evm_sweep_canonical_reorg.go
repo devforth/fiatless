@@ -6,9 +6,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// Models for migration 30 (EVM sweep canonical reorg safety). A case is the
-// durable overlay that keeps a settled sweep leg fenced after a reorg took its
-// transaction off the chain, until the exact same transaction reappears.
+// EVM sweep canonical reorg safety. A case is the durable overlay that keeps a
+// settled sweep leg fenced after a reorg took its transaction off the chain,
+// until the exact same transaction reappears.
 
 type EVMSweepCanonicalReorgStatus string
 

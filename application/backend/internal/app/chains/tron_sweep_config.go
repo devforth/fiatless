@@ -11,19 +11,14 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// tronSweepProviderID labels every observation, quote and broadcast this lane
-// records. It is distinct from the withdrawal lane's "tron-grpc" so an audit
-// can tell which lane produced a row even though both talk to the same node
-// through the same client.
+// tronSweepProviderID labels this lane's rows; distinct from the withdrawal
+// lane's "tron-grpc" so an audit can tell which lane wrote one.
 const tronSweepProviderID = "tron-sweep-grpc"
 
-// tronSweepPolicyConfig is the per-asset policy entry for TRON_SWEEP_POLICIES_JSON.
-//
-// It deliberately has no namespace or reference field. Both are supplied by the
-// chain from its own process mode, because they are facts about the deployment
-// rather than choices: an operator who typed the Nile reference into a mainnet
-// deployment would produce a policy that silently matches nothing, and a sweep
-// lane that matches no policy does not fail -- it just never claims a session.
+// tronSweepPolicyConfig is the per-asset entry of TRON_SWEEP_POLICIES_JSON. It
+// has no namespace or reference: both follow from the process mode, and a
+// mistyped reference would produce a policy that matches nothing, and a lane
+// matching no policy never claims a session.
 type tronSweepPolicyConfig struct {
 	AssetKey             string                   `json:"asset_key"`
 	MinimumSweepAmount   string                   `json:"minimum_sweep_amount"`
@@ -33,13 +28,9 @@ type tronSweepPolicyConfig struct {
 	ProviderQuoteMaxAge  evmSweepDurationOverride `json:"provider_quote_max_age"`
 }
 
-// resolveTronSweepPolicies validates the Tron sweep configuration and returns the
-// policy set, plus whether sweeping is actually on.
-//
-// The freshness defaults are the evmsweep constants: they bound how stale a
-// balance observation and a fee quote may be when a plan commits, which is
-// about how long this deployment's own pipeline takes, not about the chain.
-// NewPolicySet validates every policy, overrides included, against the bounds.
+// resolveTronSweepPolicies validates the Tron sweep configuration and returns
+// the policy set plus whether sweeping is on. NewPolicySet validates every
+// policy, overrides included, against the evmsweep freshness bounds.
 func resolveTronSweepPolicies(
 	config evmsweep.TronSweepTaskConfig,
 	policiesJSON string,
@@ -50,8 +41,7 @@ func resolveTronSweepPolicies(
 		return evmsweep.PolicySet{}, false, err
 	}
 	if !config.Enabled {
-		// A policy present with the switch off is a configuration mistake worth
-		// naming: the operator believes sweeping is configured and it is not.
+		// A policy present with the switch off is a configuration mistake worth naming.
 		if len(entries) != 0 {
 			return evmsweep.PolicySet{}, false, errors.New(
 				"Tron sweep policies require TRON_SWEEP_ENABLED=true",
@@ -75,10 +65,8 @@ func resolveTronSweepPolicies(
 			return evmsweep.PolicySet{}, false, err
 		}
 		policy := evmsweep.AssetPolicy{
-			// Namespace and Reference identify the network; ChainID stays zero,
-			// which is what the schema's chain-identity pairing requires off
-			// EIP-155. Setting it to anything would make the policy unmatchable
-			// and the lane silently idle.
+			// ChainID stays zero off EIP-155, as the schema's chain-identity pairing
+			// requires; anything else makes the policy unmatchable and the lane idle.
 			Namespace:            "tron",
 			Reference:            reference,
 			AssetKey:             entry.AssetKey,
@@ -119,12 +107,9 @@ func (entry tronSweepPolicyConfig) validateExplicitFreshness() error {
 	return nil
 }
 
-// parseTronSweepPolicies decodes strictly: unknown fields, duplicate members and
-// trailing data are all refused.
-//
-// Strictness is what makes a typo a startup failure instead of a silent default.
-// A misspelled "retain_amount" that decoded to the zero value would sweep an
-// address to nothing, and nothing about the resulting plan would look wrong.
+// parseTronSweepPolicies decodes strictly: unknown fields, duplicate members
+// and trailing data are refused, so a misspelled "retain_amount" is a startup
+// failure rather than a zero that sweeps an address to nothing.
 func parseTronSweepPolicies(raw string) ([]tronSweepPolicyConfig, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil

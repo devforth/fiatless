@@ -12,11 +12,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrHistoryNotFailed reports that the wallet's history is not in the failed
-// state. It is a refusal rather than a no-op success, for the same reason
-// ClearHalt refuses a checkpoint that is not halted: an operator resuming a
-// wallet they did not diagnose should learn that the failure they were told
-// about is not there.
+// ErrHistoryNotFailed reports that the wallet's history is not failed: an
+// operator resuming a wallet they did not diagnose should learn the failure is
+// not there.
 var ErrHistoryNotFailed = errors.New("wallet history is not in the failed state")
 
 // HistoryNetworkStatus is one network's history lane, counted.
@@ -27,11 +25,9 @@ type HistoryNetworkStatus struct {
 	Running      int64     `gorm:"column:running"`
 	Completed    int64     `gorm:"column:completed"`
 	Failed       int64     `gorm:"column:failed"`
-	// Retrying counts wallets whose stream is between attempts. It is read from
-	// the JOB rather than the wallet because the wallet has no such state: a
-	// retrying wallet reads as 'pending' or 'running' exactly like one that has
-	// never been touched, which is what made a lane stuck in a retry loop
-	// indistinguishable from a lane with nothing to do.
+	// Retrying counts wallets between attempts, read from the JOB because the
+	// wallet has no such state; a retry loop would otherwise look like a lane
+	// with nothing to do.
 	Retrying int64 `gorm:"column:retrying"`
 	// Dead counts streams that exhausted their attempt budget.
 	Dead int64 `gorm:"column:dead"`
@@ -53,15 +49,9 @@ type HistoryStatus struct {
 	Failures []HistoryFailure
 }
 
-// ReadHistoryStatus counts every history state and lists the wallets that need a
-// human.
-//
-// It exists because the failure mode of this lane is silence. A wallet whose
-// history never completes is not an error anywhere: no task looks unhealthy, no
-// log line repeats, and the only symptom is that the consolidation queries —
-// which require history_sync_status = 'completed' — quietly skip the address.
-// A deployment can therefore run a full sweep schedule, consolidate nothing, and
-// look entirely healthy.
+// ReadHistoryStatus counts every history state and lists the wallets that need
+// a human. The failure mode of this lane is silence: a wallet whose history
+// never completes is skipped by every consolidation query with no error anywhere.
 func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) {
 	var status HistoryStatus
 	if db == nil || ctx == nil {
@@ -128,27 +118,13 @@ type ResumeHistoryResult struct {
 	AuditEventID    uuid.UUID
 }
 
-// ResumeWalletHistory returns a failed wallet to the history queue.
-//
-// Failure is otherwise terminal, and terminal in the worst way: the wallet's own
-// row says 'failed', the worker's claim query selects only ('pending','running'),
-// and migration 8's trigger refuses every UPDATE to a terminal job with
-// `terminal history backfill jobs are immutable; create a new generation`. So
-// nothing in the running system can ever look at that address again, and no
-// consolidation ever will either. The lane had no supported way forward at all.
-//
-// This is the whole forward path, and it is deliberately the SMALLEST one: it
-// clears the wallet's failure state and nothing else. The running chain module's
-// enrollment pass then re-enqueues it through the same composed activation plan
-// that handles a brand new wallet — freezing a fresh boundary at the current
-// checkpoint and taking the next generation. Composing an activation plan here
-// would mean this CLI held a second, drifting copy of every chain's history
-// contract; leaving it to the service means an operator can only ever resume a
-// wallet on a chain whose lane is actually running.
-//
-// Re-importing the overlap between the old boundary and the new one is free:
-// canonical rows are keyed by chain identity, so the second import of a
-// transaction is recognised rather than duplicated.
+// ResumeWalletHistory returns a failed wallet to the history queue. Failure is
+// otherwise terminal: the claim query selects only pending/running and the
+// trigger refuses every UPDATE to a terminal job. This clears the wallet's
+// failure state and nothing else; the running chain module's enrollment pass
+// re-enqueues it through the same activation plan a new wallet gets, so the
+// CLI holds no second copy of any chain's history contract. Re-importing the
+// overlap is free: canonical rows are keyed by chain identity.
 func ResumeWalletHistory(
 	ctx context.Context, db *gorm.DB, request ResumeHistoryRequest,
 ) (ResumeHistoryResult, error) {
@@ -193,9 +169,8 @@ func ResumeWalletHistory(
 			return fmt.Errorf("%w: it is %s", ErrHistoryNotFailed, current.SyncStatus)
 		}
 
-		// Every failure column must clear together: migration 1's CHECK ties the
-		// status to exactly which of them are populated, so a partial reset is
-		// refused by the database rather than left half-repaired.
+		// Every failure column must clear together: the CHECK ties the status to
+		// which of them are populated, so a partial reset is refused.
 		updated := tx.Exec(`
 			UPDATE deposit_wallets
 			SET history_sync_status = 'pending',

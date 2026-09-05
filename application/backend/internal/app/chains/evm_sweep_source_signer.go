@@ -17,16 +17,15 @@ import (
 )
 
 const (
-	// evmSweepSignerKeyReferenceLabel is the first path component of the
-	// structured local:// key reference. The reference must satisfy
-	// evmsweep.NewResolvedSourceSigner's secret-free scheme://path grammar.
+	// evmSweepSignerKeyReferenceLabel is the first path component of the local://
+	// key reference, which must satisfy evmsweep.NewResolvedSourceSigner's
+	// secret-free grammar.
 	evmSweepSignerKeyReferenceLabel = "evm-deposit-wallet-v1"
-	// A treasury signing is attributed to the treasury, never to the deposit
-	// wallet whose item it serves. Reusing the deposit label would permanently
-	// record a treasury spend against a customer's wallet.
+	// A treasury signing is attributed to the treasury; reusing the deposit
+	// label would record a treasury spend against a customer's wallet.
 	evmSweepTreasuryKeyReferenceLabel = "evm-treasury-wallet-v1"
-	// evmSweepSignerKeyVersion is a single secret-free evidence component
-	// (no scheme, no separators) identifying the local derivation scheme.
+	// evmSweepSignerKeyVersion identifies the local derivation scheme: one
+	// secret-free component, no separators.
 	evmSweepSignerKeyVersion = "evm-address-v1"
 	firstHardenedBIP32Index  = uint32(1 << 31)
 )
@@ -53,10 +52,9 @@ func (registryEVMSweepSourceSignerResolver) MarshalJSON() ([]byte, error) {
 	return []byte(`{"type":"registryEVMSweepSourceSignerResolver","redacted":true}`), nil
 }
 
-// newRegistryEVMSweepSourceSignerResolver builds the local custody adapter
-// without composing an execution worker. The key generator independently
-// re-derives the exact frozen index; the registry manager then proves that the
-// same address remains in the admitted wallet namespace.
+// newRegistryEVMSweepSourceSignerResolver builds the local custody adapter. The
+// key generator re-derives the frozen index; the registry manager proves the
+// same address is still in the admitted wallet namespace.
 func newRegistryEVMSweepSourceSignerResolver(
 	manager registry.EVMWalletManager,
 	keyGenerator keywallet.KeyGenerator,

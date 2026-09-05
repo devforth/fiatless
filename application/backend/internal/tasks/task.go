@@ -13,12 +13,8 @@ import (
 )
 
 // RecurringLaneTag marks the scheduled jobs that are lanes: a recurring cycle
-// whose silence is an outage. /readyz reads it off the live scheduler to
-// separate them from one-shot per-wallet work, which is scheduled at runtime,
-// unbounded in number, and recovered by the recurring sync when it fails.
-//
-// Without the distinction, creating a wallet would put the replica out of
-// rotation for the duration of its backfill.
+// whose silence is an outage. /readyz uses it to ignore one-shot per-wallet
+// work, which would otherwise take the replica out of rotation per backfill.
 const RecurringLaneTag = "recurring-lane"
 
 type TaskFunc func(ctx context.Context) error
@@ -78,11 +74,8 @@ func runTask(ctx context.Context, task Task) {
 	logger := applog.L().With(slog.String("task", task.Name))
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
 	defer cancel()
-	// A panic is an outcome like any other, and the one an operator is least
-	// likely to have a log line for. Recording it here rather than in the body
-	// below means every exit from this function leaves the row terminal; a row
-	// left in 'running' means the process died, which is what /readyz reads it
-	// as.
+	// A panic is recorded here so every exit leaves the row terminal; a row
+	// left in 'running' means the process died, which is what /readyz reads.
 	defer func() {
 		if rec := recover(); rec != nil {
 			logger.Error("task panic recovered",
@@ -98,9 +91,8 @@ func runTask(ctx context.Context, task Task) {
 	if err := task.Do(ctx); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
-			// A cycle cut short by its own timeout or by shutdown is still a
-			// cycle that did not complete. Reporting it as success would hide a
-			// lane whose every run times out.
+			// A cycle cut short by timeout or shutdown did not complete;
+			// reporting success would hide a lane whose every run times out.
 			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
 			return
 		}

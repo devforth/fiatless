@@ -83,18 +83,7 @@ type EVMSweepERC20PlanLeg struct {
 func (EVMSweepERC20PlanLeg) TableName() string { return "evm_sweep_erc20_plan_legs" }
 
 // ReplayFence returns the EIP-155 chain id this row commits to, and whether it
-// carries one at all.
-//
-// The column became nullable in migration 34, and its `> 0` CHECK survived --
-// which means NULL is legal and ZERO IS NOT. assert_sweep_chain_identity_pairing
-// then requires the value to be present exactly when the network's runtime
-// namespace is eip155. So there are three states in the schema and only two are
-// reachable: a fence, or no fence. Zero is a write that will be refused.
-//
-// The two-value form is deliberate. A plain *int64 invites `*row.EIP155ChainID`,
-// which panics off EIP-155, and an `OrZero()` helper would invite comparing
-// against 0 -- the one value the schema forbids. Returning (value, ok) makes the
-// compiler force every caller to say which case it means.
+// carries one; see EVMSweepBalanceObservation.ReplayFence.
 func (row EVMSweepERC20Plan) ReplayFence() (int64, bool) {
 	if row.EIP155ChainID == nil {
 		return 0, false

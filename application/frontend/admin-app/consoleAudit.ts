@@ -1,26 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 /**
- * Immutable evidence of what a human did in the console.
- *
- * The console's mutations used to leave nothing behind. Chain configuration
- * went to the backend under a static service key, so the backend's own audit
- * row could only ever name the key; admin_users create/edit/delete went
- * straight to the table and named nobody at all. Either way the trail could
- * say WHAT changed and never WHO changed it.
- *
- * Every console mutation now writes one row here BEFORE it is applied, naming
- * the authenticated session's human. Before rather than after, deliberately:
- * these hooks are not in the mutation's transaction, so the only orderings
- * available are "evidence, then maybe no change" and "change, then maybe no
- * evidence". The first is the safe one — an over-recorded attempt is a
- * question an operator can answer, an unrecorded change is not.
- *
- * `audit_events` is append-only in the database -- a migration 8 trigger on the
- * migration 7 table -- and a second trigger,
- * `enforce_console_audit_namespace`, restricts what this identity may insert,
- * so a row written here cannot later be edited away, and the console cannot
- * forge evidence for a worker or for an action outside its own namespace.
+ * Immutable evidence of what a human did in the console. Every console
+ * mutation writes one row here BEFORE it is applied, naming the authenticated
+ * session's human: these hooks are not in the mutation's transaction, and an
+ * over-recorded attempt is a question an operator can answer while an
+ * unrecorded change is not. `audit_events` is append-only in the database, and
+ * `enforce_console_audit_namespace` restricts what this identity may insert.
  */
 
 /** Every action written from here starts with this. The database enforces it:
@@ -44,9 +30,7 @@ export interface ConsoleAuditEntry {
 }
 
 /**
- * Key names whose values never belong in an audit row. The console has already
- * shipped one plaintext-credential leak (into stdout, via a logged update
- * object); an audit table is a worse place for the same mistake, because it is
+ * Key names whose values never belong in an audit row: the table is
  * append-only and readable by every console user.
  */
 const SECRET_KEY_PATTERN = /pass|secret|token|hash|credential/i;
@@ -63,12 +47,9 @@ export function redactSecrets(
 }
 
 /**
- * The human's stable identity, or a refusal.
- *
- * There is no fallback to "system", to the service key, or to the empty
- * string. An action nobody can be named for is an action this console does not
- * perform: writing an unattributed row would restore exactly the property this
- * whole file exists to remove.
+ * The human's stable identity, or a refusal: there is no fallback to "system"
+ * or the service key, because an unattributed row would restore the property
+ * this file exists to remove.
  */
 export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
   const email = adminUser?.dbUser?.email;
@@ -79,13 +60,9 @@ export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
 }
 
 /**
- * Builds the row. Exported so the tests can assert its exact shape without a
- * database, and so the shape is defined in one place rather than at each call.
- *
- * `occurred_at` is absent on purpose. `enforce_console_audit_namespace` stamps
- * it from clock_timestamp() for this identity, so the recorded time is the
- * database's and an admin container with a skewed clock cannot reorder the
- * trail.
+ * Builds the row; exported so tests can assert its shape without a database.
+ * `occurred_at` is absent: `enforce_console_audit_namespace` stamps it from
+ * clock_timestamp(), so a skewed admin clock cannot reorder the trail.
  */
 export function buildConsoleAuditRow(
   entry: ConsoleAuditEntry,
@@ -93,9 +70,8 @@ export function buildConsoleAuditRow(
 ): Record<string, unknown> {
   const action = entry.action.trim();
   if (action === "") throw new Error("A console audit row requires an action.");
-  // `String(undefined)` is "undefined", which is not empty — so an absent id
-  // has to be rejected by identity, not by trimming. Evidence that points at a
-  // target nobody can look up is the same as no evidence.
+  // `String(undefined)` is "undefined", not empty, so an absent id is rejected
+  // by identity rather than by trimming.
   if (
     entry.targetType.trim() === "" ||
     entry.targetId === undefined ||
@@ -136,9 +112,8 @@ export async function recordConsoleAudit(
 }
 
 /**
- * Wraps a mutation hook so it refuses when the evidence cannot be written.
- * Returns AdminForth's `{ ok, error }` shape, so a failed audit write shows the
- * operator why the change did not happen instead of failing silently.
+ * Refuses a mutation when the evidence cannot be written, in AdminForth's
+ * `{ ok, error }` shape so the operator sees why the change did not happen.
  */
 export async function guardWithAudit(
   events: ConsoleAuditSink,

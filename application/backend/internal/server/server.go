@@ -27,12 +27,9 @@ func New(a *app.App) *Server {
 		http: &http.Server{
 			Addr:    ":" + a.Config.Port,
 			Handler: NewRouter(a),
-			// DoS hardening: bound how long a client may take to send headers/request
-			// and how long idle keep-alive connections live, and cap header size.
-			// WriteTimeout is intentionally left unset: a withdrawal makes several
-			// sequential RPC round-trips and may legitimately take tens of seconds,
-			// and cutting the response mid-flight (after a broadcast) is worse than a
-			// held connection. Body size is bounded by the limitBody middleware.
+			// WriteTimeout is left unset: a withdrawal makes several sequential
+			// RPC round-trips, and cutting the response after a broadcast is
+			// worse than a held connection. Body size is bounded by limitBody.
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       120 * time.Second,
@@ -41,10 +38,8 @@ func New(a *app.App) *Server {
 	}
 }
 
-// Run serves until ctx is cancelled (e.g. on SIGINT/SIGTERM) or the server
-// fails to start, then gracefully drains in-flight requests. It returns a
-// non-nil error only on a fatal serve/shutdown failure; a clean shutdown
-// returns nil.
+// Run serves until ctx is cancelled or the server fails to start, then drains
+// in-flight requests; a clean shutdown returns nil.
 func (s *Server) Run(ctx context.Context) error {
 	serveErr := make(chan error, 1)
 	go func() {

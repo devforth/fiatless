@@ -10,11 +10,8 @@ import { ADMIN_ROLES, allowedFor } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 
 /**
- * Who holds an account here is itself privileged information, so the identity
- * table is not part of the read model every console user gets: only
- * security_admin lists, shows, creates, edits or deletes it. roles.ts holds the
- * whole matrix and why it separates identity administration from network
- * operations.
+ * Who holds an account is itself privileged, so only security_admin lists,
+ * shows, creates, edits or deletes this table; roles.ts holds the matrix.
  */
 const identityAdministration = allowedFor("admin_users.read");
 
@@ -61,7 +58,6 @@ export default {
       isUnique: true,
       type: AdminForthDataTypes.STRING,
       validation: [
-        // you can also use AdminForth.Utils.EMAIL_VALIDATOR which is alias to this object
         {
           regExp: "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
           message: "Email is not valid, must be in format example@test.com",
@@ -78,9 +74,8 @@ export default {
       fillOnCreate: ({ initialRecord, adminUser }) => new Date().toISOString(),
     },
     {
-      // The three roles. The database holds the same closed set in the
-      // `ck_admin_users_role` CHECK constraint, so a role this list does not
-      // offer cannot be stored by anything that bypasses the form either.
+      // The database holds the same closed set in the `ck_admin_users_role`
+      // CHECK, so a role this list does not offer cannot be stored either.
       name: "role",
       type: AdminForthDataTypes.STRING,
       enum: ADMIN_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] })),
@@ -92,7 +87,6 @@ export default {
       editingNote: { edit: "Leave empty to keep password unchanged" },
       type: AdminForthDataTypes.STRING,
       showIn: {
-        // to show field only on create and edit pages
         show: false,
         list: false,
         filter: false,
@@ -101,7 +95,6 @@ export default {
 
       minLength: 8,
       validation: [
-        // request to have at least 1 digit, 1 upper case, 1 lower case
         AdminForth.Utils.PASSWORD_VALIDATORS.UP_LOW_NUM,
       ],
     },
@@ -125,15 +118,12 @@ export default {
         resource: AdminForthResource;
         adminforth: IAdminForth;
       }) => {
-        // The id column is filled by fillOnCreate, which the connector runs
-        // AFTER this hook — so record.id is undefined here and the evidence
-        // would name target "undefined". Claim the id now; fillOnCreate only
-        // fills a value that is still undefined, so the row keeps this one and
-        // the audit trail joins to the account it created.
+        // fillOnCreate runs AFTER this hook, so record.id would be undefined
+        // and the evidence would name target "undefined". Claim the id now;
+        // fillOnCreate only fills a value that is still undefined.
         record.id = record.id ?? randomUUID();
 
-        // Evidence first: a console account nobody can be named for is exactly
-        // the account an attacker would want to create.
+        // Evidence first: an unattributed console account is what an attacker wants.
         const recorded = await guardWithAudit(auditSink(adminforth), {
           adminUser,
           action: "admin_users.create",

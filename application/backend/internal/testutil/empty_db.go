@@ -8,14 +8,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// NewEmptyPostgresDB returns a fresh, isolated database with NO migrations
-// applied, owned and connected as fiatless_schema_owner.
-//
-// NewPostgresDB clones the pre-migrated template, which is the right thing for
-// every test that wants today's schema. A test that has to build some OTHER
-// migration stream — a pinned historical one, for instance — cannot start from
-// that clone, because the template already ran today's files. This is that
-// starting point. The database is dropped via t.Cleanup.
+// NewEmptyPostgresDB returns a fresh database with no migrations applied,
+// connected as fiatless_schema_owner, for tests that build another migration
+// stream. Dropped via t.Cleanup.
 func NewEmptyPostgresDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
@@ -32,8 +27,8 @@ func NewEmptyPostgresDB(t *testing.T) *gorm.DB {
 	)).Error; err != nil {
 		t.Fatalf("create empty test db %s: %v", name, err)
 	}
-	// Same database-level boundary NewPostgresDB installs: migration 24 owns the
-	// in-schema half, but CREATE DATABASE privileges are not schema objects.
+	// Same database-level boundary NewPostgresDB installs; CREATE DATABASE
+	// privileges are not schema objects.
 	if err := s.admin.Exec(fmt.Sprintf(
 		"REVOKE ALL PRIVILEGES ON DATABASE %s FROM PUBLIC, %s, %s, %s",
 		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
@@ -54,9 +49,8 @@ func NewEmptyPostgresDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("connect empty test db %s: %v", name, err)
 	}
-	// StartSharedPostgres does the same for the template. Without it the public
-	// schema stays owned by pg_database_owner and migration 24's REVOKE/GRANT
-	// statements do not describe the same object graph a real deployment has.
+	// As for the template: otherwise public stays owned by pg_database_owner and
+	// the REVOKE/GRANT statements describe a different object graph.
 	if err := db.Exec("ALTER SCHEMA public OWNER TO " + PostgresSchemaOwner).Error; err != nil {
 		t.Fatalf("assign empty test db %s public schema owner: %v", name, err)
 	}
@@ -71,8 +65,6 @@ func NewEmptyPostgresDB(t *testing.T) *gorm.DB {
 }
 
 // MigrationsDir returns the absolute path of the backend migrations directory.
-// Tests that read migration files directly (checksum manifests, pinned
-// historical replays) need it; applyMigrations already has it internally.
 func MigrationsDir(t *testing.T) string {
 	t.Helper()
 

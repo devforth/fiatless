@@ -12,9 +12,9 @@ import (
 )
 
 // WebhookDeliveryRecord is the merchant-visible evidence of one attempt series
-// for one event at one endpoint. It deliberately carries no response body and
-// no signing material: the endpoint's reply is reduced to a status code and a
-// bounded safe code before it is ever stored (migration 29).
+// for one event at one endpoint. It carries no response body and no signing
+// material: the endpoint's reply is reduced to a status code and a bounded
+// safe code before it is stored.
 type WebhookDeliveryRecord struct {
 	ID                     uuid.UUID  `gorm:"column:id"`
 	EndpointID             uuid.UUID  `gorm:"column:endpoint_id"`
@@ -72,9 +72,8 @@ func validWebhookDeliveryStatus(value string) bool {
 	}
 }
 
-// ListWebhookDeliveries is the authenticated delivery and dead-letter view.
-// Without it an integrator that missed an event has no way to tell "never
-// dispatched" from "dispatched and the endpoint refused it twelve times".
+// ListWebhookDeliveries is the authenticated delivery and dead-letter view:
+// "never dispatched" versus "dispatched and refused twelve times".
 func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -116,18 +115,11 @@ func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 	return records, nil
 }
 
-// ReplayWebhookDelivery re-dispatches a dead-lettered delivery as a NEW row at
-// the next replay generation, leaving the failure it came from untouched.
-//
-// It is idempotent by construction rather than by convention: the replay's
-// identity is (event, endpoint, source generation + 1), so calling it twice
-// resolves to the same row the first call created and the second call inserts
-// nothing. The returned flag says whether this call was the one that created
-// it, so a caller can tell a fresh replay from a repeat.
-//
-// A delivery that already succeeded is refused, and so is a chain whose replay
-// already succeeded: replaying generation 0 after generation 1 was delivered
-// conflicts with generation 1 and re-dispatches nothing.
+// ReplayWebhookDelivery re-dispatches a dead-lettered delivery as a new row at
+// the next replay generation, leaving the failure untouched. Idempotent by
+// construction: the replay's identity is (event, endpoint, source generation
+// + 1), so a second call resolves to the first call's row; the flag says which
+// call created it. A delivery, or a chain, that already succeeded is refused.
 func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 	ctx context.Context,
 	projectID uuid.UUID,

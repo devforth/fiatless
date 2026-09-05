@@ -28,9 +28,9 @@ func RespondWithJSON(w http.ResponseWriter, code int, payload any) error {
 	return err // write failure is log-only; status already sent
 }
 
-// RespondWithError writes the shared error body: a safe message plus the request
-// ID for correlation. The encode error is intentionally ignored — there is
-// nothing useful left to do once an error response itself fails to serialize.
+// RespondWithError writes the shared error body: a safe message plus the
+// request ID. The encode error is ignored: nothing useful is left to do once
+// an error response itself fails to serialize.
 func RespondWithError(w http.ResponseWriter, code int, message, requestID string) {
 	_ = RespondWithJSON(w, code, map[string]string{
 		"error":      message,

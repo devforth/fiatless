@@ -16,21 +16,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// Endpoint management is deliberately not idempotency-keyed. The registration
-// response carries the derived signing secret, and a stored idempotency
-// response would put that secret at rest — defeating the derive-never-store
-// design. (project_id, url) is unique instead, so re-registering the same
-// destination returns the same endpoint rather than creating a second one.
+// Endpoint management is not idempotency-keyed: the registration response
+// carries the derived signing secret, and a stored idempotency response would
+// put it at rest. (project_id, url) is unique instead.
 
-// maxWebhookEndpointsPerProject is only the wording of the error this package
-// returns. Migration 77 owns the quota: it takes a per-project transaction
-// advisory lock and counts inside the INSERT, so two concurrent registrations
-// at the limit can no longer both pass. Counting here first would be a
-// duplicate of that check and would still be raceable, so this package does
-// not count at all.
+// maxWebhookEndpointsPerProject is only the wording of the error; the quota
+// trigger owns the count under a per-project advisory lock, so counting here
+// would be a raceable duplicate.
 const maxWebhookEndpointsPerProject = 20
 
-// pgProgramLimitExceeded is the SQLSTATE migration 77's quota trigger raises.
+// pgProgramLimitExceeded is the SQLSTATE the quota trigger raises.
 const pgProgramLimitExceeded = "54000"
 
 // The stored reason code is a bounded operator vocabulary, never free text: it
@@ -64,9 +59,8 @@ type WebhookEndpointListQuery struct {
 }
 
 // RegisterWebhookEndpoint returns the endpoint and whether this call created
-// it. Re-registering an existing URL returns the stored row unchanged, so an
-// integrator that retries a timed-out registration recovers its secret instead
-// of accumulating duplicate destinations.
+// it; re-registering an existing URL returns the stored row, so a retried
+// registration recovers its secret.
 func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	ctx context.Context,
 	projectID uuid.UUID,
@@ -296,10 +290,9 @@ func loadWebhookEndpointByURL(tx *gorm.DB, projectID uuid.UUID, endpointURL stri
 	return &records[0], nil
 }
 
-// normalizeWebhookURL enforces the transport the signature scheme assumes.
-// Delivery itself is additionally guarded by an SSRF-restricted transport; this
-// check exists so an unusable endpoint is refused at registration rather than
-// failing silently for every future event.
+// normalizeWebhookURL enforces the transport the signature scheme assumes, so
+// an unusable endpoint is refused at registration; delivery is additionally
+// SSRF-restricted.
 func normalizeWebhookURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 {
