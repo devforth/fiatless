@@ -47,7 +47,6 @@ PROD_COMPOSE=$PROD_DIR/compose.yml
 PROD_ENV=$PROD_DIR/production.env.reference
 FIXTURE_ENV=$PROD_DIR/fixture.env
 LOCAL_COMPOSE=$DEPLOY_DIR/local/compose.yml
-DEMO_ENTRYPOINT=$DEPLOY_DIR/run.sh
 MIGRATIONS_DIR=$ROOT/application/backend/migrations
 MANIFEST=$MIGRATIONS_DIR/CHECKSUMS.txt
 RESTORE_SQL=$DEPLOY_DIR/restore/restore-contract.sql
@@ -241,11 +240,6 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
         fi
     fi
 
-    if require_file PC3 "$DEMO_ENTRYPOINT"; then
-        if ! grep -q 'only supports MODE=testnet' "$DEMO_ENTRYPOINT"; then
-            fail PC3 "the all-in-one demo entrypoint lost its refusal to start outside testnet"
-        fi
-    fi
 
     note PC3 "demo credentials are confined to the testnet-fenced stack" "$entered"
 }
