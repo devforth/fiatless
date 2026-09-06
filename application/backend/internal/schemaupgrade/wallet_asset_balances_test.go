@@ -3,6 +3,8 @@ package schemaupgrade
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,11 +15,12 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// balanceFixture is one provisioned network plus the rows migration 11's view
-// reads. Effects are written with a NULL wallet_id ON PURPOSE: that is the shape
-// the treasury's own effects have, and it is why the view matches on address. A
-// view rewritten to join chain_effects.wallet_id would report every wallet here
-// as empty, and these tests would go red instead of the console going blank.
+// balanceFixture is one provisioned network plus the rows migrations 11 and 12's
+// views read. Effects are written with a NULL wallet_id ON PURPOSE: that is the
+// shape the treasury's own effects have, and it is why the views match on
+// address. A view rewritten to join chain_effects.wallet_id would report every
+// wallet here as empty, and these tests would go red instead of the console
+// going blank.
 type balanceFixture struct {
 	db            *gorm.DB
 	blockchainID  uuid.UUID
@@ -34,6 +37,15 @@ type balanceFixture struct {
 // representable at all: ck_chain_transactions_confirmation_state demands
 // 0 < current < required for that state, which one confirmation cannot satisfy.
 const requiredConfirmations = 2
+
+// balanceViewBlockTime is the block time every seeded event carries, offset by
+// the fixture's sequence so no two events share one. It is deliberately months
+// in the past while confirmed_at is now(): that is the owner's live data, where
+// 178 transactions from 2026-03-26 were all stamped confirmed inside one
+// two-minute window on 2026-09-02 as the confirmation worker caught up. A view
+// reading confirmed_at answers with today; one reading event_time answers with
+// the block. Nothing else in this fixture can tell those two apart.
+const balanceViewBlockTime = "2026-03-26 06:27:15+00"
 
 func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string) *balanceFixture {
 	t.Helper()
@@ -85,14 +97,26 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 	return f
 }
 
-// effect writes one chain_transaction, one chain_event and one chain_effect,
-// then returns. The confirmation snapshot columns are derived from txState
-// because ck_chain_transactions_calculation_shape,
+// seededEffect is what effect() hands back: the transaction and event it wrote,
+// so a caller can hang a second effect on the same transaction, plus the block
+// time as POSTGRES rendered it. The time is read back rather than formatted in
+// Go because the assertion compares it to another value the same session
+// rendered, and a Go-side format string would be asserting the test's own
+// timezone handling instead of the view's.
+type seededEffect struct {
+	transactionID uuid.UUID
+	eventID       uuid.UUID
+	blockTime     string
+}
+
+// effect writes one chain_transaction, one chain_event and one chain_effect. The
+// confirmation snapshot columns are derived from txState because
+// ck_chain_transactions_calculation_shape,
 // ck_chain_transactions_confirmation_state and
 // ck_chain_transactions_state_timestamps each pin a different part of it.
 func (f *balanceFixture) effect(
 	t *testing.T, txState, eventStatus, finality, kind, address, amount string,
-) {
+) seededEffect {
 	t.Helper()
 
 	var current, remaining, progress int64
@@ -117,7 +141,7 @@ func (f *balanceFixture) effect(
 
 	f.seq++
 	key := fmt.Sprintf("bvc:%d", f.seq)
-	txID, eventID := uuid.New(), uuid.New()
+	seeded := seededEffect{transactionID: uuid.New(), eventID: uuid.New()}
 	mustExec(t, f.db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
@@ -127,40 +151,69 @@ func (f *balanceFixture) effect(
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale
 		) VALUES (?, ?, ?, %s, ?, ?, ?, 'count', %d, ?, ?, ?, %s, %s, %s, now(), false)`,
 		inclusion, requiredConfirmations, required, confirmedAt, revertedAt),
-		txID, f.blockchainID, "0x"+strings.Repeat("a", 55)+key[4:], txState,
+		seeded.transactionID, f.blockchainID,
+		fmt.Sprintf("0x%s%02d", strings.Repeat("a", 62), f.seq), txState,
 		f.policyID, f.policyVersion, current, remaining, progress)
 
-	mustExec(t, f.db, `
+	// Each event's block time is the shared base plus its sequence, so the rows
+	// are strictly ordered and the LAST one seeded is the latest. Tests that care
+	// which row wins a max() therefore control it by seeding order.
+	if err := f.db.Raw(`
 		INSERT INTO chain_events (
 			id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind,
-			source, status, finality, allowlist_revision
-		) VALUES (?, ?, ?, ?, ?, 'transfer', 'indexer', ?, ?, ?)`,
-		eventID, f.blockchainID, txID, key, key, eventStatus, finality, f.revision)
+			source, status, finality, allowlist_revision, event_time
+		) VALUES (?, ?, ?, ?, ?, 'transfer', 'indexer', ?, ?, ?,
+		          timestamptz '`+balanceViewBlockTime+`' + make_interval(secs => ?))
+		RETURNING event_time::text`,
+		seeded.eventID, f.blockchainID, seeded.transactionID, key, key,
+		eventStatus, finality, f.revision, f.seq,
+	).Row().Scan(&seeded.blockTime); err != nil {
+		t.Fatalf("insert chain_events: %v", err)
+	}
+
+	f.effectOn(t, seeded, 0, kind, address, amount)
+	return seeded
+}
+
+// effectOn writes one more chain_effect onto an already-seeded event. A transfer
+// and the fee it paid are two effects of ONE transaction, which is the shape
+// that tells count(DISTINCT chain_transactions.id) apart from a count of effect
+// rows; nothing else in this fixture does.
+func (f *balanceFixture) effectOn(
+	t *testing.T, on seededEffect, index int, kind, address, amount string,
+) {
+	t.Helper()
 
 	mustExec(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
 			wallet_id, address, amount, raw_amount, kind
-		) VALUES (?, ?, ?, ?, 0, ?, NULL, ?, ?::numeric, ?, ?)`,
-		uuid.New(), f.blockchainID, eventID, key, f.assetID,
+		) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?::numeric, ?, ?)`,
+		uuid.New(), f.blockchainID, on.eventID,
+		fmt.Sprintf("%s:%d", on.eventID, index), index, f.assetID,
 		address, amount, amount, kind)
 }
 
 type balanceRow struct {
-	Confirmed   string
-	Pending     string
-	EffectCount int64
+	Confirmed        string
+	Pending          string
+	TransactionCount int64
+	LastActivity     string
 }
 
 // read returns the view's row for the fixture's wallet. rows is how many the
 // view produced: exactly one is part of the assertion, since a fan-out in any
 // join would double every amount.
+//
+// last_activity_at is COALESCEd to the empty string rather than scanned into a
+// nullable, so "the view returned NULL" is an assertable value here instead of
+// a scan error.
 func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	t.Helper()
 
 	found, err := f.db.Raw(`
 		SELECT trim_scale(confirmed_amount)::text, trim_scale(pending_amount)::text,
-		       effect_count
+		       transaction_count, COALESCE(last_activity_at::text, '')
 		  FROM wallet_asset_balances WHERE wallet_id = ?`, f.walletID).Rows()
 	if err != nil {
 		t.Fatalf("read wallet_asset_balances: %v", err)
@@ -168,7 +221,9 @@ func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	defer func() { _ = found.Close() }()
 	for found.Next() {
 		rows++
-		if err := found.Scan(&row.Confirmed, &row.Pending, &row.EffectCount); err != nil {
+		if err := found.Scan(
+			&row.Confirmed, &row.Pending, &row.TransactionCount, &row.LastActivity,
+		); err != nil {
 			t.Fatalf("scan wallet_asset_balances: %v", err)
 		}
 	}
@@ -176,6 +231,64 @@ func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 		t.Fatalf("iterate wallet_asset_balances: %v", err)
 	}
 	return row, rows
+}
+
+type walletTransactionRow struct {
+	ID                 string
+	ChainTransactionID string
+	State              string
+	Amount             string
+	BlockTime          string
+
+	// The confirmation snapshot the shared ConfirmationProgress component reads.
+	// Selecting all eight is itself the assertion that the view carries them: a
+	// column the view stopped exposing fails this query with 42703 rather than
+	// degrading into "Phase unavailable" on a Bitcoin or XRPL wallet page.
+	Mode         string
+	Current      int64
+	Required     int64
+	Remaining    int64
+	Progress     int64
+	ScannerStale bool
+	CurrentPhase string
+	TargetPhase  string
+}
+
+// transactions returns migration 12's wallet_transactions rows for the fixture's
+// wallet and asset, in block order — the filter and ordering the console's click
+// through from transaction_count uses.
+func (f *balanceFixture) transactions(t *testing.T) []walletTransactionRow {
+	t.Helper()
+
+	found, err := f.db.Raw(`
+		SELECT id, chain_transaction_id::text, state,
+		       trim_scale(wallet_amount)::text, COALESCE(event_time::text, ''),
+		       confirmation_mode, current_confirmation_count, required_confirmation_count,
+		       remaining_confirmation_count, progress_percent, scanner_stale,
+		       COALESCE(current_phase, ''), COALESCE(target_phase, '')
+		  FROM wallet_transactions
+		 WHERE wallet_id = ? AND chain_asset_id = ?
+		 ORDER BY event_time`, f.walletID, f.assetID).Rows()
+	if err != nil {
+		t.Fatalf("read wallet_transactions: %v", err)
+	}
+	defer func() { _ = found.Close() }()
+
+	var rows []walletTransactionRow
+	for found.Next() {
+		var row walletTransactionRow
+		if err := found.Scan(&row.ID, &row.ChainTransactionID, &row.State,
+			&row.Amount, &row.BlockTime, &row.Mode, &row.Current, &row.Required,
+			&row.Remaining, &row.Progress, &row.ScannerStale,
+			&row.CurrentPhase, &row.TargetPhase); err != nil {
+			t.Fatalf("scan wallet_transactions: %v", err)
+		}
+		rows = append(rows, row)
+	}
+	if err := found.Err(); err != nil {
+		t.Fatalf("iterate wallet_transactions: %v", err)
+	}
+	return rows
 }
 
 func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
@@ -201,20 +314,24 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
 	// Counted: canonical, confirmed-or-finalized, transaction confirmed, and a
-	// kind the ledger treats as a balance movement.
-	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "100")
+	// kind the ledger treats as a balance movement. The fee is an effect of the
+	// SAME transaction as the transfer, which is what a chain actually produces
+	// and what keeps transaction_count below the number of effect rows.
+	transfer := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "100")
+	f.effectOn(t, transfer, 1, "fee", address, "-1")
 	f.effect(t, "confirmed", "canonical", "finalized", "balance_delta", address, "7")
-	f.effect(t, "confirmed", "canonical", "confirmed", "fee", address, "-1")
 
 	// Pending: canonical, but the transaction has not landed.
 	f.effect(t, "confirming", "canonical", "provisional", "balance_delta", address, "3000")
 	f.effect(t, "detected", "canonical", "provisional", "balance_delta", address, "500")
 
 	// Neither: one exclusion per filter the view carries.
-	f.effect(t, "reverted", "canonical", "confirmed", "balance_delta", address, "9000")
 	f.effect(t, "confirmed", "orphaned", "confirmed", "balance_delta", address, "40000")
 	f.effect(t, "confirmed", "canonical", "provisional", "balance_delta", address, "200000")
 	f.effect(t, "confirmed", "canonical", "confirmed", "utxo_created", address, "800000")
+	// Seeded last so it holds the LATEST block time: last_activity_at must skip
+	// it, and a max() without the reverted filter would answer with this row.
+	reverted := f.effect(t, "reverted", "canonical", "confirmed", "balance_delta", address, "9000")
 
 	row, rows := f.read(t)
 	if rows != 1 {
@@ -226,10 +343,236 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	if row.Pending != "3500" {
 		t.Errorf("pending_amount = %s, want 3500 (3000 confirming + 500 detected)", row.Pending)
 	}
-	// Eight of the nine effects survive the kind filter; the reverted one is the
-	// only state effect_count excludes.
-	if row.EffectCount != 7 {
-		t.Errorf("effect_count = %d, want 7", row.EffectCount)
+	// Eight effects survive the kind filter and seven of those are not reverted,
+	// but they belong to six transactions, because the fee shares a transaction
+	// with the 100. Counting rows rather than transactions answers 7 here.
+	if row.TransactionCount != 6 {
+		t.Errorf("transaction_count = %d, want 6; 7 would be a count of effect rows", row.TransactionCount)
+	}
+	if row.LastActivity == reverted.blockTime {
+		t.Errorf("last_activity_at = %s, which is the REVERTED transaction's block: "+
+			"a wallet's last activity cannot be a block that undid itself", row.LastActivity)
+	}
+}
+
+// TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime is the defect the
+// owner found by reading the screen.
+//
+// last_confirmed_at was max(chain_transactions.confirmed_at) — when the
+// confirmation worker stamped the row. The owner's wallets showed activity on
+// 2026-09-02 for blocks mined on 2026-03-26, because the worker caught up on 178
+// transactions inside two minutes. Both halves are asserted: the answer IS the
+// block time, and it is NOT the confirmation time, against a fixture where those
+// are 160 days apart.
+func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	address := "TBalanceViewBlockTimeWalletAddr123"
+	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
+
+	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "11")
+	latest := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "13")
+	// A later block, but reverted, so it must not become the wallet's activity.
+	f.effect(t, "reverted", "canonical", "confirmed", "balance_delta", address, "700000")
+
+	row, rows := f.read(t)
+	if rows != 1 {
+		t.Fatalf("wallet_asset_balances rows = %d, want 1", rows)
+	}
+	if row.LastActivity != latest.blockTime {
+		t.Errorf("last_activity_at = %q, want the latest non-reverted block time %q",
+			row.LastActivity, latest.blockTime)
+	}
+
+	var confirmedAt string
+	if err := f.db.Raw(
+		`SELECT max(confirmed_at)::text FROM chain_transactions WHERE blockchain_id = ?`,
+		f.blockchainID,
+	).Row().Scan(&confirmedAt); err != nil {
+		t.Fatal(err)
+	}
+	if row.LastActivity == confirmedAt {
+		t.Errorf("last_activity_at = %q, which is max(confirmed_at): the view is still "+
+			"reporting when the confirmation worker ran, not when the block was mined",
+			row.LastActivity)
+	}
+	if row.TransactionCount != 2 {
+		t.Errorf("transaction_count = %d, want 2; the reverted transaction is not one", row.TransactionCount)
+	}
+}
+
+// TestWalletTransactionsListsOneSignedRowPerTransaction is migration 12's second
+// view: what the console opens when an operator clicks transaction_count.
+//
+// One row per wallet, asset and transaction, carrying the signed amount that
+// wallet gained or lost. A transfer and its fee collapse into that one number,
+// which is the whole reason the list is not a projection of chain_effects. The
+// foreign-address row carries 500000 against amounts around a thousand, so an
+// address predicate that leaked could not produce these rows by accident.
+func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	address := "TWalletTransactionsWalletAddr45678"
+	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
+
+	credit := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "1032.731")
+	f.effectOn(t, credit, 1, "fee", address, "-0.9")
+	debit := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "-1031.1015")
+	// Still confirming. The list carries no state filter on purpose — an
+	// operator needs to see what has not landed — and this row is also the one
+	// whose confirmation snapshot is mid-flight rather than all zeroes.
+	pending := f.effect(t, "confirming", "canonical", "provisional", "balance_delta", address, "5")
+	// Another account entirely. Its effects are on this blockchain and this
+	// asset, so only the address predicate keeps them out of this wallet's list.
+	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta",
+		"TSomeOtherAccountEntirelyAddr9999", "500000")
+
+	rows := f.transactions(t)
+	if len(rows) != 3 {
+		t.Fatalf("wallet_transactions rows = %d, want 3 (one per transaction, not per effect): %+v",
+			len(rows), rows)
+	}
+	if rows[0].ChainTransactionID != credit.transactionID.String() ||
+		rows[1].ChainTransactionID != debit.transactionID.String() ||
+		rows[2].ChainTransactionID != pending.transactionID.String() {
+		t.Fatalf("rows are not the three seeded transactions in block order: %+v", rows)
+	}
+
+	// The confirmation snapshot the console's shared ConfirmationProgress
+	// component renders. The confirming row is the one that can tell a real
+	// column from a constant: every counter on a confirmed row is 0 or 100.
+	if rows[2].State != "confirming" {
+		t.Errorf("state = %q, want confirming; the list must not hide what has not landed",
+			rows[2].State)
+	}
+	if rows[2].Mode != "count" || rows[2].Current != 1 ||
+		rows[2].Required != requiredConfirmations || rows[2].Remaining != 1 ||
+		rows[2].Progress != 50 || rows[2].ScannerStale {
+		t.Errorf("confirmation snapshot = %+v, want mode count, 1 of %d, 1 remaining, 50%%, not stale",
+			rows[2], requiredConfirmations)
+	}
+	if rows[2].CurrentPhase != "" || rows[2].TargetPhase != "" {
+		t.Errorf("phases = (%q, %q), want empty for a count-mode transaction",
+			rows[2].CurrentPhase, rows[2].TargetPhase)
+	}
+	// 1032.731 - 0.9: the transfer and the fee it paid, as one number.
+	if rows[0].Amount != "1031.831" {
+		t.Errorf("wallet_amount = %s, want 1031.831 (1032.731 credit less the 0.9 fee)", rows[0].Amount)
+	}
+	if rows[1].Amount != "-1031.1015" {
+		t.Errorf("wallet_amount = %s, want -1031.1015; a view that dropped the sign "+
+			"would show every withdrawal as a deposit", rows[1].Amount)
+	}
+	if rows[0].BlockTime != credit.blockTime {
+		t.Errorf("event_time = %q, want the block time %q", rows[0].BlockTime, credit.blockTime)
+	}
+
+	// AdminForth keys a row by id, so two rows sharing one would render as one.
+	// The composition is asserted rather than just its uniqueness: an id that
+	// happened to be unique but was not wallet:asset:transaction would break the
+	// console's filter without breaking a uniqueness check.
+	seen := map[string]bool{}
+	for _, row := range rows {
+		want := fmt.Sprintf("%s:%s:%s", f.walletID, f.assetID, row.ChainTransactionID)
+		if row.ID != want {
+			t.Errorf("id = %q, want %q", row.ID, want)
+		}
+		if seen[row.ID] {
+			t.Errorf("id %q appears twice; AdminForth would render one row for both", row.ID)
+		}
+		seen[row.ID] = true
+	}
+}
+
+// TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence proves migration 12's
+// own copy of the emptiness guard, not the class.
+//
+// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence runs every down at or
+// above version 8 in ONE transaction, so version 11's identical guard fires
+// whether or not 12 carries one — 12's copy could be missing entirely and that
+// test would still be green. A real rollback is not one transaction: `migrate
+// down 1` runs THIS file alone, commits, and stops. So this runs THIS file
+// alone.
+//
+// The other half — that an EMPTY database still tears down, so the guard is not
+// simply refusing everything — is scripts/migrations/prove-reversible.sh, whose
+// phase 2 takes a fresh install all the way down through this file.
+func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	address := "TBalanceViewRollbackWalletAddress1"
+	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
+	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "5")
+
+	err := f.db.Transaction(func(tx *gorm.DB) error {
+		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 12)).Error
+	})
+	requireSQLState(t, err, "55000", "version 12 rollback over a populated database")
+	if err != nil && !strings.Contains(err.Error(), "refusing to roll back the v1 baseline") {
+		t.Errorf("rollback error = %v, want the v1 baseline evidence refusal", err)
+	}
+
+	// A refusal that still dropped a view would be worse than no guard: the
+	// operator reads "refused" and believes nothing happened.
+	for _, view := range []string{"wallet_asset_balances", "wallet_transactions"} {
+		var exists bool
+		if err := f.db.Raw(
+			`SELECT to_regclass('public.' || ?) IS NOT NULL`, view,
+		).Scan(&exists).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Errorf("the refused rollback dropped public.%s anyway", view)
+		}
+	}
+}
+
+// TestVersionTwelvesDownRestoresVersionElevensViewVerbatim closes a hole nothing
+// else covers.
+//
+// Version 12 replaces wallet_asset_balances, so its down has to put version 11's
+// back. It looks as though scripts/migrations/prove-reversible.sh phase 4 checks
+// that — it runs down-one, up-one and diffs pg_dump — but up-one is version 12,
+// which drops and recreates the view, so the down's body never reaches the dump.
+// Measured, not assumed: a deliberately wrong body here passed all four phases.
+// What phase 2 really proves is only that SOME view of that name survives, since
+// version 11's own down then drops it without IF EXISTS.
+//
+// So this compares the text. An operator who rolls back to version 11 must get
+// the view version 11 installed, not a paraphrase of it, and 12's file is the
+// only place that promise lives.
+func TestVersionTwelvesDownRestoresVersionElevensViewVerbatim(t *testing.T) {
+	const view = "CREATE VIEW public.wallet_asset_balances AS"
+	const grant = "GRANT SELECT ON TABLE public.wallet_asset_balances TO fiatless_admin;"
+
+	dir := testutil.MigrationsDir(t)
+	read := func(name string) string {
+		t.Helper()
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(body)
+	}
+	// The declaration as one string: CREATE VIEW through the GRANT that makes it
+	// readable. Splitting them would let a down restore the view and silently
+	// leave the console unable to select from it.
+	declaration := func(name, body string) string {
+		t.Helper()
+		start := strings.Index(body, view)
+		end := strings.Index(body, grant)
+		if start < 0 || end < start {
+			t.Fatalf("%s: no %q ... %q block; version 12's down must restore both",
+				name, view, grant)
+		}
+		return body[start : end+len(grant)]
+	}
+
+	eleven := declaration("11_operator_console_reads_wallet_asset_balances.up.sql",
+		read("11_operator_console_reads_wallet_asset_balances.up.sql"))
+	twelve := declaration("12_wallet_balances_report_chain_time_and_transactions.down.sql",
+		read("12_wallet_balances_report_chain_time_and_transactions.down.sql"))
+
+	if eleven != twelve {
+		t.Errorf("version 12's down does not restore version 11's view verbatim.\n"+
+			"version 11 installed:\n%s\n\nversion 12's down restores:\n%s", eleven, twelve)
 	}
 }
 
@@ -257,6 +600,10 @@ func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 		if row.Confirmed != "42" {
 			t.Errorf("confirmed_amount = %s, want 42", row.Confirmed)
 		}
+		if listed := f.transactions(t); len(listed) != 1 {
+			t.Errorf("wallet_transactions rows = %d, want 1: the list does not fold "+
+				"what the balance folds, so the count links to an empty page", len(listed))
+		}
 	})
 
 	t.Run("base58 does not fold", func(t *testing.T) {
@@ -278,57 +625,21 @@ func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 			t.Errorf("confirmed_amount = %s, want 42; a folded base58 predicate "+
 				"credited this wallet with another account's 500000", row.Confirmed)
 		}
+		if listed := f.transactions(t); len(listed) != 1 {
+			t.Errorf("wallet_transactions rows = %d, want 1: a folded base58 predicate "+
+				"listed another account's transaction on this wallet's page", len(listed))
+		}
 	})
-}
-
-// TestVersionElevensRollbackRefusesToDestroyMoneyEvidence proves migration 11's
-// own copy of the emptiness guard, not the class.
-//
-// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence runs every down at or
-// above version 8 in ONE transaction, so version 10's identical guard fires
-// whether or not 11 carries one — 11's copy could be missing entirely and that
-// test would still be green. A real rollback is not one transaction: `migrate
-// down 1` runs THIS file alone, commits, and stops. So this runs THIS file
-// alone.
-//
-// The other half — that an EMPTY database still tears down, so the guard is not
-// simply refusing everything — is scripts/migrations/prove-reversible.sh, whose
-// phase 2 takes a fresh install all the way down through this file.
-func TestVersionElevensRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
-	t.Cleanup(startPostgres(t))
-	address := "TBalanceViewRollbackWalletAddress1"
-	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
-	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "5")
-
-	err := f.db.Transaction(func(tx *gorm.DB) error {
-		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 11)).Error
-	})
-	requireSQLState(t, err, "55000", "version 11 rollback over a populated database")
-	if err != nil && !strings.Contains(err.Error(), "refusing to roll back the v1 baseline") {
-		t.Errorf("rollback error = %v, want the v1 baseline evidence refusal", err)
-	}
-
-	// A refusal that still dropped the view would be worse than no guard: the
-	// operator reads "refused" and believes nothing happened.
-	var viewExists bool
-	if err := f.db.Raw(
-		`SELECT to_regclass('public.wallet_asset_balances') IS NOT NULL`,
-	).Scan(&viewExists).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !viewExists {
-		t.Error("the refused rollback dropped public.wallet_asset_balances anyway")
-	}
 }
 
 // TestTheConsoleReadsTheViewAndNotTheMoneyTables is the privilege half of
-// migration 11.
+// migrations 11 and 12.
 //
-// The view exists so fiatless_admin never needs SELECT on chain_effects. Both
-// facts have to hold at once: granting the view while the raw tables stayed open
-// would be pointless, and closing the raw tables while the view was unreadable
-// would leave the console with no balance at all. A view runs with its owner's
-// privileges, which is what makes the pair possible.
+// The views exist so fiatless_admin never needs SELECT on chain_effects. Both
+// facts have to hold at once: granting the views while the raw tables stayed
+// open would be pointless, and closing the raw tables while a view was
+// unreadable would leave the console with no balance at all. A view runs with
+// its owner's privileges, which is what makes the pair possible.
 func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewConsoleWalletAddress12"
@@ -337,14 +648,29 @@ func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
 
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(adminDB *gorm.DB) {
 		var confirmed string
+		var transactions int64
 		if err := adminDB.Raw(`
-			SELECT trim_scale(confirmed_amount)::text
+			SELECT trim_scale(confirmed_amount)::text, transaction_count
 			  FROM wallet_asset_balances WHERE wallet_id = ?`, f.walletID,
-		).Row().Scan(&confirmed); err != nil {
+		).Row().Scan(&confirmed, &transactions); err != nil {
 			t.Fatalf("fiatless_admin SELECT on wallet_asset_balances: %v", err)
 		}
-		if confirmed != "77" {
-			t.Errorf("confirmed_amount as fiatless_admin = %s, want 77", confirmed)
+		if confirmed != "77" || transactions != 1 {
+			t.Errorf("as fiatless_admin: confirmed_amount = %s, transaction_count = %d; want 77 and 1",
+				confirmed, transactions)
+		}
+
+		// The count is only useful if the click behind it works as the same role.
+		var listed, amount string
+		if err := adminDB.Raw(`
+			SELECT id, trim_scale(wallet_amount)::text
+			  FROM wallet_transactions WHERE wallet_id = ? AND chain_asset_id = ?`,
+			f.walletID, f.assetID,
+		).Row().Scan(&listed, &amount); err != nil {
+			t.Fatalf("fiatless_admin SELECT on wallet_transactions: %v", err)
+		}
+		if amount != "77" {
+			t.Errorf("wallet_amount as fiatless_admin = %s, want 77", amount)
 		}
 
 		// The SQLSTATE is named. "The select was refused" is satisfied by a

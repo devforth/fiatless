@@ -111,6 +111,13 @@ var databaseRoleAdminReads = append(
 	// it over its own endpoint rather than as an AdminForth resource, so this
 	// line is the grant's only declaration.
 	"wallet_asset_balances",
+	// Migration 12 in THIS directory: the list behind wallet_asset_balances'
+	// transaction_count, one row per wallet, asset and transaction. Same reason
+	// and same boundary as the line above — the console can read the aggregate
+	// and now the rows it decomposes into, and still holds SELECT on none of
+	// chain_effects, chain_events, chain_assets or chain_runtime_identities,
+	// which migration 12's up asserts before it commits.
+	"wallet_transactions",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
