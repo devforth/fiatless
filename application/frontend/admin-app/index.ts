@@ -59,7 +59,10 @@ export const admin = new AdminForth({
     // consoleDate.ts renders the same shape for the panels that format their
     // own dates.
     datesFormat: "DD MMM YYYY",
-    timeFormat: "HH:mm a",
+    // "HH" is the 24-hour clock and "a" is the am/pm marker, so the two
+    // together rendered "23:16 pm" on every timestamp in the console. 24-hour
+    // it is, matching the day-first date above and custom/consoleDate.ts.
+    timeFormat: "HH:mm",
     showBrandNameInSidebar: true,
     emptyFieldPlaceholder: "-",
     globalInjections: {
