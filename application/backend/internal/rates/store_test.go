@@ -487,7 +487,9 @@ func TestStoreDoesNotRefreshReplayedOrOlderSourceTimestamps(t *testing.T) {
 func TestStoreHonorsProviderCadencesAndRetryAfter(t *testing.T) {
 	store, owner, _ := rateStoreFixture(t)
 	ctx := context.Background()
-	for provider, minimum := range map[string]float64{"kraken": 59, "bitfinex": 59, "coinranking": 599} {
+	// Claiming also proves the schema admits each provider name: the poll row's
+	// CHECK is the only place the set of implemented venues is written down.
+	for provider, minimum := range map[string]float64{"kraken": 59, "bitfinex": 59, "bitstamp": 59, "gemini": 59, "coinranking": 599} {
 		claim, claimed, err := store.claim(ctx, provider)
 		if err != nil || !claimed {
 			t.Fatalf("%s claim: %v, %v", provider, claimed, err)
@@ -510,7 +512,7 @@ func TestStoreHonorsProviderCadencesAndRetryAfter(t *testing.T) {
 		}
 	}
 	statuses, err := store.ProviderStatuses(ctx)
-	if err != nil || len(statuses) != 3 {
+	if err != nil || len(statuses) != 5 {
 		t.Fatalf("provider statuses: %#v, %v", statuses, err)
 	}
 	for _, status := range statuses {

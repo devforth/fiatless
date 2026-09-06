@@ -14,7 +14,7 @@ $guard$;
 -- A claim advances next_poll_at before any network request begins.
 CREATE TABLE public.market_rate_provider_polls (
     provider text PRIMARY KEY
-        CHECK (provider IN ('kraken', 'bitfinex', 'coinranking')),
+        CHECK (provider IN ('kraken', 'bitfinex', 'bitstamp', 'gemini', 'coinranking')),
     fence bigint NOT NULL CHECK (fence > 0),
     lease_expires_at timestamptz,
     next_poll_at timestamptz NOT NULL,
@@ -56,14 +56,14 @@ GRANT SELECT ON TABLE public.market_rate_provider_polls,
 UPDATE public.coins AS coin
    SET meta = COALESCE(coin.meta, '{}'::jsonb) || jsonb_build_object('rate_sources', seed.sources)
   FROM (VALUES
-    ('d98a87b3-39c5-5d08-9340-032cc013bd6f'::uuid, 'btc', '{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","coinranking":"Qwsogvtv82FCd"}'::jsonb),
-    ('2c7370f6-0db2-5930-9fb5-9f5490a8bf82'::uuid, 'trx', '{"kraken":"TRXUSD","bitfinex":"tTRXUSD","coinranking":"qUhEFk1I61atv"}'::jsonb),
-    ('88364724-5ad8-55af-8b20-b32f2a09c820'::uuid, 'eth', '{"kraken":"XETHZUSD","bitfinex":"tETHUSD","coinranking":"razxDUgYGNAdQ"}'::jsonb),
-    ('142a4958-ac77-58d2-b4f3-268f13fa3abf'::uuid, 'bnb', '{"kraken":"BNBUSD","coinranking":"WcwrkfNI4FUAe"}'::jsonb),
-    ('1444f4b3-9256-5cce-ae34-d48715169e0c'::uuid, 'sol', '{"kraken":"SOLUSD","bitfinex":"tSOLUSD","coinranking":"zNZHO_Sjf"}'::jsonb),
-    ('22466cad-c4f8-5b8a-a84d-78ee9bce7800'::uuid, 'xrp', '{"kraken":"XXRPZUSD","bitfinex":"tXRPUSD","coinranking":"-l8Mn2pVlRs-p"}'::jsonb),
-    ('c8bedab4-d38a-5b49-b74d-650853bc9597'::uuid, 'usdt', '{"kraken":"USDTZUSD","bitfinex":"tUSTUSD","coinranking":"HIVsRcGKkPFtW"}'::jsonb),
-    ('caebcb6b-a85a-54e7-a533-95a09b874e04'::uuid, 'usdc', '{"kraken":"USDCUSD","bitfinex":"tUDCUSD","coinranking":"aKzUVe4Hh_CON"}'::jsonb)
+    ('d98a87b3-39c5-5d08-9340-032cc013bd6f'::uuid, 'btc', '{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","bitstamp":"btcusd","gemini":"btcusd","coinranking":"Qwsogvtv82FCd"}'::jsonb),
+    ('2c7370f6-0db2-5930-9fb5-9f5490a8bf82'::uuid, 'trx', '{"kraken":"TRXUSD","bitfinex":"tTRXUSD","bitstamp":"trxusd","gemini":"trxusd","coinranking":"qUhEFk1I61atv"}'::jsonb),
+    ('88364724-5ad8-55af-8b20-b32f2a09c820'::uuid, 'eth', '{"kraken":"XETHZUSD","bitfinex":"tETHUSD","bitstamp":"ethusd","gemini":"ethusd","coinranking":"razxDUgYGNAdQ"}'::jsonb),
+    ('142a4958-ac77-58d2-b4f3-268f13fa3abf'::uuid, 'bnb', '{"kraken":"BNBUSD","bitstamp":"bnbusd","gemini":"bnbusd","coinranking":"WcwrkfNI4FUAe"}'::jsonb),
+    ('1444f4b3-9256-5cce-ae34-d48715169e0c'::uuid, 'sol', '{"kraken":"SOLUSD","bitfinex":"tSOLUSD","bitstamp":"solusd","gemini":"solusd","coinranking":"zNZHO_Sjf"}'::jsonb),
+    ('22466cad-c4f8-5b8a-a84d-78ee9bce7800'::uuid, 'xrp', '{"kraken":"XXRPZUSD","bitfinex":"tXRPUSD","bitstamp":"xrpusd","gemini":"xrpusd","coinranking":"-l8Mn2pVlRs-p"}'::jsonb),
+    ('c8bedab4-d38a-5b49-b74d-650853bc9597'::uuid, 'usdt', '{"kraken":"USDTZUSD","bitfinex":"tUSTUSD","bitstamp":"usdtusd","gemini":"usdtusd","coinranking":"HIVsRcGKkPFtW"}'::jsonb),
+    ('caebcb6b-a85a-54e7-a533-95a09b874e04'::uuid, 'usdc', '{"kraken":"USDCUSD","bitfinex":"tUDCUSD","bitstamp":"usdcusd","gemini":"usdcusd","coinranking":"aKzUVe4Hh_CON"}'::jsonb)
   ) AS seed(id, code, sources)
  WHERE coin.id = seed.id AND coin.code = seed.code
    AND (coin.meta IS NULL OR jsonb_typeof(coin.meta) = 'object')

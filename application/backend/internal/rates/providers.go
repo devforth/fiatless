@@ -3,6 +3,7 @@ package rates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -28,6 +29,14 @@ func NewBitfinexProvider(client *http.Client) Provider {
 	return &httpRateProvider{name: "bitfinex", client: client}
 }
 
+func NewBitstampProvider(client *http.Client) Provider {
+	return &httpRateProvider{name: "bitstamp", client: client}
+}
+
+func NewGeminiProvider(client *http.Client) Provider {
+	return &httpRateProvider{name: "gemini", client: client}
+}
+
 func NewCoinrankingProvider(client *http.Client, key string) Provider {
 	return &httpRateProvider{name: "coinranking", client: client, key: key}
 }
@@ -36,7 +45,16 @@ func (p *httpRateProvider) Name() string { return p.name }
 
 var krakenUSDInstrument = regexp.MustCompile(`^[A-Z0-9]{2,24}USD$`)
 var bitfinexUSDInstrument = regexp.MustCompile(`^t[A-Z0-9]{2,24}:?USD$`)
+
+// Bitstamp and Gemini both name a market by its lowercase pair (btcusd), so
+// they share one pattern. The case difference alone keeps a Kraken or Bitfinex
+// mapping from being accepted under a Bitstamp or Gemini identity.
+var lowercaseUSDInstrument = regexp.MustCompile(`^[a-z0-9]{2,24}usd$`)
 var coinrankingInstrument = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// errNoRecentTrade marks a dormant market: the venue answered correctly and had
+// no trade to report. That is an absence of evidence, not a provider failure.
+var errNoRecentTrade = errors.New("no recent trade")
 
 func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observation, error) {
 	if len(assets) == 0 {
@@ -62,12 +80,9 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 		if ctx.Err() != nil {
 			return observations, &ProviderError{Code: "unavailable"}
 		}
-		var observation Observation
-		var err error
-		if p.name == "kraken" {
-			observation, err = p.fetchKrakenTrade(ctx, asset)
-		} else {
-			observation, err = p.fetchBitfinexTrade(ctx, asset)
+		observation, err := p.fetchTrade(ctx, asset)
+		if errors.Is(err, errNoRecentTrade) {
+			continue
 		}
 		if err != nil {
 			fetchErr = err
@@ -84,12 +99,37 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 	return observations, fetchErr
 }
 
+// fetchTrade routes one pair request to the venue that owns the mapping. An
+// unrecognised name fails closed: fetching it from whichever endpoint happens
+// to sit in an else branch would file another exchange's price under its name.
+func (p *httpRateProvider) fetchTrade(ctx context.Context, asset Asset) (Observation, error) {
+	switch p.name {
+	case "kraken":
+		return p.fetchKrakenTrade(ctx, asset)
+	case "bitfinex":
+		return p.fetchBitfinexTrade(ctx, asset)
+	case "bitstamp":
+		return p.fetchBitstampTrade(ctx, asset)
+	case "gemini":
+		return p.fetchGeminiTrade(ctx, asset)
+	}
+	return Observation{}, &ProviderError{Code: "unavailable"}
+}
+
 func (p *httpRateProvider) filterAssets(assets []Asset) ([]Asset, error) {
-	pattern, limit := krakenUSDInstrument, 8
-	if p.name == "bitfinex" {
+	var pattern *regexp.Regexp
+	var limit int
+	switch p.name {
+	case "kraken":
+		pattern, limit = krakenUSDInstrument, 8
+	case "bitfinex":
 		pattern, limit = bitfinexUSDInstrument, 7
-	} else if p.name == "coinranking" {
+	case "bitstamp", "gemini":
+		pattern, limit = lowercaseUSDInstrument, 8
+	case "coinranking":
 		pattern, limit = coinrankingInstrument, 50
+	default:
+		return nil, &ProviderError{Code: "invalid_mapping"}
 	}
 	if len(assets) > limit {
 		return nil, &ProviderError{Code: "invalid_mapping"}
@@ -155,6 +195,61 @@ func (p *httpRateProvider) fetchBitfinexTrade(ctx context.Context, asset Asset) 
 		return Observation{}, err
 	}
 	return p.observation(asset.CoinCode, asset.Instrument, trades[0][3], &updated, received)
+}
+
+// fetchBitstampTrade asks for the last hour only, so a dormant market answers
+// with an empty array instead of handing back a price hours out of date.
+func (p *httpRateProvider) fetchBitstampTrade(ctx context.Context, asset Asset) (Observation, error) {
+	var trades []struct {
+		Date  json.RawMessage `json:"date"`
+		Price json.RawMessage `json:"price"`
+	}
+	received, err := p.getJSON(ctx, "https://www.bitstamp.net/api/v2/transactions/"+url.PathEscape(asset.Instrument)+"/?time=hour", &trades)
+	if err != nil {
+		return Observation{}, err
+	}
+	if len(trades) == 0 {
+		return Observation{}, errNoRecentTrade
+	}
+	updated, err := tradeTimestamp(unquoteJSONString(trades[0].Date), false)
+	if err != nil {
+		return Observation{}, err
+	}
+	return p.observation(asset.CoinCode, asset.Instrument, trades[0].Price, &updated, received)
+}
+
+// fetchGeminiTrade takes the newest trade whatever its age: Gemini has no
+// time window on this endpoint. An old trade is recorded with its real source
+// time, which the freshness policy then rejects on its own merits.
+func (p *httpRateProvider) fetchGeminiTrade(ctx context.Context, asset Asset) (Observation, error) {
+	var trades []struct {
+		TimestampMS json.RawMessage `json:"timestampms"`
+		Price       json.RawMessage `json:"price"`
+	}
+	received, err := p.getJSON(ctx, "https://api.gemini.com/v1/trades/"+url.PathEscape(asset.Instrument)+"?limit_trades=1", &trades)
+	if err != nil {
+		return Observation{}, err
+	}
+	if len(trades) == 0 {
+		return Observation{}, errNoRecentTrade
+	}
+	updated, err := tradeTimestamp(trades[0].TimestampMS, true)
+	if err != nil {
+		return Observation{}, err
+	}
+	return p.observation(asset.CoinCode, asset.Instrument, trades[0].Price, &updated, received)
+}
+
+// unquoteJSONString unwraps Bitstamp's quoted unix seconds at its own call
+// site. tradeTimestamp therefore stays strict about the bare JSON numbers
+// Kraken and Bitfinex send, and Bitstamp stays strict about its quoted form:
+// anything that is not a JSON string yields nil, which tradeTimestamp rejects.
+func unquoteJSONString(raw json.RawMessage) json.RawMessage {
+	var text string
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+	return json.RawMessage(text)
 }
 
 func (p *httpRateProvider) fetchCoinranking(ctx context.Context, assets []Asset) ([]Observation, error) {

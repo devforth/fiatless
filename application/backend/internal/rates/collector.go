@@ -30,6 +30,8 @@ func providerBatchLimit(provider string) int {
 		return 8
 	case "bitfinex":
 		return 7
+	case "bitstamp", "gemini":
+		return 8
 	case "coinranking":
 		return 50
 	default:
@@ -40,6 +42,12 @@ func providerBatchLimit(provider string) int {
 func providerInterval(provider string) (time.Duration, error) {
 	switch provider {
 	case "kraken", "bitfinex":
+		return time.Minute, nil
+	case "bitstamp", "gemini":
+		// Eight sequential pair requests per claim, paced at one per second, is
+		// 480 requests an hour: inside Bitstamp's 10,000 per 10 minutes and
+		// Gemini's 120 per minute, and inside Gemini's stricter advice to stay
+		// at or under one request per second.
 		return time.Minute, nil
 	case "coinranking":
 		// One batched request per claim, at least 600 seconds apart, is at most

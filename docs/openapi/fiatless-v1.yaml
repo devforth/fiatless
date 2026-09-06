@@ -1341,7 +1341,7 @@ components:
 
     RateProvider:
       type: string
-      enum: [kraken, bitfinex, coinranking]
+      enum: [kraken, bitfinex, bitstamp, gemini, coinranking]
 
     RateObservation:
       type: object

@@ -121,7 +121,7 @@ func validPrice(price decimal.Decimal) bool {
 
 func ValidateObservation(o Observation, now time.Time) error {
 	if !ValidCoinCode(o.CoinCode) || o.QuoteCurrency != "USD" ||
-		!slices.Contains([]string{"kraken", "bitfinex", "coinranking"}, o.Provider) {
+		!slices.Contains([]string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"}, o.Provider) {
 		return errors.New("unsupported rate identity")
 	}
 	if o.Instrument == "" || len(o.Instrument) > 64 || !validPrice(o.Price) {
