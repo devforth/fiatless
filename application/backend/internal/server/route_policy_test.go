@@ -60,8 +60,9 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// 47 after GET /tron/{address}/balance was removed: its TRC-20 half summed
 	// the legacy `transactions` table, which no longer has any writer.
 	// 48 after shared reference rates were added.
-	if len(apiRoutePolicies) != 48 {
-		t.Fatalf("policy count = %d, want 48", len(apiRoutePolicies))
+	// 49 after an operator could suspend and restore one rate source.
+	if len(apiRoutePolicies) != 49 {
+		t.Fatalf("policy count = %d, want 49", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {

@@ -26,6 +26,10 @@ type fakeRateStore struct {
 	calls        int
 	listErr      error
 	providersErr error
+	sources      []rates.SourceState
+	sourcesErr   error
+	setErr       error
+	setCalls     []string
 }
 
 func (s *fakeRateStore) List(_ context.Context, codes []string, policy rates.Policy) ([]rates.Rate, error) {
@@ -46,6 +50,21 @@ func (s *fakeRateStore) List(_ context.Context, codes []string, policy rates.Pol
 
 func (s *fakeRateStore) ProviderStatuses(context.Context) ([]rates.ProviderStatus, error) {
 	return nil, s.providersErr
+}
+
+func (s *fakeRateStore) SourceStates(context.Context) ([]rates.SourceState, error) {
+	return s.sources, s.sourcesErr
+}
+
+func (s *fakeRateStore) SetSourceState(_ context.Context, coinCode, provider string, enabled bool, reason, changedBy string) (rates.SourceState, error) {
+	s.setCalls = append(s.setCalls, fmt.Sprintf("%s/%s enabled=%t reason=%q by=%s",
+		coinCode, provider, enabled, reason, changedBy))
+	if s.setErr != nil {
+		return rates.SourceState{}, s.setErr
+	}
+	now := time.Date(2026, 9, 6, 15, 14, 12, 0, time.UTC)
+	return rates.SourceState{CoinCode: coinCode, Provider: provider, Enabled: enabled,
+		Reason: reason, ChangedAt: &now, ChangedBy: changedBy}, nil
 }
 
 func TestRatesReadPersistedDataWhenCollectionIsDisabledAndExpireAtReadTime(t *testing.T) {
@@ -141,6 +160,7 @@ func TestRatesDefaultToConfiguredCoinsAndClassifyStoreErrors(t *testing.T) {
 		"quotes unavailable":          {&fakeRateStore{listErr: errors.New("database failure")}, http.StatusServiceUnavailable, "rates_unavailable"},
 		"provider status unavailable": {&fakeRateStore{providersErr: errors.New("database failure")}, http.StatusServiceUnavailable, "rates_unavailable"},
 		"unknown coin":                {&fakeRateStore{listErr: fmt.Errorf("query: %w", rates.ErrUnknownCoin)}, http.StatusBadRequest, "invalid_request"},
+		"source states unavailable":   {&fakeRateStore{sourcesErr: errors.New("database failure")}, http.StatusServiceUnavailable, "rates_unavailable"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := execute(t, NewRatesHandler(test.store, rates.DefaultPolicy(), false).ListRates, request)
@@ -168,5 +188,126 @@ func TestRatesAcceptCustomCoinCodesAndBoundOnlyExplicitFilters(t *testing.T) {
 		if response.Code != http.StatusOK || !reflect.DeepEqual(store.codes, selection) {
 			t.Fatalf("selection=%v codes=%v status=%d body=%s", selection, store.codes, response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
+	observed := decimal.RequireFromString("4.95")
+	median := decimal.RequireFromString("2.92")
+	bps := 6952
+	changed := time.Date(2026, 9, 6, 15, 14, 12, 0, time.UTC)
+	store := &fakeRateStore{now: time.Now(), catalogue: []string{"btc"}, sources: []rates.SourceState{
+		{CoinCode: "btc", Provider: "gemini", Enabled: false, Reason: "outlier",
+			Detail:        "price deviated 6952 bps from the 3-source median",
+			ObservedPrice: &observed, PeerMedian: &median, DeviationBPS: &bps,
+			ChangedAt: &changed, ChangedBy: "collector"},
+		{CoinCode: "btc", Provider: "kraken", Enabled: true},
+	}}
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	sources := decodeJSONDocument(t, response)["sources"].([]any)
+	if len(sources) != 2 {
+		t.Fatalf("sources=%v", sources)
+	}
+	suspended := sources[0].(map[string]any)
+	if suspended["coin_code"] != "btc" || suspended["provider"] != "gemini" ||
+		suspended["enabled"] != false || suspended["reason"] != "outlier" ||
+		suspended["detail"] != "price deviated 6952 bps from the 3-source median" ||
+		suspended["observed_price"] != "4.95" || suspended["peer_median"] != "2.92" ||
+		suspended["changed_by"] != "collector" || suspended["changed_at"] != "2026-09-06T15:14:12Z" {
+		t.Fatalf("suspended source entry = %#v", suspended)
+	}
+	assertJSONNumber(t, suspended["deviation_bps"], "6952")
+	healthy := sources[1].(map[string]any)
+	if healthy["enabled"] != true || healthy["observed_price"] != nil ||
+		healthy["peer_median"] != nil || healthy["deviation_bps"] != nil ||
+		healthy["changed_at"] != nil {
+		t.Fatalf("never-disabled source carries evidence: %#v", healthy)
+	}
+}
+
+func postRateSource(t *testing.T, store RateStore, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := withPublicAPIPrincipal(t,
+		httptest.NewRequest(http.MethodPost, "/api/v1/rates/sources", strings.NewReader(body)), uuid.New())
+	request.Header.Set("Content-Type", "application/json")
+	return execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).SetRateSource, request)
+}
+
+func TestSetRateSourceRestoresOnePairAndNamesTheOperator(t *testing.T) {
+	store := &fakeRateStore{}
+	response := postRateSource(t, store,
+		`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"operator review"}`)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+	}
+	document := decodeJSONDocument(t, response)
+	if document["coin_code"] != "btc" || document["provider"] != "gemini" ||
+		document["enabled"] != true || document["reason"] != "operator review" ||
+		document["changed_by"] != "operator:public-api-test-key" ||
+		document["observed_price"] != nil || document["peer_median"] != nil ||
+		document["deviation_bps"] != nil {
+		t.Fatalf("restored entry = %#v", document)
+	}
+	want := []string{`btc/gemini enabled=true reason="operator review" by=operator:public-api-test-key`}
+	if !reflect.DeepEqual(store.setCalls, want) {
+		t.Fatalf("store calls = %v, want %v", store.setCalls, want)
+	}
+}
+
+func TestSetRateSourceRejectsUnknownCoinsUnmappedProvidersAndMalformedBodies(t *testing.T) {
+	for name, test := range map[string]struct {
+		store   RateStore
+		body    string
+		status  int
+		code    string
+		reaches bool
+	}{
+		"unknown coin": {&fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnknownCoin)},
+			`{"coin_code":"nope","provider":"gemini","enabled":false,"reason":"x"}`,
+			http.StatusNotFound, "resource_not_found", true},
+		"unmapped provider": {&fakeRateStore{setErr: fmt.Errorf("lookup: %w", rates.ErrUnmappedProvider)},
+			`{"coin_code":"btc","provider":"bitfinex","enabled":false,"reason":"x"}`,
+			http.StatusNotFound, "resource_not_found", true},
+		"missing enabled": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","reason":"x"}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"missing reason": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","enabled":true}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"blank reason": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"   "}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"control character in reason": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"a\u0007b"}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"invalid coin code": {&fakeRateStore{},
+			`{"coin_code":"b tc","provider":"gemini","enabled":true,"reason":"x"}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"unknown field": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"x","force":true}`,
+			http.StatusBadRequest, "invalid_request", false},
+		"truncated body": {&fakeRateStore{}, `{"coin_code":`,
+			http.StatusBadRequest, "invalid_request", false},
+		"trailing value": {&fakeRateStore{},
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"x"} []`,
+			http.StatusBadRequest, "invalid_request", false},
+		"store unavailable": {nil,
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"x"}`,
+			http.StatusServiceUnavailable, "rates_unavailable", false},
+		"store failure": {&fakeRateStore{setErr: errors.New("database failure")},
+			`{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"x"}`,
+			http.StatusServiceUnavailable, "rates_unavailable", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := postRateSource(t, test.store, test.body)
+			assertCodedError(t, response, test.status, test.code, "public-api-test")
+			if fake, ok := test.store.(*fakeRateStore); ok && (len(fake.setCalls) > 0) != test.reaches {
+				t.Fatalf("store calls = %v, reaching the store should be %t", fake.setCalls, test.reaches)
+			}
+		})
 	}
 }

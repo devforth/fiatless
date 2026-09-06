@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 13 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 14 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 14.
+# NEXT repair starts at version 15.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -102,3 +102,5 @@ f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_rea
 5b0924381da0b5c5f6ba4142f87c8769d628dcce007d1a1006c28385b1ddafd2  12_wallet_balances_report_chain_time_and_transactions.up.sql
 7eba51ab457adb400dacdeb6386ca2b0e9d72b17618303a4460a612c9128e6a7  13_market_rates_with_shared_polling.down.sql
 efa0094b2bcf4e7153f99686d4d3e524e24741e7a1c8c9110267ad1347406e15  13_market_rates_with_shared_polling.up.sql
+eff75cffb5b41aba613923463452a2d3677eaaad2b178125c550b8a67b14bef8  14_market_rate_sources_record_their_suspension.down.sql
+ebbfbf12078efa287a27dbba629d7616b8430dcbe610245dc9e6b76182300eeb  14_market_rate_sources_record_their_suspension.up.sql

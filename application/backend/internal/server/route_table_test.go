@@ -62,6 +62,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/networks", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/assets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/rates", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/rates/sources", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/wallets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/wallets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/wallets/" + id, status: 401, want: public401},
@@ -161,6 +162,11 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/ethereum/1/validate-address", secret: allScopes, body: `{"address":"0x52908400098527886E0F7030069857D2E4169EE7"}`, status: 200, want: `{"valid":true}`, echoesID: true},
 		{method: "POST", path: "/api/v1/xrpl/validate-address", secret: allScopes, body: `{"address":"rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3"}`, status: 200, want: `{"valid":true}`, echoesID: true},
 		{method: "POST", path: "/api/v1/solana/validate-address", secret: allScopes, body: `{"address":"not base58!"}`, status: 200, want: `{"valid":false,"error":"invalid address"}`, echoesID: true},
+		// The publicapi decoder demands the media type before it reads a byte, so
+		// a body sent without one is refused whatever it contains.
+		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
+			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{}`, status: 500, want: `{"error":"Dynamic EVM configuration store is unavailable","request_id":"route-table"}`, echoesID: true},

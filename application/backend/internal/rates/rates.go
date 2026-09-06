@@ -6,6 +6,7 @@ package rates
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -26,7 +27,23 @@ type Asset struct {
 	Instrument string
 }
 
-var ErrUnknownCoin = errors.New("unknown rate coin")
+var (
+	ErrUnknownCoin = errors.New("unknown rate coin")
+	// ErrUnmappedProvider separates "no such coin" from "that coin has no
+	// market on that venue": both are 404s, and an operator who cannot tell
+	// them apart edits the wrong thing.
+	ErrUnmappedProvider = errors.New("rate provider is not mapped for this coin")
+)
+
+// supportedProviders is the implemented adapter set, mirrored by the CHECK on
+// market_rate_provider_polls.provider and by migration 14's own CHECK.
+var supportedProviders = []string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"}
+
+// SupportedProvider reports whether an adapter exists for this venue. An
+// unrecognised name is refused rather than fetched from some other endpoint.
+func SupportedProvider(provider string) bool {
+	return slices.Contains(supportedProviders, provider)
+}
 
 type Provider interface {
 	Name() string
@@ -56,7 +73,43 @@ type Observation struct {
 	Price           decimal.Decimal `json:"price"`
 	SourceUpdatedAt *time.Time      `json:"source_updated_at"`
 	ReceivedAt      time.Time       `json:"received_at"`
+	// Disabled reports the suspension state of this (coin, provider) pair, read
+	// from market_rate_source_states alongside the observation itself. A
+	// suspended source keeps being collected and displayed — an operator
+	// deciding whether to restore it needs to see what it reports now — but it
+	// contributes to no status, quorum, price or peer median. It is not part of
+	// the observation's public JSON: the response's `sources` array carries it
+	// once per pair, with the evidence.
+	Disabled bool `json:"-"`
 }
+
+// SourceState is one mapped (coin, provider) pair's enabled state and, when the
+// collector switched it off, the peer evidence that convicted it.
+type SourceState struct {
+	CoinCode      string           `json:"coin_code"`
+	Provider      string           `json:"provider"`
+	Enabled       bool             `json:"enabled"`
+	Reason        string           `json:"reason"`
+	Detail        string           `json:"detail"`
+	ObservedPrice *decimal.Decimal `json:"observed_price"`
+	PeerMedian    *decimal.Decimal `json:"peer_median"`
+	DeviationBPS  *int             `json:"deviation_bps"`
+	ChangedAt     *time.Time       `json:"changed_at"`
+	ChangedBy     string           `json:"changed_by"`
+}
+
+// ReasonOutlier is the one reason code the collector writes. Operator reasons
+// are free text; this is the code an interface can group and count by.
+const ReasonOutlier = "outlier"
+
+// minimumPeersForAttribution is why this is not Mugano's rule. Comparing a
+// source against its own previous price deactivates every source at once during
+// a genuine market-wide move — precisely when the rate matters most. Comparing
+// it against its peers cannot fire on a move all of them made, and it names the
+// one that is wrong. That only works with enough peers to hold a majority: with
+// two disagreeing sources there is no way to tell which one is lying, so the
+// rate stays `disputed` and nothing is disabled.
+const minimumPeersForAttribution = 3
 
 type ProviderStatus struct {
 	Provider            string     `json:"provider"`
@@ -120,8 +173,7 @@ func validPrice(price decimal.Decimal) bool {
 }
 
 func ValidateObservation(o Observation, now time.Time) error {
-	if !ValidCoinCode(o.CoinCode) || o.QuoteCurrency != "USD" ||
-		!slices.Contains([]string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"}, o.Provider) {
+	if !ValidCoinCode(o.CoinCode) || o.QuoteCurrency != "USD" || !SupportedProvider(o.Provider) {
 		return errors.New("unsupported rate identity")
 	}
 	if o.Instrument == "" || len(o.Instrument) > 64 || !validPrice(o.Price) {
@@ -160,7 +212,8 @@ func Aggregate(coinID uuid.UUID, code string, observations []Observation, now ti
 	var fresh, untimed []Observation
 	for _, o := range latest {
 		r.Observations = append(r.Observations, o)
-		if !now.Before(o.ReceivedAt.Add(policy.MaxAge)) {
+		// A suspended source still shows what it reports; it votes on nothing.
+		if o.Disabled || !now.Before(o.ReceivedAt.Add(policy.MaxAge)) {
 			continue
 		}
 		if o.SourceUpdatedAt == nil {
@@ -188,12 +241,14 @@ func Aggregate(coinID uuid.UUID, code string, observations []Observation, now ti
 		return r
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].Price.LessThan(fresh[j].Price) })
-	if len(fresh) == 3 {
-		median := fresh[1].Price
+	// Three or more, not exactly three: Bitstamp and Gemini made four fresh
+	// sources ordinary, and at exactly four this step used to be skipped, so one
+	// outlier dragged the whole coin to `disputed` instead of being dropped.
+	if len(fresh) >= minimumPeersForAttribution {
+		median := medianPrice(fresh)
 		var inliers []Observation
 		for _, o := range fresh {
-			if o.Price.Sub(median).Abs().Mul(decimal.NewFromInt(10000)).LessThanOrEqual(
-				median.Mul(decimal.NewFromInt(int64(policy.MaxDeviationBPS)))) {
+			if withinDeviation(o.Price, median, policy.MaxDeviationBPS) {
 				inliers = append(inliers, o)
 			}
 		}
@@ -209,15 +264,92 @@ func Aggregate(coinID uuid.UUID, code string, observations []Observation, now ti
 	return r
 }
 
+// medianPrice is the median of price-ascending observations. An even count uses
+// the midpoint of the two middle prices rather than one of them: with four
+// sources split into two disagreeing pairs, picking a side would hand the rate
+// to whichever pair happened to be higher. Multiplying by 0.5 is exact,
+// independent of the decimal library's division precision.
+func medianPrice(ordered []Observation) decimal.Decimal {
+	middle := len(ordered) / 2
+	if len(ordered)%2 == 1 {
+		return ordered[middle].Price
+	}
+	return ordered[middle-1].Price.Add(ordered[middle].Price).Mul(decimal.New(5, -1))
+}
+
+// withinDeviation compares by multiplication, never division: an exact decimal
+// comparison cannot lose the digits a quotient would round away.
+func withinDeviation(price, reference decimal.Decimal, maxBPS int) bool {
+	return price.Sub(reference).Abs().Mul(decimal.NewFromInt(10000)).LessThanOrEqual(
+		reference.Mul(decimal.NewFromInt(int64(maxBPS))))
+}
+
+// deviationBPS is the recorded distance, for evidence only. The decision above
+// is made without it, so its rounding can never change an outcome.
+func deviationBPS(price, reference decimal.Decimal) int {
+	return int(price.Sub(reference).Abs().Mul(decimal.NewFromInt(10000)).
+		Div(reference).Round(0).IntPart())
+}
+
+// EvaluateSourceStates names the sources a poll's evidence disqualifies.
+//
+// It runs after collection stores its observations, never on the read path: a
+// GET must not mutate state, and `Aggregate` is called by every reader.
+//
+// Only currently-enabled, fresh, timestamped sources are compared, and only
+// when there are at least three of them — see minimumPeersForAttribution. A
+// suspended source is never re-evaluated here: it stays off until an operator
+// clears it, so a source that flaps cannot re-enable itself.
+func EvaluateSourceStates(observations []Observation, now time.Time, policy Policy) []SourceState {
+	disabled := make([]SourceState, 0)
+	if policy.Validate() != nil {
+		return disabled
+	}
+	byCoin := make(map[string][]Observation)
+	for _, o := range observations {
+		if o.Disabled || ValidateObservation(o, now) != nil ||
+			!now.Before(o.ReceivedAt.Add(policy.MaxAge)) || o.SourceUpdatedAt == nil ||
+			!now.Before(o.SourceUpdatedAt.Add(policy.MaxAge)) {
+			continue
+		}
+		byCoin[o.CoinCode] = append(byCoin[o.CoinCode], o)
+	}
+	for code, fresh := range byCoin {
+		if len(fresh) < minimumPeersForAttribution {
+			continue
+		}
+		sort.Slice(fresh, func(i, j int) bool { return fresh[i].Price.LessThan(fresh[j].Price) })
+		median := medianPrice(fresh)
+		for _, o := range fresh {
+			if withinDeviation(o.Price, median, policy.MaxDeviationBPS) {
+				continue
+			}
+			bps := deviationBPS(o.Price, median)
+			price, peer := o.Price, median
+			disabled = append(disabled, SourceState{
+				CoinCode: code, Provider: o.Provider, Enabled: false,
+				Reason: ReasonOutlier,
+				Detail: fmt.Sprintf("price deviated %d bps from the %d-source median",
+					bps, len(fresh)),
+				ObservedPrice: &price, PeerMedian: &peer, DeviationBPS: &bps,
+				ChangedBy: "collector",
+			})
+		}
+	}
+	sort.Slice(disabled, func(i, j int) bool {
+		if disabled[i].CoinCode != disabled[j].CoinCode {
+			return disabled[i].CoinCode < disabled[j].CoinCode
+		}
+		return disabled[i].Provider < disabled[j].Provider
+	})
+	return disabled
+}
+
 func (r *Rate) setPrice(observations []Observation, policy Policy) {
-	// Two agreeing sources use their midpoint; three use the median. Division
-	// by two is exact, independent of the decimal library's division precision.
+	// Two agreeing sources use their midpoint; three use the median.
 	ordered := append([]Observation(nil), observations...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Price.LessThan(ordered[j].Price) })
-	price := ordered[len(ordered)/2].Price
-	if len(ordered) == 2 {
-		price = ordered[0].Price.Add(ordered[1].Price).Mul(decimal.New(5, -1))
-	}
+	price := medianPrice(ordered)
 	r.Price, r.SourceCount = &price, len(ordered)
 	for _, o := range ordered {
 		r.Sources = append(r.Sources, o.Provider)

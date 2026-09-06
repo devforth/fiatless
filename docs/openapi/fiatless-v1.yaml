@@ -214,6 +214,69 @@ paths:
         '503':
           $ref: '#/components/responses/RatesUnavailable'
 
+  /rates/sources:
+    post:
+      operationId: setRateSourceState
+      tags: [Catalog]
+      summary: Suspend or restore one (coin, provider) rate source.
+      description: |
+        Sets the enabled state of one mapped (coin, provider) pair. A suspended
+        source is still collected and still appears in a rate's observations,
+        but contributes to no status, quorum, price or peer median.
+
+        The collector suspends a source on its own when its price deviates from
+        the median of at least three fresh, timestamped peers, and records the
+        observed price, that median and the deviation as evidence. It never
+        restores one: this endpoint is the only way back, so a source that
+        mispriced an asset stays out until a person has judged what it reports
+        now. Restoring clears the evidence, and a manual suspension records the
+        operator's `reason` instead of numbers nobody observed.
+
+        `reason` is required in both directions and is stored as written. The
+        change is attributed to the calling API key, never to `collector`.
+
+        An unknown `coin_code`, or a `provider` with no mapping for that coin,
+        answers `404`.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetRateSourceStateRequest'
+      responses:
+        '200':
+          description: The pair's new state, with any collector evidence cleared.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateSourceState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/RatesUnavailable'
+
   /wallets:
     get:
       operationId: listWallets
@@ -1466,10 +1529,76 @@ components:
           type: integer
           minimum: 0
 
+    RateSourceState:
+      type: object
+      additionalProperties: false
+      required: [coin_code, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps, changed_at, changed_by]
+      properties:
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        enabled:
+          type: boolean
+          description: |
+            False means this pair contributes to no status, quorum, price or
+            peer median. Its observations are still collected and still listed.
+        reason:
+          type: string
+          maxLength: 200
+          description: |
+            `outlier` when the collector decided; free operator text when a
+            person did. Empty for a pair whose state has never been changed.
+        detail:
+          type: string
+          maxLength: 500
+          description: Human-readable account of a collector suspension; empty otherwise.
+        observed_price:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: The price this source reported when it was suspended. Null unless a collector suspension stands.
+        peer_median:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: The median its peers agreed on at that moment. Null unless a collector suspension stands.
+        deviation_bps:
+          type: [integer, 'null']
+          minimum: 0
+          description: Distance from that median in basis points. Null unless a collector suspension stands.
+        changed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Database time of the last state change; null for a pair never changed.
+        changed_by:
+          type: string
+          maxLength: 128
+          description: |
+            `collector` for an automatic suspension, `operator:<api-key-id>` for
+            a person's decision. Empty for a pair never changed.
+
+    SetRateSourceStateRequest:
+      type: object
+      additionalProperties: false
+      required: [coin_code, provider, enabled, reason]
+      properties:
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Why the state is being changed. Required in both directions; stored as written.
+
     RatesEnvelope:
       type: object
       additionalProperties: false
-      required: [data, providers, collection_enabled, quote_currency]
+      required: [data, providers, sources, collection_enabled, quote_currency]
       properties:
         data:
           type: array
@@ -1477,9 +1606,17 @@ components:
             $ref: '#/components/schemas/ReferenceRate'
         providers:
           type: array
-          maxItems: 3
+          maxItems: 5
           items:
             $ref: '#/components/schemas/RateProviderStatus'
+        sources:
+          type: array
+          description: |
+            One entry per mapped (coin, provider) pair, whatever its state, and
+            never filtered by `coin_codes`: an operator clearing a suspension
+            must be able to find it without first guessing its coin.
+          items:
+            $ref: '#/components/schemas/RateSourceState'
         collection_enabled:
           type: boolean
           description: Whether this replica is configured to collect; persisted rates remain readable when false.

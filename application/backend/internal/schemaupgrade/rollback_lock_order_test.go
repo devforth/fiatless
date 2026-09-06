@@ -1,6 +1,7 @@
 package schemaupgrade
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,6 +9,10 @@ import (
 	"testing"
 
 	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 // sweepRelations are the tables a rollback must not reach for before it holds
@@ -93,5 +98,40 @@ func TestEveryRollbackTakesTheSessionLockFirst(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no down migration locks a sweep relation; this test would pass vacuously")
+	}
+}
+
+// TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn.
+//
+// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence runs every down from the
+// baseline head upward in ONE transaction, so any single copy of the emptiness
+// guard satisfies it: a new head that forgot to carry the fence forward would
+// still be caught by the copy below it and the suite would stay green. But
+// `migrate down 1` runs the head's file and stops, and that is the command an
+// operator reaches for.
+//
+// This runs the head's down alone. It is written against whichever version is
+// highest on disk, so it moves with the head instead of pinning a number that
+// goes stale the next time a migration lands.
+func TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	dir := testutil.MigrationsDir(t)
+	head := highestOnDiskMigrationVersion(t, dir)
+	db := testutil.NewPostgresDB(t)
+	if err := db.Exec(
+		`INSERT INTO coins (id, code, name, symbol) VALUES (?, 'fence', 'Fence', 'FNC')`,
+		uuid.New()).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, uint64(head))).Error
+	})
+	if err == nil {
+		t.Fatalf("the down of migration %d cleared a database that still holds rows", head)
+	}
+	var databaseError *pgconn.PgError
+	if !errors.As(err, &databaseError) || databaseError.Code != "55000" ||
+		!strings.Contains(databaseError.Message, "refusing to roll back the v1 baseline") {
+		t.Fatalf("migration %d rollback error = %v, want the 55000 evidence refusal", head, err)
 	}
 }

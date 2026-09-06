@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -149,7 +151,10 @@ func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, err
 
 // Collect independently claims providers, so a slow or unavailable source does
 // not delay healthy sources. It never holds a database transaction over HTTP.
-func (s *Store) Collect(ctx context.Context, providers []Provider) error {
+//
+// The policy travels with the poll because suspension is decided here, on the
+// write path, and not in Aggregate: a GET must not disable anything.
+func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy) error {
 	results := make([]error, len(providers))
 	var group sync.WaitGroup
 	for i, provider := range providers {
@@ -175,7 +180,7 @@ func (s *Store) Collect(ctx context.Context, providers []Provider) error {
 			cancel()
 			finishContext, cancelFinish := context.WithTimeout(ctx, 10*time.Second)
 			defer cancelFinish()
-			if err := s.finish(finishContext, claim, observations, fetchErr); err != nil {
+			if err := s.finish(finishContext, claim, observations, fetchErr, policy); err != nil {
 				results[i] = fmt.Errorf("%s: %w", claim.Provider, err)
 			}
 		}(i, provider)
@@ -188,7 +193,7 @@ func (s *Store) Collect(ctx context.Context, providers []Provider) error {
 // Its returned provider error follows that commit; database/fencing failures
 // roll everything back. For an unchanged instrument, only a newer source
 // timestamp may replace timestamped data.
-func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Observation, fetchErr error) error {
+func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Observation, fetchErr error, policy Policy) error {
 	outcome := safeProviderError(fetchErr)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var clock struct{ Now time.Time }
@@ -277,6 +282,9 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 				return err
 			}
 		}
+		if err := evaluateSources(tx, claim.Provider, slices.Sorted(maps.Keys(valid)), policy); err != nil {
+			return err
+		}
 		var code *string
 		retryAfter := time.Duration(0)
 		if outcome != nil {
@@ -306,6 +314,58 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 	}
 	if outcome != nil {
 		return outcome
+	}
+	return nil
+}
+
+// evaluateSources judges the prices THIS poll just wrote against their peers,
+// and records the ones that disagree. It runs inside the poll transaction, so an
+// observation and the suspension it triggers commit together or not at all.
+//
+// A poll accuses only its own provider. Judging a peer would mean judging a
+// price that arrived earlier, which has two consequences and both are wrong: an
+// operator restoring a source would see it disabled again by the next unrelated
+// poll, before the source ever got to report a new price; and a source could be
+// convicted for standing still while the market moved around it. Every price is
+// examined the moment it arrives, which is the only moment it is news.
+func evaluateSources(tx *gorm.DB, provider string, coinCodes []string, policy Policy) error {
+	if len(coinCodes) == 0 {
+		return nil
+	}
+	rows, err := readObservations(tx, coinCodes)
+	if err != nil {
+		return err
+	}
+	observations := make([]Observation, 0, len(rows))
+	coinIDs := make(map[string]uuid.UUID, len(rows))
+	var now time.Time
+	for _, row := range rows {
+		now, coinIDs[row.CoinCode] = row.Now, row.CoinID
+		if observation, ok := row.observation(); ok {
+			observations = append(observations, observation)
+		}
+	}
+	for _, state := range EvaluateSourceStates(observations, now, policy) {
+		if state.Provider != provider {
+			continue
+		}
+		// Only a source that is currently on can be switched off here: a
+		// suspension keeps the evidence that caused it until someone clears it.
+		if err := tx.Exec(`
+			INSERT INTO market_rate_source_states (
+				coin_id, provider, enabled, reason, detail,
+				observed_price, peer_median, deviation_bps, changed_at, changed_by
+			) VALUES (?, ?, false, ?, ?, ?, ?, ?, clock_timestamp(), 'collector')
+			ON CONFLICT (coin_id, provider) DO UPDATE
+			   SET enabled = false, reason = EXCLUDED.reason, detail = EXCLUDED.detail,
+			       observed_price = EXCLUDED.observed_price, peer_median = EXCLUDED.peer_median,
+			       deviation_bps = EXCLUDED.deviation_bps, changed_at = EXCLUDED.changed_at,
+			       changed_by = EXCLUDED.changed_by
+			 WHERE market_rate_source_states.enabled
+		`, coinIDs[state.CoinCode], state.Provider, state.Reason, state.Detail,
+			state.ObservedPrice, state.PeerMedian, state.DeviationBPS).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }

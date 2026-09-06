@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -156,7 +158,7 @@ func TestStoreDiscoversCoinsAddedAfterStartup(t *testing.T) {
 		}
 		return []Observation{rateObservation("kraken", "65000")}, nil
 	}}
-	if err := store.Collect(ctx, []Provider{provider}); err != nil {
+	if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	coinID := uuid.New()
@@ -178,7 +180,7 @@ func TestStoreDiscoversCoinsAddedAfterStartup(t *testing.T) {
 		return nil, errors.New("new mapping not passed to provider")
 	}
 	ratePollDue(t, owner, "kraken")
-	if err := store.Collect(ctx, []Provider{provider}); err != nil {
+	if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = store.List(ctx, []string{"doge"}, DefaultPolicy())
@@ -202,7 +204,7 @@ func TestStoreMappingChangesInvalidateStoredAndInflightQuotes(t *testing.T) {
 			original := rateObservation("kraken", "65000")
 			sourceTime := original.ReceivedAt.Add(-10 * time.Second).Truncate(time.Microsecond)
 			original.SourceUpdatedAt = &sourceTime
-			if err := store.finish(ctx, first, []Observation{original}, nil); err != nil {
+			if err := store.finish(ctx, first, []Observation{original}, nil, DefaultPolicy()); err != nil {
 				t.Fatal(err)
 			}
 			ratePollDue(t, owner, "kraken")
@@ -220,7 +222,7 @@ func TestStoreMappingChangesInvalidateStoredAndInflightQuotes(t *testing.T) {
 				t.Fatalf("outdated mapping still prices coin: %#v, %v", rows, err)
 			}
 			var providerErr *ProviderError
-			if err := store.finish(ctx, inflight, []Observation{rateObservation("kraken", "1")}, nil); !errors.As(err, &providerErr) {
+			if err := store.finish(ctx, inflight, []Observation{rateObservation("kraken", "1")}, nil, DefaultPolicy()); !errors.As(err, &providerErr) {
 				t.Fatalf("mapping changed during fetch but its old quote was accepted: %v", err)
 			}
 			var price string
@@ -237,7 +239,7 @@ func TestStoreMappingChangesInvalidateStoredAndInflightQuotes(t *testing.T) {
 				current.Instrument = "XBTUSD"
 				older := sourceTime.Add(-time.Second)
 				current.SourceUpdatedAt = &older
-				if err := store.finish(ctx, replacement, []Observation{current}, nil); err != nil {
+				if err := store.finish(ctx, replacement, []Observation{current}, nil, DefaultPolicy()); err != nil {
 					t.Fatal(err)
 				}
 				rows, err = store.List(ctx, []string{"btc"}, DefaultPolicy())
@@ -258,7 +260,7 @@ func TestStoreRejectsDuplicateInstrumentsAcrossTheWholeRegistry(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("initial claim: %v, %v", claimed, err)
 	}
-	if err := store.finish(ctx, first, []Observation{rateObservation("kraken", "65000")}, nil); err != nil {
+	if err := store.finish(ctx, first, []Observation{rateObservation("kraken", "65000")}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 9 {
@@ -285,7 +287,7 @@ func TestStoreRejectsDuplicateInstrumentsAcrossTheWholeRegistry(t *testing.T) {
 		t.Fatalf("ambiguous instrument still prices a coin: %#v, %v", rows, err)
 	}
 	var providerErr *ProviderError
-	if err := store.finish(ctx, inflight, []Observation{rateObservation("kraken", "1")}, nil); !errors.As(err, &providerErr) {
+	if err := store.finish(ctx, inflight, []Observation{rateObservation("kraken", "1")}, nil, DefaultPolicy()); !errors.As(err, &providerErr) {
 		t.Fatalf("inflight quote ignored new registry ambiguity: %v", err)
 	}
 	var price string
@@ -304,7 +306,7 @@ func TestStoreRejectsDuplicateInstrumentsAcrossTheWholeRegistry(t *testing.T) {
 	}}
 	for range 2 {
 		ratePollDue(t, owner, "kraken")
-		if err := store.Collect(ctx, []Provider{provider}); !errors.As(err, &providerErr) || selectionErr != nil {
+		if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); !errors.As(err, &providerErr) || selectionErr != nil {
 			t.Fatalf("registry filtering failed: collect=%v selection=%v", err, selectionErr)
 		}
 	}
@@ -319,7 +321,7 @@ func TestStorePreservesReceiptAgeAndRejectsInvalidTimestamps(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
-	if err := store.finish(ctx, first, []Observation{stale}, nil); err != nil {
+	if err := store.finish(ctx, first, []Observation{stale}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
@@ -337,7 +339,7 @@ func TestStorePreservesReceiptAgeAndRejectsInvalidTimestamps(t *testing.T) {
 			t.Fatalf("claim: %v, %v", claimed, err)
 		}
 		var providerErr *ProviderError
-		if err := store.finish(ctx, claim, []Observation{invalid}, nil); !errors.As(err, &providerErr) {
+		if err := store.finish(ctx, claim, []Observation{invalid}, nil, DefaultPolicy()); !errors.As(err, &providerErr) {
 			t.Fatalf("invalid timestamp was normalized into a valid quote: %v", err)
 		}
 	}
@@ -354,7 +356,7 @@ func TestStoreDisposableObservationsDoNotPreventCoinDeletion(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
-	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", "65000")}, nil); err != nil {
+	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", "65000")}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	rateExec(t, owner, `DELETE FROM coins WHERE id = ?`, coinID)
@@ -375,7 +377,7 @@ func TestStoreRoundTripsExactPricesAndMakesMissingOrStaleRatesUnusable(t *testin
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
-	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", price)}, nil); err != nil {
+	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", price)}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol)
@@ -415,7 +417,7 @@ func TestStoreRejectsExpiredPollAndAllowsItsReplacement(t *testing.T) {
 		SET last_attempt_at = clock_timestamp() - interval '10 minutes',
 		    lease_expires_at = clock_timestamp() - interval '1 second',
 		    next_poll_at = clock_timestamp() - interval '1 second' WHERE provider = 'kraken'`)
-	if err := store.finish(ctx, old, []Observation{rateObservation("kraken", "1")}, nil); !errors.Is(err, errPollLeaseLost) {
+	if err := store.finish(ctx, old, []Observation{rateObservation("kraken", "1")}, nil, DefaultPolicy()); !errors.Is(err, errPollLeaseLost) {
 		t.Fatalf("expired lease can publish before replacement: %v", err)
 	}
 	var count int64
@@ -426,13 +428,13 @@ func TestStoreRejectsExpiredPollAndAllowsItsReplacement(t *testing.T) {
 	if err != nil || !claimed || current.Fence <= old.Fence {
 		t.Fatalf("replacement claim: %#v, %v, %v", current, claimed, err)
 	}
-	if err := store.finish(ctx, old, []Observation{rateObservation("kraken", "1")}, nil); !errors.Is(err, errPollLeaseLost) {
+	if err := store.finish(ctx, old, []Observation{rateObservation("kraken", "1")}, nil, DefaultPolicy()); !errors.Is(err, errPollLeaseLost) {
 		t.Fatalf("expired worker can publish: %v", err)
 	}
-	if err := store.finish(ctx, current, []Observation{rateObservation("kraken", "65000")}, nil); err != nil {
+	if err := store.finish(ctx, current, []Observation{rateObservation("kraken", "65000")}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.finish(ctx, old, nil, &ProviderError{Code: "timeout"}); !errors.Is(err, errPollLeaseLost) {
+	if err := store.finish(ctx, old, nil, &ProviderError{Code: "timeout"}, DefaultPolicy()); !errors.Is(err, errPollLeaseLost) {
 		t.Fatalf("expired worker can overwrite replacement status: %v", err)
 	}
 	rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
@@ -452,7 +454,7 @@ func TestStoreDoesNotRefreshReplayedOrOlderSourceTimestamps(t *testing.T) {
 	}
 	observation := rateObservation("kraken", "65000")
 	observation.SourceUpdatedAt = &sourceTime
-	if err := store.finish(ctx, initial, []Observation{observation}, nil); err != nil {
+	if err := store.finish(ctx, initial, []Observation{observation}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	rateExec(t, owner, `UPDATE market_rate_observations SET received_at = ? WHERE coin_id = ?`, receivedTime, coinID)
@@ -467,7 +469,7 @@ func TestStoreDoesNotRefreshReplayedOrOlderSourceTimestamps(t *testing.T) {
 		}
 		observation := rateObservation("kraken", "1")
 		observation.SourceUpdatedAt = timestamp
-		if err := store.finish(ctx, claim, []Observation{observation}, nil); err != nil {
+		if err := store.finish(ctx, claim, []Observation{observation}, nil, DefaultPolicy()); err != nil {
 			t.Fatal(err)
 		}
 		var stored struct {
@@ -500,7 +502,7 @@ func TestStoreHonorsProviderCadencesAndRetryAfter(t *testing.T) {
 			t.Fatalf("%s interval %v, %v", provider, delay, err)
 		}
 		var providerErr *ProviderError
-		if err := store.finish(ctx, claim, nil, &ProviderError{Code: "rate_limited", RetryAfter: 15 * time.Minute}); !errors.As(err, &providerErr) || providerErr.Code != "rate_limited" {
+		if err := store.finish(ctx, claim, nil, &ProviderError{Code: "rate_limited", RetryAfter: 15 * time.Minute}, DefaultPolicy()); !errors.As(err, &providerErr) || providerErr.Code != "rate_limited" {
 			t.Fatalf("fetch failure was not returned after storing backoff: %v", err)
 		}
 		if err := owner.Raw(`SELECT EXTRACT(EPOCH FROM next_poll_at - clock_timestamp())
@@ -529,7 +531,7 @@ func TestStorePricesHaveRestrictedGrantsAndDatabaseConstraints(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
 	}
-	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", "65000")}, nil); err != nil {
+	if err := store.finish(ctx, claim, []Observation{rateObservation("kraken", "65000")}, nil, DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WithPostgresRole(t, owner, testutil.PostgresAdminRole, func(db *gorm.DB) {
@@ -611,7 +613,7 @@ func TestCollectorRotatesConfiguredAssetsDespiteFailedPolls(t *testing.T) {
 					t.Fatal(err)
 				}
 				var providerErr *ProviderError
-				if err := replica.Collect(context.Background(), []Provider{source}); !errors.As(err, &providerErr) || selectionErr != nil {
+				if err := replica.Collect(context.Background(), []Provider{source}, DefaultPolicy()); !errors.As(err, &providerErr) || selectionErr != nil {
 					t.Fatalf("rotation failed: collect=%v selection=%v", err, selectionErr)
 				}
 			}
@@ -646,7 +648,7 @@ func TestCollectorCoordinatesConcurrentReplicas(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			errors <- replica.Collect(context.Background(), []Provider{provider})
+			errors <- replica.Collect(context.Background(), []Provider{provider}, DefaultPolicy())
 		}()
 	}
 	close(start)
@@ -671,7 +673,7 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 		return []Observation{rateObservation("kraken", "65000"), invalid}, nil
 	}}
 	var providerErr *ProviderError
-	if err := store.Collect(ctx, []Provider{provider}); !errors.As(err, &providerErr) {
+	if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); !errors.As(err, &providerErr) {
 		t.Fatalf("partial validation failure was hidden: %v", err)
 	}
 	var before time.Time
@@ -688,7 +690,7 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 	provider.fetch = func(context.Context, []Asset) ([]Observation, error) {
 		return nil, &ProviderError{Code: "timeout"}
 	}
-	if err := store.Collect(ctx, []Provider{provider}); err == nil {
+	if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); err == nil {
 		t.Fatal("fetch failure was hidden")
 	}
 	var after time.Time
@@ -701,7 +703,7 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 	provider.fetch = func(context.Context, []Asset) ([]Observation, error) {
 		return []Observation{rateObservation("kraken", "66000")}, &ProviderError{Code: "invalid_response"}
 	}
-	if err := store.Collect(ctx, []Provider{provider}); !errors.As(err, &providerErr) || providerErr.Code != "invalid_response" {
+	if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); !errors.As(err, &providerErr) || providerErr.Code != "invalid_response" {
 		t.Fatalf("partial fetch failure was hidden: %v", err)
 	}
 	var stored struct {
@@ -714,5 +716,387 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 	}
 	if stored.Price != "66000" || !stored.ReceivedAt.After(after) {
 		t.Fatalf("fetch error discarded its valid partial quote: %#v", stored)
+	}
+}
+
+// rateSuspensionFixture maps one coin to the three timestamped venues an
+// attribution needs. Coinranking is deliberately absent: it carries no source
+// time, so it could never be a peer.
+func rateSuspensionFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
+	t.Helper()
+	owner := testutil.NewPostgresDB(t)
+	coinID := uuid.New()
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
+		VALUES (?, 'btc', 'Bitcoin', 'BTC',
+		'{"rate_sources":{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","bitstamp":"btcusd"}}')`, coinID)
+	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, owner, testutil.PostgresRuntimeRole)),
+		&gorm.Config{Logger: appdb.Logger().LogMode(gormlogger.Error)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if db, err := runtime.DB(); err == nil {
+			_ = db.Close()
+		}
+	})
+	store, err := NewStore(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, owner, coinID
+}
+
+// ratePricedProviders answers each venue with its own price, which is what a
+// poll of three independent exchanges looks like.
+func ratePricedProviders(prices map[string]string) []Provider {
+	instruments := map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "bitstamp": "btcusd"}
+	providers := make([]Provider, 0, len(prices))
+	for name, price := range prices {
+		providers = append(providers, storeTestProvider{name: name,
+			fetch: func(_ context.Context, _ []Asset) ([]Observation, error) {
+				now := time.Now().UTC()
+				stamp := now.Add(-time.Second)
+				return []Observation{{CoinCode: "btc", Provider: name, Instrument: instruments[name],
+					QuoteCurrency: "USD", Price: decimal.RequireFromString(price),
+					SourceUpdatedAt: &stamp, ReceivedAt: now}}, nil
+			}})
+	}
+	return providers
+}
+
+func rateSourceState(t *testing.T, states []SourceState, provider string) SourceState {
+	t.Helper()
+	for _, state := range states {
+		if state.Provider == provider {
+			return state
+		}
+	}
+	t.Fatalf("no source state for %s in %+v", provider, states)
+	return SourceState{}
+}
+
+// TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt drives the
+// owner's report through the real collector, the real table and the real read
+// path: three origins at 2.90/2.93/2.88, then 2.92/4.95/2.91.
+func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing.T) {
+	store, owner, _ := rateSuspensionFixture(t)
+	ctx := context.Background()
+
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.90", "bitfinex": "2.93", "bitstamp": "2.88"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.SourceStates(ctx)
+	if err != nil || len(states) != 3 {
+		t.Fatalf("source states = %+v, %v", states, err)
+	}
+	for _, state := range states {
+		if !state.Enabled || state.Reason != "" || state.ObservedPrice != nil || state.ChangedAt != nil {
+			t.Fatalf("an agreeing poll wrote a suspension: %+v", state)
+		}
+	}
+
+	// Each venue polls on its own cadence, so the ordinary shape of the owner's
+	// report is one source going wrong against peers that already reported.
+	// Polling them in one batch would leave which prices each evaluation sees
+	// up to commit order, and the recorded median with it.
+	for _, provider := range []string{"kraken", "bitstamp"} {
+		ratePollDue(t, owner, provider)
+	}
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	ratePollDue(t, owner, "bitfinex")
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"bitfinex": "4.95"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	states, err = store.SourceStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suspended := rateSourceState(t, states, "bitfinex")
+	if suspended.Enabled || suspended.Reason != ReasonOutlier || suspended.ChangedBy != "collector" ||
+		suspended.ObservedPrice == nil || suspended.ObservedPrice.String() != "4.95" ||
+		suspended.PeerMedian == nil || suspended.PeerMedian.String() != "2.92" ||
+		suspended.DeviationBPS == nil || *suspended.DeviationBPS != 6952 ||
+		suspended.Detail != "price deviated 6952 bps from the 3-source median" ||
+		suspended.ChangedAt == nil {
+		t.Fatalf("bitfinex suspension = %+v", suspended)
+	}
+	for _, provider := range []string{"kraken", "bitstamp"} {
+		if state := rateSourceState(t, states, provider); !state.Enabled || state.ChangedAt != nil {
+			t.Fatalf("%s was disturbed by its neighbour's error: %+v", provider, state)
+		}
+	}
+
+	// Collection continues while a source is suspended, so the next poll stores
+	// a price an operator can judge — and a plausible one, which the read-time
+	// inlier filter would happily count. Only the suspension keeps it out: with
+	// it the rate is 2.915 from two sources, without it 2.92 from three.
+	ratePollDue(t, owner, "bitfinex")
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"bitfinex": "2.93"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("list = %+v, %v", rows, err)
+	}
+	rate := rows[0]
+	if rate.Status != "fresh" || rate.Price == nil || rate.Price.String() != "2.915" ||
+		rate.SourceCount != 2 || slices.Contains(rate.Sources, "bitfinex") {
+		t.Fatalf("the suspended source still moved the rate: %+v", rate)
+	}
+	stored := false
+	for _, observation := range rate.Observations {
+		if observation.Provider == "bitfinex" {
+			stored = observation.Disabled && observation.Price.String() == "2.93"
+		}
+	}
+	if len(rate.Observations) != 3 || !stored {
+		t.Fatalf("the suspended source's current price is hidden from the operator: %+v", rate.Observations)
+	}
+	// A poll of its own does not reinstate it, and does not disturb the evidence
+	// that convicted it.
+	if held := rateSourceState(t, mustSourceStates(t, store), "bitfinex"); held.Enabled ||
+		held.ObservedPrice == nil || held.ObservedPrice.String() != "4.95" {
+		t.Fatalf("a suspended source reinstated itself by polling: %+v", held)
+	}
+
+	restored, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored.Enabled || restored.Reason != "operator review" || restored.ChangedBy != "operator:console" ||
+		restored.ObservedPrice != nil || restored.PeerMedian != nil || restored.DeviationBPS != nil ||
+		restored.ChangedAt == nil {
+		t.Fatalf("restoring left the evidence behind: %+v", restored)
+	}
+	states, err = store.SourceStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := rateSourceState(t, states, "bitfinex"); !stored.Enabled ||
+		stored.Detail != "" || stored.ObservedPrice != nil || stored.DeviationBPS != nil {
+		t.Fatalf("stored state after restoring = %+v", stored)
+	}
+
+	// Restoring alone puts it back in the quorum, with no further poll: the same
+	// three prices now read 2.92 from three sources.
+	rows, err = store.List(ctx, []string{"btc"}, DefaultPolicy())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("list after restoring = %+v, %v", rows, err)
+	}
+	if rows[0].SourceCount != 3 || rows[0].Price == nil || rows[0].Price.String() != "2.92" ||
+		!slices.Contains(rows[0].Sources, "bitfinex") {
+		t.Fatalf("a restored source does not contribute: %+v", rows[0])
+	}
+}
+
+func mustSourceStates(t *testing.T, store *Store) []SourceState {
+	t.Helper()
+	states, err := store.SourceStates(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return states
+}
+
+func TestSetSourceStateNamesUnknownCoinsAndUnmappedProviders(t *testing.T) {
+	store, _, _ := rateSuspensionFixture(t)
+	ctx := context.Background()
+	for name, test := range map[string]struct {
+		coin, provider string
+		want           error
+	}{
+		"unknown coin":      {"doge", "kraken", ErrUnknownCoin},
+		"invalid coin code": {"do ge", "kraken", ErrUnknownCoin},
+		"unmapped provider": {"btc", "gemini", ErrUnmappedProvider},
+		"unknown provider":  {"btc", "binance", ErrUnmappedProvider},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := store.SetSourceState(ctx, test.coin, test.provider, false, "manual", "operator:console"); !errors.Is(err, test.want) {
+				t.Fatalf("error = %v, want %v", err, test.want)
+			}
+		})
+	}
+	// The positive half: the same call on a mapped pair writes, so the refusals
+	// above are about identity and not about a broken statement.
+	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "manual", "operator:console"); err != nil {
+		t.Fatalf("a mapped pair was refused: %v", err)
+	}
+}
+
+// TestSourceStateEvidenceIsFencedByTheDatabase names every constraint it trips.
+// "The insert was refused" passes on a misspelled column; each case below
+// violates exactly one CHECK and asserts that CHECK by name.
+func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
+	_, owner, coinID := rateSuspensionFixture(t)
+	insert := `INSERT INTO market_rate_source_states (
+			coin_id, provider, enabled, reason, detail,
+			observed_price, peer_median, deviation_bps, changed_by
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	testutil.WithPostgresRole(t, owner, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
+		// Positive control first: without it every refusal below could come from
+		// a typo in the statement rather than from the guard it claims to prove.
+		if err := db.Exec(insert, coinID, "bitstamp", false, "outlier",
+			"price deviated 6952 bps from the 3-source median", "4.95", "2.92", 6952, "collector").Error; err != nil {
+			t.Fatalf("a well-formed suspension was refused: %v", err)
+		}
+
+		for name, test := range map[string]struct {
+			args       []any
+			constraint string
+		}{
+			"enabled with evidence": {
+				[]any{coinID, "kraken", true, "restored", nil, "4.95", "2.92", 6952, "operator:console"},
+				"market_rate_source_states_enabled_carries_no_evidence"},
+			"half the evidence": {
+				[]any{coinID, "kraken", false, "outlier", nil, "4.95", nil, nil, "collector"},
+				"market_rate_source_states_evidence_is_whole"},
+			"disabled without a reason": {
+				[]any{coinID, "kraken", false, nil, nil, nil, nil, nil, "collector"},
+				"market_rate_source_states_disabled_states_a_reason"},
+			"an unattributed change": {
+				[]any{coinID, "kraken", true, "restored", nil, nil, nil, nil, "mallory"},
+				"market_rate_source_states_changed_by_identity"},
+			"a negative distance": {
+				[]any{coinID, "kraken", false, "outlier", nil, "4.95", "2.92", -1, "collector"},
+				"market_rate_source_states_deviation_is_a_distance"},
+			"a free price": {
+				[]any{coinID, "kraken", false, "outlier", nil, "0", "2.92", 6952, "collector"},
+				"market_rate_source_states_observed_price_usable"},
+			"a blank detail": {
+				[]any{coinID, "kraken", false, "outlier", "   ", nil, nil, nil, "collector"},
+				"market_rate_source_states_detail_shape"},
+			"an unimplemented venue": {
+				[]any{coinID, "binance", true, "restored", nil, nil, nil, nil, "operator:console"},
+				"market_rate_source_states_provider_check"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				err := db.Exec(insert, test.args...).Error
+				var databaseError *pgconn.PgError
+				if !errors.As(err, &databaseError) {
+					t.Fatalf("error = %v, want a PostgreSQL refusal", err)
+				}
+				if databaseError.Code != "23514" || databaseError.ConstraintName != test.constraint {
+					t.Fatalf("refused by %s (%s), want %s",
+						databaseError.ConstraintName, databaseError.Code, test.constraint)
+				}
+			})
+		}
+		if err := db.Exec(`DELETE FROM market_rate_source_states`).Error; err == nil {
+			t.Fatal("runtime can delete the record of a suspension")
+		}
+	})
+
+	// The console reads suspensions over the backend API, which is also their
+	// only writer. fiatless_admin holds nothing on this table, so a second write
+	// path cannot appear by way of a database grant.
+	testutil.WithPostgresRole(t, owner, testutil.PostgresAdminRole, func(db *gorm.DB) {
+		var count int64
+		err := db.Table("market_rate_source_states").Count(&count).Error
+		var databaseError *pgconn.PgError
+		if !errors.As(err, &databaseError) || databaseError.Code != "42501" {
+			t.Fatalf("admin read of market_rate_source_states = %v, want 42501", err)
+		}
+	})
+}
+
+// TestARestoredSourceSurvivesAnotherProvidersPoll.
+//
+// A restored source still holds the bad price that got it suspended until it
+// next polls, which can be a minute away. An evaluation that judged its peers as
+// well as itself read that stale price and switched the source straight back
+// off, so an operator's decision never survived to the source's next fetch. The
+// poll here is kraken's, and the only thing that has changed about bitfinex is
+// that a person turned it back on.
+func TestARestoredSourceSurvivesAnotherProvidersPoll(t *testing.T) {
+	store, owner, _ := rateSuspensionFixture(t)
+	ctx := context.Background()
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"bitfinex": "4.95"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.SourceStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rateSourceState(t, states, "bitfinex").Enabled {
+		t.Fatal("the outlier was never suspended, so restoring it proves nothing")
+	}
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console"); err != nil {
+		t.Fatal(err)
+	}
+
+	ratePollDue(t, owner, "kraken")
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.93"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	states, err = store.SourceStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := rateSourceState(t, states, "bitfinex")
+	if !restored.Enabled || restored.ChangedBy != "operator:console" {
+		t.Fatalf("another provider's poll undid the operator's restore: %+v", restored)
+	}
+	rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("list = %+v, %v", rows, err)
+	}
+	for _, observation := range rows[0].Observations {
+		if observation.Provider == "bitfinex" && observation.Disabled {
+			t.Fatal("the read path still treats the restored source as suspended")
+		}
+	}
+	// The second layer holds while the first is off: the read-time inlier filter
+	// keeps the restored source's stale outlying price out of the number until
+	// it reports again, so restoring early costs nothing.
+	if rows[0].Status != "fresh" || rows[0].Price == nil || rows[0].Price.String() != "2.92" ||
+		slices.Contains(rows[0].Sources, "bitfinex") {
+		t.Fatalf("restored-but-stale source moved the rate: %+v", rows[0])
+	}
+}
+
+// TestAManualSuspensionIsNeverOverwrittenByTheCollector.
+//
+// A source a person switched off, for a reason a person wrote, must not come
+// back from a poll wearing the machine's reason. Two guards hold this jointly:
+// EvaluateSourceStates never judges a suspended source, and the collector's
+// upsert only writes over a row that is currently enabled. Either alone
+// compensates for the other's absence, so this fails when both are removed.
+func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
+	store, _, _ := rateSuspensionFixture(t)
+	ctx := context.Background()
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "under review", "operator:console"); err != nil {
+		t.Fatal(err)
+	}
+	// The price that would otherwise convict it, so the collector has every
+	// reason to write and only the guards stop it.
+	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
+		"bitfinex": "4.95"}), DefaultPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.SourceStates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual := rateSourceState(t, states, "bitfinex")
+	if manual.Enabled || manual.Reason != "under review" || manual.ChangedBy != "operator:console" ||
+		manual.ObservedPrice != nil || manual.Detail != "" {
+		t.Fatalf("the collector overwrote an operator's suspension: %+v", manual)
 	}
 }

@@ -30,7 +30,7 @@ func buildRatesTask(store *rates.Store, cfg config.RatesConfig) *tasks.Task {
 	return &tasks.Task{
 		Name: "market-rates", Timeout: 55 * time.Second, CycleDelay: &cycle,
 		Optional: true,
-		Do:       func(ctx context.Context) error { return store.Collect(ctx, providers) },
+		Do:       func(ctx context.Context) error { return store.Collect(ctx, providers, cfg.Policy()) },
 	}
 }
 
