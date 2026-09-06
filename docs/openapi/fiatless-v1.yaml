@@ -17,6 +17,10 @@ info:
     idempotent, asynchronous operations and return `202 Accepted`; acceptance
     does not mean that an address is ready or a transaction is broadcast.
 
+    USD reference rates are shared market data across projects and networks.
+    They do not change custody balances or withdrawal amounts, and they are
+    not binding payment quotes.
+
     Credentials are durable deployment state. An operator can expire, rotate or
     revoke one at any time, and the change takes effect on the next request —
     there is no restart and no propagation delay, so a client must treat `401`
@@ -142,6 +146,73 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+
+  /rates:
+    get:
+      operationId: listRates
+      tags: [Catalog]
+      summary: Read shared USD reference rates for configured coins.
+      description: |
+        Returns persisted provider observations and reference quality recomputed
+        at read time. No external provider request is made by this endpoint.
+        Rates identify logical coins, independent of network activation. Resolve
+        an asset's `coin_id` using `GET /assets`; a token symbol alone does not
+        establish economic identity.
+
+        An omitted filter selects every coin in the administrator-managed coin
+        registry, including coins without an available rate. There is no fixed
+        coin allowlist or pagination. `coin_codes` accepts one comma-separated
+        list of at most 100 unique configured codes. Empty values, unknown codes,
+        duplicate codes, repeated parameters and unknown parameters are rejected.
+
+        `collection_enabled: false` stops local collection, not reads: stored
+        observations still age and can become stale. Missing, stale or disputed
+        rates have a null price. A degraded price is display-only. Even a fresh
+        rate is only an eligible reference for a future quoting workflow; it is
+        not a locked exchange rate, executable offer or binding payment quote.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - name: coin_codes
+          in: query
+          required: false
+          description: Unique configured logical coin codes, comma-separated; omitted means every coin in the registry.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            uniqueItems: true
+            items:
+              $ref: '#/components/schemas/RateCoinCode'
+          style: form
+          explode: false
+          example: [btc, trx]
+      responses:
+        '200':
+          description: Shared USD reference rates with source evidence and collection status.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RatesEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/RatesUnavailable'
 
   /wallets:
     get:
@@ -1209,6 +1280,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    RatesUnavailable:
+      description: |
+        Stored rates or provider state could not be read. The stable code is
+        `rates_unavailable`. This differs from a successful response containing
+        individual unavailable or stale coins.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
     TooManyRequests:
       description: |
         The credential exceeded its own per-key ceiling, or its project exceeded
@@ -1247,6 +1330,163 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    RateCoinCode:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: |
+        Administrator-managed logical coin code, preserved exactly including case.
+        At most 128 UTF-8 bytes; no whitespace, control characters or commas.
+      examples: [btc, trx, ltc]
+
+    RateProvider:
+      type: string
+      enum: [kraken, bitfinex, coinranking]
+
+    RateObservation:
+      type: object
+      additionalProperties: false
+      required: [coin_code, provider, instrument, quote_currency, price, source_updated_at, received_at]
+      properties:
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        instrument:
+          type: string
+          maxLength: 64
+          description: Explicit provider-specific market or coin identifier.
+        quote_currency:
+          type: string
+          const: USD
+        price:
+          $ref: '#/components/schemas/ExactAmountString'
+          description: Positive USD value per coin, preserved as an exact decimal string.
+        source_updated_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            Timestamp supplied by the upstream source. Null when the source
+            supplies none; receipt time is never substituted. Such observations
+            may support a degraded display price but cannot form fresh quorum.
+            Kraken and Bitfinex supply their latest trade timestamps; the
+            Coinranking batch adapter does not supply a per-coin update time.
+        received_at:
+          type: string
+          format: date-time
+          description: When Fiatless received this provider observation.
+
+    ReferenceRate:
+      type: object
+      additionalProperties: false
+      required: [coin_id, coin_code, quote_currency, price, status, source_count, sources, as_of, expires_at, observations, usable_for_quote]
+      properties:
+        coin_id:
+          type: string
+          format: uuid
+          description: Logical coin UUID shared by network-specific assets.
+        coin_code:
+          $ref: '#/components/schemas/RateCoinCode'
+        quote_currency:
+          type: string
+          const: USD
+        price:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: |
+            Positive exact decimal string for fresh or degraded rates. Null for
+            disputed, stale or unavailable rates; never synthesized as zero.
+        status:
+          type: string
+          enum: [fresh, degraded, disputed, stale, unavailable]
+          description: |
+            fresh: at least two recent timestamped providers agree within policy.
+            degraded: a single eligible source, including one without source time;
+            display-only. disputed: recent timestamped sources disagree beyond
+            policy. stale: observations exist but have expired. unavailable: no
+            valid observation. Quality and expiry are evaluated on every read.
+        source_count:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: Number of providers contributing to the returned price.
+        sources:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RateProvider'
+          description: Providers contributing to price; excludes stale or rejected outliers.
+        as_of:
+          type: [string, 'null']
+          format: date-time
+          description: Oldest contributing source timestamp; null for an untimed display price or no price.
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            Earliest contributing receipt/source expiry under deployment policy.
+            Null when there is no usable reference or display price. Averaging
+            observations never renews their age.
+        observations:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/RateObservation'
+          description: Latest valid stored observation per provider, including stale or outlying evidence.
+        usable_for_quote:
+          type: boolean
+          description: |
+            True only for a fresh quorum reference. This does not create a payment
+            quote; a future workflow must separately fix its asset, amounts,
+            rounding policy and expiry. Always false for degraded or missing prices.
+
+    RateProviderStatus:
+      type: object
+      additionalProperties: false
+      required: [provider, last_attempt_at, last_success_at, next_poll_at, last_error_code, consecutive_failures]
+      properties:
+        provider:
+          $ref: '#/components/schemas/RateProvider'
+        last_attempt_at:
+          type: [string, 'null']
+          format: date-time
+        last_success_at:
+          type: [string, 'null']
+          format: date-time
+          description: Successful collection time, not proof that every coin has a fresh price.
+        next_poll_at:
+          type: [string, 'null']
+          format: date-time
+        last_error_code:
+          type: string
+          description: Safe provider failure classification; empty when no error is recorded.
+        consecutive_failures:
+          type: integer
+          minimum: 0
+
+    RatesEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, providers, collection_enabled, quote_currency]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReferenceRate'
+        providers:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/RateProviderStatus'
+        collection_enabled:
+          type: boolean
+          description: Whether this replica is configured to collect; persisted rates remain readable when false.
+        quote_currency:
+          type: string
+          const: USD
+
     Network:
       type: object
       additionalProperties: false
@@ -2214,6 +2454,7 @@ components:
         - invalid_amount_precision
         - permission_denied
         - rate_limited
+        - rates_unavailable
 
     ErrorBody:
       type: object

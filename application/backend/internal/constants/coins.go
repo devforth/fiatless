@@ -50,6 +50,7 @@ type Coin struct {
 	Symbol      string
 	LogoURL     string
 	YahooSymbol string
+	RateSources map[string]string // seed metadata only; runtime reads coins.meta.rate_sources
 	IsActive    bool
 	Deployments []Deployment
 }
@@ -59,12 +60,13 @@ func (c Coin) CoinID() uuid.UUID {
 	return DeriveCoinID(c.Code)
 }
 
-// Coins is the single source of truth for every supported asset; db_init seeds
-// token rows from it.
+// Coins supplies the initial seed assets and deployments. The live coins table
+// is the asset registry; additional coins need not be added to this seed data.
 var Coins = []Coin{
 	// ---- Native coins ----
 	{
 		Code: "trx", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", YahooSymbol: "TRX-USD", IsActive: false,
+		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "coinranking": "qUhEFk1I61atv"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 6},
 			{BlockchainID: TronNileBlockchainID, Type: models.TokenTypeNative, Decimals: 6},
@@ -72,6 +74,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "eth", Name: "Ethereum", Symbol: "ETH", LogoURL: "/static/eth.svg", YahooSymbol: "ETH-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "XETHZUSD", "bitfinex": "tETHUSD", "coinranking": "razxDUgYGNAdQ"},
 		Deployments: []Deployment{
 			{BlockchainID: EthereumMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
 			{BlockchainID: EthereumSepoliaBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
@@ -79,6 +82,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "bnb", Name: "Binance Smart Chain", Symbol: "BNB", LogoURL: "/static/bnb.svg", YahooSymbol: "BNB-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "BNBUSD", "coinranking": "WcwrkfNI4FUAe"},
 		Deployments: []Deployment{
 			{BlockchainID: BSCMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
 			{BlockchainID: BSCTestnetBlockchainID, Type: models.TokenTypeNative, Decimals: 18},
@@ -86,6 +90,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "btc", Name: "Bitcoin", Symbol: "BTC", LogoURL: "/static/btc.svg", YahooSymbol: "BTC-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "coinranking": "Qwsogvtv82FCd"},
 		Deployments: []Deployment{
 			{BlockchainID: BitcoinMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 8},
 			{BlockchainID: BitcoinSignetBlockchainID, Type: models.TokenTypeNative, Decimals: 8},
@@ -93,6 +98,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "sol", Name: "Solana", Symbol: "SOL", LogoURL: "/static/sol.svg", YahooSymbol: "SOL-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "SOLUSD", "bitfinex": "tSOLUSD", "coinranking": "zNZHO_Sjf"},
 		Deployments: []Deployment{
 			{BlockchainID: SolanaMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 9},
 			{BlockchainID: SolanaDevnetBlockchainID, Type: models.TokenTypeNative, Decimals: 9},
@@ -100,6 +106,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "xrp", Name: "XRPL", Symbol: "XRP", LogoURL: "/static/xrp.svg", YahooSymbol: "XRP-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "XXRPZUSD", "bitfinex": "tXRPUSD", "coinranking": "-l8Mn2pVlRs-p"},
 		Deployments: []Deployment{
 			{BlockchainID: XRPLMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
 			{BlockchainID: XRPLTestnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
@@ -108,6 +115,7 @@ var Coins = []Coin{
 	// ---- Contract coins ----
 	{
 		Code: "usdt", Name: "USD Tether", Symbol: "USDT", LogoURL: "/static/usdt.svg", YahooSymbol: "USDT-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "coinranking": "HIVsRcGKkPFtW"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Type: models.TokenTypeTRC20, Decimals: 6},
 			{BlockchainID: EthereumMainnetBlockchainID, Address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", Type: models.TokenTypeERC20, Decimals: 6},
@@ -117,6 +125,7 @@ var Coins = []Coin{
 	},
 	{
 		Code: "usdc", Name: "USD Coin", Symbol: "USDC", LogoURL: "/static/usdc.svg", YahooSymbol: "USDC-USD", IsActive: true,
+		RateSources: map[string]string{"kraken": "USDCUSD", "bitfinex": "tUDCUSD", "coinranking": "aKzUVe4Hh_CON"},
 		Deployments: []Deployment{
 			{BlockchainID: EthereumMainnetBlockchainID, Address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", Type: models.TokenTypeERC20, Decimals: 6},
 			{BlockchainID: EthereumSepoliaBlockchainID, Address: "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8", Type: models.TokenTypeERC20, Decimals: 6},

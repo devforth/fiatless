@@ -29,6 +29,7 @@ type Config struct {
 	APICursor  APICursorConfig  `env:", prefix=API_CURSOR_"`
 	Webhooks   WebhookConfig    `env:", prefix=WEBHOOK_"`
 	DynamicEVM DynamicEVMConfig `env:", prefix=EVM_DYNAMIC_"`
+	Rates      RatesConfig      `env:", prefix=RATES_"`
 }
 
 const (
@@ -227,6 +228,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.Webhooks.Validate(c.Mode); err != nil {
 		return fmt.Errorf("validate webhook config: %w", err)
+	}
+	if err := c.Rates.Validate(); err != nil {
+		return fmt.Errorf("validate rates config: %w", err)
 	}
 	return nil
 }

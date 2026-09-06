@@ -24,6 +24,9 @@ type Task struct {
 	Timeout    time.Duration
 	CycleDelay *time.Duration
 	Do         TaskFunc
+	// Optional jobs retain scheduling and durable health but do not gate API
+	// readiness. Existing money lanes remain required with the zero value.
+	Optional bool
 }
 
 // MaximumPollInterval bounds a lane's one cadence knob: past a day a lane is
@@ -58,8 +61,10 @@ func Schedule(scheduler gocron.Scheduler, task Task) error {
 		options = append(options,
 			gocron.WithStartAt(gocron.WithStartImmediately()),
 			gocron.WithSingletonMode(gocron.LimitModeReschedule),
-			gocron.WithTags(RecurringLaneTag),
 		)
+		if !task.Optional {
+			options = append(options, gocron.WithTags(RecurringLaneTag))
+		}
 	}
 
 	_, err := scheduler.NewJob(

@@ -2,6 +2,7 @@ package constants
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +38,11 @@ func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) err
 // from each coin's immutable Code.
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
+		metadata, err := json.Marshal(map[string]any{"rate_sources": coin.RateSources})
+		if err != nil {
+			return err
+		}
+		meta := datatypes.JSON(metadata)
 		c := models.Coin{
 			ID:          coin.CoinID(),
 			Code:        coin.Code,
@@ -44,6 +51,7 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 			LogoURL:     coin.LogoURL,
 			YahooSymbol: coin.YahooSymbol,
 			IsActive:    coin.IsActive,
+			Meta:        &meta,
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
 		}

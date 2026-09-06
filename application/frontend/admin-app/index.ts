@@ -65,6 +65,12 @@ export const admin = new AdminForth({
     timeFormat: "HH:mm",
     showBrandNameInSidebar: true,
     emptyFieldPlaceholder: "-",
+    customPages: [
+      {
+        path: "/rates",
+        component: { file: "@@/Rates.vue", meta: { mode: appMode } },
+      },
+    ],
     globalInjections: {
       header: [
         {
@@ -122,6 +128,11 @@ export const admin = new AdminForth({
       label: "Coins",
       icon: "token:btc",
       resourceId: "coins",
+    },
+    {
+      label: "Rates",
+      icon: "hugeicons:money-send-square",
+      path: "/rates",
     },
     {
       label: "Confirmations",

@@ -15,6 +15,9 @@ import (
 // that don't simply contribute nothing.
 func (a *App) StartTasks() error {
 	var planned []tasks.Task
+	if a.RatesTask != nil {
+		planned = append(planned, *a.RatesTask)
+	}
 	if a.DepositWalletAllocationTask != nil {
 		planned = append(planned, *a.DepositWalletAllocationTask)
 	}

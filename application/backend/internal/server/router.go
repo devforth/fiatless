@@ -60,6 +60,11 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
 
 	publicAPI.Register(router)
+	var rateStore publicapi.RateStore
+	if a.Rates != nil {
+		rateStore = a.Rates
+	}
+	publicapi.NewRatesHandler(rateStore, a.Config.Rates.Policy(), a.Config.Rates.Enabled).Register(router)
 	// Registered here rather than with the health probes so the route-policy
 	// walk covers it: a read of every project's volume must fail closed too.
 	registerMetricsRoute(router, newMetricsCollector(appDatabase(a)))

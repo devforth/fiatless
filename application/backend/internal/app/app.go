@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/db"
+	"fiatless/internal/rates"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
 	"fiatless/internal/withdrawalreaper"
@@ -37,6 +38,8 @@ type App struct {
 	Chains []chains.Chain
 
 	Scheduler gocron.Scheduler
+	Rates     *rates.Store
+	RatesTask *tasks.Task
 	// DepositWalletAllocationTask is a process-local scheduler trigger; the
 	// PostgreSQL lease stays authoritative across replicas.
 	DepositWalletAllocationTask *tasks.Task
@@ -171,6 +174,11 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.Rates, err = rates.NewStore(database)
+	if err != nil {
+		return nil, fmt.Errorf("compose rates store: %w", err)
+	}
+	a.RatesTask = buildRatesTask(a.Rates, cfg.Rates)
 
 	return a, nil
 }

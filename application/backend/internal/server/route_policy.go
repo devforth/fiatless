@@ -24,6 +24,7 @@ type routePolicyDefinition struct {
 var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/assets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
+	{http.MethodGet, "/api/v1/rates", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeWalletsWrite}},
 	{http.MethodGet, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/wallets/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -88,6 +89,7 @@ var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)
 var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodGet, "/api/v1/networks"}:          {},
 	{http.MethodGet, "/api/v1/assets"}:            {},
+	{http.MethodGet, "/api/v1/rates"}:             {},
 	{http.MethodPost, "/api/v1/wallets"}:          {},
 	{http.MethodGet, "/api/v1/wallets"}:           {},
 	{http.MethodGet, "/api/v1/wallets/{id}"}:      {},

@@ -61,6 +61,7 @@ func TestRouteTable(t *testing.T) {
 	unauthenticated := []row{
 		{method: "GET", path: "/api/v1/networks", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/assets", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/rates", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/wallets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/wallets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/wallets/" + id, status: 401, want: public401},

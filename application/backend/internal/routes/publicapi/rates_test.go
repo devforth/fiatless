@@ -1,0 +1,172 @@
+package publicapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/rates"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+type fakeRateStore struct {
+	observations []rates.Observation
+	now          time.Time
+	catalogue    []string
+	codes        []string
+	policy       rates.Policy
+	calls        int
+	listErr      error
+	providersErr error
+}
+
+func (s *fakeRateStore) List(_ context.Context, codes []string, policy rates.Policy) ([]rates.Rate, error) {
+	s.calls++
+	s.codes, s.policy = append([]string(nil), codes...), policy
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	if codes == nil {
+		codes = s.catalogue
+	}
+	result := make([]rates.Rate, 0, len(codes))
+	for _, code := range codes {
+		result = append(result, rates.Aggregate(uuid.Nil, code, s.observations, s.now, policy))
+	}
+	return result, nil
+}
+
+func (s *fakeRateStore) ProviderStatuses(context.Context) ([]rates.ProviderStatus, error) {
+	return nil, s.providersErr
+}
+
+func TestRatesReadPersistedDataWhenCollectionIsDisabledAndExpireAtReadTime(t *testing.T) {
+	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	price := decimal.RequireFromString("9007199254740993.123456789")
+	store := &fakeRateStore{now: now, observations: []rates.Observation{
+		{CoinCode: "btc", Provider: "bitfinex", Instrument: "tBTCUSD", QuoteCurrency: "USD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
+		{CoinCode: "btc", Provider: "coinranking", Instrument: "btc", QuoteCurrency: "USD", Price: price, ReceivedAt: now},
+		{CoinCode: "btc", Provider: "kraken", Instrument: "XBTUSD", QuoteCurrency: "USD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
+	}}
+	policy := rates.DefaultPolicy()
+	handler := NewRatesHandler(store, policy, false)
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=btc,trx", nil), uuid.New())
+	response := execute(t, handler.ListRates, request)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+	}
+	document := decodeJSONDocument(t, response)
+	if document["collection_enabled"] != false || document["quote_currency"] != "USD" {
+		t.Fatalf("envelope=%v", document)
+	}
+	if !reflect.DeepEqual(store.codes, []string{"btc", "trx"}) || store.policy != policy {
+		t.Fatalf("codes=%v policy=%v", store.codes, store.policy)
+	}
+	data := document["data"].([]any)
+	btc := data[0].(map[string]any)
+	if btc["price"] != price.String() || btc["status"] != "fresh" || btc["usable_for_quote"] != true {
+		t.Fatalf("exact fresh rate=%v", btc)
+	}
+	observations := btc["observations"].([]any)
+	if observations[1].(map[string]any)["source_updated_at"] != nil {
+		t.Fatalf("untimed source acquired a timestamp: %v", observations)
+	}
+	trx := data[1].(map[string]any)
+	if trx["price"] != nil || trx["status"] != "unavailable" || len(trx["observations"].([]any)) != 0 {
+		t.Fatalf("unavailable rate=%v", trx)
+	}
+	if providers, ok := document["providers"].([]any); !ok || len(providers) != 0 {
+		t.Fatalf("empty providers must be an array: %v", document["providers"])
+	}
+	if _, paginated := document["page"]; paginated {
+		t.Fatal("bounded rates response unexpectedly has pagination")
+	}
+
+	store.now = now.Add(policy.MaxAge)
+	response = execute(t, handler.ListRates, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("expired read status=%d body=%s", response.Code, response.Body.String())
+	}
+	btc = decodeJSONDocument(t, response)["data"].([]any)[0].(map[string]any)
+	if btc["price"] != nil || btc["status"] != "stale" || btc["usable_for_quote"] != false || len(btc["observations"].([]any)) != 3 {
+		t.Fatalf("expired rate must lose its usable price and retain observations: %v", btc)
+	}
+}
+
+func TestRatesRejectInvalidQueriesBeforeReadingStore(t *testing.T) {
+	for _, query := range []string{
+		"coin_codes=", "coin_codes", "coin_codes=btc&coin_codes=trx", "coin_codes=btc,btc",
+		"coin_codes=btc,", "coin_codes=,btc", "coin_codes=btc,%20trx",
+		"coin_codes=%00", "coin_codes=" + strings.Repeat("x", 129),
+		"limit=1", "cursor=abc", "quote=USD", "project_id=abc", "coin_codes=%zz", "coin_codes=btc;trx",
+	} {
+		t.Run(query, func(t *testing.T) {
+			store := &fakeRateStore{}
+			request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+			request.URL.RawQuery = query
+			response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+			assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
+			if store.calls != 0 {
+				t.Fatal("invalid query reached the rate store")
+			}
+		})
+	}
+}
+
+func TestRatesDefaultToConfiguredCoinsAndClassifyStoreErrors(t *testing.T) {
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+	store := &fakeRateStore{now: time.Now(), catalogue: []string{"btc", "ltc"}}
+	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+	if response.Code != http.StatusOK || store.codes != nil {
+		t.Fatalf("default selection codes=%v status=%d", store.codes, response.Code)
+	}
+	data := decodeJSONDocument(t, response)["data"].([]any)
+	if len(data) != 2 || data[1].(map[string]any)["coin_code"] != "ltc" {
+		t.Fatalf("configured catalogue was not returned: %v", data)
+	}
+	for name, test := range map[string]struct {
+		store  RateStore
+		status int
+		code   string
+	}{
+		"nil":                         {nil, http.StatusServiceUnavailable, "rates_unavailable"},
+		"quotes unavailable":          {&fakeRateStore{listErr: errors.New("database failure")}, http.StatusServiceUnavailable, "rates_unavailable"},
+		"provider status unavailable": {&fakeRateStore{providersErr: errors.New("database failure")}, http.StatusServiceUnavailable, "rates_unavailable"},
+		"unknown coin":                {&fakeRateStore{listErr: fmt.Errorf("query: %w", rates.ErrUnknownCoin)}, http.StatusBadRequest, "invalid_request"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := execute(t, NewRatesHandler(test.store, rates.DefaultPolicy(), false).ListRates, request)
+			assertCodedError(t, response, test.status, test.code, "public-api-test")
+		})
+	}
+}
+
+func TestRatesAcceptCustomCoinCodesAndBoundOnlyExplicitFilters(t *testing.T) {
+	codes := make([]string, maximumRateFilterCoins+1)
+	for index := range codes {
+		codes[index] = fmt.Sprintf("coin%d", index)
+	}
+	for _, selection := range [][]string{{"ltc"}, codes[:maximumRateFilterCoins], codes} {
+		store := &fakeRateStore{now: time.Now()}
+		request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes="+strings.Join(selection, ","), nil), uuid.New())
+		response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+		if len(selection) > maximumRateFilterCoins {
+			assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
+			if store.calls != 0 {
+				t.Fatal("oversized filter reached the store")
+			}
+			continue
+		}
+		if response.Code != http.StatusOK || !reflect.DeepEqual(store.codes, selection) {
+			t.Fatalf("selection=%v codes=%v status=%d body=%s", selection, store.codes, response.Code, response.Body.String())
+		}
+	}
+}

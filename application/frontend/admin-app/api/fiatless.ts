@@ -90,6 +90,16 @@ export function blockchainConfigurationAudit(
 export function initInternalApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
+  app.get(
+    `${CONSOLE_API_BASE}/rates`,
+    admin.express.authorize(
+      requireAction("console.read", async (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        await proxyToFiatless(req, res, "/api/v1/rates", "GET");
+      }),
+    ),
+  );
+
   app.post(
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(

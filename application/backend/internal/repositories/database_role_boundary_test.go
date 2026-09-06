@@ -118,6 +118,9 @@ var databaseRoleAdminReads = append(
 	// chain_effects, chain_events, chain_assets or chain_runtime_identities,
 	// which migration 12's up asserts before it commits.
 	"wallet_transactions",
+	// Migration 13: market observations and polling status, read only to operators.
+	"market_rate_observations",
+	"market_rate_provider_polls",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

@@ -101,6 +101,12 @@ export default {
       showIn: { list: false },
     },
     {
+      name: "meta",
+      label: "Metadata (rate source mappings)",
+      type: AdminForthDataTypes.JSON,
+      showIn: { show: true, list: false, filter: false, edit: false, create: false },
+    },
+    {
       name: "is_active",
       label: "Is active",
       type: AdminForthDataTypes.BOOLEAN,
