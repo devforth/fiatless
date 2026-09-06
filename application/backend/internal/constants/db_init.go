@@ -44,16 +44,15 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 		}
 		meta := datatypes.JSON(metadata)
 		c := models.Coin{
-			ID:          coin.CoinID(),
-			Code:        coin.Code,
-			Name:        coin.Name,
-			Symbol:      coin.Symbol,
-			LogoURL:     coin.LogoURL,
-			YahooSymbol: coin.YahooSymbol,
-			IsActive:    coin.IsActive,
-			Meta:        &meta,
-			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
+			ID:        coin.CoinID(),
+			Code:      coin.Code,
+			Name:      coin.Name,
+			Symbol:    coin.Symbol,
+			LogoURL:   coin.LogoURL,
+			IsActive:  coin.IsActive,
+			Meta:      &meta,
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
 		}
 
 		existing, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: c.ID})
@@ -269,7 +268,6 @@ func initTokens(ctx context.Context, repos *repositories.Repositories) error {
 				Decimals:        deployment.Decimals,
 				BlockchainID:    uuid.MustParse(deployment.BlockchainID),
 				LogoURL:         coin.LogoURL,
-				YahooSymbol:     coin.YahooSymbol,
 				CreatedAt:       time.Now(),
 				UpdatedAt:       time.Now(),
 			}

@@ -32,13 +32,12 @@ func (h *Handler) Register(router *routes.Router) {
 
 func toCoinResponse(c models.Coin) GetCoinResponse {
 	return GetCoinResponse{
-		ID:          c.ID,
-		Code:        c.Code,
-		Name:        c.Name,
-		Symbol:      c.Symbol,
-		LogoURL:     c.LogoURL,
-		YahooSymbol: c.YahooSymbol,
-		IsActive:    c.IsActive,
+		ID:       c.ID,
+		Code:     c.Code,
+		Name:     c.Name,
+		Symbol:   c.Symbol,
+		LogoURL:  c.LogoURL,
+		IsActive: c.IsActive,
 	}
 }
 

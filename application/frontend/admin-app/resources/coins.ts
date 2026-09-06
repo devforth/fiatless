@@ -96,11 +96,6 @@ export default {
       showIn: { list: false },
     },
     {
-      name: "yahoo_symbol",
-      type: AdminForthDataTypes.STRING,
-      showIn: { list: false },
-    },
-    {
       name: "meta",
       label: "Metadata (rate source mappings)",
       type: AdminForthDataTypes.JSON,

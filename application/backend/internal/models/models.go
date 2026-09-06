@@ -56,17 +56,16 @@ const (
 // via Token.CoinID. External systems use Coin.ID as the stable cross-chain
 // asset identifier.
 type Coin struct {
-	ID          uuid.UUID `gorm:"type:uuid;primary_key"`
-	Code        string    `gorm:"uniqueIndex"`
-	Name        string
-	Symbol      string
-	LogoURL     string
-	YahooSymbol string
-	IsActive    bool
-	Meta        *datatypes.JSON `gorm:"type:jsonb"`
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Tokens      []Token `gorm:"foreignKey:CoinID"`
+	ID        uuid.UUID `gorm:"type:uuid;primary_key"`
+	Code      string    `gorm:"uniqueIndex"`
+	Name      string
+	Symbol    string
+	LogoURL   string
+	IsActive  bool
+	Meta      *datatypes.JSON `gorm:"type:jsonb"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Tokens    []Token `gorm:"foreignKey:CoinID"`
 }
 
 // Chain is the logical blockchain family (e.g. Tron); the concrete networks
@@ -95,7 +94,6 @@ type Token struct {
 	Decimals        int
 	BlockchainID    uuid.UUID `gorm:"type:uuid"`
 	LogoURL         string
-	YahooSymbol     string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	Blockchain      Blockchain `gorm:"foreignKey:BlockchainID"`

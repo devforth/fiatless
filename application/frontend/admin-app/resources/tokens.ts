@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { admin } from "../index.js";
 
 async function fillLogicalFromCoin(
-  target: { name?: string; symbol?: string; logo_url?: string; yahoo_symbol?: string },
+  target: { name?: string; symbol?: string; logo_url?: string },
   coinId: string | undefined,
 ): Promise<{ ok: boolean; error?: string }> {
   if (!coinId) {
@@ -17,7 +17,6 @@ async function fillLogicalFromCoin(
   target.name = coin.name;
   target.symbol = coin.symbol;
   target.logo_url = coin.logo_url;
-  target.yahoo_symbol = coin.yahoo_symbol;
   return { ok: true };
 }
 
@@ -138,12 +137,6 @@ export default {
     {
       // Denormalized copy of coin.logo_url; managed via the hook, not editable here.
       name: "logo_url",
-      type: AdminForthDataTypes.STRING,
-      showIn: { all: false },
-    },
-    {
-      // Denormalized copy of coin.yahoo_symbol; managed via the hook.
-      name: "yahoo_symbol",
       type: AdminForthDataTypes.STRING,
       showIn: { all: false },
     },
