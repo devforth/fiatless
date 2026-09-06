@@ -27,6 +27,11 @@ type balanceFixture struct {
 	assetID       uuid.UUID
 	walletID      uuid.UUID
 	walletAddress string
+	// The seeded coin's code and symbol, deliberately different strings: the
+	// view has to report the code, and a code that happened to equal the symbol
+	// would let a view reading the wrong column pass.
+	coinCode      string
+	coinSymbol    string
 	policyID      uuid.UUID
 	policyVersion int64
 	revision      int64
@@ -53,9 +58,10 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 	db := testutil.NewPostgresDB(t)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
+	coinCode := "bvc-" + suffix
 	mustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Balance View Coin', 'BVC', true)`, coinID, "bvc-"+suffix)
+		VALUES (?, ?, 'Balance View Coin', 'BVC', true)`, coinID, coinCode)
 	mustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'Balance View Chain', 'BVC', ?, true)`,
@@ -72,7 +78,10 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 		t.Fatalf("provision the network: %v", err)
 	}
 
-	f := &balanceFixture{db: db, blockchainID: blockchainID, walletAddress: walletAddress}
+	f := &balanceFixture{
+		db: db, blockchainID: blockchainID, walletAddress: walletAddress,
+		coinCode: coinCode, coinSymbol: "BVC",
+	}
 	if err := db.Raw(`
 		SELECT id, registered_revision FROM chain_assets
 		 WHERE blockchain_id = ? AND standard = 'native'`, blockchainID,
@@ -195,6 +204,8 @@ func (f *balanceFixture) effectOn(
 }
 
 type balanceRow struct {
+	CoinCode         string
+	Symbol           string
 	Confirmed        string
 	Pending          string
 	TransactionCount int64
@@ -212,7 +223,8 @@ func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	t.Helper()
 
 	found, err := f.db.Raw(`
-		SELECT trim_scale(confirmed_amount)::text, trim_scale(pending_amount)::text,
+		SELECT COALESCE(coin_code, ''), symbol,
+		       trim_scale(confirmed_amount)::text, trim_scale(pending_amount)::text,
 		       transaction_count, COALESCE(last_activity_at::text, '')
 		  FROM wallet_asset_balances WHERE wallet_id = ?`, f.walletID).Rows()
 	if err != nil {
@@ -222,7 +234,8 @@ func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	for found.Next() {
 		rows++
 		if err := found.Scan(
-			&row.Confirmed, &row.Pending, &row.TransactionCount, &row.LastActivity,
+			&row.CoinCode, &row.Symbol, &row.Confirmed, &row.Pending,
+			&row.TransactionCount, &row.LastActivity,
 		); err != nil {
 			t.Fatalf("scan wallet_asset_balances: %v", err)
 		}
@@ -539,40 +552,83 @@ func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
 // the view version 11 installed, not a paraphrase of it, and 12's file is the
 // only place that promise lives.
 func TestVersionTwelvesDownRestoresVersionElevensViewVerbatim(t *testing.T) {
-	const view = "CREATE VIEW public.wallet_asset_balances AS"
-	const grant = "GRANT SELECT ON TABLE public.wallet_asset_balances TO fiatless_admin;"
-
-	dir := testutil.MigrationsDir(t)
-	read := func(name string) string {
-		t.Helper()
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		return string(body)
-	}
-	// The declaration as one string: CREATE VIEW through the GRANT that makes it
-	// readable. Splitting them would let a down restore the view and silently
-	// leave the console unable to select from it.
-	declaration := func(name, body string) string {
-		t.Helper()
-		start := strings.Index(body, view)
-		end := strings.Index(body, grant)
-		if start < 0 || end < start {
-			t.Fatalf("%s: no %q ... %q block; version 12's down must restore both",
-				name, view, grant)
-		}
-		return body[start : end+len(grant)]
-	}
-
-	eleven := declaration("11_operator_console_reads_wallet_asset_balances.up.sql",
-		read("11_operator_console_reads_wallet_asset_balances.up.sql"))
-	twelve := declaration("12_wallet_balances_report_chain_time_and_transactions.down.sql",
-		read("12_wallet_balances_report_chain_time_and_transactions.down.sql"))
+	eleven := balanceViewDeclaration(t, "11_operator_console_reads_wallet_asset_balances.up.sql")
+	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.down.sql")
 
 	if eleven != twelve {
 		t.Errorf("version 12's down does not restore version 11's view verbatim.\n"+
 			"version 11 installed:\n%s\n\nversion 12's down restores:\n%s", eleven, twelve)
+	}
+}
+
+// TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim is the same check one
+// version up. Version 15 adds coin_code to wallet_asset_balances, so its down has
+// to put version 12's view back, and prove-reversible.sh is blind to the body for
+// exactly the reason stated above: its phase 4 reapplies version 15, which drops
+// and recreates the view before the dump it diffs is taken.
+func TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim(t *testing.T) {
+	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.up.sql")
+	fifteen := balanceViewDeclaration(t, "15_wallet_balances_carry_their_coin_code.down.sql")
+
+	if twelve != fifteen {
+		t.Errorf("version 15's down does not restore version 12's view verbatim.\n"+
+			"version 12 installed:\n%s\n\nversion 15's down restores:\n%s", twelve, fifteen)
+	}
+}
+
+// balanceViewDeclaration is one migration file's wallet_asset_balances
+// declaration as text: CREATE VIEW through the GRANT that makes it readable.
+// The two are taken together because splitting them would let a down restore the
+// view and silently leave the console unable to select from it.
+func balanceViewDeclaration(t *testing.T, name string) string {
+	t.Helper()
+	const view = "CREATE VIEW public.wallet_asset_balances AS"
+	const grant = "GRANT SELECT ON TABLE public.wallet_asset_balances TO fiatless_admin;"
+
+	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	start := strings.Index(string(body), view)
+	end := strings.Index(string(body), grant)
+	if start < 0 || end < start {
+		t.Fatalf("%s: no %q ... %q block; a down that replaces this view must restore both",
+			name, view, grant)
+	}
+	return string(body)[start : end+len(grant)]
+}
+
+// TestTheBalanceViewNamesTheCoinItIsDenominatedIn pins migration 15's column.
+//
+// The console values a wallet in USD by joining each balance to the rates API,
+// which is keyed by coins.code. Before version 15 the view exposed only symbol,
+// and a symbol is not a key: coins.symbol carries no uniqueness constraint, and
+// a join on it can price a balance at another asset's rate and report the answer
+// as a number. The fixture's coin deliberately has a code and a symbol that are
+// different strings, so a view reporting the symbol under this name fails here.
+func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+
+	address := "TBalanceViewCoinCodeWallet99999999"
+	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
+	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "7")
+
+	row, rows := f.read(t)
+	if rows != 1 {
+		t.Fatalf("rows = %d, want 1", rows)
+	}
+	// The positive control comes first: without it a view answering NULL for
+	// every row would satisfy the inequality below and pass.
+	if row.CoinCode != f.coinCode {
+		t.Errorf("coin_code = %q, want %q: the console cannot join this balance "+
+			"to a USD rate without the coin's own code", row.CoinCode, f.coinCode)
+	}
+	if row.Symbol != f.coinSymbol {
+		t.Errorf("symbol = %q, want %q", row.Symbol, f.coinSymbol)
+	}
+	if row.CoinCode == row.Symbol {
+		t.Errorf("coin_code and symbol are both %q; this view is reporting the "+
+			"display symbol as the join key", row.CoinCode)
 	}
 }
 

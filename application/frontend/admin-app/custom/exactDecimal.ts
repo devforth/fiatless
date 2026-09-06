@@ -67,6 +67,26 @@ export function addExactDecimals(left: unknown, right: unknown): string {
   return formatParts({ coefficient: aCoefficient + bCoefficient, scale });
 }
 
+/**
+ * An exact product. Used to value a token balance at a USD rate: both operands
+ * are decimal strings and so is the answer, so no part of the arithmetic passes
+ * through a JavaScript Number.
+ *
+ * The result is exact rather than rounded — scales ADD, so an 18-decimal
+ * balance times an 8-decimal price is a 26-decimal product. That is the whole
+ * point: rounding belongs at the moment of display, where formatAssetAmount
+ * cuts the tail and says it cut it, and never in the arithmetic that a total is
+ * summed from.
+ */
+export function multiplyExactDecimals(left: unknown, right: unknown): string {
+  const a = parseExactDecimal(left);
+  const b = parseExactDecimal(right);
+  return formatParts({
+    coefficient: a.coefficient * b.coefficient,
+    scale: a.scale + b.scale,
+  });
+}
+
 export function absExactDecimal(value: unknown): string {
   const parts = parseExactDecimal(value);
   if (parts.coefficient < 0n) parts.coefficient = -parts.coefficient;
@@ -88,11 +108,14 @@ export function isPositiveExactDecimal(value: unknown): boolean {
  */
 const DISPLAY_DECIMALS = 8;
 
-/** The smallest magnitude the headline can spell at DISPLAY_DECIMALS. */
-const SMALLEST_SHOWN = `0.${"0".repeat(DISPLAY_DECIMALS - 1)}1`;
+/** How many fractional digits a USD figure shows. Cents, and nothing after. */
+export const USD_DECIMALS = 2;
+
+/** The smallest magnitude a headline can spell at `decimals` places. */
+const smallestShown = (decimals: number) => `0.${"0".repeat(decimals - 1)}1`;
 
 export type FormattedAmount = {
-  /** What to print: grouped, trailing zeros gone, at most 8 decimals. */
+  /** What to print: grouped, trailing zeros gone, cut at displayDecimals. */
   text: string;
   /** The full value, unrounded and ungrouped — belongs in a title/tooltip. */
   exact: string;
@@ -103,11 +126,18 @@ export type FormattedAmount = {
 /**
  * Balance formatting for a wallet screen. Digits are never rounded UP: a
  * balance that reads higher than it is would be a lie on a money screen, so
- * the tail is cut and the cut is declared. A value too small to spell at 8
- * decimals shows as "<0.00000001" rather than as "0" — a non-zero balance
- * must never render as nothing.
+ * the tail is cut and the cut is declared. A value too small to spell at
+ * `displayDecimals` places shows as "<0.00000001" rather than as "0" — a
+ * non-zero balance must never render as nothing.
+ *
+ * `displayDecimals` defaults to a token headline's width. A USD figure passes
+ * USD_DECIMALS instead: the arithmetic behind it is exact either way, and this
+ * only decides how much of the answer reaches the screen.
  */
-export function formatAssetAmount(value: unknown): FormattedAmount {
+export function formatAssetAmount(
+  value: unknown,
+  displayDecimals: number = DISPLAY_DECIMALS,
+): FormattedAmount {
   let exact: string;
   try {
     exact = canonicalExactDecimal(value);
@@ -121,11 +151,11 @@ export function formatAssetAmount(value: unknown): FormattedAmount {
 
   // canonicalExactDecimal already dropped trailing zeros, so a fraction longer
   // than the display width ends in a significant digit: it really is cut.
-  const truncated = fraction.length > DISPLAY_DECIMALS;
-  const shown = fraction.slice(0, DISPLAY_DECIMALS).replace(/0+$/, "");
+  const truncated = fraction.length > displayDecimals;
+  const shown = fraction.slice(0, displayDecimals).replace(/0+$/, "");
 
   if (whole === "0" && shown === "" && exact !== "0") {
-    return { text: `${sign}<${SMALLEST_SHOWN}`, exact, truncated: true };
+    return { text: `${sign}<${smallestShown(displayDecimals)}`, exact, truncated: true };
   }
 
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");

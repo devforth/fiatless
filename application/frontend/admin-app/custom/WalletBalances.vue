@@ -83,34 +83,90 @@
         </div>
       </li>
     </ul>
+
+    <!-- Valued in USD. A section of this panel rather than a second injected
+         component: it values exactly the rows fetched above, and two components
+         fetching the same endpoint could disagree about what the wallet holds. -->
+    <section v-if="!loading && !error && balances.length" class="wallet-usd mt-4 border-t border-gray-100 pt-4 dark:border-gray-800">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Valued in USD</h4>
+        <p class="tabular-nums text-xl font-semibold text-gray-900 dark:text-gray-100" :title="totalUsd.exact">
+          <span v-if="valuation.segments.length || !valuation.unvalued.length">
+            {{ totalUsd.text }}<span v-if="totalUsd.truncated" aria-hidden="true">…</span>
+            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+          </span>
+          <span v-else class="text-base font-medium text-gray-500 dark:text-gray-400">Unknown</span>
+        </p>
+      </div>
+
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        Confirmed balances at market reference prices. These do not lock a payment price and do not
+        change any crypto balance.
+        <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
+      </p>
+
+      <!-- The stacked bar. Only priced assets have a width; an unvalued asset has
+           no share to draw, and inventing one would put a guess on the screen. -->
+      <div
+        v-if="valuation.segments.length"
+        class="mt-3 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full"
+        role="img"
+        :aria-label="barLabel"
+      >
+        <span
+          v-for="segment in valuation.segments"
+          :key="segmentKey(segment)"
+          class="h-full"
+          :style="{ flex: `${segment.share} 1 0%`, background: hueOf(segment) }"
+          :title="`${segment.asset.symbol} · ${percent(segment)}`"
+        />
+      </div>
+
+      <ul class="mt-3 space-y-1.5">
+        <li
+          v-for="row in valuation.rows"
+          :key="`usd-${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`"
+          class="flex flex-wrap items-baseline gap-x-2 text-sm"
+        >
+          <span class="h-2.5 w-2.5 shrink-0 self-center rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
+          <span class="font-medium text-gray-900 dark:text-gray-100">{{ row.asset.symbol }}</span>
+          <span class="tabular-nums text-xs text-gray-500 dark:text-gray-400" :title="confirmed(row.asset).exact">
+            {{ confirmed(row.asset).text }}<span v-if="confirmed(row.asset).truncated" aria-hidden="true">…</span>
+          </span>
+          <span class="ml-auto tabular-nums" :title="row.usd || ''">
+            <template v-if="row.usd !== null">
+              <span class="text-gray-900 dark:text-gray-100">{{ usdOf(row).text }}<span v-if="usdOf(row).truncated" aria-hidden="true">…</span></span>
+              <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+            </template>
+            <template v-else>
+              <span class="text-amber-700 dark:text-amber-300">Unknown</span>
+              <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">({{ row.reason }})</span>
+            </template>
+          </span>
+          <span
+            class="w-36 shrink-0 text-right tabular-nums text-xs text-gray-500 dark:text-gray-400"
+            :title="row.price || ''"
+          >
+            <template v-if="row.price !== null">
+              @ {{ rateOf(row).text }}<span v-if="rateOf(row).truncated" aria-hidden="true">…</span> USD
+            </template>
+          </span>
+        </li>
+      </ul>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Skeleton } from "@/afcl";
 
 import { chainLogoSrc } from "./chainLogo";
 import { formatConsoleDateTime } from "./consoleDate";
 import { walletTransactionsHref } from "./consoleUrl";
-import { formatAssetAmount, isNonZeroExactDecimal } from "./exactDecimal";
-
-// One row of public.wallet_asset_balances. Every amount is a string on purpose:
-// no balance is ever a JavaScript number, from the SQL cast to this template.
-type AssetBalance = {
-  chain_asset_id?: string;
-  asset_key: string;
-  standard: string;
-  decimals: number;
-  symbol: string;
-  asset_name: string;
-  logo_url: string | null;
-  confirmed_amount: string;
-  pending_amount: string;
-  transaction_count: string;
-  /** Newest block time, not the confirmation worker's stamp. NULL is normal. */
-  last_activity_at: string | null;
-};
+import { formatAssetAmount, isNonZeroExactDecimal, USD_DECIMALS } from "./exactDecimal";
+import type { Rate, RatesResponse } from "./rates";
+import { type AssetBalance, type AssetValue, valueWallet } from "./walletValuation";
 
 const props = defineProps<{
   record: Record<string, any>;
@@ -136,16 +192,47 @@ const transactionLabel = (asset: AssetBalance) =>
 const transactionsHref = (asset: AssetBalance) =>
   asset.chain_asset_id ? walletTransactionsHref(String(props.record?.id), asset.chain_asset_id) : "";
 
-onMounted(async () => {
-  const walletId = props.record?.id;
-  if (!walletId) {
-    loading.value = false;
-    error.value = "This record has no wallet id.";
-    return;
-  }
+// null means the rates request failed or answered something that is not a rates
+// snapshot. It is deliberately distinct from an empty list, which means the
+// service is up and prices nothing: the panel says "unreachable" for the first
+// and "unrated" for the second, and neither empties the balances above.
+const rates = ref<Rate[] | null>(null);
+const now = ref(Date.now());
+
+const valuation = computed(() => valueWallet(balances.value, rates.value, now.value));
+const totalUsd = computed(() => formatAssetAmount(valuation.value.total, USD_DECIMALS));
+const usdOf = (row: AssetValue) => formatAssetAmount(row.usd, USD_DECIMALS);
+const percent = (row: AssetValue) => `${(row.share * 100).toFixed(1)}%`;
+const segmentKey = (row: AssetValue) =>
+  `bar-${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`;
+// An unvalued asset gets the neutral, not a ninth hue: it is not a category of
+// the total, it is the part of the wallet the total leaves out.
+const hueOf = (row: AssetValue) =>
+  row.usd === null ? "var(--wallet-usd-unknown)" : `var(--wallet-usd-${row.hue})`;
+// The rate keeps a token headline's width, NOT the USD figure's two places: a
+// stablecoin at 0.9999 and a rate of 0.00002 both round to nothing in cents,
+// and a rate that reads as 1.00 or 0.00 is worse than no rate at all.
+const rateOf = (row: AssetValue) => formatAssetAmount(row.price);
+
+const unvaluedNote = computed(() => {
+  const missing = valuation.value.unvalued.length;
+  if (!missing) return "";
+  const total = valuation.value.rows.length;
+  return `${missing} of ${total} ${total === 1 ? "asset" : "assets"} could not be valued and ` +
+    `${missing === 1 ? "is" : "are"} excluded from this total.`;
+});
+
+// The bar carries no axis, so its label is the whole reading of it.
+const barLabel = computed(() =>
+  `Share of the valued total: ${valuation.value.segments
+    .map((segment) => `${segment.asset.symbol} ${percent(segment)}`)
+    .join(", ")}`,
+);
+
+async function loadBalances(walletId: string) {
   try {
     const response = await fetch(
-      `/admin/api/wallets/${encodeURIComponent(String(walletId))}/balances`,
+      `/admin/api/wallets/${encodeURIComponent(walletId)}/balances`,
     );
     if (!response.ok) {
       // A failed read must not look like an empty wallet.
@@ -160,5 +247,71 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
+}
+
+// A rates failure degrades to "Unknown" and never surfaces as an error: the
+// wallet's token balances are still true when the rate service is down, and
+// blanking the panel over a missing USD figure would hide them.
+async function loadRates() {
+  try {
+    const response = await fetch("/admin/api/rates", { cache: "no-store" });
+    if (!response.ok) throw new Error("rates");
+    const body: RatesResponse = await response.json();
+    if (!Array.isArray(body?.data) || body.quote_currency !== "USD") throw new Error("rates");
+    rates.value = body.data;
+  } catch {
+    rates.value = null;
+  } finally {
+    now.value = Date.now();
+  }
+}
+
+// A reference expires in minutes, so a page left open would otherwise keep
+// presenting an expired snapshot as a valuation.
+let ratesTimer: ReturnType<typeof setInterval>;
+
+onMounted(() => {
+  const walletId = props.record?.id;
+  if (!walletId) {
+    loading.value = false;
+    error.value = "This record has no wallet id.";
+    return;
+  }
+  void loadBalances(String(walletId));
+  void loadRates();
+  ratesTimer = setInterval(() => void loadRates(), 60000);
 });
+
+onBeforeUnmount(() => clearInterval(ratesTimer));
 </script>
+
+<style scoped>
+/* Categorical hues for asset identity, in the fixed order walletValuation.ts
+   assigns. Both modes are selected steps of the same eight hues, validated with
+   the data-viz palette validator against this panel's own surfaces
+   (#ffffff light, Tailwind gray-900 #111827 dark). Three light steps sit below
+   3:1 against white, which is why every swatch is labelled with its symbol and
+   every share is also printed as a figure in the rows below the bar. */
+.wallet-usd {
+  --wallet-usd-0: #2a78d6;
+  --wallet-usd-1: #eb6834;
+  --wallet-usd-2: #1baf7a;
+  --wallet-usd-3: #eda100;
+  --wallet-usd-4: #e87ba4;
+  --wallet-usd-5: #008300;
+  --wallet-usd-6: #4a3aa7;
+  --wallet-usd-7: #e34948;
+  --wallet-usd-unknown: #c3c2b7;
+}
+.dark .wallet-usd {
+  --wallet-usd-0: #3987e5;
+  --wallet-usd-1: #d95926;
+  --wallet-usd-2: #199e70;
+  --wallet-usd-3: #c98500;
+  --wallet-usd-4: #d55181;
+  --wallet-usd-5: #008300;
+  --wallet-usd-6: #9085e9;
+  --wallet-usd-7: #e66767;
+  --wallet-usd-unknown: #52514e;
+}
+</style>

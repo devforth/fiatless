@@ -9,6 +9,8 @@ import {
   formatAssetAmount,
   isNonZeroExactDecimal,
   isPositiveExactDecimal,
+  multiplyExactDecimals,
+  USD_DECIMALS,
 } from "../custom/exactDecimal.js";
 
 test("canonicalizes decimal strings without Number", () => {
@@ -22,6 +24,47 @@ test("adds mixed-scale and very large values exactly", () => {
   assert.equal(addExactDecimals("0.1", "0.2"), "0.3");
   assert.equal(addExactDecimals("1000000000000000000000000000000.0001", "0.0009"), "1000000000000000000000000000000.001");
   assert.equal(addExactDecimals("5", "-7.25"), "-2.25");
+});
+
+test("multiplies a balance by a rate exactly, at full scale", () => {
+  // The float answer to this one is 0.020000000000000004.
+  assert.equal(multiplyExactDecimals("0.1", "0.2"), "0.02");
+  // A wallet's balance at a reference price. numeric arrives with its zeros.
+  assert.equal(multiplyExactDecimals("163.000000", "0.9999"), "162.9837");
+  assert.equal(multiplyExactDecimals("0.5", "100000.5"), "50000.25");
+  // An 18-decimal token at an 8-decimal price: scales ADD, and every digit of
+  // the product survives. A rounded multiply would answer 2521.87654321.
+  assert.equal(
+    multiplyExactDecimals("1.000000000000000001", "2521.87654321"),
+    "2521.87654321000000252187654321",
+  );
+  assert.equal(multiplyExactDecimals("-2.5", "4"), "-10");
+  assert.equal(multiplyExactDecimals("0", "123.45"), "0");
+  // Beyond Number.MAX_SAFE_INTEGER in both operands.
+  assert.equal(
+    multiplyExactDecimals("9007199254740993", "9007199254740993"),
+    "81129638414606699710187514626049",
+  );
+  for (const bad of ["1e3", "NaN", "", "12,34", null]) {
+    assert.throws(() => multiplyExactDecimals(bad, "2"), /invalid decimal value/);
+    assert.throws(() => multiplyExactDecimals("2", bad), /invalid decimal value/);
+  }
+});
+
+test("a USD figure stops at cents and still never rounds up", () => {
+  assert.deepEqual(formatAssetAmount("3048.999", USD_DECIMALS), {
+    text: "3,048.99",
+    exact: "3048.999",
+    truncated: true,
+  });
+  // A value too small to spell in cents is not zero, and must not read as zero.
+  assert.equal(formatAssetAmount("0.004", USD_DECIMALS).text, "<0.01");
+  assert.equal(formatAssetAmount("0.000000000000056185047", USD_DECIMALS).text, "<0.01");
+  assert.equal(formatAssetAmount("50163.2337", USD_DECIMALS).text, "50,163.23");
+  assert.equal(formatAssetAmount("0", USD_DECIMALS).text, "0");
+  // The default width is a token headline's and is unchanged by the parameter.
+  assert.equal(formatAssetAmount("3048.999").text, "3,048.999");
+  assert.equal(formatAssetAmount("0.004").text, "0.004");
 });
 
 test("validates positivity and absolute values as decimals", () => {

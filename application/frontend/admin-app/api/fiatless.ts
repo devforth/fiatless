@@ -223,6 +223,11 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
  * (@adminforth/connector-postgres does it for timestamps), so the cast is what
  * actually guarantees no balance is ever a JavaScript float.
  *
+ * `coin_code` (migration 15) is the join key to the USD reference rates, which
+ * are keyed by coins.code. The display `symbol` is NOT that key -- it carries no
+ * uniqueness constraint, so joining on it can value a balance at another
+ * asset's price and present the answer as a number.
+ *
  * `last_activity_at` is the newest block time of the wallet's transactions in
  * this asset. It replaces `last_confirmed_at`, which was when the confirmation
  * worker stamped the row: on a chain whose history was backfilled the two are
@@ -240,6 +245,7 @@ async function readWalletBalances(
               asset_key,
               standard,
               decimals,
+              coin_code,
               symbol,
               asset_name,
               logo_url,
