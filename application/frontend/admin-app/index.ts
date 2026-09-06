@@ -8,6 +8,7 @@ import tokensResource from "./resources/tokens.js";
 import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import walletsResource from "./resources/wallets.js";
+import walletTransactionsResource from "./resources/wallet_transactions.js";
 import withdrawalsResource from "./resources/withdrawals.js";
 import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
@@ -24,8 +25,8 @@ import {
   generateBootstrapPassword,
 } from "./bootstrapAdmin.js";
 import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
+import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 
-const ADMIN_BASE_URL = "/admin";
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 // AdminForth imports this module while bundling the SPA. Runtime startup takes
 // the fail-closed branch; the CLI-only placeholder is never used to connect.
@@ -38,7 +39,7 @@ const runtimeConfig = isDirectRun
 const appMode = runtimeConfig.mode;
 
 export const admin = new AdminForth({
-  baseUrl: ADMIN_BASE_URL,
+  baseUrl: CONSOLE_BASE_URL,
   auth: {
     usersResourceId: "admin_users",
     usernameField: "email",
@@ -53,7 +54,11 @@ export const admin = new AdminForth({
     title: "Fiatless",
     favicon: "@@/assets/favicon.png",
     brandLogo: "@@/assets/logo.svg",
-    datesFormat: "DD MMM",
+    // A spelled month, and the year with it: these are block times, often
+    // months old, and "26 Mar" alone does not say which year. custom/
+    // consoleDate.ts renders the same shape for the panels that format their
+    // own dates.
+    datesFormat: "DD MMM YYYY",
     timeFormat: "HH:mm a",
     showBrandNameInSidebar: true,
     emptyFieldPlaceholder: "-",
@@ -96,6 +101,7 @@ export const admin = new AdminForth({
     chainTransactionsResource,
     confirmationPolicyHeadsResource,
     walletsResource,
+    walletTransactionsResource,
     withdrawalsResource,
     depositWalletsResource,
     chainSyncCheckpointsResource,
@@ -198,7 +204,7 @@ async function startAdminApp(): Promise<void> {
   admin.express.serve(app);
   admin.express.listen(port, () => {
     console.log(
-      `\n⚡ AdminForth is available at http://localhost:${port}${ADMIN_BASE_URL}\n`
+      `\n⚡ AdminForth is available at http://localhost:${port}${CONSOLE_BASE_URL}\n`
     );
   });
 }

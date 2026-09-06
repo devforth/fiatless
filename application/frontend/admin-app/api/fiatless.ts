@@ -3,6 +3,7 @@ import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { can, roleOf, type AdminAction } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
+import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -16,7 +17,7 @@ const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:808
  *
  * consoleRoutes.test.ts pins the whole class.
  */
-export const CONSOLE_API_BASE = "/admin/api";
+export const CONSOLE_API_BASE = `${CONSOLE_BASE_URL}/api`;
 
 const WALLET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -170,6 +171,12 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
  * bigint as strings, but the connector mutates global type parsers
  * (@adminforth/connector-postgres does it for timestamps), so the cast is what
  * actually guarantees no balance is ever a JavaScript float.
+ *
+ * `last_activity_at` is the newest block time of the wallet's transactions in
+ * this asset. It replaces `last_confirmed_at`, which was when the confirmation
+ * worker stamped the row: on a chain whose history was backfilled the two are
+ * months apart, and the screen was reporting the backfill rather than the
+ * money. It is NULL for an asset whose rows carry no block time yet.
  */
 async function readWalletBalances(
   admin: AdminForth,
@@ -178,7 +185,8 @@ async function readWalletBalances(
 ): Promise<void> {
   try {
     const result = await admin.resource("wallets").dataConnector.client.query(
-      `SELECT asset_key,
+      `SELECT chain_asset_id,
+              asset_key,
               standard,
               decimals,
               symbol,
@@ -186,8 +194,8 @@ async function readWalletBalances(
               logo_url,
               confirmed_amount::text AS confirmed_amount,
               pending_amount::text AS pending_amount,
-              effect_count::text AS effect_count,
-              last_confirmed_at
+              transaction_count::text AS transaction_count,
+              last_activity_at
          FROM public.wallet_asset_balances
         WHERE wallet_id = $1
         ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`,

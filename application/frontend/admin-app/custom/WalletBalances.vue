@@ -53,9 +53,14 @@
           <div class="mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500">
             {{ asset.standard }}
             <span aria-hidden="true"> · </span>
-            {{ asset.effect_count }} {{ asset.effect_count === "1" ? "effect" : "effects" }}
-            <template v-if="asset.last_confirmed_at">
-              <span aria-hidden="true"> · </span>last confirmed {{ confirmedAt(asset) }}
+            <a
+              v-if="transactionsHref(asset)"
+              :href="transactionsHref(asset)"
+              class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-400"
+            >{{ transactionLabel(asset) }}</a>
+            <template v-else>{{ transactionLabel(asset) }}</template>
+            <template v-if="activityAt(asset)">
+              <span aria-hidden="true"> · </span>last activity {{ activityAt(asset) }}
             </template>
           </div>
         </div>
@@ -86,6 +91,8 @@ import { onMounted, ref } from "vue";
 import { Skeleton } from "@/afcl";
 
 import { chainLogoSrc } from "./chainLogo";
+import { formatConsoleDateTime } from "./consoleDate";
+import { walletTransactionsHref } from "./consoleUrl";
 import { formatAssetAmount, isNonZeroExactDecimal } from "./exactDecimal";
 
 // One row of public.wallet_asset_balances. Every amount is a string on purpose:
@@ -100,8 +107,9 @@ type AssetBalance = {
   logo_url: string | null;
   confirmed_amount: string;
   pending_amount: string;
-  effect_count: string;
-  last_confirmed_at: string | null;
+  transaction_count: string;
+  /** Newest block time, not the confirmation worker's stamp. NULL is normal. */
+  last_activity_at: string | null;
 };
 
 const props = defineProps<{
@@ -120,8 +128,13 @@ const initialOf = (asset: AssetBalance) => String(asset.symbol || "?").charAt(0)
 const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amount);
 const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
-const confirmedAt = (asset: AssetBalance) =>
-  asset.last_confirmed_at ? new Date(asset.last_confirmed_at).toLocaleString() : "";
+const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
+const transactionLabel = (asset: AssetBalance) =>
+  `${asset.transaction_count} ${asset.transaction_count === "1" ? "transaction" : "transactions"}`;
+// Without a chain_asset_id there is nothing to filter the list by, so the count
+// stays plain text rather than becoming a link to every wallet's history.
+const transactionsHref = (asset: AssetBalance) =>
+  asset.chain_asset_id ? walletTransactionsHref(String(props.record?.id), asset.chain_asset_id) : "";
 
 onMounted(async () => {
   const walletId = props.record?.id;

@@ -54,6 +54,13 @@ test("every string resource id the console dereferences is registered", () => {
     for (const [, id] of text.matchAll(/resourceId:\s*"([^"]+)"/g)) {
       if (!registered.has(id)) dangling.push(`${path}: resourceId "${id}"`);
     }
+    // A deep link the console builds itself, e.g. the wallet screen's link to
+    // one asset's transactions (custom/consoleUrl.ts). AdminForth's list route
+    // is `/resource/:resourceId` (spa/src/router/index.ts); an id no resource
+    // claims is a 404 the operator finds, not an exception any test sees.
+    for (const [, id] of text.matchAll(/\/resource\/([a-z0-9_]+)/g)) {
+      if (!registered.has(id)) dangling.push(`${path}: link to /resource/${id}`);
+    }
   }
 
   assert.deepEqual(
