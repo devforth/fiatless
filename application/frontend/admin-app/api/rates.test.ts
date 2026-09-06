@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { initInternalApi, type requireAction } from "./fiatless.js";
-import { applyConfirmedSource, referenceState, sourceRows, type Rate } from "../custom/rates.js";
+import {
+  applyConfirmedSource,
+  referenceState,
+  sourceGrid,
+  sourceRows,
+  sourceState,
+  type Rate,
+} from "../custom/rates.js";
 
 const rate: Rate = {
   coin_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
@@ -157,6 +164,106 @@ test("a disabled pair keeps reporting, and its evidence never passes through a f
 
   // No `sources` key at all — an older backend — is an empty section, not a throw.
   assert.deepEqual(sourceRows({ data: [rate] } as never), []);
+});
+
+const pair = (coin_code: string, provider: string, enabled: boolean) => ({
+  coin_code,
+  provider,
+  enabled,
+  reason: null,
+  detail: null,
+  observed_price: null,
+  peer_median: null,
+  deviation_bps: null,
+  changed_at: null,
+  changed_by: null,
+});
+const quote = (coin_code: string, provider: string) => ({
+  coin_code,
+  provider,
+  instrument: `${coin_code}usd`,
+  quote_currency: "USD",
+  price: "2.92",
+  source_updated_at: "2026-09-06T15:20:00Z",
+  received_at: "2026-09-06T15:20:01Z",
+});
+const coin = (coin_code: string, providers: string[]): Rate => ({
+  ...rate,
+  coin_code,
+  observations: providers.map((provider) => quote(coin_code, provider)),
+});
+
+test("a mapped source that has never reported reads apart from one that is reporting", () => {
+  const [reporting] = sourceRows({ sources: [pair("btc", "kraken", true)], data: [coin("btc", ["kraken"])] });
+  const [silent] = sourceRows({ sources: [pair("btc", "kraken", true)], data: [coin("btc", [])] });
+
+  assert.equal(reporting.reporting?.exact, "2.92");
+  assert.equal(silent.reporting, null);
+  assert.equal(sourceState(reporting), "counting");
+  assert.equal(sourceState(silent), "silent");
+
+  // Exclusion outranks silence in both directions: an excluded pair contributes
+  // nothing whether or not it is still quoting, so it never reads as a warning.
+  assert.equal(sourceState({ ...silent, enabled: false }), "excluded");
+  assert.equal(sourceState({ ...reporting, enabled: false }), "excluded");
+
+  // A pair the backend does not map at all is a hole, not a state of a source.
+  assert.equal(sourceState(null), "unmapped");
+});
+
+/**
+ * Eight mapped pairs over three coins and four providers, with real holes: BNB
+ * has no Bitfinex market and TRX trades only on Kraken. Every count differs —
+ * 8 mapped, 3 coins, 4 providers, 2 excluded, 3 silent — so a helper that
+ * returns the wrong one of them cannot pass by coincidence.
+ */
+const mappedPairs = [
+  pair("btc", "bitfinex", true),
+  pair("btc", "coinranking", true),
+  pair("btc", "gemini", false),
+  pair("btc", "kraken", true),
+  pair("bnb", "coinranking", true),
+  pair("bnb", "gemini", true),
+  pair("bnb", "kraken", true),
+  pair("trx", "kraken", false),
+];
+const mappedQuotes = [
+  coin("btc", ["bitfinex", "gemini", "kraken"]),
+  coin("bnb", ["gemini"]),
+  coin("trx", []),
+];
+
+test("the source grid lays coins down the side and providers across the top, holes included", () => {
+  const grid = sourceGrid(sourceRows({ sources: mappedPairs, data: mappedQuotes }));
+
+  // Both axes are alphabetical. sourceRows hands over disabled pairs first, so
+  // a grid that kept its input order would start at btc/gemini, not bnb.
+  assert.deepEqual(grid.providers, ["bitfinex", "coinranking", "gemini", "kraken"]);
+  assert.deepEqual(grid.coins.map((row) => row.coin_code), ["bnb", "btc", "trx"]);
+
+  assert.deepEqual(
+    grid.coins.map((row) => row.cells.map(sourceState)),
+    [
+      ["unmapped", "silent", "counting", "silent"],
+      ["counting", "silent", "excluded", "counting"],
+      ["unmapped", "unmapped", "unmapped", "excluded"],
+    ],
+  );
+
+  // A cell IS the row, so selecting one reaches the evidence that row carries
+  // rather than a coin and provider the panel would have to look up again.
+  assert.equal(grid.coins[1].cells[2]?.coin_code, "btc");
+  assert.equal(grid.coins[1].cells[2]?.provider, "gemini");
+
+  // The one-line summary is counted from the cells the grid draws, so it
+  // cannot disagree with the grid underneath it.
+  assert.equal(grid.mapped, 8);
+  assert.equal(grid.excluded, 2);
+  // trx/kraken is excluded AND reporting nothing: counted once, as excluded.
+  assert.equal(grid.silent, 3);
+
+  // No mapping at all is an empty grid rather than a row of empty columns.
+  assert.deepEqual(sourceGrid([]), { providers: [], coins: [], mapped: 0, excluded: 0, silent: 0 });
 });
 
 test("only the state the backend confirmed reaches the row", () => {

@@ -126,6 +126,56 @@ export function sourceRows(snapshot: Pick<RatesResponse, "data" | "sources">): S
 }
 
 /**
+ * What one cell of the source grid says about a (coin, provider) pair.
+ *
+ * `unmapped` is a pair the backend never lists — that coin has no market on
+ * that venue, which a flat list of mapped pairs cannot show at all. `silent`
+ * is mapped and admitted but reporting nothing: the early sign that a provider
+ * has broken, and in a flat list indistinguishable from a healthy source.
+ * Exclusion outranks silence, because an excluded pair contributes nothing
+ * whether or not it is still quoting.
+ */
+export type SourceState = "unmapped" | "excluded" | "silent" | "counting";
+
+export function sourceState(source: SourceRow | null | undefined): SourceState {
+  if (!source) return "unmapped";
+  if (!source.enabled) return "excluded";
+  return source.reporting === null ? "silent" : "counting";
+}
+
+/**
+ * The mapped pairs arranged as coins down the side and providers across the
+ * top. Both axes are alphabetical and are taken from the pairs themselves, so
+ * a provider that maps nothing occupies no column. A null cell is a pair the
+ * backend does not map. The counts come from the same cells the grid draws, so
+ * the summary above the grid cannot disagree with the grid below it.
+ */
+export type SourceGrid = {
+  providers: string[];
+  coins: Array<{ coin_code: string; cells: Array<SourceRow | null> }>;
+  mapped: number;
+  excluded: number;
+  silent: number;
+};
+
+export function sourceGrid(rows: SourceRow[]): SourceGrid {
+  const mapped = new Map(rows.map((row) => [pairKey(row.coin_code, row.provider), row]));
+  const providers = [...new Set(rows.map((row) => row.provider))].sort();
+  const coins = [...new Set(rows.map((row) => row.coin_code))].sort();
+  const states = [...mapped.values()].map(sourceState);
+  return {
+    providers,
+    coins: coins.map((coin_code) => ({
+      coin_code,
+      cells: providers.map((provider) => mapped.get(pairKey(coin_code, provider)) ?? null),
+    })),
+    mapped: mapped.size,
+    excluded: states.filter((state) => state === "excluded").length,
+    silent: states.filter((state) => state === "silent").length,
+  };
+}
+
+/**
  * Folds in the state the BACKEND confirmed, never the state the operator asked
  * for. A response that is not a source entry, such as an error body, an empty
  * 200 or a proxy's HTML, throws: the caller then reports a failure and the row
