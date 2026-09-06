@@ -77,6 +77,90 @@
         </div>
       </section>
 
+      <section class="space-y-3" aria-labelledby="sources-heading">
+        <h2 id="sources-heading" class="text-lg font-semibold">Source control</h2>
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+          One row per mapped coin and provider. A disabled source keeps being polled and keeps
+          reporting; its price simply stops counting towards the reference until someone clears it.
+          The backend decides when to exclude one on its own and records the evidence here.
+        </p>
+        <p v-if="sourceError" role="alert" class="rounded border border-red-300 p-3 text-sm text-red-700 dark:text-red-300">{{ sourceError }}</p>
+        <div class="overflow-x-auto rounded border border-gray-200 dark:border-gray-700">
+          <table class="w-full text-left text-sm">
+            <caption class="sr-only">Mapped rate sources, their state, and the evidence behind it</caption>
+            <thead class="bg-gray-50 dark:bg-gray-800">
+              <tr><th>Asset</th><th>Provider</th><th>State</th><th>Now reporting</th><th>Source time</th><th>Why</th><th>Changed</th><th>Change</th></tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+              <tr v-for="source in sources" :key="pairOf(source)">
+                <th scope="row">{{ source.coin_code.toUpperCase() }}</th>
+                <td>{{ source.provider }}</td>
+                <td :class="source.enabled ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-300'">
+                  {{ source.enabled ? "Enabled" : "Disabled" }}
+                </td>
+                <td class="whitespace-nowrap tabular-nums" :title="source.reporting?.exact">
+                  <template v-if="source.reporting">{{ source.reporting.text }}<span v-if="source.reporting.truncated">…</span></template>
+                  <template v-else>—</template>
+                </td>
+                <td>{{ source.reporting ? date(source.reporting_at, "Unknown") : "—" }}</td>
+                <td>
+                  <template v-if="explained(source)">
+                    <p v-if="source.reason">{{ source.reason }}</p>
+                    <p v-if="source.detail" class="text-gray-500 dark:text-gray-400">{{ source.detail }}</p>
+                    <p class="tabular-nums text-gray-500 dark:text-gray-400">
+                      <span v-if="source.observed" :title="source.observed.exact">Reported {{ source.observed.text }}<span v-if="source.observed.truncated">…</span></span>
+                      <span v-if="source.median" :title="source.median.exact"> · peer median {{ source.median.text }}<span v-if="source.median.truncated">…</span></span>
+                      <span v-if="source.deviation_bps !== null"> · {{ source.deviation_bps }} bps away</span>
+                    </p>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td>
+                  <template v-if="source.changed_at || source.changed_by">
+                    <p>{{ date(source.changed_at) }}</p>
+                    <p class="text-gray-500 dark:text-gray-400">{{ source.changed_by || "—" }}</p>
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td>
+                  <Button
+                    v-if="source.enabled"
+                    variant="danger"
+                    :disabled="pending !== null"
+                    :loader="pending === pairOf(source)"
+                    @click="askToDisable(source)"
+                  >Disable</Button>
+                  <Button
+                    v-else
+                    :disabled="pending !== null"
+                    :loader="pending === pairOf(source)"
+                    @click="setEnabled(source, true, 'operator review')"
+                  >Enable</Button>
+                </td>
+              </tr>
+              <tr v-if="!sources.length"><td colspan="8">No coin has a provider mapping yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <Dialog ref="disableDialog" header="Stop counting this source" :buttons="disableButtons">
+        <div class="space-y-3 text-sm">
+          <p>
+            <strong>{{ disabling?.coin_code.toUpperCase() }} · {{ disabling?.provider }}</strong>
+            stops contributing to the USD reference until someone re-enables it. Its observations
+            keep arriving and stay visible on this page; they no longer count.
+          </p>
+          <label class="block">
+            <span class="mb-1 block font-medium">Why are you disabling it?</span>
+            <Input type="text" fullWidth v-model="disableReason" placeholder="Quoting a market that has not traded since Tuesday" />
+          </label>
+          <p class="text-gray-500 dark:text-gray-400">
+            Required, and recorded against your name in the console audit trail before the change is attempted.
+          </p>
+        </div>
+      </Dialog>
+
       <section class="space-y-2" aria-labelledby="observations-heading">
         <h2 id="observations-heading" class="text-lg font-semibold">Source observations</h2>
         <p class="text-sm text-gray-500 dark:text-gray-400">Receiving a response does not establish when its market price last changed. Observations can include excluded or stale sources.</p>
@@ -101,9 +185,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
+import { Button, Dialog, Input } from "@/afcl";
 import { formatAssetAmount } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
-import { referenceState, type RatesResponse } from "./rates";
+import {
+  applyConfirmedSource,
+  referenceState,
+  sourceRows,
+  type RatesResponse,
+  type SourceRow,
+} from "./rates";
 
 const route = useRoute();
 const testnet = computed(() => route.meta.mode !== "mainnet");
@@ -115,6 +206,87 @@ const now = ref(Date.now());
 const usesCoinranking = computed(() => snapshot.value?.providers.some((provider) => provider.provider === "coinranking") ||
   snapshot.value?.data.some((rate) => rate.observations.some((observation) => observation.provider === "coinranking")));
 const date = (value: string | null, missing = "—") => formatConsoleDateTime(value) || missing;
+
+const sources = computed<SourceRow[]>(() => (snapshot.value ? sourceRows(snapshot.value) : []));
+const pairOf = (source: { coin_code: string; provider: string }) => `${source.coin_code}/${source.provider}`;
+const explained = (source: SourceRow) =>
+  Boolean(source.reason || source.detail || source.observed || source.median) ||
+  source.deviation_bps !== null;
+
+/** The pair whose change is in flight, so two clicks cannot race one another. */
+const pending = ref<string | null>(null);
+const sourceError = ref("");
+const disabling = ref<SourceRow | null>(null);
+const disableReason = ref("");
+const disableDialog = ref<{ open: () => void } | null>(null);
+
+function askToDisable(source: SourceRow) {
+  disabling.value = source;
+  disableReason.value = "";
+  sourceError.value = "";
+  disableDialog.value?.open();
+}
+
+// A blank reason cannot be submitted: the operator's own words are the only
+// account of why evidence was removed, and "" would leave none.
+const disableButtons = computed(() => [
+  {
+    label: "Disable this source",
+    options: { variant: "danger", disabled: disableReason.value.trim() === "" },
+    onclick: (dialog: { hide: () => void }) => {
+      const target = disabling.value;
+      const reason = disableReason.value.trim();
+      if (!target || reason === "") return;
+      dialog.hide();
+      void setEnabled(target, false, reason);
+    },
+  },
+  {
+    label: "Cancel",
+    options: { variant: "secondary" },
+    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+  },
+]);
+
+/**
+ * Nothing is applied optimistically. The row keeps showing the state the
+ * backend last confirmed until the backend confirms another one, so a refused
+ * or unreachable change reads as a failure rather than as the change.
+ */
+async function setEnabled(
+  source: { coin_code: string; provider: string },
+  enabled: boolean,
+  reason: string,
+) {
+  if (pending.value !== null) return;
+  pending.value = pairOf(source);
+  sourceError.value = "";
+  try {
+    const response = await fetch("/admin/api/rates/sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coin_code: source.coin_code, provider: source.provider, enabled, reason }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const stated = (body as { error?: unknown } | null)?.error;
+      throw new Error(
+        typeof stated === "string" && stated !== ""
+          ? stated
+          : `Could not change ${pairOf(source)} (${response.status}).`,
+      );
+    }
+    if (snapshot.value) {
+      snapshot.value.sources = applyConfirmedSource(snapshot.value.sources, body);
+    }
+  } catch (cause) {
+    sourceError.value = `${pairOf(source)} is unchanged: ${cause instanceof Error ? cause.message : "the change could not be sent."}`;
+  } finally {
+    pending.value = null;
+  }
+}
+
 let refreshTimer: ReturnType<typeof setInterval>;
 let clockTimer: ReturnType<typeof setInterval>;
 let request: AbortController | undefined;

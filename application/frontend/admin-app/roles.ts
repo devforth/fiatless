@@ -19,6 +19,7 @@ export type AdminRole = (typeof ADMIN_ROLES)[number];
 export const ADMIN_ACTIONS = [
   "console.read",
   "blockchains.configure",
+  "rate_sources.configure",
   "admin_users.read",
   "admin_users.create",
   "admin_users.edit",
@@ -34,7 +35,10 @@ export type AdminAction = (typeof ADMIN_ACTIONS)[number];
  */
 const GRANTS: Readonly<Record<AdminRole, readonly AdminAction[]>> = {
   observer: ["console.read"],
-  operator: ["console.read", "blockchains.configure"],
+  // Admitting or excluding a market-data source is an operational
+  // configuration change, the same kind of duty as configuring a network, so
+  // it lands with the operator rather than with the identity administrator.
+  operator: ["console.read", "blockchains.configure", "rate_sources.configure"],
   security_admin: [
     "console.read",
     "admin_users.read",

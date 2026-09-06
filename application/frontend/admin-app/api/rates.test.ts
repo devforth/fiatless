@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { initInternalApi, type requireAction } from "./fiatless.js";
-import { referenceState, type Rate } from "../custom/rates.js";
+import { applyConfirmedSource, referenceState, sourceRows, type Rate } from "../custom/rates.js";
 
 const rate: Rate = {
   coin_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
@@ -87,4 +87,189 @@ test("rates use the authorized console proxy and preserve exact prices and backe
   const before = fetchMock.mock.callCount();
   assert.equal((await invoke("observer")).statusCode, 503);
   assert.equal(fetchMock.mock.callCount(), before);
+});
+
+/**
+ * A price with more significant digits than an IEEE double can hold. If any
+ * hand on this path reaches for Number, `2.9200000000000000001` collapses to
+ * `2.92` and the assertion below says so. The venue that reported it is the
+ * owner's example of a source that has to be excluded by hand.
+ */
+const EXACT_PRICE = "2.9200000000000000001";
+
+const disabledSource = {
+  coin_code: "btc",
+  provider: "gemini",
+  enabled: false,
+  reason: "outlier",
+  detail: "price deviated 6940 bps from the 3-source median",
+  observed_price: "4.95",
+  peer_median: EXACT_PRICE,
+  deviation_bps: 6940,
+  changed_at: "2026-09-06T15:14:12Z",
+  changed_by: "collector",
+};
+
+test("a disabled pair keeps reporting, and its evidence never passes through a float", () => {
+  const rows = sourceRows({
+    sources: [
+      { ...disabledSource, coin_code: "trx", provider: "kraken", enabled: true, reason: null, detail: null, observed_price: null, peer_median: null, deviation_bps: null, changed_at: null, changed_by: null },
+      disabledSource,
+    ],
+    data: [
+      {
+        ...rate,
+        observations: [
+          { coin_code: "btc", provider: "gemini", instrument: "btcusd", quote_currency: "USD", price: "4.9500000000000000007", source_updated_at: "2026-09-06T15:20:00Z", received_at: "2026-09-06T15:20:01Z" },
+          { coin_code: "btc", provider: "kraken", instrument: "XXBTZUSD", quote_currency: "USD", price: "2.92", source_updated_at: null, received_at: "2026-09-06T15:20:02Z" },
+        ],
+      },
+    ],
+  });
+
+  // Disabled first: the pair an operator came to look at is not below the fold.
+  assert.deepEqual(rows.map((row) => `${row.coin_code}/${row.provider}`), ["btc/gemini", "trx/kraken"]);
+
+  const [excluded, healthy] = rows;
+  // The evidence the backend recorded, digit for digit.
+  assert.equal(excluded.observed?.exact, "4.95");
+  assert.equal(excluded.median?.exact, EXACT_PRICE);
+  assert.notEqual(EXACT_PRICE, String(Number(EXACT_PRICE)), "the fixture no longer detects a float");
+  assert.equal(excluded.median?.text, "2.92");
+  assert.equal(excluded.median?.truncated, true);
+  assert.equal(excluded.deviation_bps, 6940);
+  assert.equal(excluded.reason, "outlier");
+  assert.equal(excluded.changed_by, "collector");
+
+  // Still polled, still observed: that current price is what decides whether
+  // to re-admit it, so a disabled row must not go blank.
+  assert.equal(excluded.reporting?.exact, "4.9500000000000000007");
+  assert.equal(excluded.reporting_at, "2026-09-06T15:20:00Z");
+
+  // A pair that has never been disabled carries no evidence, and a provider
+  // with no observation for this coin reports nothing rather than borrowing
+  // another provider's price.
+  assert.equal(healthy.observed, null);
+  assert.equal(healthy.median, null);
+  assert.equal(healthy.deviation_bps, null);
+  assert.equal(healthy.reporting, null);
+  assert.equal(healthy.reporting_at, null);
+
+  // No `sources` key at all — an older backend — is an empty section, not a throw.
+  assert.deepEqual(sourceRows({ data: [rate] } as never), []);
+});
+
+test("only the state the backend confirmed reaches the row", () => {
+  const current = [disabledSource, { ...disabledSource, provider: "kraken" }];
+
+  const admitted = applyConfirmedSource(current, { ...disabledSource, enabled: true, reason: "operator review", changed_by: "ops@example.com" });
+  assert.deepEqual(admitted.map((source) => source.enabled), [true, false]);
+  assert.equal(admitted[0].changed_by, "ops@example.com");
+  assert.equal(admitted.length, 2, "the confirmed pair was appended instead of replaced");
+  assert.deepEqual(current.map((source) => source.enabled), [false, false], "the caller's list was mutated");
+
+  // A pair this snapshot has never seen is added rather than dropped.
+  assert.equal(applyConfirmedSource(current, { ...disabledSource, coin_code: "trx" }).length, 3);
+
+  // Anything that is not a source entry is a failed mutation, and a failed
+  // mutation must not leave the row showing what the operator asked for.
+  for (const body of [
+    null,
+    undefined,
+    "OK",
+    42,
+    [],
+    { error: "unknown coin" },
+    { coin_code: "btc", provider: "gemini" },
+    { coin_code: "btc", provider: "gemini", enabled: "true" },
+    { coin_code: "btc", enabled: true },
+    { provider: "gemini", enabled: true },
+  ]) {
+    assert.throws(
+      () => applyConfirmedSource(current, body),
+      /did not confirm/,
+      `accepted ${JSON.stringify(body) ?? String(body)} as a confirmation`,
+    );
+  }
+});
+
+test("changing a source is audited under the console prefix before the backend is asked", async (t) => {
+  type Handler = ReturnType<typeof requireAction>;
+  let handler: Handler | undefined;
+  const authorized = new Set<Handler>();
+  const order: string[] = [];
+  const written: Array<Record<string, unknown>> = [];
+  let auditAccepts = true;
+
+  initInternalApi({ get() {}, post(path: string, candidate: Handler) {
+    if (path === "/admin/api/rates/sources") {
+      assert.ok(authorized.has(candidate), "the source mutation bypassed AdminForth authorization");
+      handler = candidate;
+    }
+  } } as never, {
+    express: { authorize(candidate: Handler) { authorized.add(candidate); return candidate; } },
+    resource(id: string) {
+      assert.equal(id, "audit_events");
+      return { async create(row: Record<string, unknown>) {
+        order.push("audit");
+        if (!auditAccepts) return { ok: false, error: "audit_events is unavailable" };
+        written.push(row);
+        return { ok: true };
+      } };
+    },
+  } as never);
+  assert.ok(handler, "the source mutation route was not registered");
+
+  const priorKey = process.env.FIATLESS_API_KEY;
+  process.env.FIATLESS_API_KEY = "rates-source-test-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = priorKey;
+  });
+  const confirmed = { ...disabledSource, enabled: true, reason: "operator review", changed_by: "ops@example.com" };
+  const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
+    order.push("fetch");
+    assert.equal(new URL(String(url)).pathname, "/api/v1/rates/sources");
+    assert.equal(options?.method, "POST");
+    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer rates-source-test-key");
+    assert.deepEqual(JSON.parse(String(options?.body)), body);
+    return new Response(JSON.stringify(confirmed), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const body = { coin_code: "btc", provider: "gemini", enabled: false, reason: "quoting a market that has not traded since Tuesday" };
+  const invoke = async (role: string) => {
+    let statusCode = 200;
+    let result: unknown;
+    const response = {
+      setHeader() {},
+      status(value: number) { statusCode = value; return response; },
+      json(value: unknown) { result = value; },
+      send(value: Buffer) { result = JSON.parse(value.toString()); },
+      end() {},
+    };
+    await handler!({ adminUser: { dbUser: { role, email: "ops@example.com" } }, body } as never, response as never);
+    return { statusCode, result };
+  };
+
+  // Read-only and identity-administration roles hold no configuration duty:
+  // refused before the audit row, let alone the backend.
+  for (const role of ["observer", "security_admin", "superadmin"]) {
+    assert.equal((await invoke(role)).statusCode, 403, role);
+  }
+  assert.deepEqual(order, [], `${order.join(", ")} happened for a role that may not configure sources`);
+
+  assert.deepEqual(await invoke("operator"), { statusCode: 200, result: confirmed });
+  assert.deepEqual(order, ["audit", "fetch"], "the backend was asked before the human was named");
+  assert.equal(written.length, 1);
+  assert.equal(written[0].action, "admin_console.rate_sources.configure");
+  assert.equal(written[0].actor_id, "ops@example.com");
+  assert.equal(written[0].target_type, "rate_source");
+  assert.equal(written[0].target_id, "btc:gemini");
+  assert.deepEqual(written[0].after_state, { enabled: false, reason: body.reason });
+
+  // Evidence that cannot be written stops the change: the backend is never asked.
+  auditAccepts = false;
+  const before = fetchMock.mock.callCount();
+  assert.equal((await invoke("operator")).statusCode, 503);
+  assert.equal(fetchMock.mock.callCount(), before, "an unrecorded change reached the backend");
 });

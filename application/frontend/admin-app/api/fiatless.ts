@@ -85,6 +85,29 @@ export function blockchainConfigurationAudit(
   };
 }
 
+/**
+ * Admitting or excluding one (coin, provider) pair. The whole request is four
+ * fields, so there is no allowlist to filter: the pair identifies the target,
+ * and the decision plus the human's stated reason are the recorded state. The
+ * reason is the operator's own words on a destructive change, which is exactly
+ * the thing an incident needs and the only place it is kept.
+ */
+export function rateSourceAudit(
+  adminUser: IAdminUserExpressRequest["adminUser"],
+  body: Record<string, unknown>,
+) {
+  const pair = (field: string) =>
+    typeof body[field] === "string" && body[field] !== "" ? String(body[field]) : "unspecified";
+  return {
+    adminUser: adminUser as never,
+    action: "rate_sources.configure",
+    targetType: "rate_source",
+    targetId: `${pair("coin_code")}:${pair("provider")}`,
+    after: { enabled: body.enabled, reason: body.reason ?? null },
+    metadata: { submitted_fields: Object.keys(body) },
+  };
+}
+
 // initInternalApi exposes the small AdminForth-to-Go proxy. The browser
 // authenticates to AdminForth; only this server-side proxy knows the Go API key.
 export function initInternalApi(app: express.Application, admin: AdminForth) {
@@ -96,6 +119,24 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
       requireAction("console.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, "/api/v1/rates", "GET");
+      }),
+    ),
+  );
+
+  // Excluding a source removes evidence from a money-adjacent reference and
+  // re-admitting one puts it back, so both directions are audited before the
+  // call goes out: the proxy carries a service key and cannot name the human.
+  app.post(
+    `${CONSOLE_API_BASE}/rates/sources`,
+    admin.express.authorize(
+      requireAction("rate_sources.configure", async (req, res) => {
+        const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
+        const recorded = await guardWithAudit(auditEvents(), rateSourceAudit(req.adminUser, body));
+        if (!recorded.ok) {
+          res.status(503).json({ error: recorded.error });
+          return;
+        }
+        await proxyToFiatless(req, res, "/api/v1/rates/sources", "POST");
       }),
     ),
   );
