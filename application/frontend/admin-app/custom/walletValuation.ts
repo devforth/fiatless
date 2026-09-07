@@ -33,6 +33,15 @@ export type AssetBalance = {
   transaction_count: string;
   /** Newest block time, not the confirmation worker's stamp. NULL is normal. */
   last_activity_at: string | null;
+  /**
+   * Whether the ledger behind the sums is the address's whole history
+   * (migration 17). False means the amounts are a fragment: the treasury's
+   * ledger was 138 of its 538 transactions and summed to 32,000 TRX above what
+   * the chain holds. A partial balance is shown, flagged, and never valued.
+   */
+  history_complete: boolean;
+  /** The state behind the flag, or null for a wallet nothing tracks. */
+  history_sync_status: "pending" | "running" | "completed" | "failed" | null;
 };
 
 /**
@@ -41,6 +50,8 @@ export type AssetBalance = {
  * nothing" must never look the same on a money screen.
  */
 export type UnvaluedReason =
+  /** The ledger is a fragment; even a correct rate would price the wrong amount. */
+  | "history incomplete"
   /** The rates request itself failed. Balances are still true. */
   | "unreachable"
   /** The rates service lists no rate for this coin at all. */
@@ -102,6 +113,12 @@ export type WalletValuation = {
    * are inside `total`, so the panel has to say they are there.
    */
   provisional: AssetValue[];
+  /**
+   * The assets whose ledger is a fragment. A subset of `unvalued`, listed on
+   * its own because the operator's remedy differs: nothing about rates fixes
+   * a history that was never walked.
+   */
+  partial: AssetValue[];
 };
 
 /**
@@ -170,6 +187,10 @@ function priceOf(
  * An asset with no usable rate is NEVER dropped. It comes back in `rows` with a
  * reason, and in `unvalued` so the panel can say how many assets the total
  * leaves out. A total that quietly omits half the wallet is worse than no total.
+ *
+ * A balance whose history is incomplete is treated the same way, before any
+ * rate is consulted and before the zero shortcut: a fragment that happens to
+ * sum to nothing is not "worth nothing", it is unknown.
  */
 export function valueWallet(
   balances: AssetBalance[],
@@ -183,6 +204,9 @@ export function valueWallet(
       amount = canonicalExactDecimal(asset.confirmed_amount);
     } catch {
       return { asset, hue, usd: null, price: null, reason: "unreadable", provisional: false, share: 0 };
+    }
+    if (asset.history_complete !== true) {
+      return { asset, hue, usd: null, price: null, reason: "history incomplete", provisional: false, share: 0 };
     }
     // Holding none of an asset is worth nothing whatever its rate does, so a
     // zeroed-out asset is valued rather than counted as one we could not price.
@@ -222,5 +246,6 @@ export function valueWallet(
     total,
     unvalued: rows.filter((row) => row.usd === null),
     provisional: rows.filter((row) => row.provisional),
+    partial: rows.filter((row) => row.reason === "history incomplete"),
   };
 }

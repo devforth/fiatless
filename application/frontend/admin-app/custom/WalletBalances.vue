@@ -80,6 +80,16 @@
           >
             {{ pending(asset).text }}<span v-if="pending(asset).truncated" aria-hidden="true">…</span> pending
           </div>
+          <!-- A sum over a fragment of the ledger is not a balance. The marker
+               travels with the figure so a row read on its own cannot pass for
+               one. -->
+          <div
+            v-if="!asset.history_complete"
+            class="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+            data-history="partial"
+          >
+            partial — history {{ historyWord(asset) }}
+          </div>
         </div>
       </li>
     </ul>
@@ -103,6 +113,7 @@
         Confirmed balances at market reference prices. These do not lock a payment price and do not
         change any crypto balance.
         <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
+        <span v-if="partialNote" class="text-amber-700 dark:text-amber-300">{{ partialNote }}</span>
         <span v-if="provisionalNote" class="text-amber-700 dark:text-amber-300">{{ provisionalNote }}</span>
       </p>
 
@@ -180,6 +191,9 @@ const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amo
 const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
 const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
+// The state behind an incomplete history: pending, running or failed for a
+// wallet the lane tracks; "not tracked" for one it never enrolled.
+const historyWord = (asset: AssetBalance) => asset.history_sync_status ?? "not tracked";
 const transactionLabel = (asset: AssetBalance) =>
   `${asset.transaction_count} ${asset.transaction_count === "1" ? "transaction" : "transactions"}`;
 // Without a chain_asset_id there is nothing to filter the list by, so the count
@@ -213,6 +227,16 @@ const unvaluedNote = computed(() => {
   const total = valuation.value.rows.length;
   return `${missing} of ${total} ${total === 1 ? "asset" : "assets"} could not be valued and ` +
     `${missing === 1 ? "is" : "are"} excluded from this total.`;
+});
+
+// A partial balance is among the unvalued, and the note above counts it; this
+// names it and says why, because the remedy is a history walk, not a rate.
+const partialNote = computed(() => {
+  const count = valuation.value.partial.length;
+  if (!count) return "";
+  const names = valuation.value.partial.map((row) => row.asset.symbol).join(", ");
+  return `${names} ${count === 1 ? "has" : "have"} an incomplete history: the amount is a ` +
+    `fragment of the ledger and is excluded from this total.`;
 });
 
 // A provisional figure is in the total, so the total has to admit it. Said

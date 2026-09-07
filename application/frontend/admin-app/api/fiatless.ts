@@ -233,6 +233,13 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
  * worker stamped the row: on a chain whose history was backfilled the two are
  * months apart, and the screen was reporting the backfill rather than the
  * money. It is NULL for an asset whose rows carry no block time yet.
+ *
+ * `history_complete` (migration 17) says whether the ledger behind the sums is
+ * the address's whole history: a deposit wallet's own history_sync_status, or
+ * wallet_meta's for the treasury, which nothing had ever walked and whose
+ * partial ledger the console presented as a balance 32,000 TRX above the
+ * truth. `history_sync_status` is the state behind the flag ('pending',
+ * 'running', 'completed', 'failed') or NULL for a wallet nothing tracks.
  */
 async function readWalletBalances(
   admin: AdminForth,
@@ -252,7 +259,9 @@ async function readWalletBalances(
               confirmed_amount::text AS confirmed_amount,
               pending_amount::text AS pending_amount,
               transaction_count::text AS transaction_count,
-              last_activity_at
+              last_activity_at,
+              history_sync_status,
+              history_complete
          FROM public.wallet_asset_balances
         WHERE wallet_id = $1
         ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`,

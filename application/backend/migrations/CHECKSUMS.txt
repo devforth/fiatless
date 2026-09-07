@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 16 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 17 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 17.
+# NEXT repair starts at version 18.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -108,3 +108,5 @@ ebbfbf12078efa287a27dbba629d7616b8430dcbe610245dc9e6b76182300eeb  14_market_rate
 bd7a6dc789ffd68d92ea3c2d993ac0b675f89ea246a924b96be3eb50a7c2d08e  15_wallet_balances_carry_their_coin_code.up.sql
 76b02b2f57cf9fbf89cd42b144f7fbf341dc56d3089e214b4e70472639fd006b  16_assets_drop_the_unread_yahoo_ticker.down.sql
 45da36496d76004fe61a7ad9838b92c05367d7fd12aad1964cd740813b0f3932  16_assets_drop_the_unread_yahoo_ticker.up.sql
+e52afd860c661432825ca9ab8dd9d1226cb29781b8485e85174f1760e6fa5a58  17_main_wallets_record_their_history_sync.down.sql
+6a28401d15d9f44e3016e2414bfcc7395a674c67c5845b1f12856b497ac9eeaa  17_main_wallets_record_their_history_sync.up.sql

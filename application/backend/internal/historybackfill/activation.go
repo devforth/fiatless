@@ -12,9 +12,7 @@ import (
 	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const DefaultCheckpointMaximumAge = 2 * time.Minute
@@ -36,6 +34,14 @@ type ActivationPlan struct {
 	CheckpointMaxAge time.Duration
 	MaxAttempts      int
 	Streams          []StreamPlan
+	// CertifiesPreexistingAddresses says the provider can complete a walk for
+	// an address this deployment did not allocate, which has no history floor.
+	// Tronscan, Esplora and rippled report a row count the walk is held to;
+	// Etherscan and an unattested Solana RPC cannot tell "no older history"
+	// from "my index stops here" and refuse. It decides whether the network's
+	// main wallet -- the treasury, older than every deposit -- is enrolled or
+	// recorded as uncertifiable.
+	CertifiesPreexistingAddresses bool
 }
 
 // ActivationEnqueuer is immutable after construction and implements
@@ -45,10 +51,11 @@ type ActivationEnqueuer struct {
 }
 
 type activationPlan struct {
-	checkpointStream string
-	checkpointMaxAge time.Duration
-	maxAttempts      int
-	streams          []activationStream
+	checkpointStream     string
+	checkpointMaxAge     time.Duration
+	maxAttempts          int
+	streams              []activationStream
+	certifiesPreexisting bool
 }
 
 type activationStream struct {
@@ -85,10 +92,11 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 		}
 
 		plan := activationPlan{
-			checkpointStream: checkpointStream,
-			checkpointMaxAge: maxAge,
-			maxAttempts:      configured.MaxAttempts,
-			streams:          make([]activationStream, 0, len(configured.Streams)),
+			checkpointStream:     checkpointStream,
+			checkpointMaxAge:     maxAge,
+			maxAttempts:          configured.MaxAttempts,
+			streams:              make([]activationStream, 0, len(configured.Streams)),
+			certifiesPreexisting: configured.CertifiesPreexistingAddresses,
 		}
 		seenStreams := make(map[string]struct{}, len(configured.Streams))
 		for _, configuredStream := range configured.Streams {
@@ -127,10 +135,13 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 
 // EVMActivationPlan returns the bounded Etherscan V2 streams. Native and token
 // jobs are created only when the wallet requested the corresponding standard.
+// Etherscan cannot certify an address without a floor (evm/terminal_verifier.go),
+// so the main wallet is never enrolled on EVM.
 func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) ActivationPlan {
 	return ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
+		CertifiesPreexistingAddresses: false,
 		Streams: []StreamPlan{
 			{Provider: "etherscan_v2", Stream: "evm_txlist", AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
 			{Provider: "etherscan_v2", Stream: "evm_tokentx", AssetStandards: []models.AssetStandard{models.AssetStandardEVMERC20}},
@@ -165,7 +176,36 @@ func (e *ActivationEnqueuer) WalletActivated(
 	allocation walletallocation.Allocation,
 	_ time.Time,
 ) error {
-	return e.enqueueHistory(ctx, tx, allocationJob, allocation, true)
+	return e.enqueueHistory(ctx, tx, historyTarget{
+		BlockchainID: allocationJob.BlockchainID, WalletID: allocation.WalletID,
+		Address: allocation.Address, ProjectID: allocationJob.ProjectID,
+		DepositWalletID: allocationJob.ID,
+	}, true)
+}
+
+// historyTarget is the address one enrollment covers: a deposit wallet, or
+// the network's main wallet, which is the treasury, has no deposit_wallets
+// row and belongs to no project (ProjectID and DepositWalletID are uuid.Nil
+// together). The treasury needs a history of its own because it is mostly
+// outbound: the live scanner sees only what happens after it started, and a
+// ledger missing the sends sums to a balance far above the truth.
+type historyTarget struct {
+	BlockchainID    uuid.UUID
+	WalletID        uuid.UUID
+	Address         string
+	ProjectID       uuid.UUID
+	DepositWalletID uuid.UUID
+}
+
+func (t historyTarget) isMainWallet() bool { return t.DepositWalletID == uuid.Nil }
+
+func (t historyTarget) validate() error {
+	if t.BlockchainID == uuid.Nil || t.WalletID == uuid.Nil || strings.TrimSpace(t.Address) == "" ||
+		(t.DepositWalletID == uuid.Nil) != (t.ProjectID == uuid.Nil) ||
+		(!t.isMainWallet() && t.DepositWalletID != t.WalletID) {
+		return errors.New("invalid activated wallet identity for history enqueue")
+	}
+	return nil
 }
 
 // enqueueHistory freezes H and creates this wallet's history jobs.
@@ -174,8 +214,7 @@ func (e *ActivationEnqueuer) WalletActivated(
 func (e *ActivationEnqueuer) enqueueHistory(
 	ctx context.Context,
 	tx *gorm.DB,
-	allocationJob walletallocation.Job,
-	allocation walletallocation.Allocation,
+	target historyTarget,
 	trustedFloor bool,
 ) error {
 	if err := ctx.Err(); err != nil {
@@ -184,16 +223,15 @@ func (e *ActivationEnqueuer) enqueueHistory(
 	if e == nil || tx == nil {
 		return errors.New("history activation enqueuer is not initialized")
 	}
-	plan, ok := e.plans[allocationJob.BlockchainID]
+	plan, ok := e.plans[target.BlockchainID]
 	if !ok {
 		return &walletallocation.SafeError{
 			Code: "history_plan_unavailable", PublicMessage: "Wallet history synchronization is not configured for this network.",
 			Retryable: false,
 		}
 	}
-	if allocationJob.ID == uuid.Nil || allocationJob.ProjectID == uuid.Nil ||
-		allocation.WalletID != allocationJob.ID || strings.TrimSpace(allocation.Address) == "" {
-		return errors.New("invalid activated wallet identity for history enqueue")
+	if err := target.validate(); err != nil {
+		return err
 	}
 
 	var checkpoint activationCheckpoint
@@ -203,7 +241,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		FROM chain_sync_checkpoints
 		WHERE blockchain_id = ? AND stream = ?
 		FOR UPDATE
-	`, allocationJob.BlockchainID, plan.checkpointStream).Scan(&checkpoint).Error; err != nil {
+	`, target.BlockchainID, plan.checkpointStream).Scan(&checkpoint).Error; err != nil {
 		return fmt.Errorf("lock live checkpoint for wallet history: %w", err)
 	}
 	if checkpoint.ID == uuid.Nil || checkpoint.NextPosition <= 0 || checkpoint.LastBlockHash == nil ||
@@ -220,18 +258,37 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		return historyCheckpointUnavailable()
 	}
 
+	// A deposit wallet's snapshot is what it requested; the main wallet's is
+	// the whole manifest of the revision the live scanner is decoding at, so
+	// history and live attribute the same assets to it.
 	var assets []activationAsset
-	if err := tx.Raw(`
-		SELECT requested.chain_asset_id, requested.allowlist_revision, asset.standard
-		FROM deposit_wallet_requested_assets AS requested
-		JOIN chain_assets AS asset
-		  ON asset.id = requested.chain_asset_id
-		 AND asset.blockchain_id = requested.blockchain_id
-		WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
-		ORDER BY requested.chain_asset_id
-		FOR SHARE OF requested, asset
-	`, allocationJob.ID, allocationJob.BlockchainID).Scan(&assets).Error; err != nil {
-		return fmt.Errorf("lock requested assets for history enqueue: %w", err)
+	var assetsErr error
+	if target.isMainWallet() {
+		assetsErr = tx.Raw(`
+			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision, asset.standard
+			FROM asset_allowlist_revisions AS revision
+			CROSS JOIN LATERAL jsonb_array_elements(revision.manifest) AS item
+			JOIN chain_assets AS asset
+			  ON asset.id = (item->>'asset_id')::uuid
+			 AND asset.blockchain_id = revision.blockchain_id
+			WHERE revision.blockchain_id = ? AND revision.revision = ?
+			ORDER BY asset.id
+			FOR SHARE OF asset
+		`, target.BlockchainID, checkpoint.AllowlistRevision).Scan(&assets).Error
+	} else {
+		assetsErr = tx.Raw(`
+			SELECT requested.chain_asset_id, requested.allowlist_revision, asset.standard
+			FROM deposit_wallet_requested_assets AS requested
+			JOIN chain_assets AS asset
+			  ON asset.id = requested.chain_asset_id
+			 AND asset.blockchain_id = requested.blockchain_id
+			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
+			ORDER BY requested.chain_asset_id
+			FOR SHARE OF requested, asset
+		`, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
+	}
+	if assetsErr != nil {
+		return fmt.Errorf("lock assets for history enqueue: %w", assetsErr)
 	}
 	if len(assets) == 0 {
 		return &walletallocation.SafeError{
@@ -259,16 +316,25 @@ func (e *ActivationEnqueuer) enqueueHistory(
 	}
 
 	// The floor is recorded in the same transaction that freezes H; the range
-	// below it is empty by construction. An enrolled pre-existing address gets
-	// no floor from anywhere and stays NULL, which the adapters refuse.
-	if trustedFloor {
+	// below it is empty by construction. An enrolled pre-existing address (a
+	// pre-cutover deposit wallet, or the main wallet, which predates every
+	// deposit) gets no floor from anywhere and stays NULL; the adapters that
+	// cannot certify coverage without one refuse it.
+	if trustedFloor && !target.isMainWallet() {
 		if err := tx.Exec(`
 			UPDATE deposit_wallets
 			   SET history_floor_position = ?
 			 WHERE id = ? AND history_floor_position IS NULL
-		`, checkpoint.NextPosition-1, allocationJob.ID).Error; err != nil {
+		`, checkpoint.NextPosition-1, target.DepositWalletID).Error; err != nil {
 			return fmt.Errorf("record wallet history floor: %w", err)
 		}
+	}
+
+	// NULL for the main wallet: it belongs to no project and is no deposit.
+	var projectID, depositWalletID *uuid.UUID
+	if !target.isMainWallet() {
+		project, deposit := target.ProjectID, target.DepositWalletID
+		projectID, depositWalletID = &project, &deposit
 	}
 
 	assigned := make(map[uuid.UUID]bool, len(assets))
@@ -285,41 +351,40 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			continue
 		}
 		generation, err := nextHistoryGeneration(
-			tx, allocationJob.ProjectID, allocation.WalletID, stream.provider, stream.stream)
+			tx, projectID, target.WalletID, stream.provider, stream.stream)
 		if err != nil {
 			return err
 		}
 		jobID := uuid.New()
-		depositWalletID := allocationJob.ID
-		job := models.HistoryBackfillJob{
-			ID: jobID, ProjectID: allocationJob.ProjectID, WalletID: allocation.WalletID,
-			BlockchainID:    allocationJob.BlockchainID,
-			JobProtocol:     models.HistoryBackfillJobProtocolCanonical,
-			DepositWalletID: &depositWalletID,
-			Provider:        stream.provider, Stream: stream.stream, Generation: generation,
-			FrozenUpperBoundary: datatypes.JSON(boundary), BoundaryCapturedAt: &capturedAt,
-			OpaqueCursor: datatypes.JSON([]byte(`{}`)), AllowlistRevision: checkpoint.AllowlistRevision,
-			Status:      models.HistoryBackfillJobStatusPending,
-			MaxAttempts: plan.maxAttempts, NextAttemptAt: &capturedAt,
-			CreatedAt: capturedAt, UpdatedAt: capturedAt,
-		}
-		if err := tx.Omit(clause.Associations).Create(&job).Error; err != nil {
+		if err := tx.Exec(`
+			INSERT INTO history_backfill_jobs (
+				id, project_id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
+				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
+				max_attempts, next_attempt_at, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
+		`, jobID, projectID, target.WalletID, target.BlockchainID,
+			models.HistoryBackfillJobProtocolCanonical, depositWalletID,
+			stream.provider, stream.stream, generation, string(boundary), capturedAt,
+			checkpoint.AllowlistRevision, models.HistoryBackfillJobStatusPending,
+			plan.maxAttempts, capturedAt, capturedAt, capturedAt).Error; err != nil {
 			return fmt.Errorf("enqueue wallet history stream %s: %w", stream.stream, err)
 		}
 		for _, asset := range selected {
-			snapshot := models.HistoryBackfillJobAsset{
-				HistoryBackfillJobID: jobID, DepositWalletID: allocationJob.ID,
-				BlockchainID: allocationJob.BlockchainID, ChainAssetID: asset.ChainAssetID,
-				AllowlistRevision: asset.AllowlistRevision, CreatedAt: capturedAt,
-			}
-			if err := tx.Omit(clause.Associations).Create(&snapshot).Error; err != nil {
+			if err := tx.Exec(`
+				INSERT INTO history_backfill_job_assets (
+					history_backfill_job_id, deposit_wallet_id, blockchain_id,
+					chain_asset_id, allowlist_revision, created_at
+				) VALUES (?, ?, ?, ?, ?, ?)
+			`, jobID, depositWalletID, target.BlockchainID, asset.ChainAssetID,
+				asset.AllowlistRevision, capturedAt).Error; err != nil {
 				return fmt.Errorf("snapshot wallet history asset for %s: %w", stream.stream, err)
 			}
 		}
 		historyJob := Job{
-			ID: jobID, ProjectID: allocationJob.ProjectID,
-			DepositWalletID: allocationJob.ID, WalletID: allocation.WalletID,
-			BlockchainID: allocationJob.BlockchainID, Provider: stream.provider,
+			ID: jobID, ProjectID: target.ProjectID,
+			DepositWalletID: target.DepositWalletID, WalletID: target.WalletID,
+			BlockchainID: target.BlockchainID, Provider: stream.provider,
 			Stream: stream.stream, Generation: generation, DeliveryCount: 0,
 		}
 		if err := appendHistoryEvent(tx, historyJob, "wallet.history_sync.queued",
@@ -346,15 +411,16 @@ func (e *ActivationEnqueuer) enqueueHistory(
 
 // nextHistoryGeneration picks the generation this stream's new job takes: a
 // terminal job is immutable by trigger, so a resumed stream needs a new
-// generation. Racing writers are settled by uq_history_backfill_job_generation.
+// generation. Racing writers are settled by uq_history_backfill_job_generation,
+// or by uq_history_backfill_main_wallet_generation for a job with no project.
 func nextHistoryGeneration(
-	tx *gorm.DB, projectID, walletID uuid.UUID, provider, stream string,
+	tx *gorm.DB, projectID *uuid.UUID, walletID uuid.UUID, provider, stream string,
 ) (int64, error) {
 	var generation int64
 	if err := tx.Raw(`
 		SELECT COALESCE(MAX(generation), 0) + 1
 		FROM history_backfill_jobs
-		WHERE project_id = ? AND wallet_id = ? AND provider = ? AND stream = ?
+		WHERE project_id IS NOT DISTINCT FROM ? AND wallet_id = ? AND provider = ? AND stream = ?
 	`, projectID, walletID, provider, stream).Scan(&generation).Error; err != nil {
 		return 0, fmt.Errorf("read the next wallet history generation: %w", err)
 	}

@@ -102,6 +102,65 @@ func (r claimedJobRow) job() Job {
 	}
 }
 
+// statusRow is the row that carries a job's wallet-level history state:
+// deposit_wallets for a deposit wallet, wallet_meta for the network's main
+// wallet. Both carry the same history_* columns (migration 17), so one UPDATE
+// text serves both; only deposit_wallets has an updated_at to stamp.
+type statusRow struct {
+	table string
+	key   string
+	args  []any
+}
+
+func subjectOf(job Job) statusRow {
+	if !job.IsMainWallet() {
+		return statusRow{table: "deposit_wallets", key: "id = ?", args: []any{job.DepositWalletID}}
+	}
+	return statusRow{
+		table: "wallet_meta", key: "id = (SELECT meta_id FROM wallets WHERE id = ?)",
+		args: []any{job.WalletID},
+	}
+}
+
+// update runs one UPDATE against the subject row. set must not name
+// updated_at; where is ANDed onto the row key.
+func (s statusRow) update(tx *gorm.DB, set string, setArgs []any, now time.Time, where string) (int64, error) {
+	query := "UPDATE " + s.table + " SET " + set
+	args := append([]any(nil), setArgs...)
+	if s.table == "deposit_wallets" {
+		query += ", updated_at = ?"
+		args = append(args, now)
+	}
+	query += " WHERE " + s.key
+	args = append(args, s.args...)
+	if where != "" {
+		query += " AND " + where
+	}
+	result := tx.Exec(query, args...)
+	return result.RowsAffected, result.Error
+}
+
+func (s statusRow) lock(tx *gorm.DB) error {
+	var locked int
+	if err := tx.Raw("SELECT 1 FROM "+s.table+" WHERE "+s.key+" FOR UPDATE", s.args...).
+		Scan(&locked).Error; err != nil {
+		return fmt.Errorf("lock %s for history completion: %w", s.table, err)
+	}
+	if locked != 1 {
+		return fmt.Errorf("%s row disappeared during history completion", s.table)
+	}
+	return nil
+}
+
+func (s statusRow) status(tx *gorm.DB) (string, error) {
+	var current string
+	if err := tx.Raw("SELECT history_sync_status FROM "+s.table+" WHERE "+s.key, s.args...).
+		Scan(&current).Error; err != nil {
+		return "", fmt.Errorf("read %s history status: %w", s.table, err)
+	}
+	return current, nil
+}
+
 func (s *SQLStore) Claim(
 	ctx context.Context,
 	owner string,
@@ -127,13 +186,19 @@ func (s *SQLStore) Claim(
 			return err
 		}
 		expiresAt := historyTime(now.Add(leaseDuration))
+		// The main wallet's job has no deposit row; its address and status come
+		// from wallets and wallet_meta. A deposit wallet's floor and routing tag
+		// are its own; the main wallet has neither.
 		query := fmt.Sprintf(`
 			WITH candidate AS (
-				SELECT job.id
+				SELECT job.id, job.wallet_id, job.deposit_wallet_id
 				FROM history_backfill_jobs AS job
-				JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
+				JOIN wallets AS wallet ON wallet.id = job.wallet_id
+				JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
+				LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
 				WHERE job.job_protocol = 1
-				  AND deposit.history_sync_status IN ('pending', 'running')
+				  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
+				      IN ('pending', 'running')
 				  AND job.attempt_count < job.max_attempts
 				  AND (%s)
 				  AND (
@@ -149,10 +214,13 @@ func (s *SQLStore) Claim(
 				next_attempt_at = NULL, last_attempt_at = ?,
 				lease_owner = ?, lease_acquired_at = ?, lease_expires_at = ?,
 				updated_at = ?
-			FROM candidate, deposit_wallets AS deposit
-			WHERE job.id = candidate.id AND deposit.id = job.deposit_wallet_id
+			FROM candidate
+			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
+			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
+			WHERE job.id = candidate.id
 			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
-				deposit.address, deposit.routing_tag, deposit.history_floor_position,
+				COALESCE(deposit.address, wallet.address) AS address,
+				deposit.routing_tag, deposit.history_floor_position,
 				job.provider, job.stream,
 				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
@@ -167,12 +235,10 @@ func (s *SQLStore) Claim(
 		if result.RowsAffected == 0 || claimed.ID == uuid.Nil {
 			return ErrNoJob
 		}
-		if err := tx.Exec(`
-			UPDATE deposit_wallets
-			SET history_sync_status = 'running', updated_at = ?
-			WHERE id = ? AND history_sync_status = 'pending'
-		`, now, claimed.DepositWalletID).Error; err != nil {
-			return fmt.Errorf("mark deposit history running: %w", err)
+		if _, err := subjectOf(claimed.job()).update(tx,
+			"history_sync_status = 'running'", nil, now,
+			"history_sync_status = 'pending'"); err != nil {
+			return fmt.Errorf("mark wallet history running: %w", err)
 		}
 		return appendHistoryEvent(tx, claimed.job(), "wallet.history_sync.started",
 			fmt.Sprintf("delivery:%d", claimed.DeliveryCount), "running", now, nil)
@@ -332,17 +398,12 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		// two completing at once would each see the other still running and
 		// leave the wallet at 'running' forever. Locked AFTER the job row, the
 		// order every other writer here uses.
-		var lockedWallet int
-		if err := tx.Raw(`
-			SELECT 1 FROM deposit_wallets WHERE id = ? FOR UPDATE
-		`, job.DepositWalletID).Scan(&lockedWallet).Error; err != nil {
-			return fmt.Errorf("lock deposit wallet for history completion: %w", err)
-		}
-		if lockedWallet != 1 {
-			return errors.New("deposit wallet disappeared during history completion")
+		subject := subjectOf(job)
+		if err := subject.lock(tx); err != nil {
+			return err
 		}
 
-		remaining, live, err := unsynchronizedStreams(tx, job.DepositWalletID)
+		remaining, live, err := unsynchronizedStreams(tx, job.WalletID)
 		if err != nil {
 			return err
 		}
@@ -357,20 +418,17 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			// only 'failed'). 'failed' is both truthful and operable.
 			return failWalletForUnrepairedStream(tx, job, now)
 		}
-		result = tx.Exec(`
-			UPDATE deposit_wallets
-			SET history_sync_status = 'completed', history_sync_completed_at = ?,
+		rows, err := subject.update(tx, `history_sync_status = 'completed',
+				history_sync_completed_at = ?,
 				history_sync_failure_code = NULL,
 				history_sync_failure_message = NULL,
-				history_sync_failure_retryable = NULL,
-				updated_at = ?
-			WHERE id = ? AND history_sync_status IN ('pending', 'running')
-		`, now, now, job.DepositWalletID)
-		if result.Error != nil {
-			return fmt.Errorf("complete deposit wallet history: %w", result.Error)
+				history_sync_failure_retryable = NULL`,
+			[]any{now}, now, "history_sync_status IN ('pending', 'running')")
+		if err != nil {
+			return fmt.Errorf("complete wallet history: %w", err)
 		}
-		if result.RowsAffected != 1 {
-			return errors.New("deposit wallet history completion state changed concurrently")
+		if rows != 1 {
+			return errors.New("wallet history completion state changed concurrently")
 		}
 		return appendHistoryEvent(tx, job, "wallet.history_sync.completed",
 			"terminal", "completed", now, nil)
@@ -383,9 +441,10 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 // every row never completes a wallet a resume repaired (the failed generation
 // stays failed, terminal jobs being immutable), and excluding terminal rows
 // completes a wallet whose token stream failed unrepaired. The terminal set
-// matches ck_history_backfill_jobs_terminal.
+// matches ck_history_backfill_jobs_terminal. Keyed on the wallets row, which
+// a deposit wallet and the main wallet both have.
 func unsynchronizedStreams(
-	tx *gorm.DB, depositWalletID uuid.UUID,
+	tx *gorm.DB, walletID uuid.UUID,
 ) (remaining, live int64, err error) {
 	var counts struct {
 		Remaining int64 `gorm:"column:remaining"`
@@ -400,10 +459,10 @@ func unsynchronizedStreams(
 		FROM (
 			SELECT DISTINCT ON (job.provider, job.stream) job.status
 			FROM history_backfill_jobs AS job
-			WHERE job.deposit_wallet_id = ? AND job.job_protocol = 1
+			WHERE job.wallet_id = ? AND job.job_protocol = 1
 			ORDER BY job.provider, job.stream, job.generation DESC
 		) AS newest
-	`, depositWalletID).Scan(&counts).Error; err != nil {
+	`, walletID).Scan(&counts).Error; err != nil {
 		return 0, 0, fmt.Errorf("count unsynchronized history streams: %w", err)
 	}
 	return counts.Remaining, counts.Live, nil
@@ -488,7 +547,7 @@ func (s *SQLStore) terminalFailure(
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
-		if err := markDepositHistoryFailed(tx, job, failure, now); err != nil {
+		if err := markHistoryFailed(tx, job, failure, now); err != nil {
 			return err
 		}
 		return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
@@ -512,11 +571,14 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 		}
 		query := fmt.Sprintf(`
 			WITH candidate AS (
-				SELECT job.id
+				SELECT job.id, job.wallet_id, job.deposit_wallet_id
 				FROM history_backfill_jobs AS job
-				JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
+				JOIN wallets AS wallet ON wallet.id = job.wallet_id
+				JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
+				LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
 				WHERE job.job_protocol = 1
-				  AND deposit.history_sync_status IN ('pending', 'running')
+				  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
+				      IN ('pending', 'running')
 				  AND job.attempt_count >= job.max_attempts
 				  AND (%s)
 				  AND (
@@ -532,10 +594,13 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 				last_error = 'history backfill failed with code history_backfill_attempts_exhausted',
 				last_error_at = ?, completed_at = ?, updated_at = ?
-			FROM candidate, deposit_wallets AS deposit
-			WHERE job.id = candidate.id AND deposit.id = job.deposit_wallet_id
+			FROM candidate
+			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
+			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
+			WHERE job.id = candidate.id
 			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
-				deposit.address, deposit.routing_tag, deposit.history_floor_position,
+				COALESCE(deposit.address, wallet.address) AS address,
+				deposit.routing_tag, deposit.history_floor_position,
 				job.provider, job.stream,
 				job.generation, job.frozen_upper_boundary, job.opaque_cursor,
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
@@ -556,7 +621,7 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 			PublicMessage: "Wallet history synchronization could not be completed.",
 		}
 		job := exhausted.job()
-		if err := markDepositHistoryFailed(tx, job, failure, now); err != nil {
+		if err := markHistoryFailed(tx, job, failure, now); err != nil {
 			return err
 		}
 		return appendHistoryEvent(tx, job, "wallet.history_sync.failed", "terminal",
@@ -590,7 +655,8 @@ func exactKeyPredicate(keys []AdapterKey) (string, []any, error) {
 }
 
 func validateHistoryLease(job Job) error {
-	if job.ID == uuid.Nil || job.ProjectID == uuid.Nil || job.DepositWalletID == uuid.Nil || job.WalletID == uuid.Nil ||
+	if job.ID == uuid.Nil || job.WalletID == uuid.Nil ||
+		(job.DepositWalletID == uuid.Nil) != (job.ProjectID == uuid.Nil) ||
 		job.BlockchainID == uuid.Nil || strings.TrimSpace(job.LeaseOwner) == "" ||
 		job.LeaseAcquiredAt.IsZero() || job.LeaseExpiresAt.IsZero() ||
 		!job.LeaseExpiresAt.After(job.LeaseAcquiredAt) || job.MaxAttempts <= 0 {
@@ -601,8 +667,8 @@ func validateHistoryLease(job Job) error {
 
 // failWalletForUnrepairedStream records the wallet's terminal state when a
 // completing stream finds every sibling already terminal. Unlike
-// markDepositHistoryFailed it appends the outbox evidence, and it accepts a
-// wallet another replica already moved to 'failed': two replicas may hold one
+// markHistoryFailed it appends the outbox evidence, and it accepts a wallet
+// another replica already moved to 'failed': two replicas may hold one
 // wallet's two streams, and rolling back here would discard this job's page
 // work.
 func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
@@ -611,29 +677,19 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 		PublicMessage: "Wallet history synchronization is incomplete and " +
 			"needs to be retried.",
 	})
-	result := tx.Exec(`
-		UPDATE deposit_wallets
-		SET history_sync_status = 'failed',
-			history_sync_failure_code = ?, history_sync_failure_message = ?,
-			history_sync_failure_retryable = ?, history_sync_completed_at = NULL,
-			updated_at = ?
-		WHERE id = ? AND history_sync_status IN ('pending', 'running')
-	`, failure.Code, failure.PublicMessage, false, now, job.DepositWalletID)
-	if result.Error != nil {
-		return fmt.Errorf("fail deposit wallet history for an unrepaired stream: %w",
-			result.Error)
+	subject := subjectOf(job)
+	rows, err := failHistoryStatus(tx, subject, failure, now)
+	if err != nil {
+		return fmt.Errorf("fail wallet history for an unrepaired stream: %w", err)
 	}
-	if result.RowsAffected == 0 {
+	if rows == 0 {
 		// Only 'failed' is benign: another replica recorded the same truth first.
-		var current string
-		if err := tx.Raw(
-			`SELECT history_sync_status FROM deposit_wallets WHERE id = ?`,
-			job.DepositWalletID).Scan(&current).Error; err != nil {
-			return fmt.Errorf("read deposit wallet history status: %w", err)
+		current, err := subject.status(tx)
+		if err != nil {
+			return err
 		}
 		if current != "failed" {
-			return fmt.Errorf(
-				"deposit wallet history is %q while a stream is unrepaired", current)
+			return fmt.Errorf("wallet history is %q while a stream is unrepaired", current)
 		}
 		return nil
 	}
@@ -641,22 +697,23 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 		"failed", now, map[string]any{"code": failure.Code})
 }
 
-func markDepositHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) error {
-	result := tx.Exec(`
-		UPDATE deposit_wallets
-		SET history_sync_status = 'failed',
-			history_sync_failure_code = ?, history_sync_failure_message = ?,
-			history_sync_failure_retryable = ?, history_sync_completed_at = NULL,
-			updated_at = ?
-		WHERE id = ? AND history_sync_status IN ('pending', 'running')
-	`, failure.Code, failure.PublicMessage, false, now, job.DepositWalletID)
-	if result.Error != nil {
-		return fmt.Errorf("fail deposit wallet history: %w", result.Error)
+func markHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) error {
+	rows, err := failHistoryStatus(tx, subjectOf(job), failure, now)
+	if err != nil {
+		return fmt.Errorf("fail wallet history: %w", err)
 	}
-	if result.RowsAffected != 1 {
-		return errors.New("deposit wallet history failure state changed concurrently")
+	if rows != 1 {
+		return errors.New("wallet history failure state changed concurrently")
 	}
 	return nil
+}
+
+func failHistoryStatus(tx *gorm.DB, subject statusRow, failure SafeError, now time.Time) (int64, error) {
+	return subject.update(tx, `history_sync_status = 'failed',
+			history_sync_failure_code = ?, history_sync_failure_message = ?,
+			history_sync_failure_retryable = ?, history_sync_completed_at = NULL`,
+		[]any{failure.Code, failure.PublicMessage, false}, now,
+		"history_sync_status IN ('pending', 'running')")
 }
 
 func appendHistoryEvent(
@@ -666,8 +723,19 @@ func appendHistoryEvent(
 	occurredAt time.Time,
 	extra map[string]any,
 ) error {
+	// The main wallet's events name its wallets row and carry no project, so
+	// the webhook fan-out (which is per project) delivers them nowhere: the
+	// treasury is not a merchant's aggregate.
+	aggregateType, aggregateID := "deposit_wallet", job.DepositWalletID
+	var projectID *uuid.UUID
+	if job.IsMainWallet() {
+		aggregateType, aggregateID = "main_wallet", job.WalletID
+	} else {
+		owner := job.ProjectID
+		projectID = &owner
+	}
 	payload := map[string]any{
-		"wallet_id": job.DepositWalletID, "network_id": job.BlockchainID,
+		"wallet_id": aggregateID, "network_id": job.BlockchainID,
 		"history_job_id": job.ID, "provider": job.Provider,
 		"stream": job.Stream, "generation": job.Generation, "status": status,
 	}
@@ -679,9 +747,9 @@ func appendHistoryEvent(
 		return fmt.Errorf("marshal history outbox event: %w", err)
 	}
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &job.ProjectID,
+		ID: uuid.New(), ProjectID: projectID,
 		DeduplicationKey: "history_job:" + job.ID.String() + ":" + eventType + ":" + suffix,
-		EventType:        eventType, AggregateType: "deposit_wallet", AggregateID: job.DepositWalletID.String(),
+		EventType:        eventType, AggregateType: aggregateType, AggregateID: aggregateID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(encoded), OccurredAt: occurredAt,
 		AvailableAt: occurredAt, CreatedAt: occurredAt,
 	}

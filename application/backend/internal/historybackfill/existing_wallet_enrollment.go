@@ -40,8 +40,26 @@ type existingActiveWallet struct {
 	CreatedAt            time.Time `gorm:"column:created_at"`
 }
 
+// enrollmentSubject is the row an enrollment moves and a failure is recorded
+// against: a deposit_wallets row, or the wallet_meta row of a network's main
+// wallet.
+type enrollmentSubject struct {
+	table string
+	id    uuid.UUID
+}
+
+func (s enrollmentSubject) row() statusRow {
+	key := "id = ?"
+	if s.table == "deposit_wallets" {
+		key = "id = ? AND status = 'active'"
+	}
+	return statusRow{table: s.table, key: key, args: []any{s.id}}
+}
+
 // EnqueueExistingWallets enrolls at most limit pre-cutover active wallets into
-// canonical history, each in its own transaction.
+// canonical history, each in its own transaction. Deposit wallets go first,
+// because their history gates sweeping; each network's main wallet follows
+// once no deposit wallet is waiting.
 func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	ctx context.Context,
 	db *gorm.DB,
@@ -52,6 +70,20 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	if err != nil {
 		return ExistingWalletEnrollmentResult{}, err
 	}
+	// The main wallet has no floor, so only a provider that certifies a
+	// pre-existing address can walk it; on the others it is recorded as
+	// uncertifiable rather than enqueued for a walk that must be refused.
+	var certifiable, uncertifiable []uuid.UUID
+	for _, network := range networks {
+		if e.plans[network].certifiesPreexisting {
+			certifiable = append(certifiable, network)
+		} else {
+			uncertifiable = append(uncertifiable, network)
+		}
+	}
+	if err := refuseUncertifiableMainWallets(ctx, db, uncertifiable); err != nil {
+		return ExistingWalletEnrollmentResult{}, err
+	}
 
 	// A wallet this pass already failed is excluded from its remaining
 	// selections; the durable ORDER BY only takes effect on the next pass.
@@ -60,19 +92,19 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	var failures []error
 	failed := 0
 	for result.Processed+failed < limit {
-		selected, enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, networks, skip)
+		selected, enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, networks, certifiable, skip)
 		if enqueueErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				failures = append(failures, enqueueErr)
 				break
 			}
-			if selected == uuid.Nil {
+			if selected.id == uuid.Nil {
 				// The selection itself failed; the next row would fail the same way.
 				failures = append(failures, enqueueErr)
 				break
 			}
 			failed++
-			skip = append(skip, selected)
+			skip = append(skip, selected.id)
 			failures = append(failures, enqueueErr)
 			if recordErr := recordEnrollmentFailure(
 				ctx, db, selected, enqueueErr, DefaultEnrollmentMaxAttempts,
@@ -89,11 +121,39 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	}
 
 	var countErr error
-	result.Remaining, countErr = countExistingWalletEnrollment(ctx, db, networks)
+	result.Remaining, countErr = countExistingWalletEnrollment(ctx, db, networks, certifiable)
 	if countErr != nil {
 		failures = append(failures, countErr)
 	}
 	return result, errors.Join(failures...)
+}
+
+// MainWalletUncertifiableCode is recorded on wallet_meta for a network whose
+// history provider cannot certify an address it did not allocate. Not an
+// error: the lane did what the plan says, and the console shows the balance
+// as partial for as long as this stands.
+const MainWalletUncertifiableCode = "history_main_wallet_uncertifiable"
+
+const mainWalletUncertifiableMessage = "This network's history provider cannot certify " +
+	"coverage for an address this deployment did not allocate, so the main wallet's " +
+	"history cannot be walked and its balance stays partial."
+
+func refuseUncertifiableMainWallets(ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID) error {
+	if len(blockchainIDs) == 0 {
+		return nil
+	}
+	if err := db.WithContext(ctx).Exec(`
+		UPDATE wallet_meta
+		SET history_sync_status = 'failed',
+		    history_sync_failure_code = ?,
+		    history_sync_failure_message = ?,
+		    history_sync_failure_retryable = false,
+		    history_sync_completed_at = NULL
+		WHERE blockchain_id IN ? AND history_sync_status = 'pending'
+	`, MainWalletUncertifiableCode, mainWalletUncertifiableMessage, blockchainIDs).Error; err != nil {
+		return fmt.Errorf("record uncertifiable main wallets: %w", err)
+	}
+	return nil
 }
 
 // recordEnrollmentFailure writes why one wallet could not be enrolled, in its
@@ -103,7 +163,7 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 func recordEnrollmentFailure(
 	ctx context.Context,
 	db *gorm.DB,
-	walletID uuid.UUID,
+	subject enrollmentSubject,
 	cause error,
 	maxAttempts int,
 ) error {
@@ -112,9 +172,11 @@ func recordEnrollmentFailure(
 	if len(detail) > 500 {
 		detail = detail[:500]
 	}
-	result := db.WithContext(ctx).Exec(`
-		UPDATE deposit_wallets
-		SET history_enrollment_attempts =
+	var now time.Time
+	if err := db.WithContext(ctx).Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+		return fmt.Errorf("read PostgreSQL clock: %w", err)
+	}
+	if _, err := subject.row().update(db.WithContext(ctx), `history_enrollment_attempts =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 0
 			         ELSE history_enrollment_attempts + 1 END,
 		    history_enrollment_error = ?,
@@ -130,24 +192,18 @@ func recordEnrollmentFailure(
 			         ELSE history_sync_failure_message END,
 		    history_sync_failure_retryable =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
-			         ELSE history_sync_failure_retryable END,
-		    updated_at = clock_timestamp()
-		WHERE id = ? AND status = 'active' AND history_sync_status = 'pending'
-	`,
-		!retryable, maxAttempts,
-		detail,
-		!retryable, maxAttempts,
-		!retryable, maxAttempts, code,
-		!retryable, maxAttempts, enrollmentFailureMessage,
-		!retryable, maxAttempts, retryable,
-		walletID,
-	)
-	if result.Error != nil {
-		return fmt.Errorf("record history enrollment failure for wallet %s: %w", walletID, result.Error)
-	}
-	if result.RowsAffected == 0 {
-		// Another replica moved the row while this attempt was failing.
-		return nil
+			         ELSE history_sync_failure_retryable END`,
+		[]any{
+			!retryable, maxAttempts,
+			detail,
+			!retryable, maxAttempts,
+			!retryable, maxAttempts, code,
+			!retryable, maxAttempts, enrollmentFailureMessage,
+			!retryable, maxAttempts, retryable,
+		}, now, "history_sync_status = 'pending'"); err != nil {
+		// Zero rows is benign: another replica moved the row while this attempt
+		// was failing.
+		return fmt.Errorf("record history enrollment failure for %s %s: %w", subject.table, subject.id, err)
 	}
 	return nil
 }
@@ -211,21 +267,36 @@ func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
 }
 
 // enqueueNextExistingWallet enrolls one wallet and returns which one it
-// selected, so a failure can be recorded against that row.
+// selected, so a failure can be recorded against that row. A deposit wallet
+// is taken before a main wallet, and a main wallet only on a network whose
+// provider certifies a pre-existing address.
 func (e *ActivationEnqueuer) enqueueNextExistingWallet(
+	ctx context.Context,
+	db *gorm.DB,
+	blockchainIDs, certifiable []uuid.UUID,
+	skip []uuid.UUID,
+) (enrollmentSubject, bool, error) {
+	selected, enrolled, err := e.enqueueNextDepositWallet(ctx, db, blockchainIDs, skip)
+	if err != nil || enrolled || len(certifiable) == 0 {
+		return selected, enrolled, err
+	}
+	return e.enqueueNextMainWallet(ctx, db, certifiable, skip)
+}
+
+func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
 	skip []uuid.UUID,
-) (uuid.UUID, bool, error) {
+) (enrollmentSubject, bool, error) {
 	if skip == nil {
 		skip = []uuid.UUID{}
 	}
 	var enrolled bool
-	var selectedID uuid.UUID
+	selected := enrollmentSubject{table: "deposit_wallets"}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var wallet existingActiveWallet
-		selected := tx.Raw(`
+		found := tx.Raw(`
 			SELECT wallet.id, wallet.project_id, wallet.blockchain_id,
 			       wallet.wallet_id, wallet.external_id,
 			       wallet.requested_address_type, wallet.actual_address_type,
@@ -251,29 +322,20 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			FOR UPDATE OF wallet SKIP LOCKED
 			LIMIT 1
 		`, blockchainIDs, uuidArray(skip)).Scan(&wallet)
-		if selected.Error != nil {
-			return fmt.Errorf("lock existing deposit wallet for history enrollment: %w", selected.Error)
+		if found.Error != nil {
+			return fmt.Errorf("lock existing deposit wallet for history enrollment: %w", found.Error)
 		}
-		if selected.RowsAffected == 0 || wallet.ID == uuid.Nil {
+		if found.RowsAffected == 0 || wallet.ID == uuid.Nil {
 			return nil
 		}
-		selectedID = wallet.ID
+		selected.id = wallet.ID
 
 		// Recheck under the wallet lock. Terminal jobs are not a fence: a
 		// wallet history-resume put back to 'pending' would otherwise be skipped
 		// forever because a dead job exists.
-		var canonicalJobExists bool
-		if err := tx.Raw(`
-			SELECT EXISTS (
-				SELECT 1 FROM history_backfill_jobs
-				WHERE deposit_wallet_id = ? AND job_protocol = 1
-				  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
-			)
-		`, wallet.ID).Scan(&canonicalJobExists).Error; err != nil {
-			return fmt.Errorf("recheck existing wallet history enrollment: %w", err)
-		}
-		if canonicalJobExists {
-			return nil
+		exists, err := liveHistoryJobExists(tx, wallet.WalletID)
+		if err != nil || exists {
+			return err
 		}
 
 		if wallet.ProjectID == uuid.Nil || wallet.BlockchainID == uuid.Nil ||
@@ -283,42 +345,126 @@ func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 			return errors.New("active deposit wallet has invalid immutable allocation identity")
 		}
 
-		job := walletallocation.Job{
-			ID: wallet.ID, ProjectID: wallet.ProjectID, BlockchainID: wallet.BlockchainID,
-			ExternalID: wallet.ExternalID, RequestedAddressType: wallet.RequestedAddressType,
-			AttemptCount: wallet.AttemptCount, MaxAttempts: wallet.MaxAttempts,
-			CreatedAt: wallet.CreatedAt,
-		}
-		allocation := walletallocation.Allocation{
-			WalletID: wallet.WalletID, Address: wallet.Address,
-			ActualAddressType: wallet.ActualAddressType, RoutingTag: wallet.RoutingTag,
-		}
 		// trustedFloor=false: the address predates this deployment, so there is
 		// no position below which the chain is provably empty.
-		if err := e.enqueueHistory(ctx, tx, job, allocation, false); err != nil {
+		if err := e.enqueueHistory(ctx, tx, historyTarget{
+			BlockchainID: wallet.BlockchainID, WalletID: wallet.WalletID,
+			Address: wallet.Address, ProjectID: wallet.ProjectID, DepositWalletID: wallet.ID,
+		}, false); err != nil {
 			return fmt.Errorf("enroll existing deposit wallet %s in history: %w", wallet.ID, err)
 		}
-		// A successful enrollment ends the failure streak, or the attempts spent
-		// before succeeding would be charged against the next cycle after a
-		// history-resume.
-		if err := tx.Exec(`
-			UPDATE deposit_wallets
-			SET history_enrollment_attempts = 0,
-			    history_enrollment_error = NULL,
-			    history_enrollment_error_at = NULL,
-			    updated_at = clock_timestamp()
-			WHERE id = ?
-			  AND (history_enrollment_attempts <> 0 OR history_enrollment_error IS NOT NULL)
-		`, wallet.ID).Error; err != nil {
-			return fmt.Errorf("reset history enrollment budget for wallet %s: %w", wallet.ID, err)
+		if err := resetEnrollmentBudget(tx, selected); err != nil {
+			return err
 		}
 		enrolled = true
 		return nil
 	})
 	if err != nil {
-		return selectedID, false, err
+		return selected, false, err
 	}
-	return selectedID, enrolled, nil
+	return selected, enrolled, nil
+}
+
+// enqueueNextMainWallet enrolls one network's main wallet: the index-0
+// derivation wallet_meta names, which is the treasury. It has no floor
+// (every deposit is younger than it) and no project.
+func (e *ActivationEnqueuer) enqueueNextMainWallet(
+	ctx context.Context,
+	db *gorm.DB,
+	blockchainIDs []uuid.UUID,
+	skip []uuid.UUID,
+) (enrollmentSubject, bool, error) {
+	if skip == nil {
+		skip = []uuid.UUID{}
+	}
+	var enrolled bool
+	selected := enrollmentSubject{table: "wallet_meta"}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var main struct {
+			MetaID       uuid.UUID `gorm:"column:id"`
+			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+			WalletID     uuid.UUID `gorm:"column:wallet_id"`
+			Address      string    `gorm:"column:address"`
+		}
+		found := tx.Raw(`
+			SELECT meta.id, meta.blockchain_id, wallet.id AS wallet_id, wallet.address
+			FROM wallet_meta AS meta
+			JOIN wallets AS wallet
+			  ON wallet.meta_id = meta.id
+			 AND wallet.address = meta.main_wallet
+			 AND wallet."index" = 0
+			WHERE meta.blockchain_id IN ?
+			  AND meta.history_sync_status = 'pending'
+			  AND NOT (meta.id = ANY(?::uuid[]))
+			  AND NOT EXISTS (
+			      SELECT 1
+			      FROM history_backfill_jobs AS history
+			      WHERE history.wallet_id = wallet.id
+			        AND history.job_protocol = 1
+			        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+			  )
+			ORDER BY meta.history_enrollment_attempts, meta.blockchain_id
+			FOR UPDATE OF meta SKIP LOCKED
+			LIMIT 1
+		`, blockchainIDs, uuidArray(skip)).Scan(&main)
+		if found.Error != nil {
+			return fmt.Errorf("lock main wallet for history enrollment: %w", found.Error)
+		}
+		if found.RowsAffected == 0 || main.MetaID == uuid.Nil {
+			return nil
+		}
+		selected.id = main.MetaID
+
+		exists, err := liveHistoryJobExists(tx, main.WalletID)
+		if err != nil || exists {
+			return err
+		}
+		if err := e.enqueueHistory(ctx, tx, historyTarget{
+			BlockchainID: main.BlockchainID, WalletID: main.WalletID, Address: main.Address,
+		}, false); err != nil {
+			return fmt.Errorf("enroll main wallet %s in history: %w", main.Address, err)
+		}
+		if err := resetEnrollmentBudget(tx, selected); err != nil {
+			return err
+		}
+		enrolled = true
+		return nil
+	})
+	if err != nil {
+		return selected, false, err
+	}
+	return selected, enrolled, nil
+}
+
+func liveHistoryJobExists(tx *gorm.DB, walletID uuid.UUID) (bool, error) {
+	var exists bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM history_backfill_jobs
+			WHERE wallet_id = ? AND job_protocol = 1
+			  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		)
+	`, walletID).Scan(&exists).Error; err != nil {
+		return false, fmt.Errorf("recheck existing wallet history enrollment: %w", err)
+	}
+	return exists, nil
+}
+
+// resetEnrollmentBudget ends the failure streak on a successful enrollment,
+// or the attempts spent before succeeding would be charged against the next
+// cycle after a history-resume.
+func resetEnrollmentBudget(tx *gorm.DB, subject enrollmentSubject) error {
+	var now time.Time
+	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+		return fmt.Errorf("read PostgreSQL clock: %w", err)
+	}
+	if _, err := subject.row().update(tx, `history_enrollment_attempts = 0,
+		    history_enrollment_error = NULL,
+		    history_enrollment_error_at = NULL`, nil, now,
+		"(history_enrollment_attempts <> 0 OR history_enrollment_error IS NOT NULL)"); err != nil {
+		return fmt.Errorf("reset history enrollment budget for %s %s: %w", subject.table, subject.id, err)
+	}
+	return nil
 }
 
 // uuidArray renders ids for `= ANY(?)`; GORM's IN-list expansion of a Go slice
@@ -331,7 +477,9 @@ func uuidArray(ids []uuid.UUID) string {
 	return "{" + strings.Join(rendered, ",") + "}"
 }
 
-func countExistingWalletEnrollment(ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID) (int64, error) {
+func countExistingWalletEnrollment(
+	ctx context.Context, db *gorm.DB, blockchainIDs, certifiable []uuid.UUID,
+) (int64, error) {
 	var remaining int64
 	result := db.WithContext(ctx).Raw(`
 		SELECT COUNT(*)
@@ -350,5 +498,29 @@ func countExistingWalletEnrollment(ctx context.Context, db *gorm.DB, blockchainI
 	if result.Error != nil {
 		return 0, fmt.Errorf("count remaining existing wallet history enrollment: %w", result.Error)
 	}
-	return remaining, nil
+	if len(certifiable) == 0 {
+		return remaining, nil
+	}
+	var mainWallets int64
+	result = db.WithContext(ctx).Raw(`
+		SELECT COUNT(*)
+		FROM wallet_meta AS meta
+		JOIN wallets AS wallet
+		  ON wallet.meta_id = meta.id
+		 AND wallet.address = meta.main_wallet
+		 AND wallet."index" = 0
+		WHERE meta.blockchain_id IN ?
+		  AND meta.history_sync_status = 'pending'
+		  AND NOT EXISTS (
+		      SELECT 1
+		      FROM history_backfill_jobs AS history
+		      WHERE history.wallet_id = wallet.id
+		        AND history.job_protocol = 1
+		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		  )
+	`, certifiable).Scan(&mainWallets)
+	if result.Error != nil {
+		return 0, fmt.Errorf("count remaining main wallet history enrollment: %w", result.Error)
+	}
+	return remaining + mainWallets, nil
 }

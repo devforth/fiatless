@@ -142,7 +142,7 @@ func activateSolanaWallet(
 ) {
 	t.Helper()
 	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		ActivationPlan(networkID, time.Minute, 5))
+		ActivationPlan(networkID, time.Minute, 5, false))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}

@@ -33,7 +33,8 @@ type HistoryNetworkStatus struct {
 	Dead int64 `gorm:"column:dead"`
 }
 
-// HistoryFailure is one wallet an operator has to decide about.
+// HistoryFailure is one wallet an operator has to decide about: a deposit
+// wallet, or a network's main wallet, whose id is then its wallet_meta row.
 type HistoryFailure struct {
 	DepositWalletID uuid.UUID `gorm:"column:id"`
 	BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
@@ -41,6 +42,7 @@ type HistoryFailure struct {
 	FailureCode     string    `gorm:"column:history_sync_failure_code"`
 	FailureMessage  string    `gorm:"column:history_sync_failure_message"`
 	LastError       *string   `gorm:"column:last_error"`
+	MainWallet      bool      `gorm:"column:is_main_wallet"`
 }
 
 // HistoryStatus is the whole observable state of the history lanes.
@@ -57,43 +59,66 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 	if db == nil || ctx == nil {
 		return status, errors.New("history status requires a database and context")
 	}
+	// Every active deposit wallet, plus each network's main wallet (migration
+	// 17): the treasury is walked by the same lane and can fail the same way.
+	const historySubjects = `
+		subject AS (
+		    SELECT deposit.id, deposit.blockchain_id, deposit.wallet_id, deposit.address,
+		           deposit.history_sync_status, deposit.history_sync_failure_code,
+		           deposit.history_sync_failure_message, deposit.created_at,
+		           false AS is_main_wallet
+		    FROM deposit_wallets AS deposit
+		    WHERE deposit.status = 'active'
+		    UNION ALL
+		    SELECT meta.id, meta.blockchain_id, wallet.id, meta.main_wallet,
+		           meta.history_sync_status, meta.history_sync_failure_code,
+		           meta.history_sync_failure_message, wallet.created_at,
+		           true AS is_main_wallet
+		    FROM wallet_meta AS meta
+		    JOIN wallets AS wallet
+		      ON wallet.meta_id = meta.id
+		     AND wallet.address = meta.main_wallet
+		     AND wallet."index" = 0
+		)`
 	if err := db.WithContext(ctx).Raw(`
-		SELECT deposit.blockchain_id,
+		WITH ` + historySubjects + `
+		SELECT subject.blockchain_id,
 		       blockchain.name AS network,
-		       COUNT(*) FILTER (WHERE deposit.history_sync_status = 'pending')   AS pending,
-		       COUNT(*) FILTER (WHERE deposit.history_sync_status = 'running')   AS running,
-		       COUNT(*) FILTER (WHERE deposit.history_sync_status = 'completed') AS completed,
-		       COUNT(*) FILTER (WHERE deposit.history_sync_status = 'failed')    AS failed,
+		       COUNT(*) FILTER (WHERE subject.history_sync_status = 'pending')   AS pending,
+		       COUNT(*) FILTER (WHERE subject.history_sync_status = 'running')   AS running,
+		       COUNT(*) FILTER (WHERE subject.history_sync_status = 'completed') AS completed,
+		       COUNT(*) FILTER (WHERE subject.history_sync_status = 'failed')    AS failed,
 		       COUNT(*) FILTER (WHERE EXISTS (
 		           SELECT 1 FROM history_backfill_jobs job
-		           WHERE job.deposit_wallet_id = deposit.id
+		           WHERE job.wallet_id = subject.wallet_id
 		             AND job.job_protocol = 1 AND job.status = 'retry'
 		       )) AS retrying,
 		       COUNT(*) FILTER (WHERE EXISTS (
 		           SELECT 1 FROM history_backfill_jobs job
-		           WHERE job.deposit_wallet_id = deposit.id
+		           WHERE job.wallet_id = subject.wallet_id
 		             AND job.job_protocol = 1 AND job.status = 'dead'
 		       )) AS dead
-		FROM deposit_wallets AS deposit
-		JOIN blockchains AS blockchain ON blockchain.id = deposit.blockchain_id
-		WHERE deposit.status = 'active'
-		GROUP BY deposit.blockchain_id, blockchain.name
+		FROM subject
+		JOIN blockchains AS blockchain ON blockchain.id = subject.blockchain_id
+		GROUP BY subject.blockchain_id, blockchain.name
 		ORDER BY blockchain.name
 	`).Scan(&status.Networks).Error; err != nil {
 		return HistoryStatus{}, fmt.Errorf("count wallet history states: %w", err)
 	}
 	if err := db.WithContext(ctx).Raw(`
-		SELECT deposit.id, deposit.blockchain_id, deposit.address,
-		       deposit.history_sync_failure_code, deposit.history_sync_failure_message,
+		WITH ` + historySubjects + `
+		SELECT subject.id, subject.blockchain_id, subject.address,
+		       subject.history_sync_failure_code, subject.history_sync_failure_message,
+		       subject.is_main_wallet,
 		       (
 		           SELECT job.last_error FROM history_backfill_jobs job
-		           WHERE job.deposit_wallet_id = deposit.id AND job.job_protocol = 1
+		           WHERE job.wallet_id = subject.wallet_id AND job.job_protocol = 1
 		           ORDER BY job.generation DESC, job.created_at DESC
 		           LIMIT 1
 		       ) AS last_error
-		FROM deposit_wallets AS deposit
-		WHERE deposit.status = 'active' AND deposit.history_sync_status = 'failed'
-		ORDER BY deposit.blockchain_id, deposit.created_at
+		FROM subject
+		WHERE subject.history_sync_status = 'failed'
+		ORDER BY subject.blockchain_id, subject.is_main_wallet DESC, subject.created_at
 		LIMIT 200
 	`).Scan(&status.Failures).Error; err != nil {
 		return HistoryStatus{}, fmt.Errorf("list failed wallet histories: %w", err)
@@ -101,7 +126,9 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 	return status, nil
 }
 
-// ResumeHistoryRequest identifies the wallet and the human accountable.
+// ResumeHistoryRequest identifies the wallet and the human accountable. The
+// id is a deposit wallet's, or a main wallet's wallet_meta row as `fiatless
+// history` lists it.
 type ResumeHistoryRequest struct {
 	DepositWalletID uuid.UUID
 	Operator        string
@@ -116,6 +143,7 @@ type ResumeHistoryResult struct {
 	FailureCode     string
 	FailureMessage  string
 	AuditEventID    uuid.UUID
+	MainWallet      bool
 }
 
 // ResumeWalletHistory returns a failed wallet to the history queue. Failure is
@@ -149,6 +177,7 @@ func ResumeWalletHistory(
 			FailureCode    *string   `gorm:"column:history_sync_failure_code"`
 			FailureMessage *string   `gorm:"column:history_sync_failure_message"`
 		}
+		table, targetType, stamp := "deposit_wallets", "deposit_wallet", ", updated_at = clock_timestamp()"
 		selected := tx.Raw(`
 			SELECT id, blockchain_id, address, status, history_sync_status,
 			       history_sync_failure_code, history_sync_failure_message
@@ -160,7 +189,22 @@ func ResumeWalletHistory(
 			return fmt.Errorf("lock deposit wallet for history resume: %w", selected.Error)
 		}
 		if selected.RowsAffected == 0 || current.ID == uuid.Nil {
-			return fmt.Errorf("deposit wallet %s does not exist", request.DepositWalletID)
+			// Not a deposit wallet: the main wallet's row, which has no status of
+			// its own and no updated_at.
+			table, targetType, stamp = "wallet_meta", "main_wallet", ""
+			selected = tx.Raw(`
+				SELECT id, blockchain_id, main_wallet AS address, 'active' AS status,
+				       history_sync_status, history_sync_failure_code, history_sync_failure_message
+				FROM wallet_meta
+				WHERE id = ?
+				FOR UPDATE
+			`, request.DepositWalletID).Scan(&current)
+			if selected.Error != nil {
+				return fmt.Errorf("lock main wallet for history resume: %w", selected.Error)
+			}
+			if selected.RowsAffected == 0 || current.ID == uuid.Nil {
+				return fmt.Errorf("no deposit wallet or main wallet %s exists", request.DepositWalletID)
+			}
 		}
 		if current.Status != "active" {
 			return fmt.Errorf("deposit wallet %s is %s, not active", current.ID, current.Status)
@@ -172,20 +216,19 @@ func ResumeWalletHistory(
 		// Every failure column must clear together: the CHECK ties the status to
 		// which of them are populated, so a partial reset is refused.
 		updated := tx.Exec(`
-			UPDATE deposit_wallets
+			UPDATE `+table+`
 			SET history_sync_status = 'pending',
 			    history_sync_failure_code = NULL,
 			    history_sync_failure_message = NULL,
 			    history_sync_failure_retryable = NULL,
-			    history_sync_completed_at = NULL,
-			    updated_at = clock_timestamp()
+			    history_sync_completed_at = NULL`+stamp+`
 			WHERE id = ? AND history_sync_status = 'failed'
 		`, current.ID)
 		if updated.Error != nil {
-			return fmt.Errorf("resume deposit wallet history: %w", updated.Error)
+			return fmt.Errorf("resume wallet history: %w", updated.Error)
 		}
 		if updated.RowsAffected != 1 {
-			return errors.New("deposit wallet history state changed concurrently")
+			return errors.New("wallet history state changed concurrently")
 		}
 
 		result = ResumeHistoryResult{
@@ -193,10 +236,11 @@ func ResumeWalletHistory(
 			Address:        current.Address,
 			FailureCode:    derefString(current.FailureCode),
 			FailureMessage: derefString(current.FailureMessage),
+			MainWallet:     table == "wallet_meta",
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: request.Operator, Action: "history.resume",
-			TargetType: "deposit_wallet", TargetID: current.ID.String(),
+			TargetType: targetType, TargetID: current.ID.String(),
 			Before: map[string]any{
 				"history_sync_status":          "failed",
 				"history_sync_failure_code":    result.FailureCode,
@@ -245,8 +289,12 @@ wallet is ever consolidated.
 	}
 	fmt.Fprintf(output, "\n%d wallet(s) need an operator decision:\n\n", len(status.Failures))
 	for _, failure := range status.Failures {
-		fmt.Fprintf(output, "  %s  %s\n    %s: %s\n",
-			failure.DepositWalletID, failure.Address,
+		kind := ""
+		if failure.MainWallet {
+			kind = "  (main wallet)"
+		}
+		fmt.Fprintf(output, "  %s  %s%s\n    %s: %s\n",
+			failure.DepositWalletID, failure.Address, kind,
 			failure.FailureCode, failure.FailureMessage)
 		if failure.LastError != nil && strings.TrimSpace(*failure.LastError) != "" {
 			fmt.Fprintf(output, "    last job error: %s\n", *failure.LastError)
@@ -265,7 +313,7 @@ fails again. Then:
 func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("history-resume", flag.ContinueOnError)
 	set.SetOutput(output)
-	wallet := set.String("wallet", "", "deposit wallet id whose history failed")
+	wallet := set.String("wallet", "", "deposit wallet id, or a main wallet's id as `fiatless history` lists it, whose history failed")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why the failure is safe to retry")
 	if err := set.Parse(args); err != nil {
@@ -287,7 +335,11 @@ func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args [
 		return err
 	}
 
-	fmt.Fprintf(output, `resumed wallet history for %s (chain %s)
+	kind := "wallet"
+	if result.MainWallet {
+		kind = "main wallet"
+	}
+	fmt.Fprintf(output, `resumed %s history for %s (chain %s)
   address:      %s
   cleared code: %s
   cleared note: %s
@@ -296,7 +348,7 @@ func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args [
 The wallet is back at history_sync_status='pending'. The running chain module's
 history task enrolls it on its next cycle, at a fresh boundary and the next
 generation; if that chain's lane is not running, nothing will pick it up.
-`, result.DepositWalletID, result.BlockchainID, result.Address,
+`, kind, result.DepositWalletID, result.BlockchainID, result.Address,
 		result.FailureCode, result.FailureMessage, result.AuditEventID)
 	return nil
 }

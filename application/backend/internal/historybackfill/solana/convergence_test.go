@@ -55,7 +55,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	// Activate the wallet first: ownership links must exist BEFORE the effect is
 	// written, or the credit is silently dropped and this test would pass for the
 	// wrong reason.
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5, false))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5, false))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}

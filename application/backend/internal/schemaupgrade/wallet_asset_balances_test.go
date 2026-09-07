@@ -210,6 +210,10 @@ type balanceRow struct {
 	Pending          string
 	TransactionCount int64
 	LastActivity     string
+	// Migration 17's coverage columns. HistoryStatus is COALESCEd to the empty
+	// string: NULL is the view's answer for a wallet nothing tracks.
+	HistoryStatus   string
+	HistoryComplete bool
 }
 
 // read returns the view's row for the fixture's wallet. rows is how many the
@@ -221,12 +225,18 @@ type balanceRow struct {
 // a scan error.
 func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	t.Helper()
+	return f.readWallet(t, f.walletID)
+}
+
+func (f *balanceFixture) readWallet(t *testing.T, walletID uuid.UUID) (row balanceRow, rows int) {
+	t.Helper()
 
 	found, err := f.db.Raw(`
 		SELECT COALESCE(coin_code, ''), symbol,
 		       trim_scale(confirmed_amount)::text, trim_scale(pending_amount)::text,
-		       transaction_count, COALESCE(last_activity_at::text, '')
-		  FROM wallet_asset_balances WHERE wallet_id = ?`, f.walletID).Rows()
+		       transaction_count, COALESCE(last_activity_at::text, ''),
+		       COALESCE(history_sync_status, ''), history_complete
+		  FROM wallet_asset_balances WHERE wallet_id = ?`, walletID).Rows()
 	if err != nil {
 		t.Fatalf("read wallet_asset_balances: %v", err)
 	}
@@ -236,6 +246,7 @@ func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 		if err := found.Scan(
 			&row.CoinCode, &row.Symbol, &row.Confirmed, &row.Pending,
 			&row.TransactionCount, &row.LastActivity,
+			&row.HistoryStatus, &row.HistoryComplete,
 		); err != nil {
 			t.Fatalf("scan wallet_asset_balances: %v", err)
 		}

@@ -196,6 +196,14 @@ SELECT history_sync_status, count(*)
  GROUP BY 1;
 ```
 
+The same lane walks each network's main wallet (the treasury), whose state is
+on `wallet_meta.history_sync_status` (migration 17). It gates nothing that
+sweeps, but until it is `completed` the console flags the treasury's balance as
+partial and values none of it: an incomplete ledger of a mostly outbound
+address sums to a number far above the truth. `fiatless history` lists a failed
+main wallet beside the deposit wallets and `fiatless history-resume -wallet
+<wallet_meta id>` requeues it.
+
 A chain needs four lanes, not three: scanner, outbound, consolidation **and**
 wallet history sync. A chain with no configured `internal/historybackfill`
 source leaves every wallet at the default status forever and therefore sweeps

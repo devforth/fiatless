@@ -21,6 +21,9 @@ func ActivationPlan(
 	return historybackfill.ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: chaintron.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
+		// Tronscan reports a row count the walk is held to (verifyWalkCoverage),
+		// so an address with no floor -- the treasury -- can be certified.
+		CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{
 			{
 				Provider: ProviderTronscan, Stream: StreamHistory,

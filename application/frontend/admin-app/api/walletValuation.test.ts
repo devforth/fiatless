@@ -29,7 +29,12 @@ function rate(coin_code: string, price: string | null, over: Partial<Rate> = {})
   };
 }
 
-function asset(coin_code: string | null, symbol: string, confirmed_amount: string): AssetBalance {
+function asset(
+  coin_code: string | null,
+  symbol: string,
+  confirmed_amount: string,
+  over: Partial<AssetBalance> = {},
+): AssetBalance {
   return {
     chain_asset_id: `asset-${symbol}`,
     asset_key: coin_code === "btc" ? "native" : `contract-${symbol}`,
@@ -43,8 +48,57 @@ function asset(coin_code: string | null, symbol: string, confirmed_amount: strin
     pending_amount: "0",
     transaction_count: "1",
     last_activity_at: null,
+    history_complete: true,
+    history_sync_status: "completed",
+    ...over,
   };
 }
+
+test("a balance whose history is incomplete is shown, flagged, and left out of the total", () => {
+  // The owner's treasury: a 37,909 TRX fragment of a ledger whose whole is
+  // 5,625. Pricing the fragment would put a confident dollar figure on a
+  // number that is wrong by 32,000 TRX, so the row reads Unknown, says why, and
+  // the BTC beside it is still valued and still the whole total.
+  const wallet = valueWallet(
+    [
+      asset("btc", "BTC", "0.5"),
+      asset("trx", "TRX", "37909.756215", { history_complete: false, history_sync_status: "pending" }),
+    ],
+    [rate("btc", "100000"), rate("trx", "0.33")],
+    NOW,
+  );
+
+  assert.equal(wallet.rows.length, 2, "the partial row was dropped from the panel");
+  assert.equal(wallet.rows[1].usd, null, "a fragment of the ledger was valued");
+  assert.equal(wallet.rows[1].reason, "history incomplete");
+  assert.equal(wallet.rows[1].price, null);
+  assert.equal(wallet.total, "50000");
+  assert.deepEqual(wallet.segments.map((segment) => segment.asset.symbol), ["BTC"]);
+  // Counted among the unvalued, so the total can say how many it left out, and
+  // named on its own, so the panel can say why.
+  assert.deepEqual(wallet.unvalued.map((row) => row.asset.symbol), ["TRX"]);
+  assert.deepEqual(wallet.partial.map((row) => row.asset.symbol), ["TRX"]);
+  // A complete history is never flagged as partial, or the flag means nothing.
+  assert.equal(wallet.rows[0].reason, null);
+  assert.deepEqual(valueWallet([asset("btc", "BTC", "0.5")], [rate("btc", "1")], NOW).partial, []);
+});
+
+test("a partial history is unknown even when its fragment sums to nothing", () => {
+  // Zero is normally valued without a rate, because holding none of an asset
+  // is worth nothing. A fragment that happens to net to zero is not that: the
+  // treasury could hold 5,625 TRX behind it.
+  for (const status of ["pending", "running", "failed", null] as const) {
+    const wallet = valueWallet(
+      [asset("trx", "TRX", "0", { history_complete: false, history_sync_status: status })],
+      [rate("trx", "0.33")],
+      NOW,
+    );
+    assert.equal(wallet.rows[0].usd, null, `${status}: a zero fragment was valued as worth nothing`);
+    assert.equal(wallet.rows[0].reason, "history incomplete");
+    assert.deepEqual(wallet.partial.map((row) => row.asset.symbol), ["TRX"]);
+    assert.equal(wallet.total, "0");
+  }
+});
 
 test("a wallet's total is the exact sum of the assets it could actually value", () => {
   const wallet = valueWallet(
@@ -246,6 +300,20 @@ test("the balances endpoint projects the coin code the valuation joins on", asyn
     sql,
     /^\s*coin_code\s*,\s*$/m,
     "the balances projection no longer selects coin_code; every asset would report as unrated",
+  );
+  // Migration 17's flag. Dropped from the SELECT, every row arrives with
+  // history_complete undefined, which the valuation reads as incomplete: the
+  // whole console would say "partial" and value nothing, loudly enough to be
+  // noticed, but the state behind it would be gone.
+  assert.match(
+    sql,
+    /^\s*history_complete\s*$/m,
+    "the balances projection no longer selects history_complete",
+  );
+  assert.match(
+    sql,
+    /^\s*history_sync_status\s*,\s*$/m,
+    "the balances projection no longer selects history_sync_status",
   );
 });
 

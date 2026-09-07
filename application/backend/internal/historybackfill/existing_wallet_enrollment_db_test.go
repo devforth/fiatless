@@ -474,3 +474,60 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 		t.Fatalf("delivered job attempt_count = %d, want the drain's single recorded failure", attempts)
 	}
 }
+
+// TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked is the other
+// half of migration 17's enrollment: Etherscan cannot certify an address it
+// did not allocate (evm/terminal_verifier.go refuses a NULL floor), so the
+// EVM plan says so and the main wallet is recorded uncertifiable on
+// wallet_meta -- with a code an operator can read -- rather than given a job
+// whose walk must fail. The console shows the balance as partial either way;
+// this is the difference between "partial, and here is why" and a wasted
+// Etherscan walk ending in a failure that blames a missing deposit wallet.
+//
+// The deposit wallet beside it is enrolled as before: the refusal is scoped
+// to the row with no floor, not to the network.
+func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
+	fixture := newEnrollmentFixture(t)
+	base := time.Now().UTC().Add(-time.Hour)
+	deposit := fixture.seedWallet(t, "deposit", base, 1)
+	mainWalletID := uuid.New()
+	mustCreate(t, fixture.db, &models.Wallet{
+		ID: mainWalletID, Address: "0x" + strings.Repeat("33", 20), MetaID: fixture.metaID,
+		Index: 0, DerivationPath: "m/44'/60'/0'/0/0",
+	})
+
+	result, err := fixture.enqueuer(t).EnqueueExistingWallets(
+		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 5)
+	if err != nil {
+		t.Fatalf("enrollment pass: %v", err)
+	}
+	if result.Processed != 1 || result.Remaining != 0 {
+		t.Fatalf("enrollment pass = %+v, want the deposit wallet processed and nothing remaining", result)
+	}
+	if state := fixture.state(t, deposit); state.SyncStatus != "pending" || state.Jobs == 0 {
+		t.Fatalf("deposit wallet = %+v, want enrolled with a job", state)
+	}
+
+	var main struct {
+		Status    string  `gorm:"column:history_sync_status"`
+		Code      *string `gorm:"column:history_sync_failure_code"`
+		Retryable *bool   `gorm:"column:history_sync_failure_retryable"`
+		Jobs      int64   `gorm:"column:jobs"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT meta.history_sync_status, meta.history_sync_failure_code,
+		       meta.history_sync_failure_retryable,
+		       (SELECT COUNT(*) FROM history_backfill_jobs WHERE wallet_id = ?) AS jobs
+		FROM wallet_meta AS meta WHERE meta.id = ?
+	`, mainWalletID, fixture.metaID).Scan(&main).Error; err != nil {
+		t.Fatalf("read wallet_meta: %v", err)
+	}
+	if main.Jobs != 0 {
+		t.Fatalf("the main wallet got %d history job(s) on a provider that cannot certify it", main.Jobs)
+	}
+	if main.Status != "failed" || main.Code == nil || *main.Code != historybackfill.MainWalletUncertifiableCode ||
+		main.Retryable == nil || *main.Retryable {
+		t.Fatalf("wallet_meta = %+v, want 'failed' with code %s and not retryable",
+			main, historybackfill.MainWalletUncertifiableCode)
+	}
+}

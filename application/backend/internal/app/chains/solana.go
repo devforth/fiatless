@@ -364,7 +364,8 @@ func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) e
 		return fmt.Errorf("compose Solana history worker: %w", err)
 	}
 	hook, err := historybackfill.NewActivationEnqueuer(historysolana.ActivationPlan(
-		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
+		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts,
+		c.cfg.HistoryAddressIndexRetentionAttested))
 	if err != nil {
 		return fmt.Errorf("compose Solana history activation plan: %w", err)
 	}

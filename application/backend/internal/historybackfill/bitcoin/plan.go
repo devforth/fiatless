@@ -21,6 +21,9 @@ func ActivationPlan(
 	return historybackfill.ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: chainbitcoin.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
+		// The walk reads no floor: Esplora is held to its own row count, so an
+		// address with none -- the treasury -- is walked like any other.
+		CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{
 			{
 				Provider: ProviderEsplora, Stream: StreamHistory,

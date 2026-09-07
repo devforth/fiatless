@@ -21,6 +21,9 @@ func ActivationPlan(
 	return historybackfill.ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: chainxrpl.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
+		// The walk reads no floor: rippled's account_tx is complete for the
+		// ledgers the node holds, so the treasury is walked like any other.
+		CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{
 			{
 				Provider: ProviderRippled, Stream: StreamHistory,
