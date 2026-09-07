@@ -267,6 +267,12 @@ const pieData = computed(() =>
 
 const pieOptions = computed(() => ({
   chart: { height: 240, type: "pie" as const },
+  // AdminForth's base options switch on the donut centre labels and format the
+  // value as `${value}k`. The values here are shares, so a single-asset wallet
+  // rendered "1k" across the middle of its own pie — a number that is not a
+  // quantity, not a price, and not true. There is no hole in a pie to put a
+  // label in anyway.
+  plotOptions: { pie: { donut: { labels: { show: false } } } },
   // Identity is never colour alone: the legend names every slice, and the rows
   // beneath repeat each share as a figure.
   legend: { position: "bottom" as const, labels: { colors: ["#9ca3af"] } },
