@@ -1,5 +1,5 @@
 <template>
-  <div class="mt-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
+  <div class="wallet-usd mt-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
     <div class="mb-3 flex items-baseline justify-between gap-3">
       <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Balances</h3>
       <span
@@ -29,12 +29,15 @@
       No balances yet — this wallet has never been credited on any chain.
     </p>
 
+    <!-- One row per balance, read off the valuation: `rows` is the balances in
+         the endpoint's order, each with its USD figure, so the figure sits with
+         the amount it values and no second list has to repeat the asset. -->
     <ul v-else class="divide-y divide-gray-100 dark:divide-gray-800">
-      <li v-for="asset in balances" :key="`${asset.chain_asset_id || asset.symbol}-${asset.asset_key}`" class="flex items-center gap-3 py-3">
+      <li v-for="row in valuation.rows" :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`" class="flex items-center gap-3 py-3">
         <img
-          v-if="logoOf(asset)"
-          :src="logoOf(asset)"
-          :alt="`${asset.symbol} logo`"
+          v-if="logoOf(row.asset)"
+          :src="logoOf(row.asset)"
+          :alt="`${row.asset.symbol} logo`"
           class="h-9 w-9 shrink-0 object-contain"
         />
         <div
@@ -42,25 +45,25 @@
           class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700 ring-1 ring-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:ring-gray-700"
           aria-hidden="true"
         >
-          {{ initialOf(asset) }}
+          {{ initialOf(row.asset) }}
         </div>
 
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
-            <span class="truncate font-medium text-gray-900 dark:text-gray-100">{{ asset.symbol }}</span>
-            <span class="truncate text-sm text-gray-500 dark:text-gray-400">{{ asset.asset_name }}</span>
+            <span class="truncate font-medium text-gray-900 dark:text-gray-100">{{ row.asset.symbol }}</span>
+            <span class="truncate text-sm text-gray-500 dark:text-gray-400">{{ row.asset.asset_name }}</span>
           </div>
           <div class="mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500">
-            {{ asset.standard }}
+            {{ row.asset.standard }}
             <span aria-hidden="true"> · </span>
             <a
-              v-if="transactionsHref(asset)"
-              :href="transactionsHref(asset)"
+              v-if="transactionsHref(row.asset)"
+              :href="transactionsHref(row.asset)"
               class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-400"
-            >{{ transactionLabel(asset) }}</a>
-            <template v-else>{{ transactionLabel(asset) }}</template>
-            <template v-if="activityAt(asset)">
-              <span aria-hidden="true"> · </span>last activity {{ activityAt(asset) }}
+            >{{ transactionLabel(row.asset) }}</a>
+            <template v-else>{{ transactionLabel(row.asset) }}</template>
+            <template v-if="activityAt(row.asset)">
+              <span aria-hidden="true"> · </span>last activity {{ activityAt(row.asset) }}
             </template>
           </div>
         </div>
@@ -68,99 +71,83 @@
         <div class="shrink-0 text-right">
           <div
             class="text-lg font-semibold tabular-nums text-gray-900 dark:text-gray-100"
-            :title="confirmed(asset).exact"
+            :title="confirmed(row.asset).exact"
           >
-            {{ confirmed(asset).text }}<span v-if="confirmed(asset).truncated" aria-hidden="true">…</span>
-            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">{{ asset.symbol }}</span>
+            {{ confirmed(row.asset).text }}<span v-if="confirmed(row.asset).truncated" aria-hidden="true">…</span>
+            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">{{ row.asset.symbol }}</span>
+          </div>
+          <!-- The USD figure under the amount it values, or "-" when there is no
+               eligible reference. The swatch is the colour of this asset's slice
+               in the chart below, so the two cards read together. The caveat
+               travels with the figure, not only in the caption: a row read on
+               its own must not look corroborated. -->
+          <div class="mt-0.5 flex items-center justify-end gap-1.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+            <span class="h-2.5 w-2.5 shrink-0 rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
+            <template v-if="row.usd !== null">
+              <span :title="usdOf(row).exact">{{ usdOf(row).text }}<span v-if="usdOf(row).truncated" aria-hidden="true">…</span></span>
+              <span class="text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+              <span v-if="row.provisional" class="text-xs text-amber-700 dark:text-amber-300">({{ row.reason }})</span>
+            </template>
+            <span v-else class="text-gray-500 dark:text-gray-400" :title="row.reason">-</span>
           </div>
           <div
-            v-if="hasPending(asset)"
+            v-if="hasPending(row.asset)"
             class="mt-0.5 text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300"
-            :title="pending(asset).exact"
+            :title="pending(row.asset).exact"
           >
-            {{ pending(asset).text }}<span v-if="pending(asset).truncated" aria-hidden="true">…</span> pending
+            {{ pending(row.asset).text }}<span v-if="pending(row.asset).truncated" aria-hidden="true">…</span> pending
           </div>
           <!-- A sum over a fragment of the ledger is not a balance. The marker
                travels with the figure so a row read on its own cannot pass for
                one. -->
           <div
-            v-if="!asset.history_complete"
+            v-if="!row.asset.history_complete"
             class="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
             data-history="partial"
           >
-            partial — history {{ historyWord(asset) }}
+            partial — history {{ historyWord(row.asset) }}
           </div>
         </div>
       </li>
     </ul>
-
-    <!-- Valued in USD. A section of this panel rather than a second injected
-         component: it values exactly the rows fetched above, and two components
-         fetching the same endpoint could disagree about what the wallet holds. -->
-    <section v-if="!loading && !error && balances.length" class="wallet-usd mt-4 border-t border-gray-100 pt-4 dark:border-gray-800">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Valued in USD</h4>
-        <p class="tabular-nums text-xl font-semibold text-gray-900 dark:text-gray-100" :title="totalUsd.exact">
-          <span v-if="valuation.segments.length || !valuation.unvalued.length">
-            {{ totalUsd.text }}<span v-if="totalUsd.truncated" aria-hidden="true">…</span>
-            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
-          </span>
-          <span v-else class="text-base font-medium text-gray-500 dark:text-gray-400">Unknown</span>
-        </p>
-      </div>
-
-      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-        Confirmed balances at market reference prices. These do not lock a payment price and do not
-        change any crypto balance.
-        <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
-        <span v-if="partialNote" class="text-amber-700 dark:text-amber-300">{{ partialNote }}</span>
-        <span v-if="provisionalNote" class="text-amber-700 dark:text-amber-300">{{ provisionalNote }}</span>
-      </p>
-
-      <!-- Only priced assets get a slice; an unvalued asset has no share to draw,
-           and inventing one would put a guess on the screen. The reading of the
-           chart is repeated as text below it, so the shares survive greyscale,
-           a screen reader, and a chart that fails to draw at all. -->
-      <div v-if="valuation.segments.length" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
-        <PieChart :data="pieData" :options="pieOptions" />
-      </div>
-
-      <ul class="mt-3 space-y-1.5">
-        <li
-          v-for="row in valuation.rows"
-          :key="`usd-${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`"
-          class="flex flex-wrap items-baseline gap-x-2 text-sm"
-        >
-          <span class="h-2.5 w-2.5 shrink-0 self-center rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
-          <span class="font-medium text-gray-900 dark:text-gray-100">{{ row.asset.symbol }}</span>
-          <span class="tabular-nums text-xs text-gray-500 dark:text-gray-400" :title="confirmed(row.asset).exact">
-            {{ confirmed(row.asset).text }}<span v-if="confirmed(row.asset).truncated" aria-hidden="true">…</span>
-          </span>
-          <span class="ml-auto tabular-nums" :title="row.usd || ''">
-            <template v-if="row.usd !== null">
-              <span class="text-gray-900 dark:text-gray-100">{{ usdOf(row).text }}<span v-if="usdOf(row).truncated" aria-hidden="true">…</span></span>
-              <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
-              <!-- The caveat travels with the figure, not only in the caption:
-                   a row read on its own must not look corroborated. -->
-              <span v-if="row.provisional" class="ml-1 text-xs text-amber-700 dark:text-amber-300">({{ row.reason }})</span>
-            </template>
-            <template v-else>
-              <span class="text-amber-700 dark:text-amber-300">Unknown</span>
-              <span class="ml-1 text-xs text-gray-500 dark:text-gray-400">({{ row.reason }})</span>
-            </template>
-          </span>
-          <span
-            class="w-36 shrink-0 text-right tabular-nums text-xs text-gray-500 dark:text-gray-400"
-            :title="row.price || ''"
-          >
-            <template v-if="row.price !== null">
-              @ {{ rateOf(row).text }}<span v-if="rateOf(row).truncated" aria-hidden="true">…</span> USD
-            </template>
-          </span>
-        </li>
-      </ul>
-    </section>
   </div>
+
+  <!-- Valued in USD. A card of its own, but the same component: it values
+       exactly the rows the card above fetched, and two components fetching the
+       same endpoint could disagree about what the wallet holds. Hidden in every
+       state where there are no rows to value. -->
+  <section
+    v-if="!loading && !error && balances.length"
+    class="wallet-usd mt-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900"
+  >
+    <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Valued in USD</h3>
+      <p class="tabular-nums text-xl font-semibold text-gray-900 dark:text-gray-100" :title="totalUsd.exact">
+        <span v-if="valuation.segments.length || !valuation.unvalued.length">
+          {{ totalUsd.text }}<span v-if="totalUsd.truncated" aria-hidden="true">…</span>
+          <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+        </span>
+        <span v-else class="text-base font-medium text-gray-500 dark:text-gray-400">Unknown</span>
+      </p>
+    </div>
+
+    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      Confirmed balances at market reference prices. These do not lock a payment price and do not
+      change any crypto balance.
+      <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
+      <span v-if="partialNote" class="text-amber-700 dark:text-amber-300">{{ partialNote }}</span>
+      <span v-if="provisionalNote" class="text-amber-700 dark:text-amber-300">{{ provisionalNote }}</span>
+    </p>
+
+    <!-- Only priced assets get a slice; an unvalued asset has no share to draw,
+         and inventing one would put a guess on the screen. The chart is read
+         without its colours too: the host's label carries every share as a
+         figure, the legend names every slice, and each asset's USD figure is
+         in the Balances rows beside the same swatch. -->
+    <div v-if="valuation.segments.length" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
+      <PieChart :data="pieData" :options="pieOptions" />
+    </div>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -216,10 +203,6 @@ const percent = (row: AssetValue) => `${(row.share * 100).toFixed(1)}%`;
 // the total, it is the part of the wallet the total leaves out.
 const hueOf = (row: AssetValue) =>
   row.usd === null ? "var(--wallet-usd-unknown)" : `var(--wallet-usd-${row.hue})`;
-// The rate keeps a token headline's width, NOT the USD figure's two places: a
-// stablecoin at 0.9999 and a rate of 0.00002 both round to nothing in cents,
-// and a rate that reads as 1.00 or 0.00 is worse than no rate at all.
-const rateOf = (row: AssetValue) => formatAssetAmount(row.price);
 
 const unvaluedNote = computed(() => {
   const missing = valuation.value.unvalued.length;
@@ -280,8 +263,8 @@ const hueHex = (row: AssetValue) => {
 const pieData = computed(() =>
   valuation.value.segments.map((segment) => ({
     label: segment.asset.symbol,
-    // Geometry only. The exact figure is in the tooltip and in the rows below,
-    // and never passes through this number.
+    // Geometry only. The exact figure is in the tooltip and in the Balances
+    // rows, and never passes through this number.
     amount: segment.share,
     color: hueHex(segment),
     usd: usdOf(segment).text,
@@ -297,8 +280,9 @@ const pieOptions = computed(() => ({
   // quantity, not a price, and not true. There is no hole in a pie to put a
   // label in anyway.
   plotOptions: { pie: { donut: { labels: { show: false } } } },
-  // Identity is never colour alone: the legend names every slice, and the rows
-  // beneath repeat each share as a figure.
+  // Identity is never colour alone: the legend names every slice, the host's
+  // label spells out each share, and the Balances rows print each USD figure
+  // beside the same swatch.
   legend: { position: "bottom" as const, labels: { colors: ["#9ca3af"] } },
   stroke: { width: 2, colors: ["transparent"] },
   tooltip: {
@@ -380,8 +364,8 @@ onBeforeUnmount(() => {
    assigns. Both modes are selected steps of the same eight hues, validated with
    the data-viz palette validator against this panel's own surfaces
    (#ffffff light, Tailwind gray-900 #111827 dark). Three light steps sit below
-   3:1 against white, which is why every swatch is labelled with its symbol and
-   every share is also printed as a figure in the rows below the bar. */
+   3:1 against white, which is why every swatch sits beside its symbol and USD
+   figure in the Balances rows, and the chart's label spells out every share. */
 .wallet-usd {
   --wallet-usd-0: #2a78d6;
   --wallet-usd-1: #eb6834;
