@@ -103,23 +103,15 @@
         Confirmed balances at market reference prices. These do not lock a payment price and do not
         change any crypto balance.
         <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
+        <span v-if="provisionalNote" class="text-amber-700 dark:text-amber-300">{{ provisionalNote }}</span>
       </p>
 
-      <!-- The stacked bar. Only priced assets have a width; an unvalued asset has
-           no share to draw, and inventing one would put a guess on the screen. -->
-      <div
-        v-if="valuation.segments.length"
-        class="mt-3 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full"
-        role="img"
-        :aria-label="barLabel"
-      >
-        <span
-          v-for="segment in valuation.segments"
-          :key="segmentKey(segment)"
-          class="h-full"
-          :style="{ flex: `${segment.share} 1 0%`, background: hueOf(segment) }"
-          :title="`${segment.asset.symbol} · ${percent(segment)}`"
-        />
+      <!-- Only priced assets get a slice; an unvalued asset has no share to draw,
+           and inventing one would put a guess on the screen. The reading of the
+           chart is repeated as text below it, so the shares survive greyscale,
+           a screen reader, and a chart that fails to draw at all. -->
+      <div v-if="valuation.segments.length" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
+        <PieChart :data="pieData" :options="pieOptions" />
       </div>
 
       <ul class="mt-3 space-y-1.5">
@@ -137,6 +129,9 @@
             <template v-if="row.usd !== null">
               <span class="text-gray-900 dark:text-gray-100">{{ usdOf(row).text }}<span v-if="usdOf(row).truncated" aria-hidden="true">…</span></span>
               <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+              <!-- The caveat travels with the figure, not only in the caption:
+                   a row read on its own must not look corroborated. -->
+              <span v-if="row.provisional" class="ml-1 text-xs text-amber-700 dark:text-amber-300">({{ row.reason }})</span>
             </template>
             <template v-else>
               <span class="text-amber-700 dark:text-amber-300">Unknown</span>
@@ -159,7 +154,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Skeleton } from "@/afcl";
+import { PieChart, Skeleton } from "@/afcl";
 
 import { chainLogoSrc } from "./chainLogo";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -203,8 +198,6 @@ const valuation = computed(() => valueWallet(balances.value, rates.value, now.va
 const totalUsd = computed(() => formatAssetAmount(valuation.value.total, USD_DECIMALS));
 const usdOf = (row: AssetValue) => formatAssetAmount(row.usd, USD_DECIMALS);
 const percent = (row: AssetValue) => `${(row.share * 100).toFixed(1)}%`;
-const segmentKey = (row: AssetValue) =>
-  `bar-${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`;
 // An unvalued asset gets the neutral, not a ninth hue: it is not a category of
 // the total, it is the part of the wallet the total leaves out.
 const hueOf = (row: AssetValue) =>
@@ -222,12 +215,71 @@ const unvaluedNote = computed(() => {
     `${missing === 1 ? "is" : "are"} excluded from this total.`;
 });
 
-// The bar carries no axis, so its label is the whole reading of it.
-const barLabel = computed(() =>
+// A provisional figure is in the total, so the total has to admit it. Said
+// separately from the unvalued note: one is about what is missing, the other
+// about how much to trust what is there.
+const provisionalNote = computed(() => {
+  const count = valuation.value.provisional.length;
+  if (!count) return "";
+  const names = valuation.value.provisional.map((row) => row.asset.symbol).join(", ");
+  return `${names} ${count === 1 ? "rests" : "rest"} on a single recent source and ` +
+    `${count === 1 ? "is" : "are"} not an eligible reference.`;
+});
+
+// The pie carries no axis, so its label is the whole reading of it.
+const shareLabel = computed(() =>
   `Share of the valued total: ${valuation.value.segments
     .map((segment) => `${segment.asset.symbol} ${percent(segment)}`)
     .join(", ")}`,
 );
+
+/**
+ * The chart takes concrete colours, so the palette is read back off the DOM
+ * rather than duplicated here as a second list of hexes that could drift from
+ * the validated one in this file's <style> block. `paletteEpoch` re-reads it
+ * when AdminForth toggles the theme, which swaps every step.
+ */
+const chartHost = ref<HTMLElement | null>(null);
+const paletteEpoch = ref(0);
+let themeWatcher: MutationObserver | null = null;
+
+const hueHex = (row: AssetValue) => {
+  void paletteEpoch.value;
+  const host = chartHost.value;
+  const name = row.usd === null ? "--wallet-usd-unknown" : `--wallet-usd-${row.hue}`;
+  const resolved = host ? getComputedStyle(host).getPropertyValue(name).trim() : "";
+  // Before mount there is nothing to read. Apex would fall back to its own
+  // palette, so hand it the neutral instead of a colour this panel never uses.
+  return resolved || "#c3c2b7";
+};
+
+const pieData = computed(() =>
+  valuation.value.segments.map((segment) => ({
+    label: segment.asset.symbol,
+    // Geometry only. The exact figure is in the tooltip and in the rows below,
+    // and never passes through this number.
+    amount: segment.share,
+    color: hueHex(segment),
+    usd: usdOf(segment).text,
+    percent: percent(segment),
+  })),
+);
+
+const pieOptions = computed(() => ({
+  chart: { height: 240, type: "pie" as const },
+  // Identity is never colour alone: the legend names every slice, and the rows
+  // beneath repeat each share as a figure.
+  legend: { position: "bottom" as const, labels: { colors: ["#9ca3af"] } },
+  stroke: { width: 2, colors: ["transparent"] },
+  tooltip: {
+    y: {
+      formatter: (_value: number, context: { seriesIndex: number }) => {
+        const slice = pieData.value[context?.seriesIndex ?? -1];
+        return slice ? `${slice.usd} USD · ${slice.percent}` : "";
+      },
+    },
+  },
+}));
 
 async function loadBalances(walletId: string) {
   try {
@@ -280,9 +332,17 @@ onMounted(() => {
   void loadBalances(String(walletId));
   void loadRates();
   ratesTimer = setInterval(() => void loadRates(), 60000);
+  // AdminForth toggles the theme by putting `dark` on the root element, which
+  // swaps every step of the palette. The swatches follow through CSS; the chart
+  // holds resolved hexes and has to be told.
+  themeWatcher = new MutationObserver(() => (paletteEpoch.value += 1));
+  themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 });
 
-onBeforeUnmount(() => clearInterval(ratesTimer));
+onBeforeUnmount(() => {
+  clearInterval(ratesTimer);
+  themeWatcher?.disconnect();
+});
 </script>
 
 <style scoped>

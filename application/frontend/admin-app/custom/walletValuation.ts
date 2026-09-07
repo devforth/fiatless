@@ -60,12 +60,30 @@ export type AssetValue = {
    * wallet, or a rate going stale, cannot repaint the others.
    */
   hue: number;
-  /** The exact USD value, or null when nothing eligible priced it. */
+  /** The exact USD value, or null when no rate carried a price at all. */
   usd: string | null;
   /** The reference price used, exactly as the backend stated it. */
   price: string | null;
-  /** Null exactly when `usd` is not. */
+  /**
+   * Why this asset is not on an eligible reference. Set whenever `usd` is null,
+   * and ALSO set alongside a `usd` that came from a provisional price — the
+   * status is then the caveat the panel has to show, not an absence.
+   */
   reason: UnvaluedReason | null;
+  /**
+   * True when `usd` came from a rate the backend will not quote on — in
+   * practice a `degraded` one, where a single venue traded recently enough to
+   * be believed but no second venue corroborated it.
+   *
+   * Thinly traded assets sit here for hours: TRX on this deployment has four
+   * venues reporting prices within a quarter of a percent of each other, but
+   * only one of them traded inside the freshness window, so the quorum never
+   * forms. Showing "Unknown" beside a price four exchanges agree on tells an
+   * operator less than showing the price and saying who vouches for it. It
+   * changes nothing about what may be quoted: `usable_for_quote` is the
+   * backend's word and this never touches it.
+   */
+  provisional: boolean;
   /** Fraction of the valued total, 0..1. Bar geometry only, never a figure. */
   share: number;
 };
@@ -73,12 +91,17 @@ export type AssetValue = {
 export type WalletValuation = {
   /** Every asset, in the order the endpoint returned it. */
   rows: AssetValue[];
-  /** The priced ones, largest first: the stacked bar, in segment order. */
+  /** The priced ones, largest first: the pie's slices, in drawing order. */
   segments: AssetValue[];
   /** The exact sum of every `usd`. Excludes everything in `unvalued`. */
   total: string;
   /** The assets the total leaves out. A total that hides them would be a lie. */
   unvalued: AssetValue[];
+  /**
+   * The valued assets resting on a price the backend will not quote on. They
+   * are inside `total`, so the panel has to say they are there.
+   */
+  provisional: AssetValue[];
 };
 
 /**
@@ -112,19 +135,30 @@ function priceOf(
   asset: AssetBalance,
   rates: Rate[] | null,
   now: number,
-): { price: string | null; reason: UnvaluedReason | null } {
-  if (rates === null) return { price: null, reason: "unreachable" };
+): { price: string | null; reason: UnvaluedReason | null; provisional: boolean } {
+  if (rates === null) return { price: null, reason: "unreachable", provisional: false };
   const rate = rates.find((candidate) => candidate.coin_code === asset.coin_code);
-  if (!rate || !asset.coin_code) return { price: null, reason: "unrated" };
+  if (!rate || !asset.coin_code) return { price: null, reason: "unrated", provisional: false };
 
   const { status, eligible } = referenceState(rate, now);
+  const priced = rate.price !== null && rate.price !== "";
   if (!eligible) {
     // A fresh, unexpired rate the backend still will not quote on lands here.
     // Reporting "fresh" beside "Unknown" would read as a contradiction.
-    return { price: null, reason: status === "fresh" ? "not eligible" : status };
+    const reason = status === "fresh" ? "not eligible" : status;
+    // Only `degraded` earns a provisional figure. It means one venue traded
+    // recently enough to be believed and no second venue corroborated it —
+    // uncorroborated, but not contradicted.
+    //
+    // `disputed` is the opposite: recent sources are looking at the same asset
+    // and disagreeing, so any single number among them is the one we have least
+    // reason to trust. `stale` and `unavailable` have nothing recent at all.
+    // Those three stay Unknown however tempting a price they carry.
+    if (!priced || status !== "degraded") return { price: null, reason, provisional: false };
+    return { price: rate.price, reason, provisional: true };
   }
-  if (rate.price === null || rate.price === "") return { price: null, reason: "unpriced" };
-  return { price: rate.price, reason: null };
+  if (!priced) return { price: null, reason: "unpriced", provisional: false };
+  return { price: rate.price, reason: null, provisional: false };
 }
 
 /**
@@ -148,31 +182,34 @@ export function valueWallet(
     try {
       amount = canonicalExactDecimal(asset.confirmed_amount);
     } catch {
-      return { asset, hue, usd: null, price: null, reason: "unreadable", share: 0 };
+      return { asset, hue, usd: null, price: null, reason: "unreadable", provisional: false, share: 0 };
     }
     // Holding none of an asset is worth nothing whatever its rate does, so a
     // zeroed-out asset is valued rather than counted as one we could not price.
     // Otherwise every swept wallet would cry wolf whenever a rate went stale.
     if (amount === "0") {
-      return { asset, hue, usd: "0", price: null, reason: null, share: 0 };
+      return { asset, hue, usd: "0", price: null, reason: null, provisional: false, share: 0 };
     }
 
-    const { price, reason } = priceOf(asset, rates, now);
-    if (price === null) return { asset, hue, usd: null, price: null, reason, share: 0 };
+    const { price, reason, provisional } = priceOf(asset, rates, now);
+    if (price === null) {
+      return { asset, hue, usd: null, price: null, reason, provisional: false, share: 0 };
+    }
     try {
-      return { asset, hue, usd: multiplyExactDecimals(amount, price), price, reason: null, share: 0 };
+      const usd = multiplyExactDecimals(amount, price);
+      return { asset, hue, usd, price, reason, provisional, share: 0 };
     } catch {
-      return { asset, hue, usd: null, price: null, reason: "unpriced", share: 0 };
+      return { asset, hue, usd: null, price: null, reason: "unpriced", provisional: false, share: 0 };
     }
   });
 
   const valued = rows.filter((row) => row.usd !== null);
   const total = valued.reduce((sum, row) => addExactDecimals(sum, row.usd), "0");
 
-  // Geometry, not arithmetic — the only Numbers on this path. A stacked bar can
-  // draw no negative part, so the shares are denominated by what is actually
-  // drawn: a wallet whose fees outran its credits would otherwise be told its
-  // one visible segment is a percentage of a smaller total than it is.
+  // Geometry, not arithmetic — the only Numbers on this path. A pie can draw no
+  // negative slice, so the shares are denominated by what is actually drawn: a
+  // wallet whose fees outran its credits would otherwise be told its one
+  // visible slice is a percentage of a smaller total than it is.
   const drawn = valued.filter((row) => approximateDecimalWeight(row.usd) > 0 && !row.usd!.startsWith("-"));
   const weight = drawn.reduce((sum, row) => sum + approximateDecimalWeight(row.usd), 0);
   for (const row of drawn) {
@@ -184,5 +221,6 @@ export function valueWallet(
     segments: drawn.sort((a, b) => b.share - a.share),
     total,
     unvalued: rows.filter((row) => row.usd === null),
+    provisional: rows.filter((row) => row.provisional),
   };
 }

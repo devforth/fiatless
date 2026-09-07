@@ -72,7 +72,9 @@ test("an asset with no usable rate reads Unknown, says why, and leaves the total
     [null, "unreachable"],
     [[], "unrated"],
     [[rate("eth", "2500")], "unrated"],
-    [[rate("btc", "100000", { status: "degraded" })], "degraded"],
+    // `degraded` is deliberately absent: it carries a believable price and is
+    // valued provisionally. Its own test is below.
+    [[rate("btc", null, { status: "degraded" })], "degraded"],
     [[rate("btc", "100000", { status: "disputed" })], "disputed"],
     [[rate("btc", "100000", { status: "stale" })], "stale"],
     [[rate("btc", "100000", { status: "unavailable" })], "unavailable"],
@@ -247,11 +249,50 @@ test("the balances endpoint projects the coin code the valuation joins on", asyn
   );
 });
 
-test("a rate that is fresh and eligible is the only one that produces a figure", () => {
+test("only a corroborated or an uncontradicted rate produces a figure", () => {
+  // `fresh` is eligible. `degraded` means one venue traded recently enough to
+  // be believed and no second venue corroborated it — uncorroborated, not
+  // contradicted — so it is valued, flagged. The rest produce nothing:
+  // `disputed` is recent sources actively disagreeing, which is the case with
+  // the LEAST claim on a number, and the other two have nothing recent at all.
   const statuses: RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
   const valued = statuses.filter((status) => {
     const wallet = valueWallet([asset("btc", "BTC", "1")], [rate("btc", "100", { status })], NOW);
     return wallet.rows[0].usd !== null;
   });
-  assert.deepEqual(valued, ["fresh"]);
+  assert.deepEqual(valued, ["fresh", "degraded"]);
+
+  const provisional = statuses.filter((status) => {
+    const wallet = valueWallet([asset("btc", "BTC", "1")], [rate("btc", "100", { status })], NOW);
+    return wallet.rows[0].provisional;
+  });
+  assert.deepEqual(provisional, ["degraded"], "a figure was flagged, or not flagged, wrongly");
+});
+
+test("a single-source figure is valued, flagged, and admitted by the total", () => {
+  // The owner's live case: TRX priced by four venues that agree within a
+  // quarter of a percent, only one of which traded inside the freshness
+  // window. Reading Unknown beside a price four exchanges agree on tells an
+  // operator less than reading the price and who vouches for it.
+  const wallet = valueWallet(
+    [asset("btc", "BTC", "2"), asset("trx", "TRX", "100")],
+    [rate("btc", "100000"), rate("trx", "0.335343", { status: "degraded", source_count: 1 })],
+    NOW,
+  );
+
+  assert.equal(wallet.rows[1].usd, "33.5343");
+  assert.equal(wallet.rows[1].price, "0.335343");
+  assert.equal(wallet.rows[1].provisional, true);
+  // The caveat is the status itself, so the row can say which kind of doubt.
+  assert.equal(wallet.rows[1].reason, "degraded");
+  // It is in the total, it draws a slice, and it is not counted as missing.
+  assert.equal(wallet.total, "200033.5343");
+  assert.deepEqual(wallet.segments.map((segment) => segment.asset.symbol), ["BTC", "TRX"]);
+  assert.deepEqual(wallet.unvalued, []);
+  // And the panel can say so: an unflagged total would be the whole problem.
+  assert.deepEqual(wallet.provisional.map((row) => row.asset.symbol), ["TRX"]);
+
+  // An eligible rate is never flagged, so the caveat means something.
+  assert.equal(wallet.rows[0].provisional, false);
+  assert.equal(wallet.rows[0].reason, null);
 });
