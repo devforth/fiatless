@@ -80,7 +80,6 @@ export default {
     {
       name: "explorer_url",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true },
     },
     {
       name: "created_at",

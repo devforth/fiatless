@@ -40,11 +40,6 @@ export default {
     {
       name: "address",
       type: AdminForthDataTypes.STRING,
-      showIn: {
-        show: true,
-        list: true,
-        filter: true,
-      },
     },
     {
       name: "meta_id",

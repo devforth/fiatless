@@ -35,18 +35,15 @@ export default {
       label: "Blockchain",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "tx_hash",
       label: "Transaction Hash",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "state",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "current_confirmation_count",
@@ -56,13 +53,11 @@ export default {
         list: "@@/ConfirmationProgress.vue",
         show: "@@/ConfirmationProgress.vue",
       },
-      showIn: { show: true, list: true },
     },
     {
       name: "confirmation_mode",
       label: "Mode",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     hiddenExactColumn("required_confirmation_count", "Required Confirmations"),
     hiddenExactColumn("remaining_confirmation_count", "Remaining Confirmations"),
@@ -90,7 +85,6 @@ export default {
       name: "confirmation_calculated_at",
       label: "Calculated At",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "effective_policy_id",

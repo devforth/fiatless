@@ -20,37 +20,30 @@ export default {
       name: "id",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "occurred_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "actor_type",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "actor_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "action",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "target_type",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "target_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "before_state",

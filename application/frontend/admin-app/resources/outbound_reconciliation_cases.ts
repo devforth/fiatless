@@ -18,42 +18,34 @@ export default {
       name: "id",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "project_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "blockchain_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "withdrawal_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "status",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "reason_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "attention_reason_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "attention_requested_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "attempt_count",
@@ -63,7 +55,6 @@ export default {
     {
       name: "last_safe_error_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "last_error_at",
@@ -78,7 +69,6 @@ export default {
     {
       name: "resolution_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "resolution_actor_id",
@@ -88,12 +78,10 @@ export default {
     {
       name: "resolved_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "created_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "updated_at",

@@ -52,13 +52,6 @@ export default {
       foreignResource: {
         resourceId: "coins",
       },
-      showIn: {
-        show: true,
-        list: true,
-        filter: true,
-        create: true,
-        edit: true,
-      },
     },
     {
       name: "blockchain_id",
@@ -66,13 +59,6 @@ export default {
       required: true,
       foreignResource: {
         resourceId: "blockchains",
-      },
-      showIn: {
-        show: true,
-        list: true,
-        filter: true,
-        create: true,
-        edit: true,
       },
     },
     {
@@ -90,13 +76,6 @@ export default {
       name: "type",
       type: AdminForthDataTypes.STRING,
       editingNote: { create: "Chain standard, e.g. NATIVE, TRC20, ERC20, BEP20." },
-      showIn: {
-        show: true,
-        list: true,
-        filter: true,
-        create: true,
-        edit: true,
-      },
     },
     {
       name: "decimals",

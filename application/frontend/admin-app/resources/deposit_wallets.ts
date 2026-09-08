@@ -18,17 +18,14 @@ export default {
       name: "id",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "project_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "blockchain_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "wallet_id",
@@ -38,12 +35,10 @@ export default {
     {
       name: "external_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "address",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "requested_address_type",
@@ -53,7 +48,6 @@ export default {
     {
       name: "actual_address_type",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "routing_tag",
@@ -63,12 +57,10 @@ export default {
     {
       name: "status",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "history_sync_status",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "history_sync_failure_code",
@@ -93,7 +85,6 @@ export default {
     {
       name: "failure_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "failure_message",
@@ -113,7 +104,6 @@ export default {
     {
       name: "created_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "updated_at",

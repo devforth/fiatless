@@ -38,7 +38,6 @@ export default {
       name: "event_time",
       label: "Time",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       // STRING, never DECIMAL: ValueRenderer.vue puts a decimal column through
@@ -64,12 +63,10 @@ export default {
       name: "tx_hash",
       label: "Transaction Hash",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "state",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "current_confirmation_count",
@@ -79,7 +76,6 @@ export default {
         list: "@@/ConfirmationProgress.vue",
         show: "@@/ConfirmationProgress.vue",
       },
-      showIn: { show: true, list: true },
     },
     {
       // Read by ConfirmationProgress.vue to build "5 / 19". A list request
@@ -103,13 +99,11 @@ export default {
       name: "sender_address",
       label: "From",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "recipient_address",
       label: "To",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "fee",
@@ -148,7 +142,6 @@ export default {
       label: "Blockchain",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      showIn: { show: true, list: true, filter: true },
     },
     {
       // Click through to the canonical record, which carries the confirmation

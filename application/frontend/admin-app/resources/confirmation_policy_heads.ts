@@ -23,25 +23,21 @@ export default {
       label: "Blockchain",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "policy_id",
       label: "Policy ID",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "policy_version",
       label: "Version",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true },
     },
     {
       name: "activated_by",
       label: "Activated By",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "activation_reason",
@@ -53,7 +49,6 @@ export default {
       name: "activated_at",
       label: "Activated At",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "created_at",

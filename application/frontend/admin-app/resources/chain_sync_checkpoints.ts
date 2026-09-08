@@ -18,52 +18,42 @@ export default {
       name: "id",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "blockchain_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "stream",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "halted_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "halt_reason",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "last_error",
       type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "scanner_stale",
       type: AdminForthDataTypes.BOOLEAN,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "scanner_lag",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "next_position",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "observed_position",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "safe_position",
@@ -78,7 +68,6 @@ export default {
     {
       name: "last_successful_scan_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "node_heads_observed_at",

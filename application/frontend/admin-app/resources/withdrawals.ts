@@ -21,17 +21,14 @@ export default {
       name: "id",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "project_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "blockchain_id",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "chain_asset_id",
@@ -41,12 +38,10 @@ export default {
     {
       name: "status",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "amount",
       type: AdminForthDataTypes.DECIMAL,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "raw_amount",
@@ -56,12 +51,10 @@ export default {
     {
       name: "source",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "destination_address",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "destination_tag",
@@ -76,12 +69,10 @@ export default {
     {
       name: "tx_hash",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "attempt_count",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "max_attempts",
@@ -91,7 +82,6 @@ export default {
     {
       name: "failure_code",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "failure_message",
@@ -121,12 +111,10 @@ export default {
     {
       name: "completed_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "created_at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: true, filter: true },
     },
     {
       name: "updated_at",
