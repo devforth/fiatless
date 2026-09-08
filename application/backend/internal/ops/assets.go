@@ -18,8 +18,10 @@ import (
 	solanaassets "fiatless/internal/chainsync/solana/runtimeassets"
 	tronassets "fiatless/internal/chainsync/tron/runtimeassets"
 	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
+	"fiatless/internal/constants"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 )
 
 // ErrAssetNotAdmitted reports that no chain_asset_states row exists for the
@@ -166,7 +168,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	if err != nil {
 		return empty, err
 	}
-	coinID, err := resolveCoin(ctx, db, request.Coin)
+	coin, err := resolveCoin(ctx, db, request.Coin)
 	if err != nil {
 		return empty, err
 	}
@@ -183,7 +185,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		Asset:        asset,
 		AmountModel:  amountModel,
 		Decimals:     decimals,
-		CoinID:       coinID,
+		CoinID:       coin.ID,
 		Owner:        request.Operator,
 	}, binding)
 	if err != nil {
@@ -209,7 +211,87 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	}); err != nil {
 		return result, fmt.Errorf("asset admitted as revision %d but audit failed: %w", result.Revision, err)
 	}
+	// The legacy projection comes after the audit so a failure here never
+	// costs the record of the admission. It also runs on the AlreadyAdmitted
+	// path: that is how a re-run repairs a missing row.
+	if err := ensureLegacyToken(ctx, db, request, asset, coin); err != nil {
+		return result, fmt.Errorf(
+			"asset admitted as revision %d but the legacy token row failed: %w", result.Revision, err)
+	}
 	return result, nil
+}
+
+// ensureLegacyToken mirrors the seeder's initTokens for an admitted asset.
+// The console's Coin and Tokens pages and GET /api/v1/coins/{id}/tokens read
+// the legacy tokens table, not chain_assets, so without this row a token
+// admitted from the console is listed nowhere an operator looks. The row is
+// keyed the way the seeder keys it (constants.DeriveTokenID over blockchain
+// and contract), inserted only when absent and never updated.
+// chain_assets.legacy_token_id and the manifest are left alone: both are
+// immutable, and the loader only requires the two to agree, which they do
+// while both are NULL.
+func ensureLegacyToken(
+	ctx context.Context, db *gorm.DB, request AdmitAssetRequest,
+	asset assets.CanonicalAsset, coin models.Coin,
+) error {
+	tokenType, err := legacyTokenType(ctx, db, request)
+	if err != nil || tokenType == "" {
+		return err
+	}
+	// The normalised identity, not the operator's spelling: lowercase hex on
+	// EVM, the exact Base58 on Tron.
+	var identity struct {
+		ContractAddress string `json:"contract_address"`
+	}
+	if err := json.Unmarshal(asset.IdentityJSON(), &identity); err != nil {
+		return err
+	}
+	contract := identity.ContractAddress
+	tokens := repositories.NewSQLTokenRepository(db)
+	existing, err := tokens.GetTokenByBlockchainAndContractAddress(ctx, request.BlockchainID, &contract)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+	return tokens.AddToken(ctx, &models.Token{
+		ID:              constants.DeriveTokenID(request.BlockchainID, contract),
+		CoinID:          coin.ID,
+		ContractAddress: &contract,
+		Type:            tokenType,
+		Name:            coin.Name,
+		Symbol:          coin.Symbol,
+		Decimals:        request.Decimals,
+		BlockchainID:    request.BlockchainID,
+		LogoURL:         coin.LogoURL,
+	})
+}
+
+// legacyTokenType maps an admission standard onto the tokens.type values the
+// legacy readers switch on. An SPL mint and an XRPL issued currency have no
+// legacy type (kernel.TokenType is TRC-20, TRC-10, NATIVE, ERC-20 and BEP-20),
+// so they get no legacy row rather than an invented value: "" means skip.
+func legacyTokenType(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (models.TokenType, error) {
+	switch request.Standard {
+	case models.AssetStandardTronTRC20:
+		return models.TokenTypeTRC20, nil
+	case models.AssetStandardEVMERC20:
+		// The seed files a BSC deployment as BEP-20 under the chain code
+		// "bsc"; every other EVM chain is ERC-20.
+		var code string
+		if err := db.WithContext(ctx).Raw(`
+			SELECT ch.code FROM chains ch JOIN blockchains b ON b.chain_id = ch.id WHERE b.id = ?
+		`, request.BlockchainID).Scan(&code).Error; err != nil {
+			return "", fmt.Errorf("resolve chain code: %w", err)
+		}
+		if strings.EqualFold(code, "bsc") {
+			return models.TokenTypeBEP20, nil
+		}
+		return models.TokenTypeERC20, nil
+	default:
+		return "", nil
+	}
 }
 
 // EnableAssetRequest activates an admitted asset and grants capabilities.
@@ -526,30 +608,31 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 	}
 }
 
-func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (uuid.UUID, error) {
+// resolveCoin returns the coins row the asset settles as, by code or by id:
+// the id keys the admission, the display columns feed the legacy token row.
+func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (models.Coin, error) {
 	value := strings.TrimSpace(coin)
 	if value == "" {
-		return uuid.Nil, errors.New("admit asset requires the ledger coin it settles as")
+		return models.Coin{}, errors.New("admit asset requires the ledger coin it settles as")
 	}
-	var found struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
+	var found models.Coin
 	var result *gorm.DB
 	// An id is checked too: a coin nobody has created fails here by name
 	// rather than as a foreign-key error inside the admission transaction.
 	if parsed, err := uuid.Parse(value); err == nil {
-		result = db.WithContext(ctx).Raw(`SELECT id FROM coins WHERE id = ?`, parsed).Scan(&found)
+		result = db.WithContext(ctx).Raw(
+			`SELECT id, name, symbol, logo_url FROM coins WHERE id = ?`, parsed).Scan(&found)
 	} else {
 		result = db.WithContext(ctx).Raw(
-			`SELECT id FROM coins WHERE lower(code) = lower(?)`, value).Scan(&found)
+			`SELECT id, name, symbol, logo_url FROM coins WHERE lower(code) = lower(?)`, value).Scan(&found)
 	}
 	if result.Error != nil {
-		return uuid.Nil, fmt.Errorf("resolve coin: %w", result.Error)
+		return models.Coin{}, fmt.Errorf("resolve coin: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return uuid.Nil, fmt.Errorf("%w %q", ErrUnknownCoin, coin)
+		return models.Coin{}, fmt.Errorf("%w %q", ErrUnknownCoin, coin)
 	}
-	return found.ID, nil
+	return found, nil
 }
 
 // AssetIdentity is the identity admission would key for this standard and

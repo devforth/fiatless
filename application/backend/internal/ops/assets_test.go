@@ -7,10 +7,14 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 )
 
 // tronNetwork seeds a provisioned Tron network with an ingested checkpoint, so
@@ -262,5 +266,143 @@ func TestRepairLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	}
 	if stillClosed != 1 {
 		t.Fatal("a restart un-quarantined an asset an operator had closed")
+	}
+}
+
+// listedCoin creates the coin a console-listed token settles as: not the
+// network's native coin, so the copied name, symbol and logo are visibly the
+// token's and not the chain's.
+func listedCoin(t *testing.T, db *gorm.DB) models.Coin {
+	t.Helper()
+	coin := models.Coin{
+		ID: uuid.New(), Name: "Tether USD", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
+	}
+	coin.Code = "usdt-" + coin.ID.String()[:8]
+	testutil.MustExec(t, db, `
+		INSERT INTO coins (id, code, name, symbol, logo_url, is_active)
+		VALUES (?, ?, ?, ?, ?, true)`, coin.ID, coin.Code, coin.Name, coin.Symbol, coin.LogoURL)
+	return coin
+}
+
+// TestAdmitWritesTheLegacyTokenRow: the console's Coin and Tokens pages and
+// GET /api/v1/coins/{id}/tokens read the legacy tokens table, so an admission
+// that wrote only chain_assets listed the token nowhere an operator looks.
+func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, _ := tronNetwork(t, db)
+	coin := listedCoin(t, db)
+	ctx := context.Background()
+	request := AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Coin: coin.Code,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	}
+	if _, err := AdmitAsset(ctx, db, request); err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+
+	wantID := constants.DeriveTokenID(blockchainID, usdtNile)
+	count := func(query string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	rows := func() int64 {
+		return count(`SELECT count(*) FROM tokens WHERE blockchain_id = ? AND contract_address = ?`,
+			blockchainID, usdtNile)
+	}
+	shaped := func() int64 {
+		return count(`
+			SELECT count(*) FROM tokens
+			 WHERE id = ? AND blockchain_id = ? AND contract_address = ? AND coin_id = ?
+			   AND type = 'TRC-20' AND decimals = 6
+			   AND name = 'Tether USD' AND symbol = 'USDT' AND logo_url = '/static/usdt.svg'
+		`, wantID, blockchainID, usdtNile, coin.ID)
+	}
+	if rows() != 1 || shaped() != 1 {
+		t.Fatalf("expected exactly one legacy token row shaped like the seeder's, got %d rows, %d shaped",
+			rows(), shaped())
+	}
+
+	// Admitting again is a no-op on the manifest and must be one on tokens too.
+	again, err := AdmitAsset(ctx, db, request)
+	if err != nil {
+		t.Fatalf("admit again: %v", err)
+	}
+	if !again.AlreadyAdmitted {
+		t.Fatal("the second admission should report already admitted")
+	}
+	if rows() != 1 {
+		t.Fatalf("a second admission must not add a second legacy row, got %d", rows())
+	}
+
+	// A missing row is repaired by a re-run, through the AlreadyAdmitted path.
+	testutil.MustExec(t, db, `DELETE FROM tokens WHERE id = ?`, wantID)
+	if _, err := AdmitAsset(ctx, db, request); err != nil {
+		t.Fatalf("admit after losing the row: %v", err)
+	}
+	if shaped() != 1 {
+		t.Fatal("a re-run did not restore the missing legacy token row")
+	}
+
+	// What GET /api/v1/coins/{id}/tokens reads: the coin's active tokens.
+	listed, err := repositories.NewSQLTokenRepository(db).GetActiveTokens(ctx, &models.Token{CoinID: coin.ID})
+	if err != nil {
+		t.Fatalf("list the coin's tokens: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ID != wantID {
+		t.Fatalf("the coin's token list should hold exactly the admitted token, got %+v", listed)
+	}
+}
+
+// TestAdmitSurvivesALegacyTokenRowFailure: the legacy row is a projection
+// written after the admission transaction, like the audit; a failure there
+// must name itself and leave the admission standing for a re-run to repair.
+// The failure is forced past the (blockchain, contract) guard by parking a
+// row on the id the projection derives, under a different contract.
+func TestAdmitSurvivesALegacyTokenRowFailure(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, _ := tronNetwork(t, db)
+	coin := listedCoin(t, db)
+	testutil.MustExec(t, db, `
+		INSERT INTO tokens (id, coin_id, contract_address, type, name, symbol, decimals, blockchain_id)
+		VALUES (?, ?, 'TSquatterOnTheDerivedId', 'TRC-20', 'squatter', 'SQT', 6, ?)`,
+		constants.DeriveTokenID(blockchainID, usdtNile), coin.ID, blockchainID)
+
+	result, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Coin: coin.Code,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	})
+	if err == nil || !strings.Contains(err.Error(), "asset admitted as revision 2 but the legacy token row failed") {
+		t.Fatalf("the failure must name the legacy row and the revision that stood, got %v", err)
+	}
+	// Two unique fences cover the id (tokens_pkey and uq_tokens_id_blockchain)
+	// and which one reports is declaration order, a pg_dump artefact; the
+	// violation class and the table are what is pinned.
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.TableName != "tokens" {
+		t.Fatalf("expected a unique violation on tokens to be what refused the row, got %v", err)
+	}
+
+	// The admission itself stood, and so did its audit row.
+	var admitted, audited int64
+	if err := db.Raw(`
+		SELECT count(*) FROM chain_asset_states
+		 WHERE chain_asset_id = ? AND blockchain_id = ? AND state = 'pending_validation'
+	`, result.ChainAssetID, blockchainID).Scan(&admitted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Raw(`
+		SELECT count(*) FROM audit_events WHERE target_id = ? AND action = 'chain_asset.admit'
+	`, result.ChainAssetID.String()).Scan(&audited).Error; err != nil {
+		t.Fatal(err)
+	}
+	if admitted != 1 || audited != 1 {
+		t.Fatalf("a legacy token row failure must not undo the admission: %d state rows, %d audit rows",
+			admitted, audited)
 	}
 }
