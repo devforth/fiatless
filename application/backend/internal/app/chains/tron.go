@@ -526,9 +526,19 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	return capabilities
 }
 
+// SweepSessionOpeners hands the console the lane's own session tick; nil when
+// TRON_SWEEP_ENABLED is unset.
+func (c *tronChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
+	if c.sweepWorker == nil || c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+}
+
 var (
 	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
+	_ SweepSessionOpenerProvider    = (*tronChain)(nil)
 )
 
 // tronSolidifiedConfirmations is Tron's own solidification depth: the SR set

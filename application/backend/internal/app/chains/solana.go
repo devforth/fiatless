@@ -627,9 +627,19 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 	}
 }
 
+// SweepSessionOpeners hands the console the lane's own session tick; nil when
+// SOLANA_SWEEP_ENABLED is unset.
+func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
+	if c.sweepWorker == nil || c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ ActivationHookProvider        = (*solanaChain)(nil)
+	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
 )
 
 // signerBinding is the custody identity this deployment signs Solana with; the

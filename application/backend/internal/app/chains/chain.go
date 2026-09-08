@@ -148,6 +148,40 @@ type PublicAssetCapabilityProvider interface {
 	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
 }
 
+// SweepSessionOpener is one consolidation lane's session tick: the method the
+// scheduler already runs every poll interval. An operator's "sweep now" calls
+// it and nothing else, so a console-opened session is the tick's own row with
+// every one of its gates, never a second way to open one.
+type SweepSessionOpener interface {
+	QueueSessions(context.Context) error
+}
+
+// SweepSessionOpenerProvider is probed by type assertion; a chain whose
+// consolidation lane is switched on returns that lane's tick under every
+// network id it drives, and nil when the lane is off. Absence is what the
+// console reads as "lane disabled": a session nobody will plan is a trap.
+type SweepSessionOpenerProvider interface {
+	SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener
+}
+
+// CollectSweepSessionOpeners maps every network with a running consolidation
+// lane in this process to that lane's tick.
+func CollectSweepSessionOpeners(enabled []Chain) map[uuid.UUID]SweepSessionOpener {
+	openers := make(map[uuid.UUID]SweepSessionOpener)
+	for _, chain := range enabled {
+		provider, ok := chain.(SweepSessionOpenerProvider)
+		if !ok {
+			continue
+		}
+		for networkID, opener := range provider.SweepSessionOpeners() {
+			if networkID != uuid.Nil && opener != nil {
+				openers[networkID] = opener
+			}
+		}
+	}
+	return openers
+}
+
 // newestActivatedAllowlistRevision reads the revision every runtime asset
 // loader would select for one network right now, by the DATABASE clock as
 // chainsync/runtimeassets.Load does; the app clock could pin a revision no

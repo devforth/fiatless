@@ -91,6 +91,10 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/chains", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/chains/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/chains/" + id + "/networks", status: 401, want: legacy401},
+		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
+		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
+		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: legacy401},
+		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: legacy401},
 
 		{method: "GET", path: "/api/v1/bitcoin/bc1qaddress/balance", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/bitcoin/tokens", status: 401, want: legacy401},

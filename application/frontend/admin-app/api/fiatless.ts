@@ -24,11 +24,17 @@ export const CONSOLE_API_BASE = `${CONSOLE_BASE_URL}/api`;
 const WALLET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A wallet id is a path segment from the browser and the primary key of a
- * uuid column: anything else is a bad request, not a database error.
+ * A uuid from the browser — a path segment or a query value — that is about
+ * to become a primary-key lookup: anything else is a bad request, not a
+ * database error.
  */
-export function isWalletId(value: unknown): value is string {
+export function isUuid(value: unknown): value is string {
   return typeof value === "string" && WALLET_ID.test(value);
+}
+
+/** A wallet id is one such uuid. */
+export function isWalletId(value: unknown): value is string {
+  return isUuid(value);
 }
 
 /**

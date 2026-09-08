@@ -61,9 +61,11 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// the legacy `transactions` table, which no longer has any writer.
 	// 48 after shared reference rates were added.
 	// 49 after an operator could suspend and restore one rate source.
-	// 50 after the console could create a coin (POST /coins).
-	if len(apiRoutePolicies) != 50 {
-		t.Fatalf("policy count = %d, want 50", len(apiRoutePolicies))
+	// 54: 49 before the console could create a coin (POST /coins, +1) or drive
+	// the sweep control plane (open a session now, list sessions, list assets
+	// with their gate, flip one gate: +4).
+	if len(apiRoutePolicies) != 54 {
+		t.Fatalf("policy count = %d, want 54", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -119,6 +121,10 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
 		{http.MethodGet, "/api/v1/tokens"},
+		// The sweep control plane is operator tooling; ADR 0003 keeps it off
+		// the merchant contract, so mainnet does not mount it.
+		{http.MethodPost, "/api/v1/sweeps/sessions"},
+		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
 	}
 	for _, legacy := range legacyRoutes {
 		response := httptest.NewRecorder()

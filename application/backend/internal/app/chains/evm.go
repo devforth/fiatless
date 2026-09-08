@@ -1220,4 +1220,21 @@ var (
 	_ Provisioner                    = (*evmChain)(nil)
 	_ ActivationHookProvider         = (*evmChain)(nil)
 	_ PublicAssetCapabilityProvider  = (*evmChain)(nil)
+	_ SweepSessionOpenerProvider     = (*evmChain)(nil)
 )
+
+// SweepSessionOpeners hands the console the lane's own session tick under
+// every EVM network the lane composed; nil when EVM_SWEEP_ENABLED is unset.
+// ponytail: one SweepWorker drives every EVM network, so "sweep now" on one
+// of them ticks them all, exactly as the scheduler does each poll interval;
+// scope QueueDueEVMSessions to one network if that side effect ever matters.
+func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
+	if c.sweepWorker == nil {
+		return nil
+	}
+	openers := make(map[uuid.UUID]SweepSessionOpener, len(c.sweepNetworkIDs))
+	for networkID := range c.sweepNetworkIDs {
+		openers[networkID] = c.sweepWorker
+	}
+	return openers
+}

@@ -15,8 +15,12 @@ export default {
     },
     pageInjections: {
       list: {
-        beforeActionButtons: '@@/AddEVMChain.vue'
-      }
+        beforeActionButtons: '@@/AddEVMChain.vue',
+        customActionIcons: '@@/SweepNow.vue',
+      },
+      show: {
+        bottom: '@@/SweepPanel.vue',
+      },
     }
   },
   columns: [

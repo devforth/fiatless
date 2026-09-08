@@ -18,6 +18,7 @@ import auditEventsResource from "./resources/audit_events.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { initInternalApi } from "./api/fiatless.js";
+import { initSweepsApi } from "./api/sweeps.js";
 import { randomBytes } from "node:crypto";
 import {
   bootstrapAdminUser,
@@ -203,6 +204,7 @@ async function startAdminApp(): Promise<void> {
   app.use(express.json());
 
   initInternalApi(app, admin);
+  initSweepsApi(app, admin);
 
   const port = 3500;
 

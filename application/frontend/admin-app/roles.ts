@@ -21,6 +21,7 @@ export const ADMIN_ACTIONS = [
   "blockchains.configure",
   "rate_sources.configure",
   "withdrawals.create",
+  "sweeps.run",
   "admin_users.read",
   "admin_users.create",
   "admin_users.edit",
@@ -39,10 +40,11 @@ const GRANTS: Readonly<Record<AdminRole, readonly AdminAction[]>> = {
   // Admitting or excluding a market-data source is an operational
   // configuration change, the same kind of duty as configuring a network, so
   // it lands with the operator rather than with the identity administrator.
-  // Queueing a withdrawal from the treasury is an operational duty too. The
-  // owner has deferred a finer permission model; until then this is the one
-  // cell that decides who may move money from the console.
-  operator: ["console.read", "blockchains.configure", "rate_sources.configure", "withdrawals.create"],
+  // Queueing a withdrawal from the treasury, opening a consolidation session
+  // early, or gating an asset are treasury operations, the operator's duty.
+  // The owner has deferred a finer permission model; until then these are the
+  // cells that decide who may move money from the console.
+  operator: ["console.read", "blockchains.configure", "rate_sources.configure", "withdrawals.create", "sweeps.run"],
   security_admin: [
     "console.read",
     "admin_users.read",

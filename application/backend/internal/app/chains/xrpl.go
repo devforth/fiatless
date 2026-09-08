@@ -642,9 +642,19 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	}
 }
 
+// SweepSessionOpeners hands the console the lane's own session tick; nil when
+// XRPL_SWEEP_ENABLED is unset.
+func (c *xrplChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
+	if c.sweepWorker == nil || c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ ActivationHookProvider        = (*xrplChain)(nil)
+	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
 )
 
 // signerBinding describes the custody identity this deployment signs XRPL with.

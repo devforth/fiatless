@@ -62,6 +62,13 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/chains/{chain_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/chains/{chain_id}/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 
+	// The sweep control plane moves treasury money by opening a lane's session
+	// early, so it carries the sweep scope the treasury-address reads use.
+	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
+	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
+	{http.MethodGet, "/api/v1/sweeps/assets", []apiauth.Scope{apiauth.ScopeAdminSweep}},
+	{http.MethodPost, "/api/v1/sweeps/assets/{chain_asset_id}", []apiauth.Scope{apiauth.ScopeAdminSweep}},
+
 	{http.MethodGet, "/api/v1/bitcoin/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/bitcoin/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/bitcoin/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},

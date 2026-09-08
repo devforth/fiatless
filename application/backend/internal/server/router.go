@@ -13,7 +13,9 @@ import (
 	chain_routes "fiatless/internal/routes/chains"
 	coin_routes "fiatless/internal/routes/coins"
 	"fiatless/internal/routes/publicapi"
+	sweep_routes "fiatless/internal/routes/sweeps"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -80,6 +82,14 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		routes.NewHandler(a.Repositories, a.TokenBlockchainIDs).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
 		chain_routes.NewHandler(a.Repositories).Register(router)
+		// The sweep control plane sits with the other operator routes: ADR 0003
+		// keeps sweep control off the merchant contract, and the parity test
+		// refuses any "sweep" path on the mainnet router.
+		openers := make(map[uuid.UUID]sweep_routes.SessionOpener)
+		for networkID, opener := range chains.CollectSweepSessionOpeners(a.Chains) {
+			openers[networkID] = opener
+		}
+		sweep_routes.NewHandler(appDatabase(a), openers).Register(router)
 
 		for _, chain := range a.Chains {
 			if provider, ok := chain.(chains.RouteProvider); ok {
