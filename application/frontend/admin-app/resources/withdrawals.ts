@@ -12,6 +12,9 @@ export default {
   recordLabel: (r) => `${r.id}`,
   options: {
     allowedActions: { edit: false, delete: false, create: false },
+    // Queueing a withdrawal is a console route with its own audit row, not a
+    // resource create: custom/NewWithdrawal.vue posts to /admin/api/withdrawals.
+    pageInjections: { list: { beforeActionButtons: "@@/NewWithdrawal.vue" } },
   },
   columns: [
     {

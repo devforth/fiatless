@@ -20,6 +20,7 @@ const EXPECTED: Record<AdminRole, Record<AdminAction, boolean>> = {
     "console.read": true,
     "blockchains.configure": false,
     "rate_sources.configure": false,
+    "withdrawals.create": false,
     "admin_users.read": false,
     "admin_users.create": false,
     "admin_users.edit": false,
@@ -29,6 +30,7 @@ const EXPECTED: Record<AdminRole, Record<AdminAction, boolean>> = {
     "console.read": true,
     "blockchains.configure": true,
     "rate_sources.configure": true,
+    "withdrawals.create": true,
     "admin_users.read": false,
     "admin_users.create": false,
     "admin_users.edit": false,
@@ -38,6 +40,7 @@ const EXPECTED: Record<AdminRole, Record<AdminAction, boolean>> = {
     "console.read": true,
     "blockchains.configure": false,
     "rate_sources.configure": false,
+    "withdrawals.create": false,
     "admin_users.read": true,
     "admin_users.create": true,
     "admin_users.edit": true,
@@ -58,7 +61,7 @@ test("every role/action cell is exactly what the matrix says", () => {
     }
   }
   assert.equal(cells, ADMIN_ROLES.length * ADMIN_ACTIONS.length);
-  assert.equal(cells, 21, "a role or action was added without a matrix decision");
+  assert.equal(cells, 24, "a role or action was added without a matrix decision");
 });
 
 test("the expectation table covers every declared role and action and nothing else", () => {

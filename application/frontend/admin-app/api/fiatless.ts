@@ -5,6 +5,7 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
 import { initCoinsApi } from "./coins.js";
+import { initWithdrawalsApi } from "./withdrawals.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -212,6 +213,8 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
       }),
     ),
   );
+
+  initWithdrawalsApi(app, admin);
 }
 
 /**
@@ -278,11 +281,17 @@ async function readWalletBalances(
   }
 }
 
+/**
+ * Extra headers ride along for the caller that needs one (Idempotency-Key on
+ * a withdrawal); the credential and content type are set last so no caller
+ * can replace them.
+ */
 export async function proxyToFiatless(
   req: Pick<express.Request, "body"> & { adminUser?: IAdminUserExpressRequest["adminUser"] },
   res: express.Response,
   path: string,
   method: "GET" | "POST",
+  headers: Record<string, string> = {},
 ) {
   const apiKey = process.env.FIATLESS_API_KEY;
   if (!apiKey) {
@@ -295,6 +304,7 @@ export async function proxyToFiatless(
     response = await fetch(`${FIATLESS_BASE_URL}${path}`, {
       method,
       headers: {
+        ...headers,
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
