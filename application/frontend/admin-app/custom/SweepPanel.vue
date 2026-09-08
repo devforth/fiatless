@@ -1,5 +1,7 @@
 <template>
-  <section class="mt-6 space-y-4" aria-labelledby="sweeping-heading">
+  <!-- The show page's injected area inherits a dim default in dark mode; the
+       panel names its own text colour so headings, cells and symbols read. -->
+  <section class="mt-6 space-y-4 text-gray-900 dark:text-gray-100" aria-labelledby="sweeping-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 id="sweeping-heading" class="text-lg font-semibold">Sweeping</h2>
@@ -57,7 +59,7 @@
                   :modelValue="asset.sweep_enabled"
                   :disabled="asset.state !== 'active' || flipping !== null || reason.trim() === ''"
                   @update:modelValue="(enabled: boolean) => void flip(asset, enabled)"
-                >{{ asset.sweep_enabled ? "enabled" : "disabled" }}</Toggle>
+                ><span class="text-gray-700 dark:text-gray-300">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span></Toggle>
               </td>
               <td class="py-2 pr-4">{{ date(asset.updated_at) }}</td>
             </tr>

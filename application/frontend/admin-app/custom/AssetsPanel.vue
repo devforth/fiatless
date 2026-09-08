@@ -1,5 +1,5 @@
 <template>
-  <section class="mt-6 space-y-3" aria-labelledby="assets-heading">
+  <section class="mt-6 space-y-3 text-gray-900 dark:text-gray-100" aria-labelledby="assets-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 id="assets-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Assets</h2>
