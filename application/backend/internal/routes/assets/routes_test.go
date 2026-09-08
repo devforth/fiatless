@@ -48,27 +48,52 @@ const usdtNile = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"
 
 const blockHash = "0x" + "abababababababababababababababababababababababababababababababab"
 
-// tronNetwork seeds a provisioned Tron network whose scanner has ingested
+// networkFamily is what seeding one chain's network needs: its catalog rows,
+// CAIP-2 identity and the stream its live scanner owns.
+type networkFamily struct {
+	chain, symbol, network, namespace, reference, stream string
+	decimals                                             int
+}
+
+var (
+	tronFamily = networkFamily{
+		chain: "Tron", symbol: "TRX", network: string(models.TronTestnetNile),
+		namespace: "tron", reference: "0x2b6653dc", stream: "live:tron:canonical:v1", decimals: 6,
+	}
+	solanaFamily = networkFamily{
+		chain: "Solana", symbol: "SOL", network: string(models.SolanaDevnet),
+		namespace: "solana", reference: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+		stream: "live:solana:canonical:v1", decimals: 9,
+	}
+)
+
+func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode string) {
+	t.Helper()
+	return canonicalNetwork(t, db, tronFamily)
+}
+
+// canonicalNetwork seeds a provisioned network whose scanner has ingested
 // one block and is running, through the real provisioning path so revision
 // 1 is live and the checkpoint's foreign key holds.
-func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode string) {
+func canonicalNetwork(t *testing.T, db *gorm.DB, family networkFamily) (blockchainID uuid.UUID, coinCode string) {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	coinCode = "trx-" + suffix
+	coinCode = strings.ToLower(family.symbol) + "-" + suffix
 	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
-		VALUES (?, ?, 'Tronix', 'TRX', true)`, coinID, coinCode)
+		VALUES (?, ?, ?, ?, true)`, coinID, coinCode, family.chain+" native", family.symbol)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, 'Tron', 'TRX', ?, true)`, chainID, "tron-"+suffix, coinID)
+		VALUES (?, ?, ?, ?, ?, true)`,
+		chainID, strings.ToLower(family.chain)+"-"+suffix, family.chain, family.symbol, coinID)
 	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
-		VALUES (?, ?, 'token listing test', 'TRX', ?)`,
-		blockchainID, chainID, string(models.TronTestnetNile))
+		VALUES (?, ?, 'token listing test', ?, ?)`,
+		blockchainID, chainID, family.symbol, family.network)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
-		NativeDecimals: 6, RequiredConfirmations: 1,
+		BlockchainID: blockchainID, Namespace: family.namespace, Reference: family.reference,
+		NativeDecimals: family.decimals, RequiredConfirmations: 1,
 		ProvisioningReason: "token listing test", VerificationSource: "test",
 	}}, "token-listing-test"); err != nil {
 		t.Fatalf("provision canonical configuration: %v", err)
@@ -86,9 +111,9 @@ func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 			last_block_id, last_block_hash, observed_position, observed_hash,
 			node_heads_observed_at, last_successful_scan_at, scanner_stale,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, 'live:tron:canonical:v1', 1, 1, 2, ?, ?, 1, ?, now(), now(),
+		) VALUES (?, ?, ?, 1, 1, 2, ?, ?, 1, ?, now(), now(),
 			false, 0, now(), now())`,
-		uuid.New(), blockchainID, blockID, blockHash, blockHash)
+		uuid.New(), blockchainID, family.stream, blockID, blockHash, blockHash)
 	return blockchainID, coinCode
 }
 
@@ -119,12 +144,16 @@ type harness struct {
 // the shape server/router.go builds from chains.CollectTokenDescribers.
 func newHarness(t *testing.T, withDescriber bool) *harness {
 	t.Helper()
-	db := testutil.NewPostgresDB(t)
-	networkID, coin := tronNetwork(t, db)
-	describer := &fakeDescriber{description: tokenmeta.Description{
+	return mountHarness(t, tronFamily, &fakeDescriber{description: tokenmeta.Description{
 		Standard: models.AssetStandardTronTRC20, Contract: usdtNile,
 		Name: "Tether USD", Symbol: "USDT", Decimals: 6,
-	}}
+	}}, withDescriber)
+}
+
+func mountHarness(t *testing.T, family networkFamily, describer *fakeDescriber, withDescriber bool) *harness {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	networkID, coin := canonicalNetwork(t, db, family)
 	describers := map[uuid.UUID]tokenmeta.Describer{}
 	if withDescriber {
 		describers[networkID] = describer

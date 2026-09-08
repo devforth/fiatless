@@ -57,6 +57,7 @@ type fakeNode struct {
 	headerErrors     map[string]error
 	blocks           map[uint64]*types.Block
 	blockErrors      map[uint64]error
+	receipts         map[common.Hash]*types.Receipt
 	chainIDCalls     int
 	blockNumberCalls int
 	headerCalls      map[string]int
@@ -153,13 +154,18 @@ func (n *fakeNode) BlockByNumber(ctx context.Context, number *big.Int) (*types.B
 	return block, nil
 }
 
-func (n *fakeNode) TransactionReceipt(ctx context.Context, _ common.Hash) (*types.Receipt, error) {
+func (n *fakeNode) TransactionReceipt(ctx context.Context, hash common.Hash) (*types.Receipt, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.receiptCalls++
+	// Only a block exposed with a transaction (exposeTransferBlock) has a
+	// receipt to answer; provisioning must never come here.
+	if receipt := n.receipts[hash]; receipt != nil {
+		return receipt, nil
+	}
 	return nil, errors.New("receipt path must not be used during runtime provisioning")
 }
 

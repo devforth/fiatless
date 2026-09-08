@@ -28,6 +28,8 @@ import (
 	solana_routes "fiatless/internal/routes/solana"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
+	"fiatless/internal/tokenmeta"
+	solanatokenmeta "fiatless/internal/tokenmeta/solana"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/solana"
 	solana_client "fiatless/pkg/blockchains/solana/client"
@@ -593,7 +595,9 @@ func (c *solanaChain) nodeURL() string {
 // neither entry: transfer hooks and fees mean the amount that arrives is not
 // the amount sent, and a plan is built from the amount it expects to move.
 func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	if c.bundle == nil {
+	// A startup that refused to pin a revision composed a split process; it
+	// advertises nothing, whatever its scanner has since adopted.
+	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
 	networkID := constants.GetSolanaBlockchainID(c.network())
@@ -602,6 +606,10 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
 			AllowlistRevision: c.assetRevision,
+			// The scanner adopts console admissions in-process; the public API
+			// must follow it or every asset on the network goes dark until a
+			// restart the operator was told is no longer needed.
+			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
@@ -611,6 +619,7 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardSolanaSPL,
 			AllowlistRevision: c.assetRevision,
+			LiveRevision:      c.bundle.Revision,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
 			// No SPL deposit: the associated token account must exist and be
@@ -636,10 +645,35 @@ func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
 }
 
+// LiveRevisions hands the console the scanner's current allowlist revision,
+// so an admission can report whether this process already decodes the token.
+func (c *solanaChain) LiveRevisions() map[uuid.UUID]func() int64 {
+	if c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
+}
+
+// TokenDescribers hands the console an SPL describer over its own client to
+// this deployment's node, as every other Solana lane has. Init is what
+// configures the endpoint; nil before it guards the alternate composition
+// roots that never called Init.
+func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
+	if c.manager == nil {
+		return nil
+	}
+	return map[uuid.UUID]tokenmeta.Describer{
+		constants.GetSolanaBlockchainID(c.network()): solanatokenmeta.NewSPLDescriber(
+			solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)),
+	}
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ ActivationHookProvider        = (*solanaChain)(nil)
 	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
+	_ LiveRevisionProvider          = (*solanaChain)(nil)
+	_ TokenDescriberProvider        = (*solanaChain)(nil)
 )
 
 // signerBinding is the custody identity this deployment signs Solana with; the

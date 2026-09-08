@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/checkpointhealth"
 	chainevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/evm/runtimeassets"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmationworker"
@@ -220,6 +221,15 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
+		// An asset admitted from the console publishes and adopts a new
+		// revision while this process runs; the scanner follows it by loading
+		// the network's snapshot again instead of failing every tick until a
+		// restart. The history lane needs no rebuild: its adapters read each
+		// job's assets by the job's own revision (historyevm.SQLAssetLoader).
+		blockchainID := network.configured.BlockchainID
+		scanner.SetReloader(func(ctx context.Context, revision int64) (scan.Decoder[chainevm.Observation], error) {
+			return reloadDecoder(ctx, db, blockchainID, revision)
+		})
 		watchdog, err := checkpointhealth.NewWatchdog(
 			db, network.configured.BlockchainID, chainevm.Stream, resolved.Schedule.ScannerStaleAfter,
 		)
@@ -357,10 +367,49 @@ func (b *Bundle) preflightHistoryCoverage(
 	return nil
 }
 
+// reloadDecoder is one network's scan.Reloader: the snapshot loaded again,
+// exactly as composition loads it, for the revision the checkpoint adopted.
+// The loader reads the newest activated revision; if that is not the one the
+// checkpoint is on, something published in between and the scanner retries
+// on its next tick rather than decode with a token map the checkpoint never
+// adopted.
+func reloadDecoder(
+	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, revision int64,
+) (scan.Decoder[chainevm.Observation], error) {
+	snapshot, err := runtimeassets.Load(ctx, db, blockchainID)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.Revision != revision {
+		return nil, fmt.Errorf(
+			"EVM network %s loader read allowlist revision %d, the checkpoint adopted %d",
+			blockchainID, snapshot.Revision, revision)
+	}
+	decoder, err := snapshot.Decoder()
+	if err != nil {
+		return nil, err
+	}
+	return decoder, nil
+}
+
 // Ready reports whether Provision succeeded; Tasks and wallet activation are
 // unavailable until it did.
 func (b *Bundle) Ready() bool {
 	return b != nil && b.provisioned.Load()
+}
+
+// LiveRevisions answers, per provisioned network, the allowlist revision its
+// scanner decodes with right now: the one it was composed on until an
+// adoption moves it.
+func (b *Bundle) LiveRevisions() map[uuid.UUID]func() int64 {
+	if !b.Ready() {
+		return nil
+	}
+	revisions := make(map[uuid.UUID]func() int64, len(b.networks))
+	for _, network := range b.networks {
+		revisions[network.id] = network.scanner.Revision
+	}
+	return revisions
 }
 
 // NetworkIDs returns the exact, deterministic runtime coverage set.

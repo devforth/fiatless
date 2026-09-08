@@ -506,7 +506,9 @@ func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
 // and what is scheduled cannot disagree. Both standards appear because the
 // decoder binds native and TRC-20 and tronoutbound's claim query admits both.
 func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	if c.bundle == nil {
+	// A startup that refused to pin a revision composed a split process; it
+	// advertises nothing, whatever its scanner has since adopted.
+	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
 	networkID := constants.GetTronBlockchainID(c.network())

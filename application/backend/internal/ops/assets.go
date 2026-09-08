@@ -635,12 +635,15 @@ func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (models.Coin, er
 	return found, nil
 }
 
-// AssetIdentity is the identity admission would key for this standard and
-// contract: the console derives a chain asset id from it before admitting,
-// through the same constructor AdmitAsset uses. Standards whose identity needs
-// more than a contract (solana_spl, xrpl_issued) are refused.
-func AssetIdentity(standard models.AssetStandard, contract string) (assets.CanonicalAsset, error) {
-	asset, _, err := canonicalAssetFor(AdmitAssetRequest{Standard: standard, Contract: contract})
+// AssetIdentity is the identity admission would key for this standard,
+// contract and (on Solana) token program: the console derives a chain asset
+// id from it before admitting, through the same constructor AdmitAsset uses.
+// A standard admission cannot key (a Token-2022 mint, an XRPL currency with
+// no issuer) is refused by name.
+func AssetIdentity(standard models.AssetStandard, contract, tokenProgram string) (assets.CanonicalAsset, error) {
+	asset, _, err := canonicalAssetFor(AdmitAssetRequest{
+		Standard: standard, Contract: contract, TokenProgram: tokenProgram,
+	})
 	return asset, err
 }
 

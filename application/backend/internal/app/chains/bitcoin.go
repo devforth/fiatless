@@ -708,7 +708,9 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 // because Tasks() is: they spend a coin set only the ingester fills. Native is
 // the only standard.
 func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	if c.bundle == nil {
+	// A startup that refused to pin a revision composed a split process; it
+	// advertises nothing, whatever its scanner has since adopted.
+	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
 	spendable := c.ingester != nil
@@ -716,6 +718,10 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
 		Standard:          models.AssetStandardNative,
 		AllowlistRevision: c.assetRevision,
+		// Bitcoin has no tokens to admit, but the scanner follows the
+		// checkpoint's revision like every other, and the public API must
+		// read the same one.
+		LiveRevision:      c.bundle.Revision,
 		DepositEnabled:    true,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
@@ -725,11 +731,21 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 	}}
 }
 
+// LiveRevisions hands the console the scanner's current allowlist revision.
+// Bitcoin has no describer: there is no token to list.
+func (c *bitcoinChain) LiveRevisions() map[uuid.UUID]func() int64 {
+	if c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
 	// Discovered by type assertion, so a method that does not satisfy the
 	// interface is a chain whose history jobs are silently never enqueued.
 	_ ActivationHookProvider = (*bitcoinChain)(nil)
+	_ LiveRevisionProvider   = (*bitcoinChain)(nil)
 )
 
 // canonicalReference is the CAIP-2 reference (truncated genesis hash); the

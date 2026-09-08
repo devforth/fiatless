@@ -591,6 +591,7 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 	chain := &bitcoinChain{
 		cfg: bitcoinConfig{Mode: config.ModeTestnet}, bundle: &bitcoinruntime.Bundle{},
 		withdrawalWorker: &bitcoinoutbound.Worker{}, sweepWorker: &bitcoinoutbound.Worker{},
+		assetRevision: admissionRevision,
 	}
 	capabilities := chain.PublicAssetCapabilities()
 	if len(capabilities) != 1 {

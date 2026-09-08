@@ -17,6 +17,9 @@ type Description struct {
 	Standard models.AssetStandard
 	// Contract is the normalised identity string admission will key.
 	Contract string
+	// TokenProgram is the program the token's mint belongs to, on the one
+	// chain where a mint alone names no asset (Solana); "" elsewhere.
+	TokenProgram string
 	// Name and Symbol are best effort: "" when the contract does not answer.
 	Name   string
 	Symbol string

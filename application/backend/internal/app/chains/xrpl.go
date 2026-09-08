@@ -612,7 +612,9 @@ func (c *xrplChain) network() models.XRPLNetwork {
 // deposit wallet (G6 in docs/V1-DEFINITION-OF-DONE.md). An issued currency is
 // still admitted inert and enabled by a separate audited act.
 func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	if c.bundle == nil {
+	// A startup that refused to pin a revision composed a split process; it
+	// advertises nothing, whatever its scanner has since adopted.
+	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
 	networkID := constants.GetXRPLBlockchainID(c.network())
@@ -621,6 +623,10 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
 			AllowlistRevision: c.assetRevision,
+			// The scanner adopts console admissions in-process; the public API
+			// must follow it or every asset on the network goes dark until a
+			// restart the operator was told is no longer needed.
+			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			// The composed worker, not XRPL_SWEEP_ENABLED: mainnet refuses the
@@ -632,6 +638,7 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardXRPLIssued,
 			AllowlistRevision: c.assetRevision,
+			LiveRevision:      c.bundle.Revision,
 			// No trust line, no deposit.
 			DepositEnabled: false,
 			// The same decoder and worker, so an IOU is paid out as XRP is;
@@ -651,10 +658,22 @@ func (c *xrplChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
 }
 
+// LiveRevisions hands the console the scanner's current allowlist revision,
+// so an admission can report whether this process already decodes the asset.
+// XRPL has no describer: an issued currency is an issuer plus a currency
+// code, approved and admitted at the CLI, not a contract to ask.
+func (c *xrplChain) LiveRevisions() map[uuid.UUID]func() int64 {
+	if c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ ActivationHookProvider        = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
+	_ LiveRevisionProvider          = (*xrplChain)(nil)
 )
 
 // signerBinding describes the custody identity this deployment signs XRPL with.

@@ -27,6 +27,8 @@ import (
 	"fiatless/internal/routes"
 	ethereum_routes "fiatless/internal/routes/ethereum"
 	"fiatless/internal/tasks"
+	"fiatless/internal/tokenmeta"
+	evmtokenmeta "fiatless/internal/tokenmeta/evm"
 	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/blockchains/ethereum"
@@ -898,6 +900,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 		return nil
 	}
 	networkIDs := c.bundle.NetworkIDs()
+	live := c.bundle.LiveRevisions()
 	capabilities := make([]repositories.RuntimeAssetCapability, 0, len(networkIDs)*2)
 	for _, networkID := range networkIDs {
 		_, sweeping := c.sweepNetworkIDs[networkID]
@@ -909,6 +912,10 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				NetworkID:         networkID,
 				Standard:          standard,
 				AllowlistRevision: c.assetRevisions[networkID],
+				// The scanner adopts console admissions in-process; the public
+				// API must follow it or every asset on the network goes dark
+				// until a restart the operator was told is no longer needed.
+				LiveRevision:      live[networkID],
 				DepositEnabled:    true,
 				WithdrawalEnabled: c.withdrawalWorker != nil,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
@@ -1221,6 +1228,8 @@ var (
 	_ ActivationHookProvider         = (*evmChain)(nil)
 	_ PublicAssetCapabilityProvider  = (*evmChain)(nil)
 	_ SweepSessionOpenerProvider     = (*evmChain)(nil)
+	_ LiveRevisionProvider           = (*evmChain)(nil)
+	_ TokenDescriberProvider         = (*evmChain)(nil)
 )
 
 // SweepSessionOpeners hands the console the lane's own session tick under
@@ -1237,4 +1246,33 @@ func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 		openers[networkID] = c.sweepWorker
 	}
 	return openers
+}
+
+// LiveRevisions hands the console each network scanner's current allowlist
+// revision, so an admission can report whether this process already decodes
+// the token.
+func (c *evmChain) LiveRevisions() map[uuid.UUID]func() int64 {
+	if c.bundle == nil {
+		return nil
+	}
+	return c.bundle.LiveRevisions()
+}
+
+// TokenDescribers hands the console an ERC-20 describer per network, over the
+// same raw JSON-RPC client the canonical scanner reads with. Init dials the
+// clients before the chain joins a.Chains; nil guards the alternate
+// composition roots that never called Init.
+func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
+	if c.registry == nil {
+		return nil
+	}
+	describers := make(map[uuid.UUID]tokenmeta.Describer)
+	for chainID, manager := range c.registry.GetEVMManagers() {
+		node, ok := c.canonicalRPC[chainID]
+		if !ok || node == nil || manager == nil {
+			continue
+		}
+		describers[manager.GetBlockchainID()] = evmtokenmeta.NewERC20Describer(node)
+	}
+	return describers
 }

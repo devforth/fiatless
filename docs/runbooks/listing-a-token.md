@@ -106,6 +106,14 @@ use the CLI above.
 The flow is describe → choose the coin → admit → enable. No restart: the
 scanner adopts the new revision on its next tick and the route waits for it.
 
+The dialog serves the chains whose token is something the node can be asked
+about: **EVM** (`evm_erc20`, every network the process runs, built-in or
+dynamic), **Tron** (`tron_trc20`) and **Solana** (`solana_spl`; you type the
+mint, the chain supplies the token program). **XRPL** and **Bitcoin** have no
+describer and answer 409 `no_describer`: an XRPL issued currency is an
+issuer plus a currency code, approved and admitted at the CLI above, and
+Bitcoin has no tokens.
+
 1. **Describe.** `GET /api/v1/blockchains/{blockchain_id}/tokens/describe?contract=<address>`
    asks the contract for `decimals()`, `symbol()` and `name()` over the
    running runtime's own node connection and answers with the normalised
@@ -113,7 +121,12 @@ scanner adopts the new revision on its next tick and the route waits for it.
    deployment already lists it (`already_admitted`, `state`). It writes
    nothing. A network no runtime in this process can read answers 409
    `no_describer`; an address with no token behind it answers 409
-   `not_a_token`; a node that does not answer is a 503.
+   `not_a_token`; a node that does not answer is a 503. On Solana the
+   describer reads the mint account instead (owner program, decimals) and
+   the Metaplex metadata for a name and symbol; a Token-2022 mint is
+   described under `solana_token_2022` and refused by name with 409
+   `unsupported_standard`, on this route and on admit, before anything is
+   written.
 
 2. **Choose the coin.** The ledger coin the token settles as, by code or id
    (`GET /api/v1/coins`). An unknown coin is a 400.
@@ -136,12 +149,17 @@ scanner adopts the new revision on its next tick and the route waits for it.
    so the route waits a few seconds for the tick to end before answering 409
    `scanner_busy`; a halted checkpoint is 409 `checkpoint_halted`.
 
-   How the scanner follows: a claim that misses because the checkpoint is on
-   a newer revision asks the runtime's `LoadAssets` again for exactly that
-   revision, swaps decoder and revision together, rebuilds the history lane
-   against the new decoder, and retries the claim. The public API's asset
+   How the scanner follows, on every chain: a claim that misses because the
+   checkpoint is on a newer revision loads the network's assets again for
+   exactly that revision, swaps decoder and revision together, and retries
+   the claim (EVM's own runtime reloads the network's snapshot; the
+   chain-neutral bundle re-runs its `LoadAssets`). The public API's asset
    capabilities read the scanner's live revision, so an admission no longer
-   turns every asset on the network off until a restart.
+   turns every asset on the network off until a restart. The bounded
+   history lane follows on EVM (each job loads its assets by its own
+   revision) and on Tron (rebuilt with the decoder); on Solana and XRPL it
+   keeps the decoder it was composed with, so a wallet's backfill sees the
+   new token only after the next restart.
 
 4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
    with `{"deposit","withdraw","sweep","verified_by","reason"}` — at least

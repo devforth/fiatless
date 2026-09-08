@@ -66,15 +66,16 @@ func (h *Handler) Register(router *routes.Router) {
 
 // The 409 reasons an operator can act on.
 const (
-	reasonNoDescriber        = "no_describer"
-	reasonNotAToken          = "not_a_token"
-	reasonDecimalsMismatch   = "decimals_mismatch"
-	reasonScannerBusy        = "scanner_busy"
-	reasonCheckpointHalted   = "checkpoint_halted"
-	reasonAllowlistRaced     = "allowlist_raced"
-	reasonAlreadyActive      = "already_active"
-	reasonAssetNotPending    = "asset_not_pending"
-	reasonCheckpointUnusable = "checkpoint_unusable"
+	reasonNoDescriber         = "no_describer"
+	reasonNotAToken           = "not_a_token"
+	reasonUnsupportedStandard = "unsupported_standard"
+	reasonDecimalsMismatch    = "decimals_mismatch"
+	reasonScannerBusy         = "scanner_busy"
+	reasonCheckpointHalted    = "checkpoint_halted"
+	reasonAllowlistRaced      = "allowlist_raced"
+	reasonAlreadyActive       = "already_active"
+	reasonAssetNotPending     = "asset_not_pending"
+	reasonCheckpointUnusable  = "checkpoint_unusable"
 )
 
 // Adoption refuses while a scanner tick holds its checkpoint lease, and every
@@ -163,9 +164,9 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	if done {
 		return err
 	}
-	chainAssetID, err := assetID(blockchainID, description)
-	if err != nil {
-		return apperr.E(apperr.Internal, "could not derive the asset identity", err)
+	chainAssetID, done, err := h.identity(w, r, blockchainID, description)
+	if done {
+		return err
 	}
 	state, err := h.assetState(r.Context(), blockchainID, chainAssetID)
 	if err != nil {
@@ -226,12 +227,16 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 			"the contract reports %d decimals, the request says %d; the chain's answer is the truth, correct the request",
 			description.Decimals, *payload.Decimals))
 	}
+	if _, done, err := h.identity(w, r, blockchainID, description); done {
+		return err
+	}
 
 	// The API key identity, as the sweep gate records it: the console names
 	// the human in its own audit row before the call reaches here.
 	result, err := h.admit(r.Context(), ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: description.Standard,
-		Contract: description.Contract, Decimals: description.Decimals, Coin: coin,
+		Contract: description.Contract, TokenProgram: description.TokenProgram,
+		Decimals: description.Decimals, Coin: coin,
 		Operator: "operator:" + principal.KeyID(), Reason: reason,
 	})
 	switch {
@@ -425,15 +430,19 @@ func (h *Handler) admit(ctx context.Context, request ops.AdmitAssetRequest) (pro
 	}
 }
 
-// assetID derives the id admission would give this token, through the same
+// identity derives the id admission would give this token, through the same
 // constructor AdmitAsset uses, so the console can say "already admitted"
-// before anything is written.
-func assetID(blockchainID uuid.UUID, description tokenmeta.Description) (uuid.UUID, error) {
-	asset, err := ops.AssetIdentity(description.Standard, description.Contract)
+// before anything is written. A description admission cannot key (a
+// Token-2022 mint) is refused here with admission's own sentence, before
+// either route writes anything. done reports that the response has been decided.
+func (h *Handler) identity(
+	w http.ResponseWriter, r *http.Request, blockchainID uuid.UUID, description tokenmeta.Description,
+) (uuid.UUID, bool, error) {
+	asset, err := ops.AssetIdentity(description.Standard, description.Contract, description.TokenProgram)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, true, refuse(w, r, reasonUnsupportedStandard, err.Error())
 	}
-	return provisioning.DeriveCanonicalAssetID(blockchainID, asset.Key().String()), nil
+	return provisioning.DeriveCanonicalAssetID(blockchainID, asset.Key().String()), false, nil
 }
 
 // assetState is the chain_asset_states.state for the asset, nil when the
