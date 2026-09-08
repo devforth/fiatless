@@ -16,10 +16,18 @@ export default {
   label: "Coins",
   recordLabel: (r) => `${r.symbol} (${r.code})`,
   options: {
+    // Read-only by construction: the console's database role holds SELECT only
+    // on coins. The "New coin" dialog is the door; it asks the backend to
+    // write the row through the audited proxy in api/coins.ts.
     allowedActions: {
       create: false,
       edit: false,
       delete: false,
+    },
+    pageInjections: {
+      list: {
+        beforeActionButtons: "@@/AddCoin.vue",
+      },
     },
   },
   plugins: [

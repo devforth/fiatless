@@ -54,6 +54,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/tokens/{token_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeLedgerRead}},
+	{http.MethodPost, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/resolve-token", []apiauth.Scope{apiauth.ScopeLedgerRead}},

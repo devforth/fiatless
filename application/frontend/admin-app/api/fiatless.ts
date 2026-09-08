@@ -4,6 +4,7 @@ import { can, roleOf, type AdminAction } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
+import { initCoinsApi } from "./coins.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -111,6 +112,7 @@ export function rateSourceAudit(
 // initInternalApi exposes the small AdminForth-to-Go proxy. The browser
 // authenticates to AdminForth; only this server-side proxy knows the Go API key.
 export function initInternalApi(app: express.Application, admin: AdminForth) {
+  initCoinsApi(app, admin);
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
   app.get(
@@ -276,7 +278,7 @@ async function readWalletBalances(
   }
 }
 
-async function proxyToFiatless(
+export async function proxyToFiatless(
   req: Pick<express.Request, "body"> & { adminUser?: IAdminUserExpressRequest["adminUser"] },
   res: express.Response,
   path: string,

@@ -1,0 +1,227 @@
+package coins
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"fiatless/internal/constants"
+	"fiatless/internal/repositories"
+	"fiatless/internal/routes"
+	"fiatless/internal/testutil"
+
+	"gorm.io/gorm"
+)
+
+// The router carries no middleware: authentication and scope are pinned by
+// internal/server's route table, this file pins what the door itself does.
+func newCoinRouter(t *testing.T) (*routes.Router, *gorm.DB) {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	router := routes.NewRouter()
+	NewHandler(repositories.NewRepositories(db)).Register(router)
+	return router, db
+}
+
+func call(t *testing.T, router http.Handler, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	var decoded map[string]any
+	if response.Body.Len() > 0 {
+		if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+			t.Fatalf("%s %s: body %q is not JSON: %v", method, path, response.Body.String(), err)
+		}
+	}
+	return response.Code, decoded
+}
+
+func coinRows(t *testing.T, db *gorm.DB, code string) int64 {
+	t.Helper()
+	var count int64
+	query := db.Table("coins")
+	if code != "" {
+		query = query.Where("code = ?", code)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func errorText(body map[string]any) string {
+	text, _ := body["error"].(string)
+	return text
+}
+
+// One instrument per provider, each in the shape that provider's adapter fetches.
+const validSources = `{"kraken":"USDXUSD","bitfinex":"tUSDXUSD","bitstamp":"usdxusd","gemini":"usdxusd","coinranking":"abc-DEF_123"}`
+
+func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
+	router, db := newCoinRouter(t)
+	status, created := call(t, router, "POST", "/api/v1/coins",
+		`{"code":" Usdx ","name":" USD X ","symbol":" USDX ","logo_url":"/static/usdx.svg","is_active":true,"rate_sources":`+validSources+`}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, body = %v", status, created)
+	}
+	wantID := constants.DeriveCoinID("usdx").String()
+	want := map[string]any{"id": wantID, "code": "usdx", "name": "USD X", "symbol": "USDX", "logoUrl": "/static/usdx.svg", "isActive": true}
+	if !reflect.DeepEqual(created, want) {
+		t.Fatalf("created = %v, want %v", created, want)
+	}
+
+	status, got := call(t, router, "GET", "/api/v1/coins/"+wantID, "")
+	if status != http.StatusOK || !reflect.DeepEqual(got, want) {
+		t.Fatalf("GET by derived id: status %d body %v, want %v", status, got, want)
+	}
+	status, list := call(t, router, "GET", "/api/v1/coins", "")
+	if status != http.StatusOK || !reflect.DeepEqual(list, map[string]any{"coins": []any{want}}) {
+		t.Fatalf("GET list: status %d body %v", status, list)
+	}
+
+	// The row is what constants/db_init.go writes for a seed: meta holds the
+	// mappings under rate_sources, the key the collector and the store read.
+	var meta string
+	if err := db.Raw("SELECT meta::text FROM coins WHERE id = ?", wantID).Scan(&meta).Error; err != nil {
+		t.Fatal(err)
+	}
+	var stored, sources map[string]any
+	if err := json.Unmarshal([]byte(meta), &stored); err != nil {
+		t.Fatalf("meta %q: %v", meta, err)
+	}
+	if err := json.Unmarshal([]byte(validSources), &sources); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"rate_sources": sources}; !reflect.DeepEqual(stored, want) {
+		t.Fatalf("meta = %v, want %v", stored, want)
+	}
+
+	// No mappings is an empty object, not a null the console would show as nothing.
+	status, _ = call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE","is_active":false}`)
+	if status != http.StatusCreated {
+		t.Fatalf("bare coin status = %d", status)
+	}
+	if err := db.Raw("SELECT meta::text FROM coins WHERE code = 'bare'").Scan(&meta).Error; err != nil {
+		t.Fatal(err)
+	}
+	if meta != `{"rate_sources": {}}` {
+		t.Fatalf("bare meta = %s", meta)
+	}
+	status, list = call(t, router, "GET", "/api/v1/coins", "")
+	if coins, _ := list["coins"].([]any); status != http.StatusOK || len(coins) != 1 {
+		t.Fatalf("an inactive coin is listed by default: %v", list)
+	}
+	status, list = call(t, router, "GET", "/api/v1/coins?includeInactive=true", "")
+	if coins, _ := list["coins"].([]any); status != http.StatusOK || len(coins) != 2 {
+		t.Fatalf("includeInactive omits the inactive coin: %v", list)
+	}
+}
+
+func TestCreateCoinDuplicateCodeIsA409NamingIt(t *testing.T) {
+	router, db := newCoinRouter(t)
+	if status, body := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"USD X","symbol":"USDX"}`); status != http.StatusCreated {
+		t.Fatalf("first create: status %d body %v", status, body)
+	}
+	// The same identity in another spelling is the same coin, not a second one.
+	for _, spelling := range []string{`"usdx"`, `" USDX "`} {
+		status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":`+spelling+`,"name":"Other","symbol":"OTHER"}`)
+		if status != http.StatusConflict {
+			t.Fatalf("code %s: status = %d, body = %v, want 409", spelling, status, refused)
+		}
+		if text := errorText(refused); !strings.Contains(text, `"usdx"`) {
+			t.Fatalf("code %s: 409 body %q does not name the code", spelling, text)
+		}
+	}
+	if n := coinRows(t, db, "usdx"); n != 1 {
+		t.Fatalf("usdx rows = %d, want 1", n)
+	}
+}
+
+func TestCreateCoinRefusesEachMappingTheCollectorCouldNotFetch(t *testing.T) {
+	router, db := newCoinRouter(t)
+	for _, wrong := range []struct{ provider, instrument, why string }{
+		{"kraken", "btcusd", "lowercase"},
+		{"kraken", "", "empty"},
+		{"bitfinex", "BTCUSD", "no leading t"},
+		{"bitstamp", "BTCUSD", "uppercase"},
+		{"gemini", "tBTCUSD", "Bitfinex spelling"},
+		{"coinranking", "has space", "not a uuid"},
+		{"binance", "BTCUSDT", "no adapter"},
+	} {
+		body := fmt.Sprintf(`{"code":"btc2","name":"B","symbol":"B","rate_sources":{%q:%q}}`, wrong.provider, wrong.instrument)
+		status, refused := call(t, router, "POST", "/api/v1/coins", body)
+		if status != http.StatusBadRequest {
+			t.Errorf("%s %q (%s): status = %d, body = %v, want 400", wrong.provider, wrong.instrument, wrong.why, status, refused)
+			continue
+		}
+		if text := errorText(refused); !strings.Contains(text, "rate_sources."+wrong.provider) {
+			t.Errorf("%s %q: 400 body %q does not name the provider", wrong.provider, wrong.instrument, text)
+		}
+	}
+	if n := coinRows(t, db, "btc2"); n != 0 {
+		t.Fatalf("a refused mapping was stored: %d rows", n)
+	}
+}
+
+func TestCreateCoinNormalisesTheCodeAndRefusesOtherShapes(t *testing.T) {
+	router, db := newCoinRouter(t)
+	longest := strings.Repeat("a", 64)
+	for raw, want := range map[string]string{" ETH2 ": "eth2", "evm-137-native": "evm-137-native", "Us_dx": "us_dx", longest: longest} {
+		status, created := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":%q,"name":"n","symbol":"S"}`, raw))
+		if status != http.StatusCreated || created["code"] != want || created["id"] != constants.DeriveCoinID(want).String() {
+			t.Fatalf("code %q: status %d body %v, want code %q with its derived id", raw, status, created, want)
+		}
+	}
+	for _, raw := range []string{"", "   ", "us dt", "usd,t", "-usd", "usd/t", "üsd", "usd.t", strings.Repeat("a", 65)} {
+		status, refused := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":%q,"name":"n","symbol":"S"}`, raw))
+		if status != http.StatusBadRequest || !strings.HasPrefix(errorText(refused), "code must be") {
+			t.Errorf("code %q: status %d body %v, want 400 naming the code", raw, status, refused)
+		}
+	}
+	if n := coinRows(t, db, ""); n != 4 {
+		t.Fatalf("coins rows = %d, want the 4 accepted spellings only", n)
+	}
+}
+
+func TestCreateCoinRefusesMalformedBodiesAndForeignLogos(t *testing.T) {
+	router, db := newCoinRouter(t)
+	for name, body := range map[string]string{
+		"null":                       `null`,
+		"empty":                      ``,
+		"truncated":                  `{"code":`,
+		"numeric code":               `{"code":1}`,
+		"unknown field":              `{"code":"x","name":"n","symbol":"S","extra":1}`,
+		"missing name":               `{"code":"x","symbol":"S"}`,
+		"blank symbol":               `{"code":"x","name":"n","symbol":"  "}`,
+		"symbol too long":            `{"code":"x","name":"n","symbol":"` + strings.Repeat("S", 101) + `"}`,
+		"rate_sources not an object": `{"code":"x","name":"n","symbol":"S","rate_sources":["kraken"]}`,
+		"instrument not a string":    `{"code":"x","name":"n","symbol":"S","rate_sources":{"kraken":1}}`,
+	} {
+		if status, refused := call(t, router, "POST", "/api/v1/coins", body); status != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, body = %v, want 400", name, status, refused)
+		}
+	}
+	for _, logo := range []string{
+		"https://evil.example/x.svg", "/static/../x.svg", "/static/X.svg", "x.svg",
+		"/static/x.gif", "/static/x.svg ", "/static/a/b.svg", "/static/x.svg?v=1",
+	} {
+		status, refused := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":"x","name":"n","symbol":"S","logo_url":%q}`, logo))
+		if status != http.StatusBadRequest || !strings.HasPrefix(errorText(refused), "logo_url") {
+			t.Errorf("logo %q: status %d body %v, want 400 naming logo_url", logo, status, refused)
+		}
+	}
+	if n := coinRows(t, db, ""); n != 0 {
+		t.Fatalf("a refused body was stored: %d rows", n)
+	}
+	for i, logo := range []string{"", "/static/x.svg", "/static/x-1_2.png"} {
+		status, created := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":"x%d","name":"n","symbol":"S","logo_url":%q}`, i, logo))
+		if status != http.StatusCreated || created["logoUrl"] != logo {
+			t.Errorf("logo %q: status %d body %v, want 201 echoing it", logo, status, created)
+		}
+	}
+}

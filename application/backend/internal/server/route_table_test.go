@@ -84,6 +84,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/tokens", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/tokens/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins", status: 401, want: legacy401},
+		{method: "POST", path: "/api/v1/coins", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id + "/tokens", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id + "/resolve-token", status: 401, want: legacy401},
@@ -167,6 +168,15 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
+		// The coin door validates before it touches the store: a refused body
+		// names what is wrong, and one that passes reaches the nil repository
+		// fixture and is recovered as the 500 the other fixtures produce.
+		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: `{"error":"code must be 1-64 lowercase letters, digits, '-' or '_'","request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: `{"error":"rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD","request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 500, want: internal, echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/blockchains", secret: allScopes, body: `{}`, status: 500, want: `{"error":"Dynamic EVM configuration store is unavailable","request_id":"route-table"}`, echoesID: true},

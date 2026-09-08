@@ -52,6 +52,23 @@ var bitfinexUSDInstrument = regexp.MustCompile(`^t[A-Z0-9]{2,24}:?USD$`)
 var lowercaseUSDInstrument = regexp.MustCompile(`^[a-z0-9]{2,24}usd$`)
 var coinrankingInstrument = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// ValidInstrument reports whether instrument has the shape provider's adapter
+// fetches. POST /api/v1/coins asks this before storing a rate_sources mapping,
+// so one the collector would silently drop is refused at the door instead.
+func ValidInstrument(provider, instrument string) bool {
+	switch provider {
+	case "kraken":
+		return krakenUSDInstrument.MatchString(instrument)
+	case "bitfinex":
+		return bitfinexUSDInstrument.MatchString(instrument)
+	case "bitstamp", "gemini":
+		return lowercaseUSDInstrument.MatchString(instrument)
+	case "coinranking":
+		return coinrankingInstrument.MatchString(instrument)
+	}
+	return false
+}
+
 // errNoRecentTrade marks a dormant market: the venue answered correctly and had
 // no trade to report. That is an absence of evidence, not a provider failure.
 var errNoRecentTrade = errors.New("no recent trade")
@@ -117,21 +134,8 @@ func (p *httpRateProvider) fetchTrade(ctx context.Context, asset Asset) (Observa
 }
 
 func (p *httpRateProvider) filterAssets(assets []Asset) ([]Asset, error) {
-	var pattern *regexp.Regexp
-	var limit int
-	switch p.name {
-	case "kraken":
-		pattern, limit = krakenUSDInstrument, 8
-	case "bitfinex":
-		pattern, limit = bitfinexUSDInstrument, 7
-	case "bitstamp", "gemini":
-		pattern, limit = lowercaseUSDInstrument, 8
-	case "coinranking":
-		pattern, limit = coinrankingInstrument, 50
-	default:
-		return nil, &ProviderError{Code: "invalid_mapping"}
-	}
-	if len(assets) > limit {
+	limit := providerBatchLimit(p.name)
+	if limit == 0 || len(assets) > limit {
 		return nil, &ProviderError{Code: "invalid_mapping"}
 	}
 	codes, instruments := make(map[string]int), make(map[string]int)
@@ -144,7 +148,7 @@ func (p *httpRateProvider) filterAssets(assets []Asset) ([]Asset, error) {
 	for _, asset := range assets {
 		if !ValidCoinCode(asset.CoinCode) ||
 			asset.Symbol == "" || len(asset.Symbol) > 100 || strings.TrimSpace(asset.Symbol) != asset.Symbol ||
-			!pattern.MatchString(asset.Instrument) || codes[asset.CoinCode] > 1 || instruments[asset.Instrument] > 1 {
+			!ValidInstrument(p.name, asset.Instrument) || codes[asset.CoinCode] > 1 || instruments[asset.Instrument] > 1 {
 			mappingErr = &ProviderError{Code: "invalid_mapping"}
 			continue
 		}

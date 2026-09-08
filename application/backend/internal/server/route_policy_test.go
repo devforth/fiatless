@@ -61,8 +61,9 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// the legacy `transactions` table, which no longer has any writer.
 	// 48 after shared reference rates were added.
 	// 49 after an operator could suspend and restore one rate source.
-	if len(apiRoutePolicies) != 49 {
-		t.Fatalf("policy count = %d, want 49", len(apiRoutePolicies))
+	// 50 after the console could create a coin (POST /coins).
+	if len(apiRoutePolicies) != 50 {
+		t.Fatalf("policy count = %d, want 50", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -116,6 +117,7 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/ethereum/1/start-sweeping"},
 		{http.MethodPost, "/api/v1/tron/start-sweeping"},
 		{http.MethodPost, "/api/v1/blockchains"},
+		{http.MethodPost, "/api/v1/coins"},
 		{http.MethodGet, "/api/v1/tokens"},
 	}
 	for _, legacy := range legacyRoutes {
