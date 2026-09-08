@@ -4,7 +4,6 @@ import { can, roleOf, type AdminAction } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
-import { initCoinsApi } from "./coins.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
@@ -119,7 +118,6 @@ export function rateSourceAudit(
 // initInternalApi exposes the small AdminForth-to-Go proxy. The browser
 // authenticates to AdminForth; only this server-side proxy knows the Go API key.
 export function initInternalApi(app: express.Application, admin: AdminForth) {
-  initCoinsApi(app, admin);
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 
   app.get(
@@ -287,11 +285,46 @@ async function readWalletBalances(
   }
 }
 
+/** The backend's answer, or why there is none. */
+export type FiatlessCall =
+  | { ok: true; response: Response }
+  | { ok: false; error: string; status: 502 | 503 };
+
 /**
- * Extra headers ride along for the caller that needs one (Idempotency-Key on
- * a withdrawal); the credential and content type are set last so no caller
- * can replace them.
+ * One request to the Go backend under the service key, shared by the express
+ * proxy and the resource hooks that create through the API. Extra headers
+ * ride along for the caller that needs one (Idempotency-Key on a withdrawal);
+ * the credential and content type are set last so no caller can replace
+ * them. A missing credential is a deployment fault (503) and an unreachable
+ * host a network fault (502): the operator's message says which.
  */
+export async function callFiatless(
+  path: string,
+  method: "GET" | "POST",
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<FiatlessCall> {
+  const apiKey = process.env.FIATLESS_API_KEY;
+  if (!apiKey) {
+    return { ok: false, error: "Backend API credential is not configured", status: 503 };
+  }
+  try {
+    const response = await fetch(`${FIATLESS_BASE_URL}${path}`, {
+      method,
+      headers: {
+        ...headers,
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: method === "POST" ? JSON.stringify(body) : undefined,
+    });
+    return { ok: true, response };
+  } catch {
+    return { ok: false, error: "Could not reach backend", status: 502 };
+  }
+}
+
+/** Forwards one browser request to the backend and its answer back, bytes intact. */
 export async function proxyToFiatless(
   req: Pick<express.Request, "body"> & { adminUser?: IAdminUserExpressRequest["adminUser"] },
   res: express.Response,
@@ -299,27 +332,12 @@ export async function proxyToFiatless(
   method: "GET" | "POST",
   headers: Record<string, string> = {},
 ) {
-  const apiKey = process.env.FIATLESS_API_KEY;
-  if (!apiKey) {
-    res.status(503).json({ error: "Backend API credential is not configured" });
+  const upstream = await callFiatless(path, method, req.body, headers);
+  if (!upstream.ok) {
+    res.status(upstream.status).json({ error: upstream.error });
     return;
   }
-
-  let response: Response;
-  try {
-    response = await fetch(`${FIATLESS_BASE_URL}${path}`, {
-      method,
-      headers: {
-        ...headers,
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: method === "POST" ? JSON.stringify(req.body) : undefined,
-    });
-  } catch {
-    res.status(502).json({ error: "Could not reach backend" });
-    return;
-  }
+  const { response } = upstream;
 
   const contentType = response.headers.get("content-type");
   if (contentType) res.setHeader("Content-Type", contentType);

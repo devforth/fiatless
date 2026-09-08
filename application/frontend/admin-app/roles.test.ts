@@ -168,9 +168,10 @@ test("requireAction refuses the route before the handler runs", async () => {
  * The exhaustiveness clause: no console mutation may exist outside the matrix.
  *
  * Every resource file is loaded from disk rather than from a list, so a
- * resource added later is checked the day it lands. Everything except the
- * identity table must be flatly read-only; the identity table must resolve its
- * actions through the matrix for all three roles.
+ * resource added later is checked the day it lands. Every mutation is either
+ * flatly off or bound to a matrix cell declared below and resolved through
+ * it for all three roles: the identity table's six actions, and the coin
+ * create page, whose hook hands the write to the backend.
  */
 test("no resource offers a mutation the matrix has not decided", async () => {
   // The registered configuration, not the files: this is what the running
@@ -180,7 +181,7 @@ test("no resource offers a mutation the matrix has not decided", async () => {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const files = (await readdir(path.join(here, "resources")))
-    .filter((name) => name.endsWith(".ts"))
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
     .sort();
   assert.equal(
     resources.length,
@@ -197,25 +198,32 @@ test("no resource offers a mutation the matrix has not decided", async () => {
     delete: "admin_users.delete",
   };
 
+  // The only mutation a read-model resource offers: the console's database
+  // role cannot write coins, so the page's hook creates through the backend,
+  // and the button follows the configuration duty.
+  const gatedActions: Record<string, Record<string, AdminAction>> = {
+    admin_users: identityActions,
+    coins: { create: "blockchains.configure" },
+  };
+
   for (const resource of resources) {
     const allowed = resource?.options?.allowedActions ?? {};
+    const gated = gatedActions[resource.resourceId] ?? {};
 
-    if (resource.resourceId === "admin_users") {
-      for (const [action, matrixAction] of Object.entries(identityActions)) {
-        const gate = allowed[action];
-        assert.equal(typeof gate, "function", `admin_users.${action} is not role-gated`);
-        for (const role of ADMIN_ROLES) {
-          assert.equal(
-            await gate({ adminUser: { dbUser: { role } } }),
-            can(role, matrixAction),
-            `admin_users.${action} for ${role}`,
-          );
-        }
+    for (const [action, matrixAction] of Object.entries(gated)) {
+      const gate = allowed[action];
+      assert.equal(typeof gate, "function", `${resource.resourceId}.${action} is not role-gated`);
+      for (const role of ADMIN_ROLES) {
+        assert.equal(
+          await gate({ adminUser: { dbUser: { role } } }),
+          can(role, matrixAction),
+          `${resource.resourceId}.${action} for ${role}`,
+        );
       }
-      continue;
     }
 
     for (const action of ["create", "edit", "delete"]) {
+      if (action in gated) continue;
       assert.equal(
         allowed[action],
         false,
