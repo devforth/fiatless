@@ -20,7 +20,7 @@ func NewRouter(middleware ...func(http.Handler) http.Handler) *Router {
 	return &Router{mux: http.NewServeMux(), middleware: middleware}
 }
 
-// Handle mounts handler at pattern ("GET /api/v1/tokens/{token_id}").
+// Handle mounts handler at pattern ("GET /api/v1/coins/{coin_id}").
 func (r *Router) Handle(pattern string, handler http.Handler) {
 	r.Patterns = append(r.Patterns, pattern)
 	for i := len(r.middleware) - 1; i >= 0; i-- {

@@ -13,7 +13,6 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
-	appchains "fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/routes/publicapi"
 
@@ -150,7 +149,6 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 			Mode:    config.ModeMainnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
 		KeyID:   "test-v1",

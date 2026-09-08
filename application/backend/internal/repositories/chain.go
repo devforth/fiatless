@@ -4,14 +4,11 @@ import (
 	"context"
 	"fiatless/internal/models"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 type ChainRepository interface {
 	GetChain(ctx context.Context, filter *models.Chain) (*models.Chain, error)
-	GetChains(ctx context.Context, filter *models.Chain) ([]models.Chain, error)
-	GetChainWithNetworks(ctx context.Context, chainID uuid.UUID) (*models.Chain, error)
 	AddChain(ctx context.Context, chain *models.Chain) error
 }
 
@@ -28,27 +25,6 @@ func (r *SQLChainRepository) GetChain(ctx context.Context, filter *models.Chain)
 	result := r.db.WithContext(ctx).Where(filter).First(&chain)
 	if result.Error != nil {
 		return nil, wrap("get chain", result.Error)
-	}
-	return &chain, nil
-}
-
-func (r *SQLChainRepository) GetChains(ctx context.Context, filter *models.Chain) ([]models.Chain, error) {
-	var chains []models.Chain
-	query := r.db.WithContext(ctx).Model(&models.Chain{})
-	if filter != nil {
-		query = query.Where(filter)
-	}
-	if err := query.Find(&chains).Error; err != nil {
-		return nil, wrap("list chains", err)
-	}
-	return chains, nil
-}
-
-func (r *SQLChainRepository) GetChainWithNetworks(ctx context.Context, chainID uuid.UUID) (*models.Chain, error) {
-	var chain models.Chain
-	result := r.db.WithContext(ctx).Preload("Networks").Where(&models.Chain{ID: chainID}).First(&chain)
-	if result.Error != nil {
-		return nil, wrap("get chain with networks", result.Error)
 	}
 	return &chain, nil
 }

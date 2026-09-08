@@ -25,8 +25,6 @@ import (
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	bitcoin_routes "fiatless/internal/routes/bitcoin"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/bitcoin"
@@ -142,10 +140,6 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 		return false, fmt.Errorf("initialize bitcoin wallet manager: %w", err)
 	}
 	return true, nil
-}
-
-func (c *bitcoinChain) RegisterRoutes(router *routes.Router) {
-	bitcoin_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 
 func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

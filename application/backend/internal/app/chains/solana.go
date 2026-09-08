@@ -24,8 +24,6 @@ import (
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	solana_routes "fiatless/internal/routes/solana"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
@@ -504,10 +502,6 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 		return false, fmt.Errorf("initialize solana wallet manager: %w", err)
 	}
 	return true, nil
-}
-
-func (c *solanaChain) RegisterRoutes(router *routes.Router) {
-	solana_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 
 func (c *solanaChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

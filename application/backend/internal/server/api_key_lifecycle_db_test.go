@@ -17,7 +17,6 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
-	appchains "fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/ops"
 	"fiatless/internal/repositories"
@@ -221,7 +220,6 @@ func mainnetRouter(t *testing.T, db *gorm.DB) *routes.Router {
 			Mode:    config.ModeMainnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains:       []appchains.Chain{allRouteFixtureChain{}},
 		Repositories: &repositories.Repositories{DB: db},
 	}
 	return newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{

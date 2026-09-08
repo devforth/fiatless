@@ -136,6 +136,28 @@ func toCoinResponse(c models.Coin) GetCoinResponse {
 	}
 }
 
+func toTokenResponse(t models.Token) GetTokenResponse {
+	return GetTokenResponse{
+		ID:              t.ID,
+		CoinID:          t.CoinID,
+		ContractAddress: t.ContractAddress,
+		Type:            t.Type,
+		Name:            t.Name,
+		Symbol:          t.Symbol,
+		BlockchainID:    t.BlockchainID,
+		LogoURL:         t.LogoURL,
+		CreatedAt:       t.CreatedAt,
+	}
+}
+
+func toTokenResponses(tokens []models.Token) GetTokensResponse {
+	resp := GetTokensResponse{}
+	for _, t := range tokens {
+		resp.Tokens = append(resp.Tokens, toTokenResponse(t))
+	}
+	return resp
+}
+
 func (h *Handler) GetCoins(w http.ResponseWriter, r *http.Request) error {
 	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
 	if err != nil {
@@ -188,7 +210,7 @@ func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list coin tokens", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, routes.ToTokenResponses(tokens))
+	return utils.RespondWithJSON(w, http.StatusOK, toTokenResponses(tokens))
 }
 
 // ResolveToken resolves coin_id + blockchain_id to the concrete token
@@ -206,5 +228,5 @@ func (h *Handler) ResolveToken(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperr.E(apperr.NotFound, "no token deployment for that coin on the requested blockchain", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, routes.ToTokenResponse(*token))
+	return utils.RespondWithJSON(w, http.StatusOK, toTokenResponse(*token))
 }

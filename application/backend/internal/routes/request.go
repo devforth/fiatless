@@ -28,15 +28,6 @@ func QueryBool(r *http.Request, key, field string) (bool, error) {
 	return value, nil
 }
 
-// PathInt64 reads a numeric path segment.
-func PathInt64(r *http.Request, key, field string) (int64, error) {
-	value, err := strconv.ParseInt(r.PathValue(key), 10, 64)
-	if err != nil {
-		return 0, invalidField(field, err)
-	}
-	return value, nil
-}
-
 // DecodeJSON decodes the request body into dst, a pointer to a pointer so a
 // JSON null leaves it nil. Unknown fields are rejected: a typo'd field fails
 // loudly instead of being silently dropped, which for a discriminator such as

@@ -2,15 +2,11 @@ package chains
 
 import (
 	"context"
-	"reflect"
-	"sort"
 	"testing"
 
 	"fiatless/internal/config"
-	"fiatless/internal/constants"
 	"fiatless/internal/models"
 
-	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 )
 
@@ -36,22 +32,6 @@ func TestRootModeOverridesEnvironmentAcrossEveryChain(t *testing.T) {
 					t.Fatalf("apply %s root mode: %v", chain.Name(), err)
 				}
 				assertChainMode(t, chain, test.rootMode)
-			}
-
-			got := ConfiguredBlockchainIDs(configured)
-			want := expectedConfiguredBlockchainIDs(test.rootMode)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("configured blockchain IDs = %v, want %v", got, want)
-			}
-
-			// Registration order and custody enablement do not define the token
-			// catalog. All test configs are credential-free, and reversing their
-			// order must produce exactly the same sorted set.
-			for left, right := 0, len(configured)-1; left < right; left, right = left+1, right-1 {
-				configured[left], configured[right] = configured[right], configured[left]
-			}
-			if reversed := ConfiguredBlockchainIDs(configured); !reflect.DeepEqual(reversed, want) {
-				t.Fatalf("reversed configured blockchain IDs = %v, want stable %v", reversed, want)
 			}
 		})
 	}
@@ -148,26 +128,4 @@ func assertChainMode(t *testing.T, chain Chain, mode config.Mode) {
 	default:
 		t.Fatalf("unexpected chain type %T", chain)
 	}
-}
-
-func expectedConfiguredBlockchainIDs(mode config.Mode) []uuid.UUID {
-	ethNetwork, bscNetwork := models.EthereumTestnetSepolia, models.BSCTestnet
-	tronNetwork, solanaNetwork := models.TronTestnetNile, models.SolanaDevnet
-	xrplNetwork, bitcoinNetwork := models.XRPLTestnet, models.BitcoinSignet
-	if mode == config.ModeMainnet {
-		ethNetwork, bscNetwork = models.EthereumMainnet, models.BSCMainnet
-		tronNetwork, solanaNetwork = models.TronMainnet, models.SolanaMainnet
-		xrplNetwork, bitcoinNetwork = models.XRPLMainnet, models.BitcoinMainnet
-	}
-
-	ids := []uuid.UUID{
-		constants.GetEthereumBlockchainID(ethNetwork),
-		constants.GetBSCBlockchainID(bscNetwork),
-		constants.GetTronBlockchainID(tronNetwork),
-		constants.GetSolanaBlockchainID(solanaNetwork),
-		constants.GetXRPLBlockchainID(xrplNetwork),
-		constants.GetBitcoinBlockchainID(bitcoinNetwork),
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
-	return ids
 }

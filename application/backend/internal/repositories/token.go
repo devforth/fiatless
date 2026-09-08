@@ -9,12 +9,9 @@ import (
 )
 
 type TokenRepository interface {
-	GetTokensByTypeAndBlockchain(ctx context.Context, tokenType models.TokenType, blockchainID uuid.UUID) ([]models.Token, error)
 	GetToken(ctx context.Context, token *models.Token) (*models.Token, error)
 	GetTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
 	GetActiveTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
-	GetTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error)
-	GetActiveTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error)
 	GetTokenByBlockchainAndContractAddress(ctx context.Context, blockchainID uuid.UUID, contractAddress *string) (*models.Token, error)
 	AddToken(ctx context.Context, token *models.Token) error
 }
@@ -74,36 +71,6 @@ func (r *SQLTokenRepository) GetActiveTokens(ctx context.Context, token *models.
 	}
 
 	return tokens, nil
-}
-
-func (r *SQLTokenRepository) GetTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error) {
-	var tokens []models.Token
-
-	query := r.tokensQuery(ctx, token).Where("tokens.blockchain_id IN ?", blockchainIDs)
-
-	result := query.Find(&tokens)
-	if result.Error != nil {
-		return nil, wrap("list tokens by blockchains", result.Error)
-	}
-
-	return tokens, nil
-}
-
-func (r *SQLTokenRepository) GetActiveTokensByBlockchains(ctx context.Context, token *models.Token, blockchainIDs []uuid.UUID) ([]models.Token, error) {
-	var tokens []models.Token
-
-	query := r.activeTokensQuery(ctx, token).Where("tokens.blockchain_id IN ?", blockchainIDs)
-
-	result := query.Find(&tokens)
-	if result.Error != nil {
-		return nil, wrap("list active tokens by blockchains", result.Error)
-	}
-
-	return tokens, nil
-}
-
-func (r *SQLTokenRepository) GetTokensByTypeAndBlockchain(ctx context.Context, tokenType models.TokenType, blockchainID uuid.UUID) ([]models.Token, error) {
-	return r.GetTokens(ctx, &models.Token{Type: tokenType, BlockchainID: blockchainID})
 }
 
 // GetTokenByBlockchainAndContractAddress resolves a token deployment by its

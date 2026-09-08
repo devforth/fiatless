@@ -24,8 +24,6 @@ import (
 	historyevm "fiatless/internal/historybackfill/evm"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	ethereum_routes "fiatless/internal/routes/ethereum"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	evmtokenmeta "fiatless/internal/tokenmeta/evm"
@@ -282,13 +280,6 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 			"acceptance fixtures pass through real composition; until then run mainnet " +
 			"EVM deposit-only: unset EVM_SWEEP_ENABLED, and EVM_OUTBOUND_ENABLED with " +
 			"it, because mainnet outbound is refused without a consolidation lane")
-}
-
-func (c *evmChain) RegisterRoutes(router *routes.Router) {
-	// No chain-specific create-wallet route: a wallets row without
-	// deposit_wallets and deposit_wallet_requested_assets rows is never credited
-	// by canonical ownership. Addresses come from the allocation lane only.
-	ethereum_routes.NewHandler(c.registry, c.deps.Repos, c.deps.Scheduler).Register(router)
 }
 
 func (c *evmChain) Tasks() []tasks.Task {
@@ -1221,7 +1212,6 @@ var (
 	_ Chain                          = (*evmChain)(nil)
 	_ TaskProvider                   = (*evmChain)(nil)
 	_ TaskSetValidator               = (*evmChain)(nil)
-	_ RouteProvider                  = (*evmChain)(nil)
 	_ RuntimeNetworkProvider         = (*evmChain)(nil)
 	_ DepositWalletAllocatorProvider = (*evmChain)(nil)
 	_ Provisioner                    = (*evmChain)(nil)

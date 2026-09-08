@@ -11,18 +11,9 @@ import (
 	"time"
 
 	"fiatless/internal/app"
-	appchains "fiatless/internal/app/chains"
 	"fiatless/internal/config"
-	"fiatless/internal/models"
 	"fiatless/internal/routes"
-	bitcoinroutes "fiatless/internal/routes/bitcoin"
-	ethereumroutes "fiatless/internal/routes/ethereum"
 	"fiatless/internal/routes/publicapi"
-	solanaroutes "fiatless/internal/routes/solana"
-	tronroutes "fiatless/internal/routes/tron"
-	xrplroutes "fiatless/internal/routes/xrpl"
-
-	"github.com/google/uuid"
 )
 
 func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
@@ -30,7 +21,6 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	keysJSON := fmt.Sprintf(`[{"id":"walk","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
 		KeyID:   "test-v1",
@@ -66,8 +56,12 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// with their gate, flip one gate: +4).
 	// 57 after the console could list a token (describe a contract, admit it,
 	// enable it: +3).
-	if len(apiRoutePolicies) != 57 {
-		t.Fatalf("policy count = %d, want 57", len(apiRoutePolicies))
+	// 33 after the legacy per-chain groups (bitcoin, ethereum, tron, solana,
+	// xrpl: 19), the logical-chain reads (/chains: 3) and the cross-chain token
+	// reads (/tokens: 2) were deleted: testnet-only, absent from the OpenAPI
+	// contract, and nothing — the console included — ever called them.
+	if len(apiRoutePolicies) != 33 {
+		t.Fatalf("policy count = %d, want 33", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -101,7 +95,6 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 			Mode:    config.ModeMainnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
@@ -122,7 +115,6 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/tron/start-sweeping"},
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
-		{http.MethodGet, "/api/v1/tokens"},
 		// The sweep control plane is operator tooling; ADR 0003 keeps it off
 		// the merchant contract, so mainnet does not mount it.
 		{http.MethodPost, "/api/v1/sweeps/sessions"},
@@ -155,7 +147,6 @@ func TestLegacyTronSweepRouteIsUnmountedAndUnclassified(t *testing.T) {
 			Mode:    config.ModeTestnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
@@ -208,7 +199,6 @@ func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 			Mode:    config.ModeTestnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
@@ -267,7 +257,6 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 			Mode:    config.ModeTestnet,
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
@@ -289,16 +278,15 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 
 	// Positive half, so this test is self-contained rather than leaning on a
-	// sibling to prove the fixture mounts anything at all: a surviving Tron
-	// route in the same router and under the same key must NOT 404. Without
-	// this, a registrar that mounted nothing — or a broken fixture — would
-	// satisfy every assertion above.
-	surviving := httptest.NewRequest(http.MethodGet, "/api/v1/tron/tokens", nil)
+	// sibling to prove the router mounts anything at all: a surviving route in
+	// the same router and under the same key must NOT 404. Without this, a
+	// router that mounted nothing would satisfy every assertion above.
+	surviving := httptest.NewRequest(http.MethodGet, "/api/v1/coins", nil)
 	surviving.Header.Set("Authorization", "Bearer tron-balance-containment-secret")
 	survivingResponse := httptest.NewRecorder()
 	router.ServeHTTP(survivingResponse, surviving)
 	if survivingResponse.Code == http.StatusNotFound {
-		t.Fatalf("GET /api/v1/tron/tokens 404s, so the 404s above prove nothing about this route")
+		t.Fatalf("GET /api/v1/coins 404s, so the 404s above prove nothing about this route")
 	}
 }
 
@@ -309,26 +297,3 @@ func (mainnetPublicRouteFixture) Register(router *routes.Router) {
 		response.WriteHeader(http.StatusNoContent)
 	})
 }
-
-// allRouteFixtureChain mounts the real route registrars with inert dependencies.
-// Registration itself does not dereference them; this lets the policy test walk
-// the exact production method/templates without nodes, wallets, or a database.
-type allRouteFixtureChain struct{}
-
-func (allRouteFixtureChain) Name() string                       { return "route-fixture" }
-func (allRouteFixtureChain) Config() any                        { return nil }
-func (allRouteFixtureChain) ApplyProcessMode(config.Mode) error { return nil }
-func (allRouteFixtureChain) BlockchainIDs() []uuid.UUID         { return nil }
-func (allRouteFixtureChain) Init(appchains.Deps) (bool, error) {
-	return true, nil
-}
-func (allRouteFixtureChain) RegisterRoutes(router *routes.Router) {
-	bitcoinroutes.NewHandler(nil, nil, models.BitcoinNetwork("")).Register(router)
-	ethereumroutes.NewHandler(nil, nil, nil).Register(router)
-	tronroutes.NewHandler(nil, nil, models.TronNetwork(""), nil).Register(router)
-	solanaroutes.NewHandler(nil, nil, models.SolanaNetwork("")).Register(router)
-	xrplroutes.NewHandler(nil, nil, models.XRPLNetwork("")).Register(router)
-}
-
-var _ appchains.Chain = allRouteFixtureChain{}
-var _ appchains.RouteProvider = allRouteFixtureChain{}

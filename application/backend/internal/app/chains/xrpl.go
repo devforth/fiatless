@@ -27,8 +27,6 @@ import (
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	xrpl_routes "fiatless/internal/routes/xrpl"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/xrpl"
@@ -548,10 +546,6 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 		return false, fmt.Errorf("initialize xrpl wallet manager: %w", err)
 	}
 	return true, nil
-}
-
-func (c *xrplChain) RegisterRoutes(router *routes.Router) {
-	xrpl_routes.NewHandler(c.manager, c.deps.Repos, c.network()).Register(router)
 }
 
 func (c *xrplChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

@@ -1,7 +1,8 @@
 // Package chains turns each supported blockchain into a self-contained module.
 // A Chain owns its configuration schema, its wiring and, through the optional
-// provider interfaces, its routes and tasks; the composition root only loops
-// over All() and probes those capabilities, never naming a concrete chain.
+// provider interfaces, its tasks and runtime capabilities; the composition root
+// only loops over All() and probes those capabilities, never naming a concrete
+// chain.
 // Adding a chain is one new file plus one entry in All().
 package chains
 
@@ -20,7 +21,6 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	"fiatless/internal/walletallocation"
@@ -99,11 +99,6 @@ func applyProcessMode(target *config.Mode, mode config.Mode, chainName string) e
 			mode,
 		)
 	}
-}
-
-// RouteProvider is probed by type assertion; a chain without routes omits the method.
-type RouteProvider interface {
-	RegisterRoutes(*routes.Router)
 }
 
 // TaskProvider is probed by type assertion; a chain without tasks omits the method.
@@ -385,28 +380,6 @@ func DepositWalletAllocatorRegistry(enabled []Chain) (*walletallocation.Registry
 			actual, expected)
 	}
 	return registry, nil
-}
-
-// ConfiguredBlockchainIDs is the network catalog for cross-chain reference-data
-// endpoints. It considers every configured module, not only those enabled by
-// custody credentials, so API filtering stays stable when a mnemonic is absent.
-// ApplyProcessMode must have succeeded for every chain first.
-func ConfiguredBlockchainIDs(configured []Chain) []uuid.UUID {
-	unique := make(map[uuid.UUID]struct{})
-	for _, chain := range configured {
-		for _, id := range chain.BlockchainIDs() {
-			if id != uuid.Nil {
-				unique[id] = struct{}{}
-			}
-		}
-	}
-
-	ids := make([]uuid.UUID, 0, len(unique))
-	for id := range unique {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
-	return ids
 }
 
 // All returns one zero-valued instance of every supported chain, in wiring

@@ -20,8 +20,6 @@ import (
 	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	trontokenmeta "fiatless/internal/tokenmeta/tron"
@@ -373,11 +371,6 @@ func (c *tronChain) canonicalReference() string {
 		return tronruntime.MainnetReference
 	}
 	return tronruntime.NileReference
-}
-
-func (c *tronChain) RegisterRoutes(router *routes.Router) {
-	// No chain-specific create-wallet route; see evmChain.RegisterRoutes.
-	tron_routes.NewHandler(c.manager, c.deps.Repos, c.network(), c.deps.Scheduler).Register(router)
 }
 
 func (c *tronChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"fiatless/internal/app"
-	appchains "fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/routes/publicapi"
 )
@@ -31,7 +30,6 @@ func TestRouteTable(t *testing.T) {
 		hex.EncodeToString(allDigest[:]), hex.EncodeToString(readDigest[:]))
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
-		Chains: []appchains.Chain{allRouteFixtureChain{}},
 	}
 	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
 		KeyID: "test-v1", HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s", TTL: 15 * time.Minute,
@@ -84,40 +82,15 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets/" + id + "/enable", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/tokens/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/coins", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id, status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id + "/tokens", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id + "/resolve-token", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/chains", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/chains/" + id, status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/chains/" + id + "/networks", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/sweeps/sessions", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/sweeps/assets", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/sweeps/assets/" + id, status: 401, want: legacy401},
-
-		{method: "GET", path: "/api/v1/bitcoin/bc1qaddress/balance", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/bitcoin/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/bitcoin/main-wallet/address", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/bitcoin/validate-address", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/ethereum/1/0xaddress/balance", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/ethereum/1/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/ethereum/1/main-wallet/address", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/ethereum/1/validate-address", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/tron/main-wallet/address", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/tron/tokens", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/tron/validate-address", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/solana/Address/balance", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/solana/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/solana/main-wallet/address", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/solana/validate-address", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/xrpl/rAddress/balance", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/xrpl/tokens", status: 401, want: legacy401},
-		{method: "GET", path: "/api/v1/xrpl/main-wallet/address", status: 401, want: legacy401},
-		{method: "POST", path: "/api/v1/xrpl/validate-address", status: 401, want: legacy401},
 	}
 	if len(unauthenticated) != len(apiRoutePolicies) {
 		t.Fatalf("table has %d unauthenticated rows, policy table has %d routes", len(unauthenticated), len(apiRoutePolicies))
@@ -132,20 +105,16 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/readyz", status: 503, echoesID: true},
 		{method: "GET", path: "/static/missing.txt", status: 404, echoesID: true},
 		{method: "GET", path: "/api/v1/does-not-exist", status: 404},
-		{method: "GET", path: "/api/v1/tokens/", status: 404},
-		{method: "GET", path: "/api/v1/ethereum/1", status: 404},
-		{method: "GET", path: "/api/v1/bitcoin", status: 404},
-		{method: "POST", path: "/api/v1/tokens", status: 405},
+		{method: "GET", path: "/api/v1/coins/", status: 404},
+		{method: "GET", path: "/api/v1/sweeps", status: 404},
 		{method: "GET", path: "/api/v1/blockchains", status: 405},
-		{method: "POST", path: "/api/v1/bitcoin/tokens", status: 405},
-		{method: "GET", path: "/api/v1/tron/validate-address", status: 405},
 		{method: "HEAD", path: "/api/v1/networks", status: 405},
-		{method: "HEAD", path: "/api/v1/tokens", status: 405},
+		{method: "HEAD", path: "/api/v1/coins", status: 405},
 		{method: "HEAD", path: "/livez", status: 405},
 		{method: "DELETE", path: "/livez", status: 405},
 
 		// Wrong credential, then a right credential with the wrong scope.
-		{method: "GET", path: "/api/v1/tokens", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
+		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
 		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 
@@ -153,23 +122,9 @@ func TestRouteTable(t *testing.T) {
 		// request that decodes reaches the handler and panics; the recovered
 		// 500 proves the middleware order, and every 400 proves the decoder
 		// ran first and named the field without leaking the parser's text.
-		{method: "GET", path: "/api/v1/tokens?includeInactive=maybe", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
-		{method: "GET", path: "/api/v1/tokens?includeInactive=", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
-		{method: "GET", path: "/api/v1/chains?includeInactive=1", secret: allScopes, status: 500, want: internal, echoesID: true},
+		{method: "GET", path: "/api/v1/coins?includeInactive=maybe", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
+		{method: "GET", path: "/api/v1/coins?includeInactive=", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
 		{method: "GET", path: "/api/v1/coins/" + id + "/tokens?includeInactive=false", secret: allScopes, status: 500, want: internal, echoesID: true},
-		{method: "GET", path: "/api/v1/ethereum/abc/tokens", secret: allScopes, status: 400, want: invalid("ChainID"), echoesID: true},
-		{method: "GET", path: "/api/v1/ethereum/99999999999999999999/tokens", secret: allScopes, status: 400, want: invalid("ChainID"), echoesID: true},
-		{method: "GET", path: "/api/v1/ethereum/1/0xabc/balance?include_eth=yes", secret: allScopes, status: 400, want: invalid("IncludeETH"), echoesID: true},
-		{method: "GET", path: "/api/v1/ethereum/1/0xabc/balance?include_erc20=x&include_eth=y", secret: allScopes, status: 400, want: invalid("IncludeERC20"), echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: `{"address":"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"}`, status: 200, want: `{"valid":true}`, echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: `{"address":"nope"}`, status: 200, want: `{"valid":false,"error":"invalid address"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: `{"address":"x","extra":1}`, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: ``, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: `{"address":`, status: 400, want: invalid("Payload"), echoesID: true},
-		{method: "POST", path: "/api/v1/tron/validate-address", secret: allScopes, body: `null`, status: 400, want: `{"error":"request body is required","request_id":"route-table"}`, echoesID: true},
-		{method: "POST", path: "/api/v1/ethereum/1/validate-address", secret: allScopes, body: `{"address":"0x52908400098527886E0F7030069857D2E4169EE7"}`, status: 200, want: `{"valid":true}`, echoesID: true},
-		{method: "POST", path: "/api/v1/xrpl/validate-address", secret: allScopes, body: `{"address":"rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3"}`, status: 200, want: `{"valid":true}`, echoesID: true},
-		{method: "POST", path: "/api/v1/solana/validate-address", secret: allScopes, body: `{"address":"not base58!"}`, status: 200, want: `{"valid":false,"error":"invalid address"}`, echoesID: true},
 		// The publicapi decoder demands the media type before it reads a byte, so
 		// a body sent without one is refused whatever it contains.
 		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
@@ -180,6 +135,8 @@ func TestRouteTable(t *testing.T) {
 		// fixture and is recovered as the 500 the other fixtures produce.
 		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("Payload"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":`, status: 400, want: invalid("Payload"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `null`, status: 400, want: `{"error":"Invalid request body","request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: `{"error":"code must be 1-64 lowercase letters, digits, '-' or '_'","request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: `{"error":"rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD","request_id":"route-table"}`, echoesID: true},

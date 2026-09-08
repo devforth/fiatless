@@ -11,7 +11,6 @@ import (
 	"fiatless/internal/routes"
 	asset_routes "fiatless/internal/routes/assets"
 	blockchain_routes "fiatless/internal/routes/blockchains"
-	chain_routes "fiatless/internal/routes/chains"
 	coin_routes "fiatless/internal/routes/coins"
 	"fiatless/internal/routes/publicapi"
 	sweep_routes "fiatless/internal/routes/sweeps"
@@ -21,7 +20,7 @@ import (
 )
 
 // NewRouter builds the application's HTTP router from the wired-up app, mounting
-// the always-on routes plus the routes contributed by each enabled chain.
+// the always-on routes plus, off mainnet, the operator doors.
 func NewRouter(a *app.App) *routes.Router {
 	// One constructor, on the App that owns every input. See App.PublicAPIStore.
 	store, err := a.PublicAPIStore()
@@ -72,17 +71,15 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// walk covers it: a read of every project's volume must fail closed too.
 	registerMetricsRoute(router, newMetricsCollector(appDatabase(a)))
 
-	// Legacy chain-specific handlers mutate configuration or broadcast money
-	// synchronously; testnet only. Mainnet exposes only the durable public API.
+	// Operator doors mutate configuration or move treasury money; testnet only.
+	// Mainnet exposes only the durable public API.
 	if a.Config.Mode != config.ModeMainnet {
 		blockchain_routes.NewHandler(
 			a.Repositories,
 			a.DynamicEVMProfiles,
 			config.DynamicEVMAdmissionTimeout,
 		).Register(router)
-		routes.NewHandler(a.Repositories, a.TokenBlockchainIDs).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
-		chain_routes.NewHandler(a.Repositories).Register(router)
 		// The sweep control plane sits with the other operator routes: ADR 0003
 		// keeps sweep control off the merchant contract, and the parity test
 		// refuses any "sweep" path on the mainnet router.
@@ -99,12 +96,6 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		// live revision to tell the operator "adopted" instead of "restart".
 		assetHandler.SetLiveRevisions(chains.CollectLiveRevisions(a.Chains))
 		assetHandler.Register(router)
-
-		for _, chain := range a.Chains {
-			if provider, ok := chain.(chains.RouteProvider); ok {
-				provider.RegisterRoutes(router)
-			}
-		}
 	}
 
 	return router

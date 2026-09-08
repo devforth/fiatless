@@ -56,16 +56,11 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/blockchains/{blockchain_id}/tokens/describe", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodGet, "/api/v1/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/tokens/{token_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodPost, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/resolve-token", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/chains", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/chains/{chain_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/chains/{chain_id}/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 
 	// The sweep control plane moves treasury money by opening a lane's session
 	// early, so it carries the sweep scope the treasury-address reads use.
@@ -73,30 +68,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/assets", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodPost, "/api/v1/sweeps/assets/{chain_asset_id}", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-
-	{http.MethodGet, "/api/v1/bitcoin/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/bitcoin/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/bitcoin/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-	{http.MethodPost, "/api/v1/bitcoin/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-
-	{http.MethodGet, "/api/v1/ethereum/{chain_id}/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/ethereum/{chain_id}/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/ethereum/{chain_id}/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-	{http.MethodPost, "/api/v1/ethereum/{chain_id}/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-
-	{http.MethodGet, "/api/v1/tron/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-	{http.MethodGet, "/api/v1/tron/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodPost, "/api/v1/tron/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-
-	{http.MethodGet, "/api/v1/solana/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/solana/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/solana/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-	{http.MethodPost, "/api/v1/solana/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-
-	{http.MethodGet, "/api/v1/xrpl/{address}/balance", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/xrpl/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	{http.MethodGet, "/api/v1/xrpl/main-wallet/address", []apiauth.Scope{apiauth.ScopeAdminSweep}},
-	{http.MethodPost, "/api/v1/xrpl/validate-address", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 }
 
 var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)

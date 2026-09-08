@@ -37,11 +37,11 @@ func TestAuthorizeAPIRejectsInvalidCredentialsIdentically(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var called atomic.Int32
-			router := protectedTestRouter(verifier, http.MethodGet, "/api/v1/tokens", func(w http.ResponseWriter, _ *http.Request) {
+			router := protectedTestRouter(verifier, http.MethodGet, "/api/v1/coins", func(w http.ResponseWriter, _ *http.Request) {
 				called.Add(1)
 				w.WriteHeader(http.StatusNoContent)
 			})
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/coins", nil)
 			req.Header.Set("X-Request-ID", "request-test")
 			if tt.prepare != nil {
 				tt.prepare(req)
@@ -155,7 +155,7 @@ func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
 		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
 		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/withdrawals", requestPath: "/api/v1/withdrawals"},
 		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/blockchains", requestPath: "/api/v1/blockchains"},
-		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/tron/main-wallet/address", requestPath: "/api/v1/tron/main-wallet/address"},
+		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/sweeps/sessions", requestPath: "/api/v1/sweeps/sessions"},
 	}
 
 	for _, tt := range tests {

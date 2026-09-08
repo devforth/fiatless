@@ -4,14 +4,12 @@ import (
 	"context"
 	"fiatless/internal/models"
 
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
 type UTXORepository interface {
 	DeleteUTXOByTxIDWithVout(ctx context.Context, txID string, vout int) error
 	CreateUTXO(ctx context.Context, utxo *models.UTXO) error
-	GetBalance(ctx context.Context, address string) (*decimal.Decimal, error)
 }
 
 type SQLUTXORepository struct {
@@ -37,13 +35,4 @@ func (r *SQLUTXORepository) DeleteUTXOByTxIDWithVout(ctx context.Context, txID s
 
 func (r *SQLUTXORepository) CreateUTXO(ctx context.Context, utxo *models.UTXO) error {
 	return wrap("create utxo", r.db.WithContext(ctx).Create(utxo).Error)
-}
-
-func (r *SQLUTXORepository) GetBalance(ctx context.Context, address string) (*decimal.Decimal, error) {
-	var balance decimal.Decimal
-	err := r.db.WithContext(ctx).Model(&models.UTXO{}).Where("address = ?", address).Select("COALESCE(SUM(amount), 0)").Scan(&balance).Error
-	if err != nil {
-		return nil, wrap("utxo balance", err)
-	}
-	return &balance, nil
 }

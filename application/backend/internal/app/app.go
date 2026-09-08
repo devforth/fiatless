@@ -29,7 +29,7 @@ import (
 
 // App holds every long-lived service the process needs. Chains holds only the
 // chains the configuration enabled; the router and scheduler probe each for
-// optional routes and tasks.
+// optional capabilities and tasks.
 type App struct {
 	Config             *config.Config
 	Repositories       *repositories.Repositories
@@ -53,10 +53,6 @@ type App struct {
 	// DepositWalletAddressTypes is the runtime capability map POST /wallets
 	// admits against; a network absent from it cannot accept allocation commands.
 	DepositWalletAddressTypes map[uuid.UUID]string
-
-	// TokenBlockchainIDs is the union of every chain's config-derived blockchain
-	// IDs, enabled or not, so the /api/v1/tokens filter is stable.
-	TokenBlockchainIDs []uuid.UUID
 }
 
 // New connects the database, seeds reference data and wires up every chain the
@@ -127,9 +123,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
 		}
 	}
-	// Collected from every chain, not just enabled ones, after mode injection;
-	// de-duplicated and sorted so the token filter is stable.
-	a.TokenBlockchainIDs = chains.ConfiguredBlockchainIDs(configuredChains)
 
 	for _, chain := range configuredChains {
 		enabled, err := chain.Init(deps)
