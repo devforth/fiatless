@@ -13,13 +13,16 @@ export default {
       delete: false,
       create: false,
     },
+    // Every slot here takes one declaration or an array of them
+    // (adminforth/dist/types/Common.d.ts, pageInjections); the arrays render
+    // in order.
     pageInjections: {
       list: {
-        beforeActionButtons: '@@/AddEVMChain.vue',
+        beforeActionButtons: ['@@/AddEVMChain.vue', '@@/AddToken.vue'],
         customActionIcons: '@@/SweepNow.vue',
       },
       show: {
-        bottom: '@@/SweepPanel.vue',
+        bottom: ['@@/AssetsPanel.vue', '@@/SweepPanel.vue'],
       },
     }
   },

@@ -5,6 +5,7 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
+import { initAssetsApi } from "./assets.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -219,6 +220,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   initWithdrawalsApi(app, admin);
+  initAssetsApi(app, admin);
 }
 
 /**

@@ -12,7 +12,7 @@
     "prod": "tsx index.ts",
     "start": "npm run dev",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test api/blockchains.test.ts api/consoleRoutes.test.ts api/exactDecimal.test.ts api/rates.test.ts api/resourceIds.test.ts api/walletValuation.test.ts bootstrapAdmin.test.ts runtimeAdmission.test.ts roles.test.ts consoleAudit.test.ts custom/addEVMChain.test.ts custom/chainLogo.test.ts custom/confirmationProgress.test.ts custom/consoleDate.test.ts custom/consoleUrl.test.ts custom/rateSources.test.ts resources/coins.test.ts api/withdrawals.test.ts custom/withdrawalForm.test.ts api/sweeps.test.ts",
+    "test": "tsx --test api/blockchains.test.ts api/consoleRoutes.test.ts api/exactDecimal.test.ts api/rates.test.ts api/resourceIds.test.ts api/walletValuation.test.ts bootstrapAdmin.test.ts runtimeAdmission.test.ts roles.test.ts consoleAudit.test.ts custom/addEVMChain.test.ts custom/chainLogo.test.ts custom/confirmationProgress.test.ts custom/consoleDate.test.ts custom/consoleUrl.test.ts custom/rateSources.test.ts resources/coins.test.ts api/withdrawals.test.ts custom/withdrawalForm.test.ts api/sweeps.test.ts api/assets.test.ts custom/addToken.test.ts",
     "bundle": "adminforth bundle",
     "build": "npm run typecheck && npm test && npm run bundle",
     "_env:dev": "dotenvx run -f .env -f .env.local --"

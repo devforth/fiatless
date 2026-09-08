@@ -1,0 +1,355 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, initAssetsApi } from "./assets.js";
+import { CONSOLE_API_BASE } from "./fiatless.js";
+import { buildConsoleAuditRow } from "../consoleAudit.js";
+
+const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
+const CONTRACT = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+
+const operator = {
+  pk: "9f6c1d20-0000-4000-8000-000000000001",
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
+};
+const observer = { ...operator, dbUser: { ...operator.dbUser, role: "observer" } };
+const unknown = { ...operator, dbUser: { ...operator.dbUser, role: "auditor" } };
+const roleless = { ...operator, dbUser: { ...operator.dbUser, role: undefined } };
+
+type Handler = (req: unknown, res: unknown) => Promise<void>;
+
+/**
+ * A recording express, as in sweeps.test.ts: routes are captured, not served,
+ * so one handler is driven with a hand-built request while the order in which
+ * the audit sink and the backend are reached is watched.
+ */
+function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
+  const routes = new Map<string, Handler>();
+  const order: string[] = [];
+  const rows: Array<Record<string, unknown>> = [];
+  const fetched: Array<{ url: string; method?: string; body?: string }> = [];
+  let upstream: { status: number; body: unknown } = { status: 200, body: { ok: true } };
+  const app = {
+    get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
+    post: (path: string, handler: Handler) => routes.set(`POST ${path}`, handler),
+  };
+  const admin = {
+    express: { authorize: (handler: Handler) => handler },
+    resource: () => ({
+      async create(record: Record<string, unknown>) {
+        order.push("audit");
+        rows.push(record);
+        return audit;
+      },
+    }),
+  };
+  initAssetsApi(app as never, admin as never);
+  const fetchStub = async (url: string, init?: { method?: string; body?: string }) => {
+    order.push("fetch");
+    fetched.push({ url, method: init?.method, body: init?.body });
+    return new Response(JSON.stringify(upstream.body), {
+      status: upstream.status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const answer = (status: number, body: unknown) => {
+    upstream = { status, body };
+  };
+  return { routes, order, rows, fetched, fetchStub, answer };
+}
+
+function response() {
+  const captured: { status?: number; body?: unknown } = {};
+  const res = {
+    status(code: number) {
+      captured.status = code;
+      return res;
+    },
+    json(body: unknown) {
+      captured.body = body;
+      return res;
+    },
+    setHeader() {
+      return res;
+    },
+    send(body: Buffer) {
+      captured.body = JSON.parse(body.toString());
+      return res;
+    },
+    end() {
+      return res;
+    },
+  };
+  return { captured, res };
+}
+
+async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>): Promise<T> {
+  const realFetch = globalThis.fetch;
+  const realKey = process.env.FIATLESS_API_KEY;
+  globalThis.fetch = stub;
+  process.env.FIATLESS_API_KEY = "console-service-key";
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = realKey;
+  }
+}
+
+const DESCRIBE = `GET ${CONSOLE_API_BASE}/blockchains/:blockchainId/tokens/describe`;
+const LIST = `GET ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`;
+const COINS = `GET ${CONSOLE_API_BASE}/coins`;
+const CREATE_COIN = `POST ${CONSOLE_API_BASE}/coins`;
+const ADMIT = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`;
+const ENABLE = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`;
+
+const admitBody = { contract: CONTRACT, coin: "usdt", decimals: 6, reason: "USDT on Sepolia for the staging project" };
+const enableBody = { deposit: true, withdraw: false, sweep: true, verified_by: "etherscan verified source, matches tether.to", reason: "go live" };
+const coinBody = { code: "USDx", name: "USD X", symbol: "USDX", is_active: true, rate_sources: {} };
+
+test("the token routes are exactly six, all under the console prefix", () => {
+  const { routes } = harness();
+  assert.deepEqual([...routes.keys()].sort(), [DESCRIBE, LIST, COINS, CREATE_COIN, ADMIT, ENABLE].sort());
+});
+
+test("describing a contract is a read of the chain: no audit row, the address forwarded, the answer verbatim", async () => {
+  const h = harness();
+  const described = {
+    blockchain_id: NETWORK, standard: "evm_erc20", contract: CONTRACT.toLowerCase(), name: "Tether USD",
+    symbol: "USDT", decimals: 6, chain_asset_id: null, already_admitted: false, state: null,
+  };
+  h.answer(200, described);
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(DESCRIBE)!({ adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: ` ${CONTRACT} ` } }, res),
+  );
+  assert.deepEqual(h.order, ["fetch"], "a read wrote an audit row");
+  assert.equal(h.fetched[0].method, "GET");
+  assert.ok(
+    h.fetched[0].url.endsWith(`/api/v1/blockchains/${NETWORK}/tokens/describe?contract=${encodeURIComponent(CONTRACT)}`),
+    h.fetched[0].url,
+  );
+  assert.equal(captured.status, 200);
+  assert.deepEqual(captured.body, described);
+
+  // The backend's refusal reaches the dialog with its reason and words intact.
+  h.answer(409, { reason: "not_a_token", message: "No token contract answers at this address" });
+  const refused = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(DESCRIBE)!({ adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }, refused.res),
+  );
+  assert.equal(refused.captured.status, 409);
+  assert.deepEqual(refused.captured.body, { reason: "not_a_token", message: "No token contract answers at this address" });
+
+  // No contract, or no network: refused here, the backend never asked.
+  const calls = h.fetched.length;
+  for (const req of [
+    { adminUser: operator, params: { blockchainId: NETWORK }, query: {} },
+    { adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: "   " } },
+    { adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: ["a", "b"] } },
+    { adminUser: operator, params: { blockchainId: "tron' OR 1=1" }, query: { contract: CONTRACT } },
+  ]) {
+    const bad = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(DESCRIBE)!(req, bad.res));
+    assert.equal(bad.captured.status, 400, JSON.stringify(req.query));
+  }
+  assert.equal(h.fetched.length, calls);
+  assert.equal(h.rows.length, 0);
+});
+
+test("only a configuring role may describe, create, admit or enable; refused before anything is recorded or called", async () => {
+  const h = harness();
+  for (const adminUser of [observer, unknown, roleless]) {
+    for (const [route, req] of [
+      [DESCRIBE, { adminUser, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
+      [CREATE_COIN, { adminUser, body: coinBody }],
+      [ADMIT, { adminUser, params: { blockchainId: NETWORK }, body: admitBody }],
+      [ENABLE, { adminUser, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
+    ] as const) {
+      const { captured, res } = response();
+      await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res));
+      assert.equal(captured.status, 403, `${route} for ${String(adminUser.dbUser.role)}`);
+      assert.deepEqual(captured.body, { error: "Your role may not perform blockchains.configure" });
+    }
+  }
+  assert.deepEqual(h.order, []);
+});
+
+test("the reads need only console.read and forward the network id with its paging", async () => {
+  const h = harness();
+  h.answer(200, { data: [], page: { next_cursor: null } });
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: { limit: "100", cursor: "abc", other: "dropped" } }, res),
+  );
+  assert.equal(captured.status, 200);
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/assets?network_id=${NETWORK}&cursor=abc&limit=100`), h.fetched[0].url);
+
+  const plain = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: {} }, plain.res),
+  );
+  assert.ok(h.fetched[1].url.endsWith(`/api/v1/assets?network_id=${NETWORK}`), h.fetched[1].url);
+
+  const refused = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: "1 OR 1=1" }, query: {} }, refused.res),
+  );
+  assert.equal(refused.captured.status, 400);
+
+  h.answer(200, { coins: [{ id: "c1", code: "usdt", name: "Tether", symbol: "USDT", logoUrl: "", isActive: true }] });
+  const coins = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(COINS)!({ adminUser: observer, query: {} }, coins.res));
+  assert.equal(coins.captured.status, 200);
+  assert.ok(h.fetched.at(-1)!.url.endsWith("/api/v1/coins"), h.fetched.at(-1)!.url);
+  assert.equal(h.fetched.at(-1)!.method, "GET");
+
+  const nobody = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(COINS)!({ adminUser: unknown, query: {} }, nobody.res));
+  assert.equal(nobody.captured.status, 403);
+  assert.equal(h.rows.length, 0, "a read wrote an audit row");
+});
+
+test("creating a coin through the door is audited as the native hook's action, then forwarded verbatim", async () => {
+  const h = harness();
+  const created = { id: "c1", code: "usdx", name: "USD X", symbol: "USDX", logoUrl: "", isActive: true };
+  h.answer(201, created);
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(CREATE_COIN)!({ adminUser: operator, body: coinBody }, res));
+  assert.deepEqual(h.order, ["audit", "fetch"], "the human must be on record before the service key is used");
+  assert.equal(h.rows[0].action, "admin_console.coins.create");
+  assert.equal(h.rows[0].actor_id, "ops@example.com");
+  assert.equal(h.rows[0].target_type, "coin");
+  assert.equal(h.rows[0].target_id, "usdx");
+  assert.deepEqual(h.rows[0].after_state, coinBody);
+  assert.ok(h.fetched[0].url.endsWith("/api/v1/coins"), h.fetched[0].url);
+  assert.equal(h.fetched[0].method, "POST");
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), coinBody);
+  assert.equal(captured.status, 201);
+  assert.deepEqual(captured.body, created);
+
+  // A duplicate is the backend's 409 in its own words; the dialog decides what that means.
+  h.answer(409, { error: 'coin "usdx" already exists', request_id: "r" });
+  const duplicate = response();
+  await withProxy(h.fetchStub as never, () => h.routes.get(CREATE_COIN)!({ adminUser: operator, body: coinBody }, duplicate.res));
+  assert.equal(duplicate.captured.status, 409);
+  assert.deepEqual(duplicate.captured.body, { error: 'coin "usdx" already exists', request_id: "r" });
+});
+
+test("admitting a token is audited against the network, then forwarded to it with the body intact", async () => {
+  const h = harness();
+  const admitted = { chain_asset_id: ASSET, revision: 7, asset_count: 3, already_admitted: false, status: "pending_restart", message: "restart" };
+  h.answer(202, admitted);
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(ADMIT)!({ adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }, res),
+  );
+  assert.deepEqual(h.order, ["audit", "fetch"]);
+  assert.equal(h.rows[0].action, "admin_console.assets.admit");
+  assert.equal(h.rows[0].target_type, "blockchain");
+  assert.equal(h.rows[0].target_id, NETWORK);
+  assert.deepEqual(h.rows[0].after_state, admitBody);
+  assert.deepEqual(h.rows[0].metadata, { submitted_fields: Object.keys(admitBody), actor_role: "operator" });
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/blockchains/${NETWORK}/assets`), h.fetched[0].url);
+  assert.equal(h.fetched[0].method, "POST");
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), admitBody);
+  assert.equal(captured.status, 202);
+  assert.deepEqual(captured.body, admitted);
+
+  for (const [status, body] of [
+    [200, { ...admitted, already_admitted: true, status: "admitted" }],
+    [409, { reason: "decimals_mismatch", message: "the contract reports 18 decimals, the request says 6" }],
+    [400, { error: "unknown coin" }],
+  ] as const) {
+    h.answer(status, body);
+    const again = response();
+    await withProxy(h.fetchStub as never, () =>
+      h.routes.get(ADMIT)!({ adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }, again.res),
+    );
+    assert.equal(again.captured.status, status);
+    assert.deepEqual(again.captured.body, body);
+  }
+
+  const rows = h.rows.length;
+  const bad = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(ADMIT)!({ adminUser: operator, params: { blockchainId: "../wallets" }, body: admitBody }, bad.res),
+  );
+  assert.equal(bad.captured.status, 400);
+  assert.equal(h.rows.length, rows, "a malformed network id was audited");
+});
+
+test("enabling an asset is audited against the asset, then forwarded under its network", async () => {
+  const h = harness();
+  const enabled = { chain_asset_id: ASSET, verified_position: 123, verified_block_hash: "0xabc", audit_event_id: "e1" };
+  h.answer(200, enabled);
+  const { captured, res } = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(ENABLE)!({ adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }, res),
+  );
+  assert.deepEqual(h.order, ["audit", "fetch"]);
+  assert.equal(h.rows[0].action, "admin_console.assets.enable");
+  assert.equal(h.rows[0].target_type, "chain_asset");
+  assert.equal(h.rows[0].target_id, ASSET);
+  assert.deepEqual(h.rows[0].after_state, enableBody);
+  assert.ok(h.fetched[0].url.endsWith(`/api/v1/blockchains/${NETWORK}/assets/${ASSET}/enable`), h.fetched[0].url);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), enableBody);
+  assert.equal(captured.status, 200);
+  assert.deepEqual(captured.body, enabled);
+
+  h.answer(409, { reason: "asset_not_pending", message: "the asset is active" });
+  const refused = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(ENABLE)!({ adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }, refused.res),
+  );
+  assert.equal(refused.captured.status, 409);
+  assert.deepEqual(refused.captured.body, { reason: "asset_not_pending", message: "the asset is active" });
+
+  const rows = h.rows.length;
+  for (const params of [
+    { blockchainId: NETWORK, chainAssetId: "../wallets" },
+    { blockchainId: "x", chainAssetId: ASSET },
+  ]) {
+    const bad = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(ENABLE)!({ adminUser: operator, params, body: enableBody }, bad.res));
+    assert.equal(bad.captured.status, 400, JSON.stringify(params));
+  }
+  assert.equal(h.rows.length, rows, "a malformed id was audited");
+});
+
+test("a change the audit trail cannot record is not attempted", async () => {
+  const h = harness({ ok: false, error: "audit_events is full" });
+  for (const [route, req] of [
+    [CREATE_COIN, { adminUser: operator, body: coinBody }],
+    [ADMIT, { adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }],
+    [ENABLE, { adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
+  ] as const) {
+    const { captured, res } = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res));
+    assert.equal(captured.status, 503, route);
+    assert.match(String((captured.body as { error: string }).error), /audit_events is full/);
+  }
+  assert.deepEqual(h.order, ["audit", "audit", "audit"], "the backend was called after the audit was refused");
+});
+
+test("the audit builders name the target and produce rows in the console namespace", () => {
+  const coin = coinCreateAudit(operator as never, { code: " USDx ", name: "USD X" });
+  assert.equal(coin.targetId, "usdx");
+  assert.equal(coinCreateAudit(operator as never, {}).targetId, "unspecified");
+  assert.equal(buildConsoleAuditRow(coin as never).action, "admin_console.coins.create");
+
+  const admit = assetAdmitAudit(operator as never, NETWORK, admitBody);
+  assert.equal(admit.targetType, "blockchain");
+  assert.equal(admit.targetId, NETWORK);
+  assert.deepEqual(admit.after, admitBody);
+  assert.deepEqual(admit.metadata.submitted_fields, ["contract", "coin", "decimals", "reason"]);
+  assert.equal(buildConsoleAuditRow(admit as never).action, "admin_console.assets.admit");
+
+  const enable = assetEnableAudit(operator as never, ASSET, enableBody);
+  assert.equal(enable.targetType, "chain_asset");
+  assert.equal(enable.targetId, ASSET);
+  assert.deepEqual(enable.after, enableBody);
+  assert.equal(buildConsoleAuditRow(enable as never).action, "admin_console.assets.enable");
+});
