@@ -103,7 +103,8 @@ The route asks the token itself and refuses a request that disagrees, so
 nobody types a number a listing site got wrong. Mainnet does not mount them;
 use the CLI above.
 
-The flow is describe → choose the coin → admit → restart → enable.
+The flow is describe → choose the coin → admit → enable. No restart: the
+scanner adopts the new revision on its next tick and the route waits for it.
 
 1. **Describe.** `GET /api/v1/blockchains/{blockchain_id}/tokens/describe?contract=<address>`
    asks the contract for `decimals()`, `symbol()` and `name()` over the
@@ -121,23 +122,34 @@ The flow is describe → choose the coin → admit → restart → enable.
    `{"contract","coin","decimals","reason"}`. The route describes the
    contract again server-side and admits it with the chain's decimals; a
    request whose `decimals` differ is refused with 409 `decimals_mismatch`
-   and nothing is published. A published revision answers **202**
-   `status: pending_restart`; an asset already in the live manifest answers
-   **200** `status: admitted` with `already_admitted: true` and needs no
-   restart. Adoption refuses while a scanner tick holds its checkpoint lease,
+   and nothing is published. An asset already in the live manifest answers
+   **200** `status: admitted` with `already_admitted: true`. A published
+   revision answers **202**, and the `status` says what the running backend
+   did with it: `adopted` means the network's scanner reloaded its token map
+   and already decodes the token (the route waits up to twelve seconds for
+   the scanner's next tick, which is how long a tick can take); `pending_restart`
+   means this process did not follow — a runtime without in-process adoption,
+   or a reload that failed, which the backend log names as "could not adopt".
+   Only then is a restart needed. The `revision` number is in the JSON for
+   the audit trail; the sentence the operator reads names the token and the
+   network. Adoption refuses while a scanner tick holds its checkpoint lease,
    so the route waits a few seconds for the tick to end before answering 409
    `scanner_busy`; a halted checkpoint is 409 `checkpoint_halted`.
 
-4. **Restart the backend.** Every decoder in a running process is pinned to
-   the allowlist revision it composed at startup; the new token is decodable
-   only after a restart, and it stays inert until enabled.
+   How the scanner follows: a claim that misses because the checkpoint is on
+   a newer revision asks the runtime's `LoadAssets` again for exactly that
+   revision, swaps decoder and revision together, rebuilds the history lane
+   against the new decoder, and retries the claim. The public API's asset
+   capabilities read the scanner's live revision, so an admission no longer
+   turns every asset on the network off until a restart.
 
-5. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
+4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
    with `{"deposit","withdraw","sweep","verified_by","reason"}` — at least
    one capability, and `verified_by` says how a person verified the token is
    what it claims to be. It records the chain's own ingested position as the
    verification point, so the chain must be scanning: 409
-   `checkpoint_unusable` means restart after admission and wait for a block.
+   `checkpoint_unusable` means the chain has ingested nothing yet or is
+   halted; wait for a block or clear the halt.
    An asset that was never admitted is a 404; one already active is 409
    `already_active`; a quarantined or rejected one is 409 `asset_not_pending`
    (re-admit instead).

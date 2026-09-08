@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
@@ -137,7 +138,9 @@ type Spec[O any] struct {
 	Preflight scan.ProvisionPreflight
 }
 
-// Bundle is immutable after construction.
+// Bundle is immutable after construction except for what an allowlist
+// adoption swaps: the scanner's decoder (inside the scanner) and the history
+// lane, both rebuilt by LoadAssets for the adopted revision.
 type Bundle[O any] struct {
 	db          *gorm.DB
 	spec        Spec[O]
@@ -147,8 +150,11 @@ type Bundle[O any] struct {
 	processor   *confirmationworker.Processor
 	scanner     *scan.Scanner[O]
 	watchdog    *checkpointhealth.Watchdog
-	history     *History
 	provisioned bool
+
+	// mu guards history, which reloadAssets replaces between history ticks.
+	mu      sync.RWMutex
+	history *History
 }
 
 // New composes the runtime. The scanner is built in Provision, once the
@@ -220,6 +226,10 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical %s scanner: %w", b.spec.Label, err)
 	}
+	// An asset admitted from the console publishes and adopts a new revision
+	// while this process runs; the scanner follows it by asking LoadAssets
+	// again instead of failing every tick until a restart.
+	scanner.SetReloader(b.reloadAssets)
 	watchdog, err := checkpointhealth.NewWatchdog(
 		b.db, b.network.BlockchainID, b.spec.Stream, b.config.ScannerStaleAfter)
 	if err != nil {
@@ -233,9 +243,52 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("provision canonical %s checkpoint: %w", b.spec.Label, err)
 	}
-	b.scanner, b.watchdog, b.history = scanner, watchdog, assets.History
+	b.scanner, b.watchdog = scanner, watchdog
+	b.mu.Lock()
+	b.history = assets.History
+	b.mu.Unlock()
 	b.provisioned = true
 	return nil
+}
+
+// reloadAssets is the scanner's Reloader: LoadAssets run again, for the
+// revision the checkpoint adopted. The loader reads the newest activated
+// revision; if that is not the one the checkpoint is on, something published
+// in between and the scanner retries on its next tick rather than decode
+// with a token map the checkpoint never adopted. The history lane is rebuilt
+// against the same decoder so a wallet's backfill decodes the new token too.
+func (b *Bundle[O]) reloadAssets(ctx context.Context, revision int64) (scan.Decoder[O], error) {
+	assets, err := b.spec.LoadAssets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if assets.Revision != revision {
+		return nil, fmt.Errorf(
+			"canonical %s loader read allowlist revision %d, the checkpoint adopted %d",
+			b.spec.Label, assets.Revision, revision)
+	}
+	if assets.Decoder == nil {
+		return nil, fmt.Errorf("canonical %s loader composed no decoder for revision %d", b.spec.Label, revision)
+	}
+	b.mu.Lock()
+	b.history = assets.History
+	b.mu.Unlock()
+	return assets.Decoder, nil
+}
+
+func (b *Bundle[O]) currentHistory() *History {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.history
+}
+
+// Revision is the allowlist revision this runtime's scanner decodes with
+// right now: the one it was composed on until an adoption moves it.
+func (b *Bundle[O]) Revision() int64 {
+	if !b.Ready() || b.scanner == nil {
+		return 0
+	}
+	return b.scanner.Revision()
 }
 
 // Ready reports whether the runtime has provisioned and may contribute tasks.
@@ -295,17 +348,23 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 // history lane. It enrolls pre-cutover wallets as well as draining pages, or
 // every address that predates the runtime would stay 'pending' forever.
 func (b *Bundle[O]) HistoryTask() *tasks.Task {
-	if !b.Ready() || b.history == nil || b.history.Worker == nil || b.history.Activation == nil {
+	composed := b.currentHistory()
+	if !b.Ready() || composed == nil || composed.Worker == nil || composed.Activation == nil {
 		return nil
 	}
-	history := b.history
-	cycle := history.Worker.Config().PollPeriod
+	cycle := composed.Worker.Config().PollPeriod
 	networks := []uuid.UUID{b.network.BlockchainID}
 	return &tasks.Task{
 		Name:       "canonical-" + b.spec.Name + "-history-" + b.network.BlockchainID.String(),
-		Timeout:    history.TaskTimeout,
+		Timeout:    composed.TaskTimeout,
 		CycleDelay: &cycle,
+		// Read at every tick, not captured: an adoption rebuilds the lane
+		// against the new decoder, and the tick after it must use that one.
 		Do: func(ctx context.Context) error {
+			history := b.currentHistory()
+			if history == nil || history.Worker == nil || history.Activation == nil {
+				return nil
+			}
 			return historybackfill.DrainWithEnrollment(
 				ctx, b.db, history.Activation, history.Worker, networks, history.EnrollmentLimit)
 		},
@@ -313,10 +372,12 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 }
 
 // ActivationHook freezes H and enqueues an H-bounded history job inside the
-// wallet-allocation transaction; nil when there is no history lane.
+// wallet-allocation transaction; nil when there is no history lane. The
+// enqueuer is a plan, not a decoder, so the one composed at startup stays.
 func (b *Bundle[O]) ActivationHook() walletallocation.ActivationHook {
-	if !b.Ready() || b.history == nil || b.history.Activation == nil {
+	history := b.currentHistory()
+	if !b.Ready() || history == nil || history.Activation == nil {
 		return nil
 	}
-	return b.history.Activation
+	return history.Activation
 }

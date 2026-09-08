@@ -55,8 +55,13 @@ type RuntimeAssetCapability struct {
 	// AllowlistRevision is the revision the composing process pinned every one
 	// of this network's decoders to. It makes the capability asset-exact: an
 	// asset admitted after this process started carries a newer revision, and
-	// no worker here can decode or move it until a restart pins the new one.
+	// no worker here can decode or move it until the decoders adopt it.
 	AllowlistRevision int64
+	// LiveRevision, when set, is the revision the network's scanner decodes
+	// with right now and overrides AllowlistRevision at every read. A runtime
+	// that adopts admissions in-process supplies it; without it the pinned
+	// value stands and an admission closes the network until a restart.
+	LiveRevision      func() int64
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
@@ -66,6 +71,16 @@ type RuntimeAssetCapability struct {
 	// already admitted asset without moving the revision, and a sweep claim
 	// skips an asset with no policy entry in silence.
 	SweepAssetKeys []string
+}
+
+// currentRevision is the revision this capability holds for at this instant.
+func (c RuntimeAssetCapability) currentRevision() int64 {
+	if c.LiveRevision != nil {
+		if live := c.LiveRevision(); live > 0 {
+			return live
+		}
+	}
+	return c.AllowlistRevision
 }
 
 // sweepsAsset reports whether this capability covers one asset by key. An
@@ -129,7 +144,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		}
 		// No revision, no money: a zero would compare unequal to every asset's
 		// revision and close the network by accident rather than by decision.
-		if capability.AllowlistRevision <= 0 {
+		if capability.currentRevision() <= 0 {
 			return nil, fmt.Errorf(
 				"runtime asset capability for network %s standard %s names no pinned "+
 					"allowlist revision", capability.NetworkID, capability.Standard)
@@ -517,10 +532,10 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, projectID uuid.UUI
 			standard:  records[i].Standard,
 		}]
 		// The commands that act on a capability refuse any asset whose state has
-		// moved past the revision this process pinned, so the listing must not
-		// advertise one. A missing capability leaves the zero value, whose
+		// moved past the revision this process decodes with, so the listing must
+		// not advertise one. A missing capability leaves the zero value, whose
 		// revision equals no asset's, so an unknown standard fails closed here.
-		if records[i].AllowlistRevision != capability.AllowlistRevision {
+		if records[i].AllowlistRevision != capability.currentRevision() {
 			records[i].DepositEnabled = false
 			records[i].WithdrawEnabled = false
 			records[i].SweepEnabled = false

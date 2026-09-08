@@ -94,7 +94,11 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		// Token listing: describe, admit, enable. Mainnet keeps the CLI
 		// (docs/runbooks/listing-a-token.md); the describers are the running
 		// runtimes' own node connections.
-		asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains)).Register(router)
+		assetHandler := asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains))
+		// The scanners adopt admissions in-process; the route waits on their
+		// live revision to tell the operator "adopted" instead of "restart".
+		assetHandler.SetLiveRevisions(chains.CollectLiveRevisions(a.Chains))
+		assetHandler.Register(router)
 
 		for _, chain := range a.Chains {
 			if provider, ok := chain.(chains.RouteProvider); ok {

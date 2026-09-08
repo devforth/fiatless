@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
@@ -30,8 +32,10 @@ var (
 	ErrNotProvisioned       = errors.New("canonical live scanner checkpoint is not provisioned")
 	ErrLeaseUnavailable     = errors.New("canonical live scanner lease is unavailable")
 	// ErrAllowlistRevisionDrift means the checkpoint adopted a different
-	// allowlist revision than this process was pinned to; the decoder's token
-	// map is stale and the process must restart. It is distinct from
+	// allowlist revision than this scanner is pinned to and the scanner could
+	// not follow it: it has no Reloader, the reload failed, or the checkpoint
+	// is behind it. The decoder's token map is stale and the tick fails loudly
+	// until a reload succeeds or the process restarts. It is distinct from
 	// ErrLeaseUnavailable, which Drain treats as benign contention.
 	ErrAllowlistRevisionDrift = errors.New(
 		"canonical live scanner checkpoint adopted a different allowlist revision",
@@ -55,10 +59,19 @@ type Source[O any] interface {
 	Block(context.Context, uint64) (BlockEnvelope[O], error)
 }
 
-// Decoder is immutable and pinned to the checkpoint's allowlist revision.
+// Decoder is immutable and pinned to one allowlist revision. The scanner
+// swaps the whole decoder when the checkpoint adopts a newer revision; a
+// decoder never mutates in place.
 type Decoder[O any] interface {
 	Decode(O) (DecodedTransaction, error)
 }
+
+// Reloader builds the decoder for the allowlist revision the checkpoint has
+// adopted since this scanner last pinned one. It runs between claims, on the
+// scanner's goroutine, and must return a decoder for exactly that revision:
+// a loader that read a different revision returns an error and the scanner
+// tries again on its next tick rather than decoding with the wrong token map.
+type Reloader[O any] func(ctx context.Context, revision int64) (Decoder[O], error)
 
 // Writer is the transaction-bound canonical monetary writer (*canonical.Writer
 // in production).
@@ -115,11 +128,20 @@ type Result struct {
 // exclusively through the checkpoint lease and never share in-memory cursor
 // state.
 type Scanner[O any] struct {
-	db      *gorm.DB
-	source  Source[O]
-	decoder Decoder[O]
-	writer  Writer
-	config  Config
+	db     *gorm.DB
+	source Source[O]
+	writer Writer
+	config Config
+
+	// mu guards the two things adoption swaps together: the decoder and the
+	// revision it was built for. Everything else is immutable after
+	// construction. A tick reads both after its claim and before its commit,
+	// and adoption only happens inside claim, so one tick never straddles two
+	// revisions.
+	mu       sync.RWMutex
+	decoder  Decoder[O]
+	revision int64
+	reload   Reloader[O]
 }
 
 func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer Writer, config Config) (*Scanner[O], error) {
@@ -141,7 +163,60 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 		(config.AddressMode != canonical.AddressExact && config.AddressMode != canonical.AddressCaseInsensitive) {
 		return nil, ErrInvalidConfiguration
 	}
-	return &Scanner[O]{db: db, source: source, decoder: decoder, writer: writer, config: config}, nil
+	return &Scanner[O]{
+		db: db, source: source, writer: writer, config: config,
+		decoder: decoder, revision: config.AllowlistRevision,
+	}, nil
+}
+
+// SetReloader lets the scanner follow allowlist adoptions in-process: when
+// its claim finds the checkpoint at a newer revision, it rebuilds the decoder
+// through reload and carries on. Without one, drift is fatal to the tick and
+// the process must restart, which is how every scanner behaved before
+// tokens could be admitted from the console.
+func (s *Scanner[O]) SetReloader(reload Reloader[O]) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reload = reload
+}
+
+// Revision is the allowlist revision this scanner currently decodes with.
+func (s *Scanner[O]) Revision() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revision
+}
+
+func (s *Scanner[O]) currentDecoder() Decoder[O] {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.decoder
+}
+
+// adopt swaps in the decoder for revision. The swap is atomic with the
+// revision it belongs to, so no read ever pairs a decoder with the wrong
+// revision.
+func (s *Scanner[O]) adopt(ctx context.Context, revision int64) error {
+	s.mu.RLock()
+	reload, pinned := s.reload, s.revision
+	s.mu.RUnlock()
+	if reload == nil {
+		return errors.New("no reloader is set")
+	}
+	decoder, err := reload(ctx, revision)
+	if err != nil {
+		return err
+	}
+	if decoder == nil {
+		return errors.New("reloader returned no decoder")
+	}
+	s.mu.Lock()
+	s.decoder, s.revision = decoder, revision
+	s.mu.Unlock()
+	slog.Info("canonical scanner adopted allowlist revision",
+		"stream", s.config.Stream, "blockchain_id", s.config.BlockchainID,
+		"from_revision", pinned, "revision", revision)
+	return nil
 }
 
 // Provision establishes an authoritative anchor and the H/H+1 handoff. The
@@ -221,11 +296,12 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 
 	blockID := uuid.New()
 	transactions := make([]canonical.Transaction, 0, len(envelope.Observations))
+	decoder := s.currentDecoder()
 	for index, observation := range envelope.Observations {
 		if err := ctx.Err(); err != nil {
 			return Result{}, s.fail(ctx, lease, "decode_cancelled", err)
 		}
-		decoded, decodeErr := s.decoder.Decode(observation)
+		decoded, decodeErr := decoder.Decode(observation)
 		if decodeErr != nil {
 			return Result{}, s.fail(ctx, lease, "decode_failed", fmt.Errorf("transaction %d: %w", index, decodeErr))
 		}
@@ -265,7 +341,34 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 // rewind or commit still cannot overlap a decision because lockLease takes
 // FOR UPDATE.
 func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, error) {
+	// Adoption can happen at most a few times per claim: each pass either
+	// takes the lease, fails for a reason adoption cannot fix, or moves the
+	// scanner to the revision the checkpoint is on and tries once more.
+	const maximumAdoptions = 3
+	for adoptions := 0; ; adoptions++ {
+		checkpoint, adoptTo, err := s.claimOnce(ctx)
+		if err != nil || adoptTo == 0 {
+			return checkpoint, err
+		}
+		if adoptions >= maximumAdoptions {
+			return models.ChainSyncCheckpoint{}, fmt.Errorf(
+				"%w: checkpoint moved to revision %d while this scanner was adopting",
+				ErrAllowlistRevisionDrift, adoptTo)
+		}
+		if err := s.adopt(ctx, adoptTo); err != nil {
+			return models.ChainSyncCheckpoint{}, fmt.Errorf(
+				"%w: checkpoint is at revision %d, this scanner is pinned to %d and could not adopt it: %v",
+				ErrAllowlistRevisionDrift, adoptTo, s.Revision(), err)
+		}
+	}
+}
+
+// claimOnce is one attempt at the lease. A non-zero adoptTo means the claim
+// missed only because the checkpoint adopted that newer revision and the
+// scanner has a reloader to follow it with.
+func (s *Scanner[O]) claimOnce(ctx context.Context) (models.ChainSyncCheckpoint, int64, error) {
 	leaseMicros := s.config.LeaseDuration.Microseconds()
+	pinned := s.Revision()
 	var checkpoint models.ChainSyncCheckpoint
 	result := s.db.WithContext(ctx).Raw(`
 		UPDATE chain_sync_checkpoints AS checkpoint
@@ -288,12 +391,12 @@ func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, err
 		        LIMIT 1
 		 )
 		RETURNING checkpoint.*
-	`, s.config.Owner, leaseMicros, s.config.BlockchainID, s.config.Stream, s.config.AllowlistRevision).Scan(&checkpoint)
+	`, s.config.Owner, leaseMicros, s.config.BlockchainID, s.config.Stream, pinned).Scan(&checkpoint)
 	if result.Error != nil {
-		return models.ChainSyncCheckpoint{}, fmt.Errorf("claim EVM scanner checkpoint: %w", result.Error)
+		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("claim EVM scanner checkpoint: %w", result.Error)
 	}
 	if result.RowsAffected == 1 {
-		return checkpoint, nil
+		return checkpoint, 0, nil
 	}
 
 	// The claim matched nothing; the reasons are not equally benign.
@@ -307,20 +410,28 @@ func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, err
 		  FROM chain_sync_checkpoints
 		 WHERE blockchain_id = ? AND stream = ?
 	`, s.config.BlockchainID, s.config.Stream).Scan(&state).Error; err != nil {
-		return models.ChainSyncCheckpoint{}, fmt.Errorf("inspect EVM scanner checkpoint: %w", err)
+		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("inspect EVM scanner checkpoint: %w", err)
 	}
 	if !state.Exists {
-		return models.ChainSyncCheckpoint{}, ErrNotProvisioned
+		return models.ChainSyncCheckpoint{}, 0, ErrNotProvisioned
 	}
 	if state.HaltedAt != nil {
-		return models.ChainSyncCheckpoint{}, ErrHalted
+		return models.ChainSyncCheckpoint{}, 0, ErrHalted
 	}
-	if state.AllowlistRevision != s.config.AllowlistRevision {
-		return models.ChainSyncCheckpoint{}, fmt.Errorf(
+	if state.AllowlistRevision != pinned {
+		// Adoption only ever moves a checkpoint forward; a checkpoint BEHIND
+		// this scanner is a provisioning fault, never something to follow.
+		s.mu.RLock()
+		canAdopt := s.reload != nil
+		s.mu.RUnlock()
+		if canAdopt && state.AllowlistRevision > pinned {
+			return models.ChainSyncCheckpoint{}, state.AllowlistRevision, nil
+		}
+		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf(
 			"%w: checkpoint is at revision %d, this scanner is pinned to %d",
-			ErrAllowlistRevisionDrift, state.AllowlistRevision, s.config.AllowlistRevision)
+			ErrAllowlistRevisionDrift, state.AllowlistRevision, pinned)
 	}
-	return models.ChainSyncCheckpoint{}, ErrLeaseUnavailable
+	return models.ChainSyncCheckpoint{}, 0, ErrLeaseUnavailable
 }
 
 // commitSkippedPosition durably advances one position that holds no block,
@@ -404,7 +515,7 @@ func (s *Scanner[O]) commitBlock(
 		// change would advance the checkpoint until a monetary transaction
 		// exposed the drift.
 		writeResult, err = s.writer.WriteTx(ctx, tx, canonical.Batch{
-			BlockchainID: s.config.BlockchainID, AllowlistRevision: s.config.AllowlistRevision,
+			BlockchainID: s.config.BlockchainID, AllowlistRevision: s.Revision(),
 			Source: models.ChainEventSourceNode, Provider: s.config.Provider,
 			Status: models.ChainEventStatusCanonical, Finality: finality,
 			ObservedAt: heads.ObservedAt, ObservationMeta: observationMeta,

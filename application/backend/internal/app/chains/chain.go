@@ -165,6 +165,33 @@ type SweepSessionOpenerProvider interface {
 	SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener
 }
 
+// LiveRevisionProvider is probed by type assertion; a chain whose scanner
+// adopts allowlist revisions in-process returns, per network it drives, a
+// function answering the revision the scanner decodes with right now. The
+// console's admission route waits on it to tell the operator whether the
+// token is already decoded or a restart is still needed.
+type LiveRevisionProvider interface {
+	LiveRevisions() map[uuid.UUID]func() int64
+}
+
+// CollectLiveRevisions maps every network whose scanner can report its live
+// allowlist revision to that reporter.
+func CollectLiveRevisions(enabled []Chain) map[uuid.UUID]func() int64 {
+	revisions := make(map[uuid.UUID]func() int64)
+	for _, chain := range enabled {
+		provider, ok := chain.(LiveRevisionProvider)
+		if !ok {
+			continue
+		}
+		for networkID, revision := range provider.LiveRevisions() {
+			if networkID != uuid.Nil && revision != nil {
+				revisions[networkID] = revision
+			}
+		}
+	}
+	return revisions
+}
+
 // CollectSweepSessionOpeners maps every network with a running consolidation
 // lane in this process to that lane's tick.
 func CollectSweepSessionOpeners(enabled []Chain) map[uuid.UUID]SweepSessionOpener {

@@ -519,6 +519,10 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			NetworkID:         networkID,
 			Standard:          standard,
 			AllowlistRevision: c.assetRevision,
+			// The scanner adopts console admissions in-process; the public API
+			// must follow it or every asset on the network goes dark until a
+			// restart the operator was told is no longer needed.
+			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 			SweepEnabled:      c.sweepWorker != nil,
@@ -526,6 +530,15 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 		})
 	}
 	return capabilities
+}
+
+// LiveRevisions hands the console the scanner's current allowlist revision,
+// so an admission can report whether this process already decodes the token.
+func (c *tronChain) LiveRevisions() map[uuid.UUID]func() int64 {
+	if c.bundle == nil {
+		return nil
+	}
+	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
 // SweepSessionOpeners hands the console the lane's own session tick; nil when

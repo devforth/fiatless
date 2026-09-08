@@ -36,10 +36,26 @@ import (
 type Handler struct {
 	db         *gorm.DB
 	describers map[uuid.UUID]tokenmeta.Describer
+	// revisions answers, per network, the allowlist revision that network's
+	// scanner decodes with right now (chains.CollectLiveRevisions). After an
+	// admission the route waits on it, so the operator is told whether the
+	// token is already decoded or this backend still needs a restart.
+	revisions map[uuid.UUID]func() int64
 }
 
 func NewHandler(db *gorm.DB, describers map[uuid.UUID]tokenmeta.Describer) *Handler {
-	return &Handler{db: db, describers: describers}
+	return &Handler{db: db, describers: describers, revisions: map[uuid.UUID]func() int64{}}
+}
+
+// SetLiveRevisions hands the handler the scanners' live revision reporters.
+func (h *Handler) SetLiveRevisions(revisions map[uuid.UUID]func() int64) {
+	if h == nil {
+		return
+	}
+	h.revisions = revisions
+	if h.revisions == nil {
+		h.revisions = map[uuid.UUID]func() int64{}
+	}
 }
 
 func (h *Handler) Register(router *routes.Router) {
@@ -67,6 +83,23 @@ const (
 var (
 	scannerBusyBudget = 5 * time.Second
 	scannerBusyStep   = 250 * time.Millisecond
+)
+
+// After a revision is published the scanner adopts it on its next claim; the
+// Tron scanner ticks every three seconds and a tick can spend a few more
+// fetching a block, so the route waits long enough to answer "adopted" in
+// the common case and says "restart" only when the scanner really did not
+// follow. Variables so a test can shorten the wait.
+var (
+	adoptionBudget = 12 * time.Second
+	adoptionStep   = 200 * time.Millisecond
+)
+
+// The admission outcomes the console renders.
+const (
+	statusAdopted        = "adopted"
+	statusPendingRestart = "pending_restart"
+	statusAdmitted       = "admitted"
 )
 
 type describeResponse struct {
@@ -218,21 +251,61 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not admit the asset", err)
 	}
+	// The operator reads a token and a network, never a revision number: the
+	// revision is in the JSON for the audit trail and nowhere in the prose.
+	token := description.Symbol
+	if token == "" {
+		token = description.Contract
+	}
 	if result.AlreadyAdmitted {
 		return utils.RespondWithJSON(w, http.StatusOK, admitResponse{
 			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
-			AssetCount: result.AssetCount, AlreadyAdmitted: true, Status: "admitted",
+			AssetCount: result.AssetCount, AlreadyAdmitted: true, Status: statusAdmitted,
 			Message: fmt.Sprintf(
-				"Already in the live manifest at revision %d; no restart needed.", result.Revision),
+				"%s was already admitted on %s; nothing changed. If it is still pending, enable it on the network's page.",
+				token, chainName),
+		})
+	}
+	if h.waitForAdoption(r.Context(), blockchainID, result.Revision) {
+		return utils.RespondWithJSON(w, http.StatusAccepted, admitResponse{
+			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
+			AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusAdopted,
+			Message: fmt.Sprintf(
+				"%s is admitted on %s and the scanner already decodes it. It stays inert until you enable it on the network's page.",
+				token, chainName),
 		})
 	}
 	return utils.RespondWithJSON(w, http.StatusAccepted, admitResponse{
 		ChainAssetID: result.ChainAssetID, Revision: result.Revision,
-		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: "pending_restart",
+		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusPendingRestart,
 		Message: fmt.Sprintf(
-			"Revision %d published. Restart the backend so the %s scanner decodes this token; it stays inert until enabled.",
-			result.Revision, chainName),
+			"%s is admitted on %s, but this backend has not picked it up. Restart the backend, then enable the token on the network's page.",
+			token, chainName),
 	})
+}
+
+// waitForAdoption reports whether the network's scanner in this process has
+// moved to revision within the adoption budget. A network with no live
+// reporter cannot be waited on and answers false at once.
+func (h *Handler) waitForAdoption(ctx context.Context, blockchainID uuid.UUID, revision int64) bool {
+	live, ok := h.revisions[blockchainID]
+	if !ok || live == nil {
+		return false
+	}
+	deadline := time.Now().Add(adoptionBudget)
+	for {
+		if live() >= revision {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(adoptionStep):
+		}
+	}
 }
 
 // Enable activates an admitted asset with the capabilities requested,
@@ -382,17 +455,18 @@ func (h *Handler) assetState(ctx context.Context, blockchainID, chainAssetID uui
 	return &found.State, nil
 }
 
-// network checks the blockchain exists and names its chain, for the sentence
-// that tells the operator which scanner needs the restart.
+// network checks the blockchain exists and names it the way the console
+// does, "Tron (NILE)", for the sentence the operator reads after admitting.
 func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, error) {
 	if h == nil || h.db == nil {
 		return "", apperr.E(apperr.Internal, "asset control plane is unavailable", nil)
 	}
 	var found struct {
-		Chain string `gorm:"column:chain"`
+		Chain   string `gorm:"column:chain"`
+		Network string `gorm:"column:network"`
 	}
 	result := h.db.WithContext(ctx).Raw(`
-		SELECT chain.name AS chain
+		SELECT chain.name AS chain, network.network AS network
 		  FROM blockchains AS network
 		  JOIN chains AS chain ON chain.id = network.chain_id
 		 WHERE network.id = ?
@@ -403,7 +477,10 @@ func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, 
 	if result.RowsAffected != 1 {
 		return "", apperr.E(apperr.NotFound, "network not found", nil)
 	}
-	return found.Chain, nil
+	if found.Network == "" {
+		return found.Chain, nil
+	}
+	return found.Chain + " (" + found.Network + ")", nil
 }
 
 // refuse is the 409 the console shows verbatim: a stable reason code and the

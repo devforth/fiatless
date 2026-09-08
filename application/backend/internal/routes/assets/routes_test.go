@@ -111,6 +111,7 @@ type harness struct {
 	networkID uuid.UUID
 	coin      string
 	describer *fakeDescriber
+	handler   *Handler
 	router    *routes.Router
 }
 
@@ -129,8 +130,18 @@ func newHarness(t *testing.T, withDescriber bool) *harness {
 		describers[networkID] = describer
 	}
 	router := routes.NewRouter()
-	NewHandler(db, describers).Register(router)
-	return &harness{db: db, networkID: networkID, coin: coin, describer: describer, router: router}
+	handler := NewHandler(db, describers)
+	handler.Register(router)
+	return &harness{db: db, networkID: networkID, coin: coin, describer: describer, handler: handler, router: router}
+}
+
+// shortAdoptionWait makes the post-admission wait fit a test, restoring the
+// production budget afterwards.
+func shortAdoptionWait(t *testing.T, budget time.Duration) {
+	t.Helper()
+	previousBudget, previousStep := adoptionBudget, adoptionStep
+	adoptionBudget, adoptionStep = budget, 10*time.Millisecond
+	t.Cleanup(func() { adoptionBudget, adoptionStep = previousBudget, previousStep })
 }
 
 // newRequest authenticates as the console's service key, the way authorizeAPI
@@ -341,8 +352,12 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 }
 
+// TestAdmitPublishesAnInertAssetThatNeedsARestart: a network whose scanner
+// reports no live revision (a runtime that cannot adopt in-process) still
+// gets the honest answer, a restart.
 func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 	h := newHarness(t, true)
+	shortAdoptionWait(t, 100*time.Millisecond)
 
 	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
 	if status != http.StatusAccepted {
@@ -353,8 +368,9 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 		body["already_admitted"] != false || body["status"] != "pending_restart" {
 		t.Fatalf("admission = %v", body)
 	}
-	if message := body["message"].(string); !strings.Contains(message, "Revision 2 published") ||
-		!strings.Contains(message, "Restart the backend so the Tron scanner") {
+	// The operator reads the token and the network, never a revision number.
+	if message := body["message"].(string); !strings.Contains(message, "USDT is admitted on Tron") ||
+		!strings.Contains(message, "Restart the backend") || strings.Contains(message, "evision") {
 		t.Fatalf("message = %q", message)
 	}
 	// Admitted means decodable, not spendable.
@@ -375,8 +391,68 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 		body["chain_asset_id"] != id || body["revision"] != float64(2) {
 		t.Fatalf("second admit = %d %v", status, body)
 	}
+	if message := body["message"].(string); !strings.Contains(message, "USDT was already admitted on Tron") ||
+		strings.Contains(message, "evision") {
+		t.Fatalf("repeat message = %q", message)
+	}
 	if got := h.revisionCount(t); got != 2 {
 		t.Fatalf("%d revisions after a repeat admit, want 2", got)
+	}
+}
+
+// TestAdmitAnswersAdoptedOnceTheScannerCatchesUp: the scanner reports its
+// live revision; the route waits for it to reach the one just published and
+// tells the operator the token is already decoded, no restart.
+func TestAdmitAnswersAdoptedOnceTheScannerCatchesUp(t *testing.T) {
+	h := newHarness(t, true)
+	shortAdoptionWait(t, 2*time.Second)
+	var polls int
+	h.handler.SetLiveRevisions(map[uuid.UUID]func() int64{
+		h.networkID: func() int64 {
+			// The scanner is still on revision 1 for the first few polls, the
+			// way a real one is until its next tick claims and reloads.
+			polls++
+			if polls < 4 {
+				return 1
+			}
+			return 2
+		},
+	})
+
+	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
+	if status != http.StatusAccepted || body["status"] != "adopted" || body["revision"] != float64(2) {
+		t.Fatalf("admit = %d %v", status, body)
+	}
+	if message := body["message"].(string); !strings.Contains(message, "USDT is admitted on Tron") ||
+		!strings.Contains(message, "already decodes it") || strings.Contains(message, "estart") {
+		t.Fatalf("message = %q", message)
+	}
+	if polls < 4 {
+		t.Fatalf("the route answered after %d polls, before the scanner had caught up", polls)
+	}
+}
+
+// TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp: a live reporter
+// that stays behind for the whole budget means the process did not adopt
+// the revision, and the honest answer is the restart.
+func TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp(t *testing.T) {
+	h := newHarness(t, true)
+	budget := 300 * time.Millisecond
+	shortAdoptionWait(t, budget)
+	h.handler.SetLiveRevisions(map[uuid.UUID]func() int64{
+		h.networkID: func() int64 { return 1 },
+	})
+
+	started := time.Now()
+	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
+	if status != http.StatusAccepted || body["status"] != "pending_restart" {
+		t.Fatalf("admit = %d %v", status, body)
+	}
+	if waited := time.Since(started); waited < budget {
+		t.Fatalf("the route gave up after %s, before the %s budget; it did not wait for the scanner", waited, budget)
+	}
+	if message := body["message"].(string); !strings.Contains(message, "Restart the backend") {
+		t.Fatalf("message = %q", message)
 	}
 }
 
