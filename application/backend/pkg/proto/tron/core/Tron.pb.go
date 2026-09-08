@@ -1256,7 +1256,7 @@ type MarketOrder struct {
 	BuyTokenQuantity        int64  `protobuf:"varint,7,opt,name=buy_token_quantity,json=buyTokenQuantity,proto3" json:"buy_token_quantity,omitempty"` // min to receive
 	SellTokenQuantityRemain int64  `protobuf:"varint,9,opt,name=sell_token_quantity_remain,json=sellTokenQuantityRemain,proto3" json:"sell_token_quantity_remain,omitempty"`
 	// When state != ACTIVE and sell_token_quantity_return !=0,
-	// it means that some sell tokens are returned to the account due to insufficient remaining amount
+	//it means that some sell tokens are returned to the account due to insufficient remaining amount
 	SellTokenQuantityReturn int64             `protobuf:"varint,10,opt,name=sell_token_quantity_return,json=sellTokenQuantityReturn,proto3" json:"sell_token_quantity_return,omitempty"`
 	State                   MarketOrder_State `protobuf:"varint,11,opt,name=state,proto3,enum=protocol.MarketOrder_State" json:"state,omitempty"`
 	Prev                    []byte            `protobuf:"bytes,12,opt,name=prev,proto3" json:"prev,omitempty"`
@@ -1842,9 +1842,9 @@ type Account struct {
 	Frozen []*Account_Frozen `protobuf:"bytes,7,rep,name=frozen,proto3" json:"frozen,omitempty"`
 	// bandwidth, get from frozen
 	NetUsage int64 `protobuf:"varint,8,opt,name=net_usage,json=netUsage,proto3" json:"net_usage,omitempty"`
-	// Frozen balance provided by other accounts to this account
+	//Frozen balance provided by other accounts to this account
 	AcquiredDelegatedFrozenBalanceForBandwidth int64 `protobuf:"varint,41,opt,name=acquired_delegated_frozen_balance_for_bandwidth,json=acquiredDelegatedFrozenBalanceForBandwidth,proto3" json:"acquired_delegated_frozen_balance_for_bandwidth,omitempty"`
-	// Freeze and provide balances to other accounts
+	//Freeze and provide balances to other accounts
 	DelegatedFrozenBalanceForBandwidth int64           `protobuf:"varint,42,opt,name=delegated_frozen_balance_for_bandwidth,json=delegatedFrozenBalanceForBandwidth,proto3" json:"delegated_frozen_balance_for_bandwidth,omitempty"`
 	OldTronPower                       int64           `protobuf:"varint,46,opt,name=old_tron_power,json=oldTronPower,proto3" json:"old_tron_power,omitempty"`
 	TronPower                          *Account_Frozen `protobuf:"bytes,47,opt,name=tron_power,json=tronPower,proto3" json:"tron_power,omitempty"`
@@ -3873,7 +3873,7 @@ type HelloMessage struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	From           *Endpoint        `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	From           *Endpoint             `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
 	Version        int32                 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
 	Timestamp      int64                 `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
 	GenesisBlockId *HelloMessage_BlockId `protobuf:"bytes,4,opt,name=genesisBlockId,proto3" json:"genesisBlockId,omitempty"`
@@ -4173,7 +4173,7 @@ type NodeInfo struct {
 	BeginSyncNum  int64  `protobuf:"varint,1,opt,name=beginSyncNum,proto3" json:"beginSyncNum,omitempty"`
 	Block         string `protobuf:"bytes,2,opt,name=block,proto3" json:"block,omitempty"`
 	SolidityBlock string `protobuf:"bytes,3,opt,name=solidityBlock,proto3" json:"solidityBlock,omitempty"`
-	// connect information
+	//connect information
 	CurrentConnectCount int32                    `protobuf:"varint,4,opt,name=currentConnectCount,proto3" json:"currentConnectCount,omitempty"`
 	ActiveConnectCount  int32                    `protobuf:"varint,5,opt,name=activeConnectCount,proto3" json:"activeConnectCount,omitempty"`
 	PassiveConnectCount int32                    `protobuf:"varint,6,opt,name=passiveConnectCount,proto3" json:"passiveConnectCount,omitempty"`
@@ -4642,9 +4642,9 @@ type Account_AccountResource struct {
 	// the frozen balance for energy
 	FrozenBalanceForEnergy     *Account_Frozen `protobuf:"bytes,2,opt,name=frozen_balance_for_energy,json=frozenBalanceForEnergy,proto3" json:"frozen_balance_for_energy,omitempty"`
 	LatestConsumeTimeForEnergy int64           `protobuf:"varint,3,opt,name=latest_consume_time_for_energy,json=latestConsumeTimeForEnergy,proto3" json:"latest_consume_time_for_energy,omitempty"`
-	// Frozen balance provided by other accounts to this account
+	//Frozen balance provided by other accounts to this account
 	AcquiredDelegatedFrozenBalanceForEnergy int64 `protobuf:"varint,4,opt,name=acquired_delegated_frozen_balance_for_energy,json=acquiredDelegatedFrozenBalanceForEnergy,proto3" json:"acquired_delegated_frozen_balance_for_energy,omitempty"`
-	// Frozen balances provided to other accounts
+	//Frozen balances provided to other accounts
 	DelegatedFrozenBalanceForEnergy int64 `protobuf:"varint,5,opt,name=delegated_frozen_balance_for_energy,json=delegatedFrozenBalanceForEnergy,proto3" json:"delegated_frozen_balance_for_energy,omitempty"`
 	// storage resource, get from market
 	StorageLimit                              int64 `protobuf:"varint,6,opt,name=storage_limit,json=storageLimit,proto3" json:"storage_limit,omitempty"`
@@ -4778,7 +4778,7 @@ type Account_FreezeV2 struct {
 	unknownFields protoimpl.UnknownFields
 
 	Type   ResourceCode `protobuf:"varint,1,opt,name=type,proto3,enum=protocol.ResourceCode" json:"type,omitempty"`
-	Amount int64             `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
+	Amount int64        `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
 }
 
 func (x *Account_FreezeV2) Reset() {
@@ -4817,7 +4817,7 @@ func (x *Account_FreezeV2) GetType() ResourceCode {
 	if x != nil {
 		return x.Type
 	}
-	return ResourceCode(0)
+	return ResourceCode_BANDWIDTH
 }
 
 func (x *Account_FreezeV2) GetAmount() int64 {
@@ -4833,8 +4833,8 @@ type Account_UnFreezeV2 struct {
 	unknownFields protoimpl.UnknownFields
 
 	Type               ResourceCode `protobuf:"varint,1,opt,name=type,proto3,enum=protocol.ResourceCode" json:"type,omitempty"`
-	UnfreezeAmount     int64             `protobuf:"varint,3,opt,name=unfreeze_amount,json=unfreezeAmount,proto3" json:"unfreeze_amount,omitempty"`
-	UnfreezeExpireTime int64             `protobuf:"varint,4,opt,name=unfreeze_expire_time,json=unfreezeExpireTime,proto3" json:"unfreeze_expire_time,omitempty"`
+	UnfreezeAmount     int64        `protobuf:"varint,3,opt,name=unfreeze_amount,json=unfreezeAmount,proto3" json:"unfreeze_amount,omitempty"`
+	UnfreezeExpireTime int64        `protobuf:"varint,4,opt,name=unfreeze_expire_time,json=unfreezeExpireTime,proto3" json:"unfreeze_expire_time,omitempty"`
 }
 
 func (x *Account_UnFreezeV2) Reset() {
@@ -4873,7 +4873,7 @@ func (x *Account_UnFreezeV2) GetType() ResourceCode {
 	if x != nil {
 		return x.Type
 	}
-	return ResourceCode(0)
+	return ResourceCode_BANDWIDTH
 }
 
 func (x *Account_UnFreezeV2) GetUnfreezeAmount() int64 {
@@ -5203,7 +5203,7 @@ type TransactionRaw struct {
 	Auths         []*Authority `protobuf:"bytes,9,rep,name=auths,proto3" json:"auths,omitempty"`
 	// data not used
 	Data []byte `protobuf:"bytes,10,opt,name=data,proto3" json:"data,omitempty"`
-	// only support size = 1,  repeated list here for extension
+	//only support size = 1,  repeated list here for extension
 	Contract []*Transaction_Contract `protobuf:"bytes,11,rep,name=contract,proto3" json:"contract,omitempty"`
 	// scripts not used
 	Scripts   []byte `protobuf:"bytes,12,opt,name=scripts,proto3" json:"scripts,omitempty"`
@@ -5384,8 +5384,8 @@ type BlockHeaderRaw struct {
 	Timestamp  int64  `protobuf:"varint,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
 	TxTrieRoot []byte `protobuf:"bytes,2,opt,name=txTrieRoot,proto3" json:"txTrieRoot,omitempty"`
 	ParentHash []byte `protobuf:"bytes,3,opt,name=parentHash,proto3" json:"parentHash,omitempty"`
-	// bytes nonce = 5;
-	// bytes difficulty = 6;
+	//bytes nonce = 5;
+	//bytes difficulty = 6;
 	Number           int64  `protobuf:"varint,7,opt,name=number,proto3" json:"number,omitempty"`
 	WitnessId        int64  `protobuf:"varint,8,opt,name=witness_id,json=witnessId,proto3" json:"witness_id,omitempty"`
 	WitnessAddress   []byte `protobuf:"bytes,9,opt,name=witness_address,json=witnessAddress,proto3" json:"witness_address,omitempty"`
@@ -9043,8 +9043,8 @@ var file_core_Tron_proto_goTypes = []interface{}{
 	(*MetricsInfo_NetInfo_ApiInfo_ApiDetailInfo)(nil),         // 98: protocol.MetricsInfo.NetInfo.ApiInfo.ApiDetailInfo
 	(*MetricsInfo_NetInfo_LatencyInfo_LatencyDetailInfo)(nil), // 99: protocol.MetricsInfo.NetInfo.LatencyInfo.LatencyDetailInfo
 	(*PBFTMessage_Raw)(nil),                                   // 100: protocol.PBFTMessage.Raw
-	(*Endpoint)(nil),                                     // 101: protocol.Endpoint
-	(ResourceCode)(0),                                    // 102: protocol.ResourceCode
+	(*Endpoint)(nil),                                          // 101: protocol.Endpoint
+	(ResourceCode)(0),                                         // 102: protocol.ResourceCode
 	(*anypb.Any)(nil),                                         // 103: google.protobuf.Any
 }
 var file_core_Tron_proto_depIdxs = []int32{
@@ -9162,6 +9162,8 @@ func file_core_Tron_proto_init() {
 	if File_core_Tron_proto != nil {
 		return
 	}
+	file_core_Discover_proto_init()
+	file_core_contract_common_proto_init()
 	if !protoimpl.UnsafeEnabled {
 		file_core_Tron_proto_msgTypes[0].Exporter = func(v interface{}, i int) interface{} {
 			switch v := v.(*AccountId); i {
