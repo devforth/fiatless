@@ -45,8 +45,19 @@ const GRANTS: Readonly<Record<AdminRole, readonly AdminAction[]>> = {
   // The owner has deferred a finer permission model; until then these are the
   // cells that decide who may move money from the console.
   operator: ["console.read", "blockchains.configure", "rate_sources.configure", "withdrawals.create", "sweeps.run"],
+  // INTERIM, by the owner's decision (2026-09-08): "don't think about
+  // permissions for now". The first account is a security_admin, and every
+  // door built for it was held by operator alone, so the owner could not use
+  // what they had asked for. Until the permission system lands, the identity
+  // administrator holds every action. This deliberately suspends the
+  // separation-of-duty clause above; roles.test.ts pins the suspension so it
+  // is a recorded decision, not drift.
   security_admin: [
     "console.read",
+    "blockchains.configure",
+    "rate_sources.configure",
+    "withdrawals.create",
+    "sweeps.run",
     "admin_users.read",
     "admin_users.create",
     "admin_users.edit",

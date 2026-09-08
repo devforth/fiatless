@@ -358,9 +358,10 @@ test("changing a source is audited under the console prefix before the backend i
     return { statusCode, result };
   };
 
-  // Read-only and identity-administration roles hold no configuration duty:
-  // refused before the audit row, let alone the backend.
-  for (const role of ["observer", "security_admin", "superadmin"]) {
+  // A read-only or unrecognised role holds no configuration duty: refused
+  // before the audit row, let alone the backend. (security_admin holds every
+  // action for now — the owner's interim decision, pinned in roles.test.ts.)
+  for (const role of ["observer", "superadmin"]) {
     assert.equal((await invoke(role)).statusCode, 403, role);
   }
   assert.deepEqual(order, [], `${order.join(", ")} happened for a role that may not configure sources`);

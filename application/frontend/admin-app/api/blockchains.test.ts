@@ -95,7 +95,9 @@ test("adding a chain is operator-only, recorded before the backend is called, an
     return new Response(JSON.stringify(upstream.body), { status: upstream.status, headers: { "content-type": "application/json" } });
   });
 
-  for (const role of ["observer", "security_admin", "unknown"]) {
+  // security_admin is not in this list: it holds every action for now, the
+  // owner's interim decision pinned in roles.test.ts.
+  for (const role of ["observer", "unknown"]) {
     const refused = await invoke(create, role, payload);
     assert.equal(refused.statusCode, 403, role);
     assert.deepEqual(refused.result, { error: "Your role may not perform blockchains.configure" });

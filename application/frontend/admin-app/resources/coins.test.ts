@@ -35,7 +35,10 @@ function fakeAdminforth(sink: { ok: boolean; error?: string }) {
 
 test("the Create button follows the role matrix; edit and delete stay off", async () => {
   assert.equal(await allowedActions.create({ adminUser: session("operator") }), true);
-  for (const role of ["observer", "security_admin", "unknown", undefined]) {
+  // The owner's interim decision (roles.test.ts): security_admin holds every
+  // action, so the first account sees the button.
+  assert.equal(await allowedActions.create({ adminUser: session("security_admin") }), true);
+  for (const role of ["observer", "unknown", undefined]) {
     assert.equal(await allowedActions.create({ adminUser: session(role) }), false, String(role));
   }
   assert.equal(allowedActions.edit, false);
@@ -98,9 +101,10 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   const invoke = (role: string, input: Record<string, unknown> = record) =>
     hook({ record: { ...input }, adminUser: session(role), resource, adminforth });
 
-  // Read-only and identity-administration roles hold no configuration duty:
-  // refused before the audit row, let alone the backend.
-  for (const role of ["observer", "security_admin", "unknown"]) {
+  // A read-only or unrecognised role holds no configuration duty: refused
+  // before the audit row, let alone the backend. (security_admin holds every
+  // action for now — the owner's interim decision, pinned in roles.test.ts.)
+  for (const role of ["observer", "unknown"]) {
     const outcome = await invoke(role);
     assert.equal(outcome.ok, false, role);
     assert.equal(outcome.error, "Your role may not perform blockchains.configure", role);

@@ -38,12 +38,14 @@ const EXPECTED: Record<AdminRole, Record<AdminAction, boolean>> = {
     "admin_users.edit": false,
     "admin_users.delete": false,
   },
+  // INTERIM (owner, 2026-09-08): the identity administrator holds every action
+  // until the permission system lands. See the note in roles.ts.
   security_admin: {
     "console.read": true,
-    "blockchains.configure": false,
-    "rate_sources.configure": false,
-    "withdrawals.create": false,
-    "sweeps.run": false,
+    "blockchains.configure": true,
+    "rate_sources.configure": true,
+    "withdrawals.create": true,
+    "sweeps.run": true,
     "admin_users.read": true,
     "admin_users.create": true,
     "admin_users.edit": true,
@@ -87,12 +89,17 @@ test("no role is redundant and duties stay separated", () => {
   assert.ok(subset(observer, operator) && observer.size < operator.size);
   assert.ok(subset(observer, security) && observer.size < security.size);
 
-  // Operator and security_admin are incomparable in BOTH directions. This is
-  // the separation of duty: whoever configures a network cannot grant access,
-  // and whoever grants access cannot configure a network. A change that makes
-  // either a superset of the other collapses three roles into two, and fails
-  // here rather than silently.
-  assert.ok(!subset(operator, security), "security_admin absorbed operator's duties");
+  // INTERIM (owner, 2026-09-08). The separation of duty used to run both ways:
+  // whoever configures a network could not grant access, and whoever grants
+  // access could not configure a network. The owner has deferred the permission
+  // system and asked that the first account — a security_admin — be able to use
+  // every door, so security_admin is now a strict superset of operator. That is
+  // pinned here as a decision: a change that silently drifts back to two
+  // incomparable roles, or that collapses operator INTO security_admin by
+  // deleting it, fails here rather than passing by accident. The one direction
+  // that still separates duties is kept: an operator cannot grant access.
+  assert.ok(subset(operator, security) && operator.size < security.size,
+    "security_admin no longer holds every operator duty — the owner's interim decision was undone");
   assert.ok(!subset(security, operator), "operator absorbed security_admin's duties");
 
   // Every action is reachable by somebody; a permission nobody holds is dead code.
@@ -118,7 +125,8 @@ test("an unrecognised role grants nothing", () => {
 test("allowedFor resolves per session role", async () => {
   const gate = allowedFor("blockchains.configure");
   assert.equal(await gate({ adminUser: { dbUser: { role: "operator" } } }), true);
-  assert.equal(await gate({ adminUser: { dbUser: { role: "security_admin" } } }), false);
+  // INTERIM (owner, 2026-09-08): security_admin holds every action for now.
+  assert.equal(await gate({ adminUser: { dbUser: { role: "security_admin" } } }), true);
   assert.equal(await gate({ adminUser: { dbUser: { role: "observer" } } }), false);
   assert.equal(await gate({ adminUser: {} }), false);
 });
@@ -150,18 +158,20 @@ test("requireAction refuses the route before the handler runs", async () => {
   assert.deepEqual(calls, [], "an observer reached a configuration route");
   assert.equal(responses[0].status, 403);
 
+  // INTERIM (owner, 2026-09-08): the identity administrator runs every door
+  // until the permission system lands, so this call reaches the handler.
   await route({ adminUser: { dbUser: { role: "security_admin" } } } as never, res());
-  assert.deepEqual(calls, [], "a security admin reached a configuration route");
-  assert.equal(responses[1].status, 403);
+  assert.deepEqual(calls, ["ran"], "a security admin was refused a door the owner opened");
+  assert.equal(responses[1].status, undefined);
 
   // A session with no role at all — an unauthenticated or malformed request
   // that got past the outer authorize — is refused too, not defaulted.
   await route({} as never, res());
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, ["ran"]);
   assert.equal(responses[2].status, 403);
 
   await route({ adminUser: { dbUser: { role: "operator" } } } as never, res());
-  assert.deepEqual(calls, ["ran"]);
+  assert.deepEqual(calls, ["ran", "ran"]);
 });
 
 /**

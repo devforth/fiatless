@@ -127,7 +127,9 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   );
   for (const route of c.routes) assert.ok(route.path.startsWith("/admin/"), route.path);
 
-  for (const role of ["observer", "security_admin", "superadmin", undefined]) {
+  // security_admin is not in this list: it holds every action for now, the
+  // owner's interim decision pinned in roles.test.ts.
+  for (const role of ["observer", "superadmin", undefined]) {
     const refused = await post(c, submission(), { dbUser: { role } });
     assert.equal(refused.status, 403, String(role));
   }
