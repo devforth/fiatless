@@ -25,6 +25,7 @@ func TestKindStatus(t *testing.T) {
 		{"Invalid", Invalid, http.StatusBadRequest},
 		{"Conflict", Conflict, http.StatusConflict},
 		{"Unauthorized", Unauthorized, http.StatusUnauthorized},
+		{"Unavailable", Unavailable, http.StatusServiceUnavailable},
 		{"unknown kind falls through to default", Kind(99), http.StatusInternalServerError},
 	}
 	for _, test := range tests {
@@ -72,6 +73,7 @@ func TestWrapMapsEachKindToItsStatus(t *testing.T) {
 		{Invalid, http.StatusBadRequest},
 		{Conflict, http.StatusConflict},
 		{Unauthorized, http.StatusUnauthorized},
+		{Unavailable, http.StatusServiceUnavailable},
 	}
 	for _, test := range tests {
 		t.Run(http.StatusText(test.want), func(t *testing.T) {

@@ -22,6 +22,7 @@ const (
 	Invalid                  // 400
 	Conflict                 // 409
 	Unauthorized             // 401
+	Unavailable              // 503: a dependency (a chain node) did not answer
 )
 
 // Error is a transport-aware error: a safe public message plus a wrapped
@@ -57,6 +58,8 @@ func (k Kind) Status() int {
 		return http.StatusConflict
 	case Unauthorized:
 		return http.StatusUnauthorized
+	case Unavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

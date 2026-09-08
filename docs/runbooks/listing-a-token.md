@@ -1,8 +1,10 @@
 # Listing a token runbook
 
-Adding a token is two audited operator actions, in this order. Neither is
-reachable from the API: listing an asset decides what this deployment will
-accept and pay out, and that is a decision a person makes.
+Adding a token is two audited operator actions, in this order. On mainnet
+neither is reachable from the API: listing an asset decides what this
+deployment will accept and pay out, and that is a decision a person makes at
+the CLI. Off mainnet the console drives the same two actions through the
+routes in [From the console (testnet)](#from-the-console-testnet).
 
 ```
 admit-asset   →  the runtime can DECODE the token. Nothing may move it.
@@ -88,8 +90,59 @@ SELECT actor_id, action, occurred_at, metadata->>'reason'
   FROM audit_events WHERE target_id = '<id>' ORDER BY occurred_at;
 ```
 
-The asset also appears in the operator console under **Chains → assets** and
-its activation in **Audit Events**.
+Once the console lane lands, the asset appears on its network's page in the
+operator console; its admission and activation appear in **Audit Events**
+either way.
+
+## From the console (testnet)
+
+Off mainnet the backend mounts three operator routes (scope `admin:chains`,
+`server/router.go`) that run the same two actions as the CLI, under the same
+`audit_events` rows, with one difference: **decimals come from the contract**.
+The route asks the token itself and refuses a request that disagrees, so
+nobody types a number a listing site got wrong. Mainnet does not mount them;
+use the CLI above.
+
+The flow is describe → choose the coin → admit → restart → enable.
+
+1. **Describe.** `GET /api/v1/blockchains/{blockchain_id}/tokens/describe?contract=<address>`
+   asks the contract for `decimals()`, `symbol()` and `name()` over the
+   running runtime's own node connection and answers with the normalised
+   contract, the `chain_asset_id` admission would give it, and whether this
+   deployment already lists it (`already_admitted`, `state`). It writes
+   nothing. A network no runtime in this process can read answers 409
+   `no_describer`; an address with no token behind it answers 409
+   `not_a_token`; a node that does not answer is a 503.
+
+2. **Choose the coin.** The ledger coin the token settles as, by code or id
+   (`GET /api/v1/coins`). An unknown coin is a 400.
+
+3. **Admit.** `POST /api/v1/blockchains/{blockchain_id}/assets` with
+   `{"contract","coin","decimals","reason"}`. The route describes the
+   contract again server-side and admits it with the chain's decimals; a
+   request whose `decimals` differ is refused with 409 `decimals_mismatch`
+   and nothing is published. A published revision answers **202**
+   `status: pending_restart`; an asset already in the live manifest answers
+   **200** `status: admitted` with `already_admitted: true` and needs no
+   restart. Adoption refuses while a scanner tick holds its checkpoint lease,
+   so the route waits a few seconds for the tick to end before answering 409
+   `scanner_busy`; a halted checkpoint is 409 `checkpoint_halted`.
+
+4. **Restart the backend.** Every decoder in a running process is pinned to
+   the allowlist revision it composed at startup; the new token is decodable
+   only after a restart, and it stays inert until enabled.
+
+5. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
+   with `{"deposit","withdraw","sweep","verified_by","reason"}` — at least
+   one capability, and `verified_by` says how a person verified the token is
+   what it claims to be. It records the chain's own ingested position as the
+   verification point, so the chain must be scanning: 409
+   `checkpoint_unusable` means restart after admission and wait for a block.
+   An asset that was never admitted is a 404; one already active is 409
+   `already_active`; a quarantined or rejected one is 409 `asset_not_pending`
+   (re-admit instead).
+
+Every refusal carries a stable `reason` and a sentence saying what to do.
 
 ## Turning a token off
 

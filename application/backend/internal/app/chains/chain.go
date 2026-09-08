@@ -22,6 +22,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
 	"fiatless/internal/tasks"
+	"fiatless/internal/tokenmeta"
 	"fiatless/internal/walletallocation"
 )
 
@@ -180,6 +181,32 @@ func CollectSweepSessionOpeners(enabled []Chain) map[uuid.UUID]SweepSessionOpene
 		}
 	}
 	return openers
+}
+
+// TokenDescriberProvider is probed by type assertion; a chain whose node
+// connection is dialled returns a tokenmeta.Describer under every network id
+// it drives. Absence is what the console reads as "no describer": the route
+// never admits a token nothing in this process can read.
+type TokenDescriberProvider interface {
+	TokenDescribers() map[uuid.UUID]tokenmeta.Describer
+}
+
+// CollectTokenDescribers maps every network a running runtime in this process
+// can describe tokens for to that runtime's describer.
+func CollectTokenDescribers(enabled []Chain) map[uuid.UUID]tokenmeta.Describer {
+	describers := make(map[uuid.UUID]tokenmeta.Describer)
+	for _, chain := range enabled {
+		provider, ok := chain.(TokenDescriberProvider)
+		if !ok {
+			continue
+		}
+		for networkID, describer := range provider.TokenDescribers() {
+			if networkID != uuid.Nil && describer != nil {
+				describers[networkID] = describer
+			}
+		}
+	}
+	return describers
 }
 
 // newestActivatedAllowlistRevision reads the revision every runtime asset

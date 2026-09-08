@@ -29,6 +29,14 @@ var ErrAssetNotAdmitted = errors.New("asset has not been admitted on this networ
 // ErrAssetAlreadyActive reports an asset that is already carrying traffic.
 var ErrAssetAlreadyActive = errors.New("asset is already active")
 
+// ErrAssetNotPending reports an asset in a state activation cannot leave from:
+// quarantined or rejected must be re-admitted, not enabled.
+var ErrAssetNotPending = errors.New("only a pending asset may be activated")
+
+// ErrUnknownCoin reports a ledger coin that matches no coins row, by code or
+// by id.
+var ErrUnknownCoin = errors.New("no ledger coin matches")
+
 // ErrCheckpointUnusable reports that the network cannot supply a verification
 // point: activation records the chain position it was approved at.
 var ErrCheckpointUnusable = errors.New("network has no usable canonical checkpoint to verify against")
@@ -270,8 +278,8 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		if current.State != string(models.ChainAssetStatePendingValidation) &&
 			current.State != "pending_backfill" {
 			return fmt.Errorf(
-				"asset %s is %s; only a pending asset may be activated (a quarantined or rejected asset must be re-admitted)",
-				request.ChainAssetID, current.State)
+				"asset %s is %s; %w (a quarantined or rejected asset must be re-admitted)",
+				request.ChainAssetID, current.State, ErrAssetNotPending)
 		}
 
 		position, hash, err := verificationPoint(tx, request.BlockchainID)
@@ -523,21 +531,34 @@ func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (uuid.UUID, erro
 	if value == "" {
 		return uuid.Nil, errors.New("admit asset requires the ledger coin it settles as")
 	}
-	if parsed, err := uuid.Parse(value); err == nil {
-		return parsed, nil
-	}
 	var found struct {
 		ID uuid.UUID `gorm:"column:id"`
 	}
-	result := db.WithContext(ctx).Raw(
-		`SELECT id FROM coins WHERE lower(code) = lower(?)`, value).Scan(&found)
+	var result *gorm.DB
+	// An id is checked too: a coin nobody has created fails here by name
+	// rather than as a foreign-key error inside the admission transaction.
+	if parsed, err := uuid.Parse(value); err == nil {
+		result = db.WithContext(ctx).Raw(`SELECT id FROM coins WHERE id = ?`, parsed).Scan(&found)
+	} else {
+		result = db.WithContext(ctx).Raw(
+			`SELECT id FROM coins WHERE lower(code) = lower(?)`, value).Scan(&found)
+	}
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("resolve coin: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return uuid.Nil, fmt.Errorf("no ledger coin matches %q", coin)
+		return uuid.Nil, fmt.Errorf("%w %q", ErrUnknownCoin, coin)
 	}
 	return found.ID, nil
+}
+
+// AssetIdentity is the identity admission would key for this standard and
+// contract: the console derives a chain asset id from it before admitting,
+// through the same constructor AdmitAsset uses. Standards whose identity needs
+// more than a contract (solana_spl, xrpl_issued) are refused.
+func AssetIdentity(standard models.AssetStandard, contract string) (assets.CanonicalAsset, error) {
+	asset, _, err := canonicalAssetFor(AdmitAssetRequest{Standard: standard, Contract: contract})
+	return asset, err
 }
 
 func nullableString(value string) any {

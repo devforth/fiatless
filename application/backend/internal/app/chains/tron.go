@@ -23,6 +23,8 @@ import (
 	"fiatless/internal/routes"
 	tron_routes "fiatless/internal/routes/tron"
 	"fiatless/internal/tasks"
+	"fiatless/internal/tokenmeta"
+	trontokenmeta "fiatless/internal/tokenmeta/tron"
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
@@ -535,10 +537,24 @@ func (c *tronChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
 }
 
+// TokenDescribers hands the console a TRC-20 describer over this process's
+// own node connection. Init dials the client before the chain joins a.Chains,
+// so by the time the router asks it is set; nil guards the alternate
+// composition roots that never called Init.
+func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
+	if c.grpcClient == nil {
+		return nil
+	}
+	return map[uuid.UUID]tokenmeta.Describer{
+		constants.GetTronBlockchainID(c.network()): trontokenmeta.NewTRC20Describer(c.grpcClient.GetRawClient()),
+	}
+}
+
 var (
 	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
 	_ SweepSessionOpenerProvider    = (*tronChain)(nil)
+	_ TokenDescriberProvider        = (*tronChain)(nil)
 )
 
 // tronSolidifiedConfirmations is Tron's own solidification depth: the SR set

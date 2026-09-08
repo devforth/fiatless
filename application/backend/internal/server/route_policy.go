@@ -51,6 +51,11 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 	{http.MethodGet, "/api/v1/blockchains/evm/available", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	// Token listing decides what this deployment accepts and pays out; it is
+	// the chain-administration scope, like creating a coin or a network.
+	{http.MethodGet, "/api/v1/blockchains/{blockchain_id}/tokens/describe", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/tokens/{token_id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins", []apiauth.Scope{apiauth.ScopeLedgerRead}},

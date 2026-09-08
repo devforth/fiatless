@@ -9,6 +9,7 @@ import (
 	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/routes"
+	asset_routes "fiatless/internal/routes/assets"
 	blockchain_routes "fiatless/internal/routes/blockchains"
 	chain_routes "fiatless/internal/routes/chains"
 	coin_routes "fiatless/internal/routes/coins"
@@ -90,6 +91,10 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 			openers[networkID] = opener
 		}
 		sweep_routes.NewHandler(appDatabase(a), openers).Register(router)
+		// Token listing: describe, admit, enable. Mainnet keeps the CLI
+		// (docs/runbooks/listing-a-token.md); the describers are the running
+		// runtimes' own node connections.
+		asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains)).Register(router)
 
 		for _, chain := range a.Chains {
 			if provider, ok := chain.(chains.RouteProvider); ok {

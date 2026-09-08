@@ -64,8 +64,10 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// 54: 49 before the console could create a coin (POST /coins, +1) or drive
 	// the sweep control plane (open a session now, list sessions, list assets
 	// with their gate, flip one gate: +4).
-	if len(apiRoutePolicies) != 54 {
-		t.Fatalf("policy count = %d, want 54", len(apiRoutePolicies))
+	// 57 after the console could list a token (describe a contract, admit it,
+	// enable it: +3).
+	if len(apiRoutePolicies) != 57 {
+		t.Fatalf("policy count = %d, want 57", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -125,6 +127,10 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		// the merchant contract, so mainnet does not mount it.
 		{http.MethodPost, "/api/v1/sweeps/sessions"},
 		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
+		// Token listing on mainnet is the CLI's: docs/runbooks/listing-a-token.md.
+		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
+		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
+		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},
 	}
 	for _, legacy := range legacyRoutes {
 		response := httptest.NewRecorder()
