@@ -81,12 +81,23 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 	}
 	prepared, err := prepareDynamicEVMCreate(*payload, h.profiles)
 	if err != nil {
-		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration", err)
+		// The reason travels to the console: the operator typed the profile
+		// IDs and can only fix what is named. Every string on this path is
+		// secret-free by construction (Resolve names profile IDs, never env
+		// names or values; bip39 reports a static "invalid mnemonic") and
+		// TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles
+		// pins that, so this is the one Invalid whose cause is public.
+		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration: "+err.Error(), err)
 	}
 	preflightCtx, cancel := context.WithTimeout(r.Context(), h.admissionTimeout)
 	defer cancel()
 	if err := verifyDynamicEVMNode(preflightCtx, prepared.node, payload.ChainID); err != nil {
-		return apperr.E(apperr.Invalid, "Dynamic EVM node preflight failed", err)
+		// The RPC cause can carry the endpoint URL, so it stays in the log;
+		// the operator gets the three things they can act on.
+		return apperr.E(apperr.Invalid, fmt.Sprintf(
+			"Dynamic EVM node preflight failed: node profile %q did not report chain ID %d within %s",
+			prepared.node.ID, payload.ChainID, h.admissionTimeout,
+		), err)
 	}
 	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared); err != nil {
 		if errors.Is(err, dynamicEVMConfigConflict) {

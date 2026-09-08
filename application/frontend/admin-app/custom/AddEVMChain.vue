@@ -1,26 +1,25 @@
 <template>
-  <Dialog
-    class="w-[600px]"
-    header="Add EVM Blockchain"
-    :buttons="[
-      { label: 'Save', onclick: (dialog) => { saveBlockchain(); dialog.hide(); } },
-      { label: 'Cancel', onclick: (dialog) => dialog.hide() },
-    ]"
-  >
+  <Dialog class="w-[600px]" header="Add EVM Blockchain" :buttons="dialogButtons">
     <template #trigger>
       <Button @click="openDialog" icon="flowbite:plus-solid">Add EVM Chain</Button>
     </template>
 
     <div class="space-y-4 p-4">
+      <p v-if="registryError" role="alert" class="rounded border border-red-300 p-3 text-sm text-red-700 dark:text-red-300">
+        {{ registryError }}
+      </p>
       <div>
-      <label class="block mb-1 text-sm font-medium text-gray-900 dark:text-gray-300">Select EVM Chain from Registry</label>
-      <Select class="w-full" v-model="selectedChainId" :options="chainOptions" @update:modelValue="onChainSelected" placeholder="Select a chain" />
-    </div>
+        <label class="block mb-1 text-sm font-medium text-gray-900 dark:text-gray-300">Select EVM chain from the registry</label>
+        <Select class="w-full" v-model="selectedChainId" :options="chainOptions" @update:modelValue="onChainSelected" placeholder="Select a chain" />
+      </div>
 
       <div v-if="selectedChain" class="space-y-3">
         <p class="text-xs text-gray-600 dark:text-gray-400">
-          Select deployment-owned profile IDs that are already configured in the Fiatless backend. No endpoint URL,
-          environment-variable name, mnemonic, or API key is sent by this form or stored in blockchain metadata.
+          Profile IDs are the <code>id</code> values in this deployment's
+          <code>EVM_DYNAMIC_SIGNER_PROFILES_JSON</code>, <code>EVM_DYNAMIC_NODE_PROFILES_JSON</code> and
+          <code>EVM_DYNAMIC_INDEXER_PROFILES_JSON</code>, with <code>environment</code> "testnet" and a node profile
+          whose <code>chain_id</code> is {{ selectedChain.chain_id }}. No endpoint URL, environment-variable name,
+          mnemonic or API key is sent by this form or stored with the chain.
         </p>
         <div>
           <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Signer profile ID</label>
@@ -34,15 +33,37 @@
           <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Historical indexer profile ID</label>
           <Input type="text" v-model="indexerProfile" placeholder="polygon-indexer" />
         </div>
+        <div>
+          <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Coin type (SLIP-44)</label>
+          <Input type="number" v-model="slip44" />
+          <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+            60 is what EVM wallets and the built-in networks derive with on every chain. The treasury address derived
+            at this coin type is bound immutably when the backend restarts.
+            <span v-if="registrySlip44 !== null && registrySlip44 !== slip44">
+              The registry lists {{ registrySlip44 }} for this chain; that is a registry label, not a derivation default.
+            </span>
+          </p>
+        </div>
         <p
           class="text-xs"
           :class="isV1NativeAssetSupported ? 'text-amber-700 dark:text-amber-300' : 'text-red-700 dark:text-red-300'"
         >
           Dynamic EVM v1 supports native assets with exactly 18 decimals.
-          <span v-if="selectedNativeDecimals === null">This registry entry does not declare decimals, so 18 will be used explicitly.</span>
+          <span v-if="selectedNativeDecimals === null">This registry entry does not declare decimals, so 18 will be sent explicitly.</span>
           <span v-else>Selected registry value: {{ selectedNativeDecimals }}.</span>
         </p>
       </div>
+
+      <p
+        v-if="result"
+        role="alert"
+        class="rounded border p-3 text-sm"
+        :class="result.ok
+          ? 'border-green-300 text-green-800 dark:text-green-300'
+          : 'border-red-300 text-red-700 dark:text-red-300'"
+      >
+        {{ result.message }}
+      </p>
     </div>
   </Dialog>
 </template>
@@ -50,101 +71,107 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { Select, Input, Dialog, Button } from '@/afcl';
+import {
+  DEFAULT_EVM_SLIP44,
+  REQUIRED_NATIVE_DECIMALS,
+  buildCreateEVMChainPayload,
+  describeStagingResult,
+  nativeDecimalsOf,
+  type RegistryChain,
+} from './addEVMChain';
 
-const props = defineProps<{ 
-  meta?: any;
-  row?: any;
-}>();
-const emit = defineEmits<{ (e: 'callAction', payload?: any): void }>();
+const availableChains = ref<RegistryChain[]>([]);
+const selectedChainId = ref<number | ''>('');
+const signerProfile = ref('');
+const nodeProfile = ref('');
+const indexerProfile = ref('');
+const slip44 = ref<number>(DEFAULT_EVM_SLIP44);
+const registryError = ref('');
+const result = ref<{ ok: boolean; message: string } | null>(null);
+const saving = ref(false);
 
-const availableChains = ref<any[]>([]);
-const selectedChainId = ref<string>('');
-const signerProfile = ref<string>('');
-const nodeProfile = ref<string>('');
-const indexerProfile = ref<string>('');
+const selectedChain = computed(() => availableChains.value.find((c) => c.chain_id === selectedChainId.value));
 
-const selectedChain = computed(() => {
-  return availableChains.value.find(c => c.chain_id === selectedChainId.value);
+const chainOptions = computed(() =>
+  availableChains.value.map((c) => ({ label: `${c.name} (${c.chain_id})`, value: c.chain_id })),
+);
+
+const registrySlip44 = computed<number | null>(() => {
+  const value = selectedChain.value?.slip44;
+  return typeof value === 'number' && value > 0 ? value : null;
 });
 
-const chainOptions = computed(() => {
-  return availableChains.value.map(c => ({
-    label: c.name,
-    value: c.chain_id
-  }));
-});
+const selectedNativeDecimals = computed(() => nativeDecimalsOf(selectedChain.value));
 
-const selectedNativeDecimals = computed<number | null>(() => {
-  const decimals = selectedChain.value?.native_currency?.decimals;
-  return typeof decimals === 'number' ? decimals : null;
-});
+const isV1NativeAssetSupported = computed(
+  () => selectedNativeDecimals.value === null || selectedNativeDecimals.value === REQUIRED_NATIVE_DECIMALS,
+);
 
-const isV1NativeAssetSupported = computed(() => {
-  return selectedNativeDecimals.value === null || selectedNativeDecimals.value === 18;
-});
+// Once staged there is nothing to save again; closing reloads the list so
+// the new row is on the screen the operator returns to.
+const dialogButtons = computed(() =>
+  result.value?.ok
+    ? [{ label: 'Close', onclick: () => window.location.reload() }]
+    : [
+        {
+          label: 'Save',
+          onclick: () => void saveBlockchain(),
+          options: { disabled: !selectedChain.value || saving.value, loader: saving.value },
+        },
+        { label: 'Cancel', onclick: (dialog: { hide: () => void }) => dialog.hide() },
+      ],
+);
 
 function onChainSelected() {
   signerProfile.value = '';
   nodeProfile.value = '';
   indexerProfile.value = '';
+  slip44.value = DEFAULT_EVM_SLIP44;
+  result.value = null;
 }
 
 async function openDialog() {
+  registryError.value = '';
+  result.value = null;
   try {
     const res = await fetch('/admin/api/blockchains/evm/available');
-    const data = await res.json();
-    availableChains.value = data.chains || [];
+    const data = (await res.json().catch(() => null)) as { chains?: RegistryChain[]; error?: unknown } | null;
+    if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${res.status}`);
+    availableChains.value = data?.chains ?? [];
   } catch (err) {
-    console.error("Failed to load available chains", err);
+    registryError.value =
+      `Could not load the chain registry: ${err instanceof Error ? err.message : String(err)}. ` +
+      'The backend reads it from chainid.network.';
   }
 }
 
 async function saveBlockchain() {
-  if (!selectedChain.value || !signerProfile.value || !nodeProfile.value || !indexerProfile.value) return;
-  if (!isV1NativeAssetSupported.value) {
-    console.error('Dynamic EVM v1 requires native_decimals=18');
-    return;
-  }
-
-  const nc = selectedChain.value.native_currency || {};
-  const payload = {
-    name: selectedChain.value.name,
-    symbol: selectedChain.value.chain,
-    chain_id: selectedChain.value.chain_id,
-    explorer_url: selectedChain.value.explorers && selectedChain.value.explorers.length > 0 ? selectedChain.value.explorers[0] : '',
-    native_name: nc.name || selectedChain.value.name,
-    native_symbol: nc.symbol || selectedChain.value.chain,
-    native_decimals: 18,
-    slip44: selectedChain.value.slip44 ?? 60,
+  const built = buildCreateEVMChainPayload(selectedChain.value, {
     signer_profile: signerProfile.value,
     node_profile: nodeProfile.value,
-    indexer_profile: indexerProfile.value
-  };
-
+    indexer_profile: indexerProfile.value,
+    slip44: slip44.value,
+  });
+  if ('error' in built) {
+    result.value = { ok: false, message: built.error };
+    return;
+  }
+  saving.value = true;
   try {
     const res = await fetch('/admin/api/blockchains', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(built.payload),
     });
-    
-    if (res.ok) {
-      window.location.reload(); 
-    } else {
-      console.error("Failed to save blockchain", await res.text());
-    }
-  } catch(e) {
-    console.error("Failed to save blockchain", e);
+    const body = await res.json().catch(() => null);
+    result.value = describeStagingResult(res.status, body, built.payload.name);
+  } catch (err) {
+    result.value = {
+      ok: false,
+      message: `${built.payload.name} was not staged: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    saving.value = false;
   }
 }
-
-function click(payload: any) {
-  emit('callAction', { ...props.row, ...(props.meta?.extra ?? {}) })
-}
-
-defineExpose({
-  click
-});
 </script>

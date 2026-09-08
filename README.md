@@ -186,7 +186,9 @@ and requires a pre-reviewed binding on mainnet.
 
 The testnet Back Office stages only the three profile IDs and returns
 `202 pending_restart`. Dynamic networks are activated only by a controlled
-restart; hot activation/removal is not implemented. See
+restart; hot activation/removal is not implemented. The operator steps, from
+catalog to a verified live chain, are in
+[`docs/runbooks/adding-an-evm-chain-from-the-console.md`](docs/runbooks/adding-an-evm-chain-from-the-console.md). See
 [`docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md`](docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md)
 and the
 [`canonical EVM provisioning runbook`](docs/runbooks/canonical-evm-runtime-provisioning.md).

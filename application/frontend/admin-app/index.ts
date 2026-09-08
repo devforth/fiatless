@@ -124,6 +124,15 @@ export const admin = new AdminForth({
       icon: "hugeicons:blockchain-04",
       resourceId: "chains",
     },
+    // The concrete networks, and the only page that renders the "Add EVM
+    // Chain" dialog: a resource's list-page injections do not appear in the
+    // inline table on a Chain's show page, so without this entry the dialog
+    // was reachable by typing /admin/resource/blockchains and nothing else.
+    {
+      label: "Blockchains",
+      icon: "hugeicons:blockchain-06",
+      resourceId: "blockchains",
+    },
     {
       label: "Coins",
       icon: "token:btc",

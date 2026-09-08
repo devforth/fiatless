@@ -160,6 +160,10 @@ v1"; this runbook does not restate them.
 
 ### Testnet Back Office staging
 
+The operator-facing steps for the console dialog, its preconditions and how
+to verify the chain afterwards are in
+[`adding-an-evm-chain-from-the-console.md`](adding-an-evm-chain-from-the-console.md).
+
 Outside mainnet, an API key with `admin:chains` may call
 `POST /api/v1/blockchains`. The Back Office form sends only schema-v1 public
 values and signer/node/indexer profile IDs; it never sends an environment name,
