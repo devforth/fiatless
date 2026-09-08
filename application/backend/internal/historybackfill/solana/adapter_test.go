@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"
-	"github.com/mr-tron/base58"
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"

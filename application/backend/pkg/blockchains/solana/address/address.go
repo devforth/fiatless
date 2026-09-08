@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mr-tron/base58"
+	"github.com/btcsuite/btcd/address/v2/base58"
 )
 
 // SolanaAddress represents a Solana address which is the 32-byte Ed25519 public key.
@@ -21,9 +21,10 @@ func NewSolanaAddressFromBase58(addr string) (*SolanaAddress, error) {
 		return nil, errors.New("empty address")
 	}
 
-	decoded, err := base58.Decode(addr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid base58 address: %w", err)
+	// btcd's Decode reports an out-of-alphabet string as an empty result.
+	decoded := base58.Decode(addr)
+	if len(decoded) == 0 {
+		return nil, errors.New("invalid base58 address")
 	}
 	if len(decoded) != 32 {
 		return nil, fmt.Errorf("invalid address length: got %d, want 32", len(decoded))

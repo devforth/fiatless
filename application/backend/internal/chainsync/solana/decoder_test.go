@@ -9,8 +9,8 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"
-	"github.com/mr-tron/base58"
 )
 
 // Identifiers are built from raw bytes and encoded the same way the chain does,
@@ -465,6 +465,54 @@ func TestNewDecoderRejectsAmbiguousConfiguration(t *testing.T) {
 				t.Fatalf("error = %v, want ErrInvalidConfiguration", err)
 			}
 		})
+	}
+}
+
+// TestNormalizeSignatureBase58Vectors pins the base58 side of decodeHash with
+// vectors produced by the implementation in use when the test was written, so
+// a swap of the base58 library is held to byte-identical output. A signature
+// is RAW base58 of 64 bytes: no checksum, leading zero bytes spelled as '1'.
+func TestNormalizeSignatureBase58Vectors(t *testing.T) {
+	for _, v := range []struct{ name, base58, hex string }{
+		{"ascending bytes",
+			"2Ana1pUpv2ZbMVkwF5FXapYeBEjdxDatLn7nvJkhgTSXbs59SyZSx866bXirPgj8QQVB57uxHJBG1YFvkRbFj4T",
+			"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"},
+		{"three leading zero bytes",
+			"111niuWGYe9V2JM5dkcoeNbG32X2SXnKw1xYpfzEBb462N2RqWdnPAXhhVeeS7RFeR3KsxwJRwkQ5bERbHp4L",
+			"0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d"},
+		{"mixed-case spread",
+			"13NyrPjn1ZXB8gM7f4SAbgv6LVjbmMCWWhigwqudF7kEUEwSzkbo2ec1cMtBvdaP9C1iGUuDncsfqjweSqEiqgn",
+			"00090e171c252a333841464f545d626b70797e878c959aa3a8b1b6bfc4cdd2dbe0e9eef7fc050a131821262f343d424b50595e676c757a838891969fa4adb2bb"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			got, err := NormalizeSignature(v.base58)
+			if err != nil {
+				t.Fatalf("normalize %q: %v", v.base58, err)
+			}
+			if got != "0x"+v.hex {
+				t.Fatalf("normalized to %s, want 0x%s", got, v.hex)
+			}
+		})
+	}
+
+	for _, v := range []struct{ name, input string }{
+		{"empty", ""},
+		{"characters outside the alphabet", "0OIl"},
+		{"63 bytes", "GMkH3brNXiNNs1tiFZHu4yZSRrzJwxi5wB9bHFtMinfCXNnR1adh8Vo8NTheK4evneedH4qmvjeqcBBNAefgS"},
+		{"65 bytes", "6AC8icZpV3trdTvvR7m7zGrf6BdC6iYZcJ8ygHMtZ9hg4t1JHeeDYJHVhQbj18LwgJfMTBWizvpHFNxtEfYBzeEt"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			if got, err := NormalizeSignature(v.input); !errors.Is(err, ErrInvalidObservation) {
+				t.Fatalf("%q normalized to %q, error = %v, want ErrInvalidObservation", v.input, got, err)
+			}
+		})
+	}
+
+	// Addresses take the 32-byte path through the same library; a key with two
+	// leading zero bytes pins that its '1' prefix survives normalization.
+	const leadingZeros = "11CiMQsCUhqABwwLyCFeX2iPnBZX3s28dUUCBrirhs"
+	if got, err := NormalizeAddress(leadingZeros); err != nil || got != leadingZeros {
+		t.Fatalf("NormalizeAddress(%q) = %q, %v", leadingZeros, got, err)
 	}
 }
 

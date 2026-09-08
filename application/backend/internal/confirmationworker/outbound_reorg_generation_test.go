@@ -23,11 +23,11 @@ import (
 	"fiatless/internal/xrploutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/ethereum/go-ethereum/crypto"
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/mr-tron/base58"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )

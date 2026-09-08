@@ -14,9 +14,9 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
 
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/mr-tron/base58"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )

@@ -22,8 +22,8 @@ import (
 	"fiatless/internal/models"
 	solanaaddress "fiatless/pkg/blockchains/solana/address"
 
+	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"
-	"github.com/mr-tron/base58"
 )
 
 const (
@@ -504,9 +504,10 @@ func decodeHash(value string, byteLength int) ([]byte, error) {
 	if strings.HasPrefix(value, "0x") {
 		return nil, fmt.Errorf("0x-prefixed value is not %d hexadecimal bytes", byteLength)
 	}
-	raw, err := base58.Decode(value)
-	if err != nil {
-		return nil, fmt.Errorf("value is neither %d-byte hex nor base58: %v", byteLength, err)
+	// btcd's Decode reports an out-of-alphabet string as an empty result.
+	raw := base58.Decode(value)
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("value is neither %d-byte hex nor base58", byteLength)
 	}
 	if len(raw) != byteLength {
 		return nil, fmt.Errorf("base58 value decodes to %d bytes, want %d", len(raw), byteLength)

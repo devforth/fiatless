@@ -4,13 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"time"
 
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
-	"go.uber.org/ratelimit"
+	"golang.org/x/time/rate"
 )
 
 // MaximumResponseBytes bounds one Solana JSON-RPC response body. solana-go's
@@ -36,8 +35,9 @@ func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 		return solana_rpc.NewWithCustomRPCClient(client)
 	}
 	return solana_rpc.NewWithCustomRPCClient(&rateLimitedRPC{
-		client:  client,
-		limiter: ratelimit.New(int(math.Ceil(requestsPerSecond))),
+		client: client,
+		// Burst size 1, as the HTTP and gRPC transports.
+		limiter: rate.NewLimiter(rate.Limit(requestsPerSecond), 1),
 	})
 }
 
@@ -78,13 +78,27 @@ func (b *boundedBody) Close() error { return b.inner.Close() }
 // because its constructor hardcodes an unbounded HTTP client.
 type rateLimitedRPC struct {
 	client  jsonrpc.RPCClient
-	limiter ratelimit.Limiter
+	limiter *rate.Limiter
+}
+
+// wait takes the caller's turn under the request's own context, the way the
+// HTTP and gRPC transports do: a cancelled lane leaves the queue at once.
+func (r *rateLimitedRPC) wait(ctx context.Context) error {
+	if err := r.limiter.Wait(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("rate limit error waiting for token: %w", err)
+	}
+	return nil
 }
 
 func (r *rateLimitedRPC) CallForInto(
 	ctx context.Context, out any, method string, params []any,
 ) error {
-	r.limiter.Take()
+	if err := r.wait(ctx); err != nil {
+		return err
+	}
 	return r.client.CallForInto(ctx, &out, method, params)
 }
 
@@ -92,13 +106,17 @@ func (r *rateLimitedRPC) CallWithCallback(
 	ctx context.Context, method string, params []any,
 	callback func(*http.Request, *http.Response) error,
 ) error {
-	r.limiter.Take()
+	if err := r.wait(ctx); err != nil {
+		return err
+	}
 	return r.client.CallWithCallback(ctx, method, params, callback)
 }
 
 func (r *rateLimitedRPC) CallBatch(
 	ctx context.Context, requests jsonrpc.RPCRequests,
 ) (jsonrpc.RPCResponses, error) {
-	r.limiter.Take()
+	if err := r.wait(ctx); err != nil {
+		return nil, err
+	}
 	return r.client.CallBatch(ctx, requests)
 }

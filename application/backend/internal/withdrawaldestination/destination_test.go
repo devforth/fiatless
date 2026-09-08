@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
-	"github.com/mr-tron/base58"
 
 	"fiatless/internal/models"
 )
@@ -235,8 +234,8 @@ func TestValidateSolanaBase58PublicKeyGolden(t *testing.T) {
 	config := tests[1]
 	for _, input := range []string{
 		"0PjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-		base58.Encode(make([]byte, 31)),
-		base58.Encode(make([]byte, 33)),
+		btcbase58.Encode(make([]byte, 31)),
+		btcbase58.Encode(make([]byte, 33)),
 		solanaUSDC + " ",
 	} {
 		config.Address = input
