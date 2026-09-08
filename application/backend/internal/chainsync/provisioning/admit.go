@@ -13,6 +13,7 @@ import (
 
 	"fiatless/internal/assets"
 	"fiatless/internal/chainsync/runtimeassets"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -92,7 +93,10 @@ func AdmitCanonicalAsset(
 
 	var result AdmissionResult
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now, err := admissionDatabaseTime(tx)
+		// Transaction start, not the wall clock: consumers resolve the live
+		// manifest with `activated_at <= CURRENT_TIMESTAMP`, so a later stamp
+		// would be invisible to the pre-commit load check.
+		now, err := dbclock.Transaction(tx)
 		if err != nil {
 			return err
 		}
@@ -375,18 +379,6 @@ func lockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) error {
 		return fmt.Errorf("%w: unknown network %s", ErrInvalidAdmission, blockchainID)
 	}
 	return nil
-}
-
-// admissionDatabaseTime returns the transaction-start time, not
-// clock_timestamp(): consumers resolve the live manifest with
-// `activated_at <= CURRENT_TIMESTAMP`, so a later stamp would be invisible to
-// the pre-commit load check.
-func admissionDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	return now.UTC(), nil
 }
 
 // normalizeAdmission validates and canonicalises before anything is written;

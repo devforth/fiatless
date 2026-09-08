@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
 
@@ -205,7 +206,7 @@ func (s *Store) PrepareSignedAttempt(
 		if marshalErr != nil {
 			return errors.New("encode signed EVM protocol identity")
 		}
-		signedAt, clockErr := preparationDatabaseTime(tx)
+		signedAt, clockErr := dbclock.Wall(tx)
 		if clockErr != nil {
 			return clockErr
 		}
@@ -221,7 +222,7 @@ func (s *Store) PrepareSignedAttempt(
 			return transitionErr
 		}
 
-		startedAt, clockErr := preparationDatabaseTime(tx)
+		startedAt, clockErr := dbclock.Wall(tx)
 		if clockErr != nil {
 			return clockErr
 		}
@@ -675,14 +676,6 @@ func insertPreparationBroadcastAttempt(
 		return ErrLeaseLost
 	}
 	return nil
-}
-
-func preparationDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read EVM preparation database time: %w", err)
-	}
-	return now.UTC(), nil
 }
 
 func normalizePreparationError(err error) error {

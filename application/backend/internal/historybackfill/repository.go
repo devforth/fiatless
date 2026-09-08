@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -762,9 +763,6 @@ func appendHistoryEvent(
 func historyTime(value time.Time) time.Time { return value.UTC().Truncate(time.Microsecond) }
 
 func historyDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read PostgreSQL clock: %w", err)
-	}
-	return historyTime(now), nil
+	now, err := dbclock.Wall(tx)
+	return historyTime(now), err
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -82,7 +83,7 @@ func (s *Store) processNextCanonicalWithdrawal(
 			Status: models.WithdrawalStatus(candidate.WithdrawalStatus),
 		}
 
-		now, err := settlementDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -472,17 +473,6 @@ func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementC
 		return ErrCanonicalSettlementConflict
 	}
 	return nil
-}
-
-func settlementDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read canonical EVM settlement database time: %w", err)
-	}
-	if now.IsZero() {
-		return time.Time{}, errors.New("canonical EVM settlement database time is unavailable")
-	}
-	return now.UTC(), nil
 }
 
 func canonicalSettlementUUID(kind string, withdrawalID uuid.UUID) uuid.UUID {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -101,9 +102,9 @@ func parkStaleReorgCase(tx *gorm.DB, workerID string, candidate staleReorgCase) 
 		return ErrReorgEscalationConflict
 	}
 
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return fmt.Errorf("read database time: %w", err)
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return err
 	}
 
 	caseUpdate := tx.Table("evm_sweep_canonical_reorg_cases").

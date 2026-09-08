@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -472,9 +473,9 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	if batch.ObservedAt.IsZero() {
 		// Unset means the database's now, read once so the batch carries one
 		// instant; a Go-stamped time is the two-clock bug.
-		var now time.Time
-		if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-			return Result{}, fmt.Errorf("read database clock: %w", err)
+		now, err := dbclock.Wall(tx)
+		if err != nil {
+			return Result{}, err
 		}
 		batch.ObservedAt = now.UTC().Truncate(time.Microsecond)
 	}

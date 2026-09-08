@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -162,7 +163,7 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 				return
 			}
 			errs[index] = fixture.db.Transaction(func(tx *gorm.DB) error {
-				now, err := databaseTime(tx)
+				now, err := dbclock.Wall(tx)
 				if err != nil {
 					return err
 				}

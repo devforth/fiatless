@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 )
 
@@ -109,11 +109,10 @@ func seedSignerBinding(
 
 	// Database time: the schema compares activated_at to a server-defaulted
 	// created_at, and an app clock a second behind fails the CHECK.
-	var databaseNow time.Time
-	if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Row().Scan(&databaseNow); err != nil {
+	databaseNow, err := dbclock.Transaction(tx)
+	if err != nil {
 		return fmt.Errorf("read database time for signer activation: %w", err)
 	}
-	databaseNow = databaseNow.UTC()
 
 	row := models.ChainSignerBinding{
 		BlockchainID:       blockchainID,

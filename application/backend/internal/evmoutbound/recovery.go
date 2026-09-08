@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -87,7 +89,7 @@ func (s *Store) recoverExpiredPreparedAttempt(
 		}
 
 		evidenceValid := recoveryCryptographicEvidenceValid(candidate, allocation)
-		now, err := recoveryDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -398,12 +400,6 @@ func recoveryCryptographicEvidenceValid(candidate recoveryCandidate, allocation 
 	)
 	return err == nil && verified.TxHash() == candidate.IntentTxHash &&
 		verified.SHA256() == digest && verified.ProtocolIdentity() == identity
-}
-
-func recoveryDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error
-	return now.UTC(), err
 }
 
 func recoveryMarkAttemptAmbiguous(

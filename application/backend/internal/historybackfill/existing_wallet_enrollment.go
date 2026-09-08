@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
@@ -172,9 +173,9 @@ func recordEnrollmentFailure(
 	if len(detail) > 500 {
 		detail = detail[:500]
 	}
-	var now time.Time
-	if err := db.WithContext(ctx).Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return fmt.Errorf("read PostgreSQL clock: %w", err)
+	now, err := dbclock.Wall(db.WithContext(ctx))
+	if err != nil {
+		return err
 	}
 	if _, err := subject.row().update(db.WithContext(ctx), `history_enrollment_attempts =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 0
@@ -454,9 +455,9 @@ func liveHistoryJobExists(tx *gorm.DB, walletID uuid.UUID) (bool, error) {
 // or the attempts spent before succeeding would be charged against the next
 // cycle after a history-resume.
 func resetEnrollmentBudget(tx *gorm.DB, subject enrollmentSubject) error {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return fmt.Errorf("read PostgreSQL clock: %w", err)
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return err
 	}
 	if _, err := subject.row().update(tx, `history_enrollment_attempts = 0,
 		    history_enrollment_error = NULL,

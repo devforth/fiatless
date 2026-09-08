@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -817,8 +818,8 @@ func (s *Scanner[O]) rewind(
 		if confirmedReverted != 0 && s.config.ReorgProjector == nil {
 			return &fatalReorgError{reason: "confirmed_reorg_projector_unavailable"}
 		}
-		var reorgTime time.Time
-		if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Scan(&reorgTime).Error; err != nil || reorgTime.IsZero() {
+		reorgTime, err := dbclock.Transaction(tx)
+		if err != nil {
 			return fmt.Errorf("read reorg database time: %w", err)
 		}
 		transactionUpdate := tx.Model(&models.ChainTransaction{}).

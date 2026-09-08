@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
@@ -222,7 +223,7 @@ func (s *Store) PrepareReconciliationRebroadcast(
 		if err != nil {
 			return err
 		}
-		startedAt, err := broadcastDatabaseTime(tx)
+		startedAt, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -289,7 +290,7 @@ func (s *Store) AcceptReconciliationRebroadcast(
 			return ErrReconciliationRebroadcastConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -343,7 +344,7 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 			return ErrReconciliationRebroadcastConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -403,7 +404,7 @@ func (s *Store) DeferReconciliationRebroadcast(
 			return ErrReconciliationRebroadcastConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}

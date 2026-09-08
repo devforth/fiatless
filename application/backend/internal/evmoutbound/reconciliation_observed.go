@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/dbclock"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -56,7 +58,7 @@ func (s *Store) ResolveObservedReconciliation(
 			return ErrObservedReconciliationConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}

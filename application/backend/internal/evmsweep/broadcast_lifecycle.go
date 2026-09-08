@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	"fiatless/internal/tronoutbound"
@@ -1596,14 +1597,7 @@ func deterministicInitialBroadcastCaseID(intentID uuid.UUID) uuid.UUID {
 	return uuid.NewSHA1(intentID, []byte("reconciliation:1"))
 }
 
-func sweepBroadcastDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{},
-			fmt.Errorf("read initial EVM sweep broadcast time: %w", err)
-	}
-	return now.UTC(), nil
-}
+func sweepBroadcastDatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
 func requireInitialBroadcastRow(result *gorm.DB) error {
 	if result.Error != nil {

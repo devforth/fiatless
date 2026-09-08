@@ -2,8 +2,9 @@ package evmsweep
 
 import (
 	"errors"
-	"fmt"
 	"time"
+
+	"fiatless/internal/dbclock"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -49,19 +50,7 @@ func nextPlanGenerationForObservation(
 	return latest.PlanGeneration + 1, true
 }
 
-func loadPlanningDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var row struct {
-		DatabaseNow time.Time `gorm:"column:database_now"`
-	}
-	result := tx.Raw(`SELECT clock_timestamp() AS database_now`).Scan(&row)
-	if result.Error != nil {
-		return time.Time{}, fmt.Errorf("read EVM sweep planning database time: %w", result.Error)
-	}
-	if result.RowsAffected != 1 || row.DatabaseNow.IsZero() {
-		return time.Time{}, errors.New("invalid EVM sweep planning database time")
-	}
-	return row.DatabaseNow, nil
-}
+func loadPlanningDatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
 func validatePlanningObservationFreshness(
 	freshness planningFreshness,

@@ -9,8 +9,9 @@ package outbound
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
+
+	"fiatless/internal/dbclock"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -79,13 +80,7 @@ func NewStore(db *gorm.DB, lane Lane) (*Store, error) {
 
 // DatabaseTime is the one clock a decision compared to clock_timestamp() may
 // be stamped with.
-func DatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	return now.UTC(), nil
-}
+func DatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
 func (s *Store) transaction(ctx context.Context, body func(tx *gorm.DB) error) error {
 	return s.db.WithContext(ctx).Transaction(body)

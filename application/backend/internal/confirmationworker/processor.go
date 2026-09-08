@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/internal/confirmations"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -57,7 +58,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-		now, err := databaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -74,7 +75,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-		now, err := databaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -850,19 +851,6 @@ func latestOutboundReorgGeneration(tx *gorm.DB, transactionID uuid.UUID, unresol
 		return 0, false, errors.New("outbound canonical reorg event has invalid generation")
 	}
 	return row.Generation, true, nil
-}
-
-func databaseTime(tx *gorm.DB) (time.Time, error) {
-	var row struct {
-		Now time.Time `gorm:"column:now"`
-	}
-	if err := tx.Raw("SELECT clock_timestamp() AS now").Scan(&row).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read database time: %w", err)
-	}
-	if row.Now.IsZero() {
-		return time.Time{}, errors.New("database returned zero time")
-	}
-	return row.Now.UTC(), nil
 }
 
 func cloneInt64(value *int64) *int64 {

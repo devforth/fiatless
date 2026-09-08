@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -482,9 +483,6 @@ func databaseTime(value time.Time) time.Time {
 }
 
 func currentDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read PostgreSQL clock: %w", err)
-	}
-	return databaseTime(now), nil
+	now, err := dbclock.Wall(tx)
+	return databaseTime(now), err
 }

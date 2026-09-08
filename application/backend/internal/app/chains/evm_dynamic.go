@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/blockchains/ethereum"
@@ -210,11 +211,10 @@ func admitDynamicSignerBindings(
 				return fmt.Errorf("lock EVM signer binding for %s: %w", item.runtime.blockchainID, err)
 			}
 		}
-		var databaseNow time.Time
-		if err := tx.Raw("SELECT CURRENT_TIMESTAMP").Scan(&databaseNow).Error; err != nil {
+		databaseNow, err := dbclock.Transaction(tx)
+		if err != nil {
 			return fmt.Errorf("read database time for EVM signer admission: %w", err)
 		}
-		databaseNow = databaseNow.UTC()
 
 		for _, item := range ordered {
 			if err := validateWalletNamespace(

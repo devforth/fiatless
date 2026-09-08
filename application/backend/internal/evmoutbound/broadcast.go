@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"fiatless/internal/dbclock"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -58,7 +60,7 @@ func (s *Store) AcceptBroadcast(
 			return ErrBroadcastConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -103,7 +105,7 @@ func (s *Store) MarkBroadcastAmbiguous(
 			return ErrBroadcastConflict
 		}
 
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -140,7 +142,7 @@ func (s *Store) DeferInitialBroadcast(
 		if state.AttemptStatus != "started" || !state.readyForInitialTransition() {
 			return ErrBroadcastConflict
 		}
-		now, err := broadcastDatabaseTime(tx)
+		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
@@ -827,14 +829,6 @@ func requireBroadcastTransitionRow(result *gorm.DB, operation string) error {
 		return ErrBroadcastConflict
 	}
 	return nil
-}
-
-func broadcastDatabaseTime(tx *gorm.DB) (time.Time, error) {
-	var now time.Time
-	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read EVM broadcast database time: %w", err)
-	}
-	return now.UTC(), nil
 }
 
 func deterministicBroadcastUUID(kind string, attemptID uuid.UUID) uuid.UUID {
