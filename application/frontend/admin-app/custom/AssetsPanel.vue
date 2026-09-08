@@ -2,7 +2,7 @@
   <section class="mt-6 space-y-3" aria-labelledby="assets-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 id="assets-heading" class="text-lg font-semibold">Assets</h2>
+        <h2 id="assets-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Assets</h2>
         <p class="text-sm text-gray-500 dark:text-gray-400">
           Every asset admitted on this network. A pending one is inert until it is enabled here, after the
           backend restart that publishes its allowlist revision.
@@ -14,7 +14,7 @@
     <p v-if="enabled" class="rounded border border-green-300 p-3 text-sm text-green-800 dark:text-green-300">{{ enabled }}</p>
 
     <div class="overflow-x-auto">
-      <table class="w-full text-left text-sm">
+      <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100">
         <thead class="text-xs uppercase text-gray-500 dark:text-gray-400">
           <tr>
             <th class="py-2 pr-4">Asset</th>

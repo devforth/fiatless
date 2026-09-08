@@ -1,4 +1,7 @@
 <template>
+  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
+       shrinks to the button, so two dialogs share the list page's button row. -->
+  <span class="inline-flex">
   <Dialog class="w-[600px]" header="Add EVM Blockchain" :buttons="dialogButtons">
     <template #trigger>
       <Button @click="openDialog" icon="flowbite:plus-solid">Add EVM Chain</Button>
@@ -66,6 +69,7 @@
       </p>
     </div>
   </Dialog>
+  </span>
 </template>
 
 <script setup lang="ts">

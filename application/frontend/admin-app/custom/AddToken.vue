@@ -1,4 +1,7 @@
 <template>
+  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
+       shrinks to the button, so two dialogs share the list page's button row. -->
+  <span class="inline-flex">
   <Dialog class="w-[640px]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
       <Button @click="openDialog" icon="flowbite:plus-solid">Add token</Button>
@@ -99,6 +102,7 @@
       </p>
     </div>
   </Dialog>
+  </span>
 </template>
 
 <script setup lang="ts">
