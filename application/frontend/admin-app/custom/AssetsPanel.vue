@@ -4,8 +4,7 @@
       <div>
         <h2 id="assets-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Assets</h2>
         <p class="text-sm text-gray-500 dark:text-gray-400">
-          Every asset admitted on this network. A pending one is inert until it is enabled here, after the
-          backend restart that publishes its allowlist revision.
+          Every asset admitted on this network. A pending one is decoded but inert until it is enabled here.
         </p>
       </div>
       <Button variant="secondary" :disabled="loading" :loader="loading" @click="() => void reload()">Refresh</Button>

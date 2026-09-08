@@ -128,14 +128,29 @@ test("a refusal is the stable reason then the backend's words verbatim; anything
   assert.equal(describeErrorText(500, "bad gateway"), "HTTP 500");
 });
 
-test("202 is a revision to restart into, 200 an asset already there, and everything else a refusal", () => {
+test("202 is an admission in the backend's own words, 200 an asset already there, and everything else a refusal", () => {
+  // The backend's sentence names the token and the network; the dialog shows
+  // it verbatim and never invents a revision number.
   assert.deepEqual(
-    describeAdmitResult(202, { chain_asset_id: "a", revision: 7, asset_count: 3, already_admitted: false, status: "pending_restart", message: "m" }),
-    { ok: true, message: "Revision 7 published. Restart the backend; the token stays inert until enabled on the network's page." },
+    describeAdmitResult(202, { chain_asset_id: "a", revision: 7, asset_count: 3, already_admitted: false, status: "adopted", message: "DFCN is admitted on Tron (NILE) and the scanner already decodes it." }),
+    { ok: true, message: "DFCN is admitted on Tron (NILE) and the scanner already decodes it." },
   );
+  // A 202 with no sentence still reads as the status says: adopted needs no
+  // restart, pending_restart does.
+  const adopted = describeAdmitResult(202, { chain_asset_id: "a", revision: 7, status: "adopted" });
+  assert.equal(adopted.ok, true);
+  assert.doesNotMatch(adopted.message, /estart|evision/);
+  const stale = describeAdmitResult(202, { chain_asset_id: "a", revision: 7, status: "pending_restart" });
+  assert.equal(stale.ok, true);
+  assert.match(stale.message, /Restart the backend/);
+  assert.doesNotMatch(stale.message, /evision/);
   const already = describeAdmitResult(200, { chain_asset_id: "a", revision: 6, already_admitted: true, status: "admitted" });
   assert.equal(already.ok, true);
   assert.match(already.message, /already admitted on this network; nothing was changed/);
+  assert.equal(
+    describeAdmitResult(200, { already_admitted: true, status: "admitted", message: "USDT was already admitted on Tron (NILE); nothing changed." }).message,
+    "USDT was already admitted on Tron (NILE); nothing changed.",
+  );
   assert.deepEqual(describeAdmitResult(409, { reason: "decimals_mismatch", message: "the contract reports 18" }), {
     ok: false,
     message: "decimals_mismatch: the contract reports 18",

@@ -157,19 +157,38 @@ export function describeErrorText(status: number, body: unknown): string {
   return `HTTP ${status}`;
 }
 
-/** The sentence after Confirm: 202 is a revision to restart into, 200 an asset that was already there. */
+/**
+ * The sentence after Confirm. The backend writes it in the operator's terms —
+ * the token and the network, never an allowlist revision number — and the
+ * dialog shows it verbatim; the fallbacks below only cover an answer with no
+ * sentence. 202 is an admission: `adopted` means the scanner already decodes
+ * the token, `pending_restart` that this backend did not follow and needs a
+ * restart. 200 is an asset that was already there.
+ */
 export function describeAdmitResult(status: number, body: unknown): { ok: boolean; message: string } {
-  const record = (body ?? {}) as { revision?: unknown; already_admitted?: unknown; message?: unknown };
+  const record = (body ?? {}) as { already_admitted?: unknown; status?: unknown; message?: unknown };
+  const said = typeof record.message === "string" && record.message.trim() !== "" ? record.message : null;
   if (status === 202) {
+    if (record.status === "pending_restart") {
+      return {
+        ok: true,
+        message:
+          said ??
+          "The token is admitted, but this backend has not picked it up. Restart the backend, then enable the token on the network's page.",
+      };
+    }
     return {
       ok: true,
       message:
-        `Revision ${String(record.revision ?? "?")} published. ` +
-        "Restart the backend; the token stays inert until enabled on the network's page.",
+        said ??
+        "The token is admitted and the scanner already decodes it. It stays inert until you enable it on the network's page.",
     };
   }
   if (status === 200 && record.already_admitted === true) {
-    return { ok: true, message: "This contract is already admitted on this network; nothing was changed. Enable it on the network's page." };
+    return {
+      ok: true,
+      message: said ?? "This contract is already admitted on this network; nothing was changed. Enable it on the network's page.",
+    };
   }
   return { ok: false, message: describeErrorText(status, body) };
 }
