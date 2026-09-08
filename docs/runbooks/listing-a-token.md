@@ -90,9 +90,10 @@ SELECT actor_id, action, occurred_at, metadata->>'reason'
   FROM audit_events WHERE target_id = '<id>' ORDER BY occurred_at;
 ```
 
-Once the console lane lands, the asset appears on its network's page in the
-operator console; its admission and activation appear in **Audit Events**
-either way.
+In the operator console the asset appears in the **Assets** panel of its
+network's page (Blockchains → the network), where a pending asset is enabled,
+and as a token on its coin's page; its admission and activation appear in
+**Audit Events**.
 
 ## From the console (testnet)
 
