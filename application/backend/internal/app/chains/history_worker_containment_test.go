@@ -135,13 +135,26 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				chain := &xrplChain{
 					cfg: xrplConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
-						HistoryMaximumAttempts: 10,
-						History:                history,
+						Canonical: xrplruntime.Config{
+							HistoryMaximumAttempts: 10,
+							History:                history,
+						},
 					},
 					deps: Deps{DB: db},
 				}
-				err := chain.composeHistory(context.Background(), networkID)
-				return err, chain.historyWorker, chain.historyHook
+				discovery, ledgers, err := chain.historySources()
+				if err != nil {
+					t.Fatalf("compose the XRPL history sources: %v", err)
+				}
+				assets, err := xrplruntime.LoadAssets(
+					context.Background(), db, xrplruntime.Network{
+						BlockchainID: networkID, Reference: xrplruntime.TestnetReference,
+						HistoryDiscovery: discovery, HistoryLedgers: ledgers,
+					}, chain.cfg.Canonical)
+				if err != nil || assets.History == nil {
+					return err, nil, nil
+				}
+				return nil, assets.History.Worker, assets.History.Activation
 			},
 		},
 		{
@@ -232,7 +245,7 @@ func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 		}
 	}
 	loaded["solana"] = &solana.Canonical.History.Enabled
-	loaded["xrpl"] = &xrpl.History.Enabled
+	loaded["xrpl"] = &xrpl.Canonical.History.Enabled
 	loaded["tron"] = &tron.Canonical.History.Enabled
 	loaded["evm"] = &evm.CanonicalRuntime.History.Enabled
 	loaded["bitcoin"] = &bitcoin.History.Enabled

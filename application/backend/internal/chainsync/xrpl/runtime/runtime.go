@@ -1,5 +1,7 @@
 // Package runtime is XRPL's canonical ingestion: the shared runtime in
-// chainsync/runtime over a rippled JSON-RPC node.
+// chainsync/runtime over a rippled JSON-RPC node, plus the bounded history
+// lane, composed inside the runtime because its adapter needs the live
+// decoder.
 package runtime
 
 import (
@@ -9,9 +11,12 @@ import (
 	"strconv"
 	"time"
 
+	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/chainsync/xrpl/runtimeassets"
+	"fiatless/internal/historybackfill"
+	historyxrpl "fiatless/internal/historybackfill/xrpl"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -48,6 +53,16 @@ type Config struct {
 	Enabled bool `env:"XRPL_CANONICAL_ENABLED, default=true"`
 	// Owner identifies this replica in the scanner lease.
 	Owner string
+
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed and never becomes sweepable.
+	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	// HistoryFloorLedger is the oldest ledger this deployment claims its node
+	// can serve. account_tx answers with the range it actually searched, and
+	// the adapter refuses to call a wallet synchronized when that range starts
+	// above this floor. Zero takes the network default; see floorLedger.
+	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
+	History            historybackfill.Config
 }
 
 // shared fixes the schedule around the ~4 second ledger close interval.
@@ -63,12 +78,30 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-type (
-	// Network is the single XRPL network this runtime serves. Issued
-	// currencies are admitted, not provisioned here.
-	Network = chainruntime.Network
-	Bundle  = chainruntime.Bundle[chainxrpl.Observation]
-)
+// Network is the single XRPL network this runtime serves. Issued currencies
+// are admitted, not provisioned here.
+type Network struct {
+	BlockchainID uuid.UUID
+	Reference    string
+
+	// Signer is the custody identity recorded immutably in
+	// chain_signer_bindings; nil means deposit-only.
+	Signer *provisioning.SignerBinding
+	// SweepEnabled makes the native asset eligible for consolidation.
+	SweepEnabled bool
+
+	// HistoryDiscovery answers "which ledgers has this account appeared in"
+	// and HistoryLedgers reads those ledgers, on their own transport so the
+	// backfill and the live scanner cannot starve each other. A nil discovery
+	// composes no history lane, which leaves every wallet 'pending' and
+	// therefore never sweepable.
+	HistoryDiscovery historyxrpl.Discovery
+	HistoryLedgers   historyxrpl.LedgerSource
+}
+
+// Bundle is immutable after construction except for what an allowlist
+// adoption swaps: the scanner's decoder and the history lane.
+type Bundle = chainruntime.Bundle[chainxrpl.Observation]
 
 var (
 	ErrDisabled = chainruntime.ErrDisabled
@@ -101,17 +134,23 @@ func New(
 			return verifyNetwork(ctx, source, network.Reference)
 		},
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[chainxrpl.Observation], error) {
-			return loadAssets(ctx, db, network.BlockchainID)
+			return LoadAssets(ctx, db, network, config)
 		},
-	}, network, config.shared())
+	}, chainruntime.Network{
+		BlockchainID: network.BlockchainID, Reference: network.Reference,
+		Signer: network.Signer, SweepEnabled: network.SweepEnabled,
+	}, config.shared())
 }
 
-// loadAssets builds the decoder from the same loader the history adapter uses.
-func loadAssets(
-	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID,
+// LoadAssets builds the decoder pinned to the activated allowlist revision
+// and, when a discovery source is configured, the history lane against that
+// same decoder. The bundle runs it at Provision and again at every allowlist
+// adoption, so a wallet's backfill decodes a currency admitted after startup.
+func LoadAssets(
+	ctx context.Context, db *gorm.DB, network Network, config Config,
 ) (chainruntime.Assets[chainxrpl.Observation], error) {
 	var none chainruntime.Assets[chainxrpl.Observation]
-	snapshot, err := runtimeassets.Load(ctx, db, blockchainID)
+	snapshot, err := runtimeassets.Load(ctx, db, network.BlockchainID)
 	if err != nil {
 		return none, fmt.Errorf("load canonical XRPL assets: %w", err)
 	}
@@ -119,7 +158,49 @@ func loadAssets(
 	if err != nil {
 		return none, fmt.Errorf("compose canonical XRPL decoder: %w", err)
 	}
-	return chainruntime.Assets[chainxrpl.Observation]{Revision: snapshot.Revision, Decoder: decoder}, nil
+	history, err := composeHistory(db, decoder, network, config)
+	if err != nil {
+		return none, err
+	}
+	return chainruntime.Assets[chainxrpl.Observation]{
+		Revision: snapshot.Revision, Decoder: decoder, History: history,
+	}, nil
+}
+
+// composeHistory builds the bounded history lane; a nil discovery composes
+// nothing, which leaves every wallet at history_sync_status='pending'.
+func composeHistory(
+	db *gorm.DB, decoder *chainxrpl.Decoder, network Network, config Config,
+) (*chainruntime.History, error) {
+	if network.HistoryDiscovery == nil {
+		return nil, nil
+	}
+	adapter, err := historyxrpl.NewAdapter(
+		network.BlockchainID, network.HistoryDiscovery, network.HistoryLedgers, decoder,
+		historyxrpl.Config{FloorLedger: config.floorLedger(network.Reference)})
+	if err != nil {
+		return nil, fmt.Errorf("compose XRPL history adapter: %w", err)
+	}
+	return chainruntime.ComposeHistory(db, "XRPL", network.BlockchainID, chainruntime.HistoryLane{
+		Adapter: adapter,
+		Plan: historyxrpl.ActivationPlan(
+			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
+			config.HistoryMaximumAttempts),
+		Config: config.History,
+	})
+}
+
+// floorLedger is the oldest ledger this deployment claims its node can serve.
+// Unset, it is the network's own default — keyed on the reference, because
+// the reference is what says which ledger history exists.
+func (c Config) floorLedger(reference string) int64 {
+	if c.HistoryFloorLedger > 0 {
+		return c.HistoryFloorLedger
+	}
+	if reference == MainnetReference {
+		return historyxrpl.MainnetFloorLedger
+	}
+	return historyxrpl.DefaultFloorLedger
 }
 
 // verifyNetwork refuses a node whose server_info network_id is not this

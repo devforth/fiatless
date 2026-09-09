@@ -22,6 +22,7 @@ import (
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
+	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/historybackfill"
@@ -632,22 +633,34 @@ func composedXRPLHistoryNarrowing(
 	}))
 	t.Cleanup(node.Close)
 
+	runtimeConfig := xrplruntime.Config{
+		HistoryMaximumAttempts: 5,
+		History:                historybackfill.DefaultConfig(),
+	}
 	chain := &xrplChain{
 		cfg: xrplConfig{
-			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50,
-			HistoryMaximumAttempts: 5,
-			History:                historybackfill.DefaultConfig(),
+			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50, Canonical: runtimeConfig,
 		},
 		deps: Deps{DB: db},
 	}
-	if err := chain.composeHistory(context.Background(), networkID); err != nil {
+	discovery, ledgers, err := chain.historySources()
+	if err != nil {
+		t.Fatalf("compose the XRPL history sources: %v", err)
+	}
+	assets, err := xrplruntime.LoadAssets(context.Background(), db, xrplruntime.Network{
+		BlockchainID: networkID, Reference: xrplruntime.TestnetReference,
+		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
+	}, runtimeConfig)
+	if err != nil {
 		t.Fatalf("compose the XRPL history lane: %v", err)
 	}
-	task := chain.historyTask()
-	if task == nil {
+	if assets.History == nil {
 		t.Fatal("the composed XRPL history lane produced no task")
 	}
-	return task.Do, walletID, pruned
+	history := assets.History
+	return func(ctx context.Context) error {
+		return history.Drain(ctx, db, []uuid.UUID{networkID})
+	}, walletID, pruned
 }
 
 const (

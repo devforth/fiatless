@@ -49,13 +49,15 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 		if err := chain.Provision(t.Context()); err != nil {
 			t.Fatalf("provision testnet XRPL: %v", err)
 		}
-		requireDerivedTaskTimeout(t, chain.historyTask().Timeout, floor)
+		requireDerivedTaskTimeout(t, historyTaskTimeoutOf(t, chain), floor)
 	})
 
 	// EVM and Tron were missing while this test was already called
-	// "EveryFamily" — three of five. Both expose their history loop through the
-	// runtime bundle rather than a chain field, which is why they were easy to
-	// overlook: there is no historyTask() method to notice the absence of.
+	// "EveryFamily" — three of five. Every family but Bitcoin now exposes its
+	// history loop through the runtime bundle rather than a chain field, which
+	// is why they were easy to overlook: there is no historyTask() method to
+	// notice the absence of. historyTaskTimeoutOf reads the published schedule,
+	// so it works either way.
 	t.Run("evm", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)

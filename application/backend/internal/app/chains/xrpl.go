@@ -12,15 +12,12 @@ import (
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 
-	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
-	xrplruntimeassets "fiatless/internal/chainsync/xrpl/runtimeassets"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/historybackfill"
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -57,16 +54,6 @@ type xrplConfig struct {
 	// proves coverage from canonically observed effects, so without that runtime
 	// nothing is ever admitted.
 	Outbound xrploutbound.TaskConfig
-
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable.
-	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	// HistoryFloorLedger is the oldest ledger this deployment claims its node can
-	// serve. account_tx answers with the range it actually searched, and the
-	// adapter refuses to call a wallet synchronized when that range starts above
-	// this floor. Zero takes the network default.
-	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
-	History            historybackfill.Config
 }
 
 type xrplChain struct {
@@ -85,13 +72,6 @@ type xrplChain struct {
 	// sweepAssetKeys are the asset keys the composed policy names; the published
 	// sweep capability is ANDed with membership.
 	sweepAssetKeys []string
-
-	// The bounded history lane, assigned together in Provision after the
-	// canonical runtime provisions: a history job's boundary is that checkpoint.
-	historyWorker      *historybackfill.Worker
-	historyHook        *historybackfill.ActivationEnqueuer
-	historyNetworkID   uuid.UUID
-	historyTaskTimeout time.Duration
 
 	// assetRevision is the allowlist revision every decoder this process
 	// composed is pinned to; see pinAssetRevision.
@@ -125,6 +105,10 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	discovery, ledgers, err := c.historySources()
+	if err != nil {
+		return err
+	}
 	bundle, err := xrplruntime.New(c.deps.DB, chainxrpl.SourceConfig{
 		URL: c.cfg.NodeUrl,
 		Client: &http.Client{
@@ -138,7 +122,8 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
 		// which defaults to false and has no other writer; a lane switched on
 		// without this would run its schedule and consolidate nothing.
-		SweepEnabled: c.cfg.Sweep.Enabled,
+		SweepEnabled:     c.cfg.Sweep.Enabled,
+		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical XRPL runtime: %w", err)
@@ -151,15 +136,12 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	}
 	c.bundle = bundle
 
-	if err := c.composeHistory(ctx, bundle.NetworkID()); err != nil {
-		return err
-	}
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
 		return fmt.Errorf("compose XRPL withdrawal worker: %w", err)
 	}
 	c.withdrawalWorker = worker
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID())
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.ActivationHook())
 	if err != nil {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
 	}
@@ -177,129 +159,37 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// composeHistory builds the bounded wallet-history lane. It runs after the
-// canonical runtime has provisioned: the decoder is loaded from the activated
-// allowlist revision through the same loader the live scanner uses. There is
-// no "off" path: without this lane every deposit wallet stays at
-// history_sync_status = 'pending' forever and consolidation claims nothing.
-func (c *xrplChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
-	snapshot, err := xrplruntimeassets.Load(ctx, c.deps.DB, networkID)
-	if err != nil {
-		return fmt.Errorf("load canonical XRPL assets for history: %w", err)
-	}
-	decoder, err := snapshot.Decoder()
-	if err != nil {
-		return fmt.Errorf("compose XRPL history decoder: %w", err)
-	}
-	// Its own transport, not the scanner's: a backfill sharing a rate limiter
-	// with the live scanner lets either starve the other.
-	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, &http.Client{
-		Timeout:   xrplNodeTimeout,
-		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-	})
-	if err != nil {
-		return fmt.Errorf("compose XRPL history discovery: %w", err)
-	}
-	source, err := chainxrpl.NewSource(chainxrpl.SourceConfig{
-		URL: c.cfg.NodeUrl,
-		Client: &http.Client{
+// historySources builds what the bounded history lane reads: which ledgers an
+// account appears in, and those ledgers' contents. Both on their own transport,
+// not the scanner's: a backfill sharing a rate limiter with the live scanner
+// lets either starve the other. The runtime composes the lane itself, against
+// the live decoder, at Provision and again at every allowlist adoption.
+func (c *xrplChain) historySources() (historyxrpl.Discovery, historyxrpl.LedgerSource, error) {
+	client := func() *http.Client {
+		return &http.Client{
 			Timeout:   xrplNodeTimeout,
 			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("compose XRPL history ledger source: %w", err)
+		}
 	}
-	adapter, err := historyxrpl.NewAdapter(
-		networkID, discovery, source, decoder,
-		historyxrpl.Config{FloorLedger: c.historyFloorLedger()})
+	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, client())
 	if err != nil {
-		return fmt.Errorf("compose XRPL history adapter: %w", err)
+		return nil, nil, fmt.Errorf("compose XRPL history discovery: %w", err)
 	}
-	registry, err := historybackfill.NewRegistry(adapter)
+	ledgers, err := chainxrpl.NewSource(chainxrpl.SourceConfig{URL: c.cfg.NodeUrl, Client: client()})
 	if err != nil {
-		return fmt.Errorf("compose XRPL history registry: %w", err)
+		return nil, nil, fmt.Errorf("compose XRPL history ledger source: %w", err)
 	}
-	// AddressExact must match the runtime writer's mode: classic addresses are
-	// case-sensitive base58check, and two writers disagreeing credit different wallets.
-	writer, err := canonical.NewWriter(
-		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
-	if err != nil {
-		return fmt.Errorf("compose XRPL history canonical writer: %w", err)
-	}
-	pageWriter, err := historybackfill.NewCanonicalPageWriter(writer)
-	if err != nil {
-		return fmt.Errorf("compose XRPL history page writer: %w", err)
-	}
-	store, err := historybackfill.NewSQLStore(c.deps.DB, pageWriter)
-	if err != nil {
-		return fmt.Errorf("compose XRPL history store: %w", err)
-	}
-	worker, err := historybackfill.NewWorker(store, registry, c.cfg.History)
-	if err != nil {
-		return fmt.Errorf("compose XRPL history worker: %w", err)
-	}
-	hook, err := historybackfill.NewActivationEnqueuer(historyxrpl.ActivationPlan(
-		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts))
-	if err != nil {
-		return fmt.Errorf("compose XRPL history activation plan: %w", err)
-	}
-	// The task deadline is the attempt timeout plus the budget for recording its outcome.
-	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
-	if err != nil {
-		return fmt.Errorf("compose XRPL history task timeout: %w", err)
-	}
-	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
-	c.historyTaskTimeout = taskTimeout
-	return nil
+	return discovery, ledgers, nil
 }
 
 // ActivationHook freezes H and enqueues an H-bounded history job inside the
 // wallet-allocation transaction, satisfying chains.ActivationHookProvider.
 func (c *xrplChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil || c.historyHook == nil {
+	if c.bundle == nil {
 		return nil
 	}
-	return c.historyHook
+	return c.bundle.ActivationHook()
 }
-
-// historyTask is the bounded import loop; nil when no history lane exists. It
-// also enrolls pre-cutover wallets: without that, only wallets allocated after
-// this runtime was switched on ever reach 'completed'. Gated on the composed
-// lane so a test can drive this closure without inventing a bundle.
-func (c *xrplChain) historyTask() *tasks.Task {
-	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
-		return nil
-	}
-	cycle := c.historyWorker.Config().PollPeriod
-	networks := []uuid.UUID{c.historyNetworkID}
-	return &tasks.Task{
-		Name:       "canonical-xrpl-history-" + c.historyNetworkID.String(),
-		Timeout:    c.historyTaskTimeout,
-		CycleDelay: &cycle,
-		Do: func(ctx context.Context) error {
-			return historybackfill.DrainWithEnrollment(
-				ctx, c.deps.DB, c.historyHook, c.historyWorker,
-				networks, c.enrollmentLimit())
-		},
-	}
-}
-
-// historyFloorLedger is the oldest ledger the node must prove it searched
-// before a wallet may be called synchronized. Mainnet ledgers 1-32569 were
-// lost in 2012, so 32570 is the oldest any server holds; other networks reset
-// and start again at 1. XRPL_HISTORY_FLOOR_LEDGER overrides either.
-func (c *xrplChain) historyFloorLedger() int64 {
-	if c.cfg.HistoryFloorLedger > 0 {
-		return c.cfg.HistoryFloorLedger
-	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return historyxrpl.MainnetFloorLedger
-	}
-	return historyxrpl.DefaultFloorLedger
-}
-
-func (c *xrplChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildWithdrawalWorker binds the treasury account and rippled's submit call to
 // the durable outbound state machine; (nil, nil) when switched off. Mainnet is
@@ -361,10 +251,10 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 // a consolidation that never lands cannot release its fee hold, because the
 // no-send proof in protect_evm_sweep_leg_execution reads only the Tron sidecar,
 // so the hold stays active and understates the project's balance permanently.
-// Composed after composeHistory: nextReservableSweepItem requires
-// history_sync_status = 'completed', which only the history lane writes.
+// history is the runtime's composed history lane: nextReservableSweepItem
+// requires history_sync_status = 'completed', which only that lane writes.
 func (c *xrplChain) buildSweepWorker(
-	networkID uuid.UUID,
+	networkID uuid.UUID, history walletallocation.ActivationHook,
 ) (*evmsweep.XRPLSweepWorker, error) {
 	reference := c.canonicalReference()
 	policies, enabled, err := resolveXRPLSweepPolicies(
@@ -414,7 +304,7 @@ func (c *xrplChain) buildSweepWorker(
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference)
 	// Checked on the composed lane, not a flag: a nil worker here means no
 	// deposit account ever leaves history_sync_status = 'pending'.
-	if c.historyWorker == nil || c.historyHook == nil {
+	if history == nil {
 		return nil, errors.New(
 			"XRPL consolidation requires the wallet-history lane: every deposit " +
 				"account stays at history_sync_status = 'pending' without it, and the " +
@@ -495,7 +385,7 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	if c.sweepWorker != nil {
 		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 	}
-	if history := c.historyTask(); history != nil {
+	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
 	return out
@@ -575,7 +465,7 @@ func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical XRPL runtime is not provisioned")
 	}
 	expected := canonicalScannerTasks("xrpl", c.bundle.NetworkID().String())
-	if history := c.historyTask(); history != nil {
+	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
 	if c.withdrawalWorker != nil {

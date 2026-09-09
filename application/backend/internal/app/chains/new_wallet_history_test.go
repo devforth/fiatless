@@ -238,7 +238,7 @@ func composedXRPLChain(t *testing.T, db *gorm.DB) composedChain {
 		networkID:  constants.GetXRPLBlockchainID(models.XRPLTestnet),
 		hook:       chain.ActivationHook(),
 		allocators: allocators,
-		history:    chain.historyTask().Do,
+		history:    chain.bundle.HistoryTask().Do,
 	}
 }
 
