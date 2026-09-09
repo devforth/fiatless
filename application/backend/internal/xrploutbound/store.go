@@ -167,13 +167,11 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
 		       withdrawal.destination_tag,
-		       signer.main_address AS source_address
-		  FROM withdrawals AS withdrawal
-		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
-		  JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
-		  JOIN chain_assets AS asset
-		    ON asset.id = withdrawal.chain_asset_id
-		   AND asset.blockchain_id = withdrawal.blockchain_id
+		       signer.main_address AS source_address`+
+		// Two amount models: drops are an atomic integer, an issued amount is a
+		// decimal with no scale, so the native arm's decimals fence and the
+		// issued arm's (currency, issuer) identity are both required, per arm.
+		outbound.ExecutionSource(`
 		   AND (
 		         (asset.standard = 'native'
 		          AND asset.amount_model = 'atomic_integer'
@@ -183,29 +181,8 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		          AND asset.decimals IS NULL
 		          AND asset.identity ->> 'currency' IS NOT NULL
 		          AND asset.identity ->> 'issuer' IS NOT NULL)
-		       )
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.state = 'active'
-		   AND asset_state.withdraw_enabled
-		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
-		  JOIN chain_assets AS native_asset
-		    ON native_asset.blockchain_id = withdrawal.blockchain_id
-		   AND native_asset.coin_id = chain.native_coin_id
-		   AND native_asset.standard = 'native'
-		   AND native_asset.decimals IS NOT NULL
-		  JOIN chain_signer_bindings AS signer
-		    ON signer.blockchain_id = withdrawal.blockchain_id
-		   AND signer.activated_at <= clock_timestamp()
-		 WHERE withdrawal.id = ?
-		   AND withdrawal.project_id = ?
-		   AND withdrawal.blockchain_id = ?
-		   AND withdrawal.status = 'signing'
-		   AND withdrawal.lease_owner = ?
-		   AND withdrawal.lease_fencing_token = ?
-		 FOR SHARE OF withdrawal, asset, asset_state, native_asset, signer
-	`, lease.WithdrawalID, lease.ProjectID, lease.BlockchainID,
-		lease.Owner, lease.FencingToken).Scan(&row)
+		       )`),
+		outbound.ExecutionArgs(lease)...).Scan(&row)
 	if result.Error != nil {
 		return Execution{}, fmt.Errorf("load XRPL withdrawal execution: %w", result.Error)
 	}

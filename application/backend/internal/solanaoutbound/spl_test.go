@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	assetidentity "fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
@@ -113,6 +114,32 @@ func (f *fixture) intentScalar(t *testing.T, column string) string {
 	return f.scalar(t, `
 		SELECT COALESCE(`+column+`::text, '<null>')
 		  FROM solana_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
+}
+
+// TestADisabledAssetIsNotAdmittedForSigning.
+//
+// withdraw_enabled is the operator's stop button, and outbound.ExecutionSource
+// applies it for every chain that shares that statement. Until this test
+// nothing anywhere asserted that it refuses: every other case crosses the
+// predicate in the admitting direction only, so dropping it would have left
+// the whole suite green while a deployment paid out of an asset its operator
+// had closed. The sibling fence, state = 'active', needs no case of its own —
+// ck_chain_asset_states_capabilities refuses a non-active state that still has
+// withdraw_enabled set, so it cannot be reached independently of this one.
+//
+// The assertion names ErrNotAdmitted: "the claim failed" would also pass on a
+// typo in this test's own UPDATE.
+func TestADisabledAssetIsNotAdmittedForSigning(t *testing.T) {
+	f := newSPLFixture(t)
+	mustExec(t, f.db, `
+		UPDATE chain_asset_states SET withdraw_enabled = false,
+		       updated_at = clock_timestamp()
+		 WHERE chain_asset_id = ? AND blockchain_id = ?`, f.assetID, f.blockchainID)
+	_, err := f.store.Claim(
+		context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, 5*time.Minute)
+	if !errors.Is(err, ErrNotAdmitted) {
+		t.Fatalf("claim error = %v, want %v", err, ErrNotAdmitted)
+	}
 }
 
 // TestAnSPLWithdrawalSignsInTheMintsOwnDecimals.

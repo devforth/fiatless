@@ -12,6 +12,58 @@ import (
 // unloadableClaimCode is what a parked claim records as its safe error code.
 const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 
+// ExecutionSource is the FROM…FOR SHARE half of the statement each lane runs to
+// re-read its claimed withdrawal. Only the SELECT list and the asset-standard
+// predicate differ by chain, so everything that decides whether the withdrawal
+// may be signed at all is this one text: the chain is active, the asset's state
+// is active and withdraw-enabled at the withdrawal's own allowlist revision, a
+// native asset with decimals exists, a signer binding is activated, and the row
+// still carries this claim's status, owner and fencing token. The FOR SHARE
+// holds those five rows against a concurrent admission change for the rest of
+// the transaction — read-shared, never FOR UPDATE: the settling and reorg paths
+// take the withdrawal FOR UPDATE, and taking it here too would serialise them
+// behind signing.
+//
+// assetPredicate is ANDed into the chain_assets join as written, so it is a
+// package-level SQL fragment in the calling lane, never caller input. The five
+// placeholders bind ExecutionArgs, in order.
+func ExecutionSource(assetPredicate string) string {
+	return `
+		  FROM withdrawals AS withdrawal
+		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
+		  JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
+		  JOIN chain_assets AS asset
+		    ON asset.id = withdrawal.chain_asset_id
+		   AND asset.blockchain_id = withdrawal.blockchain_id` + assetPredicate + `
+		  JOIN chain_asset_states AS asset_state
+		    ON asset_state.chain_asset_id = asset.id
+		   AND asset_state.state = 'active'
+		   AND asset_state.withdraw_enabled
+		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
+		  JOIN chain_assets AS native_asset
+		    ON native_asset.blockchain_id = withdrawal.blockchain_id
+		   AND native_asset.coin_id = chain.native_coin_id
+		   AND native_asset.standard = 'native'
+		   AND native_asset.decimals IS NOT NULL
+		  JOIN chain_signer_bindings AS signer
+		    ON signer.blockchain_id = withdrawal.blockchain_id
+		   AND signer.activated_at <= clock_timestamp()
+		 WHERE withdrawal.id = ?
+		   AND withdrawal.project_id = ?
+		   AND withdrawal.blockchain_id = ?
+		   AND withdrawal.status = 'signing'
+		   AND withdrawal.lease_owner = ?
+		   AND withdrawal.lease_fencing_token = ?
+		 FOR SHARE OF withdrawal, asset, asset_state, native_asset, signer
+	`
+}
+
+// ExecutionArgs binds ExecutionSource's placeholders, in order.
+func ExecutionArgs(lease Lease) []any {
+	return []any{lease.WithdrawalID, lease.ProjectID, lease.BlockchainID,
+		lease.Owner, lease.FencingToken}
+}
+
 // ClaimOptions are the places the lanes' claims differ.
 type ClaimOptions struct {
 	// Before runs first in the claim transaction (Bitcoin returns lapsed
