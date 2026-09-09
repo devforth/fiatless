@@ -11,7 +11,6 @@ import (
 type BlockchainRepository interface {
 	GetBlockchain(ctx context.Context, blockchain *models.Blockchain) (*models.Blockchain, error)
 	GetBlockchainByID(ctx context.Context, id uuid.UUID) (*models.Blockchain, error)
-	GetBlockchainBySymbolAndNetwork(ctx context.Context, symbol string, network models.BlockchainNetwork) (*models.Blockchain, error)
 	GetActiveBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error)
 	AddBlockchain(ctx context.Context, blockchain *models.Blockchain) error
 }
@@ -39,10 +38,6 @@ func (r *SQLBlockchainRepository) GetBlockchain(ctx context.Context, blockchain 
 
 func (r *SQLBlockchainRepository) GetBlockchainByID(ctx context.Context, id uuid.UUID) (*models.Blockchain, error) {
 	return r.GetBlockchain(ctx, &models.Blockchain{ID: id})
-}
-
-func (r *SQLBlockchainRepository) GetBlockchainBySymbolAndNetwork(ctx context.Context, symbol string, network models.BlockchainNetwork) (*models.Blockchain, error) {
-	return r.GetBlockchain(ctx, &models.Blockchain{Symbol: symbol, Network: network})
 }
 
 func (r *SQLBlockchainRepository) AddBlockchain(ctx context.Context, blockchain *models.Blockchain) error {

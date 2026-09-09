@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
@@ -174,25 +175,25 @@ func canonicalEVMTokenBatches(
 	// History reads the same transaction from the node through the same
 	// decoder; only the observation key and the missing block row differ.
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	historyTx, err := chainevm.CanonicalTransaction(nodeDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
+	historyTx, err := scan.CanonicalTransaction(nodeDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodeTx, err := chainevm.CanonicalTransaction(nodeDecoded, &network.blockID, &eventTime, "node:geth:4")
+	nodeTx, err := scan.CanonicalTransaction(nodeDecoded, &network.blockID, &eventTime, "node:geth:4")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return canonical.Batch{
-		BlockchainID: network.blockchainID, AllowlistRevision: 2,
-		Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
-		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"stream":"evm_tokentx"}`), Transactions: []canonical.Transaction{historyTx},
-	}, canonical.Batch{
-		BlockchainID: network.blockchainID, AllowlistRevision: 2,
-		Source: models.ChainEventSourceNode, Provider: "geth:test",
-		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber"}`), Transactions: []canonical.Transaction{nodeTx},
-	}
+			BlockchainID: network.blockchainID, AllowlistRevision: 2,
+			Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
+			Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
+			ObservationMeta: []byte(`{"stream":"evm_tokentx"}`), Transactions: []canonical.Transaction{historyTx},
+		}, canonical.Batch{
+			BlockchainID: network.blockchainID, AllowlistRevision: 2,
+			Source: models.ChainEventSourceNode, Provider: "geth:test",
+			Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
+			ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber"}`), Transactions: []canonical.Transaction{nodeTx},
+		}
 }
 
 func evmConvergenceAddressTopic(address string) string {

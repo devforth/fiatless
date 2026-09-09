@@ -53,11 +53,6 @@ const (
 	ChainBlockStatusSkipped   ChainBlockStatus = "skipped"
 )
 
-func (s ChainBlockStatus) Valid() bool {
-	return s == ChainBlockStatusObserved || s == ChainBlockStatusCanonical ||
-		s == ChainBlockStatusOrphaned || s == ChainBlockStatusSkipped
-}
-
 type ChainFinality string
 
 const (

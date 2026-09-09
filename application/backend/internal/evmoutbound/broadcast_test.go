@@ -219,7 +219,7 @@ func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	base := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
-	execution, err := base.store.Claim(t.Context(), "broadcast-worker", 5*time.Minute)
+	execution, err := base.store.claimAllNetworks(t.Context(), "broadcast-worker", 5*time.Minute)
 	if err != nil {
 		t.Fatalf("claim broadcast fixture: %v", err)
 	}

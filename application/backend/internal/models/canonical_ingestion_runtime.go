@@ -47,12 +47,6 @@ const (
 	ChainIngestConflictStatusRejected ChainIngestConflictStatus = "rejected"
 )
 
-func (s ChainIngestConflictStatus) Valid() bool {
-	return s == ChainIngestConflictStatusOpen ||
-		s == ChainIngestConflictStatusResolved ||
-		s == ChainIngestConflictStatusRejected
-}
-
 // ChainIngestConflict is durable operator work created when history and live
 // normalize the same event key to different content. The page/block commit is
 // rolled back and the relevant cursor remains unchanged.

@@ -113,15 +113,11 @@ func (row claimedLeaseRow) lease() Lease {
 	}
 }
 
-// Claim leases one ready EVM withdrawal using PostgreSQL time and row locking.
-// Expired signing rows are excluded: they need the reconciliation path and can
-// never return to ordinary signing work.
-func (s *Store) Claim(ctx context.Context, owner string, leaseDuration time.Duration) (*Execution, error) {
-	return s.claim(ctx, owner, leaseDuration, nil)
-}
-
-// ClaimForNetworks limits selection to the exact runtime networks owned by the
-// caller. An empty allowlist is invalid; it must never mean "all networks".
+// ClaimForNetworks leases one ready EVM withdrawal on the exact runtime
+// networks owned by the caller, using PostgreSQL time and row locking. Expired
+// signing rows are excluded: they need the reconciliation path and can never
+// return to ordinary signing work. An empty allowlist is invalid; it must
+// never mean "all networks".
 func (s *Store) ClaimForNetworks(
 	ctx context.Context,
 	owner string,
@@ -157,13 +153,6 @@ func (s *Store) claim(
 	if owner == "" || len(owner) > 255 || leaseMicros <= 0 {
 		return nil, errors.New("invalid EVM withdrawal lease claim")
 	}
-	allNetworks := len(networkIDs) == 0
-	if allNetworks {
-		// Keep the SQL shape identical for the compatibility Claim path without
-		// relying on GORM's empty-slice expansion.
-		networkIDs = []uuid.UUID{uuid.Nil}
-	}
-
 	var execution Execution
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var candidate claimCandidate
@@ -218,7 +207,7 @@ func (s *Store) claim(
 				   AND checkpoint.last_error IS NULL
 				 CROSS JOIN db_time
 				 WHERE withdrawal.status = 'queued'
-				   AND (? OR withdrawal.blockchain_id IN ?)
+				   AND withdrawal.blockchain_id IN ?
 				   AND withdrawal.next_attempt_at <= db_time.now
 				   AND withdrawal.attempt_count < withdrawal.max_attempts
 				   AND withdrawal.destination_type = 'address'
@@ -295,7 +284,7 @@ func (s *Store) claim(
 				 LIMIT 1
 			)
 			SELECT withdrawal_id, blockchain_id, signer_address FROM candidate
-		`, allNetworks, networkIDs).Scan(&candidate)
+		`, networkIDs).Scan(&candidate)
 		if result.Error != nil {
 			return fmt.Errorf("select EVM withdrawal claim candidate: %w", result.Error)
 		}

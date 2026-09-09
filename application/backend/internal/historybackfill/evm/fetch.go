@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/etherscan"
 )
@@ -122,7 +123,7 @@ func (a *Adapter) importCandidates(
 			continue
 		}
 		eventTime := evidence.BlockTime
-		transaction, err := chainevm.CanonicalTransaction(decoded, nil, &eventTime, stream)
+		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, stream)
 		if err != nil {
 			return nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 		}
@@ -195,7 +196,7 @@ func dedupeHashes(hashes []string) []string {
 }
 
 // touchesAddress reports whether any decoded effect names this wallet.
-func touchesAddress(decoded chainevm.DecodedTransaction, wallet string) bool {
+func touchesAddress(decoded scan.DecodedTransaction, wallet string) bool {
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {
 			if strings.EqualFold(effect.Address, wallet) {

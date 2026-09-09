@@ -20,20 +20,6 @@ const (
 	EVMSweepSessionStatusCancelled EVMSweepSessionStatus = "cancelled"
 )
 
-func (s EVMSweepSessionStatus) Valid() bool {
-	switch s {
-	case EVMSweepSessionStatusQueued, EVMSweepSessionStatusPlanning,
-		EVMSweepSessionStatusPlanned, EVMSweepSessionStatusFailed,
-		EVMSweepSessionStatusCancelled:
-		return true
-	}
-	return false
-}
-
-func (s EVMSweepSessionStatus) Terminal() bool {
-	return s == EVMSweepSessionStatusFailed || s == EVMSweepSessionStatusCancelled
-}
-
 type EVMSweepSession struct {
 	ID                uuid.UUID             `gorm:"type:uuid;primaryKey"`
 	ProjectID         uuid.UUID             `gorm:"type:uuid;not null"`
@@ -80,21 +66,6 @@ const (
 	EVMSweepItemStatusSkipped   EVMSweepItemStatus = "skipped"
 	EVMSweepItemStatusCancelled EVMSweepItemStatus = "cancelled"
 )
-
-func (s EVMSweepItemStatus) Valid() bool {
-	switch s {
-	case EVMSweepItemStatusQueued, EVMSweepItemStatusReserved,
-		EVMSweepItemStatusSettled, EVMSweepItemStatusSkipped,
-		EVMSweepItemStatusCancelled:
-		return true
-	}
-	return false
-}
-
-func (s EVMSweepItemStatus) Terminal() bool {
-	return s == EVMSweepItemStatusSettled ||
-		s == EVMSweepItemStatusSkipped || s == EVMSweepItemStatusCancelled
-}
 
 type EVMSweepItem struct {
 	ID              uuid.UUID          `gorm:"type:uuid;primaryKey"`

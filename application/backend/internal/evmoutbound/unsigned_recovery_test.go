@@ -34,14 +34,14 @@ type unsignedRecoveryFixture struct {
 func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(t *testing.T) {
 	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
 
-	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "unsigned-recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
 		t.Fatalf("live unsigned recovery: %v", err)
 	}
 	assertUnsignedRecoveryStatus(t, fixture, "signing", 0)
 
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	before := databaseTime(t, fixture.db)
-	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "unsigned-recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
 		t.Fatalf("expired unsigned recovery: %v", err)
 	}
 	after := databaseTime(t, fixture.db)
@@ -99,7 +99,7 @@ func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(
 		t.Fatalf("unsafe or incomplete unsigned recovery payload = %s", event.Payload)
 	}
 
-	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "unsigned-recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
 		t.Fatalf("replayed unsigned recovery: %v", err)
 	}
 	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
@@ -122,7 +122,7 @@ func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			errs <- store.RecoverExpiredUnsignedClaim(t.Context(), "replica-unsigned-recovery")
+			errs <- store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "replica-unsigned-recovery")
 		}()
 	}
 	close(start)
@@ -140,7 +140,7 @@ func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
 	before := databaseTime(t, fixture.db)
-	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "exhausted-unsigned-recovery"); err != nil {
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "exhausted-unsigned-recovery"); err != nil {
 		t.Fatalf("recover exhausted unsigned claim: %v", err)
 	}
 	after := databaseTime(t, fixture.db)
@@ -201,11 +201,11 @@ func TestRecoverExpiredUnsignedClaimRejectsPartialEvidenceWithoutLeaks(t *testin
 
 	const secret = "unsigned-recovery-provider-credential"
 	invalidActor := strings.Repeat(secret, 10)
-	err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), invalidActor)
+	err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), invalidActor)
 	if !errors.Is(err, ErrInvalidUnsignedClaimRecovery) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("invalid actor error = %v", err)
 	}
-	err = fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "partial-evidence-recovery")
+	err = fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "partial-evidence-recovery")
 	if !errors.Is(err, ErrExpiredUnsignedClaimEvidence) ||
 		err.Error() != ErrExpiredUnsignedClaimEvidence.Error() ||
 		strings.Contains(err.Error(), fixture.execution.Lease.WithdrawalID.String()) {
@@ -228,7 +228,7 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
 	for range 2 {
-		if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "idle-unsigned-recovery"); err != nil {
+		if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "idle-unsigned-recovery"); err != nil {
 			t.Fatalf("idle unsigned recovery: %v", err)
 		}
 	}
@@ -250,10 +250,10 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 func TestRecoverExpiredUnsignedClaimSkipsPreparedEvidenceAlreadyInReconciliation(t *testing.T) {
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "prepared-recovery"); err != nil {
+	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "prepared-recovery"); err != nil {
 		t.Fatalf("recover prepared attempt: %v", err)
 	}
-	if err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "unsigned-recovery"); err != nil {
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery"); err != nil {
 		t.Fatalf("unsigned recovery revisited reconciliation-owned evidence: %v", err)
 	}
 	assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 1)
@@ -275,7 +275,7 @@ func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing
 	}
 	createModel(t, fixture.db, &event)
 
-	err := fixture.store.RecoverExpiredUnsignedClaim(t.Context(), "outbox-conflict-recovery")
+	err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "outbox-conflict-recovery")
 	if !errors.Is(err, ErrUnsignedClaimRecoveryFailed) ||
 		err.Error() != ErrUnsignedClaimRecoveryFailed.Error() {
 		t.Fatalf("outbox conflict recovery error = %v", err)
@@ -300,7 +300,7 @@ func seedUnsignedRecoveryFixture(t *testing.T, maxAttempts int, leaseDuration ti
 	if err := fixture.db.Exec("UPDATE withdrawals SET max_attempts = ? WHERE id = ?", maxAttempts, withdrawalID).Error; err != nil {
 		t.Fatalf("set unsigned recovery maximum attempts: %v", err)
 	}
-	execution, err := fixture.store.Claim(t.Context(), "stalled-signing-worker", leaseDuration)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "stalled-signing-worker", leaseDuration)
 	if err != nil {
 		t.Fatalf("claim unsigned recovery fixture: %v", err)
 	}

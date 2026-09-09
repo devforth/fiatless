@@ -17,25 +17,12 @@ const (
 	ProjectAssetAccountStatusClosed ProjectAssetAccountStatus = "closed"
 )
 
-func (s ProjectAssetAccountStatus) Valid() bool {
-	return s == ProjectAssetAccountStatusActive || s == ProjectAssetAccountStatusFrozen ||
-		s == ProjectAssetAccountStatusClosed
-}
-
-func (s ProjectAssetAccountStatus) Terminal() bool {
-	return s == ProjectAssetAccountStatusClosed
-}
-
 type ProjectAssetPostingDirection string
 
 const (
 	ProjectAssetPostingDirectionCredit ProjectAssetPostingDirection = "credit"
 	ProjectAssetPostingDirectionDebit  ProjectAssetPostingDirection = "debit"
 )
-
-func (d ProjectAssetPostingDirection) Valid() bool {
-	return d == ProjectAssetPostingDirectionCredit || d == ProjectAssetPostingDirectionDebit
-}
 
 type ProjectAssetPostingRole string
 
@@ -49,21 +36,6 @@ const (
 	ProjectAssetPostingRoleReversal    ProjectAssetPostingRole = "reversal"
 )
 
-func (r ProjectAssetPostingRole) Valid() bool {
-	switch r {
-	case ProjectAssetPostingRoleChainEffect,
-		ProjectAssetPostingRolePrincipal,
-		ProjectAssetPostingRoleNetworkFee,
-		ProjectAssetPostingRoleRent,
-		ProjectAssetPostingRoleIssuerFee,
-		ProjectAssetPostingRoleAdjustment,
-		ProjectAssetPostingRoleReversal:
-		return true
-	default:
-		return false
-	}
-}
-
 type ProjectAssetPostingSource string
 
 const (
@@ -72,13 +44,6 @@ const (
 	ProjectAssetPostingSourceOperatorAdjustment   ProjectAssetPostingSource = "operator_adjustment"
 	ProjectAssetPostingSourceReversal             ProjectAssetPostingSource = "reversal"
 )
-
-func (s ProjectAssetPostingSource) Valid() bool {
-	return s == ProjectAssetPostingSourceChainEffect ||
-		s == ProjectAssetPostingSourceWithdrawalSettlement ||
-		s == ProjectAssetPostingSourceOperatorAdjustment ||
-		s == ProjectAssetPostingSourceReversal
-}
 
 type WithdrawalReservationPurpose string
 
@@ -90,12 +55,6 @@ const (
 	WithdrawalReservationPurposeAccountRent WithdrawalReservationPurpose = "account_rent"
 )
 
-func (p WithdrawalReservationPurpose) Valid() bool {
-	return p == WithdrawalReservationPurposePrincipal ||
-		p == WithdrawalReservationPurposeNetworkFee ||
-		p == WithdrawalReservationPurposeAccountRent
-}
-
 type WithdrawalReservationStatus string
 
 const (
@@ -103,15 +62,6 @@ const (
 	WithdrawalReservationStatusConsumed WithdrawalReservationStatus = "consumed"
 	WithdrawalReservationStatusReleased WithdrawalReservationStatus = "released"
 )
-
-func (s WithdrawalReservationStatus) Valid() bool {
-	return s == WithdrawalReservationStatusActive || s == WithdrawalReservationStatusConsumed ||
-		s == WithdrawalReservationStatusReleased
-}
-
-func (s WithdrawalReservationStatus) Terminal() bool {
-	return s == WithdrawalReservationStatusConsumed || s == WithdrawalReservationStatusReleased
-}
 
 // ProjectAssetAccount is an immutable project/network/asset identity. Its
 // confirmed and spendable balances are derived from postings and active holds.

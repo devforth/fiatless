@@ -13,7 +13,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
 	)
-	settled, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "api-reorg-settlement")
+	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "api-reorg-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
 		t.Fatalf("settle API reorg fixture: result=%+v err=%v", settled, err)
 	}
@@ -38,8 +38,8 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
 	)
 
-	walletID := seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
-	balances, err := store.GetDepositWalletBalances(t.Context(), testProjectID, walletID)
+	seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
+	balances, err := store.GetProjectBalances(t.Context(), testProjectID, networkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	assertExternalReorgWithdrawalStatus(
 		t, withdrawal, "operator_attention", models.WithdrawalStatusConfirmed,
 	)
-	balances, err = store.GetDepositWalletBalances(t.Context(), testProjectID, walletID)
+	balances, err = store.GetProjectBalances(t.Context(), testProjectID, networkID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
@@ -88,7 +88,7 @@ func (s *Store) WithCanonicalSendAuthorization(
 		return errors.New("invalid canonical EVM send authorization")
 	}
 	authorizationContext, cancel := context.WithTimeout(
-		ctx, live.ReorgFenceWaitTimeout-outboundPersistenceTimeout,
+		ctx, scan.ReorgFenceWaitTimeout-outboundPersistenceTimeout,
 	)
 	defer cancel()
 	return s.db.WithContext(authorizationContext).Transaction(func(tx *gorm.DB) error {

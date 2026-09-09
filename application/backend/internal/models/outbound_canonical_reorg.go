@@ -15,18 +15,6 @@ const (
 	OutboundCanonicalReorgStatusResolved          OutboundCanonicalReorgStatus = "resolved"
 )
 
-func (s OutboundCanonicalReorgStatus) Valid() bool {
-	return s == OutboundCanonicalReorgStatusOpen ||
-		s == OutboundCanonicalReorgStatusReappeared ||
-		s == OutboundCanonicalReorgStatusOperatorAttention ||
-		s == OutboundCanonicalReorgStatusResolved
-}
-
-func (s OutboundCanonicalReorgStatus) Terminal() bool {
-	return s == OutboundCanonicalReorgStatusOperatorAttention ||
-		s == OutboundCanonicalReorgStatusResolved
-}
-
 type OutboundCanonicalReorgAccountPurpose string
 
 const (
@@ -37,23 +25,12 @@ const (
 	OutboundCanonicalReorgAccountPurposeAccountRent OutboundCanonicalReorgAccountPurpose = "account_rent"
 )
 
-func (p OutboundCanonicalReorgAccountPurpose) Valid() bool {
-	return p == OutboundCanonicalReorgAccountPurposePrincipal ||
-		p == OutboundCanonicalReorgAccountPurposeNetworkFee ||
-		p == OutboundCanonicalReorgAccountPurposeAccountRent
-}
-
 type OutboundCanonicalReorgPostingRole string
 
 const (
 	OutboundCanonicalReorgPostingRoleOrphanReversal      OutboundCanonicalReorgPostingRole = "orphan_reversal"
 	OutboundCanonicalReorgPostingRoleReappearanceRedebit OutboundCanonicalReorgPostingRole = "reappearance_redebit"
 )
-
-func (r OutboundCanonicalReorgPostingRole) Valid() bool {
-	return r == OutboundCanonicalReorgPostingRoleOrphanReversal ||
-		r == OutboundCanonicalReorgPostingRoleReappearanceRedebit
-}
 
 type OutboundCanonicalReorgCase struct {
 	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`

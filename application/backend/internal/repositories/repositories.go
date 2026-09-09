@@ -12,7 +12,6 @@ type Repositories struct {
 	Chain      ChainRepository
 	Wallet     WalletRepository
 	WalletMeta WalletMetaRepository
-	UTXO       UTXORepository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {
@@ -24,6 +23,5 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		Chain:      NewSQLChainRepository(db),
 		Wallet:     NewSQLWalletRepository(db),
 		WalletMeta: NewSQLWalletMetaRepository(db),
-		UTXO:       NewSQLUTXORepository(db),
 	}
 }

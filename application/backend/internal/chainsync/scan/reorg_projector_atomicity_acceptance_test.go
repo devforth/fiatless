@@ -65,8 +65,8 @@ func TestReorgProjectorFailureRollsBackCanonicalRewindAtomically(t *testing.T) {
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("confirm transaction fixture: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
-	projectID, walletID, balanceStore := seedProjectionFailureBalance(t, fixture)
-	balances, err := balanceStore.GetDepositWalletBalances(t.Context(), projectID, walletID)
+	projectID, _, balanceStore := seedProjectionFailureBalance(t, fixture)
+	balances, err := balanceStore.GetProjectBalances(t.Context(), projectID, fixture.blockchainID)
 	if err != nil || len(balances) != 1 || balances[0].Confirmed.String() != "1" ||
 		balances[0].Available.String() != "1" || !balances[0].Spendable {
 		t.Fatalf("healthy pre-reorg balance = %#v err=%v", balances, err)
@@ -113,7 +113,7 @@ func TestReorgProjectorFailureRollsBackCanonicalRewindAtomically(t *testing.T) {
 		*checkpoint.HaltReason != "reorg_projection_failed" {
 		t.Fatalf("failed projection changed canonical checkpoint anchor: %#v", checkpoint)
 	}
-	balances, err = balanceStore.GetDepositWalletBalances(t.Context(), projectID, walletID)
+	balances, err = balanceStore.GetProjectBalances(t.Context(), projectID, fixture.blockchainID)
 	if err != nil || len(balances) != 1 || balances[0].Confirmed.String() != "1" ||
 		balances[0].Available.String() != "0" || balances[0].Spendable {
 		t.Fatalf("halted post-rollback balance = %#v err=%v", balances, err)

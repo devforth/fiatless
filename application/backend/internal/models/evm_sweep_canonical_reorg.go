@@ -19,33 +19,12 @@ const (
 	EVMSweepCanonicalReorgStatusResolved          EVMSweepCanonicalReorgStatus = "resolved"
 )
 
-func (s EVMSweepCanonicalReorgStatus) Valid() bool {
-	switch s {
-	case EVMSweepCanonicalReorgStatusOpen, EVMSweepCanonicalReorgStatusReappeared,
-		EVMSweepCanonicalReorgStatusOperatorAttention, EVMSweepCanonicalReorgStatusResolved:
-		return true
-	}
-	return false
-}
-
-// Terminal reports whether no worker will move this case again. An
-// operator_attention case is terminal to code and open to a human.
-func (s EVMSweepCanonicalReorgStatus) Terminal() bool {
-	return s == EVMSweepCanonicalReorgStatusOperatorAttention ||
-		s == EVMSweepCanonicalReorgStatusResolved
-}
-
 type EVMSweepCanonicalReorgAccountPurpose string
 
 const (
 	EVMSweepCanonicalReorgAccountPurposePrincipal  EVMSweepCanonicalReorgAccountPurpose = "principal"
 	EVMSweepCanonicalReorgAccountPurposeNetworkFee EVMSweepCanonicalReorgAccountPurpose = "network_fee"
 )
-
-func (p EVMSweepCanonicalReorgAccountPurpose) Valid() bool {
-	return p == EVMSweepCanonicalReorgAccountPurposePrincipal ||
-		p == EVMSweepCanonicalReorgAccountPurposeNetworkFee
-}
 
 type EVMSweepCanonicalReorgCase struct {
 	ID                        uuid.UUID                    `gorm:"type:uuid;primaryKey"`

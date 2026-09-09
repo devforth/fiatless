@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
+	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 	"fiatless/internal/confirmationworker"
 
 	"github.com/google/uuid"
@@ -266,7 +266,7 @@ func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 		t.Fatalf("compose the confirmation processor: %v", err)
 	}
 	if err := processor.ProcessNext(
-		context.Background(), fixture.blockchainID, bitcoinlive.Stream); err != nil {
+		context.Background(), fixture.blockchainID, chainbitcoin.Stream); err != nil {
 		t.Fatalf("materialise the recovered consolidation: %v", err)
 	}
 
@@ -277,7 +277,7 @@ func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	// most plausible.
 	for pass := 0; pass < 2; pass++ {
 		if err := processor.ProcessNext(
-			context.Background(), fixture.blockchainID, bitcoinlive.Stream,
+			context.Background(), fixture.blockchainID, chainbitcoin.Stream,
 		); err != nil && !errors.Is(err, confirmationworker.ErrNoTransaction) {
 			t.Fatalf("replay pass %d: %v", pass, err)
 		}

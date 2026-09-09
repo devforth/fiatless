@@ -50,22 +50,6 @@ const (
 	ConfirmationPhaseValidated         ConfirmationPhase = "validated"
 )
 
-func (p ConfirmationPhase) Valid() bool {
-	switch p {
-	case ConfirmationPhasePending,
-		ConfirmationPhaseIncluded,
-		ConfirmationPhaseSafe,
-		ConfirmationPhaseProcessed,
-		ConfirmationPhaseConfirmed,
-		ConfirmationPhaseFinalized,
-		ConfirmationPhasePendingValidation,
-		ConfirmationPhaseValidated:
-		return true
-	default:
-		return false
-	}
-}
-
 // ChainTransactionState is the protocol-neutral lifecycle exposed to API
 // consumers. Confirmation details retain the chain-specific count or phase.
 type ChainTransactionState string

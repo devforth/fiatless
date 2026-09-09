@@ -56,21 +56,21 @@ func (boundaryProbeAssetLoader) LoadHistoryAssets(context.Context, historybackfi
 
 // boundarySource serves one anchor block, which is all provisioning reads.
 type boundarySource struct {
-	heads  evm.Heads
-	header evm.BlockHeader
+	heads  scan.Heads
+	header scan.BlockHeader
 }
 
-func (s *boundarySource) Heads(context.Context) (evm.Heads, error) { return s.heads, nil }
+func (s *boundarySource) Heads(context.Context) (scan.Heads, error) { return s.heads, nil }
 
-func (s *boundarySource) Header(_ context.Context, position uint64) (evm.BlockHeader, error) {
+func (s *boundarySource) Header(_ context.Context, position uint64) (scan.BlockHeader, error) {
 	if position != s.header.Position {
-		return evm.BlockHeader{}, errors.New("unexpected header position")
+		return scan.BlockHeader{}, errors.New("unexpected header position")
 	}
 	return s.header, nil
 }
 
-func (s *boundarySource) Block(context.Context, uint64) (evm.BlockEnvelope, error) {
-	return evm.BlockEnvelope{}, errors.New("provisioning must not read block contents")
+func (s *boundarySource) Block(context.Context, uint64) (scan.BlockEnvelope[evm.Observation], error) {
+	return scan.BlockEnvelope[evm.Observation]{}, errors.New("provisioning must not read block contents")
 }
 
 func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testing.T) {
@@ -121,12 +121,12 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 		t.Fatal(err)
 	}
 	anchorHash := strings.Repeat("a", 64)
-	anchor := evm.Head{Position: 1, Hash: "0x" + anchorHash}
+	anchor := scan.Head{Position: 1, Hash: "0x" + anchorHash}
 	source := &boundarySource{
-		heads: evm.Heads{
+		heads: scan.Heads{
 			Observed: anchor, Safe: &anchor, Finalized: &anchor, ObservedAt: now,
 		},
-		header: evm.BlockHeader{
+		header: scan.BlockHeader{
 			Position: 1, Hash: anchor.Hash, ParentHash: "0x" + strings.Repeat("0", 64),
 			BlockTime: now.Add(-time.Minute),
 		},

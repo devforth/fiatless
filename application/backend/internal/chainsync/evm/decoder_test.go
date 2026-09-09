@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -70,7 +71,7 @@ func TestDecodeSuccessfulNativeTransferWithCalldata(t *testing.T) {
 	if len(fee.Effects) != 1 {
 		t.Fatalf("fee effects = %d, want 1", len(fee.Effects))
 	}
-	assertEffect(t, fee.Effects[0], Effect{
+	assertEffect(t, fee.Effects[0], scan.Effect{
 		EffectKey:    "payer:" + wantFrom,
 		EffectIndex:  0,
 		ChainAssetID: nativeID,
@@ -417,12 +418,12 @@ func mustDecoder(t *testing.T, native Asset, tokens map[string]Asset) *Decoder {
 	return decoder
 }
 
-func assertTransferEffects(t *testing.T, effects []Effect, assetID uuid.UUID, from, to, rawDebit, rawCredit, amountDebit, amountCredit string) {
+func assertTransferEffects(t *testing.T, effects []scan.Effect, assetID uuid.UUID, from, to, rawDebit, rawCredit, amountDebit, amountCredit string) {
 	t.Helper()
 	if len(effects) != 2 {
 		t.Fatalf("effect count = %d, want 2", len(effects))
 	}
-	assertEffect(t, effects[0], Effect{
+	assertEffect(t, effects[0], scan.Effect{
 		EffectKey:    "from:" + from,
 		EffectIndex:  0,
 		ChainAssetID: assetID,
@@ -430,7 +431,7 @@ func assertTransferEffects(t *testing.T, effects []Effect, assetID uuid.UUID, fr
 		RawAmount:    rawDebit,
 		Kind:         models.ChainEffectKindBalanceDelta,
 	}, amountDebit)
-	assertEffect(t, effects[1], Effect{
+	assertEffect(t, effects[1], scan.Effect{
 		EffectKey:    "to:" + to,
 		EffectIndex:  1,
 		ChainAssetID: assetID,
@@ -440,7 +441,7 @@ func assertTransferEffects(t *testing.T, effects []Effect, assetID uuid.UUID, fr
 	}, amountCredit)
 }
 
-func assertEffect(t *testing.T, got, want Effect, wantAmount string) {
+func assertEffect(t *testing.T, got, want scan.Effect, wantAmount string) {
 	t.Helper()
 	if got.EffectKey != want.EffectKey || got.EffectIndex != want.EffectIndex || got.ChainAssetID != want.ChainAssetID ||
 		got.Address != want.Address || got.RawAmount != want.RawAmount || got.Kind != want.Kind || got.Amount.String() != wantAmount {
@@ -448,7 +449,7 @@ func assertEffect(t *testing.T, got, want Effect, wantAmount string) {
 	}
 }
 
-func eventKeys(events []Event) []string {
+func eventKeys(events []scan.Event) []string {
 	keys := make([]string, len(events))
 	for i := range events {
 		keys[i] = events[i].EventKey

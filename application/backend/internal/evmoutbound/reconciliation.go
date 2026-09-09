@@ -103,20 +103,11 @@ type claimedReconciliationRow struct {
 	LeaseExpires  time.Time `gorm:"column:lease_expires_at"`
 }
 
-// ClaimReconciliation claims one ready EVM reconciliation case. An expired
-// RUNNING case is first returned to RETRY and then claimed in this transaction.
-// Exhausted or malformed evidence is durably escalated instead of returned.
-func (s *Store) ClaimReconciliation(
-	ctx context.Context,
-	owner string,
-	leaseDuration time.Duration,
-) (ReconciliationLease, error) {
-	return s.claimReconciliation(ctx, owner, leaseDuration, nil)
-}
-
-// ClaimReconciliationForNetworks limits reconciliation ownership to the exact
-// runtime networks wired to the caller. An empty allowlist is invalid and must
-// never silently widen to every EVM network.
+// ClaimReconciliationForNetworks claims one ready EVM reconciliation case on
+// the exact runtime networks wired to the caller. An expired RUNNING case is
+// first returned to RETRY and then claimed in this transaction. Exhausted or
+// malformed evidence is durably escalated instead of returned. An empty
+// allowlist is invalid and must never silently widen to every EVM network.
 func (s *Store) ClaimReconciliationForNetworks(
 	ctx context.Context,
 	owner string,
@@ -139,15 +130,10 @@ func (s *Store) claimReconciliation(
 	if !validReconciliationOwner(owner) || !validReconciliationLeaseDuration(leaseDuration) {
 		return ReconciliationLease{}, ErrInvalidReconciliationWork
 	}
-	allNetworks := len(networkIDs) == 0
-	if allNetworks {
-		networkIDs = []uuid.UUID{uuid.Nil}
-	}
-
 	var claimed ReconciliationLease
 	var escalation bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		evidence, found, err := selectReconciliationCandidate(tx, allNetworks, networkIDs)
+		evidence, found, err := selectReconciliationCandidate(tx, networkIDs)
 		if err != nil {
 			return err
 		}
@@ -324,7 +310,6 @@ func (s *Store) RetryReconciliation(
 
 func selectReconciliationCandidate(
 	tx *gorm.DB,
-	allNetworks bool,
 	networkIDs []uuid.UUID,
 ) (reconciliationEvidenceRow, bool, error) {
 	var row reconciliationEvidenceRow
@@ -395,7 +380,7 @@ func selectReconciliationCandidate(
 		   AND attempt.blockchain_id = reconciliation.blockchain_id
 		 CROSS JOIN db_time
 		 WHERE intent.protocol = 'evm'
-		   AND (? OR reconciliation.blockchain_id IN ?)
+		   AND reconciliation.blockchain_id IN ?
 		   AND (
 		       (reconciliation.status IN ('pending', 'retry') AND
 		        reconciliation.next_attempt_at <= db_time.now) OR
@@ -408,7 +393,7 @@ func selectReconciliationCandidate(
 		          reconciliation.id
 		 FOR UPDATE OF reconciliation SKIP LOCKED
 		 LIMIT 1
-	`, allNetworks, networkIDs).Scan(&row)
+	`, networkIDs).Scan(&row)
 	if result.Error != nil {
 		return reconciliationEvidenceRow{}, false, fmt.Errorf("select EVM reconciliation candidate: %w", result.Error)
 	}

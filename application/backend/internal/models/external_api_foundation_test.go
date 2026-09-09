@@ -32,45 +32,6 @@ func TestExternalAPIFoundationEnums(t *testing.T) {
 			t.Fatalf("deposit state %q reported invalid", state)
 		}
 	}
-	if DepositWalletStatusQueued.Terminal() || DepositWalletStatusAllocating.Terminal() {
-		t.Fatal("non-terminal deposit state reported terminal")
-	}
-	if !DepositWalletStatusActive.Terminal() || !DepositWalletStatusFailed.Terminal() {
-		t.Fatal("terminal deposit state reported non-terminal")
-	}
-
-	historyStates := []DepositHistorySyncStatus{
-		DepositHistorySyncStatusPending,
-		DepositHistorySyncStatusRunning,
-		DepositHistorySyncStatusCompleted,
-		DepositHistorySyncStatusFailed,
-	}
-	for _, state := range historyStates {
-		if !state.Valid() {
-			t.Fatalf("history state %q reported invalid", state)
-		}
-	}
-
-	withdrawalStates := []WithdrawalStatus{
-		WithdrawalStatusQueued,
-		WithdrawalStatusSigning,
-		WithdrawalStatusBroadcast,
-		WithdrawalStatusConfirming,
-		WithdrawalStatusConfirmed,
-		WithdrawalStatusFailed,
-		WithdrawalStatusCancelled,
-	}
-	for _, state := range withdrawalStates {
-		if !state.Valid() {
-			t.Fatalf("withdrawal state %q reported invalid", state)
-		}
-	}
-	if WithdrawalStatusQueued.Terminal() || WithdrawalStatusConfirming.Terminal() {
-		t.Fatal("non-terminal withdrawal state reported terminal")
-	}
-	if !WithdrawalStatusConfirmed.Terminal() || !WithdrawalStatusFailed.Terminal() || !WithdrawalStatusCancelled.Terminal() {
-		t.Fatal("terminal withdrawal state reported non-terminal")
-	}
 
 	for _, destination := range []WithdrawalDestinationType{
 		WithdrawalDestinationAddress,

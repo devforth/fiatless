@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/ledger"
@@ -176,7 +177,7 @@ func writeSweepCanonicalEVMTransaction(
 		t.Fatalf("decode the sweep observation: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := chainevm.CanonicalTransaction(
+	transaction, err := scan.CanonicalTransaction(
 		decoded, &block.ID, &eventTime, "node:geth:test")
 	if err != nil {
 		t.Fatal(err)

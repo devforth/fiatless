@@ -20,24 +20,6 @@ func TestConfirmationPersistenceEnums(t *testing.T) {
 		t.Fatal("invalid confirmation mode reported valid")
 	}
 
-	for _, phase := range []ConfirmationPhase{
-		ConfirmationPhasePending,
-		ConfirmationPhaseIncluded,
-		ConfirmationPhaseSafe,
-		ConfirmationPhaseProcessed,
-		ConfirmationPhaseConfirmed,
-		ConfirmationPhaseFinalized,
-		ConfirmationPhasePendingValidation,
-		ConfirmationPhaseValidated,
-	} {
-		if !phase.Valid() {
-			t.Fatalf("supported confirmation phase %q reported invalid", phase)
-		}
-	}
-	if ConfirmationPhase("invalid").Valid() {
-		t.Fatal("invalid confirmation phase reported valid")
-	}
-
 	for _, state := range []ChainTransactionState{
 		ChainTransactionStateDetected,
 		ChainTransactionStateConfirming,

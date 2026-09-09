@@ -11,9 +11,9 @@ func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
-	walletID := seedBalanceWallet(t, db, defaultExternalProjectID, fixture.NetworkID, fixture.AssetID)
+	seedBalanceWallet(t, db, defaultExternalProjectID, fixture.NetworkID, fixture.AssetID)
 
-	balances, err := store.GetDepositWalletBalances(t.Context(), defaultExternalProjectID, walletID)
+	balances, err := store.GetProjectBalances(t.Context(), defaultExternalProjectID, fixture.NetworkID)
 	if err != nil {
 		t.Fatal(err)
 	}

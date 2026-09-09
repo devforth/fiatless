@@ -12,6 +12,7 @@ import (
 	"time"
 
 	chainsyncevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -216,7 +217,7 @@ func TestNetworkInternalTransfersFromATraceCapableNode(t *testing.T) {
 	ctx := networkContext(t, 3*time.Minute)
 	client := networkClient(t, url)
 
-	count := func(envelope chainsyncevm.BlockEnvelope) int {
+	count := func(envelope scan.BlockEnvelope[chainsyncevm.Observation]) int {
 		total := 0
 		for _, observation := range envelope.Observations {
 			total += len(observation.InternalTransfers)

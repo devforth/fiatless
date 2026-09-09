@@ -224,7 +224,7 @@ func TestStoreClaimConcurrentSingleOwnerAndImmutableInputs(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			execution, err := fixture.store.Claim(t.Context(), owner, 2*time.Minute)
+			execution, err := fixture.store.claimAllNetworks(t.Context(), owner, 2*time.Minute)
 			results <- result{execution: execution, err: err}
 		}()
 	}
@@ -301,7 +301,7 @@ func TestStoreClaimFailsClosedUntilCanonicalCheckpointFullyRecovers(t *testing.T
 
 	assertNoCheckpointClaim := func(stage string) {
 		t.Helper()
-		if execution, err := fixture.store.Claim(t.Context(), "checkpoint-gated-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) || execution != nil {
+		if execution, err := fixture.store.claimAllNetworks(t.Context(), "checkpoint-gated-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) || execution != nil {
 			t.Fatalf("%s claim = execution:%#v err:%v, want ErrNoWithdrawal", stage, execution, err)
 		}
 		var status string
@@ -346,7 +346,7 @@ func TestStoreClaimFailsClosedUntilCanonicalCheckpointFullyRecovers(t *testing.T
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("complete checkpoint recovery: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
-	execution, err := fixture.store.Claim(t.Context(), "checkpoint-gated-worker", time.Minute)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "checkpoint-gated-worker", time.Minute)
 	if err != nil || execution == nil || execution.Lease.WithdrawalID != fixture.withdrawalIDs[0] {
 		t.Fatalf("recovered checkpoint claim = execution:%#v err:%v", execution, err)
 	}
@@ -362,7 +362,7 @@ func TestStoreClaimFailsClosedWithoutCanonicalCheckpoint(t *testing.T) {
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("remove canonical checkpoint: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
-	if execution, err := fixture.store.Claim(t.Context(), "missing-checkpoint-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) || execution != nil {
+	if execution, err := fixture.store.claimAllNetworks(t.Context(), "missing-checkpoint-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) || execution != nil {
 		t.Fatalf("missing checkpoint claim = execution:%#v err:%v, want ErrNoWithdrawal", execution, err)
 	}
 }
@@ -381,7 +381,7 @@ func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			execution, err := fixture.store.Claim(t.Context(), owner, 2*time.Minute)
+			execution, err := fixture.store.claimAllNetworks(t.Context(), owner, 2*time.Minute)
 			results <- result{execution: execution, err: err}
 		}()
 	}
@@ -447,7 +447,7 @@ func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
 func TestStoreClaimUsesDatabaseClock(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 	before := databaseTime(t, fixture.db)
-	execution, err := fixture.store.Claim(t.Context(), "clock-worker", 73*time.Second)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "clock-worker", 73*time.Second)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -477,7 +477,7 @@ func TestStoreClaimRequiresActiveRuntimeAndSigner(t *testing.T) {
 			fixture := seedStoreFixture(t, fixtureOptions{
 				withdrawals: 1, runtimeActivate: test.runtimeActivate, signerActivate: test.signerActivate,
 			})
-			if _, err := fixture.store.Claim(t.Context(), "worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
+			if _, err := fixture.store.claimAllNetworks(t.Context(), "worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
 				t.Fatalf("claim error = %v, want ErrNoWithdrawal", err)
 			}
 			assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
@@ -529,7 +529,7 @@ func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
 			test.change(t, fixture)
-			if _, err := fixture.store.Claim(t.Context(), "worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
+			if _, err := fixture.store.claimAllNetworks(t.Context(), "worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
 				t.Fatalf("claim error = %v, want ErrNoWithdrawal", err)
 			}
 			assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
@@ -539,14 +539,14 @@ func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 
 func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	execution, err := fixture.store.Claim(t.Context(), "expired-worker", 500*time.Millisecond)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "expired-worker", 500*time.Millisecond)
 	if err != nil {
 		t.Fatalf("initial claim: %v", err)
 	}
 	if err := fixture.db.Exec("SELECT pg_sleep(0.55)").Error; err != nil {
 		t.Fatalf("advance beyond database lease: %v", err)
 	}
-	if _, err := fixture.store.Claim(t.Context(), "replacement-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
+	if _, err := fixture.store.claimAllNetworks(t.Context(), "replacement-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
 		t.Fatalf("replacement claim error = %v, want ErrNoWithdrawal", err)
 	}
 	if err := fixture.store.RetryPreBroadcast(t.Context(), execution.Lease, 0, "retryable"); !errors.Is(err, ErrLeaseLost) {
@@ -566,7 +566,7 @@ func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 
 func TestStoreRenewRejectsStaleFence(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	execution, err := fixture.store.Claim(t.Context(), "renew-worker", time.Minute)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "renew-worker", time.Minute)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -586,14 +586,14 @@ func TestStoreRenewRejectsStaleFence(t *testing.T) {
 
 func TestStorePreBroadcastRetryAndFailureAreFenced(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	first, err := fixture.store.Claim(t.Context(), "first-worker", time.Minute)
+	first, err := fixture.store.claimAllNetworks(t.Context(), "first-worker", time.Minute)
 	if err != nil {
 		t.Fatalf("first claim: %v", err)
 	}
 	if err := fixture.store.RetryPreBroadcast(t.Context(), first.Lease, 0, "temporary_signer_error"); err != nil {
 		t.Fatalf("safe retry: %v", err)
 	}
-	second, err := fixture.store.Claim(t.Context(), "second-worker", time.Minute)
+	second, err := fixture.store.claimAllNetworks(t.Context(), "second-worker", time.Minute)
 	if err != nil {
 		t.Fatalf("second claim: %v", err)
 	}
@@ -632,7 +632,7 @@ func TestStorePreBroadcastRetryAndFailureAreFenced(t *testing.T) {
 
 func TestStorePreBroadcastTransitionRejectsSignedEvidence(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	execution, err := fixture.store.Claim(t.Context(), "signer-worker", 2*time.Minute)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "signer-worker", 2*time.Minute)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -656,13 +656,13 @@ func TestStorePreBroadcastTransitionRejectsSignedEvidence(t *testing.T) {
 
 func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 2, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	first, err := fixture.store.Claim(t.Context(), "first-worker", 2*time.Minute)
+	first, err := fixture.store.claimAllNetworks(t.Context(), "first-worker", 2*time.Minute)
 	if err != nil {
 		t.Fatalf("claim first withdrawal: %v", err)
 	}
 	addNonceAllocation(t, fixture, first.Lease)
 
-	if _, err := fixture.store.Claim(t.Context(), "second-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
+	if _, err := fixture.store.claimAllNetworks(t.Context(), "second-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
 		t.Fatalf("second claim error = %v, want ErrNoWithdrawal", err)
 	}
 	assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[1])

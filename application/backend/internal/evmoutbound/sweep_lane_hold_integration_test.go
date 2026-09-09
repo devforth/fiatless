@@ -283,7 +283,7 @@ func TestStoreClaimsRefuseActiveSweepSignerLane(t *testing.T) {
 		{
 			name: "all networks",
 			claim: func(fixture storeFixture) (*Execution, error) {
-				return fixture.store.Claim(t.Context(), "sweep-lane-worker", time.Minute)
+				return fixture.store.claimAllNetworks(t.Context(), "sweep-lane-worker", time.Minute)
 			},
 		},
 		{
@@ -356,7 +356,7 @@ func TestStoreClaimRechecksSweepLaneAfterSharedAdvisoryLock(t *testing.T) {
 	}
 	claimDone := make(chan claimResult, 1)
 	go func() {
-		execution, err := fixture.store.Claim(
+		execution, err := fixture.store.claimAllNetworks(
 			context.Background(), "sweep-lane-race-worker", time.Minute,
 		)
 		claimDone <- claimResult{execution: execution, err: err}

@@ -49,10 +49,6 @@ func (s DepositWalletStatus) Valid() bool {
 		s == DepositWalletStatusActive || s == DepositWalletStatusFailed
 }
 
-func (s DepositWalletStatus) Terminal() bool {
-	return s == DepositWalletStatusActive || s == DepositWalletStatusFailed
-}
-
 type DepositHistorySyncStatus string
 
 const (
@@ -61,11 +57,6 @@ const (
 	DepositHistorySyncStatusCompleted DepositHistorySyncStatus = "completed"
 	DepositHistorySyncStatusFailed    DepositHistorySyncStatus = "failed"
 )
-
-func (s DepositHistorySyncStatus) Valid() bool {
-	return s == DepositHistorySyncStatusPending || s == DepositHistorySyncStatusRunning ||
-		s == DepositHistorySyncStatusCompleted || s == DepositHistorySyncStatusFailed
-}
 
 type WithdrawalStatus string
 
@@ -78,26 +69,6 @@ const (
 	WithdrawalStatusFailed     WithdrawalStatus = "failed"
 	WithdrawalStatusCancelled  WithdrawalStatus = "cancelled"
 )
-
-func (s WithdrawalStatus) Valid() bool {
-	switch s {
-	case WithdrawalStatusQueued,
-		WithdrawalStatusSigning,
-		WithdrawalStatusBroadcast,
-		WithdrawalStatusConfirming,
-		WithdrawalStatusConfirmed,
-		WithdrawalStatusFailed,
-		WithdrawalStatusCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s WithdrawalStatus) Terminal() bool {
-	return s == WithdrawalStatusConfirmed || s == WithdrawalStatusFailed ||
-		s == WithdrawalStatusCancelled
-}
 
 type WithdrawalDestinationType string
 

@@ -175,7 +175,7 @@ func fundPreparationAccount(
 
 func claimPreparationWithdrawal(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID, duration time.Duration) *Execution {
 	t.Helper()
-	execution, err := fixture.store.Claim(t.Context(), "evm-prepare-worker", duration)
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "evm-prepare-worker", duration)
 	if err != nil {
 		t.Fatalf("claim EVM preparation withdrawal %s: %v", withdrawalID, err)
 	}

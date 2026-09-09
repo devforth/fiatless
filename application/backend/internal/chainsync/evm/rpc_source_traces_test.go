@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/internal/chainsync/scan"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
@@ -156,7 +158,7 @@ func TestBlockCreditsInternalTransfersTheDecoderKeysLikeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	const wantKey = "evm:0x8928f3a61779e8c2c4b0c97f5e65c1c097d9c7862becf6c32cbad16fa638481b:native:trace:3"
-	var live *Event
+	var live *scan.Event
 	for index := range decoded.Events {
 		if decoded.Events[index].EventKey == wantKey {
 			live = &decoded.Events[index]

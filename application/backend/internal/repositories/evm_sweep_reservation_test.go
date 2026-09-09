@@ -222,8 +222,9 @@ func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testin
 	if err != nil {
 		t.Fatalf("create withdrawal lane store: %v", err)
 	}
-	execution, err := outboundStore.Claim(
+	execution, err := outboundStore.ClaimForNetworks(
 		t.Context(), "withdrawal-top-up-lane-owner", time.Minute,
+		[]uuid.UUID{fixture.asset.BlockchainID},
 	)
 	if err != nil || execution == nil ||
 		execution.Lease.WithdrawalID != withdrawal.ID {

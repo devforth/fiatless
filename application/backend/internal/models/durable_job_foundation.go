@@ -17,10 +17,6 @@ const (
 	ProjectStatusSuspended ProjectStatus = "suspended"
 )
 
-func (s ProjectStatus) Valid() bool {
-	return s == ProjectStatusActive || s == ProjectStatusSuspended
-}
-
 // APIScope is a durable authorization capability stored in APIKey.Scopes;
 // money-moving and operator scopes are distinct from read-only access.
 type APIScope string
@@ -36,22 +32,6 @@ const (
 	APIScopeAdminAssets      APIScope = "admin:assets"
 )
 
-func (s APIScope) Valid() bool {
-	switch s {
-	case APIScopeWalletsWrite,
-		APIScopeLedgerRead,
-		APIScopeWithdrawalsWrite,
-		APIScopeWebhooksManage,
-		APIScopeAdminSweep,
-		APIScopeAdminChains,
-		APIScopeAdminMetrics,
-		APIScopeAdminAssets:
-		return true
-	default:
-		return false
-	}
-}
-
 type IdempotencyStatus string
 
 const (
@@ -59,14 +39,6 @@ const (
 	IdempotencyStatusCompleted  IdempotencyStatus = "completed"
 	IdempotencyStatusFailed     IdempotencyStatus = "failed"
 )
-
-func (s IdempotencyStatus) Valid() bool {
-	return s == IdempotencyStatusProcessing || s == IdempotencyStatusCompleted || s == IdempotencyStatusFailed
-}
-
-func (s IdempotencyStatus) Terminal() bool {
-	return s == IdempotencyStatusCompleted || s == IdempotencyStatusFailed
-}
 
 type HistoryBackfillJobStatus string
 
@@ -80,26 +52,6 @@ const (
 	HistoryBackfillJobStatusCancelled HistoryBackfillJobStatus = "cancelled"
 )
 
-func (s HistoryBackfillJobStatus) Valid() bool {
-	switch s {
-	case HistoryBackfillJobStatusPending,
-		HistoryBackfillJobStatusRunning,
-		HistoryBackfillJobStatusRetry,
-		HistoryBackfillJobStatusCompleted,
-		HistoryBackfillJobStatusFailed,
-		HistoryBackfillJobStatusDead,
-		HistoryBackfillJobStatusCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s HistoryBackfillJobStatus) Terminal() bool {
-	return s == HistoryBackfillJobStatusCompleted || s == HistoryBackfillJobStatusFailed ||
-		s == HistoryBackfillJobStatusDead || s == HistoryBackfillJobStatusCancelled
-}
-
 type AuditActorType string
 
 const (
@@ -108,11 +60,6 @@ const (
 	AuditActorTypeSystem    AuditActorType = "system"
 	AuditActorTypeWorker    AuditActorType = "worker"
 )
-
-func (a AuditActorType) Valid() bool {
-	return a == AuditActorTypeAPIKey || a == AuditActorTypeAdminUser ||
-		a == AuditActorTypeSystem || a == AuditActorTypeWorker
-}
 
 type Project struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey"`

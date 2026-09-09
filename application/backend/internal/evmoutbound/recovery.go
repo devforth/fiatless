@@ -35,14 +35,10 @@ const (
 	recoveryInvalidCaseContext        = `{"exact_signed_intent":false,"recovery":"expired_prepared_attempt"}`
 )
 
-// RecoverExpiredPreparedAttempt converts one crash-after-prepare boundary into
-// durable reconciliation work. It never performs a network request.
-func (s *Store) RecoverExpiredPreparedAttempt(ctx context.Context, recoveredBy string) error {
-	return s.recoverExpiredPreparedAttempt(ctx, recoveredBy, nil)
-}
-
-// RecoverExpiredPreparedAttemptForNetworks limits crash recovery to the exact
-// runtime EVM networks owned by the caller. An empty allowlist is invalid.
+// RecoverExpiredPreparedAttemptForNetworks converts one crash-after-prepare
+// boundary on the exact runtime EVM networks owned by the caller into durable
+// reconciliation work. It never performs a network request. An empty
+// allowlist is invalid.
 func (s *Store) RecoverExpiredPreparedAttemptForNetworks(
 	ctx context.Context,
 	recoveredBy string,
@@ -64,13 +60,8 @@ func (s *Store) recoverExpiredPreparedAttempt(
 	if s == nil || s.db == nil || ctx == nil || recoveredBy == "" || len(recoveredBy) > 255 {
 		return ErrInvalidPreparedRecovery
 	}
-	allNetworks := len(networkIDs) == 0
-	if allNetworks {
-		networkIDs = []uuid.UUID{uuid.Nil}
-	}
-
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, found, err := recoveryLockCandidate(tx, allNetworks, networkIDs)
+		candidate, found, err := recoveryLockCandidate(tx, networkIDs)
 		if err != nil || !found {
 			return err
 		}
@@ -151,7 +142,6 @@ type recoveryCandidate struct {
 
 func recoveryLockCandidate(
 	tx *gorm.DB,
-	allNetworks bool,
 	networkIDs []uuid.UUID,
 ) (recoveryCandidate, bool, error) {
 	var candidate recoveryCandidate
@@ -207,11 +197,11 @@ func recoveryLockCandidate(
 		   AND withdrawal.lease_expires_at IS NOT NULL
 		   AND withdrawal.lease_expires_at <= db_time.now
 		   AND intent.protocol = 'evm'
-		   AND (? OR withdrawal.blockchain_id IN ?)
+		   AND withdrawal.blockchain_id IN ?
 		 ORDER BY withdrawal.lease_expires_at, attempt.created_at, attempt.id
 		 FOR UPDATE OF attempt, intent, withdrawal SKIP LOCKED
 		 LIMIT 1
-	`, broadcastAttemptInitialSafeContext, allNetworks, networkIDs).Scan(&candidate)
+	`, broadcastAttemptInitialSafeContext, networkIDs).Scan(&candidate)
 	if result.Error != nil {
 		return recoveryCandidate{}, false, result.Error
 	}

@@ -81,7 +81,7 @@ func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *te
 		go func() {
 			defer workers.Done()
 			<-start
-			lease, err := fixture.store.ClaimReconciliation(t.Context(), owner, 45*time.Second)
+			lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), owner, 45*time.Second)
 			results <- claimResult{lease: lease, err: err}
 		}()
 	}
@@ -160,7 +160,7 @@ func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *te
 
 func TestStoreRenewReconciliationReloadsAuthorityAndRejectsStaleFence(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	lease, err := fixture.store.ClaimReconciliation(t.Context(), "renew-reconciler", 30*time.Second)
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "renew-reconciler", 30*time.Second)
 	if err != nil {
 		t.Fatalf("claim renewal fixture: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestStoreRenewReconciliationReloadsAuthorityAndRejectsStaleFence(t *testing
 
 func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	lease, err := fixture.store.ClaimReconciliation(t.Context(), "retry-reconciler", time.Minute)
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "retry-reconciler", time.Minute)
 	if err != nil {
 		t.Fatalf("claim retry fixture: %v", err)
 	}
@@ -215,13 +215,13 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 		retryState.SafeCode == nil || *retryState.SafeCode != safeCode || retryState.LastErrorAt == nil {
 		t.Fatalf("persisted retry state = %+v", retryState)
 	}
-	if _, err := fixture.store.ClaimReconciliation(t.Context(), "early-reconciler", time.Minute); !errors.Is(err, ErrNoReconciliationWork) {
+	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "early-reconciler", time.Minute); !errors.Is(err, ErrNoReconciliationWork) {
 		t.Fatalf("early retry claim error = %v, want ErrNoReconciliationWork", err)
 	}
 	if err := fixture.db.Exec("SELECT pg_sleep(0.55)").Error; err != nil {
 		t.Fatalf("wait for database retry delay: %v", err)
 	}
-	second, err := fixture.store.ClaimReconciliation(t.Context(), "second-reconciler", time.Minute)
+	second, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "second-reconciler", time.Minute)
 	if err != nil {
 		t.Fatalf("claim delayed retry: %v", err)
 	}
@@ -235,14 +235,14 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 
 func TestStoreClaimReconciliationRecoversExpiredRunningLeaseAtomically(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	first, err := fixture.store.ClaimReconciliation(t.Context(), "expired-reconciler", 100*time.Millisecond)
+	first, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "expired-reconciler", 100*time.Millisecond)
 	if err != nil {
 		t.Fatalf("claim expiring reconciliation: %v", err)
 	}
 	if err := fixture.db.Exec("SELECT pg_sleep(0.12)").Error; err != nil {
 		t.Fatalf("expire reconciliation lease by database time: %v", err)
 	}
-	second, err := fixture.store.ClaimReconciliation(t.Context(), "replacement-reconciler", time.Minute)
+	second, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "replacement-reconciler", time.Minute)
 	if err != nil {
 		t.Fatalf("reclaim expired reconciliation: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestStoreRetryReconciliationEscalatesAtMaxAttemptsAndKeepsEvidence(t *testi
 	originalWire := fixture.prepared.SignedTransactionBytes()
 	var finalLease ReconciliationLease
 	for {
-		lease, err := fixture.store.ClaimReconciliation(t.Context(), "max-reconciler", time.Minute)
+		lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "max-reconciler", time.Minute)
 		if err != nil {
 			t.Fatalf("claim reconciliation attempt before max: %v", err)
 		}
@@ -314,7 +314,7 @@ func TestStoreRetryReconciliationEscalatesAtMaxAttemptsAndKeepsEvidence(t *testi
 		t.Fatalf("operator-attention state = %+v", state)
 	}
 	assertReconciliationEvidenceAndHoldsUnchanged(t, fixture, originalWire)
-	if _, err := fixture.store.ClaimReconciliation(t.Context(), "post-attention", time.Minute); !errors.Is(err, ErrNoReconciliationWork) {
+	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "post-attention", time.Minute); !errors.Is(err, ErrNoReconciliationWork) {
 		t.Fatalf("post-attention claim error = %v, want ErrNoReconciliationWork", err)
 	}
 }
@@ -335,7 +335,7 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 	}
 	createModel(t, fixture.db, &row)
 
-	_, err := fixture.store.ClaimReconciliation(t.Context(), "evidence-reconciler", time.Minute)
+	_, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "evidence-reconciler", time.Minute)
 	if !errors.Is(err, ErrReconciliationEscalated) {
 		t.Fatalf("malformed evidence claim error = %v, want ErrReconciliationEscalated", err)
 	}
@@ -364,16 +364,16 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 func TestStoreReconciliationValidationDoesNotEchoCredentials(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
 	unsafeOwner := "https://user:password@rpc.invalid"
-	_, err := fixture.store.ClaimReconciliation(t.Context(), unsafeOwner, time.Minute)
+	_, err := fixture.store.claimReconciliationAllNetworks(t.Context(), unsafeOwner, time.Minute)
 	if !errors.Is(err, ErrInvalidReconciliationWork) || strings.Contains(err.Error(), unsafeOwner) {
 		t.Fatalf("unsafe owner error = %v", err)
 	}
-	if _, err := fixture.store.ClaimReconciliation(
+	if _, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "bounded-reconciler", maxReconciliationLeaseDuration+time.Microsecond,
 	); !errors.Is(err, ErrInvalidReconciliationWork) {
 		t.Fatalf("oversized lease error = %v, want ErrInvalidReconciliationWork", err)
 	}
-	lease, err := fixture.store.ClaimReconciliation(t.Context(), "safe-reconciler", time.Minute)
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "safe-reconciler", time.Minute)
 	if err != nil {
 		t.Fatalf("claim validation fixture: %v", err)
 	}

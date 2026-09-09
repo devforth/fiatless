@@ -32,20 +32,12 @@ type CanonicalSettlementResult struct {
 	Settled            bool
 }
 
-// ProcessNextCanonicalWithdrawal links one broadcast EVM withdrawal to the
-// canonical node transaction with the same hash, then settles it once the
-// shared confirmation worker has proved the transaction confirmed. It never
-// queries a node and never trusts an indexer observation.
-func (s *Store) ProcessNextCanonicalWithdrawal(
-	ctx context.Context,
-	workerID string,
-) (CanonicalSettlementResult, error) {
-	return s.processNextCanonicalWithdrawal(ctx, workerID, nil)
-}
-
-// ProcessNextCanonicalWithdrawalForNetworks limits settlement to the exact
-// runtime networks owned by the caller. An empty allowlist never means all
-// networks; the unscoped compatibility method above is explicit about that.
+// ProcessNextCanonicalWithdrawalForNetworks links one broadcast EVM withdrawal
+// on the caller's runtime networks to the canonical node transaction with the
+// same hash, then settles it once the shared confirmation worker has proved
+// the transaction confirmed. It never queries a node and never trusts an
+// indexer observation. An empty allowlist is invalid; it never means all
+// networks.
 func (s *Store) ProcessNextCanonicalWithdrawalForNetworks(
 	ctx context.Context,
 	workerID string,
@@ -67,14 +59,9 @@ func (s *Store) processNextCanonicalWithdrawal(
 	if s == nil || s.db == nil || workerID == "" || len(workerID) > 255 {
 		return CanonicalSettlementResult{}, ErrCanonicalSettlementConflict
 	}
-	allNetworks := len(networkIDs) == 0
-	if allNetworks {
-		networkIDs = []uuid.UUID{uuid.Nil}
-	}
-
 	var result CanonicalSettlementResult
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, err := lockNextCanonicalWithdrawal(tx, allNetworks, networkIDs)
+		candidate, err := lockNextCanonicalWithdrawal(tx, networkIDs)
 		if err != nil {
 			return err
 		}
@@ -180,7 +167,6 @@ type canonicalSettlementCandidate struct {
 
 func lockNextCanonicalWithdrawal(
 	tx *gorm.DB,
-	allNetworks bool,
 	networkIDs []uuid.UUID,
 ) (canonicalSettlementCandidate, error) {
 	var candidate canonicalSettlementCandidate
@@ -226,12 +212,12 @@ func lockNextCanonicalWithdrawal(
 		          AND reorg_case.status <> 'resolved'
 		   )
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
-		   AND (? OR withdrawal.blockchain_id IN ?)
+		   AND withdrawal.blockchain_id IN ?
 		 ORDER BY CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
 		          withdrawal.created_at, withdrawal.id
 		 LIMIT 1
 		 FOR UPDATE OF withdrawal, transaction SKIP LOCKED
-	`, allNetworks, networkIDs).Scan(&candidate)
+	`, networkIDs).Scan(&candidate)
 	if result.Error != nil {
 		return canonicalSettlementCandidate{}, fmt.Errorf("lock canonical EVM withdrawal settlement: %w", result.Error)
 	}

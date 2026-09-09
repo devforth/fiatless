@@ -46,17 +46,12 @@ func (candidate expiredUnsignedClaimCandidate) hasExecutionEvidence() bool {
 		candidate.HasBroadcastAttempt || candidate.HasReservation
 }
 
-// RecoverExpiredUnsignedClaim reclaims one signing lease that expired before
-// any reservation, nonce, signature, or network-attempt evidence was committed.
+// RecoverExpiredUnsignedClaimForNetworks reclaims one signing lease on the
+// exact runtime EVM networks owned by the caller that expired before any
+// reservation, nonce, signature, or network-attempt evidence was committed.
 // Evidence-bearing rows are never changed here; prepared recovery or an
-// operator must classify them instead.
-func (s *Store) RecoverExpiredUnsignedClaim(ctx context.Context, actor string) error {
-	return s.recoverExpiredUnsignedClaim(ctx, actor, nil)
-}
-
-// RecoverExpiredUnsignedClaimForNetworks limits unsigned crash recovery to
-// the exact runtime EVM networks owned by the caller. An empty allowlist is
-// invalid and can never widen to all networks.
+// operator must classify them instead. An empty allowlist is invalid and can
+// never widen to all networks.
 func (s *Store) RecoverExpiredUnsignedClaimForNetworks(
 	ctx context.Context,
 	actor string,
@@ -78,13 +73,8 @@ func (s *Store) recoverExpiredUnsignedClaim(
 	if s == nil || s.db == nil || ctx == nil || actor == "" || len(actor) > 255 {
 		return ErrInvalidUnsignedClaimRecovery
 	}
-	allNetworks := len(networkIDs) == 0
-	if allNetworks {
-		networkIDs = []uuid.UUID{uuid.Nil}
-	}
-
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, found, err := lockExpiredUnsignedClaim(tx, allNetworks, networkIDs)
+		candidate, found, err := lockExpiredUnsignedClaim(tx, networkIDs)
 		if err != nil || !found {
 			return err
 		}
@@ -119,7 +109,6 @@ func (s *Store) recoverExpiredUnsignedClaim(
 
 func lockExpiredUnsignedClaim(
 	tx *gorm.DB,
-	allNetworks bool,
 	networkIDs []uuid.UUID,
 ) (expiredUnsignedClaimCandidate, bool, error) {
 	var candidate expiredUnsignedClaimCandidate
@@ -161,7 +150,7 @@ func lockExpiredUnsignedClaim(
 		   AND withdrawal.lease_expires_at IS NOT NULL
 		   AND withdrawal.lease_expires_at <= db_time.now
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
-		   AND (? OR withdrawal.blockchain_id IN ?)
+		   AND withdrawal.blockchain_id IN ?
 		   AND NOT EXISTS (
 		       SELECT 1 FROM outbound_reconciliation_cases AS reconciliation
 		        WHERE reconciliation.withdrawal_id = withdrawal.id
@@ -184,7 +173,7 @@ func lockExpiredUnsignedClaim(
 		       withdrawal.id
 		 FOR UPDATE OF withdrawal SKIP LOCKED
 		 LIMIT 1
-	`, allNetworks, networkIDs).Scan(&candidate)
+	`, networkIDs).Scan(&candidate)
 	if result.Error != nil {
 		return expiredUnsignedClaimCandidate{}, false, fmt.Errorf("lock expired EVM unsigned claim: %w", result.Error)
 	}

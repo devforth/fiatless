@@ -105,7 +105,7 @@ func TestResolveObservedReconciliationRejectsExpiredStaleFence(t *testing.T) {
 	if err := fixture.db.Exec("SELECT pg_sleep(0.12)").Error; err != nil {
 		t.Fatalf("expire observed reconciliation lease by database time: %v", err)
 	}
-	replacement, err := fixture.store.ClaimReconciliation(
+	replacement, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "replacement-observed-worker", time.Minute,
 	)
 	if err != nil {
@@ -223,7 +223,7 @@ func claimObservedReconciliationFixture(
 ) (reconciliationFixture, ReconciliationLease) {
 	t.Helper()
 	fixture := seedReconciliationFixture(t)
-	lease, err := fixture.store.ClaimReconciliation(t.Context(), owner, duration)
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), owner, duration)
 	if err != nil {
 		t.Fatalf("claim observed reconciliation fixture: %v", err)
 	}

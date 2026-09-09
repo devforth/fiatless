@@ -194,7 +194,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		result.Canonical.TransactionsCreated != 1 || result.Canonical.EventsCreated != 2 {
 		t.Fatalf("ingest outbound lifecycle transaction: result=%+v err=%v", result, err)
 	}
-	linked, err := fixture.store.ProcessNextCanonicalWithdrawal(ctx, "outbound-lifecycle-settlement")
+	linked, err := fixture.store.processNextCanonicalWithdrawalAllNetworks(ctx, "outbound-lifecycle-settlement")
 	if err != nil || !linked.Linked || linked.Settled || linked.Status != models.WithdrawalStatusConfirming {
 		t.Fatalf("link outbound lifecycle withdrawal: result=%+v err=%v", linked, err)
 	}
@@ -215,7 +215,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err := processor.ProcessNext(ctx, fixture.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("confirm outbound lifecycle transaction: %v", err)
 	}
-	settled, err := fixture.store.ProcessNextCanonicalWithdrawal(ctx, "outbound-lifecycle-settlement")
+	settled, err := fixture.store.processNextCanonicalWithdrawalAllNetworks(ctx, "outbound-lifecycle-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed ||
 		settled.WithdrawalID != withdrawalID {
 		t.Fatalf("settle outbound lifecycle withdrawal: result=%+v err=%v", settled, err)
@@ -527,7 +527,7 @@ func assertOutboundLifecycleReplay(
 	txHash string,
 ) {
 	t.Helper()
-	if _, err := fixture.store.ProcessNextCanonicalWithdrawal(t.Context(), "outbound-lifecycle-settlement"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+	if _, err := fixture.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "outbound-lifecycle-settlement"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 		t.Fatalf("terminal settlement replay = %v, want ErrNoCanonicalWithdrawal", err)
 	}
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {

@@ -166,7 +166,8 @@ func seedSettledEVMLane(t *testing.T) evmLane {
 	}
 
 	transactionID := observeEVMInclusion(t, db, node, blockchainID, assetID, prepared, sender)
-	settled, err := store.ProcessNextCanonicalWithdrawal(t.Context(), "evm-settler")
+	settled, err := store.ProcessNextCanonicalWithdrawalForNetworks(
+		t.Context(), "evm-settler", []uuid.UUID{blockchainID})
 	if err != nil || !settled.Settled {
 		t.Fatalf("settle the EVM withdrawal: result=%+v err=%v", settled, err)
 	}

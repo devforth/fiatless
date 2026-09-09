@@ -24,20 +24,6 @@ func TestChainEventFoundationEnums(t *testing.T) {
 		t.Fatal("unsupported asset standard reported valid")
 	}
 
-	for _, status := range []ChainBlockStatus{
-		ChainBlockStatusObserved,
-		ChainBlockStatusCanonical,
-		ChainBlockStatusOrphaned,
-		ChainBlockStatusSkipped,
-	} {
-		if !status.Valid() {
-			t.Fatalf("supported block status %q reported invalid", status)
-		}
-	}
-	if ChainBlockStatus("invalid").Valid() {
-		t.Fatal("invalid block status reported valid")
-	}
-
 	for _, finality := range []ChainFinality{
 		ChainFinalityProvisional,
 		ChainFinalityConfirmed,

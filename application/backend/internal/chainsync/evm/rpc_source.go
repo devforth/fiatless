@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -88,7 +89,7 @@ type RPCSource struct {
 	headsMemoWindow     time.Duration
 
 	headsMu   sync.Mutex
-	heads     Heads
+	heads     scan.Heads
 	headsAt   time.Time
 	headsHeld bool
 
@@ -130,7 +131,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 
 // Heads returns the node's observed/safe/finalized heads, reusing the previous
 // answer for up to the memo window.
-func (s *RPCSource) Heads(ctx context.Context) (Heads, error) {
+func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	s.headsMu.Lock()
 	defer s.headsMu.Unlock()
 	now := s.clock()
@@ -139,48 +140,48 @@ func (s *RPCSource) Heads(ctx context.Context) (Heads, error) {
 	}
 	heads, err := s.readHeads(ctx, now)
 	if err != nil {
-		return Heads{}, err
+		return scan.Heads{}, err
 	}
 	s.heads, s.headsAt, s.headsHeld = heads, now, true
 	return heads, nil
 }
 
-func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (Heads, error) {
+func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, error) {
 	position, err := s.rpc.BlockNumber(ctx)
 	if err != nil {
-		return Heads{}, fmt.Errorf("read observed EVM head: %w", err)
+		return scan.Heads{}, fmt.Errorf("read observed EVM head: %w", err)
 	}
 	observedHeader, err := s.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(position))
 	if err != nil {
-		return Heads{}, fmt.Errorf("read observed EVM header %d: %w", position, err)
+		return scan.Heads{}, fmt.Errorf("read observed EVM header %d: %w", position, err)
 	}
 	observed, err := checkedHeaderHead("observed", position, observedHeader)
 	if err != nil {
-		return Heads{}, err
+		return scan.Heads{}, err
 	}
 
-	heads := Heads{Observed: observed, ObservedAt: now.UTC()}
+	heads := scan.Heads{Observed: observed, ObservedAt: now.UTC()}
 	heads.Safe, err = s.optionalTaggedHead(ctx, "safe", big.NewInt(int64(gethrpc.SafeBlockNumber)), s.requireSafeTag)
 	if err != nil {
-		return Heads{}, err
+		return scan.Heads{}, err
 	}
 	heads.Finalized, err = s.optionalTaggedHead(ctx, "finalized", big.NewInt(int64(gethrpc.FinalizedBlockNumber)), s.requireFinalizedTag)
 	if err != nil {
-		return Heads{}, err
+		return scan.Heads{}, err
 	}
 	if heads.Safe != nil && heads.Safe.Position > heads.Observed.Position {
-		return Heads{}, errors.New("safe EVM head is ahead of observed head")
+		return scan.Heads{}, errors.New("safe EVM head is ahead of observed head")
 	}
 	if heads.Finalized != nil && heads.Finalized.Position > heads.Observed.Position {
-		return Heads{}, errors.New("finalized EVM head is ahead of observed head")
+		return scan.Heads{}, errors.New("finalized EVM head is ahead of observed head")
 	}
 	if heads.Safe != nil && heads.Finalized != nil && heads.Finalized.Position > heads.Safe.Position {
-		return Heads{}, errors.New("finalized EVM head is ahead of safe head")
+		return scan.Heads{}, errors.New("finalized EVM head is ahead of safe head")
 	}
 	return heads, nil
 }
 
-func (s *RPCSource) optionalTaggedHead(ctx context.Context, name string, tag *big.Int, required bool) (*Head, error) {
+func (s *RPCSource) optionalTaggedHead(ctx context.Context, name string, tag *big.Int, required bool) (*scan.Head, error) {
 	header, err := s.rpc.HeaderByNumber(ctx, tag)
 	if err != nil {
 		if !required {
@@ -204,41 +205,41 @@ func (s *RPCSource) optionalTaggedHead(ctx context.Context, name string, tag *bi
 	return &head, nil
 }
 
-func checkedHeaderHead(name string, expected uint64, header *types.Header) (Head, error) {
+func checkedHeaderHead(name string, expected uint64, header *types.Header) (scan.Head, error) {
 	if header == nil || header.Number == nil || !header.Number.IsUint64() {
-		return Head{}, fmt.Errorf("read %s EVM head: invalid header", name)
+		return scan.Head{}, fmt.Errorf("read %s EVM head: invalid header", name)
 	}
 	if header.Number.Uint64() != expected {
-		return Head{}, fmt.Errorf("read %s EVM head: position %d differs from requested %d", name, header.Number.Uint64(), expected)
+		return scan.Head{}, fmt.Errorf("read %s EVM head: position %d differs from requested %d", name, header.Number.Uint64(), expected)
 	}
 	hash := header.Hash()
 	if hash == (common.Hash{}) {
-		return Head{}, fmt.Errorf("read %s EVM head: zero block hash", name)
+		return scan.Head{}, fmt.Errorf("read %s EVM head: zero block hash", name)
 	}
-	return Head{Position: expected, Hash: canonicalHash(hash)}, nil
+	return scan.Head{Position: expected, Hash: canonicalHash(hash)}, nil
 }
 
 // Header returns an authoritative node header without fetching the block body
 // or any transaction receipts.
-func (s *RPCSource) Header(ctx context.Context, position uint64) (BlockHeader, error) {
+func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHeader, error) {
 	if position > math.MaxInt64 {
-		return BlockHeader{}, errors.New("EVM block position exceeds persistence range")
+		return scan.BlockHeader{}, errors.New("EVM block position exceeds persistence range")
 	}
 	header, err := s.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(position))
 	if err != nil {
-		return BlockHeader{}, fmt.Errorf("read EVM block header %d: %w", position, err)
+		return scan.BlockHeader{}, fmt.Errorf("read EVM block header %d: %w", position, err)
 	}
 	head, err := checkedHeaderHead("block", position, header)
 	if err != nil {
-		return BlockHeader{}, fmt.Errorf("read EVM block header %d: %w", position, err)
+		return scan.BlockHeader{}, fmt.Errorf("read EVM block header %d: %w", position, err)
 	}
 	if position > 0 && header.ParentHash == (common.Hash{}) {
-		return BlockHeader{}, fmt.Errorf("read EVM block header %d: zero parent hash", position)
+		return scan.BlockHeader{}, fmt.Errorf("read EVM block header %d: zero parent hash", position)
 	}
 	if header.Time > math.MaxInt64 {
-		return BlockHeader{}, fmt.Errorf("read EVM block header %d: timestamp exceeds persistence range", position)
+		return scan.BlockHeader{}, fmt.Errorf("read EVM block header %d: timestamp exceeds persistence range", position)
 	}
-	return BlockHeader{
+	return scan.BlockHeader{
 		Position: position, Hash: head.Hash,
 		ParentHash: canonicalHash(header.ParentHash),
 		BlockTime:  time.Unix(int64(header.Time), 0).UTC(),
@@ -247,24 +248,24 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (BlockHeader, e
 
 // Block reads one block, its receipts and (where the node can trace) its
 // internal native transfers, in three node calls on a node with RawRPC.
-func (s *RPCSource) Block(ctx context.Context, position uint64) (BlockEnvelope, error) {
+func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvelope[Observation], error) {
 	if position > math.MaxInt64 {
-		return BlockEnvelope{}, errors.New("EVM block position exceeds persistence range")
+		return scan.BlockEnvelope[Observation]{}, errors.New("EVM block position exceeds persistence range")
 	}
 	block, err := s.readBlock(ctx, position)
 	if err != nil {
-		return BlockEnvelope{}, fmt.Errorf("read EVM block %d: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d: %w", position, err)
 	}
 	receipts, err := s.blockReceipts(ctx, position, block)
 	if err != nil {
-		return BlockEnvelope{}, fmt.Errorf("read EVM block %d receipts: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, err)
 	}
 	transfers, err := s.blockInternalTransfers(ctx, position, block, receipts)
 	if err != nil {
-		return BlockEnvelope{}, fmt.Errorf("read EVM block %d traces: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d traces: %w", position, err)
 	}
 
-	envelope := BlockEnvelope{
+	envelope := scan.BlockEnvelope[Observation]{
 		Position:     position,
 		Hash:         canonicalHash(block.hash),
 		ParentHash:   canonicalHash(block.parentHash),
@@ -278,7 +279,7 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (BlockEnvelope, 
 		}
 		observation, observationErr := s.observation(block.hash, position, uint64(index), transaction, receipts[index], internal)
 		if observationErr != nil {
-			return BlockEnvelope{}, fmt.Errorf("EVM block %d transaction %d: %w", position, index, observationErr)
+			return scan.BlockEnvelope[Observation]{}, fmt.Errorf("EVM block %d transaction %d: %w", position, index, observationErr)
 		}
 		envelope.Observations = append(envelope.Observations, observation)
 	}

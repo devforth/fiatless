@@ -622,33 +622,6 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, projectID, i
 	return &records[0], nil
 }
 
-// GetDepositWalletBalances resolves a wallet to its network and returns that
-// network's PROJECT balances, not a per-wallet balance. It is the probe the
-// canonical-ingestion and outbound tests assert the ledger with after a reorg.
-func (s *SQLExternalAPIStore) GetDepositWalletBalances(
-	ctx context.Context,
-	projectID, walletID uuid.UUID,
-) ([]ExternalProjectBalanceRecord, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
-	var wallet struct {
-		NetworkID uuid.UUID `gorm:"column:network_id"`
-	}
-	result := s.db.WithContext(ctx).Table("deposit_wallets").
-		Select("blockchain_id AS network_id").
-		Where("id = ? AND project_id = ?", walletID, projectID).
-		Limit(1).
-		Scan(&wallet)
-	if result.Error != nil {
-		return nil, fmt.Errorf("get balance wallet identity: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return nil, fmt.Errorf("%w: deposit wallet", ErrExternalAPINotFound)
-	}
-	return s.GetProjectBalances(ctx, projectID, wallet.NetworkID)
-}
-
 // GetProjectBalances returns a statement-consistent exact projection of the
 // project's custody on one network, never contacting a node. Confirmed is the
 // project account's credits minus debits; every active withdrawal or sweep

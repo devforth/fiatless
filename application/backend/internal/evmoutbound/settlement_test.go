@@ -29,7 +29,7 @@ type canonicalSettlementFixture struct {
 func TestProcessNextCanonicalWithdrawalSuccessSettlesExactPrincipalAndFee(t *testing.T) {
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress)
 
-	result, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker")
+	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
 	if err != nil {
 		t.Fatalf("settle confirmed withdrawal: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestProcessNextCanonicalWithdrawalSuccessSettlesExactPrincipalAndFee(t *tes
 	}
 	assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusConfirmed, 2, 0, 2, 1)
 
-	if _, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 		t.Fatalf("terminal replay error = %v, want ErrNoCanonicalWithdrawal", err)
 	}
 	assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusConfirmed, 2, 0, 2, 1)
@@ -49,7 +49,7 @@ func TestProcessNextCanonicalWithdrawalSuccessSettlesExactPrincipalAndFee(t *tes
 func TestProcessNextCanonicalWithdrawalFailedReceiptConsumesOnlyFee(t *testing.T) {
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress)
 
-	result, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker")
+	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
 	if err != nil {
 		t.Fatalf("settle failed withdrawal receipt: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestProcessNextCanonicalWithdrawalFailedReceiptConsumesOnlyFee(t *testing.T
 func TestProcessNextCanonicalWithdrawalLinksDetectedTransactionOnce(t *testing.T) {
 	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress)
 
-	result, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker")
+	result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
 	if err != nil {
 		t.Fatalf("link detected withdrawal: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestProcessNextCanonicalWithdrawalLinksDetectedTransactionOnce(t *testing.T
 	if confirmingEvents != 1 {
 		t.Fatalf("confirming outbox events = %d, want 1", confirmingEvents)
 	}
-	if _, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 		t.Fatalf("unadvanced confirmation replay error = %v, want ErrNoCanonicalWithdrawal", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 				t, models.ChainTransactionStateConfirmed, true,
 				test.includeTransfer, test.includeFee, test.sender,
 			)
-			_, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "settlement-worker")
+			_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
 			if err == nil {
 				t.Fatal("conflicting canonical evidence settled")
 			}
@@ -132,7 +132,7 @@ func TestProcessNextCanonicalWithdrawalConcurrentSingleSettlement(t *testing.T) 
 		go func() {
 			defer workers.Done()
 			<-start
-			_, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), worker)
+			_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), worker)
 			errs <- err
 		}()
 	}
@@ -346,7 +346,9 @@ func assertCanonicalSettlementState(
 	if withdrawal.Status != status {
 		t.Fatalf("withdrawal status = %q, want %q", withdrawal.Status, status)
 	}
-	if status == models.WithdrawalStatusConfirming || status.Terminal() {
+	terminal := status == models.WithdrawalStatusConfirmed || status == models.WithdrawalStatusFailed ||
+		status == models.WithdrawalStatusCancelled
+	if status == models.WithdrawalStatusConfirming || terminal {
 		if withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID {
 			t.Fatalf("withdrawal transaction link = %v, want %s", withdrawal.ChainTransactionID, fixture.transaction.ID)
 		}
@@ -368,7 +370,7 @@ func assertCanonicalSettlementState(
 		t.Fatal(err)
 	}
 	wantAllocation := "broadcast"
-	if status.Terminal() {
+	if terminal {
 		wantAllocation = "confirmed"
 	}
 	if allocationStatus != wantAllocation {
@@ -376,7 +378,7 @@ func assertCanonicalSettlementState(
 	}
 	if terminalEvents >= 0 {
 		var count int64
-		if status.Terminal() {
+		if terminal {
 			fixture.broadcast.db.Model(&models.OutboxEvent{}).
 				Where("deduplication_key = ?", canonicalSettlementEventKey(withdrawal.ID, status)).Count(&count)
 		}

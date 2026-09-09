@@ -14,7 +14,7 @@ import (
 
 func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	lease, err := fixture.store.ClaimReconciliation(
+	lease, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "exact-rebroadcast-worker", time.Minute,
 	)
 	if err != nil {
@@ -207,7 +207,7 @@ func TestMarkReconciliationRebroadcastAmbiguousEscalatesAtMaxAttempts(t *testing
 	fixture := seedReconciliationFixture(t)
 	var finalLease ReconciliationLease
 	for {
-		lease, err := fixture.store.ClaimReconciliation(
+		lease, err := fixture.store.claimReconciliationAllNetworks(
 			t.Context(), "max-rebroadcast-worker", time.Minute,
 		)
 		if err != nil {
@@ -255,7 +255,7 @@ func TestMarkReconciliationRebroadcastAmbiguousEscalatesAtMaxAttempts(t *testing
 func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testing.T) {
 	t.Run("stale fence", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		lease, err := fixture.store.ClaimReconciliation(t.Context(), "stale-rebroadcast-worker", time.Minute)
+		lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "stale-rebroadcast-worker", time.Minute)
 		if err != nil {
 			t.Fatalf("claim stale-fence fixture: %v", err)
 		}
@@ -270,7 +270,7 @@ func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testin
 
 	t.Run("expired database lease", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		lease, err := fixture.store.ClaimReconciliation(
+		lease, err := fixture.store.claimReconciliationAllNetworks(
 			t.Context(), "expired-rebroadcast-worker", 100*time.Millisecond,
 		)
 		if err != nil {
@@ -387,7 +387,7 @@ func claimAndPrepareReconciliationRebroadcast(
 ) (reconciliationFixture, ReconciliationLease, PreparedReconciliationRebroadcast) {
 	t.Helper()
 	fixture := seedReconciliationFixture(t)
-	lease, err := fixture.store.ClaimReconciliation(t.Context(), owner, time.Minute)
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), owner, time.Minute)
 	if err != nil {
 		t.Fatalf("claim reconciliation rebroadcast fixture: %v", err)
 	}

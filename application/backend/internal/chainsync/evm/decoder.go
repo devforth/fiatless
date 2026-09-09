@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -112,9 +113,9 @@ func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error)
 // ordered as native root transfer, internal native transfers in trace order,
 // ERC-20 transfers by log index, then fee. Reverted transactions emit only
 // their fee event.
-func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
+func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
-		return DecodedTransaction{}, fmt.Errorf("%w: decoder is not initialized", ErrInvalidConfiguration)
+		return scan.DecodedTransaction{}, fmt.Errorf("%w: decoder is not initialized", ErrInvalidConfiguration)
 	}
 
 	txHash, txHashBytes, err := normalizeFixedHex("transaction hash", observation.TxHash, 32)
@@ -122,61 +123,61 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 		if err == nil {
 			err = errors.New("transaction hash cannot be zero")
 		}
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 	blockHash, blockHashBytes, err := normalizeFixedHex("block hash", observation.BlockHash, 32)
 	if err != nil || allZero(blockHashBytes) {
 		if err == nil {
 			err = errors.New("block hash cannot be zero")
 		}
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 	if observation.BlockNumber > math.MaxInt64 {
-		return DecodedTransaction{}, observationError(errors.New("block number exceeds persistence range"))
+		return scan.DecodedTransaction{}, observationError(errors.New("block number exceeds persistence range"))
 	}
 	if observation.TransactionIndex > math.MaxInt64 {
-		return DecodedTransaction{}, observationError(errors.New("transaction index exceeds persistence range"))
+		return scan.DecodedTransaction{}, observationError(errors.New("transaction index exceeds persistence range"))
 	}
 
 	// The zero address is a legitimate sender: bor's state-sync transactions
 	// deliver every PoS-bridge deposit from it.
 	from, _, err := normalizeFixedHex("sender address", observation.From, 20)
 	if err != nil {
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 	var to *string
 	if observation.To != nil {
 		canonicalTo, _, normalizeErr := normalizeFixedHex("recipient address", *observation.To, 20)
 		if normalizeErr != nil {
-			return DecodedTransaction{}, observationError(normalizeErr)
+			return scan.DecodedTransaction{}, observationError(normalizeErr)
 		}
 		to = &canonicalTo
 	}
 	if err := validateHexBytes("transaction input", observation.Input); err != nil {
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 
 	value, err := parseAtomic("transaction value", observation.ValueAtomic)
 	if err != nil {
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 	fee, err := parseAtomic("transaction fee", observation.FeeAtomic)
 	if err != nil {
-		return DecodedTransaction{}, observationError(err)
+		return scan.DecodedTransaction{}, observationError(err)
 	}
 	if observation.Succeeded && value.Sign() > 0 && to == nil {
-		return DecodedTransaction{}, observationError(errors.New("successful positive-value transaction has no effective recipient"))
+		return scan.DecodedTransaction{}, observationError(errors.New("successful positive-value transaction has no effective recipient"))
 	}
 
 	logs, err := d.validateAndOrderLogs(observation.Logs)
 	if err != nil {
-		return DecodedTransaction{}, err
+		return scan.DecodedTransaction{}, err
 	}
 	if !observation.Succeeded && len(logs) != 0 {
-		return DecodedTransaction{}, observationError(errors.New("reverted transaction contains receipt logs"))
+		return scan.DecodedTransaction{}, observationError(errors.New("reverted transaction contains receipt logs"))
 	}
 
-	decoded := DecodedTransaction{
+	decoded := scan.DecodedTransaction{
 		TxHash:           txHash,
 		BlockHash:        blockHash,
 		BlockNumber:      observation.BlockNumber,
@@ -184,15 +185,15 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 		SenderAddress:    from,
 		RecipientAddress: to,
 		Succeeded:        observation.Succeeded,
-		Events:           make([]Event, 0, len(logs)+2),
+		Events:           make([]scan.Event, 0, len(logs)+2),
 	}
 
 	if observation.Succeeded && value.Sign() > 0 {
 		effects, effectErr := transferEffects(d.native, from, *to, value)
 		if effectErr != nil {
-			return DecodedTransaction{}, observationError(fmt.Errorf("native value: %w", effectErr))
+			return scan.DecodedTransaction{}, observationError(fmt.Errorf("native value: %w", effectErr))
 		}
-		decoded.Events = append(decoded.Events, Event{
+		decoded.Events = append(decoded.Events, scan.Event{
 			EventKey:  "evm:" + txHash + ":native:root",
 			TxID:      txHash,
 			EventKind: EventKindNativeTransfer,
@@ -202,7 +203,7 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 
 	internal, err := d.internalTransferEvents(txHash, observation)
 	if err != nil {
-		return DecodedTransaction{}, err
+		return scan.DecodedTransaction{}, err
 	}
 	decoded.Events = append(decoded.Events, internal...)
 
@@ -210,7 +211,7 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 		for _, log := range logs {
 			event, ok, decodeErr := d.decodeTransferLog(txHash, log)
 			if decodeErr != nil {
-				return DecodedTransaction{}, decodeErr
+				return scan.DecodedTransaction{}, decodeErr
 			}
 			if ok {
 				decoded.Events = append(decoded.Events, event)
@@ -221,16 +222,16 @@ func (d *Decoder) Decode(observation Observation) (DecodedTransaction, error) {
 	if fee.Sign() > 0 {
 		feeAmount, amountErr := ledger.ExactAmountFromAtomic(fee, uint32(d.native.Decimals))
 		if amountErr != nil {
-			return DecodedTransaction{}, observationError(fmt.Errorf("transaction fee: %w", amountErr))
+			return scan.DecodedTransaction{}, observationError(fmt.Errorf("transaction fee: %w", amountErr))
 		}
 		rawFee := fee.String()
 		decoded.Fee = &feeAmount
 		decoded.RawFee = &rawFee
-		decoded.Events = append(decoded.Events, Event{
+		decoded.Events = append(decoded.Events, scan.Event{
 			EventKey:  "evm:" + txHash + ":fee",
 			TxID:      txHash,
 			EventKind: EventKindTransactionFee,
-			Effects: []Effect{{
+			Effects: []scan.Effect{{
 				EffectKey:    "payer:" + from,
 				EffectIndex:  0,
 				ChainAssetID: d.native.ChainAssetID,
@@ -294,38 +295,38 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 	return validated, nil
 }
 
-func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (Event, bool, error) {
+func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
 	// Three topics or it is not an ERC-20 Transfer: ERC-721 shares the
 	// signature with the tokenId as a fourth topic.
 	if !allowlisted || len(log.topics) != 3 || log.topics[0] != ERC20TransferTopic {
-		return Event{}, false, nil
+		return scan.Event{}, false, nil
 	}
 
 	from, err := addressFromTopic(log.topics[1])
 	if err != nil {
-		return Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d sender: %w", log.index, err))
+		return scan.Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d sender: %w", log.index, err))
 	}
 	to, err := addressFromTopic(log.topics[2])
 	if err != nil {
-		return Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d recipient: %w", log.index, err))
+		return scan.Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d recipient: %w", log.index, err))
 	}
 	data, err := decodeFixedHex(log.data, 32)
 	if err != nil {
-		return Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d data: %w", log.index, err))
+		return scan.Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d data: %w", log.index, err))
 	}
 	atomic := new(big.Int).SetBytes(data)
-	effects := []Effect{}
+	effects := []scan.Effect{}
 	if atomic.Sign() > 0 {
 		effects, err = transferEffects(asset, from, to, atomic)
 		if err != nil {
-			return Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d value: %w", log.index, err))
+			return scan.Event{}, false, observationError(fmt.Errorf("ERC-20 Transfer log %d value: %w", log.index, err))
 		}
 	}
 
 	contract := log.contract
 	logIndex := log.index
-	return Event{
+	return scan.Event{
 		EventKey:        "evm:" + txHash + ":erc20:" + contract + ":" + strconv.FormatUint(log.index, 10),
 		TxID:            txHash,
 		EventKind:       EventKindERC20Transfer,
@@ -335,7 +336,7 @@ func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (Event, boo
 	}, true, nil
 }
 
-func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]Effect, error) {
+func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]scan.Effect, error) {
 	if unsignedAtomic == nil || unsignedAtomic.Sign() <= 0 {
 		return nil, errors.New("transfer value must be positive")
 	}
@@ -344,7 +345,7 @@ func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]E
 		return nil, err
 	}
 	raw := unsignedAtomic.String()
-	return []Effect{
+	return []scan.Effect{
 		{
 			EffectKey:    "from:" + from,
 			EffectIndex:  0,

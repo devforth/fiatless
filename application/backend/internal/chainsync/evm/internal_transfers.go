@@ -5,39 +5,41 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"fiatless/internal/chainsync/scan"
 )
 
 // traceTransferEvent is the one place a non-root native transfer becomes an
 // event. A zero value is a valid observation with no event. Errors are
 // already ErrInvalidObservation.
-func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic string) (Event, string, bool, error) {
+func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic string) (scan.Event, string, bool, error) {
 	path, err := canonicalTracePath(tracePath)
 	if err != nil {
-		return Event{}, "", false, observationError(err)
+		return scan.Event{}, "", false, observationError(err)
 	}
 	sender, senderBytes, err := normalizeFixedHex("trace sender address", from, 20)
 	if err != nil || allZero(senderBytes) {
 		if err == nil {
 			err = errors.New("trace sender address cannot be zero")
 		}
-		return Event{}, "", false, observationError(err)
+		return scan.Event{}, "", false, observationError(err)
 	}
 	recipient, _, err := normalizeFixedHex("trace recipient address", to, 20)
 	if err != nil {
-		return Event{}, "", false, observationError(err)
+		return scan.Event{}, "", false, observationError(err)
 	}
 	value, err := parseAtomic("trace value", valueAtomic)
 	if err != nil {
-		return Event{}, "", false, observationError(err)
+		return scan.Event{}, "", false, observationError(err)
 	}
 	if value.Sign() == 0 {
-		return Event{}, path, false, nil
+		return scan.Event{}, path, false, nil
 	}
 	effects, err := transferEffects(asset, sender, recipient, value)
 	if err != nil {
-		return Event{}, "", false, observationError(fmt.Errorf("trace value: %w", err))
+		return scan.Event{}, "", false, observationError(fmt.Errorf("trace value: %w", err))
 	}
-	return Event{
+	return scan.Event{
 		EventKey:  "evm:" + txHash + ":native:trace:" + path,
 		TxID:      txHash,
 		EventKind: EventKindNativeTransfer,
@@ -48,14 +50,14 @@ func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic st
 // internalTransferEvents decodes a successful transaction's internal native
 // transfers in trace order; a reverted transaction carrying any means the
 // adapter lied, as with logs.
-func (d *Decoder) internalTransferEvents(txHash string, observation Observation) ([]Event, error) {
+func (d *Decoder) internalTransferEvents(txHash string, observation Observation) ([]scan.Event, error) {
 	if len(observation.InternalTransfers) == 0 {
 		return nil, nil
 	}
 	if !observation.Succeeded {
 		return nil, observationError(errors.New("reverted transaction contains internal transfers"))
 	}
-	events := make([]Event, 0, len(observation.InternalTransfers))
+	events := make([]scan.Event, 0, len(observation.InternalTransfers))
 	seen := make(map[string]struct{}, len(observation.InternalTransfers))
 	for index, transfer := range observation.InternalTransfers {
 		event, path, ok, err := traceTransferEvent(d.native, txHash, transfer.TracePath, transfer.From, transfer.To, transfer.ValueAtomic)

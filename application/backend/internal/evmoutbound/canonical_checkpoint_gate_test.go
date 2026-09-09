@@ -183,7 +183,7 @@ func TestReconciliationSendAuthorizationDeniesRevertedPreparedFunds(t *testing.T
 	}); err != nil {
 		t.Fatalf("reverse prepared reconciliation funds: %v", err)
 	}
-	lease, err := fixture.store.ClaimReconciliation(
+	lease, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "reverted-funds-reconciliation", time.Minute,
 	)
 	if err != nil {
@@ -223,7 +223,7 @@ func TestReconciliationSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset
 	); err != nil {
 		t.Fatal(err)
 	}
-	lease, err := fixture.store.ClaimReconciliation(
+	lease, err := fixture.store.claimReconciliationAllNetworks(
 		t.Context(), "revision-drift-reconciliation", time.Minute,
 	)
 	if err != nil {

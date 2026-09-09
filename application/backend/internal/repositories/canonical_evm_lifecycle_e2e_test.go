@@ -43,31 +43,31 @@ import (
 const lifecycleEVMChainID int64 = 11155111
 
 type lifecycleEVMSource struct {
-	heads       chainevm.Heads
-	headers     map[uint64]chainevm.BlockHeader
-	blocks      map[uint64]chainevm.BlockEnvelope
+	heads       scan.Heads
+	headers     map[uint64]scan.BlockHeader
+	blocks      map[uint64]scan.BlockEnvelope[chainevm.Observation]
 	headerCalls []uint64
 	blockCalls  []uint64
 }
 
-func (s *lifecycleEVMSource) Heads(context.Context) (chainevm.Heads, error) {
+func (s *lifecycleEVMSource) Heads(context.Context) (scan.Heads, error) {
 	return s.heads, nil
 }
 
-func (s *lifecycleEVMSource) Header(_ context.Context, position uint64) (chainevm.BlockHeader, error) {
+func (s *lifecycleEVMSource) Header(_ context.Context, position uint64) (scan.BlockHeader, error) {
 	s.headerCalls = append(s.headerCalls, position)
 	header, ok := s.headers[position]
 	if !ok {
-		return chainevm.BlockHeader{}, fmt.Errorf("missing lifecycle header %d", position)
+		return scan.BlockHeader{}, fmt.Errorf("missing lifecycle header %d", position)
 	}
 	return header, nil
 }
 
-func (s *lifecycleEVMSource) Block(_ context.Context, position uint64) (chainevm.BlockEnvelope, error) {
+func (s *lifecycleEVMSource) Block(_ context.Context, position uint64) (scan.BlockEnvelope[chainevm.Observation], error) {
 	s.blockCalls = append(s.blockCalls, position)
 	block, ok := s.blocks[position]
 	if !ok {
-		return chainevm.BlockEnvelope{}, fmt.Errorf("missing lifecycle block %d", position)
+		return scan.BlockEnvelope[chainevm.Observation]{}, fmt.Errorf("missing lifecycle block %d", position)
 	}
 	return block, nil
 }
@@ -301,21 +301,21 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		t.Fatalf("construct lifecycle decoder: %v", err)
 	}
 
-	anchorHead := chainevm.Head{Position: uint64(frozenH), Hash: *anchor.BlockHash}
+	anchorHead := scan.Head{Position: uint64(frozenH), Hash: *anchor.BlockHash}
 	source := &lifecycleEVMSource{
-		heads: chainevm.Heads{
+		heads: scan.Heads{
 			Observed:   anchorHead,
 			Safe:       &anchorHead,
 			Finalized:  &anchorHead,
 			ObservedAt: time.Now().UTC(),
 		},
-		headers: map[uint64]chainevm.BlockHeader{
+		headers: map[uint64]scan.BlockHeader{
 			uint64(frozenH): {
 				Position: uint64(frozenH), Hash: *anchor.BlockHash,
 				ParentHash: *anchor.ParentHash, BlockTime: anchor.BlockTime.UTC(),
 			},
 		},
-		blocks: make(map[uint64]chainevm.BlockEnvelope),
+		blocks: make(map[uint64]scan.BlockEnvelope[chainevm.Observation]),
 	}
 	scanner, err := scan.NewScanner[chainevm.Observation](db, source, decoder, writer, scan.Config{
 		Stream:            chainevm.Stream,
@@ -481,15 +481,15 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		if position > frozenH+1 {
 			parentHash = lifecycleHash(position - 1)
 		}
-		source.blocks[uint64(position)] = chainevm.BlockEnvelope{
+		source.blocks[uint64(position)] = scan.BlockEnvelope[chainevm.Observation]{
 			Position: uint64(position), Hash: hash, ParentHash: parentHash,
 			BlockTime: anchor.BlockTime.Add(time.Duration(position-frozenH) * time.Second).UTC(),
 		}
 	}
 	terminalPosition := uint64(frozenH + 13)
 	terminalHash := lifecycleHash(frozenH + 13)
-	terminalHead := chainevm.Head{Position: terminalPosition, Hash: terminalHash}
-	source.heads = chainevm.Heads{
+	terminalHead := scan.Head{Position: terminalPosition, Hash: terminalHash}
+	source.heads = scan.Heads{
 		Observed:   terminalHead,
 		Safe:       &terminalHead,
 		Finalized:  &terminalHead,

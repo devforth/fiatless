@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"fiatless/internal/bitcoinutxo"
-	bitcoinlive "fiatless/internal/chainsync/bitcoin/live"
+	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 	"fiatless/internal/confirmationworker"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -240,7 +240,7 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 		t.Fatalf("compose the confirmation processor: %v", err)
 	}
 	if err := processor.ProcessNext(
-		context.Background(), fixture.blockchainID, bitcoinlive.Stream); err != nil {
+		context.Background(), fixture.blockchainID, chainbitcoin.Stream); err != nil {
 		t.Fatalf("materialise the consolidation: %v", err)
 	}
 
@@ -251,7 +251,7 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	// re-claiming the transaction, or the worker never reaches real work again.
 	for pass := 0; pass < 2; pass++ {
 		if err := processor.ProcessNext(
-			context.Background(), fixture.blockchainID, bitcoinlive.Stream,
+			context.Background(), fixture.blockchainID, chainbitcoin.Stream,
 		); err != nil && !errors.Is(err, confirmationworker.ErrNoTransaction) {
 			t.Fatalf("replay pass %d: %v", pass, err)
 		}

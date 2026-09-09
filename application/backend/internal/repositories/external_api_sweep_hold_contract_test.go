@@ -13,7 +13,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
-	walletID := seedBalanceWallet(
+	seedBalanceWallet(
 		t, db, defaultExternalProjectID, fixture.BlockchainID, fixture.NativeAssetID,
 	)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
@@ -92,8 +92,8 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		t.Fatalf("active sweep hold projection = %#v, want evm_sweep_fee/3", activeHolds)
 	}
 
-	records, err := store.GetDepositWalletBalances(
-		t.Context(), defaultExternalProjectID, walletID,
+	records, err := store.GetProjectBalances(
+		t.Context(), defaultExternalProjectID, fixture.BlockchainID,
 	)
 	if err != nil {
 		t.Fatalf("read wallet balance with sweep holds: %v", err)

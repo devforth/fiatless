@@ -33,18 +33,18 @@ type recoveryPreparedFixture struct {
 func TestRecoverExpiredPreparedAttemptUsesDBClockAndPreservesEvidence(t *testing.T) {
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 
-	if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 		t.Fatalf("live lease recovery: %v", err)
 	}
 	assertRecoveryInitialState(t, fixture)
 
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 		t.Fatalf("expired prepared-attempt recovery: %v", err)
 	}
 	assertRecoveryDurableState(t, fixture, "recovery-worker", false)
 
-	if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 		t.Fatalf("replay recovery with no work: %v", err)
 	}
 	assertRecoveryDurableState(t, fixture, "recovery-worker", false)
@@ -67,7 +67,7 @@ func TestRecoverExpiredPreparedAttemptIsReplicaSafe(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			<-start
-			errs <- store.RecoverExpiredPreparedAttempt(t.Context(), "replica-recovery")
+			errs <- store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "replica-recovery")
 		}()
 	}
 	close(start)
@@ -89,7 +89,7 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		); err != nil {
 			t.Fatalf("accept prepared broadcast: %v", err)
 		}
-		if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+		if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("accepted withdrawal recovery: %v", err)
 		}
 		var attempt OutboundBroadcastAttempt
@@ -144,7 +144,7 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		createModel(t, fixture.db, &attempt)
 
 		waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-		if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+		if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("reconciliation-owned recovery: %v", err)
 		}
 		var reloaded OutboundBroadcastAttempt
@@ -176,7 +176,7 @@ func TestRecoverExpiredPreparedAttemptMalformedEvidenceRequestsAttentionWithoutL
 	setRecoveryTrigger(t, fixture.db, "signed_transaction_intents_immutable", true)
 
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	if err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker"); err != nil {
+	if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 		t.Fatalf("recover malformed signed evidence: %v", err)
 	}
 	assertRecoveryDurableState(t, fixture, "recovery-worker", true)
@@ -191,7 +191,7 @@ func TestRecoverExpiredPreparedAttemptMalformedEvidenceRequestsAttentionWithoutL
 		t.Fatal("malformed immutable signed bytes were changed")
 	}
 	invalidActor := strings.Repeat(secret, 10)
-	err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), invalidActor)
+	err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), invalidActor)
 	if !errors.Is(err, ErrInvalidPreparedRecovery) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("invalid recovery actor error = %v", err)
 	}
@@ -212,7 +212,7 @@ func TestRecoverExpiredPreparedAttemptStructuralCorruptionReturnsSafeErrorWithou
 	setRecoveryTrigger(t, fixture.db, "outbound_broadcast_attempts_identity_guard", true)
 
 	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	err := fixture.store.RecoverExpiredPreparedAttempt(t.Context(), "recovery-worker")
+	err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker")
 	if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("structural recovery error = %v", err)
 	}

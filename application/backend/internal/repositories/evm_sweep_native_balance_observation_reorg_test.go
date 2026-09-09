@@ -22,27 +22,27 @@ import (
 )
 
 type nativeObservationReorgSource struct {
-	heads   chainevm.Heads
-	headers map[uint64]chainevm.BlockHeader
+	heads   scan.Heads
+	headers map[uint64]scan.BlockHeader
 }
 
-func (source *nativeObservationReorgSource) Heads(context.Context) (chainevm.Heads, error) {
+func (source *nativeObservationReorgSource) Heads(context.Context) (scan.Heads, error) {
 	return source.heads, nil
 }
 
 func (source *nativeObservationReorgSource) Header(
 	_ context.Context,
 	position uint64,
-) (chainevm.BlockHeader, error) {
+) (scan.BlockHeader, error) {
 	header, ok := source.headers[position]
 	if !ok {
-		return chainevm.BlockHeader{}, errors.New("missing native observation reorg header")
+		return scan.BlockHeader{}, errors.New("missing native observation reorg header")
 	}
 	return header, nil
 }
 
-func (*nativeObservationReorgSource) Block(context.Context, uint64) (chainevm.BlockEnvelope, error) {
-	return chainevm.BlockEnvelope{}, errors.New("native observation reorg must not fetch a block body")
+func (*nativeObservationReorgSource) Block(context.Context, uint64) (scan.BlockEnvelope[chainevm.Observation], error) {
+	return scan.BlockEnvelope[chainevm.Observation]{}, errors.New("native observation reorg must not fetch a block body")
 }
 
 func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *testing.T) {
@@ -121,11 +121,11 @@ func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *te
 		t.Fatalf("construct native observation reorg writer: %v", err)
 	}
 	source := &nativeObservationReorgSource{
-		heads: chainevm.Heads{
-			Observed:   chainevm.Head{Position: uint64(tipPosition), Hash: newTipHash},
+		heads: scan.Heads{
+			Observed:   scan.Head{Position: uint64(tipPosition), Hash: newTipHash},
 			ObservedAt: now,
 		},
-		headers: map[uint64]chainevm.BlockHeader{
+		headers: map[uint64]scan.BlockHeader{
 			uint64(fixture.block.Position): {
 				Position: uint64(fixture.block.Position), Hash: oldAnchorHash, BlockTime: now,
 			},

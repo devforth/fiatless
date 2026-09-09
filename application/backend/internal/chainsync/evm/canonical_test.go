@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/chainsync/scan"
+
 	"github.com/google/uuid"
 )
 
@@ -30,7 +32,7 @@ func TestCanonicalTransactionMapsSourceNeutralIdentityAndProvenance(t *testing.T
 	blockID := uuid.New()
 	eventTime := time.Date(2026, 7, 13, 12, 30, 0, 0, time.FixedZone("test", 7200))
 
-	transaction, err := CanonicalTransaction(decoded, &blockID, &eventTime, "node:"+strings.ToLower(testBlockHash)+":2")
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, "node:"+strings.ToLower(testBlockHash)+":2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestCanonicalTransactionRequiresObservationIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CanonicalTransaction(decoded, nil, nil, "  "); err == nil {
+	if _, err := scan.CanonicalTransaction(decoded, nil, nil, "  "); err == nil {
 		t.Fatal("empty observation identity was accepted")
 	}
 }

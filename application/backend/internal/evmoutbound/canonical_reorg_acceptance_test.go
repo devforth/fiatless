@@ -56,7 +56,7 @@ func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)
-	linked, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "pre-reorg-settlement")
+	linked, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "pre-reorg-settlement")
 	if err != nil || !linked.Linked || linked.Settled || linked.Status != models.WithdrawalStatusConfirming {
 		t.Fatalf("link pre-settlement withdrawal: result=%+v err=%v", linked, err)
 	}
@@ -86,7 +86,7 @@ func TestReverseReorgTxSettledSuccessFreezesAndExactlyReversesOnce(t *testing.T)
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
 	)
-	settled, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "success-reorg-settlement")
+	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "success-reorg-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
 		t.Fatalf("settle successful withdrawal: result=%+v err=%v", settled, err)
 	}
@@ -113,7 +113,7 @@ func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T)
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress,
 	)
-	settled, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "failed-reorg-settlement")
+	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "failed-reorg-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusFailed {
 		t.Fatalf("settle failed withdrawal: result=%+v err=%v", settled, err)
 	}
@@ -148,7 +148,7 @@ func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T)
 
 func TestReverseReorgTxNativeUsesOneFrozenAccountWithTwoPurposeFences(t *testing.T) {
 	fixture := seedNativeCanonicalReorgFixture(t, true)
-	settled, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "native-reorg-settlement")
+	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "native-reorg-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
 		t.Fatalf("settle native withdrawal: result=%+v err=%v", settled, err)
 	}
@@ -180,7 +180,7 @@ func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGenerati
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)
-	linked, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "reappearance-linker")
+	linked, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "reappearance-linker")
 	if err != nil || !linked.Linked || linked.Status != models.WithdrawalStatusConfirming {
 		t.Fatalf("link reappearance fixture withdrawal: result=%+v err=%v", linked, err)
 	}
@@ -192,7 +192,7 @@ func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGenerati
 	if err := processor.ProcessNext(t.Context(), fixture.transaction.BlockchainID, canonicalReorgStream); err != nil {
 		t.Fatalf("confirm original outbound inclusion: %v", err)
 	}
-	settled, err := fixture.broadcast.store.ProcessNextCanonicalWithdrawal(t.Context(), "reappearance-settlement")
+	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "reappearance-settlement")
 	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
 		t.Fatalf("settle original outbound inclusion: result=%+v err=%v", settled, err)
 	}

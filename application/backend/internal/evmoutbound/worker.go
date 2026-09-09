@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/chainsync/evm/live"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
 
@@ -84,7 +84,7 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		config.ObservationTimeout >= config.LeaseDuration || config.BroadcastTimeout <= 0 ||
 		config.LeaseDuration <= outboundPersistenceTimeout ||
 		config.BroadcastTimeout >= config.LeaseDuration-outboundPersistenceTimeout ||
-		config.BroadcastTimeout >= live.ReorgFenceWaitTimeout-outboundPersistenceTimeout ||
+		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-outboundPersistenceTimeout ||
 		config.RetryDelay < 0 || len(networks) == 0 {
 		return nil, errors.New("invalid EVM withdrawal worker configuration")
 	}
