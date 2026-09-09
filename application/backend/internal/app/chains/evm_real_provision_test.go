@@ -343,6 +343,24 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 		}
 	}
 
+	// Init admits each built-in's custody binding before its wallet manager
+	// writes a row, and nothing above reads that binding: with the admission
+	// dropped from addBuiltinEVM every assertion so far still passed.
+	profiles := map[uuid.UUID]string{
+		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): ethereumEnvSignerProfile,
+		constants.GetBSCBlockchainID(models.BSCTestnet):                  bscEnvSignerProfile,
+	}
+	for networkID, profile := range profiles {
+		var bindings []models.ChainSignerBinding
+		if err := db.Find(&bindings, "blockchain_id = ?", networkID).Error; err != nil {
+			t.Fatalf("read the signer bindings of %s: %v", networkID, err)
+		}
+		if len(bindings) != 1 || bindings[0].SignerProfile != profile {
+			t.Fatalf("network %s carries %d signer bindings, want one under %q: %+v",
+				networkID, len(bindings), profile, bindings)
+		}
+	}
+
 	// The published capability is the other half. A network can be seeded and
 	// still never appear to a merchant, and the capability loop is keyed on the
 	// bundle's network set rather than on what was seeded.
