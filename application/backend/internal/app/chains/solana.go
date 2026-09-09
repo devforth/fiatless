@@ -3,11 +3,8 @@ package chains
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -706,16 +703,6 @@ const (
 	solanaSweepSignerKeyVersion = "solana-address-v1"
 )
 
-// solanaSweepPolicyConfig is the per-asset entry of SOLANA_SWEEP_POLICIES_JSON.
-type solanaSweepPolicyConfig struct {
-	AssetKey             string                   `json:"asset_key"`
-	MinimumSweepAmount   string                   `json:"minimum_sweep_amount"`
-	RetainAmount         string                   `json:"retain_amount"`
-	ObservationMaxAge    evmSweepDurationOverride `json:"observation_max_age"`
-	ReferenceMaxBlockGap *int64                   `json:"reference_max_block_gap"`
-	ProviderQuoteMaxAge  evmSweepDurationOverride `json:"provider_quote_max_age"`
-}
-
 // resolveSolanaSweepPolicies validates the consolidation configuration and
 // returns the policy set plus whether consolidation is on.
 func resolveSolanaSweepPolicies(
@@ -723,112 +710,19 @@ func resolveSolanaSweepPolicies(
 	policiesJSON string,
 	reference string,
 ) (evmsweep.PolicySet, bool, error) {
-	entries, err := parseSolanaSweepPolicies(policiesJSON)
-	if err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	if !config.Enabled {
-		// A policy present with the switch off is a configuration mistake worth naming.
-		if len(entries) != 0 {
-			return evmsweep.PolicySet{}, false, errors.New(
-				"Solana sweep policies require SOLANA_SWEEP_ENABLED=true",
-			)
-		}
-		set, err := evmsweep.NewPolicySet(nil)
-		return set, false, err
-	}
-	// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
-	if config.LamportsPerSignature <= 0 {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE must be positive: a zero base fee " +
-				"would quote a consolidation as costing nothing",
-		)
-	}
-	if err := tasks.ValidatePollInterval("SOLANA_SWEEP_POLL_INTERVAL", config.PollInterval); err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	if len(entries) == 0 {
-		return evmsweep.PolicySet{}, false, errors.New(
-			"enabled Solana sweep requires at least one asset policy",
-		)
-	}
-
-	policies := make([]evmsweep.AssetPolicy, 0, len(entries))
-	for _, entry := range entries {
-		if err := entry.validateExplicitFreshness(); err != nil {
-			return evmsweep.PolicySet{}, false, err
-		}
-		policy := evmsweep.AssetPolicy{
-			// ChainID stays zero off EIP-155, as the schema's chain-identity pairing
-			// requires; anything else makes the policy unmatchable and the lane idle.
-			Namespace:            "solana",
-			Reference:            reference,
-			AssetKey:             entry.AssetKey,
-			MinimumSweepAmount:   entry.MinimumSweepAmount,
-			RetainAmount:         entry.RetainAmount,
-			ObservationMaxAge:    evmsweep.DefaultObservationMaxAge,
-			ReferenceMaxBlockGap: evmsweep.SolanaReferenceMaxBlockGap,
-			ProviderQuoteMaxAge:  evmsweep.DefaultProviderQuoteMaxAge,
-		}
-		if entry.ObservationMaxAge.set {
-			policy.ObservationMaxAge = entry.ObservationMaxAge.value
-		}
-		if entry.ReferenceMaxBlockGap != nil {
-			policy.ReferenceMaxBlockGap = *entry.ReferenceMaxBlockGap
-		}
-		if entry.ProviderQuoteMaxAge.set {
-			policy.ProviderQuoteMaxAge = entry.ProviderQuoteMaxAge.value
-		}
-		policies = append(policies, policy)
-	}
-	// NewPolicySet validates every policy, overrides included.
-	set, err := evmsweep.NewPolicySet(policies)
-	if err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
-	return set, true, nil
-}
-
-func (entry solanaSweepPolicyConfig) validateExplicitFreshness() error {
-	if entry.ObservationMaxAge.set && entry.ObservationMaxAge.value == 0 {
-		return errors.New("Solana sweep observation maximum age override must not be zero")
-	}
-	if entry.ReferenceMaxBlockGap != nil && *entry.ReferenceMaxBlockGap == 0 {
-		return errors.New("Solana sweep reference maximum block gap override must not be zero")
-	}
-	if entry.ProviderQuoteMaxAge.set && entry.ProviderQuoteMaxAge.value == 0 {
-		return errors.New("Solana sweep provider quote maximum age override must not be zero")
-	}
-	return nil
-}
-
-// parseSolanaSweepPolicies decodes strictly: unknown fields, duplicate members
-// and trailing data are refused, so a misspelled "retain_amount" is a startup
-// failure rather than a zero that consolidates an address to nothing.
-func parseSolanaSweepPolicies(raw string) ([]solanaSweepPolicyConfig, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	if err := rejectDuplicateEVMOutboundJSONMembers(raw); err != nil {
-		return nil, errors.New(strings.ReplaceAll(err.Error(), "EVM_OUTBOUND", "SOLANA_SWEEP"))
-	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var entries []solanaSweepPolicyConfig
-	if err := decoder.Decode(&entries); err != nil {
-		return nil, fmt.Errorf("decode SOLANA_SWEEP_POLICIES_JSON: %w", err)
-	}
-	if entries == nil {
-		return nil, errors.New("SOLANA_SWEEP_POLICIES_JSON must be an array")
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return nil, errors.New("SOLANA_SWEEP_POLICIES_JSON has trailing data")
-		}
-		return nil, fmt.Errorf("decode trailing SOLANA_SWEEP_POLICIES_JSON data: %w", err)
-	}
-	return entries, nil
+	return resolveSweepPolicies(
+		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, reference,
+		func() error {
+			// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
+			if config.LamportsPerSignature <= 0 {
+				return errors.New(
+					"SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE must be positive: a zero base fee " +
+						"would quote a consolidation as costing nothing",
+				)
+			}
+			return nil
+		},
+	)
 }
 
 // solanaEd25519KeyGenerator is the slice of the wallet package the resolver

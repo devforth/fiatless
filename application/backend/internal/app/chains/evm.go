@@ -1052,74 +1052,56 @@ func selectCanonicalTerminalVerifier(
 	}
 }
 
+// builtinEVMSpec is what tells the two built-in networks apart: the name their
+// refusals carry, the identities the mapping tests pin, and the process
+// settings each one reads.
+type builtinEVMSpec struct {
+	name          string
+	chainID       int64
+	blockchainID  uuid.UUID
+	nodeURL       string
+	rps           float64
+	mnemonic      string
+	passphrase    string
+	signerProfile string
+}
+
 func (c *evmChain) addEthereum(d Deps) error {
 	network := c.ethNetwork()
-	chainID := getEVMChainID(network)
-	blockchainID := constants.GetEthereumBlockchainID(network)
-
-	rpcClient, err := eth_client.NewRestrictedEthereumClient(c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, true)
-	if err != nil {
-		return fmt.Errorf("create ethereum rpc client: %w", err)
-	}
-	keepRPC := false
-	defer func() {
-		if !keepRPC {
-			rpcClient.Close()
-		}
-	}()
-	preflightContext := d.Context
-	if preflightContext == nil {
-		preflightContext = context.Background()
-	}
-	admissionTimeout := d.DynamicEVMAdmissionTimeout
-	if admissionTimeout <= 0 {
-		admissionTimeout = 15 * time.Second
-	}
-	preflightContext, cancel := context.WithTimeout(preflightContext, admissionTimeout)
-	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, chainID)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("verify ethereum node identity: %w", &builtinEVMNodeAdmissionError{cause: err})
-	}
-	ethClient := ethereum.NewEthereum(rpcClient, chainID)
-
-	generator := wallet.NewBIP44KeyGenerator(c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase)
-	manager := evm_wallet.NewWalletManager(generator, ethClient, d.Repos, blockchainID, utils.EthereumCoinType)
-	mainWallet, err := manager.GetMainWallet()
-	if err != nil {
-		return fmt.Errorf("derive ethereum main wallet: %w", err)
-	}
-	if err := admitBuiltinEVMSignerBinding(
-		d.Context,
-		d.DB,
-		c.cfg.Mode,
-		blockchainID,
-		ethereumEnvSignerProfile,
-		mainWallet.GetAddress().String(),
-		generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0),
-	); err != nil {
-		return fmt.Errorf("admit ethereum signer binding: %w", err)
-	}
-	if err := manager.Init(); err != nil {
-		return fmt.Errorf("initialize ethereum wallet manager: %w", err)
-	}
-	if err := c.registry.RegisterEVMManager(chainID, manager); err != nil {
-		return fmt.Errorf("register ethereum wallet manager: %w", err)
-	}
-	c.canonicalRPC[chainID] = rpcClient
-	c.builtinChainIDs[chainID] = true
-	keepRPC = true
-	return nil
+	return c.addBuiltinEVM(d, builtinEVMSpec{
+		name:          "ethereum",
+		chainID:       getEVMChainID(network),
+		blockchainID:  constants.GetEthereumBlockchainID(network),
+		nodeURL:       c.cfg.EthereumNodeUrl,
+		rps:           c.cfg.EthereumRPS,
+		mnemonic:      c.cfg.EthereumMnemonic,
+		passphrase:    c.cfg.EthereumPassphrase,
+		signerProfile: ethereumEnvSignerProfile,
+	})
 }
 
 func (c *evmChain) addBSC(d Deps) error {
 	network := c.bscNetwork()
-	chainID := getBSCChainID(network)
-	blockchainID := constants.GetBSCBlockchainID(network)
+	return c.addBuiltinEVM(d, builtinEVMSpec{
+		name:          "bsc",
+		chainID:       getBSCChainID(network),
+		blockchainID:  constants.GetBSCBlockchainID(network),
+		nodeURL:       c.cfg.BSCNodeUrl,
+		rps:           c.cfg.BSCRPS,
+		mnemonic:      c.cfg.BSCMnemonic,
+		passphrase:    c.cfg.BSCPassphrase,
+		signerProfile: bscEnvSignerProfile,
+	})
+}
 
-	rpcClient, err := eth_client.NewRestrictedEthereumClient(c.cfg.BSCNodeUrl, c.cfg.BSCRPS, true)
+// addBuiltinEVM dials one built-in network, proves the node serves its chain
+// id before any custody row is written, admits the signer binding and
+// registers the wallet manager. A wrong node is refused as
+// builtinEVMNodeAdmissionError so a caller can tell it from a custody refusal.
+func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
+	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
 	if err != nil {
-		return fmt.Errorf("create bsc rpc client: %w", err)
+		return fmt.Errorf("create %s rpc client: %w", spec.name, err)
 	}
 	keepRPC := false
 	defer func() {
@@ -1136,38 +1118,40 @@ func (c *evmChain) addBSC(d Deps) error {
 		admissionTimeout = 15 * time.Second
 	}
 	preflightContext, cancel := context.WithTimeout(preflightContext, admissionTimeout)
-	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, chainID)
+	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, spec.chainID)
 	cancel()
 	if err != nil {
-		return fmt.Errorf("verify bsc node identity: %w", &builtinEVMNodeAdmissionError{cause: err})
+		return fmt.Errorf("verify %s node identity: %w",
+			spec.name, &builtinEVMNodeAdmissionError{cause: err})
 	}
-	bscClient := ethereum.NewEthereum(rpcClient, chainID)
+	client := ethereum.NewEthereum(rpcClient, spec.chainID)
 
-	generator := wallet.NewBIP44KeyGenerator(c.cfg.BSCMnemonic, c.cfg.BSCPassphrase)
-	manager := evm_wallet.NewWalletManager(generator, bscClient, d.Repos, blockchainID, utils.EthereumCoinType)
+	generator := wallet.NewBIP44KeyGenerator(spec.mnemonic, spec.passphrase)
+	manager := evm_wallet.NewWalletManager(
+		generator, client, d.Repos, spec.blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
-		return fmt.Errorf("derive bsc main wallet: %w", err)
+		return fmt.Errorf("derive %s main wallet: %w", spec.name, err)
 	}
 	if err := admitBuiltinEVMSignerBinding(
 		d.Context,
 		d.DB,
 		c.cfg.Mode,
-		blockchainID,
-		bscEnvSignerProfile,
+		spec.blockchainID,
+		spec.signerProfile,
 		mainWallet.GetAddress().String(),
 		generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0),
 	); err != nil {
-		return fmt.Errorf("admit bsc signer binding: %w", err)
+		return fmt.Errorf("admit %s signer binding: %w", spec.name, err)
 	}
 	if err := manager.Init(); err != nil {
-		return fmt.Errorf("initialize bsc wallet manager: %w", err)
+		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, err)
 	}
-	if err := c.registry.RegisterEVMManager(chainID, manager); err != nil {
-		return fmt.Errorf("register bsc wallet manager: %w", err)
+	if err := c.registry.RegisterEVMManager(spec.chainID, manager); err != nil {
+		return fmt.Errorf("register %s wallet manager: %w", spec.name, err)
 	}
-	c.canonicalRPC[chainID] = rpcClient
-	c.builtinChainIDs[chainID] = true
+	c.canonicalRPC[spec.chainID] = rpcClient
+	c.builtinChainIDs[spec.chainID] = true
 	keepRPC = true
 	return nil
 }
