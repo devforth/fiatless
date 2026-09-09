@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"fiatless/internal/models"
 	"fiatless/internal/xrploutbound"
@@ -25,13 +24,9 @@ type XRPLSweepBroadcaster interface {
 	Submit(ctx context.Context, blob string) (xrploutbound.SendOutcome, string, error)
 }
 
-type XRPLSweepWorkerConfig struct {
-	Owner            string
-	LeaseDuration    time.Duration
-	PlanningPageSize int
-	NodeTimeout      time.Duration
-	BroadcastTimeout time.Duration
-}
+// XRPLSweepWorkerConfig is WorkerConfig under this chain's name; see
+// TronSweepWorkerConfig.
+type XRPLSweepWorkerConfig = WorkerConfig
 
 // XRPLSweepWorker drives one XRPL network through the consolidation lane. It
 // embeds chainSweepWorker rather than reusing SweepWorker, whose
@@ -75,12 +70,7 @@ func NewXRPLSweepWorker(
 		observation: observation, planning: planning, broadcaster: broadcaster,
 	}
 	inner, err := newChainSweepWorker(
-		store, executions, XRPLProfile, observation.blockchainID, worker,
-		WorkerConfig{
-			Owner: config.Owner, LeaseDuration: config.LeaseDuration,
-			PlanningPageSize: config.PlanningPageSize, NodeTimeout: config.NodeTimeout,
-			BroadcastTimeout: config.BroadcastTimeout,
-		},
+		store, executions, XRPLProfile, observation.blockchainID, worker, config,
 	)
 	if err != nil {
 		return nil, err

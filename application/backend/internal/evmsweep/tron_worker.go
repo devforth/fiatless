@@ -318,13 +318,11 @@ type TronSweepBroadcaster interface {
 	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
 }
 
-type TronSweepWorkerConfig struct {
-	Owner            string
-	LeaseDuration    time.Duration
-	PlanningPageSize int
-	NodeTimeout      time.Duration
-	BroadcastTimeout time.Duration
-}
+// TronSweepWorkerConfig is WorkerConfig under the name this chain's task
+// config, callers and tests already spell. The two structs were field-for-field
+// identical, and the alias keeps the name without a second definition to keep
+// in step.
+type TronSweepWorkerConfig = WorkerConfig
 
 // TronSweepWorker drives one Tron network through the whole sweep lane. It
 // embeds chainSweepWorker for everything shared and supplies the Tron-shaped
@@ -365,12 +363,7 @@ func NewTronSweepWorker(
 		observation: observation, planning: planning, broadcaster: broadcaster,
 	}
 	inner, err := newChainSweepWorker(
-		store, executions, TronProfile, observation.blockchainID, worker,
-		WorkerConfig{
-			Owner: config.Owner, LeaseDuration: config.LeaseDuration,
-			PlanningPageSize: config.PlanningPageSize, NodeTimeout: config.NodeTimeout,
-			BroadcastTimeout: config.BroadcastTimeout,
-		},
+		store, executions, TronProfile, observation.blockchainID, worker, config,
 	)
 	if err != nil {
 		return nil, err
@@ -453,46 +446,25 @@ func (w *TronSweepWorker) broadcastTronSweep(
 // signed bytes and protect_evm_sweep_leg_execution reads it.
 func (w *TronSweepWorker) provesExpiryUnsent() bool { return true }
 
-// observeForStandard reads the balances this item's plan is built from and
-// returns the observation id; native and TRC-20 observations live in different
-// tables, so the id is the only shared return.
 func (w *TronSweepWorker) observeForStandard(
 	ctx context.Context,
 	candidate sweepReservationCandidate,
 ) (uuid.UUID, error) {
-	observationContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)
-	defer cancel()
-
-	if candidate.Standard == models.AssetStandardNative {
-		observation, _, err := w.store.ObserveTronNativeBalance(
-			observationContext, candidate.ItemID, w.observation,
-		)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		if observation.ID == uuid.Nil {
-			return uuid.Nil, ErrTronObservationNode
-		}
-		return observation.ID, nil
-	}
-	if candidate.Standard != models.AssetStandardTronTRC20 {
-		// The selector filters to these two, so an asset changed standard under
-		// a running session. Refusing is the only safe answer.
-		return uuid.Nil, fmt.Errorf(
-			"%w: a Tron sweep item carries the unsupported standard %q",
-			ErrPolicyDrift, candidate.Standard,
-		)
-	}
-	observation, _, err := w.store.ObserveTronTRC20Balances(
-		observationContext, candidate.ItemID, w.observation,
+	return observeItemForStandard(ctx, w.nodeTimeout, candidate,
+		"a Tron sweep item", models.AssetStandardTronTRC20,
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.store.ObserveTronNativeBalance(
+				ctx, itemID, w.observation,
+			)
+			return observedItemID(observation.ID, err, ErrTronObservationNode)
+		},
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.store.ObserveTronTRC20Balances(
+				ctx, itemID, w.observation,
+			)
+			return observedItemID(observation.ID, err, ErrTronTRC20ObservationNode)
+		},
 	)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if observation.ID == uuid.Nil {
-		return uuid.Nil, ErrTronTRC20ObservationNode
-	}
-	return observation.ID, nil
 }
 
 // tronSweepStandards are the two asset standards the Tron lane can sweep.

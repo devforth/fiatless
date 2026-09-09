@@ -68,11 +68,10 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND blockchain_id = ? AND status = ?
 		`, candidate.ExecutionID, candidate.BlockchainID, candidate.Status)
-		if result.Error != nil {
-			return fmt.Errorf("terminalise expired-unsent execution: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
+		if err := requireOneRow(
+			result, "terminalise expired-unsent execution", ErrExecutionConflict,
+		); err != nil {
+			return err
 		}
 
 		// 2. The allocation. broadcast_at stays as it is: whether the bytes
@@ -85,11 +84,10 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			 WHERE evm_sweep_leg_execution_id = ? AND blockchain_id = ?
 			   AND nonce IS NULL AND terminal_at IS NULL
 		`, candidate.ExecutionID, candidate.BlockchainID)
-		if result.Error != nil {
-			return fmt.Errorf("terminalise expired-unsent allocation: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
+		if err := requireOneRow(
+			result, "terminalise expired-unsent allocation", ErrExecutionConflict,
+		); err != nil {
+			return err
 		}
 
 		// 3. The item. Legal only now, and only with this reason code.
@@ -99,11 +97,10 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND blockchain_id = ? AND status = 'reserved'
 		`, tronExpiredUnsentSkipReason, candidate.ItemID, candidate.BlockchainID)
-		if result.Error != nil {
-			return fmt.Errorf("skip the expired-unsent item: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
+		if err := requireOneRow(
+			result, "skip the expired-unsent item", ErrExecutionConflict,
+		); err != nil {
+			return err
 		}
 
 		// 4. The hold: the money comes back, and the reason code records why.
@@ -117,13 +114,9 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			 WHERE id = ? AND evm_sweep_item_id = ? AND status = 'active'
 		`, tronExpiredUnsentReleaseReason, owner,
 			candidate.FeeReservationID, candidate.ItemID)
-		if result.Error != nil {
-			return fmt.Errorf("release the expired-unsent fee hold: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
-		}
-		return nil
+		return requireOneRow(
+			result, "release the expired-unsent fee hold", ErrExecutionConflict,
+		)
 	})
 	if err != nil {
 		normalized := normalizeExecutionError(err)

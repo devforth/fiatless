@@ -462,12 +462,11 @@ func lockedSweepReconciliationExpired(
 		  FROM evm_sweep_reconciliation_cases
 		 WHERE id = ? AND lease_fencing_token = ?
 	`, reconciliation.ID, reconciliation.LeaseFence).Scan(&expired)
-	if result.Error != nil {
-		return false,
-			fmt.Errorf("verify expired EVM sweep reconciliation: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return false, ErrSweepReconciliationLeaseLost
+	if err := requireOneRow(
+		result, "verify expired EVM sweep reconciliation",
+		ErrSweepReconciliationLeaseLost,
+	); err != nil {
+		return false, err
 	}
 	return expired, nil
 }

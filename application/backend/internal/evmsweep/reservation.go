@@ -124,117 +124,19 @@ func (s *Store) ReserveLatestNativePlan(
 	request ReservePlanRequest,
 	network NativePlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || !validNativeReservationNetwork(network) || s == nil || s.db == nil || ctx == nil {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid EVM native sweep reservation request")
-	}
-
-	reservation, found, err := s.findNativeReservation(
-		ctx, request, network.blockchainID, network.chainID,
+	return reserveLatestNativePlan[nativePlanClaim](
+		s, ctx, request, network.blockchainID, network.chainID, EIP155Profile,
+		func() bool { return validNativeReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepNativePlan, bool, error) {
+			return s.PlanNativeLeg(ctx, itemID, observationID, network)
+		},
+		s.prepareNativePlan,
+		func(plan models.EVMSweepNativePlan, claim nativePlanClaim) bool {
+			return validNativePlan(plan, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, _, err := s.PlanNativeLeg(ctx, request.ItemID, request.ObservationID, network)
-	if err != nil {
-		if reservation, found, replayErr := s.findNativeReservation(
-			ctx, request, network.blockchainID, network.chainID,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadNativeReservation(
-			tx, request, network.blockchainID, network.chainID, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareNativePlan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil || persisted.Outcome != models.EVMSweepNativePlanOutcomeTransfer ||
-			!sameNativePlanEvidence(*persisted, plan) ||
-			!samePlanningEvidenceTimes(
-				persisted.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := nativePlanQuoteFreshness(*persisted, claim); err != nil {
-			return err
-		}
-		if !validNativePlan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		addresses, err := reservationAddresses(
-			tx, plan.BlockchainID, []string{plan.SourceAddress},
-		)
-		if err != nil {
-			return err
-		}
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(
-			tx, session, plan.ChainAssetID,
-		)
-		if err != nil {
-			return err
-		}
-		amount, err := reservationDisplayAmount(plan.MaximumFeeAtomic, account.Decimals)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateNativeReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertNativeFeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadNativeReservation(
-			tx, request, network.blockchainID, network.chainID, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		if err := revalidateNativeReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 // ReserveLatestERC20Plan reserves only the aggregate persisted native fee.
@@ -244,125 +146,19 @@ func (s *Store) ReserveLatestERC20Plan(
 	request ReservePlanRequest,
 	network ERC20PlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
-	request, err := normalizeReservePlanRequest(request)
-	if err != nil || !validERC20ReservationNetwork(network) || s == nil || s.db == nil || ctx == nil {
-		return EVMSweepFeeReservation{}, false,
-			errors.New("invalid EVM ERC-20 sweep reservation request")
-	}
-
-	reservation, found, err := s.findERC20Reservation(
-		ctx, request, network.blockchainID, network.chainID,
+	return reserveLatestERC20Plan(
+		s, ctx, request, network.blockchainID, network.chainID, EIP155Profile,
+		func() bool { return validERC20ReservationNetwork(network) },
+		func(
+			ctx context.Context, itemID, observationID uuid.UUID,
+		) (models.EVMSweepERC20Plan, []models.EVMSweepERC20PlanLeg, error) {
+			plan, legs, _, err := s.PlanERC20Legs(ctx, itemID, observationID, network)
+			return plan, legs, err
+		},
+		func(persisted erc20PlanEvidence, claim erc20PlanClaim) bool {
+			return validERC20Plan(persisted, claim, network)
+		},
 	)
-	if err != nil || found {
-		return reservation, found, err
-	}
-
-	plan, legs, _, err := s.PlanERC20Legs(
-		ctx, request.ItemID, request.ObservationID, network,
-	)
-	if err != nil {
-		if reservation, found, replayErr := s.findERC20Reservation(
-			ctx, request, network.blockchainID, network.chainID,
-		); replayErr != nil || found {
-			return reservation, found, replayErr
-		}
-		return EVMSweepFeeReservation{}, false, normalizeReservationError(err)
-	}
-	if plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer {
-		return EVMSweepFeeReservation{}, false, ErrNoReservablePlan
-	}
-	preflight := erc20PlanEvidence{plan: plan, legs: legs}
-
-	var reserved EVMSweepFeeReservation
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		session, err := lockReservationSessionForItem(tx, request.ItemID)
-		if err != nil {
-			return err
-		}
-		if existing, exists, replayErr := loadERC20Reservation(
-			tx, request, network.blockchainID, network.chainID, true,
-		); replayErr != nil || exists {
-			reserved, replayed = existing, exists
-			return replayErr
-		}
-		if session.Status != models.EVMSweepSessionStatusPlanned {
-			return ErrNoReservablePlan
-		}
-
-		claim, persisted, err := s.prepareERC20Plan(
-			tx, request.ItemID, request.ObservationID, true,
-		)
-		if err != nil {
-			return err
-		}
-		if !sameNativeObservationSession(session.planningSession(), claim.Session) ||
-			persisted == nil ||
-			persisted.plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer ||
-			!sameERC20PlanEvidence(*persisted, preflight) ||
-			!samePlanningEvidenceTimes(
-				persisted.plan.FeeQuoteStartedAt, plan.FeeQuoteStartedAt,
-				persisted.plan.PlannedAt, plan.PlannedAt,
-			) {
-			return ErrReservationConflict
-		}
-		if err := erc20PlanQuoteFreshness(*persisted, claim); err != nil {
-			return err
-		}
-		if !validERC20Plan(*persisted, claim, network) {
-			return ErrReservationConflict
-		}
-
-		from := make([]string, 0, len(persisted.legs))
-		for _, leg := range persisted.legs {
-			from = append(from, leg.FromAddress)
-		}
-		addresses, err := reservationAddresses(tx, plan.BlockchainID, from)
-		if err != nil {
-			return err
-		}
-		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
-			return err
-		}
-		account, err := lockNativeReservationAccount(
-			tx, session, plan.NativeChainAssetID,
-		)
-		if err != nil {
-			return err
-		}
-		amount, err := reservationDisplayAmount(
-			plan.AggregateMaximumFeeAtomic, account.Decimals,
-		)
-		if err != nil {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
-			return err
-		}
-		if err := insertERC20FeeReservation(
-			tx, request, session, account.ID, plan, amount,
-		); err != nil {
-			return err
-		}
-		persistedReservation, exists, err := loadERC20Reservation(
-			tx, request, network.blockchainID, network.chainID, false,
-		)
-		if err != nil {
-			return err
-		}
-		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
-			return ErrReservationConflict
-		}
-		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
-			return err
-		}
-		reserved = persistedReservation
-		return nil
-	})
-	return reserved, replayed, normalizeReservationError(err)
 }
 
 // nativePlanClaimant is satisfied by every claim a native-plan reservation
@@ -393,6 +189,10 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 	ctx context.Context,
 	request ReservePlanRequest,
 	blockchainID uuid.UUID,
+	// chainID is the EIP-155 chain id the reservation rows are keyed by; it is
+	// zero on every chain that has none, and those rows store zero too, so the
+	// lookups below are exact and not "chain id ignored".
+	chainID int64,
 	profile ProtocolProfile,
 	validNetwork func() bool,
 	buildPlan func(
@@ -411,7 +211,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		return EVMSweepFeeReservation{}, false, ErrInvalidReservationNetwork
 	}
 
-	reservation, found, err := s.findNativeReservation(ctx, request, blockchainID, 0)
+	reservation, found, err := s.findNativeReservation(ctx, request, blockchainID, chainID)
 	if err != nil || found {
 		return reservation, found, err
 	}
@@ -421,7 +221,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		// The plan may have committed before the error; report a reservation
 		// that already succeeded rather than stranding the hold.
 		if reservation, found, replayErr := s.findNativeReservation(
-			ctx, request, blockchainID, 0,
+			ctx, request, blockchainID, chainID,
 		); replayErr != nil || found {
 			return reservation, found, replayErr
 		}
@@ -439,7 +239,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 			return err
 		}
 		if existing, exists, replayErr := loadNativeReservation(
-			tx, request, blockchainID, 0, true,
+			tx, request, blockchainID, chainID, true,
 		); replayErr != nil || exists {
 			reserved, replayed = existing, exists
 			return replayErr
@@ -502,7 +302,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 			return err
 		}
 		persistedReservation, exists, err := loadNativeReservation(
-			tx, request, blockchainID, 0, false,
+			tx, request, blockchainID, chainID, false,
 		)
 		if err != nil {
 			return err
@@ -530,6 +330,8 @@ func reserveLatestERC20Plan(
 	ctx context.Context,
 	request ReservePlanRequest,
 	blockchainID uuid.UUID,
+	// chainID keys the reservation rows; zero on the chains that have none.
+	chainID int64,
 	profile ProtocolProfile,
 	validNetwork func() bool,
 	buildPlan func(
@@ -544,7 +346,7 @@ func reserveLatestERC20Plan(
 		)
 	}
 
-	reservation, found, err := s.findERC20Reservation(ctx, request, blockchainID, 0)
+	reservation, found, err := s.findERC20Reservation(ctx, request, blockchainID, chainID)
 	if err != nil || found {
 		return reservation, found, err
 	}
@@ -552,7 +354,7 @@ func reserveLatestERC20Plan(
 	plan, legs, err := buildPlan(ctx, request.ItemID, request.ObservationID)
 	if err != nil {
 		if reservation, found, replayErr := s.findERC20Reservation(
-			ctx, request, blockchainID, 0,
+			ctx, request, blockchainID, chainID,
 		); replayErr != nil || found {
 			return reservation, found, replayErr
 		}
@@ -571,7 +373,7 @@ func reserveLatestERC20Plan(
 			return err
 		}
 		if existing, exists, replayErr := loadERC20Reservation(
-			tx, request, blockchainID, 0, true,
+			tx, request, blockchainID, chainID, true,
 		); replayErr != nil || exists {
 			reserved, replayed = existing, exists
 			return replayErr
@@ -639,7 +441,7 @@ func reserveLatestERC20Plan(
 			return err
 		}
 		persistedReservation, exists, err := loadERC20Reservation(
-			tx, request, blockchainID, 0, false,
+			tx, request, blockchainID, chainID, false,
 		)
 		if err != nil {
 			return err
@@ -1219,13 +1021,7 @@ func markSweepItemReserved(tx *gorm.DB, itemID, sessionID uuid.UUID) error {
 		 WHERE id = ? AND session_id = ?
 		   AND status = 'queued' AND skip_reason_code IS NULL
 	`, itemID, sessionID)
-	if result.Error != nil {
-		return fmt.Errorf("reserve EVM sweep item: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrReservationConflict
-	}
-	return nil
+	return requireOneRow(result, "reserve EVM sweep item", ErrReservationConflict)
 }
 
 func insertNativeFeeReservation(
@@ -1290,13 +1086,9 @@ func insertFeeReservation(
 	`, reservationID, request.ItemID, session.ProjectID, session.BlockchainID,
 		nativeChainAssetID, accountID, nativePlanID, erc20PlanID, planGeneration,
 		amount.String(), amount.String(), request.ReservationToken, request.ReservedBy)
-	if result.Error != nil {
-		return fmt.Errorf("persist EVM sweep fee reservation: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrReservationConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "persist EVM sweep fee reservation", ErrReservationConflict,
+	)
 }
 
 func feeReservationID(planID, token uuid.UUID) uuid.UUID {

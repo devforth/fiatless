@@ -524,8 +524,8 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 		ReserveDrops:      reserveDrops,
 		RetainWithReserve: big.NewInt(retainDrops),
 	}
-	base := buildXRPLNativePlan(claim, network, &xrplNativeFeeEvidence{
-		maximumFeeDrops: feeDrops, quoteStartedAt: time.Now().UTC(),
+	base := buildXRPLNativePlan(claim, network, &referenceNativeFeeEvidence{
+		maximumFeeAtomic: feeDrops, quoteStartedAt: time.Now().UTC(),
 		blockHash: blockHash, blockPosition: 1,
 	})
 	base.PlanGeneration = 1

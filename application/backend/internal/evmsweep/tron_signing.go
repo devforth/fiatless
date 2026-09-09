@@ -4,11 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"fiatless/internal/tronoutbound"
-
-	"github.com/google/uuid"
 
 	"gorm.io/gorm"
 )
@@ -30,106 +27,43 @@ type TronSigningInput struct {
 	ProviderID string
 }
 
-// persistTronSignedAttempt writes every durable row one Tron sweep signature
-// produces, in the order the schema's guards read them: the nonce state FOR
-// UPDATE (the lock, not the nonce, serialises two workers on one address; the
-// row is shared with the withdrawal lane), the allocation 'allocated' (its
-// triggers re-check the lease, the fee hold and the lane, and assign a NULL
-// nonce for a base58 address), the intent with protocol='tron', the
-// tron_sweep_transaction_intents sidecar the expired_unsent proof reads, the
-// allocation 'signed', and the broadcast attempt 'started'. No execution status
-// is written here: the claim committed 'signing', and the reclaim predicate
-// keys off these evidence rows.
+// persistTronSignedAttempt validates the signing input, marshals the protocol
+// identity the 'tron' insert trigger requires (ref_block_number, expiration_ms
+// and from_address), and hands the rest to persistReferenceSignedAttempt. The
+// sidecar is tron_sweep_transaction_intents, which is what the expired_unsent
+// proof reads.
 func persistTronSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
 	lease PreparationLease,
 	execution preparationExecutionRow,
 	input TronSigningInput,
-) (tronSignedAttemptEvidence, error) {
+) (referenceSignedAttemptEvidence, error) {
 	if err := validTronSigningInput(input, execution); err != nil {
-		return tronSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-
-	// No pending nonce: zero satisfies ck_evm_account_nonce_states_next and
-	// _observed, and GREATEST() in the upsert leaves an existing value alone.
-	observation := PendingNonceObservation{
-		PendingNonce:  0,
-		BlockchainID:  execution.BlockchainID,
-		SourceAddress: execution.SourceAddress,
-		ProviderID:    input.ProviderID,
-	}
-
-	nonceStateID, err := upsertPreparationNonceState(tx, execution, observation)
-	if err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	nonce, allocationFence, err := insertPreparationNonceAllocation(
-		tx, ids, lease, execution, nonceStateID, observation,
-	)
-	if err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	// A nonce here means the trigger saw an account-model address: the
-	// allocation and this signature disagree about which chain they are on.
-	if nonce != nil {
-		return tronSignedAttemptEvidence{}, fmt.Errorf(
-			"%w: a Tron sweep allocation was assigned nonce %d",
-			ErrExecutionConflict, *nonce,
-		)
-	}
-	if allocationFence <= 0 {
-		return tronSignedAttemptEvidence{}, ErrExecutionConflict
-	}
-
-	// Database clock: the intent and the sidecar both CHECK their timestamps
-	// against created_at, which defaults to the database's clock.
-	signedAt, err := loadPlanningDatabaseTime(tx)
-	if err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-
 	identity, err := marshalTronProtocolIdentity(input.Signed)
 	if err != nil {
-		return tronSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-	if err := insertPreparationSignedIntent(tx, ids, lease, signedIntentRow{
-		Protocol:         "tron",
-		Serializer:       tronSweepSerializer,
-		ProtocolIdentity: identity,
-		TxHash:           input.Signed.TxHash(),
-		WireBytes:        input.Signed.WireBytes(),
-		SHA256:           input.Signed.SHA256(),
-		KeyReference:     input.KeyReference,
-		KeyVersion:       input.KeyVersion,
-		SignedAt:         signedAt,
-	}); err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	if err := insertTronSweepIntentSidecar(tx, ids, lease, input.Signed); err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	if err := markPreparationNonceSigned(tx, ids, lease, signedAt); err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	if err := insertPreparationBroadcastAttempt(
-		tx, ids, lease, observation, signedAt,
-	); err != nil {
-		return tronSignedAttemptEvidence{}, err
-	}
-	return tronSignedAttemptEvidence{
-		SignedAt:               signedAt,
-		NonceStateID:           nonceStateID,
-		AllocationFencingToken: allocationFence,
-	}, nil
-}
-
-// tronSignedAttemptEvidence is what the caller must carry into
-// PreparedSweepAttempt; validInitialBroadcastAttempt requires both ids.
-type tronSignedAttemptEvidence struct {
-	SignedAt               time.Time
-	NonceStateID           uuid.UUID
-	AllocationFencingToken int64
+	return persistReferenceSignedAttempt(tx, ids, lease, execution,
+		referenceSignedAttempt{
+			family:     "a Tron",
+			providerID: input.ProviderID,
+			intent: signedIntentRow{
+				Protocol:         TronProfile.Namespace,
+				Serializer:       tronSweepSerializer,
+				ProtocolIdentity: identity,
+				TxHash:           input.Signed.TxHash(),
+				WireBytes:        input.Signed.WireBytes(),
+				SHA256:           input.Signed.SHA256(),
+				KeyReference:     input.KeyReference,
+				KeyVersion:       input.KeyVersion,
+			},
+			sidecar: func(tx *gorm.DB) error {
+				return insertTronSweepIntentSidecar(tx, ids, lease, input.Signed)
+			},
+		})
 }
 
 // insertTronSweepIntentSidecar writes the typed protocol record the
@@ -164,13 +98,9 @@ func insertTronSweepIntentSidecar(
 		parameters.RefBlockNumber, refBlockBytes, refBlockHash,
 		parameters.TransactionTimestamp, parameters.Expiration,
 		signed.TxHash(), parameters.FeeLimitSun)
-	if result.Error != nil {
-		return fmt.Errorf("insert Tron sweep intent sidecar: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "insert Tron sweep intent sidecar", ErrExecutionConflict,
+	)
 }
 
 // marshalTronProtocolIdentity renders the identity document

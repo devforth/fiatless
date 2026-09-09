@@ -79,11 +79,15 @@ func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
 }
 
 // TestCollapsedNativeReservationRefusesAnInvalidNetwork covers the generic
-// reserveLatestNativePlan body all three ReserveLatest{Tron,Solana,XRPL}
+// reserveLatestNativePlan body all four ReserveLatest{,Tron,Solana,XRPL}
 // NativePlan entrypoints now share. Each one used to check its own network
 // inline and return (zero, false, nil) on refusal -- identical to an empty
 // queue. A caller had no way to ask "was this refused, or was there nothing
 // to do" without parsing an error string.
+//
+// EVM joined last and is the reason this test names it: its old inline check
+// returned a bare errors.New, so a refused EVM network was exactly the
+// unidentifiable refusal the other three were collapsed to stop producing.
 //
 // It exercises the real, exported entrypoints rather than the unexported
 // generic function directly: the collapse binds each chain's network into
@@ -133,6 +137,17 @@ func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
 		)
 		if found {
 			t.Fatal("an invalid XRPL network produced a reservation")
+		}
+		if !errors.Is(err, ErrInvalidReservationNetwork) {
+			t.Fatalf("got %v, want ErrInvalidReservationNetwork", err)
+		}
+	})
+	t.Run("evm", func(t *testing.T) {
+		_, found, err := store.ReserveLatestNativePlan(
+			t.Context(), request, NativePlanningNetwork{},
+		)
+		if found {
+			t.Fatal("an invalid EVM network produced a reservation")
 		}
 		if !errors.Is(err, ErrInvalidReservationNetwork) {
 			t.Fatalf("got %v, want ErrInvalidReservationNetwork", err)

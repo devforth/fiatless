@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"fiatless/internal/solanaoutbound"
-
-	"github.com/google/uuid"
 
 	"gorm.io/gorm"
 )
@@ -36,102 +33,42 @@ type SolanaSigningInput struct {
 
 // solanaSignedAttemptEvidence is what the caller must carry into
 // PreparedSweepAttempt; validInitialBroadcastAttempt requires both ids.
-type solanaSignedAttemptEvidence struct {
-	SignedAt               time.Time
-	NonceStateID           uuid.UUID
-	AllocationFencingToken int64
-}
-
-// persistSolanaSignedAttempt writes every durable row one Solana consolidation
-// signature produces, in the order the schema's guards read them: the nonce
-// state FOR UPDATE (the lock, not the nonce, serialises two workers on one
-// address), the allocation 'allocated' (the trigger assigns a NULL nonce for a
-// base58 address), the intent with protocol='solana', the
-// solana_sweep_transaction_intents sidecar, the allocation 'signed', and the
-// broadcast attempt 'started'. No execution status is written here: the claim
-// committed 'signing', and the reclaim predicate keys off these evidence rows.
+// persistSolanaSignedAttempt validates the signing input, marshals the
+// protocol identity the 'solana' insert trigger requires, and hands the rest
+// to persistReferenceSignedAttempt. The sidecar is
+// solana_sweep_transaction_intents.
 func persistSolanaSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
 	lease PreparationLease,
 	execution preparationExecutionRow,
 	input SolanaSigningInput,
-) (solanaSignedAttemptEvidence, error) {
+) (referenceSignedAttemptEvidence, error) {
 	if err := validSolanaSigningInput(input, execution); err != nil {
-		return solanaSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-
-	// No pending nonce: zero satisfies ck_evm_account_nonce_states_next and
-	// _observed, and GREATEST() in the upsert leaves an existing value alone.
-	observation := PendingNonceObservation{
-		PendingNonce:  0,
-		BlockchainID:  execution.BlockchainID,
-		SourceAddress: execution.SourceAddress,
-		ProviderID:    input.ProviderID,
-	}
-
-	nonceStateID, err := upsertPreparationNonceState(tx, execution, observation)
-	if err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	nonce, allocationFence, err := insertPreparationNonceAllocation(
-		tx, ids, lease, execution, nonceStateID, observation,
-	)
-	if err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	// A nonce here means the trigger saw an account-model address: the
-	// allocation and this signature disagree about which chain they are on.
-	if nonce != nil {
-		return solanaSignedAttemptEvidence{}, fmt.Errorf(
-			"%w: a Solana sweep allocation was assigned nonce %d",
-			ErrExecutionConflict, *nonce,
-		)
-	}
-	if allocationFence <= 0 {
-		return solanaSignedAttemptEvidence{}, ErrExecutionConflict
-	}
-
-	// Database clock: the intent and the sidecar both CHECK their timestamps
-	// against created_at, which defaults to the database's clock.
-	signedAt, err := loadPlanningDatabaseTime(tx)
-	if err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-
 	identity, err := marshalSolanaProtocolIdentity(input.Signed)
 	if err != nil {
-		return solanaSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-	if err := insertPreparationSignedIntent(tx, ids, lease, signedIntentRow{
-		Protocol:         SolanaProfile.Namespace,
-		Serializer:       solanaSweepSerializer,
-		ProtocolIdentity: identity,
-		TxHash:           input.Signed.TxHash(),
-		WireBytes:        input.Signed.WireBytes(),
-		SHA256:           input.Signed.SHA256(),
-		KeyReference:     input.KeyReference,
-		KeyVersion:       input.KeyVersion,
-		SignedAt:         signedAt,
-	}); err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	if err := insertSolanaSweepIntentSidecar(tx, ids, lease, input); err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	if err := markPreparationNonceSigned(tx, ids, lease, signedAt); err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	if err := insertPreparationBroadcastAttempt(
-		tx, ids, lease, observation, signedAt,
-	); err != nil {
-		return solanaSignedAttemptEvidence{}, err
-	}
-	return solanaSignedAttemptEvidence{
-		SignedAt:               signedAt,
-		NonceStateID:           nonceStateID,
-		AllocationFencingToken: allocationFence,
-	}, nil
+	return persistReferenceSignedAttempt(tx, ids, lease, execution,
+		referenceSignedAttempt{
+			family:     "a Solana",
+			providerID: input.ProviderID,
+			intent: signedIntentRow{
+				Protocol:         SolanaProfile.Namespace,
+				Serializer:       solanaSweepSerializer,
+				ProtocolIdentity: identity,
+				TxHash:           input.Signed.TxHash(),
+				WireBytes:        input.Signed.WireBytes(),
+				SHA256:           input.Signed.SHA256(),
+				KeyReference:     input.KeyReference,
+				KeyVersion:       input.KeyVersion,
+			},
+			sidecar: func(tx *gorm.DB) error {
+				return insertSolanaSweepIntentSidecar(tx, ids, lease, input)
+			},
+		})
 }
 
 // insertSolanaSweepIntentSidecar writes the typed protocol record. The BIGINT
@@ -163,13 +100,9 @@ func insertSolanaSweepIntentSidecar(
 	`, ids.SignedIntentID, lease.ExecutionID, lease.BlockchainID,
 		blockhash, int64(horizon), feePayer,
 		input.Signed.TxHash(), input.MaximumFeeLamports)
-	if result.Error != nil {
-		return fmt.Errorf("insert Solana sweep intent sidecar: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "insert Solana sweep intent sidecar", ErrExecutionConflict,
+	)
 }
 
 // marshalSolanaProtocolIdentity renders the identity document

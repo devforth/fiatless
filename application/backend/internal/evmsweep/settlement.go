@@ -543,13 +543,7 @@ func markSweepItemSettled(
 		   AND blockchain_id = ? AND status = 'reserved'
 	`, now, state.Item.ItemID, state.Session.SessionID,
 		state.Session.ProjectID, state.Session.BlockchainID)
-	if result.Error != nil {
-		return fmt.Errorf("settle EVM sweep item: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrSweepSettlementConflict
-	}
-	return nil
+	return requireOneRow(result, "settle EVM sweep item", ErrSweepSettlementConflict)
 }
 
 // sweepExecutionFailedReason is the same code the withdrawal lanes use for this
@@ -581,13 +575,9 @@ func parkFailedSweepExecution(
 	`, now, now, state.Execution.ExecutionID, state.Item.ItemID,
 		state.Session.SessionID, state.Session.ProjectID,
 		state.Session.BlockchainID)
-	if result.Error != nil {
-		return fmt.Errorf("park the failed EVM sweep leg execution: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrSweepSettlementConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "park the failed EVM sweep leg execution", ErrSweepSettlementConflict,
+	)
 }
 
 func confirmSweepNonceAllocation(
@@ -604,13 +594,9 @@ func confirmSweepNonceAllocation(
 	`, now, now, state.Allocation.ID, state.NonceState.ID,
 		state.Execution.ExecutionID, state.Session.BlockchainID,
 		state.Allocation.AllocationFence)
-	if result.Error != nil {
-		return fmt.Errorf("confirm EVM sweep nonce allocation: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrSweepSettlementConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "confirm EVM sweep nonce allocation", ErrSweepSettlementConflict,
+	)
 }
 
 func markSweepExecutionSettled(
@@ -627,13 +613,9 @@ func markSweepExecutionSettled(
 	`, now, state.Execution.ExecutionID, state.Item.ItemID,
 		state.Session.SessionID, state.Session.ProjectID,
 		state.Session.BlockchainID)
-	if result.Error != nil {
-		return fmt.Errorf("settle EVM sweep leg execution: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrSweepSettlementConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "settle EVM sweep leg execution", ErrSweepSettlementConflict,
+	)
 }
 
 // sweepFeeCeilingMessage is the exact text the consume-time fee-ceiling guard

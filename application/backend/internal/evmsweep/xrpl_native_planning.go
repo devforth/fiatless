@@ -60,16 +60,6 @@ func NewXRPLPlanningNetwork(
 	}, nil
 }
 
-// xrplNativeFeeEvidence is an XRPL fee quote in the form a plan row needs: a
-// flat drops cap with no gas or resource dimension, so it shares no field with
-// the other families' evidence types.
-type xrplNativeFeeEvidence struct {
-	maximumFeeDrops int64
-	quoteStartedAt  time.Time
-	blockHash       string
-	blockPosition   int64
-}
-
 // xrplPlanClaim is a native planning claim plus the account reserve pinned to
 // its observation. Every consumer must see the same reserve; a replay that
 // re-read it could refuse the plan it is replaying.
@@ -97,108 +87,43 @@ func (s *Store) PlanXRPLNativeLeg(
 	observationID uuid.UUID,
 	network XRPLPlanningNetwork,
 ) (models.EVMSweepNativePlan, bool, error) {
-	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
-		observationID == uuid.Nil || !validXRPLReservationNetwork(network) {
-		return models.EVMSweepNativePlan{}, false,
-			errors.New("invalid XRPL native sweep planning request")
-	}
-
-	// First transaction: claim the item, read its reserve and any existing plan.
-	var claim xrplPlanClaim
-	var existing *models.EVMSweepNativePlan
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		prepared, persisted, err := s.prepareXRPLNativePlan(tx, itemID, observationID, false)
-		if err != nil {
-			return err
-		}
-		claim, existing = prepared, persisted
-		return nil
-	})
-	if err != nil {
-		return models.EVMSweepNativePlan{}, false, err
-	}
-	if claim.Session.BlockchainID != network.blockchainID ||
-		claim.Item.Namespace != XRPLProfile.Namespace ||
-		claim.Item.ChainID != 0 {
-		return models.EVMSweepNativePlan{}, false, ErrXRPLPlanningNode
-	}
-	// A plan is immutable, so a replay must not re-quote; freshness is checked
-	// first so a stale quote is not handed back to be signed against.
-	if existing != nil {
-		if err := nativePlanQuoteFreshness(*existing, claim.nativePlanClaim); err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		if !validXRPLNativePlan(*existing, claim, network) {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanConflict
-		}
-		return *existing, true, nil
-	}
-
-	// Quote only when the item can be swept, using the reserve-inclusive
-	// retain: an account below the threshold cannot become sweepable by a
-	// cheaper fee.
-	var fee *xrplNativeFeeEvidence
-	if xrplPlanNeedsFee(claim) {
-		// Stamped from the database clock:
-		// ck_evm_sweep_native_plans_fee_quote_started_at compares it to
-		// planned_at, which is clock_timestamp() at insert.
-		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		quoted, err := quoteXRPLNativeFee(ctx, claim, network, quoteStartedAt)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		fee = quoted
-	}
-
-	proposed := buildXRPLNativePlan(claim, network, fee)
-
-	// Second transaction: revalidate everything and insert.
-	var plan models.EVMSweepNativePlan
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		revalidated, persisted, err := s.prepareXRPLNativePlan(tx, itemID, observationID, true)
-		if err != nil {
-			return err
-		}
-		if persisted != nil {
-			if err := nativePlanQuoteFreshness(*persisted, revalidated.nativePlanClaim); err != nil {
-				return err
-			}
-			if !validXRPLNativePlan(*persisted, revalidated, network) {
-				return ErrNativePlanConflict
-			}
-			plan, replayed = *persisted, true
-			return nil
-		}
-		if !sameNativePlanClaim(claim.nativePlanClaim, revalidated.nativePlanClaim) ||
-			claim.ReserveDrops != revalidated.ReserveDrops {
-			return ErrNativePlanStale
-		}
-		if fee != nil {
-			if err := validatePendingQuoteFreshness(
-				revalidated.Freshness, fee.quoteStartedAt,
-			); err != nil {
-				return err
-			}
-		}
-		// persistNativePlan does not derive the generation, and zero is refused
-		// by ck_evm_sweep_native_plans_generation.
-		generation, err := nextNativePlanGeneration(tx, itemID, revalidated.Observation)
-		if err != nil {
-			return err
-		}
-		proposed.PlanGeneration = generation
-		written, wasReplay, err := persistNativePlan(tx, revalidated.nativePlanClaim, proposed)
-		if err != nil {
-			return err
-		}
-		plan, replayed = written, wasReplay
-		return nil
-	})
-	return plan, replayed, err
+	return planReferenceNativeLeg(s, ctx, itemID, observationID,
+		referenceNativeLegPlanner[xrplPlanClaim]{
+			blockchainID: network.blockchainID,
+			profile:      XRPLProfile,
+			nodeErr:      ErrXRPLPlanningNode,
+			badRequest:   "invalid XRPL native sweep planning request",
+			validNetwork: func() bool {
+				return validXRPLReservationNetwork(network)
+			},
+			// prepareXRPLNativePlan, not prepareNativePlan: the reserve has to
+			// be read in the same transaction as the claim it belongs to.
+			prepare: s.prepareXRPLNativePlan,
+			validate: func(plan models.EVMSweepNativePlan, claim xrplPlanClaim) bool {
+				return validXRPLNativePlan(plan, claim, network)
+			},
+			// A reserve that moved invalidates the quote just as a moved claim
+			// does: the retain it was priced against is no longer the retain
+			// enforce_xrpl_sweep_native_plan_reserve will compare at INSERT.
+			sameClaim: func(quoted, revalidated xrplPlanClaim) bool {
+				return sameNativePlanClaim(
+					quoted.nativePlanClaim, revalidated.nativePlanClaim,
+				) && quoted.ReserveDrops == revalidated.ReserveDrops
+			},
+			// The reserve-inclusive retain, not the policy's: an account below
+			// the threshold cannot become sweepable by a cheaper fee.
+			needsFee: xrplPlanNeedsFee,
+			quote: func(
+				ctx context.Context, claim xrplPlanClaim, quoteStartedAt time.Time,
+			) (*referenceNativeFeeEvidence, error) {
+				return quoteXRPLNativeFee(ctx, claim, network, quoteStartedAt)
+			},
+			build: func(
+				claim xrplPlanClaim, fee *referenceNativeFeeEvidence,
+			) (models.EVMSweepNativePlan, error) {
+				return buildXRPLNativePlan(claim, network, fee), nil
+			},
+		})
 }
 
 // prepareXRPLNativePlan is prepareNativePlan plus the reserve the plan's
@@ -236,7 +161,7 @@ func quoteXRPLNativeFee(
 	claim xrplPlanClaim,
 	network XRPLPlanningNetwork,
 	quoteStartedAt time.Time,
-) (*xrplNativeFeeEvidence, error) {
+) (*referenceNativeFeeEvidence, error) {
 	// Identity first: a node on the wrong network would leave a well-formed
 	// plan quoted for a chain the transaction never reaches.
 	observedReference, err := network.node.NetworkReference(ctx)
@@ -260,11 +185,11 @@ func quoteXRPLNativeFee(
 			"%w: observation carries no canonical ledger hash", ErrXRPLPlanningNode,
 		)
 	}
-	return &xrplNativeFeeEvidence{
-		maximumFeeDrops: maximumFee,
-		quoteStartedAt:  quoteStartedAt,
-		blockHash:       claim.Observation.BlockHash,
-		blockPosition:   claim.Observation.BlockPosition,
+	return &referenceNativeFeeEvidence{
+		maximumFeeAtomic: maximumFee,
+		quoteStartedAt:   quoteStartedAt,
+		blockHash:        claim.Observation.BlockHash,
+		blockPosition:    claim.Observation.BlockPosition,
 	}, nil
 }
 
@@ -286,11 +211,11 @@ func xrplPlanNeedsFee(claim xrplPlanClaim) bool {
 func buildXRPLNativePlan(
 	claim xrplPlanClaim,
 	network XRPLPlanningNetwork,
-	fee *xrplNativeFeeEvidence,
+	fee *referenceNativeFeeEvidence,
 ) models.EVMSweepNativePlan {
 	var maximumFee *big.Int
 	if fee != nil {
-		maximumFee = big.NewInt(fee.maximumFeeDrops)
+		maximumFee = big.NewInt(fee.maximumFeeAtomic)
 	}
 	// Same conservation rule as the other signer-pays families:
 	// amount = ceiling - retain - fee, with the reserve-inclusive retain.
@@ -333,7 +258,7 @@ func buildXRPLNativePlan(
 	plan.FeeQuoteStartedAt = &quoteStartedAt
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeDrops))
+	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
 	// gas_limit stays 0: the xrpl_drops arm refuses anything else.
 	plan.GasLimit = 0
 	return plan
@@ -348,21 +273,9 @@ func validXRPLNativePlan(
 	claim xrplPlanClaim,
 	network XRPLPlanningNetwork,
 ) bool {
-	if plan.ID != nativePlanID(claim.Item.ItemID, claim.Observation.ID) ||
-		plan.EVMSweepItemID != claim.Item.ItemID ||
-		plan.BalanceObservationID != claim.Observation.ID ||
-		plan.PlanGeneration <= 0 ||
-		plan.BlockchainID != claim.Session.BlockchainID ||
-		plan.ChainAssetID != claim.Session.ChainAssetID ||
-		plan.SourceAddress != claim.Item.SourceAddress ||
-		plan.DestinationAddress != claim.Session.TreasuryAddress ||
-		// An XRPL plan must carry no EIP-155 fence, in both directions.
-		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
-		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
-		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) != 0 ||
-		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) != 0 ||
-		// Exact in both directions; the trigger only catches a retain below.
-		plan.RetainAmountAtomic.Cmp(exactAtomic(claim.RetainWithReserve)) != 0 ||
+	// The retain is compared against RetainWithReserve, exactly and in both
+	// directions; the trigger only catches a retain below the reserve.
+	if !sameNativePlanIdentity(plan, claim.nativePlanClaim, claim.RetainWithReserve) ||
 		// And the retain must still cover the reserve on its own.
 		plan.RetainAmountAtomic.Coefficient().Cmp(big.NewInt(claim.ReserveDrops)) < 0 {
 		return false

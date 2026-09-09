@@ -297,10 +297,11 @@ func decodeTronSweepAddress(address string) (*tronaddress.TronAddress, error) {
 	return decoded, nil
 }
 
-// FeePricesAtHead reads both prices fresh on every call. It does not reuse
-// grpc/utils.ChainParams, which caches the parameter set once and never
-// refreshes: a sweep pins a ceiling into an immutable row under an explicit
-// quote-freshness window, and a cache underneath would defeat the window.
+// FeePricesAtHead reads both prices fresh on every call, straight from
+// GetChainParameters. Nothing here may cache them: a sweep pins a ceiling into
+// an immutable row under an explicit quote-freshness window, and a cache
+// underneath would defeat the window while the row still claimed the quote was
+// fresh.
 func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, error) {
 	parameters, err := node.client.GetRawClient().GetChainParameters(
 		ctx, &api_tronpb.EmptyMessage{},

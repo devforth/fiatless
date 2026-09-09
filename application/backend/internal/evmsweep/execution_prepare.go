@@ -1080,13 +1080,10 @@ func insertPreparationNonceAllocation(
 	`, ids.NonceAllocationID, nonceStateID, execution.BlockchainID,
 		execution.SourceAddress, lease.ExecutionID, lease.FencingToken,
 		lease.Owner, metadata).Scan(&allocated)
-	if result.Error != nil {
-		return nil, 0, fmt.Errorf(
-			"insert sweep nonce allocation: %w", result.Error,
-		)
-	}
-	if result.RowsAffected != 1 {
-		return nil, 0, ErrExecutionConflict
+	if err := requireOneRow(
+		result, "insert sweep nonce allocation", ErrExecutionConflict,
+	); err != nil {
+		return nil, 0, err
 	}
 	if allocated.AllocationFencingToken <= 0 {
 		return nil, 0, ErrExecutionConflict
@@ -1190,13 +1187,7 @@ func insertPreparationSignedIntent(
 		intent.Protocol, string(intent.ProtocolIdentity), intent.TxHash,
 		intent.WireBytes, digest[:], intent.Serializer, intent.KeyReference,
 		intent.KeyVersion, lease.Owner, intent.SignedAt)
-	if result.Error != nil {
-		return fmt.Errorf("insert signed sweep intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionConflict
-	}
-	return nil
+	return requireOneRow(result, "insert signed sweep intent", ErrExecutionConflict)
 }
 
 func markPreparationNonceSigned(
@@ -1213,13 +1204,9 @@ func markPreparationNonceSigned(
 		   AND allocated_by = ? AND status = 'allocated'
 	`, signedAt, ids.NonceAllocationID, lease.ExecutionID,
 		lease.BlockchainID, lease.FencingToken, lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("mark EVM sweep nonce allocation signed: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionLeaseLost
-	}
-	return nil
+	return requireOneRow(
+		result, "mark EVM sweep nonce allocation signed", ErrExecutionLeaseLost,
+	)
 }
 
 // insertPreparationBroadcastAttempt copies the worker identity and fence out of
@@ -1253,13 +1240,113 @@ func insertPreparationBroadcastAttempt(
 	`, ids.BroadcastAttemptID, ids.SignedIntentID, ids.BroadcastAttemptToken,
 		observation.ProviderID, startedAt, startedAt, startedAt,
 		lease.ExecutionID, lease.BlockchainID, lease.Owner, lease.FencingToken)
-	if result.Error != nil {
-		return fmt.Errorf("insert EVM sweep broadcast attempt: %w", result.Error)
+	return requireOneRow(
+		result, "insert EVM sweep broadcast attempt", ErrExecutionLeaseLost,
+	)
+}
+
+// referenceSignedAttemptEvidence is what the caller must carry into
+// PreparedSweepAttempt; both ids are required by validInitialBroadcastAttempt.
+type referenceSignedAttemptEvidence struct {
+	SignedAt               time.Time
+	NonceStateID           uuid.UUID
+	AllocationFencingToken int64
+}
+
+// referenceSignedAttempt is what one account-model family contributes to
+// persistReferenceSignedAttempt below.
+type referenceSignedAttempt struct {
+	// family names the chain, with its article, in the one message that
+	// mentions it ("a Tron", "an XRPL").
+	family string
+	// providerID labels the node the initial broadcast attempt goes through.
+	providerID string
+	// intent is the signature being persisted, minus SignedAt, which only the
+	// database clock inside the transaction may supply.
+	intent signedIntentRow
+	// sidecar writes the typed protocol record this family's no-send proof
+	// reads. It is called between the signed intent and the allocation's
+	// 'signed' mark, which is where the schema's guards expect it.
+	sidecar func(tx *gorm.DB) error
+}
+
+// persistReferenceSignedAttempt writes every durable row one account-model
+// sweep signature produces, in the order the schema's guards read them: the
+// nonce state FOR UPDATE (the lock, not the nonce, serialises two workers on
+// one address; the row is shared with the withdrawal lane), the allocation
+// 'allocated' (its triggers re-check the lease, the fee hold and the lane, and
+// assign a NULL nonce for a non-EVM address), the signed intent, the family's
+// sidecar, the allocation 'signed', and the broadcast attempt 'started'.
+//
+// No execution status is written here: the claim committed 'signing', and the
+// reclaim predicate keys off these evidence rows.
+func persistReferenceSignedAttempt(
+	tx *gorm.DB,
+	ids deterministicExecutionIDs,
+	lease PreparationLease,
+	execution preparationExecutionRow,
+	chain referenceSignedAttempt,
+) (referenceSignedAttemptEvidence, error) {
+	// None of these chains has a pending nonce. Zero satisfies
+	// ck_evm_account_nonce_states_next and _observed, is the only value that
+	// cannot be mistaken for a real cursor, and GREATEST() in the upsert leaves
+	// an existing value alone.
+	observation := PendingNonceObservation{
+		PendingNonce:  0,
+		BlockchainID:  execution.BlockchainID,
+		SourceAddress: execution.SourceAddress,
+		ProviderID:    chain.providerID,
 	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionLeaseLost
+
+	nonceStateID, err := upsertPreparationNonceState(tx, execution, observation)
+	if err != nil {
+		return referenceSignedAttemptEvidence{}, err
 	}
-	return nil
+	nonce, allocationFence, err := insertPreparationNonceAllocation(
+		tx, ids, lease, execution, nonceStateID, observation,
+	)
+	if err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	// A nonce here means the trigger saw an EVM-shaped address: the allocation
+	// and this signature disagree about which chain they are on.
+	if nonce != nil {
+		return referenceSignedAttemptEvidence{}, fmt.Errorf(
+			"%w: %s sweep allocation was assigned nonce %d",
+			ErrExecutionConflict, chain.family, *nonce,
+		)
+	}
+	if allocationFence <= 0 {
+		return referenceSignedAttemptEvidence{}, ErrExecutionConflict
+	}
+
+	// Database clock: the intent and the sidecar both CHECK their timestamps
+	// against created_at, which defaults to the database's clock.
+	signedAt, err := loadPlanningDatabaseTime(tx)
+	if err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	chain.intent.SignedAt = signedAt
+
+	if err := insertPreparationSignedIntent(tx, ids, lease, chain.intent); err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	if err := chain.sidecar(tx); err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	if err := markPreparationNonceSigned(tx, ids, lease, signedAt); err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	if err := insertPreparationBroadcastAttempt(
+		tx, ids, lease, observation, signedAt,
+	); err != nil {
+		return referenceSignedAttemptEvidence{}, err
+	}
+	return referenceSignedAttemptEvidence{
+		SignedAt:               signedAt,
+		NonceStateID:           nonceStateID,
+		AllocationFencingToken: allocationFence,
+	}, nil
 }
 
 // loadPersistedSweepAttempt replays committed evidence for the same lease. V1

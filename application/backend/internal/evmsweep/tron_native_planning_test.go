@@ -89,11 +89,11 @@ func TestTronAndEVMPlanArithmeticCannotDiverge(t *testing.T) {
 func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
-	fee := &tronNativeFeeEvidence{
-		maximumFeeSun:  320_000,
-		quoteStartedAt: claim.Observation.ObservedAt,
-		blockHash:      claim.Observation.BlockHash,
-		blockPosition:  claim.Observation.BlockPosition,
+	fee := &referenceNativeFeeEvidence{
+		maximumFeeAtomic: 320_000,
+		quoteStartedAt:   claim.Observation.ObservedAt,
+		blockHash:        claim.Observation.BlockHash,
+		blockPosition:    claim.Observation.BlockPosition,
 	}
 
 	plan, err := buildTronNativePlan(claim, network, fee)
@@ -178,11 +178,11 @@ func TestTronPlanWithNoFeeIsInert(t *testing.T) {
 func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
-	fee := &tronNativeFeeEvidence{
-		maximumFeeSun:  320_000,
-		quoteStartedAt: claim.Observation.ObservedAt,
-		blockHash:      claim.Observation.BlockHash,
-		blockPosition:  claim.Observation.BlockPosition,
+	fee := &referenceNativeFeeEvidence{
+		maximumFeeAtomic: 320_000,
+		quoteStartedAt:   claim.Observation.ObservedAt,
+		blockHash:        claim.Observation.BlockHash,
+		blockPosition:    claim.Observation.BlockPosition,
 	}
 	plan, err := buildTronNativePlan(claim, network, fee)
 	if err != nil {

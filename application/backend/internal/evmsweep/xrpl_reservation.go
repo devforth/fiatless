@@ -27,7 +27,7 @@ func (s *Store) ReserveLatestXRPLNativePlan(
 	network XRPLPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
 	return reserveLatestNativePlan[xrplPlanClaim](
-		s, ctx, request, network.blockchainID, XRPLProfile,
+		s, ctx, request, network.blockchainID, 0, XRPLProfile,
 		func() bool { return validXRPLReservationNetwork(network) },
 		func(
 			ctx context.Context, itemID, observationID uuid.UUID,

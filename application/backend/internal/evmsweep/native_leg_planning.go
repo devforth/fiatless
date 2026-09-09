@@ -125,6 +125,21 @@ type nativeFeeEvidence struct {
 	quoteStartedAt time.Time
 }
 
+// referenceNativeFeeEvidence is a fee quote in the form a plan row needs on the
+// account-model chains: a flat cap with no gas or resource dimension, anchored
+// to the observation's canonical block rather than to the node's head. The cap
+// is in the chain's own atomic unit -- SUN, lamports or drops -- and one type
+// serves all three because every consumer widens it through exactAtomic into
+// maximum_fee_atomic, which is unit-agnostic; the chain the row belongs to
+// says what the unit is. EVM's nativeFeeEvidence above stays separate: it
+// carries a gas estimate and a base fee, which is a quote of a different kind.
+type referenceNativeFeeEvidence struct {
+	maximumFeeAtomic int64
+	quoteStartedAt   time.Time
+	blockHash        string
+	blockPosition    int64
+}
+
 // PlanNativeLeg persists one deterministic skip decision or one exact native
 // transfer leg. Fee RPC runs between two short, fully revalidated database
 // transactions. No key, hold, nonce, signature, or send capability is used.
@@ -715,12 +730,10 @@ func persistNativePlan(
 			   SET status = 'skipped', skip_reason_code = ?, updated_at = clock_timestamp()
 			 WHERE id = ? AND session_id = ? AND status = 'queued' AND skip_reason_code IS NULL
 		`, proposed.Outcome, proposed.EVMSweepItemID, claim.Session.SessionID)
-		if result.Error != nil {
-			return models.EVMSweepNativePlan{}, false,
-				fmt.Errorf("skip EVM native sweep item: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanStale
+		if err := requireOneRow(
+			result, "skip EVM native sweep item", ErrNativePlanStale,
+		); err != nil {
+			return models.EVMSweepNativePlan{}, false, err
 		}
 	}
 
@@ -821,26 +834,46 @@ func nativePlanNeedsFee(claim nativePlanClaim) bool {
 	return afterRetain.Cmp(claim.MinimumAtomic) > 0
 }
 
+// sameNativePlanIdentity reports that a persisted plan is the plan this claim
+// describes: the same deterministic row id, for the same item and observation,
+// on the same network and asset, between the same two addresses, under the
+// same policy digest, and against the same three amounts. It is the identity
+// half of every valid*NativePlan; each chain adds its own fee shape and
+// conservation arithmetic on top of it.
+//
+// The retain is passed rather than read off the claim because XRPL's plan must
+// hold back the policy's retain PLUS the account reserve. Comparing the policy
+// retain there would accept a plan that sweeps into the reserve, which the
+// ledger then refuses with tecINSUFFICIENT_RESERVE after burning its fee, on
+// every retry.
+func sameNativePlanIdentity(
+	plan models.EVMSweepNativePlan, claim nativePlanClaim, retain *big.Int,
+) bool {
+	return plan.ID == nativePlanID(claim.Item.ItemID, claim.Observation.ID) &&
+		plan.EVMSweepItemID == claim.Item.ItemID &&
+		plan.BalanceObservationID == claim.Observation.ID &&
+		plan.PlanGeneration > 0 &&
+		plan.BlockchainID == claim.Session.BlockchainID &&
+		plan.ChainAssetID == claim.Session.ChainAssetID &&
+		plan.SourceAddress == claim.Item.SourceAddress &&
+		// The session's treasury is already in canonical stored form;
+		// re-folding corrupts a base58check address.
+		plan.DestinationAddress == claim.Session.TreasuryAddress &&
+		// Off EIP-155 there is no fence, in both directions: sameReplayFence
+		// treats 0 and SQL NULL as the same absence.
+		sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) &&
+		plan.SweepPolicyDigest == claim.Session.SweepPolicyDigest &&
+		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) == 0 &&
+		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) == 0 &&
+		plan.RetainAmountAtomic.Cmp(exactAtomic(retain)) == 0
+}
+
 func validNativePlan(
 	plan models.EVMSweepNativePlan,
 	claim nativePlanClaim,
 	network NativePlanningNetwork,
 ) bool {
-	if plan.ID != nativePlanID(claim.Item.ItemID, claim.Observation.ID) ||
-		plan.EVMSweepItemID != claim.Item.ItemID ||
-		plan.BalanceObservationID != claim.Observation.ID ||
-		plan.PlanGeneration <= 0 ||
-		plan.BlockchainID != claim.Session.BlockchainID ||
-		plan.ChainAssetID != claim.Session.ChainAssetID ||
-		plan.SourceAddress != claim.Item.SourceAddress ||
-		// The session's treasury is already in canonical stored form; re-folding
-		// corrupts a base58check address.
-		plan.DestinationAddress != claim.Session.TreasuryAddress ||
-		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
-		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
-		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) != 0 ||
-		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) != 0 ||
-		plan.RetainAmountAtomic.Cmp(exactAtomic(claim.RetainAtomic)) != 0 ||
+	if !sameNativePlanIdentity(plan, claim, claim.RetainAtomic) ||
 		plan.PlannedAt.IsZero() || claim.Freshness.databaseNow.IsZero() ||
 		plan.PlannedAt.After(claim.Freshness.databaseNow) {
 		return false
@@ -1013,3 +1046,169 @@ func nativePlanID(itemID, observationID uuid.UUID) uuid.UUID {
 }
 
 func addressPointer(address common.Address) *common.Address { return &address }
+
+// referenceNativeLegPlanner is what one account-model chain contributes to
+// planReferenceNativeLeg below.
+type referenceNativeLegPlanner[C nativePlanClaimant] struct {
+	blockchainID uuid.UUID
+	// profile pins the family the claimed item must belong to.
+	profile ProtocolProfile
+	// nodeErr answers a claim that belongs to another network or family.
+	nodeErr error
+	// badRequest is the programming-error message for a malformed call.
+	badRequest string
+	// validNetwork is the chain's own admission of its planning network. Tron
+	// checks less here than Solana and XRPL do -- only that the network has an
+	// id and a node -- and the difference is carried, not chosen: its
+	// reservation entry point runs the full validTronReservationNetwork.
+	validNetwork func() bool
+	// prepare claims the item under lock and reads back any plan already
+	// written for this observation.
+	prepare nativePlanPreparer[C]
+	// validate re-checks a persisted plan against the claim it must match; the
+	// per-chain fee shape is why validNativePlan cannot serve here.
+	validate func(models.EVMSweepNativePlan, C) bool
+	// sameClaim reports that nothing the quote was priced against moved
+	// between the two transactions. XRPL adds the account reserve to what
+	// counts as moved.
+	sameClaim func(quoted, revalidated C) bool
+	// needsFee is false when the item cannot be swept at any fee, so the node
+	// round trip would be wasted.
+	needsFee func(C) bool
+	quote    func(
+		ctx context.Context, claim C, quoteStartedAt time.Time,
+	) (*referenceNativeFeeEvidence, error)
+	build func(C, *referenceNativeFeeEvidence) (models.EVMSweepNativePlan, error)
+}
+
+// planReferenceNativeLeg fixes one immutable native sweep plan for one observed
+// item on an account-model chain. The fee quote runs between two short, fully
+// revalidated database transactions, and no key, hold, nonce, signature or send
+// capability is used.
+//
+// The order of the guards is load-bearing:
+//
+//   - A plan is immutable once written, so a replay must not re-quote. Quote
+//     freshness is checked before the plan is handed back, or a replay returns
+//     a quote that has aged past the policy window and gets signed against.
+//   - The fee is quoted only when the item can be swept at all: an item below
+//     the sweep threshold before the fee is still below it after.
+//   - The second transaction re-prepares the claim and refuses if anything the
+//     quote was priced against moved (ErrNativePlanStale), then re-checks the
+//     pending quote's freshness against that transaction's own database clock,
+//     so both readings come from one clock.
+//
+// EVM's PlanNativeLeg is not folded in: on a replay it re-reads the chain id
+// and proves both accounts are still code-free before returning the plan, which
+// is node work these chains do not have.
+func planReferenceNativeLeg[C nativePlanClaimant](
+	s *Store,
+	ctx context.Context,
+	itemID uuid.UUID,
+	observationID uuid.UUID,
+	chain referenceNativeLegPlanner[C],
+) (models.EVMSweepNativePlan, bool, error) {
+	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
+		observationID == uuid.Nil || !chain.validNetwork() {
+		return models.EVMSweepNativePlan{}, false, errors.New(chain.badRequest)
+	}
+
+	// First transaction: claim the item and read any plan that already exists.
+	var claim C
+	var existing *models.EVMSweepNativePlan
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		prepared, persisted, err := chain.prepare(tx, itemID, observationID, false)
+		if err != nil {
+			return err
+		}
+		claim, existing = prepared, persisted
+		return nil
+	})
+	if err != nil {
+		return models.EVMSweepNativePlan{}, false, err
+	}
+	base := claim.baseNativePlanClaim()
+	if base.Session.BlockchainID != chain.blockchainID ||
+		base.Item.Namespace != chain.profile.Namespace ||
+		base.Item.ChainID != 0 {
+		return models.EVMSweepNativePlan{}, false, chain.nodeErr
+	}
+	if existing != nil {
+		if err := nativePlanQuoteFreshness(*existing, base); err != nil {
+			return models.EVMSweepNativePlan{}, false, err
+		}
+		if !chain.validate(*existing, claim) {
+			return models.EVMSweepNativePlan{}, false, ErrNativePlanConflict
+		}
+		return *existing, true, nil
+	}
+
+	var fee *referenceNativeFeeEvidence
+	if chain.needsFee(claim) {
+		// Database clock: ck_evm_sweep_native_plans_fee_quote_started_at
+		// requires fee_quote_started_at <= planned_at, and planned_at is
+		// clock_timestamp() at insert.
+		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
+		if err != nil {
+			return models.EVMSweepNativePlan{}, false, err
+		}
+		quoted, err := chain.quote(ctx, claim, quoteStartedAt)
+		if err != nil {
+			return models.EVMSweepNativePlan{}, false, err
+		}
+		fee = quoted
+	}
+
+	proposed, err := chain.build(claim, fee)
+	if err != nil {
+		return models.EVMSweepNativePlan{}, false, err
+	}
+
+	// Second transaction: revalidate everything and insert.
+	var plan models.EVMSweepNativePlan
+	var replayed bool
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		revalidated, persisted, err := chain.prepare(tx, itemID, observationID, true)
+		if err != nil {
+			return err
+		}
+		revalidatedBase := revalidated.baseNativePlanClaim()
+		if persisted != nil {
+			if err := nativePlanQuoteFreshness(*persisted, revalidatedBase); err != nil {
+				return err
+			}
+			if !chain.validate(*persisted, revalidated) {
+				return ErrNativePlanConflict
+			}
+			plan, replayed = *persisted, true
+			return nil
+		}
+		// A claim that moved means the fee was quoted against the old one.
+		if !chain.sameClaim(claim, revalidated) {
+			return ErrNativePlanStale
+		}
+		if fee != nil {
+			if err := validatePendingQuoteFreshness(
+				revalidatedBase.Freshness, fee.quoteStartedAt,
+			); err != nil {
+				return err
+			}
+		}
+		// persistNativePlan does not derive the generation; a zero is refused
+		// by ck_evm_sweep_native_plans_generation.
+		generation, err := nextNativePlanGeneration(
+			tx, itemID, revalidatedBase.Observation,
+		)
+		if err != nil {
+			return err
+		}
+		proposed.PlanGeneration = generation
+		written, wasReplay, err := persistNativePlan(tx, revalidatedBase, proposed)
+		if err != nil {
+			return err
+		}
+		plan, replayed = written, wasReplay
+		return nil
+	})
+	return plan, replayed, err
+}

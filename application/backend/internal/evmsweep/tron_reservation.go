@@ -19,7 +19,7 @@ func (s *Store) ReserveLatestTronNativePlan(
 	network TronPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
 	return reserveLatestNativePlan[nativePlanClaim](
-		s, ctx, request, network.blockchainID, TronProfile,
+		s, ctx, request, network.blockchainID, 0, TronProfile,
 		func() bool { return validTronReservationNetwork(network) },
 		func(
 			ctx context.Context, itemID, observationID uuid.UUID,
@@ -45,7 +45,7 @@ func (s *Store) ReserveLatestTronTRC20Plan(
 	network TronPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
 	return reserveLatestERC20Plan(
-		s, ctx, request, network.blockchainID, TronProfile,
+		s, ctx, request, network.blockchainID, 0, TronProfile,
 		func() bool { return validTronReservationNetwork(network) },
 		func(
 			ctx context.Context, itemID, observationID uuid.UUID,

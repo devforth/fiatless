@@ -11,7 +11,6 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 var (
@@ -62,134 +61,42 @@ func NewTronPlanningNetwork(
 	}, nil
 }
 
-// tronNativeFeeEvidence is a Tron fee quote in the form a plan row needs: bytes
-// times a governance price with no gas dimension, so it shares no field with
-// nativeFeeEvidence.
-type tronNativeFeeEvidence struct {
-	maximumFeeSun  int64
-	quoteStartedAt time.Time
-	blockHash      string
-	blockPosition  int64
-}
-
 // PlanTronNativeLeg fixes an immutable TRX sweep plan for one observed item.
-// prepareNativePlan and persistNativePlan are shared with EVM, and the
+// The durable body is planReferenceNativeLeg, shared with Solana and XRPL; the
 // conservation arithmetic (ceiling = retain + maximum_fee + amount, which the
-// schema CHECKs) is calculateTronNativePlan; only the fee quote differs.
+// schema CHECKs) is calculateTronNativePlan, and only the fee quote differs.
 func (s *Store) PlanTronNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
 	observationID uuid.UUID,
 	network TronPlanningNetwork,
 ) (models.EVMSweepNativePlan, bool, error) {
-	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
-		observationID == uuid.Nil || network.blockchainID == uuid.Nil ||
-		nilInterface(network.node) {
-		return models.EVMSweepNativePlan{}, false,
-			errors.New("invalid Tron native sweep planning request")
-	}
-
-	// First transaction: claim the item and read any plan that already exists.
-	var claim nativePlanClaim
-	var existing *models.EVMSweepNativePlan
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		prepared, persisted, err := s.prepareNativePlan(tx, itemID, observationID, false)
-		if err != nil {
-			return err
-		}
-		claim, existing = prepared, persisted
-		return nil
-	})
-	if err != nil {
-		return models.EVMSweepNativePlan{}, false, err
-	}
-	if claim.Session.BlockchainID != network.blockchainID ||
-		claim.Item.Namespace != TronProfile.Namespace ||
-		claim.Item.ChainID != 0 {
-		return models.EVMSweepNativePlan{}, false, ErrTronPlanningNode
-	}
-	// A plan is immutable once written; a replay must not re-quote. Freshness
-	// first, or a replay hands back a quote that aged past the policy window.
-	if existing != nil {
-		if err := nativePlanQuoteFreshness(*existing, claim); err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		if !validTronNativePlan(*existing, claim, network) {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanConflict
-		}
-		return *existing, true, nil
-	}
-
-	// Only quote when the item can be swept: below the threshold before the fee
-	// stays below it after, and the node round trip would be wasted.
-	var fee *tronNativeFeeEvidence
-	if nativePlanNeedsFee(claim) {
-		// Database clock: ck_evm_sweep_native_plans_fee_quote_started_at requires
-		// fee_quote_started_at <= planned_at, and planned_at is clock_timestamp().
-		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		quoted, err := quoteTronNativeFee(ctx, claim, network, quoteStartedAt)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		fee = quoted
-	}
-
-	proposed, err := buildTronNativePlan(claim, network, fee)
-	if err != nil {
-		return models.EVMSweepNativePlan{}, false, err
-	}
-
-	// Second transaction: revalidate everything and insert.
-	var plan models.EVMSweepNativePlan
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		revalidated, persisted, err := s.prepareNativePlan(tx, itemID, observationID, true)
-		if err != nil {
-			return err
-		}
-		if persisted != nil {
-			if err := nativePlanQuoteFreshness(*persisted, revalidated); err != nil {
-				return err
-			}
-			if !validTronNativePlan(*persisted, revalidated, network) {
-				return ErrNativePlanConflict
-			}
-			plan, replayed = *persisted, true
-			return nil
-		}
-		// A claim that moved means the fee was quoted against the old one.
-		if !sameNativePlanClaim(claim, revalidated) {
-			return ErrNativePlanStale
-		}
-		// Freshness against the revalidated claim's database clock, so both
-		// readings come from one clock.
-		if fee != nil {
-			if err := validatePendingQuoteFreshness(
-				revalidated.Freshness, fee.quoteStartedAt,
-			); err != nil {
-				return err
-			}
-		}
-		// persistNativePlan does not derive the generation; a zero is refused by
-		// ck_evm_sweep_native_plans_generation.
-		generation, err := nextNativePlanGeneration(
-			tx, itemID, revalidated.Observation,
-		)
-		if err != nil {
-			return err
-		}
-		proposed.PlanGeneration = generation
-		written, wasReplay, err := persistNativePlan(tx, revalidated, proposed)
-		if err != nil {
-			return err
-		}
-		plan, replayed = written, wasReplay
-		return nil
-	})
-	return plan, replayed, err
+	return planReferenceNativeLeg(s, ctx, itemID, observationID,
+		referenceNativeLegPlanner[nativePlanClaim]{
+			blockchainID: network.blockchainID,
+			profile:      TronProfile,
+			nodeErr:      ErrTronPlanningNode,
+			badRequest:   "invalid Tron native sweep planning request",
+			validNetwork: func() bool {
+				return network.blockchainID != uuid.Nil && !nilInterface(network.node)
+			},
+			prepare: s.prepareNativePlan,
+			validate: func(plan models.EVMSweepNativePlan, claim nativePlanClaim) bool {
+				return validTronNativePlan(plan, claim, network)
+			},
+			sameClaim: sameNativePlanClaim,
+			needsFee:  nativePlanNeedsFee,
+			quote: func(
+				ctx context.Context, claim nativePlanClaim, quoteStartedAt time.Time,
+			) (*referenceNativeFeeEvidence, error) {
+				return quoteTronNativeFee(ctx, claim, network, quoteStartedAt)
+			},
+			build: func(
+				claim nativePlanClaim, fee *referenceNativeFeeEvidence,
+			) (models.EVMSweepNativePlan, error) {
+				return buildTronNativePlan(claim, network, fee)
+			},
+		})
 }
 
 // quoteTronNativeFee prices one TRX transfer at the node's current prices.
@@ -198,7 +105,7 @@ func quoteTronNativeFee(
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
 	quoteStartedAt time.Time,
-) (*tronNativeFeeEvidence, error) {
+) (*referenceNativeFeeEvidence, error) {
 	// Identity first: a node on the wrong network returns well-formed prices for
 	// a chain this plan never reaches.
 	observedReference, err := network.node.NetworkReference(ctx)
@@ -226,11 +133,11 @@ func quoteTronNativeFee(
 	if claim.Observation.BlockHash == "" {
 		return nil, fmt.Errorf("%w: observation carries no canonical block hash", ErrTronPlanningNode)
 	}
-	return &tronNativeFeeEvidence{
-		maximumFeeSun:  maximumFeeSun,
-		quoteStartedAt: quoteStartedAt,
-		blockHash:      claim.Observation.BlockHash,
-		blockPosition:  claim.Observation.BlockPosition,
+	return &referenceNativeFeeEvidence{
+		maximumFeeAtomic: maximumFeeSun,
+		quoteStartedAt:   quoteStartedAt,
+		blockHash:        claim.Observation.BlockHash,
+		blockPosition:    claim.Observation.BlockPosition,
 	}, nil
 }
 
@@ -239,11 +146,11 @@ func quoteTronNativeFee(
 func buildTronNativePlan(
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
-	fee *tronNativeFeeEvidence,
+	fee *referenceNativeFeeEvidence,
 ) (models.EVMSweepNativePlan, error) {
 	var maximumFee *big.Int
 	if fee != nil {
-		maximumFee = big.NewInt(fee.maximumFeeSun)
+		maximumFee = big.NewInt(fee.maximumFeeAtomic)
 	}
 	outcome, amount := calculateTronNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
@@ -284,7 +191,7 @@ func buildTronNativePlan(
 	plan.FeeQuoteStartedAt = &quoteStartedAt
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeSun))
+	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
 	// gas_limit stays 0: the tron_resource fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan, nil
@@ -319,20 +226,7 @@ func validTronNativePlan(
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
 ) bool {
-	if plan.ID != nativePlanID(claim.Item.ItemID, claim.Observation.ID) ||
-		plan.EVMSweepItemID != claim.Item.ItemID ||
-		plan.BalanceObservationID != claim.Observation.ID ||
-		plan.PlanGeneration <= 0 ||
-		plan.BlockchainID != claim.Session.BlockchainID ||
-		plan.ChainAssetID != claim.Session.ChainAssetID ||
-		plan.SourceAddress != claim.Item.SourceAddress ||
-		plan.DestinationAddress != claim.Session.TreasuryAddress ||
-		// No EIP-155 fence, in both directions.
-		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
-		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
-		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) != 0 ||
-		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) != 0 ||
-		plan.RetainAmountAtomic.Cmp(exactAtomic(claim.RetainAtomic)) != 0 {
+	if !sameNativePlanIdentity(plan, claim, claim.RetainAtomic) {
 		return false
 	}
 	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {

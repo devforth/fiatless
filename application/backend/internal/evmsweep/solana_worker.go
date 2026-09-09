@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
@@ -25,13 +24,9 @@ type SolanaSweepBroadcaster interface {
 	Send(ctx context.Context, encoded string) (solanaoutbound.SendOutcome, string, error)
 }
 
-type SolanaSweepWorkerConfig struct {
-	Owner            string
-	LeaseDuration    time.Duration
-	PlanningPageSize int
-	NodeTimeout      time.Duration
-	BroadcastTimeout time.Duration
-}
+// SolanaSweepWorkerConfig is WorkerConfig under this chain's name; see
+// TronSweepWorkerConfig.
+type SolanaSweepWorkerConfig = WorkerConfig
 
 // SolanaSweepWorker drives one Solana cluster through the whole consolidation
 // lane; see TronSweepWorker for why it embeds chainSweepWorker.
@@ -74,12 +69,7 @@ func NewSolanaSweepWorker(
 		observation: observation, planning: planning, broadcaster: broadcaster,
 	}
 	inner, err := newChainSweepWorker(
-		store, executions, SolanaProfile, observation.blockchainID, worker,
-		WorkerConfig{
-			Owner: config.Owner, LeaseDuration: config.LeaseDuration,
-			PlanningPageSize: config.PlanningPageSize, NodeTimeout: config.NodeTimeout,
-			BroadcastTimeout: config.BroadcastTimeout,
-		},
+		store, executions, SolanaProfile, observation.blockchainID, worker, config,
 	)
 	if err != nil {
 		return nil, err
@@ -189,44 +179,23 @@ func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	return expectedHash, nil
 }
 
-// observeForStandard reads the balances this item's plan is built from and
-// returns the observation id; native and SPL observations live in different
-// tables, so the id is the only shared return.
 func (w *SolanaSweepWorker) observeForStandard(
 	ctx context.Context,
 	candidate sweepReservationCandidate,
 ) (uuid.UUID, error) {
-	observationContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)
-	defer cancel()
-
-	if candidate.Standard == models.AssetStandardNative {
-		observation, _, err := w.store.ObserveSolanaNativeBalance(
-			observationContext, candidate.ItemID, w.observation,
-		)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		if observation.ID == uuid.Nil {
-			return uuid.Nil, ErrSolanaObservationNode
-		}
-		return observation.ID, nil
-	}
-	if candidate.Standard != models.AssetStandardSolanaSPL {
-		// The selector filters to these two, so an asset changed standard under
-		// a running session. Refusing is the only safe answer.
-		return uuid.Nil, fmt.Errorf(
-			"%w: a Solana sweep item carries the unsupported standard %q",
-			ErrPolicyDrift, candidate.Standard,
-		)
-	}
-	observation, _, err := w.store.ObserveSolanaSPLBalances(
-		observationContext, candidate.ItemID, w.observation,
+	return observeItemForStandard(ctx, w.nodeTimeout, candidate,
+		"a Solana sweep item", models.AssetStandardSolanaSPL,
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.store.ObserveSolanaNativeBalance(
+				ctx, itemID, w.observation,
+			)
+			return observedItemID(observation.ID, err, ErrSolanaObservationNode)
+		},
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.store.ObserveSolanaSPLBalances(
+				ctx, itemID, w.observation,
+			)
+			return observedItemID(observation.ID, err, ErrSolanaObservationNode)
+		},
 	)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if observation.ID == uuid.Nil {
-		return uuid.Nil, ErrSolanaObservationNode
-	}
-	return observation.ID, nil
 }

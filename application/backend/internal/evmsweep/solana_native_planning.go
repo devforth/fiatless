@@ -11,7 +11,6 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 var (
@@ -64,16 +63,6 @@ func NewSolanaPlanningNetwork(
 	}, nil
 }
 
-// solanaFeeEvidence is a Solana fee quote in the form a plan row needs: a flat
-// lamport cap with no gas or resource dimension, so it shares no field with
-// nativeFeeEvidence or tronNativeFeeEvidence.
-type solanaFeeEvidence struct {
-	maximumFeeLamports int64
-	quoteStartedAt     time.Time
-	blockHash          string
-	blockPosition      int64
-}
-
 // PlanSolanaNativeLeg fixes an immutable SOL consolidation plan for one observed
 // item. prepareNativePlan and persistNativePlan are shared with EVM and Tron;
 // the fee is a flat lamport cap, and calculateNativePlan is NOT reused: it
@@ -86,105 +75,34 @@ func (s *Store) PlanSolanaNativeLeg(
 	observationID uuid.UUID,
 	network SolanaPlanningNetwork,
 ) (models.EVMSweepNativePlan, bool, error) {
-	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
-		observationID == uuid.Nil || !validSolanaReservationNetwork(network) {
-		return models.EVMSweepNativePlan{}, false,
-			errors.New("invalid Solana native sweep planning request")
-	}
-
-	// First transaction: claim the item and read any plan that already exists.
-	var claim nativePlanClaim
-	var existing *models.EVMSweepNativePlan
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		prepared, persisted, err := s.prepareNativePlan(tx, itemID, observationID, false)
-		if err != nil {
-			return err
-		}
-		claim, existing = prepared, persisted
-		return nil
-	})
-	if err != nil {
-		return models.EVMSweepNativePlan{}, false, err
-	}
-	if claim.Session.BlockchainID != network.blockchainID ||
-		claim.Item.Namespace != SolanaProfile.Namespace ||
-		claim.Item.ChainID != 0 {
-		return models.EVMSweepNativePlan{}, false, ErrSolanaPlanningNode
-	}
-	// A plan is immutable once written; a replay must not re-quote. Freshness
-	// first, or a replay hands back a quote that aged past the policy window.
-	if existing != nil {
-		if err := nativePlanQuoteFreshness(*existing, claim); err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		if !validSolanaNativePlan(*existing, claim, network) {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanConflict
-		}
-		return *existing, true, nil
-	}
-
-	// Only quote when the item can be swept. nativePlanNeedsFee tests
-	// ceiling - retain, which IS the Solana amount, so the test is exact.
-	var fee *solanaFeeEvidence
-	if nativePlanNeedsFee(claim) {
-		// Database clock: ck_evm_sweep_native_plans_fee_quote_started_at requires
-		// fee_quote_started_at <= planned_at, and planned_at is clock_timestamp().
-		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		quoted, err := quoteSolanaNativeFee(ctx, claim, network, quoteStartedAt)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, err
-		}
-		fee = quoted
-	}
-
-	proposed := buildSolanaNativePlan(claim, network, fee)
-
-	// Second transaction: revalidate everything and insert.
-	var plan models.EVMSweepNativePlan
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		revalidated, persisted, err := s.prepareNativePlan(tx, itemID, observationID, true)
-		if err != nil {
-			return err
-		}
-		if persisted != nil {
-			if err := nativePlanQuoteFreshness(*persisted, revalidated); err != nil {
-				return err
-			}
-			if !validSolanaNativePlan(*persisted, revalidated, network) {
-				return ErrNativePlanConflict
-			}
-			plan, replayed = *persisted, true
-			return nil
-		}
-		if !sameNativePlanClaim(claim, revalidated) {
-			return ErrNativePlanStale
-		}
-		if fee != nil {
-			if err := validatePendingQuoteFreshness(
-				revalidated.Freshness, fee.quoteStartedAt,
-			); err != nil {
-				return err
-			}
-		}
-		// persistNativePlan does not derive the generation; a zero is refused by
-		// ck_evm_sweep_native_plans_generation.
-		generation, err := nextNativePlanGeneration(tx, itemID, revalidated.Observation)
-		if err != nil {
-			return err
-		}
-		proposed.PlanGeneration = generation
-		written, wasReplay, err := persistNativePlan(tx, revalidated, proposed)
-		if err != nil {
-			return err
-		}
-		plan, replayed = written, wasReplay
-		return nil
-	})
-	return plan, replayed, err
+	return planReferenceNativeLeg(s, ctx, itemID, observationID,
+		referenceNativeLegPlanner[nativePlanClaim]{
+			blockchainID: network.blockchainID,
+			profile:      SolanaProfile,
+			nodeErr:      ErrSolanaPlanningNode,
+			badRequest:   "invalid Solana native sweep planning request",
+			validNetwork: func() bool {
+				return validSolanaReservationNetwork(network)
+			},
+			prepare: s.prepareNativePlan,
+			validate: func(plan models.EVMSweepNativePlan, claim nativePlanClaim) bool {
+				return validSolanaNativePlan(plan, claim, network)
+			},
+			sameClaim: sameNativePlanClaim,
+			// nativePlanNeedsFee tests ceiling - retain, which IS the Solana
+			// amount, so the test is exact.
+			needsFee: nativePlanNeedsFee,
+			quote: func(
+				ctx context.Context, claim nativePlanClaim, quoteStartedAt time.Time,
+			) (*referenceNativeFeeEvidence, error) {
+				return quoteSolanaNativeFee(ctx, claim, network, quoteStartedAt)
+			},
+			build: func(
+				claim nativePlanClaim, fee *referenceNativeFeeEvidence,
+			) (models.EVMSweepNativePlan, error) {
+				return buildSolanaNativePlan(claim, network, fee), nil
+			},
+		})
 }
 
 // quoteSolanaNativeFee prices one SOL consolidation.
@@ -193,7 +111,7 @@ func quoteSolanaNativeFee(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
 	quoteStartedAt time.Time,
-) (*solanaFeeEvidence, error) {
+) (*referenceNativeFeeEvidence, error) {
 	// Identity first: a node on the wrong cluster would quote a well-formed plan
 	// for a chain the transaction never reaches.
 	observedReference, err := network.node.NetworkReference(ctx)
@@ -220,11 +138,11 @@ func quoteSolanaNativeFee(
 			"%w: observation carries no canonical block hash", ErrSolanaPlanningNode,
 		)
 	}
-	return &solanaFeeEvidence{
-		maximumFeeLamports: maximumFee,
-		quoteStartedAt:     quoteStartedAt,
-		blockHash:          claim.Observation.BlockHash,
-		blockPosition:      claim.Observation.BlockPosition,
+	return &referenceNativeFeeEvidence{
+		maximumFeeAtomic: maximumFee,
+		quoteStartedAt:   quoteStartedAt,
+		blockHash:        claim.Observation.BlockHash,
+		blockPosition:    claim.Observation.BlockPosition,
 	}, nil
 }
 
@@ -233,7 +151,7 @@ func quoteSolanaNativeFee(
 func buildSolanaNativePlan(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
-	fee *solanaFeeEvidence,
+	fee *referenceNativeFeeEvidence,
 ) models.EVMSweepNativePlan {
 	outcome, amount := calculateSolanaNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic,
@@ -272,7 +190,7 @@ func buildSolanaNativePlan(
 	plan.FeeQuoteStartedAt = &quoteStartedAt
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
-	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeLamports))
+	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
 	// gas_limit stays 0: the solana_lamports fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan
@@ -302,20 +220,7 @@ func validSolanaNativePlan(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
 ) bool {
-	if plan.ID != nativePlanID(claim.Item.ItemID, claim.Observation.ID) ||
-		plan.EVMSweepItemID != claim.Item.ItemID ||
-		plan.BalanceObservationID != claim.Observation.ID ||
-		plan.PlanGeneration <= 0 ||
-		plan.BlockchainID != claim.Session.BlockchainID ||
-		plan.ChainAssetID != claim.Session.ChainAssetID ||
-		plan.SourceAddress != claim.Item.SourceAddress ||
-		plan.DestinationAddress != claim.Session.TreasuryAddress ||
-		// No EIP-155 fence, in both directions.
-		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
-		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
-		plan.BalanceCeilingAtomic.Cmp(exactAtomic(claim.CeilingAtomic)) != 0 ||
-		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) != 0 ||
-		plan.RetainAmountAtomic.Cmp(exactAtomic(claim.RetainAtomic)) != 0 {
+	if !sameNativePlanIdentity(plan, claim, claim.RetainAtomic) {
 		return false
 	}
 	wantOutcome, wantAmount := calculateSolanaNativePlan(

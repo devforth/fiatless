@@ -683,3 +683,126 @@ func headBalanceIsConsistent(head, confirmed *big.Int) bool {
 	}
 	return head.Cmp(confirmed) >= 0
 }
+
+// sweepReferenceNode is the one call every CAIP-2-reference node answers: the
+// network it actually serves, asked of the node rather than configured.
+type sweepReferenceNode interface {
+	NetworkReference(context.Context) (string, error)
+}
+
+// referenceNativeChain is the per-chain half of observeReferenceNativeBalance:
+// everything the account-model native observers spell differently.
+type referenceNativeChain[N sweepReferenceNode] struct {
+	// profile pins the family the claimed item must belong to.
+	profile ProtocolProfile
+	// validSource gates the address before a node is called. Solana passes
+	// canonicalStoredAddress; Tron passes the weaker validAddress, which admits
+	// the burn address. That difference predates this fold and is carried, not
+	// chosen: a deposit wallet cannot be the burn address, since nobody holds
+	// its key, so no observation reaches either predicate with one.
+	validSource func(string) bool
+	// balanceAtHead reads the chain's native balance for one address; nodes
+	// serving no historical state is why it is read at head, not at the
+	// observation's canonical block.
+	balanceAtHead func(N, context.Context, string) (*big.Int, error)
+	// badRequest is the programming-error message for a malformed call.
+	badRequest string
+	// nodeErr answers every identity or unusable-answer refusal; behindErr
+	// answers only a head balance below the confirmed canonical one, which is
+	// a different fact and must stay separable by the caller.
+	nodeErr, behindErr error
+}
+
+// observeReferenceNativeBalance persists immutable, hash-bound native balance
+// evidence for one account-model chain. prepareNativeObservation and
+// persistNativeObservation are shared with EVM; identity is the CAIP-2
+// reference the node reports. confirmed_effects_balance_atomic stays
+// authoritative, computed from our own chain_effects at the confirmed block;
+// node_balance_atomic is a one-sided cross-check, because the address lane
+// mutex means nothing else spends from a deposit address. A head balance below
+// the confirmed one means a node behind, a fork, or money moved by a path we
+// do not control, and planning must refuse.
+//
+// XRPL is deliberately not folded in: it reads a whole account (sequence,
+// owner count and the network's reserve parameters), writes reserve evidence
+// in the same transaction as the observation, and returns all of that to its
+// caller, so its body is a different shape rather than a differently spelled
+// one.
+func observeReferenceNativeBalance[N sweepReferenceNode](
+	ctx context.Context,
+	s *Store,
+	itemID uuid.UUID,
+	network sweepReferenceObservationNetwork[N],
+	chain referenceNativeChain[N],
+) (models.EVMSweepBalanceObservation, bool, error) {
+	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
+		network.blockchainID == uuid.Nil || nilInterface(network.node) ||
+		!validObservationProvider(network.provider) {
+		return models.EVMSweepBalanceObservation{}, false, errors.New(chain.badRequest)
+	}
+
+	var claim nativeObservationClaim
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		prepared, err := s.prepareNativeObservation(tx, itemID)
+		if err != nil {
+			return err
+		}
+		claim = prepared
+		return nil
+	})
+	if err != nil {
+		return models.EVMSweepBalanceObservation{}, false, err
+	}
+	// The family is checked too: a node of one family asked about another's
+	// address answers "no such account", indistinguishable from an unfunded
+	// wallet.
+	if claim.Session.BlockchainID != network.blockchainID ||
+		claim.Namespace != chain.profile.Namespace {
+		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
+	}
+	// No EIP-155 fence; caught here before a node call rather than at INSERT.
+	if claim.ChainID != 0 {
+		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
+	}
+	if !chain.validSource(claim.SourceAddress) {
+		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
+	}
+
+	observedReference, err := network.node.NetworkReference(ctx)
+	if err != nil {
+		return models.EVMSweepBalanceObservation{}, false, err
+	}
+	if observedReference != network.reference {
+		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
+	}
+
+	headBalance, err := chain.balanceAtHead(network.node, ctx, claim.SourceAddress)
+	if err != nil {
+		return models.EVMSweepBalanceObservation{}, false, err
+	}
+	if !validObservedAtomic(headBalance) {
+		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
+	}
+	headBalance = new(big.Int).Set(headBalance)
+	// One-sided: the two numbers are read at different points in the chain's
+	// history, so equality would fail on every deposit after the confirmed
+	// block. Refusing, not clamping: a lower head balance means our ledger
+	// believes in money the chain does not show.
+	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
+		return models.EVMSweepBalanceObservation{}, false, chain.behindErr
+	}
+
+	var observation models.EVMSweepBalanceObservation
+	var replayed bool
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		persisted, wasReplay, err := s.persistNativeObservation(
+			tx, claim, network.provider, headBalance,
+		)
+		if err != nil {
+			return err
+		}
+		observation, replayed = persisted, wasReplay
+		return nil
+	})
+	return observation, replayed, err
+}

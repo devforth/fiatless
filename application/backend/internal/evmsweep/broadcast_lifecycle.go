@@ -1600,13 +1600,9 @@ func deterministicInitialBroadcastCaseID(intentID uuid.UUID) uuid.UUID {
 func sweepBroadcastDatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
 func requireInitialBroadcastRow(result *gorm.DB) error {
-	if result.Error != nil {
-		return fmt.Errorf("persist initial EVM sweep broadcast: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrInitialBroadcastConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "persist initial EVM sweep broadcast", ErrInitialBroadcastConflict,
+	)
 }
 
 func initialBroadcastOutcomeError(outcome string) error {

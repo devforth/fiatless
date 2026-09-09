@@ -483,45 +483,68 @@ func (s *Store) chargeItemAttempt(
 	})
 }
 
-// observeForStandard reads the balances this item's plan is built from and
-// returns the observation id; native and ERC-20 observations are different
-// tables, so only the id is shared.
+// observeItemForStandard reads the balances one item's plan is built from,
+// under one node timeout, and returns the observation id. The two standards a
+// lane sweeps land in different tables, so the id is the only shared return.
+// A standard that is neither is an asset that changed standard under a running
+// session: every downstream path assumes one of the two shapes, so the only
+// safe answer is to refuse. Shared by the EVM, Tron and Solana lanes; XRPL
+// sweeps one standard and reads the account reserve in the same call, so it
+// keeps its own.
+func observeItemForStandard(
+	ctx context.Context,
+	timeout time.Duration,
+	candidate sweepReservationCandidate,
+	subject string,
+	tokenStandard models.AssetStandard,
+	observeNative, observeToken func(context.Context, uuid.UUID) (uuid.UUID, error),
+) (uuid.UUID, error) {
+	observationContext, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	switch candidate.Standard {
+	case models.AssetStandardNative:
+		return observeNative(observationContext, candidate.ItemID)
+	case tokenStandard:
+		return observeToken(observationContext, candidate.ItemID)
+	}
+	return uuid.Nil, fmt.Errorf(
+		"%w: %s carries the unsupported standard %q",
+		ErrPolicyDrift, subject, candidate.Standard,
+	)
+}
+
+// observedItemID rejects a persisted observation that carries no id: the node
+// answered, but no evidence was written, and a plan built on that would stand
+// on nothing.
+func observedItemID(id uuid.UUID, err error, absent error) (uuid.UUID, error) {
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if id == uuid.Nil {
+		return uuid.Nil, absent
+	}
+	return id, nil
+}
+
 func (w *SweepWorker) observeForStandard(
 	ctx context.Context,
 	network SweepWorkerNetwork,
 	candidate sweepReservationCandidate,
 ) (uuid.UUID, error) {
-	observationContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
-	defer cancel()
-
-	if candidate.Standard == models.AssetStandardNative {
-		observation, _, err := w.planning.ObserveNativeBalance(
-			observationContext, candidate.ItemID, network.views.NativeObservation,
-		)
-		if err != nil {
-			return uuid.Nil, err
-		}
-		if observation.ID == uuid.Nil {
-			return uuid.Nil, ErrNativeObservationNode
-		}
-		return observation.ID, nil
-	}
-	if candidate.Standard != models.AssetStandardEVMERC20 {
-		// The selector filters to these two, so an asset changed standard under a
-		// running session; every downstream path assumes one of the two shapes.
-		return uuid.Nil, fmt.Errorf(
-			"%w: an EVM sweep item carries the unsupported standard %q",
-			ErrPolicyDrift, candidate.Standard,
-		)
-	}
-	observation, _, err := w.planning.ObserveERC20Balances(
-		observationContext, candidate.ItemID, network.views.ERC20Observation,
+	return observeItemForStandard(ctx, w.observationTimeout, candidate,
+		"an EVM sweep item", models.AssetStandardEVMERC20,
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.planning.ObserveNativeBalance(
+				ctx, itemID, network.views.NativeObservation,
+			)
+			return observedItemID(observation.ID, err, ErrNativeObservationNode)
+		},
+		func(ctx context.Context, itemID uuid.UUID) (uuid.UUID, error) {
+			observation, _, err := w.planning.ObserveERC20Balances(
+				ctx, itemID, network.views.ERC20Observation,
+			)
+			return observedItemID(observation.ID, err, ErrERC20ObservationNode)
+		},
 	)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if observation.ID == uuid.Nil {
-		return uuid.Nil, ErrERC20ObservationNode
-	}
-	return observation.ID, nil
 }

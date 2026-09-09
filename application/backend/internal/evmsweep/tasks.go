@@ -131,8 +131,9 @@ func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 // LaneTaskConfig is the slice of a chain's task config the shared loops need:
 // the durations the two node-touching timeouts derive from, and the poll
 // interval every loop paces itself from (tasks.Pace). It is not named
-// WorkerConfig because this package has four WorkerConfig() methods returning
-// four chain-specific types.
+// WorkerConfig because that name is taken: this package has four
+// WorkerConfig() methods, three of which now return WorkerConfig itself and
+// EVM's the differently shaped SweepWorkerConfig.
 type LaneTaskConfig struct {
 	LeaseDuration    time.Duration
 	NodeTimeout      time.Duration

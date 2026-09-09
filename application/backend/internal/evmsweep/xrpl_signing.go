@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"fiatless/internal/xrploutbound"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -54,12 +52,6 @@ type XRPLSigningInput struct {
 
 // xrplSignedAttemptEvidence is what the caller must carry into
 // PreparedSweepAttempt; both fields are required by validInitialBroadcastAttempt.
-type xrplSignedAttemptEvidence struct {
-	SignedAt               time.Time
-	NonceStateID           uuid.UUID
-	AllocationFencingToken int64
-}
-
 // persistXRPLSignedAttempt writes every durable row one signature produces,
 // in the order the schema requires (the same as the other families, since
 // later guards read earlier rows): evm_account_nonce_states FOR UPDATE (the
@@ -76,84 +68,34 @@ func persistXRPLSignedAttempt(
 	lease PreparationLease,
 	execution preparationExecutionRow,
 	input XRPLSigningInput,
-) (xrplSignedAttemptEvidence, error) {
+) (referenceSignedAttemptEvidence, error) {
 	if err := validXRPLSigningInput(input, execution); err != nil {
-		return xrplSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-
-	// XRPL has no pending nonce; ck_evm_account_nonce_states_next and _observed
-	// still need a number, and zero is the only one that cannot be mistaken for
-	// a real cursor. GREATEST() in the upsert leaves any existing value alone.
-	observation := PendingNonceObservation{
-		PendingNonce:  0,
-		BlockchainID:  execution.BlockchainID,
-		SourceAddress: execution.SourceAddress,
-		ProviderID:    input.ProviderID,
-	}
-
-	nonceStateID, err := upsertPreparationNonceState(tx, execution, observation)
-	if err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	nonce, allocationFence, err := insertPreparationNonceAllocation(
-		tx, ids, lease, execution, nonceStateID, observation,
-	)
-	if err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	// A nonce here means the trigger saw an EVM-shaped address: the allocation
-	// and this signature disagree about their chain.
-	if nonce != nil {
-		return xrplSignedAttemptEvidence{}, fmt.Errorf(
-			"%w: an XRPL sweep allocation was assigned nonce %d",
-			ErrExecutionConflict, *nonce,
-		)
-	}
-	if allocationFence <= 0 {
-		return xrplSignedAttemptEvidence{}, ErrExecutionConflict
-	}
-
-	// Database clock: the intent and the sidecar carry CHECKs tying their
-	// timestamps to created_at, which defaults to the database's clock.
-	signedAt, err := loadPlanningDatabaseTime(tx)
-	if err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-
 	identity, err := marshalXRPLProtocolIdentity(input.Signed)
 	if err != nil {
-		return xrplSignedAttemptEvidence{}, err
+		return referenceSignedAttemptEvidence{}, err
 	}
-	digest := input.Signed.sha256Digest()
-	if err := insertPreparationSignedIntent(tx, ids, lease, signedIntentRow{
-		Protocol:         XRPLProfile.Namespace,
-		Serializer:       xrplSweepSerializer,
-		ProtocolIdentity: identity,
-		TxHash:           input.Signed.TxHash,
-		WireBytes:        input.Signed.WireBytes,
-		SHA256:           digest,
-		KeyReference:     input.KeyReference,
-		KeyVersion:       input.KeyVersion,
-		SignedAt:         signedAt,
-	}); err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	if err := insertXRPLSweepIntentSidecar(tx, ids, lease, input.Signed); err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	if err := markPreparationNonceSigned(tx, ids, lease, signedAt); err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	if err := insertPreparationBroadcastAttempt(
-		tx, ids, lease, observation, signedAt,
-	); err != nil {
-		return xrplSignedAttemptEvidence{}, err
-	}
-	return xrplSignedAttemptEvidence{
-		SignedAt:               signedAt,
-		NonceStateID:           nonceStateID,
-		AllocationFencingToken: allocationFence,
-	}, nil
+	return persistReferenceSignedAttempt(tx, ids, lease, execution,
+		referenceSignedAttempt{
+			family:     "an XRPL",
+			providerID: input.ProviderID,
+			intent: signedIntentRow{
+				Protocol:         XRPLProfile.Namespace,
+				Serializer:       xrplSweepSerializer,
+				ProtocolIdentity: identity,
+				// Fields, not methods: XRPLSignedSweep is a value the signer
+				// hands back whole, not a wrapper over an encoder.
+				TxHash:       input.Signed.TxHash,
+				WireBytes:    input.Signed.WireBytes,
+				SHA256:       input.Signed.sha256Digest(),
+				KeyReference: input.KeyReference,
+				KeyVersion:   input.KeyVersion,
+			},
+			sidecar: func(tx *gorm.DB) error {
+				return insertXRPLSweepIntentSidecar(tx, ids, lease, input.Signed)
+			},
+		})
 }
 
 // insertXRPLSweepIntentSidecar writes the typed protocol record a no-send
@@ -175,13 +117,9 @@ func insertXRPLSweepIntentSidecar(
 		signed.SourceAddress, int64(signed.AccountSequence),
 		int64(signed.SignedAtLedger), int64(signed.LastLedgerSequence),
 		signed.FeeDrops, signed.TxHash)
-	if result.Error != nil {
-		return fmt.Errorf("insert XRPL sweep intent sidecar: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrExecutionConflict
-	}
-	return nil
+	return requireOneRow(
+		result, "insert XRPL sweep intent sidecar", ErrExecutionConflict,
+	)
 }
 
 // marshalXRPLProtocolIdentity renders the identity document

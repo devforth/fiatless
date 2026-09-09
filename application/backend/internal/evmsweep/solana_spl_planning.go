@@ -41,98 +41,26 @@ func (s *Store) PlanSolanaSPLLegs(
 	observationID uuid.UUID,
 	network SolanaPlanningNetwork,
 ) (models.EVMSweepERC20Plan, []models.EVMSweepERC20PlanLeg, bool, error) {
-	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
-		observationID == uuid.Nil || !validSolanaReservationNetwork(network) {
-		return models.EVMSweepERC20Plan{}, nil, false,
-			errors.New("invalid Solana SPL leg planning request")
-	}
-
-	var claim erc20PlanClaim
-	var existing *erc20PlanEvidence
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		prepared, persisted, err := s.prepareERC20Plan(tx, itemID, observationID, false)
-		if err != nil {
-			return err
-		}
-		claim, existing = prepared, persisted
-		return nil
-	})
-	if err != nil {
-		return models.EVMSweepERC20Plan{}, nil, false, err
-	}
-	if claim.Session.BlockchainID != network.blockchainID ||
-		claim.Item.Namespace != SolanaProfile.Namespace || claim.Item.ChainID != 0 {
-		return models.EVMSweepERC20Plan{}, nil, false, ErrSolanaSPLPlanNode
-	}
-
-	if existing != nil {
-		if err := erc20PlanQuoteFreshness(*existing, claim); err != nil {
-			return models.EVMSweepERC20Plan{}, nil, false, err
-		}
-		if !validSolanaSPLPlan(*existing, claim, network) {
-			return models.EVMSweepERC20Plan{}, nil, false, ErrERC20PlanConflict
-		}
-		return existing.plan, cloneERC20PlanLegs(existing.legs), true, nil
-	}
-
-	proposed, err := buildERC20PlanWithoutFees(claim)
-	if err != nil {
-		return models.EVMSweepERC20Plan{}, nil, false, err
-	}
-	if proposed.plan.Outcome == models.EVMSweepERC20PlanOutcomeTransfer {
-		proposed, err = priceSolanaSPLPlan(
-			ctx, s.db.WithContext(ctx), claim, proposed, network,
-		)
-		if err != nil {
-			return models.EVMSweepERC20Plan{}, nil, false, err
-		}
-	}
-
-	var evidence erc20PlanEvidence
-	var replayed bool
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		revalidated, persisted, err := s.prepareERC20Plan(tx, itemID, observationID, true)
-		if err != nil {
-			return err
-		}
-		if persisted != nil {
-			if err := erc20PlanQuoteFreshness(*persisted, revalidated); err != nil {
-				return err
-			}
-			if !validSolanaSPLPlan(*persisted, revalidated, network) {
-				return ErrERC20PlanConflict
-			}
-			evidence, replayed = *persisted, true
-			return nil
-		}
-		if !sameERC20PlanClaim(claim, revalidated) {
-			return ErrERC20PlanStale
-		}
-		if proposed.plan.FeeQuoteStartedAt != nil {
-			if err := validatePendingQuoteFreshness(
-				revalidated.Freshness, *proposed.plan.FeeQuoteStartedAt,
-			); err != nil {
-				return err
-			}
-		}
-		generation, err := nextERC20PlanGeneration(
-			tx, revalidated.Item.ItemID, revalidated.Observation,
-		)
-		if err != nil {
-			return err
-		}
-		proposed.plan.PlanGeneration = generation
-		written, wasReplay, err := persistERC20Plan(tx, revalidated, proposed)
-		if err != nil {
-			return err
-		}
-		evidence, replayed = written, wasReplay
-		return nil
-	})
-	if err != nil {
-		return models.EVMSweepERC20Plan{}, nil, false, err
-	}
-	return evidence.plan, cloneERC20PlanLegs(evidence.legs), replayed, nil
+	return planReferenceTokenLegs(s, ctx, itemID, observationID,
+		referenceTokenLegPlanner{
+			blockchainID: network.blockchainID,
+			profile:      SolanaProfile,
+			nodeErr:      ErrSolanaSPLPlanNode,
+			badRequest:   "invalid Solana SPL leg planning request",
+			validNetwork: func() bool {
+				return validSolanaReservationNetwork(network)
+			},
+			price: func(
+				ctx context.Context, claim erc20PlanClaim, proposed erc20PlanEvidence,
+			) (erc20PlanEvidence, error) {
+				return priceSolanaSPLPlan(
+					ctx, s.db.WithContext(ctx), claim, proposed, network,
+				)
+			},
+			validate: func(evidence erc20PlanEvidence, claim erc20PlanClaim) bool {
+				return validSolanaSPLPlan(evidence, claim, network)
+			},
+		})
 }
 
 // priceSolanaSPLPlan quotes the single leg and the rent its transaction may owe.
@@ -236,25 +164,7 @@ func validSolanaSPLPlan(
 	wantOutcome, wantAmount := calculateERC20Plan(
 		claim.TokenCeiling, claim.MinimumAtomic, claim.RetainAtomic,
 	)
-	if plan.ID != erc20PlanID(claim.Item.ItemID, claim.Observation.ID) ||
-		plan.EVMSweepItemID != claim.Item.ItemID ||
-		plan.ERC20BalanceObservationID != claim.Observation.ID ||
-		plan.PlanGeneration <= 0 ||
-		plan.BlockchainID != claim.Session.BlockchainID ||
-		plan.TokenChainAssetID != claim.Item.TokenChainAssetID ||
-		plan.NativeChainAssetID != claim.Item.NativeChainAssetID ||
-		plan.TokenContractAddress != claim.Item.TokenContractAddress ||
-		plan.SourceAddress != claim.Item.SourceAddress ||
-		plan.TreasuryAddress != claim.Session.TreasuryAddress ||
-		// No EIP-155 fence, in both directions.
-		!sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) ||
-		plan.SweepPolicyDigest != claim.Session.SweepPolicyDigest ||
-		plan.TokenBalanceCeilingAtomic.Cmp(exactAtomic(claim.TokenCeiling)) != 0 ||
-		plan.NativeBalanceCeilingAtomic.Cmp(exactAtomic(claim.NativeCeiling)) != 0 ||
-		plan.MinimumSweepAmountAtomic.Cmp(exactAtomic(claim.MinimumAtomic)) != 0 ||
-		plan.RetainAmountAtomic.Cmp(exactAtomic(claim.RetainAtomic)) != 0 ||
-		plan.TokenAmountAtomic.Cmp(exactAtomic(wantAmount)) != 0 ||
-		plan.Outcome != wantOutcome {
+	if !sameERC20PlanIdentity(plan, claim, wantOutcome, wantAmount) {
 		return false
 	}
 	if wantOutcome != models.EVMSweepERC20PlanOutcomeTransfer {

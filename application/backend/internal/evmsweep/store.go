@@ -35,6 +35,20 @@ func NewStore(db *gorm.DB, policies PolicySet) (*Store, error) {
 	return &Store{db: db, policies: policies}, nil
 }
 
+// requireOneRow reports the outcome of a guarded single-row write: a driver
+// error is wrapped with what the statement was doing, and any row count other
+// than one means the WHERE clause no longer matched — someone else moved the
+// row first — which is the caller's conflict sentinel, never a bare error.
+func requireOneRow(result *gorm.DB, doing string, conflict error) error {
+	if result.Error != nil {
+		return fmt.Errorf("%s: %w", doing, result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return conflict
+	}
+	return nil
+}
+
 // QueueSession validates mutable chain policy and pins its database-owned
 // revision, signer treasury, and cutoff in one transaction. Replaying the same
 // project-scoped request token returns the original command.
@@ -519,13 +533,7 @@ func failPlanningSession(tx *gorm.DB, sessionID uuid.UUID, failureCode string) e
 		  FROM db_time
 		 WHERE session.id = ? AND session.status IN ('queued','planning')
 	`, failureCode, sessionID)
-	if result.Error != nil {
-		return fmt.Errorf("fail EVM sweep planning session: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrLeaseLost
-	}
-	return nil
+	return requireOneRow(result, "fail EVM sweep planning session", ErrLeaseLost)
 }
 
 type planningSessionRow struct {
@@ -685,11 +693,10 @@ func (s *Store) AdvancePlanningPage(
 			Where("id = ? AND status = 'planning' AND lease_owner = ? AND lease_fencing_token = ? AND lease_expires_at > clock_timestamp()",
 				lease.SessionID, lease.Owner, lease.FencingToken).
 			Updates(updates)
-		if result.Error != nil {
-			return fmt.Errorf("advance EVM sweep planning cursor: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrLeaseLost
+		if err := requireOneRow(
+			result, "advance EVM sweep planning cursor", ErrLeaseLost,
+		); err != nil {
+			return err
 		}
 		page.Cursor, page.Completed = nextCursor, completed
 		return nil

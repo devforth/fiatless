@@ -71,11 +71,10 @@ func TerminaliseExhaustedPreparation(
 			 WHERE id = ? AND blockchain_id = ? AND status = 'signing'
 		`, exhaustedPreparationAttentionCode,
 			candidate.ExecutionID, candidate.BlockchainID)
-		if result.Error != nil {
-			return fmt.Errorf("fail the exhausted-preparation execution: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
+		if err := requireOneRow(
+			result, "fail the exhausted-preparation execution", ErrExecutionConflict,
+		); err != nil {
+			return err
 		}
 
 		// 2. The item. Legal only now, and only with this reason code.
@@ -85,11 +84,10 @@ func TerminaliseExhaustedPreparation(
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND blockchain_id = ? AND status = 'reserved'
 		`, exhaustedPreparationSkipReason, candidate.ItemID, candidate.BlockchainID)
-		if result.Error != nil {
-			return fmt.Errorf("skip the exhausted-preparation item: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
+		if err := requireOneRow(
+			result, "skip the exhausted-preparation item", ErrExecutionConflict,
+		); err != nil {
+			return err
 		}
 
 		// 3. The hold: the money comes back, traceable by the reason code.
@@ -103,13 +101,9 @@ func TerminaliseExhaustedPreparation(
 			 WHERE id = ? AND evm_sweep_item_id = ? AND status = 'active'
 		`, exhaustedPreparationReleaseReason, owner,
 			candidate.FeeReservationID, candidate.ItemID)
-		if result.Error != nil {
-			return fmt.Errorf("release the exhausted-preparation fee hold: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrExecutionConflict
-		}
-		return nil
+		return requireOneRow(
+			result, "release the exhausted-preparation fee hold", ErrExecutionConflict,
+		)
 	})
 	if err != nil {
 		return uuid.Nil, normalizeExecutionError(err)

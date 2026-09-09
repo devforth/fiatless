@@ -21,7 +21,7 @@ func (s *Store) ReserveLatestSolanaNativePlan(
 	network SolanaPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
 	return reserveLatestNativePlan[nativePlanClaim](
-		s, ctx, request, network.blockchainID, SolanaProfile,
+		s, ctx, request, network.blockchainID, 0, SolanaProfile,
 		func() bool { return validSolanaReservationNetwork(network) },
 		func(
 			ctx context.Context, itemID, observationID uuid.UUID,
@@ -44,7 +44,7 @@ func (s *Store) ReserveLatestSolanaSPLPlan(
 	network SolanaPlanningNetwork,
 ) (EVMSweepFeeReservation, bool, error) {
 	return reserveLatestERC20Plan(
-		s, ctx, request, network.blockchainID, SolanaProfile,
+		s, ctx, request, network.blockchainID, 0, SolanaProfile,
 		func() bool { return validSolanaReservationNetwork(network) },
 		func(
 			ctx context.Context, itemID, observationID uuid.UUID,
