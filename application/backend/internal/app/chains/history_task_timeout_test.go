@@ -28,7 +28,7 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 		if err := chain.Provision(t.Context()); err != nil {
 			t.Fatalf("provision testnet Bitcoin: %v", err)
 		}
-		requireDerivedTaskTimeout(t, chain.historyTask().Timeout, floor)
+		requireDerivedTaskTimeout(t, historyTaskTimeoutOf(t, chain), floor)
 	})
 
 	t.Run("solana", func(t *testing.T) {
@@ -53,11 +53,10 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 	})
 
 	// EVM and Tron were missing while this test was already called
-	// "EveryFamily" — three of five. Every family but Bitcoin now exposes its
-	// history loop through the runtime bundle rather than a chain field, which
-	// is why they were easy to overlook: there is no historyTask() method to
-	// notice the absence of. historyTaskTimeoutOf reads the published schedule,
-	// so it works either way.
+	// "EveryFamily" — three of five. Every family composes its history loop
+	// inside the runtime bundle now, so there is no historyTask() method whose
+	// absence would be noticed; historyTaskTimeoutOf reads the published
+	// schedule instead, which is what the scheduler receives.
 	t.Run("evm", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)
@@ -92,8 +91,8 @@ func requireDerivedTaskTimeout(t *testing.T, timeout, floor time.Duration) {
 // historyTaskTimeoutOf reads the timeout from the COMPOSED task list rather than
 // from a chain field.
 //
-// EVM and Tron build their history loop inside the runtime bundle with a private
-// timeout, so there is no historyTask() to read — which is why both were missing
+// Every family builds its history loop inside the runtime bundle with a private
+// timeout, so there is no historyTask() to read — which is why two were missing
 // from a test already named "EveryFamily". Going through Tasks() is also the
 // better assertion: it is the value the scheduler actually receives, so a
 // timeout correct on the chain struct but lost on the way to registration would

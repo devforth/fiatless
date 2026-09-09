@@ -31,7 +31,7 @@ func TestBitcoinProvisionComposesTheHistoryLane(t *testing.T) {
 	if err := chain.Provision(context.Background()); err != nil {
 		t.Fatalf("testnet Bitcoin failed to provision: %v", err)
 	}
-	if chain.historyWorker == nil || chain.historyHook == nil {
+	if chain.bundle.HistoryTask() == nil || chain.bundle.ActivationHook() == nil {
 		t.Fatal("Provision composed no history lane; every deposit wallet would stay " +
 			"at history_sync_status='pending' and never be consolidated")
 	}
@@ -67,7 +67,7 @@ func TestBitcoinWithoutACanonicalRuntimeIsRefusedAndHasNoHistoryLane(t *testing.
 	if !strings.Contains(err.Error(), "BITCOIN_CANONICAL_ENABLED") {
 		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
-	if chain.historyWorker != nil || chain.ActivationHook() != nil {
+	if chain.bundle != nil || chain.ActivationHook() != nil {
 		t.Fatal("a chain with no canonical runtime composed a history lane; its jobs " +
 			"would freeze a boundary no scanner owns")
 	}

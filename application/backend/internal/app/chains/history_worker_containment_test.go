@@ -170,16 +170,32 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				if err != nil {
 					t.Fatalf("compose the Bitcoin node client: %v", err)
 				}
+				runtimeConfig := bitcoinruntime.Config{
+					HistoryMaximumAttempts: 10, History: history,
+				}
 				chain := &bitcoinChain{
 					cfg: bitcoinConfig{
 						Mode: config.ModeTestnet, HistoryIndexURL: "http://127.0.0.1:1",
-						HistoryIndexRPS:        2,
-						HistoryMaximumAttempts: 10, History: history,
+						HistoryIndexRPS: 2, Canonical: runtimeConfig,
 					},
 					deps: Deps{DB: db},
 				}
-				err = chain.composeHistory(context.Background(), networkID, node)
-				return err, chain.historyWorker, chain.historyHook
+				discovery, err := chain.historyDiscovery()
+				if err != nil {
+					t.Fatalf("compose the Bitcoin history discovery: %v", err)
+				}
+				blocks, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{})
+				if err != nil {
+					t.Fatalf("compose the Bitcoin history block source: %v", err)
+				}
+				assets, err := bitcoinruntime.LoadAssets(
+					context.Background(), db, blocks, bitcoinruntime.Network{
+						BlockchainID: networkID, HistoryDiscovery: discovery,
+					}, runtimeConfig)
+				if err != nil || assets.History == nil {
+					return err, nil, nil
+				}
+				return nil, assets.History.Worker, assets.History.Activation
 			},
 		},
 	}
@@ -248,7 +264,7 @@ func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 	loaded["xrpl"] = &xrpl.Canonical.History.Enabled
 	loaded["tron"] = &tron.Canonical.History.Enabled
 	loaded["evm"] = &evm.CanonicalRuntime.History.Enabled
-	loaded["bitcoin"] = &bitcoin.History.Enabled
+	loaded["bitcoin"] = &bitcoin.Canonical.History.Enabled
 	for name, enabled := range loaded {
 		if *enabled {
 			t.Fatalf("%s ignored HISTORY_BACKFILL_WORKER_ENABLED=false", name)

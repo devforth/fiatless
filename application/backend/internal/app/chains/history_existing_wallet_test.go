@@ -890,7 +890,7 @@ func composedBitcoinHistoryCounting(
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
 	chain := provisionedBitcoinChainCounting(t, db, claimed)
-	task := chain.historyTask()
+	task := chain.bundle.HistoryTask()
 	if task == nil {
 		t.Fatal("the composed Bitcoin lane produced no history task")
 	}

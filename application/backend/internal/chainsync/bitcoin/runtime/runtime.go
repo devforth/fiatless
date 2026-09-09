@@ -12,8 +12,12 @@ import (
 
 	"fiatless/internal/chainsync/bitcoin"
 	"fiatless/internal/chainsync/bitcoin/runtimeassets"
+	"fiatless/internal/chainsync/canonical"
+	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/historybackfill"
+	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -56,6 +60,12 @@ type Config struct {
 	// confirmed coin is already in the spendable set, possibly reserved, signed
 	// or spent, which no rewind can undo.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
+
+	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
+	// past it the wallet is marked failed and never becomes sweepable, and on
+	// Bitcoin an unswept coin is never spendable by any withdrawal.
+	HistoryMaximumAttempts int `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
+	History                historybackfill.Config
 }
 
 // shared fixes the schedule around a ten-minute block target; a verbosity-3
@@ -72,12 +82,30 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-type (
-	// Network is the single Bitcoin network this runtime serves. Bitcoin has
-	// exactly one asset, which the seeder provisions.
-	Network = chainruntime.Network
-	Bundle  = chainruntime.Bundle[bitcoin.Observation]
-)
+// Network is the single Bitcoin network this runtime serves. Bitcoin has
+// exactly one asset, which the seeder provisions.
+type Network struct {
+	BlockchainID uuid.UUID
+	Reference    string
+
+	// Signer is the custody identity recorded immutably in
+	// chain_signer_bindings; nil means deposit-only.
+	Signer *provisioning.SignerBinding
+	// SweepEnabled makes the native asset eligible for consolidation.
+	SweepEnabled bool
+
+	// HistoryDiscovery answers "which blocks touched this address" — Core has
+	// no address index, so it is an Esplora instance. Their contents are read
+	// through this runtime's own node source and decoder, so the index cannot
+	// describe a satoshi that reaches the ledger. A nil discovery composes no
+	// history lane, and on Bitcoin that means no coin is ever swept into the
+	// treasury and no withdrawal can be paid.
+	HistoryDiscovery historybitcoin.Discovery
+}
+
+// Bundle is immutable after construction except for what an allowlist
+// adoption swaps: the scanner's decoder and the history lane.
+type Bundle = chainruntime.Bundle[bitcoin.Observation]
 
 var (
 	ErrDisabled = chainruntime.ErrDisabled
@@ -108,10 +136,13 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		Source:         source,
 		VerifyIdentity: core.verifyGenesis,
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[bitcoin.Observation], error) {
-			return loadAssets(ctx, db, network.BlockchainID)
+			return LoadAssets(ctx, db, source, network, config)
 		},
 		Preflight: core.preflightPrevouts,
-	}, network, config.shared())
+	}, chainruntime.Network{
+		BlockchainID: network.BlockchainID, Reference: network.Reference,
+		Signer: network.Signer, SweepEnabled: network.SweepEnabled,
+	}, config.shared())
 	if err != nil {
 		return nil, err
 	}
@@ -123,11 +154,16 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	return bundle, nil
 }
 
-func loadAssets(
-	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID,
+// LoadAssets builds the decoder pinned to the activated allowlist revision and
+// the history lane against that same decoder. The bundle runs it at Provision
+// and again at every allowlist adoption; Bitcoin admits no tokens, so what this
+// keeps in step is the ONE decoder every lane attributes blocks with.
+func LoadAssets(
+	ctx context.Context, db *gorm.DB, blocks historybitcoin.BlockSource,
+	network Network, config Config,
 ) (chainruntime.Assets[bitcoin.Observation], error) {
 	var none chainruntime.Assets[bitcoin.Observation]
-	snapshot, err := runtimeassets.Load(ctx, db, blockchainID)
+	snapshot, err := runtimeassets.Load(ctx, db, network.BlockchainID)
 	if err != nil {
 		return none, fmt.Errorf("load canonical Bitcoin assets: %w", err)
 	}
@@ -135,7 +171,38 @@ func loadAssets(
 	if err != nil {
 		return none, fmt.Errorf("compose canonical Bitcoin decoder: %w", err)
 	}
-	return chainruntime.Assets[bitcoin.Observation]{Revision: snapshot.Revision, Decoder: decoder}, nil
+	history, err := composeHistory(db, blocks, decoder, network, config)
+	if err != nil {
+		return none, err
+	}
+	return chainruntime.Assets[bitcoin.Observation]{
+		Revision: snapshot.Revision, Decoder: decoder, History: history,
+	}, nil
+}
+
+// composeHistory builds the bounded history lane; a nil discovery composes
+// nothing. Bitcoin's page writer also tells the UTXO lane it owes outpoints
+// below its monotonic cursor, in the same transaction.
+func composeHistory(
+	db *gorm.DB, blocks historybitcoin.BlockSource, decoder *bitcoin.Decoder,
+	network Network, config Config,
+) (*chainruntime.History, error) {
+	if network.HistoryDiscovery == nil {
+		return nil, nil
+	}
+	adapter, err := historybitcoin.NewAdapter(
+		network.BlockchainID, network.HistoryDiscovery, blocks, decoder)
+	if err != nil {
+		return nil, fmt.Errorf("compose Bitcoin history adapter: %w", err)
+	}
+	return chainruntime.ComposeHistory(db, "Bitcoin", network.BlockchainID, chainruntime.HistoryLane{
+		Adapter: adapter,
+		Plan: historybitcoin.ActivationPlan(
+			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
+			config.HistoryMaximumAttempts),
+		Config:     config.History,
+		PageWriter: func(w *canonical.Writer) (historybackfill.PageWriter, error) { return historybitcoin.NewPageWriter(w) },
+	})
 }
 
 // node answers the two startup questions the scanner's Source cannot.

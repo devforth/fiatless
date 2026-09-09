@@ -205,7 +205,7 @@ func composedBitcoinChain(t *testing.T, db *gorm.DB) composedChain {
 		networkID:  constants.GetBitcoinBlockchainID(models.BitcoinSignet),
 		hook:       chain.ActivationHook(),
 		allocators: allocators,
-		history:    chain.historyTask().Do,
+		history:    chain.bundle.HistoryTask().Do,
 	}
 }
 
