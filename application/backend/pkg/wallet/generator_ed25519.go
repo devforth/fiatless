@@ -34,9 +34,15 @@ func (g *SLIP10Ed25519KeyGenerator) CreateEd25519PrivateKey(coinType uint32, acc
 	if err != nil {
 		return nil, err
 	}
+	// The coin type is honoured rather than assumed. This derived Solana's
+	// regardless of what it was asked for, while GetDerivationPath below
+	// formats whatever it is handed, so a non-Solana caller would have recorded
+	// a path describing a key it never derived. Only Solana calls this, and
+	// utils.SolanaCoinTypeHardened() is HardenedIndex(SolanaCoinType), so the
+	// key it derives is unchanged.
 	node, err := master.DerivePath(
 		utils.SolanaPurpose(),
-		utils.SolanaCoinTypeHardened(),
+		utils.HardenedIndex(coinType),
 		utils.SolanaAccount(account),
 		utils.SolanaChange(chain),
 		utils.SolanaAddressIndex(addressIndex),

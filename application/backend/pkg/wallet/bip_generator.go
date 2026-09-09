@@ -61,6 +61,12 @@ func (g *bipKeyGenerator) CreatePrivateKey(coinType uint32, account uint32, chai
 	return utils.NewECDSAKeyFromBip32Key(bip32Key)
 }
 
+// GetDerivationPath is the string form of exactly what CreateBIP32Key derives,
+// change segment included. It used to hardcode /0/ there while the derivation
+// passed `chain` through, so any caller using a non-zero change would have
+// recorded a path describing a different key -- permanently, because
+// chain_signer_bindings rows are immutable. Every caller passes 0 today, so
+// the strings are unchanged; the argument is now honoured rather than ignored.
 func (g *bipKeyGenerator) GetDerivationPath(coinType uint32, account uint32, chain uint32, addressIndex uint32) string {
-	return fmt.Sprintf("m/%d'/%d'/%d'/0/%d", g.pathNumber, coinType, account, addressIndex)
+	return fmt.Sprintf("m/%d'/%d'/%d'/%d/%d", g.pathNumber, coinType, account, chain, addressIndex)
 }

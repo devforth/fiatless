@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"fiatless/pkg/utils"
+
+	"github.com/tyler-smith/go-bip39"
 )
 
 // TestGetDerivationPathSpelling pins the exact path string every chain records.
@@ -105,4 +107,84 @@ func TestGetDerivationPathSpelling(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheRecordedPathDescribesTheDerivedKey is the invariant behind the
+// spellings above: GetDerivationPath is a description of what the generator
+// actually derives, and the description is written into an immutable
+// chain_signer_bindings row. Two segments used to be ignored on one side and
+// honoured on the other — the BIP generator formatted /0/ for the change while
+// deriving with the caller's, and the ed25519 generator formatted the caller's
+// coin type while always deriving Solana's — so a caller straying from the
+// zero-change, Solana-only path this deployment happens to use would have
+// recorded a path for a key it never derived.
+//
+// The test says it structurally: change an argument, and BOTH the path and the
+// key must move. A segment honoured on one side only fails here.
+func TestTheRecordedPathDescribesTheDerivedKey(t *testing.T) {
+	const (
+		mnemonic   = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+		passphrase = ""
+	)
+
+	t.Run("bip44 change segment", func(t *testing.T) {
+		generator := NewBIP44KeyGenerator(mnemonic, passphrase)
+		firstPath := generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 7)
+		secondPath := generator.GetDerivationPath(utils.EthereumCoinType, 0, 1, 7)
+		if firstPath == secondPath {
+			t.Fatalf("change 0 and change 1 share the path %q while deriving different keys",
+				firstPath)
+		}
+		first, err := generator.CreatePrivateKey(utils.EthereumCoinType, 0, 0, 7)
+		if err != nil {
+			t.Fatalf("derive the change-0 key: %v", err)
+		}
+		second, err := generator.CreatePrivateKey(utils.EthereumCoinType, 0, 1, 7)
+		if err != nil {
+			t.Fatalf("derive the change-1 key: %v", err)
+		}
+		if first.D.Cmp(second.D) == 0 {
+			t.Fatal("change 0 and change 1 derived the same key, so this test cannot " +
+				"tell whether the path describes it")
+		}
+		// And the spelling every existing row holds is untouched.
+		if want := "m/44'/60'/0'/0/7"; firstPath != want {
+			t.Fatalf("change-0 path = %q, want %q — every recorded EVM binding holds that string",
+				firstPath, want)
+		}
+	})
+
+	t.Run("ed25519 coin type", func(t *testing.T) {
+		generator := NewSLIP10Ed25519KeyGenerator(mnemonic, passphrase)
+		solana, err := generator.CreateEd25519PrivateKey(utils.SolanaCoinType, 0, 0, 3)
+		if err != nil {
+			t.Fatalf("derive the Solana key: %v", err)
+		}
+		other, err := generator.CreateEd25519PrivateKey(utils.XRPLCoinType, 0, 0, 3)
+		if err != nil {
+			t.Fatalf("derive the other-coin key: %v", err)
+		}
+		if solana.Equal(other) {
+			t.Fatal("two coin types derived one key while their paths differ; the " +
+				"recorded path would describe a key that was never derived")
+		}
+		// Solana's own key is what it always was: the hardcoded segment this
+		// replaced is HardenedIndex(SolanaCoinType) by definition.
+		seed := bip39.NewSeed(mnemonic, passphrase)
+		master, err := utils.NewSlip10Master(seed)
+		if err != nil {
+			t.Fatalf("build the SLIP-10 master: %v", err)
+		}
+		node, err := master.DerivePath(
+			utils.SolanaPurpose(), utils.SolanaCoinTypeHardened(),
+			utils.SolanaAccount(0), utils.SolanaChange(0), utils.SolanaAddressIndex(3),
+		)
+		if err != nil {
+			t.Fatalf("derive the reference key: %v", err)
+		}
+		if !solana.Equal(node.PrivateKeyEd25519()) {
+			t.Fatal("the Solana key changed; every address this deployment owns is " +
+				"derived from it")
+		}
+	})
 }
