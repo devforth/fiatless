@@ -19,6 +19,7 @@ import (
 
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	chainsolana "fiatless/internal/chainsync/solana"
+	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/config"
@@ -27,6 +28,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
+	solana_client "fiatless/pkg/blockchains/solana/client"
 )
 
 // TestExistingWalletsAreEnrolledByTheComposedHistoryTask is the reachability
@@ -42,8 +44,8 @@ import (
 // way to tell it apart from a wallet whose history genuinely has not run yet.
 //
 // So this drives the REAL composed task closure. Nothing is injected: the lane
-// is built by the chain module's own composeHistory, the task comes from its own
-// historyTask, and the only stand-in is the node itself, which answers over HTTP.
+// is built by the runtime's own LoadAssets, the drain is the one HistoryTask
+// schedules, and the only stand-in is the node itself, which answers over HTTP.
 func TestExistingWalletsAreEnrolledByTheComposedHistoryTask(t *testing.T) {
 	for _, testCase := range []struct {
 		name string
@@ -344,7 +346,7 @@ func faultedSolanaHistory(t *testing.T, db *gorm.DB) (
 	// Attested, so the imported-wallet refusal passes and this test gets the
 	// failure it is actually about: the node's BLOCK store not reaching the range.
 	// The two are different questions and this one asserts the second.
-	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, true)
+	task, walletID, ledgerFloor := composedSolanaHistoryOnNode(t, db, true)
 	return task, walletID,
 		func() { ledgerFloor.Store(500_000_000) }, func() { ledgerFloor.Store(0) }
 }
@@ -496,7 +498,7 @@ func composedSolanaHistory(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID) {
 	t.Helper()
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, true)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, true)
 	return task, walletID
 }
 
@@ -504,12 +506,11 @@ func composedSolanaHistory(
 // test can make the RPC unable to serve the wallet's range and get the adapter's
 // real refusal rather than a hand-written failure row.
 //
-// mode is a parameter (rather than hardcoded testnet) so a test can compose the
-// SAME configuration under config.ModeMainnet and get the real mainnet-retention
-// containment in composeHistory instead of a hand-written stand-in for it — see
-// TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet.
+// The lane is composed where the runtime composes it, through LoadAssets, so
+// what this drives is what an allowlist adoption rebuilds — not a second
+// composition written for the test.
 func composedSolanaHistoryOnNode(
-	t *testing.T, db *gorm.DB, mode config.Mode, attestRetention bool,
+	t *testing.T, db *gorm.DB, attestRetention bool,
 ) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
 	t.Helper()
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
@@ -535,31 +536,45 @@ func composedSolanaHistoryOnNode(
 	}))
 	t.Cleanup(node.Close)
 
+	runtimeConfig := solanaruntime.Config{
+		HistoryMaximumAttempts: 5,
+		History:                historybackfill.DefaultConfig(),
+		// These wallets are IMPORTED — pre-cutover addresses this deployment
+		// never allocated — so they carry no activation floor and the adapter
+		// refuses to certify them from a provider's short page. The operator's
+		// retention attestation is the way through, and setting it here is what
+		// this fixture is asserting an operator would have done.
+		//
+		// TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation covers
+		// the other side: unset, the same wallet is refused.
+		HistoryAddressIndexRetentionAttested: attestRetention,
+	}
+	// The chain module still owns the sources — its own client, so the backfill
+	// and the live scanner cannot starve each other — and hands them to the
+	// runtime, which composes the lane against the decoder it just loaded.
 	chain := &solanaChain{
 		cfg: solanaConfig{
-			Mode: mode, NodeUrl: node.URL, RPS: 50,
-			HistoryMaximumAttempts: 5,
-			History:                historybackfill.DefaultConfig(),
-			// These wallets are IMPORTED — pre-cutover addresses this deployment
-			// never allocated — so they carry no activation floor and the adapter
-			// refuses to certify them from a provider's short page. The operator's
-			// retention attestation is the way through, and setting it here is what
-			// this fixture is asserting an operator would have done.
-			//
-			// TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation covers
-			// the other side: unset, the same wallet is refused.
-			HistoryAddressIndexRetentionAttested: attestRetention,
+			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50, Canonical: runtimeConfig,
 		},
 		deps: Deps{DB: db},
 	}
-	if err := chain.composeHistory(context.Background(), networkID); err != nil {
+	discovery, blocks, err := chain.historySources()
+	if err != nil {
+		t.Fatalf("compose the Solana history sources: %v", err)
+	}
+	assets, err := solanaruntime.LoadAssets(context.Background(), db, solanaruntime.Network{
+		BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks,
+	}, runtimeConfig)
+	if err != nil {
 		t.Fatalf("compose the Solana history lane: %v", err)
 	}
-	task := chain.historyTask()
-	if task == nil {
+	if assets.History == nil {
 		t.Fatal("the composed Solana history lane produced no task")
 	}
-	return task.Do, walletID, ledgerFloor
+	history := assets.History
+	return func(ctx context.Context) error {
+		return history.Drain(ctx, db, []uuid.UUID{networkID})
+	}, walletID, ledgerFloor
 }
 
 // composedXRPLHistory does the same for XRPL.
@@ -1088,7 +1103,7 @@ func composedTronHistoryClaiming(
 // assumption. Unset, the honest answer is the refusal below.
 func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db, config.ModeTestnet, false)
+	task, walletID, _ := composedSolanaHistoryOnNode(t, db, false)
 
 	ctx := context.Background()
 	var lastErr error
@@ -1135,13 +1150,26 @@ func TestAnImportedSolanaWalletIsRefusedWithoutARetentionAttestation(t *testing.
 // an imported wallet is ever certified there. On mainnet a wallet wrongly marked
 // complete becomes sweepable, because 'completed' is the status every sweep
 // query requires, while carrying deposits nothing ever enumerated: customer
-// money. So composeHistory refuses the attestation outright on mainnet, the same
-// way this module refuses SOLANA_SWEEP_ENABLED and SOLANA_OUTBOUND_ENABLED there.
+// money. So the runtime refuses the attestation outright when the network it
+// serves is mainnet-beta, the same way this module refuses SOLANA_SWEEP_ENABLED
+// and SOLANA_OUTBOUND_ENABLED there. The guard keys on the CAIP-2 reference
+// rather than the process mode: the reference is what says the coins are real.
 func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
-	mainnet := &solanaChain{cfg: solanaConfig{
-		Mode: config.ModeMainnet, HistoryAddressIndexRetentionAttested: true,
-	}}
-	err := mainnet.composeHistory(context.Background(), uuid.New())
+	db := testutil.NewPostgresDB(t)
+	// New refuses before it reads the node, so a client pointed at a closed port
+	// is enough to reach the guard — and proves the refusal needs no network.
+	compose := func(attested bool) error {
+		_, err := solanaruntime.New(db, solana_client.NewRPC("http://127.0.0.1:1", 50),
+			solanaruntime.Network{
+				BlockchainID: uuid.New(), Reference: solanaruntime.MainnetReference,
+			}, solanaruntime.Config{
+				Enabled: true, Owner: "solana-mainnet-attestation-test",
+				RequiredConfirmations: 1, MaxReorgDepth: 32,
+				HistoryAddressIndexRetentionAttested: attested,
+			})
+		return err
+	}
+	err := compose(true)
 	if err == nil {
 		t.Fatal("mainnet Solana history composed with the retention attestation set")
 	}
@@ -1155,12 +1183,12 @@ func TestSolanaHistoryRetentionAttestationIsRefusedOnMainnet(t *testing.T) {
 		}
 	}
 
-	// The unattested mainnet path is what makes this non-vacuous. Nothing else in
-	// composeHistory is mode-conditional, so with the SAME mode and a real
-	// database it must compose exactly as it does on testnet — not merely fail
-	// differently. A guard that fired on Mode alone, forgetting the attestation
-	// half, would strand every mainnet Solana deployment with no history lane at
-	// all, silently, because this lane has no on/off switch to reveal it.
-	db := testutil.NewPostgresDB(t)
-	composedSolanaHistoryOnNode(t, db, config.ModeMainnet, false)
+	// The unattested mainnet path is what makes this non-vacuous: the SAME call,
+	// on the same mainnet reference, must compose. A guard that fired on the
+	// network alone, forgetting the attestation half, would strand every mainnet
+	// Solana deployment with no history lane at all, silently, because this lane
+	// has no on/off switch to reveal it.
+	if err := compose(false); err != nil {
+		t.Fatalf("mainnet Solana refused to compose with the attestation unset: %v", err)
+	}
 }

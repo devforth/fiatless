@@ -38,7 +38,7 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("provision testnet Solana: %v", err)
 		}
-		requireDerivedTaskTimeout(t, chain.historyTask().Timeout, floor)
+		requireDerivedTaskTimeout(t, historyTaskTimeoutOf(t, chain), floor)
 	})
 
 	t.Run("xrpl", func(t *testing.T) {

@@ -222,7 +222,7 @@ func composedSolanaChain(t *testing.T, db *gorm.DB) composedChain {
 	}
 	return composedChain{
 		networkID: chain.bundle.NetworkID(), hook: chain.ActivationHook(),
-		allocators: allocators, history: chain.historyTask().Do,
+		allocators: allocators, history: chain.bundle.HistoryTask().Do,
 	}
 }
 

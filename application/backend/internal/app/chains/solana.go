@@ -5,19 +5,15 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	solanaruntimeassets "fiatless/internal/chainsync/solana/runtimeassets"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/evmsweep"
-	"fiatless/internal/historybackfill"
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -55,22 +51,6 @@ type solanaConfig struct {
 	// deployment's mode, and a mistyped cluster reference would produce a policy
 	// that matches nothing, and a lane matching no policy never claims a session.
 	SweepPoliciesJSON string `env:"SOLANA_SWEEP_POLICIES_JSON"`
-
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable.
-	HistoryMaximumAttempts int `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	// HistoryFloorSlot is the oldest slot whose blocks the RPC must still serve
-	// before a wallet may be called synchronized. 0 demands a full archive: a
-	// pruning RPC ends a wallet's walk with a short page indistinguishable from
-	// no history left. It bounds the block store only; see
-	// historybackfill/solana.Adapter.verifyLedgerFloor for the address index.
-	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
-	// HistoryAddressIndexRetentionAttested is the operator's statement that the
-	// RPC retains the per-address signature index far enough back to have
-	// answered an IMPORTED wallet's whole walk; an allocated wallet carries its
-	// own activation floor. Left false, imported wallets are refused.
-	HistoryAddressIndexRetentionAttested bool `env:"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED, default=false"`
-	History                              historybackfill.Config
 }
 
 type solanaChain struct {
@@ -89,13 +69,6 @@ type solanaChain struct {
 	// sweepAssetKeys are the asset keys the composed policy names; the published
 	// sweep capability is ANDed with membership.
 	sweepAssetKeys []string
-
-	// The bounded history lane, assigned together in Provision after the
-	// canonical runtime provisions: a history job's boundary is that checkpoint.
-	historyWorker      *historybackfill.Worker
-	historyHook        *historybackfill.ActivationEnqueuer
-	historyNetworkID   uuid.UUID
-	historyTaskTimeout time.Duration
 
 	// assetRevision is the allowlist revision every decoder this process
 	// composed is pinned to; see pinAssetRevision.
@@ -125,6 +98,13 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// There is no "off" path for the history lane: without it every deposit
+	// wallet stays at history_sync_status = 'pending' forever and
+	// consolidation claims nothing.
+	discovery, blocks, err := c.historySources()
+	if err != nil {
+		return err
+	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
 			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
@@ -133,7 +113,8 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 			// The sweep lane's claim queries require chain_asset_states.sweep_enabled
 			// and nothing else writes that column; deriving it from the operator's
 			// switch keeps the flag and the lane in agreement in both directions.
-			SweepEnabled: c.cfg.Sweep.Enabled,
+			SweepEnabled:     c.cfg.Sweep.Enabled,
+			HistoryDiscovery: discovery, HistoryBlocks: blocks,
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
@@ -146,14 +127,11 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	c.bundle = bundle
 
-	if err := c.composeHistory(ctx, bundle.NetworkID()); err != nil {
-		return err
-	}
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
 		return fmt.Errorf("compose Solana withdrawal worker: %w", err)
 	}
-	sweeper, err := c.buildSweepWorker(bundle.NetworkID())
+	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.ActivationHook())
 	if err != nil {
 		return fmt.Errorf("compose Solana consolidation worker: %w", err)
 	}
@@ -177,10 +155,10 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 // a consolidation that never lands cannot release its fee hold, because the
 // no-send proof in protect_evm_sweep_leg_execution reads only the Tron sidecar,
 // so the hold stays active and understates the project's balance permanently.
-// Composed after composeHistory: nextReservableSweepItem requires
-// history_sync_status = 'completed', which only the history lane writes.
+// history is the runtime's composed history lane: nextReservableSweepItem
+// requires history_sync_status = 'completed', which only that lane writes.
 func (c *solanaChain) buildSweepWorker(
-	networkID uuid.UUID,
+	networkID uuid.UUID, history walletallocation.ActivationHook,
 ) (*evmsweep.SolanaSweepWorker, error) {
 	reference := c.canonicalReference()
 	policies, enabled, err := resolveSolanaSweepPolicies(
@@ -222,9 +200,9 @@ func (c *solanaChain) buildSweepWorker(
 	}
 	// The same set the guard checked is what may be advertised.
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.SolanaProfile.Namespace, reference)
-	// Checked on the composed lane, not a flag: a nil worker here means no
+	// Checked on the composed lane, not a flag: a nil hook here means no
 	// wallet ever leaves history_sync_status = 'pending'.
-	if c.historyWorker == nil || c.historyHook == nil {
+	if history == nil {
 		return nil, errors.New(
 			"Solana consolidation requires the wallet-history lane: every deposit " +
 				"wallet stays at history_sync_status = 'pending' without it, and the " +
@@ -281,133 +259,34 @@ func (c *solanaChain) buildSweepWorker(
 	)
 }
 
-// composeHistory builds the bounded wallet-history lane. It runs after the
-// canonical runtime has provisioned: the decoder is loaded from the activated
-// allowlist revision through the same loader the live scanner uses. There is
-// no "off" path: without this lane every deposit wallet stays at
-// history_sync_status = 'pending' forever and consolidation claims nothing.
-//
-// SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED is refused on mainnet: it
-// certifies an imported wallet on the operator's say-so, and a wallet wrongly
-// marked 'completed' becomes sweepable while carrying deposits nothing
-// enumerated.
-func (c *solanaChain) composeHistory(ctx context.Context, networkID uuid.UUID) error {
-	if c.cfg.HistoryAddressIndexRetentionAttested && c.cfg.Mode == config.ModeMainnet {
-		return errors.New(
-			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet: " +
-				"it certifies an imported wallet's history from the operator's attestation " +
-				"instead of a per-wallet floor, and verifyLedgerFloor cannot prove " +
-				"getSignaturesForAddress enumerated the whole range -- its own doc comment " +
-				"concedes the residual risk is a wallet marked 'completed' whose oldest " +
-				"deposits were never indexed, and 'completed' is the status every sweep " +
-				"query requires; mainnet Solana history always demands a provable floor, " +
-				"see G1 in docs/V1-DEFINITION-OF-DONE.md")
-	}
-	snapshot, err := solanaruntimeassets.Load(ctx, c.deps.DB, networkID)
-	if err != nil {
-		return fmt.Errorf("load canonical Solana assets for history: %w", err)
-	}
-	decoder, err := snapshot.Decoder()
-	if err != nil {
-		return fmt.Errorf("compose Solana history decoder: %w", err)
-	}
-	// Its own client, not the scanner's: a backfill sharing a rate limiter with
-	// the live scanner lets either starve the other.
+// historySources builds what the bounded history lane reads: which slots an
+// address appears in, and those slots' contents. Both on their own client,
+// not the scanner's: a backfill sharing a rate limiter with the live scanner
+// lets either starve the other. The runtime composes the lane itself, against
+// the live decoder, at Provision and again at every allowlist adoption.
+func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.BlockSource, error) {
 	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	discovery, err := historysolana.NewNodeDiscovery(rpcClient)
 	if err != nil {
-		return fmt.Errorf("compose Solana history discovery: %w", err)
+		return nil, nil, fmt.Errorf("compose Solana history discovery: %w", err)
 	}
 	// The zero config reads at `finalized`, matching the runtime's source; a
 	// `confirmed` read could import a transaction the cluster later drops.
-	source, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{})
+	blocks, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{})
 	if err != nil {
-		return fmt.Errorf("compose Solana history block source: %w", err)
+		return nil, nil, fmt.Errorf("compose Solana history block source: %w", err)
 	}
-	assets, err := historysolana.NewSQLAssetLoader(c.deps.DB)
-	if err != nil {
-		return fmt.Errorf("compose Solana history asset loader: %w", err)
-	}
-	adapter, err := historysolana.NewAdapter(
-		networkID, discovery, source, decoder, assets,
-		historysolana.Config{
-			FloorSlot:                     c.cfg.HistoryFloorSlot,
-			AddressIndexRetentionAttested: c.cfg.HistoryAddressIndexRetentionAttested,
-		})
-	if err != nil {
-		return fmt.Errorf("compose Solana history adapter: %w", err)
-	}
-	registry, err := historybackfill.NewRegistry(adapter)
-	if err != nil {
-		return fmt.Errorf("compose Solana history registry: %w", err)
-	}
-	// AddressExact must match the runtime writer's mode: Solana addresses are
-	// case-sensitive base58, and two writers disagreeing credit different wallets.
-	writer, err := canonical.NewWriter(
-		c.deps.DB, canonical.WithAddressMode(networkID, canonical.AddressExact))
-	if err != nil {
-		return fmt.Errorf("compose Solana history canonical writer: %w", err)
-	}
-	pageWriter, err := historybackfill.NewCanonicalPageWriter(writer)
-	if err != nil {
-		return fmt.Errorf("compose Solana history page writer: %w", err)
-	}
-	store, err := historybackfill.NewSQLStore(c.deps.DB, pageWriter)
-	if err != nil {
-		return fmt.Errorf("compose Solana history store: %w", err)
-	}
-	worker, err := historybackfill.NewWorker(store, registry, c.cfg.History)
-	if err != nil {
-		return fmt.Errorf("compose Solana history worker: %w", err)
-	}
-	hook, err := historybackfill.NewActivationEnqueuer(historysolana.ActivationPlan(
-		networkID, historyCheckpointMaximumAge, c.cfg.HistoryMaximumAttempts,
-		c.cfg.HistoryAddressIndexRetentionAttested))
-	if err != nil {
-		return fmt.Errorf("compose Solana history activation plan: %w", err)
-	}
-	// The task deadline is the attempt timeout plus the budget for recording its outcome.
-	taskTimeout, err := c.cfg.History.ResolveTaskTimeout(0)
-	if err != nil {
-		return fmt.Errorf("compose Solana history task timeout: %w", err)
-	}
-	c.historyWorker, c.historyHook, c.historyNetworkID = worker, hook, networkID
-	c.historyTaskTimeout = taskTimeout
-	return nil
+	return discovery, blocks, nil
 }
 
 // ActivationHook freezes H and enqueues an H-bounded history job inside the
 // wallet-allocation transaction, satisfying chains.ActivationHookProvider.
 func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
-	if c.bundle == nil || c.historyHook == nil {
+	if c.bundle == nil {
 		return nil
 	}
-	return c.historyHook
+	return c.bundle.ActivationHook()
 }
-
-// historyTask is the bounded import loop; nil when no history lane exists. It
-// also enrolls pre-cutover wallets: without that, only wallets allocated after
-// this runtime was switched on ever reach 'completed'. Gated on the composed
-// lane so a test can drive this closure without inventing a bundle.
-func (c *solanaChain) historyTask() *tasks.Task {
-	if c.historyWorker == nil || c.historyHook == nil || c.historyNetworkID == uuid.Nil {
-		return nil
-	}
-	cycle := c.historyWorker.Config().PollPeriod
-	networks := []uuid.UUID{c.historyNetworkID}
-	return &tasks.Task{
-		Name:       "canonical-solana-history-" + c.historyNetworkID.String(),
-		Timeout:    c.historyTaskTimeout,
-		CycleDelay: &cycle,
-		Do: func(ctx context.Context) error {
-			return historybackfill.DrainWithEnrollment(
-				ctx, c.deps.DB, c.historyHook, c.historyWorker,
-				networks, c.enrollmentLimit())
-		},
-	}
-}
-
-func (c *solanaChain) enrollmentLimit() int { return existingWalletEnrollmentLimit }
 
 // buildWithdrawalWorker binds the treasury key and the cluster's send call to
 // the durable outbound state machine; (nil, nil) when switched off. Mainnet is
@@ -533,7 +412,7 @@ func (c *solanaChain) Tasks() []tasks.Task {
 	if c.sweepWorker != nil {
 		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 	}
-	if history := c.historyTask(); history != nil {
+	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
 	return out
@@ -549,7 +428,7 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Solana runtime is not provisioned")
 	}
 	expected := canonicalScannerTasks("solana", c.bundle.NetworkID().String())
-	if history := c.historyTask(); history != nil {
+	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
 	if c.withdrawalWorker != nil {

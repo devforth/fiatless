@@ -104,13 +104,25 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				chain := &solanaChain{
 					cfg: solanaConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
-						HistoryMaximumAttempts: 10,
-						History:                history,
+						Canonical: solanaruntime.Config{
+							HistoryMaximumAttempts: 10,
+							History:                history,
+						},
 					},
 					deps: Deps{DB: db},
 				}
-				err := chain.composeHistory(context.Background(), networkID)
-				return err, chain.historyWorker, chain.historyHook
+				discovery, blocks, err := chain.historySources()
+				if err != nil {
+					t.Fatalf("compose the Solana history sources: %v", err)
+				}
+				assets, err := solanaruntime.LoadAssets(
+					context.Background(), db, solanaruntime.Network{
+						BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks,
+					}, chain.cfg.Canonical)
+				if err != nil || assets.History == nil {
+					return err, nil, nil
+				}
+				return nil, assets.History.Worker, assets.History.Activation
 			},
 		},
 		{
@@ -219,7 +231,7 @@ func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 			t.Fatalf("process %s config: %v", name, err)
 		}
 	}
-	loaded["solana"] = &solana.History.Enabled
+	loaded["solana"] = &solana.Canonical.History.Enabled
 	loaded["xrpl"] = &xrpl.History.Enabled
 	loaded["tron"] = &tron.Canonical.History.Enabled
 	loaded["evm"] = &evm.CanonicalRuntime.History.Enabled
