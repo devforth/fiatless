@@ -156,11 +156,17 @@ Bitcoin has no tokens.
    the claim (EVM's own runtime reloads the network's snapshot; the
    chain-neutral bundle re-runs its `LoadAssets`). The public API's asset
    capabilities read the scanner's live revision, so an admission no longer
-   turns every asset on the network off until a restart. The bounded
-   history lane follows on EVM (each job loads its assets by its own
-   revision) and on Tron (rebuilt with the decoder); on Solana and XRPL it
-   keeps the decoder it was composed with, so a wallet's backfill sees the
-   new token only after the next restart.
+   turns every asset on the network off until a restart.
+
+   The bounded history lane follows too, on every chain: EVM loads each
+   job's assets by that job's own revision, and Tron, Solana and XRPL
+   compose the lane inside `LoadAssets`, so the reload rebuilds it against
+   the decoder it just loaded. A wallet backfilled after an admission
+   therefore decodes the new token's transfers rather than reading them as
+   a stranger's — which matters because the wallet is marked 'completed'
+   afterwards and nothing re-runs a completed wallet. The guarantee is
+   pinned by TestAdoptingARevisionRebuildsTheHistoryLane in
+   `internal/chainsync/runtime`.
 
 4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
    with `{"deposit","withdraw","sweep","verified_by","reason"}` — at least
