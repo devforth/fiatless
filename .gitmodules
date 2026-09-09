@@ -1,0 +1,3 @@
+[submodule "application/backend/proto/tron"]
+	path = application/backend/proto/tron
+	url = https://github.com/tronprotocol/protocol.git
