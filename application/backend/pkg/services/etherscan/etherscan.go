@@ -131,11 +131,7 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 		return nil, fmt.Errorf("etherscan %s: read response: %w", action, err)
 	}
 
-	var envelope struct {
-		Status  string          `json:"status"`
-		Message string          `json:"message"`
-		Result  json.RawMessage `json:"result"`
-	}
+	var envelope response
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("etherscan %s: malformed response: %w", action, err)
 	}
@@ -153,6 +149,20 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 		return nil, fmt.Errorf("etherscan %s: malformed result: %w", action, err)
 	}
 	return rows, nil
+}
+
+// response is the shape every Etherscan endpoint answers in. The module=account
+// endpoints report failure through status/message; module=proxy reports it
+// through the JSON-RPC-style error object; coverage's block lookup can see
+// either. Absent fields simply stay zero, so one struct decodes all of them.
+type response struct {
+	Status  string          `json:"status"`
+	Message string          `json:"message"`
+	Result  json.RawMessage `json:"result"`
+	Error   *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 // notOKError maps a NOTOK envelope onto the typed errors. A detail that fails

@@ -50,7 +50,8 @@ Operator actions (each records an audit_events row):
   history-resume
                Return a failed wallet to the history queue. The running chain
                module re-enqueues it at a fresh boundary and a new generation.
-               -wallet <uuid>       the deposit wallet id printed by history
+               -wallet <uuid>       a wallet id printed by history: a deposit
+                                    wallet's, or a main wallet's
                -operator <name>     who is accountable
                -reason <text>       why the failure is safe to retry
 

@@ -8,18 +8,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type BlockchainRepository interface {
-	GetBlockchain(ctx context.Context, blockchain *models.Blockchain) (*models.Blockchain, error)
-	GetBlockchainByID(ctx context.Context, id uuid.UUID) (*models.Blockchain, error)
-	GetActiveBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error)
-	AddBlockchain(ctx context.Context, blockchain *models.Blockchain) error
-}
-
 type SQLBlockchainRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLBlockchainRepository(db *gorm.DB) BlockchainRepository {
+func NewSQLBlockchainRepository(db *gorm.DB) *SQLBlockchainRepository {
 	return &SQLBlockchainRepository{
 		db: db,
 	}

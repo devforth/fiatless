@@ -36,8 +36,8 @@ func newManager(
 	repos *repositories.Repositories,
 	blockchainID uuid.UUID,
 	deriveAddress func(uint32) string,
-) *core.Manager[*derivedWallet, string] {
-	return core.New(core.Driver[*derivedWallet, string]{
+) *core.Manager[*derivedWallet] {
+	return core.New(core.Driver[*derivedWallet]{
 		Repos:        repos,
 		BlockchainID: blockchainID,
 		DerivationPath: func(index uint32) string {
@@ -48,9 +48,6 @@ func newManager(
 		},
 		AddressOf: func(wallet *derivedWallet) string {
 			return wallet.address
-		},
-		ParseAddress: func(address string) (string, error) {
-			return address, nil
 		},
 	})
 }
@@ -103,7 +100,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 
 	start := make(chan struct{})
 	initErrors := make(chan error, 2)
-	for _, manager := range []*core.Manager[*derivedWallet, string]{managerA, managerB} {
+	for _, manager := range []*core.Manager[*derivedWallet]{managerA, managerB} {
 		manager := manager
 		go func() {
 			<-start
@@ -139,7 +136,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 	commandIDs := [2]uuid.UUID{uuid.New(), uuid.New()}
 	allocations := make(chan allocationResult, 2)
 	start = make(chan struct{})
-	for i, manager := range []*core.Manager[*derivedWallet, string]{managerA, managerB} {
+	for i, manager := range []*core.Manager[*derivedWallet]{managerA, managerB} {
 		i, manager := i, manager
 		go func() {
 			<-start

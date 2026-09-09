@@ -68,27 +68,29 @@ func (k Kind) Status() int {
 // APIHandler is an HTTP handler that returns an error instead of writing it.
 type APIHandler func(http.ResponseWriter, *http.Request) error
 
-// statusWriter records whether the response has started, so Wrap never writes
-// a second header/body after a handler already began responding.
-type statusWriter struct {
+// StatusWriter records whether the response has started, so an error adapter
+// never writes a second header/body after a handler already began responding.
+// Wrap uses it; so does the public API's own adapter, which needs the same
+// guard around a different error envelope.
+type StatusWriter struct {
 	http.ResponseWriter
-	started bool
+	Started bool
 }
 
-func (sw *statusWriter) WriteHeader(code int) {
-	sw.started = true
+func (sw *StatusWriter) WriteHeader(code int) {
+	sw.Started = true
 	sw.ResponseWriter.WriteHeader(code)
 }
 
-func (sw *statusWriter) Write(b []byte) (int, error) {
-	sw.started = true
+func (sw *StatusWriter) Write(b []byte) (int, error) {
+	sw.Started = true
 	return sw.ResponseWriter.Write(b)
 }
 
 // Wrap adapts an error-returning handler into an http.HandlerFunc.
 func Wrap(h APIHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sw := &statusWriter{ResponseWriter: w}
+		sw := &StatusWriter{ResponseWriter: w}
 		err := h(sw, r)
 		if err == nil {
 			return
@@ -112,7 +114,7 @@ func Wrap(h APIHandler) http.HandlerFunc {
 		)
 
 		// The status is already on the wire; never write a second response.
-		if sw.started {
+		if sw.Started {
 			return
 		}
 		utils.RespondWithError(w, status, public, reqID)

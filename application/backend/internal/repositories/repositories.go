@@ -6,12 +6,12 @@ import (
 
 type Repositories struct {
 	DB         *gorm.DB
-	Token      TokenRepository
-	Coin       CoinRepository
-	Blockchain BlockchainRepository
-	Chain      ChainRepository
-	Wallet     WalletRepository
-	WalletMeta WalletMetaRepository
+	Token      *SQLTokenRepository
+	Coin       *SQLCoinRepository
+	Blockchain *SQLBlockchainRepository
+	Chain      *SQLChainRepository
+	Wallet     *SQLWalletRepository
+	WalletMeta *SQLWalletMetaRepository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {

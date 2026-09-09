@@ -8,19 +8,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type TokenRepository interface {
-	GetToken(ctx context.Context, token *models.Token) (*models.Token, error)
-	GetTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
-	GetActiveTokens(ctx context.Context, token *models.Token) ([]models.Token, error)
-	GetTokenByBlockchainAndContractAddress(ctx context.Context, blockchainID uuid.UUID, contractAddress *string) (*models.Token, error)
-	AddToken(ctx context.Context, token *models.Token) error
-}
-
 type SQLTokenRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLTokenRepository(db *gorm.DB) TokenRepository {
+func NewSQLTokenRepository(db *gorm.DB) *SQLTokenRepository {
 	return &SQLTokenRepository{
 		db: db,
 	}

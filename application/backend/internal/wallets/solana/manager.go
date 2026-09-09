@@ -5,7 +5,6 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/core"
 	"fiatless/pkg/blockchains/kernel"
-	"fiatless/pkg/blockchains/solana/address"
 	"fiatless/pkg/blockchains/solana/client"
 	solana_wallet "fiatless/pkg/blockchains/solana/wallet"
 	"fiatless/pkg/utils"
@@ -16,13 +15,13 @@ import (
 // provides all wallet/address behavior; this type adds only the Solana-specific
 // surface — the RPC client the block-scan/transaction tasks reach for via .Client.
 type WalletManager struct {
-	*core.Manager[*solana_wallet.SolanaWallet, address.SolanaAddress]
+	*core.Manager[*solana_wallet.SolanaWallet]
 	Client *client.Solana
 }
 
 func NewWalletManager(generator wallet.Ed25519KeyGenerator, client *client.Solana, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
 	return &WalletManager{
-		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet, address.SolanaAddress]{
+		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet]{
 			Repos:        repositories,
 			BlockchainID: constants.GetSolanaBlockchainID(network),
 			// Ask the generator for the path spelling rather than hand-writing
@@ -41,13 +40,6 @@ func NewWalletManager(generator wallet.Ed25519KeyGenerator, client *client.Solan
 				return solana_wallet.NewSolanaWallet(&priv, client), nil
 			},
 			AddressOf: func(w *solana_wallet.SolanaWallet) string { return w.GetAddress().String() },
-			ParseAddress: func(s string) (address.SolanaAddress, error) {
-				a, err := address.NewSolanaAddressFromString(s)
-				if err != nil {
-					return address.SolanaAddress{}, err
-				}
-				return *a, nil
-			},
 		}),
 		Client: client,
 	}

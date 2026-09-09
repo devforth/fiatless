@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"fiatless/internal/apperr"
 	"fiatless/internal/applog"
 	"fiatless/internal/repositories"
 	"fiatless/internal/reqctx"
@@ -62,25 +63,12 @@ type errorEnvelope struct {
 
 type apiHandler func(http.ResponseWriter, *http.Request) error
 
-type responseStateWriter struct {
-	http.ResponseWriter
-	started bool
-}
-
-func (w *responseStateWriter) WriteHeader(status int) {
-	w.started = true
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *responseStateWriter) Write(body []byte) (int, error) {
-	w.started = true
-	return w.ResponseWriter.Write(body)
-}
-
-// adaptError keeps the public, coded error contract local to this module.
+// adaptError keeps the public, coded error contract local to this module. Only
+// the envelope is local: the response-started guard is apperr's, which this
+// duplicated line for line.
 func adaptError(handler apiHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		state := &responseStateWriter{ResponseWriter: w}
+		state := &apperr.StatusWriter{ResponseWriter: w}
 		err := handler(state, r)
 		if err == nil {
 			return
@@ -97,7 +85,7 @@ func adaptError(handler apiHandler) http.HandlerFunc {
 			slog.Any("err", err),
 		)
 
-		if state.started {
+		if state.Started {
 			return
 		}
 		if mapped.status == http.StatusUnauthorized {

@@ -8,18 +8,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type WalletRepository interface {
-	GetWalletByMetadataIDAndAddress(ctx context.Context, metadataID uuid.UUID, address string) (*models.Wallet, error)
-	GetWalletByID(ctx context.Context, id uuid.UUID) (*models.Wallet, error)
-	GetWalletsByMetadataID(ctx context.Context, metadataID uuid.UUID) ([]*models.Wallet, error)
-	CreateWallet(ctx context.Context, wallet *models.Wallet) error
-}
-
 type SQLWalletRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLWalletRepository(db *gorm.DB) WalletRepository {
+func NewSQLWalletRepository(db *gorm.DB) *SQLWalletRepository {
 	return &SQLWalletRepository{
 		db: db,
 	}

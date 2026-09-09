@@ -42,15 +42,7 @@ func (c *Client) GetBlockByNumber(
 	if err != nil {
 		return BlockIdentity{}, err
 	}
-	var envelope struct {
-		Status  string          `json:"status"`
-		Message string          `json:"message"`
-		Result  json.RawMessage `json:"result"`
-		Error   *struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+	var envelope response
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return BlockIdentity{}, fmt.Errorf("etherscan %s: malformed response: %w", action, err)
 	}

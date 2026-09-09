@@ -7,16 +7,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type ChainRepository interface {
-	GetChain(ctx context.Context, filter *models.Chain) (*models.Chain, error)
-	AddChain(ctx context.Context, chain *models.Chain) error
-}
-
 type SQLChainRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLChainRepository(db *gorm.DB) ChainRepository {
+func NewSQLChainRepository(db *gorm.DB) *SQLChainRepository {
 	return &SQLChainRepository{db: db}
 }
 

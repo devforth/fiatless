@@ -45,7 +45,7 @@ type workerFixture struct {
 	db        *gorm.DB
 	coinID    uuid.UUID
 	networkID uuid.UUID
-	manager   *core.Manager[*derivedWallet, string]
+	manager   *core.Manager[*derivedWallet]
 }
 
 func newWorkerFixture(t *testing.T) workerFixture {
@@ -74,14 +74,13 @@ func newWorkerFixture(t *testing.T) workerFixture {
 
 	repos := repositories.NewRepositories(db)
 	prefix := "worker-" + networkID.String() + "-"
-	manager := core.New(core.Driver[*derivedWallet, string]{
+	manager := core.New(core.Driver[*derivedWallet]{
 		Repos: repos, BlockchainID: networkID,
 		DerivationPath: func(index uint32) string { return fmt.Sprintf("m/test/%d", index) },
 		Derive: func(index uint32) (*derivedWallet, error) {
 			return &derivedWallet{index: index, address: fmt.Sprintf("%s%d", prefix, index)}, nil
 		},
-		AddressOf:    func(wallet *derivedWallet) string { return wallet.address },
-		ParseAddress: func(address string) (string, error) { return address, nil },
+		AddressOf: func(wallet *derivedWallet) string { return wallet.address },
 	})
 	if err := manager.Init(); err != nil {
 		t.Fatalf("initialize worker wallet manager: %v", err)
@@ -192,7 +191,7 @@ func newFixtureWorker(t *testing.T, fixture workerFixture, addressType string, c
 	return worker, store
 }
 
-func managerCreate(manager *core.Manager[*derivedWallet, string]) ManagerCreateFunc {
+func managerCreate(manager *core.Manager[*derivedWallet]) ManagerCreateFunc {
 	return func(ctx context.Context, id uuid.UUID) (string, error) {
 		wallet, err := manager.CreateWalletWithID(ctx, id)
 		if err != nil {
@@ -266,14 +265,13 @@ func TestCreateWalletWithIDFailsClosedOnManagerCollision(t *testing.T) {
 		t.Fatalf("seed collision network: %v", err)
 	}
 	repos := repositories.NewRepositories(first.db)
-	second := core.New(core.Driver[*derivedWallet, string]{
+	second := core.New(core.Driver[*derivedWallet]{
 		Repos: repos, BlockchainID: secondNetworkID,
 		DerivationPath: func(index uint32) string { return fmt.Sprintf("m/collision/%d", index) },
 		Derive: func(index uint32) (*derivedWallet, error) {
 			return &derivedWallet{index: index, address: fmt.Sprintf("collision-%d", index)}, nil
 		},
-		AddressOf:    func(wallet *derivedWallet) string { return wallet.address },
-		ParseAddress: func(address string) (string, error) { return address, nil },
+		AddressOf: func(wallet *derivedWallet) string { return wallet.address },
 	})
 	if err := second.Init(); err != nil {
 		t.Fatalf("initialize collision manager: %v", err)

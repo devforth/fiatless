@@ -15,14 +15,14 @@ import (
 // WalletManager is the Bitcoin wallet manager. The generic core.Manager (embedded)
 // provides wallet/address/index behavior; this type adds the RPC client.
 type WalletManager struct {
-	*core.Manager[*wallet.BitcoinWallet, address.BitcoinAddress]
+	*core.Manager[*wallet.BitcoinWallet]
 	Client *client.Bitcoin
 }
 
 // NewWalletManager creates a new Bitcoin wallet manager.
 func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *client.Bitcoin, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
 	return &WalletManager{
-		Manager: core.New(core.Driver[*wallet.BitcoinWallet, address.BitcoinAddress]{
+		Manager: core.New(core.Driver[*wallet.BitcoinWallet]{
 			Repos:          repositories,
 			BlockchainID:   constants.GetBitcoinBlockchainID(network),
 			DerivationPath: func(index uint32) string { return keyGenerator.GetDerivationPath(utils.BitcoinCoinType, 0, 0, index) },
@@ -34,13 +34,6 @@ func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *client.Bit
 				return wallet.NewBitcoinWallet(priv, client, network, addressType), nil
 			},
 			AddressOf: func(w *wallet.BitcoinWallet) string { return w.GetAddress().String() },
-			ParseAddress: func(s string) (address.BitcoinAddress, error) {
-				a, err := address.NewBitcoinAddressFromString(s, network)
-				if err != nil {
-					return address.BitcoinAddress{}, err
-				}
-				return *a, nil
-			},
 		}),
 		Client: client,
 	}

@@ -9,17 +9,15 @@ import (
 	xrpl_wallet "fiatless/pkg/blockchains/xrpl/wallet"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
-
-	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
 )
 
 // WalletManager is the XRPL wallet manager: the generic core.Manager specialized
 // to XRPL wallets and addresses. All behavior lives in core.Manager; this file
 // only supplies XRPL's derivation, address handling and blockchain id.
-type WalletManager = core.Manager[*xrpl_wallet.XRPLWallet, xrpl_types.Address]
+type WalletManager = core.Manager[*xrpl_wallet.XRPLWallet]
 
 func NewWalletManager(generator wallet.KeyGenerator, client *client.XRPLClient, repositories *repositories.Repositories, network kernel.XRPLNetwork) *WalletManager {
-	return core.New(core.Driver[*xrpl_wallet.XRPLWallet, xrpl_types.Address]{
+	return core.New(core.Driver[*xrpl_wallet.XRPLWallet]{
 		Repos:          repositories,
 		BlockchainID:   constants.GetXRPLBlockchainID(network),
 		DerivationPath: func(index uint32) string { return generator.GetDerivationPath(utils.XRPLCoinType, 0, 0, index) },
@@ -31,8 +29,5 @@ func NewWalletManager(generator wallet.KeyGenerator, client *client.XRPLClient, 
 			return xrpl_wallet.NewXRPLWallet(priv, client), nil
 		},
 		AddressOf: func(w *xrpl_wallet.XRPLWallet) string { return w.GetAddress().String() },
-		ParseAddress: func(s string) (xrpl_types.Address, error) {
-			return xrpl_types.Address(s), nil
-		},
 	})
 }

@@ -102,12 +102,11 @@ type runtimeAssetCapabilityKey struct {
 
 // NewExternalAPIStore reuses the application's SQLBlockchainRepository
 // connection inside the repositories package, where the private field stays encapsulated.
-func NewExternalAPIStore(blockchains BlockchainRepository, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
-	sqlRepository, ok := blockchains.(*SQLBlockchainRepository)
-	if !ok || sqlRepository == nil || sqlRepository.db == nil {
+func NewExternalAPIStore(blockchains *SQLBlockchainRepository, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
+	if blockchains == nil || blockchains.db == nil {
 		return nil, errors.New("external API store requires SQL blockchain repository")
 	}
-	return NewSQLExternalAPIStore(sqlRepository.db, enabledNetworkIDs, depositWalletAddressTypes, runtimeAssetCapabilities)
+	return NewSQLExternalAPIStore(blockchains.db, enabledNetworkIDs, depositWalletAddressTypes, runtimeAssetCapabilities)
 }
 
 func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {

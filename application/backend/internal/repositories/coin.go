@@ -8,21 +8,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type CoinRepository interface {
-	GetCoin(ctx context.Context, filter *models.Coin) (*models.Coin, error)
-	GetCoins(ctx context.Context, filter *models.Coin) ([]models.Coin, error)
-	// GetTokenDeployment resolves the concrete token deployment of a coin on a
-	// given blockchain network — the cross-chain "coin_id + blockchain_id ->
-	// token" lookup external integrations need.
-	GetTokenDeployment(ctx context.Context, coinID, blockchainID uuid.UUID) (*models.Token, error)
-	AddCoin(ctx context.Context, coin *models.Coin) error
-}
-
 type SQLCoinRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLCoinRepository(db *gorm.DB) CoinRepository {
+func NewSQLCoinRepository(db *gorm.DB) *SQLCoinRepository {
 	return &SQLCoinRepository{db: db}
 }
 
@@ -47,6 +37,9 @@ func (r *SQLCoinRepository) GetCoins(ctx context.Context, filter *models.Coin) (
 	return coins, nil
 }
 
+// GetTokenDeployment resolves the concrete token deployment of a coin on a
+// given blockchain network — the cross-chain "coin_id + blockchain_id ->
+// token" lookup external integrations need.
 func (r *SQLCoinRepository) GetTokenDeployment(ctx context.Context, coinID, blockchainID uuid.UUID) (*models.Token, error) {
 	var token models.Token
 	result := r.db.WithContext(ctx).

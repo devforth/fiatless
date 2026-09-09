@@ -138,11 +138,7 @@ func (c *Client) ListERC20TransferLogs(
 	if err != nil {
 		return nil, err
 	}
-	var envelope struct {
-		Status  string          `json:"status"`
-		Message string          `json:"message"`
-		Result  json.RawMessage `json:"result"`
-	}
+	var envelope response
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, fmt.Errorf("etherscan getLogs: malformed response: %w", err)
 	}
@@ -188,13 +184,7 @@ func (c *Client) proxy(ctx context.Context, chainID int64, action, txHash string
 	if err != nil {
 		return err
 	}
-	var envelope struct {
-		Result json.RawMessage `json:"result"`
-		Error  *struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+	var envelope response
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return fmt.Errorf("etherscan %s: malformed response: %w", action, err)
 	}

@@ -9,26 +9,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type WalletMetaRepository interface {
-	GetWalletMetaByBlockchainIDAndWalletAddress(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (*models.WalletMeta, error)
-	// GetWalletMetaByBlockchainID returns the chain's custody root whatever its
-	// main wallet is. Looking up by chain AND address cannot see a row written
-	// under a different seed, which is exactly the row a rotation must not walk
-	// past.
-	GetWalletMetaByBlockchainID(ctx context.Context, blockchainID uuid.UUID) (*models.WalletMeta, error)
-	CreateWalletMeta(ctx context.Context, walletMeta *models.WalletMeta) error
-	// IncrementLastIndex atomically increments last_index for the matching
-	// wallet meta row and returns the new value. It is safe under concurrent
-	// callers: the increment happens in a single UPDATE ... RETURNING, so two
-	// simultaneous requests can never receive the same index.
-	IncrementLastIndex(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (uint32, error)
-}
-
 type SQLWalletMetaRepository struct {
 	db *gorm.DB
 }
 
-func NewSQLWalletMetaRepository(db *gorm.DB) WalletMetaRepository {
+func NewSQLWalletMetaRepository(db *gorm.DB) *SQLWalletMetaRepository {
 	return &SQLWalletMetaRepository{
 		db: db,
 	}
@@ -42,6 +27,10 @@ func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainIDAndWalletAddress(ct
 	return &walletMeta, nil
 }
 
+// GetWalletMetaByBlockchainID returns the chain's custody root whatever its
+// main wallet is. Looking up by chain AND address cannot see a row written
+// under a different seed, which is exactly the row a rotation must not walk
+// past.
 func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainID(ctx context.Context, blockchainID uuid.UUID) (*models.WalletMeta, error) {
 	var walletMeta models.WalletMeta
 	if err := r.db.WithContext(ctx).Where("blockchain_id = ?", blockchainID).First(&walletMeta).Error; err != nil {
@@ -54,6 +43,10 @@ func (r *SQLWalletMetaRepository) CreateWalletMeta(ctx context.Context, walletMe
 	return wrap("create wallet meta", r.db.WithContext(ctx).Create(walletMeta).Error)
 }
 
+// IncrementLastIndex atomically increments last_index for the matching wallet
+// meta row and returns the new value. It is safe under concurrent callers: the
+// increment happens in a single UPDATE ... RETURNING, so two simultaneous
+// requests can never receive the same index.
 func (r *SQLWalletMetaRepository) IncrementLastIndex(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (uint32, error) {
 	var walletMeta models.WalletMeta
 	result := r.db.WithContext(ctx).

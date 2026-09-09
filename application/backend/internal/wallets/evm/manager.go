@@ -17,14 +17,14 @@ import (
 // type adds the EVM-specific surface the routes and block-scan tasks use: the eth
 // client, the blockchain id, and balance lookups.
 type WalletManager struct {
-	*core.Manager[*eth_wallet.EthereumWallet, address.EthereumAddress]
+	*core.Manager[*eth_wallet.EthereumWallet]
 	EthClient    *ethereum.EthClient
 	blockchainID uuid.UUID
 }
 
 func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *ethereum.EthClient, repositories *repositories.Repositories, blockchainID uuid.UUID, coinType uint32) *WalletManager {
 	return &WalletManager{
-		Manager: core.New(core.Driver[*eth_wallet.EthereumWallet, address.EthereumAddress]{
+		Manager: core.New(core.Driver[*eth_wallet.EthereumWallet]{
 			Repos:          repositories,
 			BlockchainID:   blockchainID,
 			DerivationPath: func(index uint32) string { return keyGenerator.GetDerivationPath(coinType, 0, 0, index) },
@@ -36,13 +36,6 @@ func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *ethereum.E
 				return eth_wallet.NewEthereumWallet(priv, client), nil
 			},
 			AddressOf: func(w *eth_wallet.EthereumWallet) string { return w.GetAddress().String() },
-			ParseAddress: func(s string) (address.EthereumAddress, error) {
-				a, err := address.NewEthereumAddressFromString(s)
-				if err != nil {
-					return address.EthereumAddress{}, err
-				}
-				return *a, nil
-			},
 		}),
 		EthClient:    client,
 		blockchainID: blockchainID,
