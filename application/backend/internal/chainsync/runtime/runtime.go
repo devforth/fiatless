@@ -21,7 +21,6 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/confirmationworker"
-	"fiatless/internal/historybackfill"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 
@@ -97,14 +96,6 @@ type Assets[O any] struct {
 	Revision int64
 	Decoder  scan.Decoder[O]
 	History  *History
-}
-
-// History is a composed bounded history lane.
-type History struct {
-	Worker          *historybackfill.Worker
-	Activation      *historybackfill.ActivationEnqueuer
-	TaskTimeout     time.Duration
-	EnrollmentLimit int
 }
 
 // Spec is everything chain-specific about one runtime.
@@ -365,8 +356,7 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 			if history == nil || history.Worker == nil || history.Activation == nil {
 				return nil
 			}
-			return historybackfill.DrainWithEnrollment(
-				ctx, b.db, history.Activation, history.Worker, networks, history.EnrollmentLimit)
+			return history.Drain(ctx, b.db, networks)
 		},
 	}
 }

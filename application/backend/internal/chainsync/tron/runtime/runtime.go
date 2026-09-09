@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
 	"fiatless/internal/chainsync/tron"
@@ -53,15 +52,6 @@ type Config struct {
 	HistoryMaximumAttempts int `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	History                historybackfill.Config
 }
-
-const (
-	// checkpointMaximumAge is how stale the checkpoint a wallet's history is
-	// bounded at may be.
-	checkpointMaximumAge = 10 * time.Minute
-	// existingWalletEnrollmentLimit bounds how many pre-cutover wallets one
-	// history cycle enrolls.
-	existingWalletEnrollmentLimit = 100
-)
 
 // shared fixes the schedule.
 func (c Config) shared() chainruntime.Config {
@@ -168,12 +158,6 @@ func composeHistory(
 	if network.HistoryDiscovery == nil {
 		return nil, nil
 	}
-	// A second stateless canonical writer with the runtime's own address mode.
-	writer, err := canonical.NewWriter(
-		db, canonical.WithAddressMode(network.BlockchainID, canonical.AddressExact))
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history writer: %w", err)
-	}
 	loader, err := historytron.NewSQLAssetLoader(db)
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron history asset loader: %w", err)
@@ -184,36 +168,12 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron history adapter: %w", err)
 	}
-	registry, err := historybackfill.NewRegistry(adapter)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history registry: %w", err)
-	}
-	pageWriter, err := historybackfill.NewCanonicalPageWriter(writer)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history page writer: %w", err)
-	}
-	store, err := historybackfill.NewSQLStore(db, pageWriter)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history store: %w", err)
-	}
-	worker, err := historybackfill.NewWorker(store, registry, config.History)
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history worker: %w", err)
-	}
-	activation, err := historybackfill.NewActivationEnqueuer(historytron.ActivationPlan(
-		network.BlockchainID, checkpointMaximumAge, config.HistoryMaximumAttempts,
-	))
-	if err != nil {
-		return nil, fmt.Errorf("compose Tron history activation plan: %w", err)
-	}
-	taskTimeout, err := config.History.ResolveTaskTimeout(0)
-	if err != nil {
-		return nil, fmt.Errorf("Tron history task timeout: %w", err)
-	}
-	return &chainruntime.History{
-		Worker: worker, Activation: activation, TaskTimeout: taskTimeout,
-		EnrollmentLimit: existingWalletEnrollmentLimit,
-	}, nil
+	return chainruntime.ComposeHistory(db, "Tron", network.BlockchainID, chainruntime.HistoryLane{
+		Adapter: adapter,
+		Plan: historytron.ActivationPlan(
+			network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, config.HistoryMaximumAttempts),
+		Config: config.History,
+	})
 }
 
 // verifyGenesis refuses a node whose genesis block id does not end in this
