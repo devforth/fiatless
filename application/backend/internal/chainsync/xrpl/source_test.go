@@ -3,6 +3,7 @@ package xrpl
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -131,11 +132,22 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode parsed observation: %v", err)
 	}
-	if len(decoded.Events) != 1 || len(decoded.Events[0].Effects) != 2 {
-		t.Fatalf("decoded events = %#v", decoded.Events)
+	if len(decoded.Events) != 2 {
+		t.Fatalf("decoded events = %#v, want the balance change and the fee", decoded.Events)
 	}
-	if effectFor(t, decoded.Events[0].Effects, senderAddress).RawAmount != "-1000012" {
-		t.Fatalf("sender debit = %#v", decoded.Events[0].Effects)
+	transfer := eventOfKind(t, decoded.Events, EventKindBalanceChange)
+	if len(transfer.Effects) != 2 {
+		t.Fatalf("decoded effects = %#v", transfer.Effects)
+	}
+	// The transfer alone: the 12-drop fee is the sibling event's, and together
+	// they are the 1000012 drops that left the sender.
+	if effectFor(t, transfer.Effects, senderAddress).RawAmount != "-1000000" {
+		t.Fatalf("sender debit = %#v", transfer.Effects)
+	}
+	burn := eventOfKind(t, decoded.Events, EventKindTransactionFee)
+	if len(burn.Effects) != 1 || burn.Effects[0].Address != senderAddress ||
+		burn.Effects[0].RawAmount != "-12" {
+		t.Fatalf("fee burn = %#v", burn.Effects)
 	}
 }
 
@@ -306,13 +318,55 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	if decoded.RawFee == nil || *decoded.RawFee != "12" || !decoded.Succeeded {
 		t.Fatalf("transaction = %#v", decoded)
 	}
-	if len(decoded.Events) != 1 || len(decoded.Events[0].Effects) != 1 {
-		t.Fatalf("events = %#v, want the taker's 12 drops alone", decoded.Events)
+	// Two events, because two things happened: the crossing paid the signer 12
+	// drops and the fee took them straight back. Reporting only the net, as this
+	// decoder used to, hid a real movement in both directions and left the
+	// consolidation settlement with no network_fee posting to charge its hold
+	// against. The signer's AccountRoot still ends where it started, and the
+	// sum below is what says so.
+	if len(decoded.Events) != 2 {
+		t.Fatalf("events = %#v, want the crossing and the fee", decoded.Events)
 	}
-	debit := decoded.Events[0].Effects[0]
-	if debit.Address != taker || debit.RawAmount != "-12" || debit.ChainAssetID != nativeID ||
+	transfer := eventOfKind(t, decoded.Events, EventKindBalanceChange)
+	if len(transfer.Effects) != 2 {
+		t.Fatalf("crossing effects = %#v, want both sides", transfer.Effects)
+	}
+	debit := effectFor(t, transfer.Effects, taker)
+	if debit.RawAmount != "-12" || debit.ChainAssetID != nativeID ||
 		debit.Kind != models.ChainEffectKindBalanceDelta {
 		t.Fatalf("taker debit = %#v", debit)
+	}
+	credit := effectFor(t, transfer.Effects, issuer)
+	if credit.RawAmount != "12" || credit.ChainAssetID != nativeID ||
+		credit.Kind != models.ChainEffectKindBalanceDelta {
+		t.Fatalf("signer credit = %#v", credit)
+	}
+	burnEvent := eventOfKind(t, decoded.Events, EventKindTransactionFee)
+	if len(burnEvent.Effects) != 1 {
+		t.Fatalf("fee effects = %#v, want the payer's burn alone", burnEvent.Effects)
+	}
+	burn := burnEvent.Effects[0]
+	if burn.Address != issuer || burn.RawAmount != "-12" ||
+		burn.ChainAssetID != nativeID || burn.Kind != models.ChainEffectKindFee {
+		t.Fatalf("fee burn = %#v", burn)
+	}
+	// Across both events, everything attributed to the signer sums to nothing,
+	// which is exactly what its AccountRoot reported.
+	kept := new(big.Int)
+	for _, event := range decoded.Events {
+		for _, effect := range event.Effects {
+			if effect.Address != issuer {
+				continue
+			}
+			drops, ok := new(big.Int).SetString(effect.RawAmount, 10)
+			if !ok {
+				t.Fatalf("effect raw amount %q is not drops", effect.RawAmount)
+			}
+			kept.Add(kept, drops)
+		}
+	}
+	if kept.Sign() != 0 {
+		t.Fatalf("the signer's effects sum to %s drops, want the balance it really kept", kept)
 	}
 }
 

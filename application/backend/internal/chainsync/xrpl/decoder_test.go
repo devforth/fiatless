@@ -3,6 +3,7 @@ package xrpl
 import (
 	"encoding/hex"
 	"errors"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -75,11 +76,43 @@ func effectFor(t *testing.T, effects []scan.Effect, address string) scan.Effect 
 	return scan.Effect{}
 }
 
-// TestDecodePaymentDebitsSenderIncludingFee proves the core money shape and the
-// rule that separates XRPL from the account-model decoders: the sender's debit
-// is amount PLUS fee because that is what left the account, and there is no
-// second fee effect that would post the same drops twice.
-func TestDecodePaymentDebitsSenderIncludingFee(t *testing.T) {
+// eventOfKind returns the one event of a kind, failing if there is not exactly one.
+func eventOfKind(t *testing.T, events []scan.Event, kind string) scan.Event {
+	t.Helper()
+	var found []scan.Event
+	for _, event := range events {
+		if event.EventKind == kind {
+			found = append(found, event)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d events of kind %s in %#v, want exactly one", len(found), kind, events)
+	}
+	return found[0]
+}
+
+// TestDecodePaymentSplitsTheFeeOutOfTheSendersDelta proves the core money shape.
+//
+// rippled reports one net AccountRoot delta per account, so the sender's is
+// amount PLUS fee: the fee is not a node of its own. This decoder used to post
+// that combined number as a single balance_delta and emit no fee effect at all,
+// on the reasoning that a second effect would debit the same drops twice.
+//
+// That reasoning is right about the arithmetic and wrong about the shape, and
+// the shape is load-bearing. Canonical ingestion turns a `fee`-kind effect into
+// the project's `network_fee` posting, and the consolidation settlement charges
+// its fee hold against exactly that posting. With no such effect the posting
+// never exists, so every XRP consolidation stayed in `broadcast` with its hold
+// active, the item stayed reserved, and uq_evm_sweep_sessions_active_asset then
+// refused every later session for XRP on that network — a lane that reports no
+// work forever. The sweep fixtures had specified `xrpl_transaction_fee` with a
+// `payer:` effect since they were written; only the decoder disagreed.
+//
+// So the fee is SUBTRACTED from the sender's delta and re-emitted as its own
+// event, exactly as the Tron and Solana decoders do. The sum over the sender's
+// effects is unchanged, which is what the old comment was protecting, and the
+// assertion below states that sum explicitly.
+func TestDecodePaymentSplitsTheFeeOutOfTheSendersDelta(t *testing.T) {
 	decoder, nativeID := testDecoder(t)
 	destination := recipientAddress
 	decoded, err := decoder.Decode(Observation{
@@ -101,25 +134,26 @@ func TestDecodePaymentDebitsSenderIncludingFee(t *testing.T) {
 		decoded.RecipientAddress == nil || *decoded.RecipientAddress != recipientAddress {
 		t.Fatalf("transaction identity = %#v", decoded)
 	}
-	if len(decoded.Events) != 1 || decoded.Events[0].EventKind != EventKindBalanceChange {
-		t.Fatalf("events = %#v", decoded.Events)
+	if len(decoded.Events) != 2 {
+		t.Fatalf("events = %#v, want the balance change and the fee", decoded.Events)
 	}
-	event := decoded.Events[0]
+
+	event := eventOfKind(t, decoded.Events, EventKindBalanceChange)
 	if event.EventKey != "xrpl:"+canonicalHash(1) || event.TxID != canonicalHash(1) {
 		t.Fatalf("event identity = %#v", event)
 	}
-	// Exactly two: the fee is inside the sender's delta, never a third effect.
+	// Exactly two: the transfer's two sides. The fee is no longer among them.
 	if len(event.Effects) != 2 {
 		t.Fatalf("effects = %d, want debit + credit only", len(event.Effects))
 	}
 
 	debit := effectFor(t, event.Effects, senderAddress)
 	credit := effectFor(t, event.Effects, recipientAddress)
-	if debit.RawAmount != "-1000012" || credit.RawAmount != "1000000" {
+	// The transfer alone: 1000000 drops, with the 12-drop fee taken out.
+	if debit.RawAmount != "-1000000" || credit.RawAmount != "1000000" {
 		t.Fatalf("raw drops = %s / %s", debit.RawAmount, credit.RawAmount)
 	}
-	// 6 decimals: 1000012 drops is 1.000012 XRP.
-	if debit.Amount.String() != "-1.000012" || credit.Amount.String() != "1" {
+	if debit.Amount.String() != "-1" || credit.Amount.String() != "1" {
 		t.Fatalf("display amounts = %s / %s", debit.Amount.String(), credit.Amount.String())
 	}
 	if debit.Kind != models.ChainEffectKindBalanceDelta ||
@@ -132,9 +166,48 @@ func TestDecodePaymentDebitsSenderIncludingFee(t *testing.T) {
 	if debit.EffectKey != "account:"+senderAddress || credit.EffectKey != "account:"+recipientAddress {
 		t.Fatalf("effect keys = %s / %s", debit.EffectKey, credit.EffectKey)
 	}
+
+	// The fee, in the shape canonical ingestion turns into a network_fee posting
+	// and the consolidation settlement then charges its hold against.
+	feeEvent := eventOfKind(t, decoded.Events, EventKindTransactionFee)
+	if feeEvent.EventKey != "xrpl:"+canonicalHash(1)+":fee" || feeEvent.TxID != canonicalHash(1) {
+		t.Fatalf("fee event identity = %#v", feeEvent)
+	}
+	if len(feeEvent.Effects) != 1 {
+		t.Fatalf("fee effects = %#v, want exactly the payer debit", feeEvent.Effects)
+	}
+	burn := feeEvent.Effects[0]
+	if burn.Kind != models.ChainEffectKindFee || burn.Address != senderAddress ||
+		burn.EffectKey != "payer:"+senderAddress || burn.EffectIndex != 0 {
+		t.Fatalf("fee effect = %#v", burn)
+	}
+	if burn.RawAmount != "-12" || burn.Amount.String() != "-0.000012" ||
+		burn.ChainAssetID != nativeID {
+		t.Fatalf("fee amount = %s / %s", burn.RawAmount, burn.Amount.String())
+	}
 	if decoded.RawFee == nil || *decoded.RawFee != "12" ||
 		decoded.Fee == nil || decoded.Fee.String() != "0.000012" {
 		t.Fatalf("transaction fee = %v", decoded.RawFee)
+	}
+
+	// THE INVARIANT the split must not break: everything attributed to the
+	// sender still sums to the one number rippled reported, so the ledger is
+	// neither short nor double-charged. 1000000 + 12 = 1000012 drops.
+	sent := new(big.Int)
+	for _, event := range decoded.Events {
+		for _, effect := range event.Effects {
+			if effect.Address != senderAddress {
+				continue
+			}
+			drops, ok := new(big.Int).SetString(effect.RawAmount, 10)
+			if !ok {
+				t.Fatalf("effect raw amount %q is not drops", effect.RawAmount)
+			}
+			sent.Add(sent, drops)
+		}
+	}
+	if sent.String() != "-1000012" {
+		t.Fatalf("the sender's effects sum to %s drops, want the AccountRoot delta -1000012", sent)
 	}
 
 	// EffectIndex must follow one canonical order so the same transaction read
@@ -152,6 +225,10 @@ func TestDecodePaymentDebitsSenderIncludingFee(t *testing.T) {
 // TestDecodeFailedTransactionPostsOnlyTheFee proves XRPL's distinctive rule: a
 // tec-class failure is still in the ledger and still burns its fee, and that
 // lone debit is a network fee rather than a transfer.
+//
+// It needs no special case any more. The failure's whole AccountRoot delta IS
+// the fee, so taking the fee out leaves zero, nothing is emitted for it, and
+// the fee event carries the burn — the same path a successful payment takes.
 func TestDecodeFailedTransactionPostsOnlyTheFee(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	destination := recipientAddress
@@ -171,11 +248,12 @@ func TestDecodeFailedTransactionPostsOnlyTheFee(t *testing.T) {
 		t.Fatal("a tec result decoded as success")
 	}
 	if len(decoded.Events) != 1 || len(decoded.Events[0].Effects) != 1 {
-		t.Fatalf("events = %#v", decoded.Events)
+		t.Fatalf("events = %#v, want the fee alone", decoded.Events)
 	}
-	burn := decoded.Events[0].Effects[0]
+	feeEvent := eventOfKind(t, decoded.Events, EventKindTransactionFee)
+	burn := feeEvent.Effects[0]
 	if burn.Kind != models.ChainEffectKindFee || burn.RawAmount != "-12" ||
-		burn.Address != senderAddress {
+		burn.Address != senderAddress || burn.EffectKey != "payer:"+senderAddress {
 		t.Fatalf("fee burn = %#v", burn)
 	}
 }

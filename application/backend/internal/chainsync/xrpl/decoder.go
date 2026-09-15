@@ -31,6 +31,12 @@ import (
 // deltas derived from metadata, not the legs of one instructed transfer.
 const EventKindBalanceChange = "xrpl_balance_change"
 
+// EventKindTransactionFee carries the drops the signer burned, in its own event
+// as on Tron and Solana. Canonical ingestion turns its `fee`-kind effect into
+// the project's network_fee posting, which is what the consolidation settlement
+// charges its fee hold against.
+const EventKindTransactionFee = "xrpl_transaction_fee"
+
 const (
 	// ResultSuccess is the only result that moved value; every tec-class failure
 	// is still in the ledger and still charges its fee.
@@ -239,7 +245,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	}
 	succeeded := observation.TransactionResult == ResultSuccess
 
-	effects, err := d.effects(observation, account, succeeded, fee)
+	effects, err := d.effects(observation, account, fee)
 	if err != nil {
 		return scan.DecodedTransaction{}, err
 	}
@@ -253,6 +259,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		RecipientAddress: destination,
 		Succeeded:        succeeded,
 	}
+	var feeEffect *scan.Effect
 	if fee.Sign() > 0 {
 		feeAmount, amountErr := ledger.ExactAmountFromAtomic(fee, xrpDecimals)
 		if amountErr != nil {
@@ -260,10 +267,20 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 				fmt.Errorf("transaction fee: %w", amountErr))
 		}
 		rawFee := fee.String()
-		// Transaction row only: the fee is already inside the sender's AccountRoot
-		// delta, so a fee effect would post the same drops twice.
 		decoded.Fee = &feeAmount
 		decoded.RawFee = &rawFee
+		// The burn, in its own event as on Tron and Solana. effects() has taken
+		// these drops out of the signer's AccountRoot delta, so the two still
+		// sum to what rippled reported leaving the account.
+		feeEffect = &scan.Effect{
+			EffectKey:    "payer:" + account,
+			EffectIndex:  0,
+			ChainAssetID: d.native.ChainAssetID,
+			Address:      account,
+			Amount:       feeAmount.Neg(),
+			RawAmount:    "-" + rawFee,
+			Kind:         models.ChainEffectKindFee,
+		}
 	}
 
 	// The fee is charged to Account, so metadata that never reports the payer's
@@ -277,23 +294,31 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 			txHash, fee.String(), account))
 	}
 
-	if len(effects) == 0 {
-		return decoded, nil
+	if len(effects) > 0 {
+		decoded.Events = append(decoded.Events, scan.Event{
+			EventKey:  "xrpl:" + txHash,
+			TxID:      txHash,
+			EventKind: EventKindBalanceChange,
+			Effects:   effects,
+		})
 	}
-
-	decoded.Events = []scan.Event{{
-		EventKey:  "xrpl:" + txHash,
-		TxID:      txHash,
-		EventKind: EventKindBalanceChange,
-		Effects:   effects,
-	}}
+	if feeEffect != nil {
+		decoded.Events = append(decoded.Events, scan.Event{
+			EventKey:  "xrpl:" + txHash + ":fee",
+			TxID:      txHash,
+			EventKind: EventKindTransactionFee,
+			Effects:   []scan.Effect{*feeEffect},
+		})
+	}
 	return decoded, nil
 }
 
-// accountDelta is one AccountRoot's net XRP movement.
+// accountDelta is one AccountRoot's net XRP movement. feePayer marks the
+// signer's, the one delta the fee is inside of.
 type accountDelta struct {
-	address string
-	drops   *big.Int
+	address  string
+	drops    *big.Int
+	feePayer bool
 }
 
 // effects emits one signed effect per balance that moved: per AccountRoot whose
@@ -301,7 +326,7 @@ type accountDelta struct {
 // changed. They do not net to zero: the fee is destroyed, and only the legs
 // whose asset this deployment holds are emitted.
 func (d *Decoder) effects(
-	observation Observation, account string, succeeded bool, fee *big.Int,
+	observation Observation, account string, fee *big.Int,
 ) ([]scan.Effect, error) {
 	deltas := make([]accountDelta, 0, len(observation.AffectedNodes))
 	seen := make(map[string]struct{}, len(observation.AffectedNodes))
@@ -339,6 +364,13 @@ func (d *Decoder) effects(
 			}
 			continue
 		}
+		// The fee payer's node is read even when it reports no change. Its NET
+		// balance may be unchanged while the fee still left it, which means
+		// exactly that much came back (an offer crossing that returned the fee);
+		// the split below has to see the zero to emit that credit against the
+		// burn. The comparison is against the canonical signer address, so a
+		// node naming anyone else is untouched.
+		isFeePayer := fee.Sign() > 0 && strings.TrimSpace(node.Account) == account
 		final, err := parseDrops(fmt.Sprintf("affected node %d balance", index), *node.Balance)
 		if err != nil {
 			return nil, err
@@ -357,11 +389,14 @@ func (d *Decoder) effects(
 		if previous == nil {
 			// An existing entry with no PreviousFields.Balance: rippled lists only
 			// the fields that changed, so the balance did not.
-			continue
+			if !isFeePayer {
+				continue
+			}
+			previous = final
 		}
 
 		delta := new(big.Int).Sub(final, previous)
-		if delta.Sign() == 0 {
+		if delta.Sign() == 0 && !isFeePayer {
 			continue
 		}
 		address, err := normalizeAddress(fmt.Sprintf("affected node %d account", index), node.Account)
@@ -374,29 +409,34 @@ func (d *Decoder) effects(
 				"account %s appears in two affected nodes", address))
 		}
 		seen[address] = struct{}{}
-		deltas = append(deltas, accountDelta{address: address, drops: delta})
+		deltas = append(deltas, accountDelta{address: address, drops: delta, feePayer: isFeePayer})
 	}
 
-	negatedFee := new(big.Int).Neg(fee)
 	for _, delta := range deltas {
-		amount, err := ledger.ExactAmountFromAtomic(delta.drops, xrpDecimals)
+		drops := delta.drops
+		if delta.feePayer {
+			// rippled reports one net delta per AccountRoot and the fee is
+			// inside the signer's. The fee event carries those drops, so they
+			// come out here or the same drops post twice.
+			drops = new(big.Int).Add(drops, fee)
+			if drops.Sign() == 0 {
+				// Nothing moved but the fee: a tec-class failure, or an offer
+				// crossing that returned exactly what the fee cost. No special
+				// case for either — the fee event already says it.
+				continue
+			}
+		}
+		amount, err := ledger.ExactAmountFromAtomic(drops, xrpDecimals)
 		if err != nil {
 			return nil, observationError(fmt.Errorf("account %s delta: %w", delta.address, err))
-		}
-		// A tec-class failure charges the fee and nothing else, so that lone debit
-		// posts under the fee role. The comparison is exact: on a successful
-		// payment the sender's delta is amount+fee and is not a fee.
-		kind := models.ChainEffectKindBalanceDelta
-		if !succeeded && delta.address == account && delta.drops.Cmp(negatedFee) == 0 {
-			kind = models.ChainEffectKindFee
 		}
 		effects = append(effects, scan.Effect{
 			EffectKey:    "account:" + delta.address,
 			ChainAssetID: d.native.ChainAssetID,
 			Address:      delta.address,
 			Amount:       amount,
-			RawAmount:    delta.drops.String(),
-			Kind:         kind,
+			RawAmount:    drops.String(),
+			Kind:         models.ChainEffectKindBalanceDelta,
 		})
 	}
 

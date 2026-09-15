@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -363,38 +364,59 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	}
 
 	type effectRow struct {
+		EventKind string `gorm:"column:event_kind"`
 		Address   string `gorm:"column:address"`
 		RawAmount string `gorm:"column:raw_amount"`
 		Kind      string `gorm:"column:kind"`
 	}
 	var effects []effectRow
 	if err := db.Raw(`
-		SELECT effect.address, effect.raw_amount, effect.kind
+		SELECT event.event_kind, effect.address, effect.raw_amount, effect.kind
 		  FROM chain_effects effect
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ?
-		 ORDER BY effect.effect_index
+		 ORDER BY event.event_kind, effect.address
 	`, transaction.ID).Scan(&effects).Error; err != nil {
 		t.Fatal(err)
 	}
-	// Exactly two effects, and NEITHER is a fee effect. XRPL's fee is already
-	// inside the sender's metadata delta (-1000012 = -1000000 - 12), so a third
-	// fee effect would debit those 12 drops a second time. A test that only
-	// counted effects would pass while the sender's balance drifted.
-	if len(effects) != 2 {
-		t.Fatalf("canonical effects = %#v, want one debit and one credit", effects)
+	// Three rows across two events: the transfer's two sides, and the payer's
+	// burn in its own `xrpl_transaction_fee` event as on Tron and Solana.
+	//
+	// The fee used to be left inside the sender's one delta (-1000012), on the
+	// reasoning that reporting it twice would debit those 12 drops twice. The
+	// arithmetic was right and the shape was not: ingestion mints the project's
+	// network_fee posting from a `fee`-KIND effect, and the consolidation
+	// settlement charges its fee hold against exactly that posting — so with no
+	// such effect every XRP sweep sat in `broadcast` with its hold active and
+	// the lane reported no work. The fee is subtracted from the transfer here,
+	// so what must not change is the SUM, which is asserted below.
+	if len(effects) != 3 {
+		t.Fatalf("canonical effects = %#v, want the transfer's two sides and the fee", effects)
 	}
+	byRow := map[string]string{}
+	sent := big.NewInt(0)
 	for _, effect := range effects {
-		if effect.Kind != string(models.ChainEffectKindBalanceDelta) {
-			t.Fatalf("effect %#v: a successful XRPL payment posts no separate fee", effect)
+		byRow[effect.EventKind+"/"+effect.Kind+"/"+effect.Address] = effect.RawAmount
+		if effect.Address != senderAddress {
+			continue
 		}
+		drops, ok := new(big.Int).SetString(effect.RawAmount, 10)
+		if !ok {
+			t.Fatalf("effect %#v carries no drops", effect)
+		}
+		sent.Add(sent, drops)
 	}
-	byAddress := map[string]string{}
-	for _, effect := range effects {
-		byAddress[effect.Address] = effect.RawAmount
+	balance, fee := string(models.ChainEffectKindBalanceDelta), string(models.ChainEffectKindFee)
+	if byRow[chainxrpl.EventKindBalanceChange+"/"+balance+"/"+senderAddress] != "-1000000" ||
+		byRow[chainxrpl.EventKindBalanceChange+"/"+balance+"/"+recipientAddress] != "1000000" ||
+		byRow[chainxrpl.EventKindTransactionFee+"/"+fee+"/"+senderAddress] != "-12" {
+		t.Fatalf("canonical effects = %#v", byRow)
 	}
-	if byAddress[senderAddress] != "-1000012" || byAddress[recipientAddress] != "1000000" {
-		t.Fatalf("canonical effects = %#v", byAddress)
+	// The invariant the split must not break: everything the sender was charged
+	// still sums to the one number its AccountRoot reported.
+	if sent.String() != "-1000012" {
+		t.Fatalf("the sender's effects sum to %s drops, want the -1000012 its AccountRoot reported",
+			sent)
 	}
 
 	// One confirmation is finality on XRPL: the transaction's own validated
