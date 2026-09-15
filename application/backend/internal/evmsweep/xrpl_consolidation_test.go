@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/xrploutbound"
@@ -990,7 +991,7 @@ func newXRPLSweepFixtureWithPolicies(t *testing.T, policies PolicySet) *xrplSwee
 		nativeDecimals: 6, signerProfile: "xrpl-sweep", coinType: 144, addressType: "xrpl_classic",
 		treasuryAddress: treasury.address, depositAddress: deposit.address,
 		owner: xrplSweepFixtureOwner, seedCredit: "1000",
-		feeEventKind: "xrpl_transaction_fee", keyPrefix: "xrpl", txHashWidth: 8,
+		feeEventKind: xrplFeeEventKind, keyPrefix: xrplEventKeyPrefix, txHashWidth: 8,
 	})
 	core.requestAsset(t, core.nativeAsset)
 	fixture := &xrplSweepFixture{
@@ -1201,4 +1202,99 @@ func (f *xrplSweepFixture) afterReplay(t *testing.T, first, replayed *PreparedSw
 	if derived != first.TxHash {
 		t.Fatalf("the replayed bytes hash to %s, not to %s", derived, first.TxHash)
 	}
+}
+
+// The shape canonical ingestion writes for an XRPL fee, stated once: the
+// fixtures seed it, and TestTheXRPLSweepFixtureSeedsWhatIngestionWrites proves
+// the decoder emits it.
+const (
+	xrplFeeEventKind   = "xrpl_transaction_fee"
+	xrplEventKeyPrefix = "xrpl"
+)
+
+// TestTheXRPLSweepFixtureSeedsWhatIngestionWrites is the check whose absence let
+// a dead lane look green.
+//
+// This lane's settlement charges its fee hold against the network_fee posting
+// canonical ingestion writes, and nothing else will do; these fixtures seed that
+// posting by hand from an `xrpl_transaction_fee` event carrying a `payer:`
+// effect. The XRPL decoder emitted no such event — it folded the fee into the
+// sender's one balance delta — so every consolidation test passed while every
+// real XRP consolidation stayed in `broadcast` with its hold active, which
+// uq_evm_sweep_sessions_active_asset then turns into "no XRP sweep on this
+// network, ever", reported as no work.
+//
+// A fixture that claims to write what ingestion writes is only as good as the
+// comparison nobody had made. This is that comparison: the real decoder, over a
+// Payment of the shape this lane broadcasts, against the two values the fixture
+// seeds from.
+func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
+	source, destination := newXRPLSweepKey(t), newXRPLSweepKey(t)
+	nativeID := uuid.New()
+	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: nativeID})
+	if err != nil {
+		t.Fatalf("build the XRPL decoder: %v", err)
+	}
+	txHash := strings.ToUpper(strings.Repeat("ab", 32))
+	ledgerHash := strings.ToUpper(strings.Repeat("cd", 32))
+	sent, fee := "99000000", "20"
+	before, after := "100000000", "900000"
+	target := destination.address
+	decoded, err := decoder.Decode(chainxrpl.Observation{
+		TxHash: txHash, LedgerHash: ledgerHash, LedgerIndex: 20_784_213,
+		TransactionIndex: 0, Account: source.address, Destination: &target,
+		TransactionType: "Payment", FeeDrops: fee,
+		TransactionResult: chainxrpl.ResultSuccess,
+		AffectedNodes: []chainxrpl.AffectedNode{
+			{
+				EntryType: chainxrpl.EntryTypeAccountRoot, Account: source.address,
+				Balance: &after, PreviousBalance: &before,
+			},
+			{
+				EntryType: chainxrpl.EntryTypeAccountRoot, Account: target,
+				Balance: &sent, PreviousBalance: new(string),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("decode a consolidation Payment: %v", err)
+	}
+
+	canonicalHash := "0x" + strings.ToLower(txHash)
+	var fees []scanEventShape
+	for _, event := range decoded.Events {
+		if event.EventKind != xrplFeeEventKind {
+			continue
+		}
+		fees = append(fees, scanEventShape{key: event.EventKey, effects: len(event.Effects),
+			effectKey: event.Effects[0].EffectKey, kind: string(event.Effects[0].Kind),
+			address: event.Effects[0].Address, raw: event.Effects[0].RawAmount})
+	}
+	if len(fees) != 1 {
+		t.Fatalf("the decoder emitted %d %s events, and the fixtures seed exactly one; "+
+			"events = %#v", len(fees), xrplFeeEventKind, decoded.Events)
+	}
+	got := fees[0]
+	// Exactly the row writeOutcome seeds: the event key, the payer effect key,
+	// the fee kind, and the signer as the address the hold is charged for.
+	if want := xrplEventKeyPrefix + ":" + canonicalHash + ":fee"; got.key != want {
+		t.Fatalf("fee event key = %s, want the seeded %s", got.key, want)
+	}
+	if got.effects != 1 || got.effectKey != "payer:"+source.address ||
+		got.kind != string(models.ChainEffectKindFee) || got.address != source.address {
+		t.Fatalf("fee effect = %+v, want one payer:%s fee effect", got, source.address)
+	}
+	if got.raw != "-"+fee {
+		t.Fatalf("fee effect drops = %s, want -%s", got.raw, fee)
+	}
+}
+
+// scanEventShape is the handful of fields the fixture comparison above reads.
+type scanEventShape struct {
+	key       string
+	effects   int
+	effectKey string
+	kind      string
+	address   string
+	raw       string
 }
