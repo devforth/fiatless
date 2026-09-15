@@ -23,5 +23,18 @@ services:
       # withdrawals:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
+      # Ethereum Sepolia acceptance (2026-09-15): same mnemonic as Tron, the
+      # public Sepolia RPC, Etherscan V2 for the history lane (the EVM runtime
+      # refuses to compose without a key: history must never silently no-op),
+      # and the two 6-decimal test tokens (USDT 0xaA8E…, USDC 0x94a9…) swept
+      # from 1 unit. Asset keys are lower-case, as EIP155Profile folds them.
+      ETHEREUM_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
+      ETHEREUM_NODE_URL: "https://rpc.sepolia.ethpandaops.io"
+      ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY}
+      EVM_CANONICAL_TERMINAL_VERIFIER: provider_boundary_block
+      EVM_OUTBOUND_ENABLED: "true"
+      EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
+      EVM_SWEEP_ENABLED: "true"
+      EVM_SWEEP_POLICIES_JSON: '[{"chain_id":11155111,"asset_key":"native","minimum_sweep_amount":"0.001","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0","minimum_sweep_amount":"1","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0x94a9d9ac8a22534e3faca9f4e7f2e2cf85d5e4c8","minimum_sweep_amount":"1","retain_amount":"0"}]'
       DEPOSIT_WALLET_WORKER_ENABLED: "true"
       HISTORY_BACKFILL_WORKER_ENABLED: "true"
