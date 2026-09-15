@@ -76,6 +76,7 @@ func (c Config) shared() chainruntime.Config {
 		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 120 * time.Second,
 		ScannerLeaseDuration: 300 * time.Second, ScannerStaleAfter: 10 * time.Minute,
 		LiveDrainMaxSteps:        10,
+		LivePrefetchDepth:        8,
 		ConfirmationPollInterval: 60 * time.Second, ConfirmationTimeout: 120 * time.Second,
 		ConfirmationDrainMaxTransactions: 200,
 		WatchdogPollInterval:             60 * time.Second, WatchdogTimeout: 30 * time.Second,

@@ -47,6 +47,9 @@ type Config struct {
 	ScannerLeaseDuration time.Duration
 	ScannerStaleAfter    time.Duration
 	LiveDrainMaxSteps    int
+	// LivePrefetchDepth is how many blocks the scanner keeps in flight ahead
+	// of the one it is committing (scan.PrefetchSource); zero disables it.
+	LivePrefetchDepth int
 
 	ConfirmationPollInterval         time.Duration
 	ConfirmationTimeout              time.Duration
@@ -71,8 +74,16 @@ func (c Config) validate(label string) error {
 	if c.MaxReorgDepth == 0 || c.MaxReorgDepth > 100_000 {
 		return fmt.Errorf("canonical %s maximum reorg depth must be between 1 and 100000", label)
 	}
+	if c.LivePrefetchDepth < 0 || c.LivePrefetchDepth > MaximumLivePrefetchDepth {
+		return fmt.Errorf("canonical %s live prefetch depth must be between 0 and %d", label, MaximumLivePrefetchDepth)
+	}
 	return nil
 }
+
+// MaximumLivePrefetchDepth bounds the look-ahead: every prefetched block is a
+// request under the node client's rate limiter, and a block fetched before a
+// reorg deepens the apparent reorg by up to this many blocks.
+const MaximumLivePrefetchDepth = 64
 
 // Network is the single network a bundle serves. Tokens become canonical
 // through the admission path, not here.
@@ -205,7 +216,11 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	scanner, err := scan.NewScanner[O](b.db, b.spec.Source, assets.Decoder, b.writer, scan.Config{
+	var source scan.Source[O] = b.spec.Source
+	if b.config.LivePrefetchDepth > 0 {
+		source = scan.NewPrefetchSource[O](source, b.config.LivePrefetchDepth)
+	}
+	scanner, err := scan.NewScanner[O](b.db, source, assets.Decoder, b.writer, scan.Config{
 		Stream:       b.spec.Stream,
 		BlockchainID: b.network.BlockchainID, AllowlistRevision: assets.Revision,
 		Owner: b.config.Owner, Provider: b.spec.Provider,

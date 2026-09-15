@@ -113,6 +113,16 @@ type scannerFixture struct {
 
 func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjector) scannerFixture {
 	t.Helper()
+	return newScannerFixtureWith(t, maxReorgDepth, projector, nil)
+}
+
+// newScannerFixtureWith lets a test put a wrapper between the scanner and the
+// fake node, the way the runtime composes the prefetch.
+func newScannerFixtureWith(
+	t *testing.T, maxReorgDepth uint64, projector ReorgProjector,
+	wrap func(Source[testObservation]) Source[testObservation],
+) scannerFixture {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
 	coinID, chainID, blockchainID, assetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -201,7 +211,11 @@ func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjec
 		MaxReorgDepth: maxReorgDepth, ReorgProjector: projector,
 		AddressMode: canonical.AddressCaseInsensitive,
 	}
-	scanner, err := NewScanner(db, source, decoder, writer, config)
+	var scanned Source[testObservation] = source
+	if wrap != nil {
+		scanned = wrap(source)
+	}
+	scanner, err := NewScanner(db, scanned, decoder, writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +533,21 @@ func TestMissingReceiptNeverAdvances(t *testing.T) {
 }
 
 func TestShallowReorgOrphansNodeAndHistoryThenResurrects(t *testing.T) {
-	fixture := newScannerFixture(t, 8, nil)
+	runShallowReorg(t, newScannerFixture(t, 8, nil))
+}
+
+// TestShallowReorgThroughThePrefetchSource runs the same fork with blocks
+// prefetched ahead of the scanner: a block fetched before the fork must not
+// survive the rewind, and nothing past the observed head may be requested.
+func TestShallowReorgThroughThePrefetchSource(t *testing.T) {
+	runShallowReorg(t, newScannerFixtureWith(t, 8, nil,
+		func(source Source[testObservation]) Source[testObservation] {
+			return NewPrefetchSource[testObservation](source, 3)
+		}))
+}
+
+func runShallowReorg(t *testing.T, fixture scannerFixture) {
+	t.Helper()
 	hash1, oldHash2, newHash2, hash3 := testHash(1), testHash(20), testHash(21), testHash(30)
 	txHash := testHash(202)
 	fixture.source.setBlock(transferBlock(2, oldHash2, hash1, txHash))

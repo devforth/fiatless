@@ -24,6 +24,8 @@ const (
 	DefaultConfirmationTimeout      = 4 * time.Second
 
 	DefaultLiveDrainMaxSteps                = 32
+	DefaultLivePrefetchDepth                = 8
+	MaximumLivePrefetchDepth                = 64
 	MaximumLiveDrainSteps                   = 1024
 	DefaultConfirmationDrainMaxTransactions = 128
 	MaximumConfirmationDrainTransactions    = 4096
@@ -50,6 +52,9 @@ type ScheduleConfig struct {
 
 	LiveDrainMaxSteps                int
 	ConfirmationDrainMaxTransactions int
+	// LivePrefetchDepth is how many blocks the scanner keeps in flight ahead of
+	// the one it is committing; zero disables the prefetch.
+	LivePrefetchDepth int
 }
 
 // ResolveSchedule applies defaults to zero fields, then validates the
@@ -77,6 +82,12 @@ func ResolveSchedule(config ScheduleConfig) (ScheduleConfig, error) {
 		}
 	}
 
+	if config.LivePrefetchDepth < 0 || config.LivePrefetchDepth > MaximumLivePrefetchDepth {
+		return ScheduleConfig{}, fmt.Errorf(
+			"%w: live prefetch depth must be between 0 and %d",
+			ErrInvalidSchedule, MaximumLivePrefetchDepth,
+		)
+	}
 	if config.LiveDrainMaxSteps <= 0 || config.LiveDrainMaxSteps > MaximumLiveDrainSteps {
 		return ScheduleConfig{}, fmt.Errorf(
 			"%w: live drain max steps must be between 1 and %d",
@@ -176,6 +187,9 @@ func applyScheduleDefaults(config *ScheduleConfig) {
 	}
 	if config.LiveDrainMaxSteps == 0 {
 		config.LiveDrainMaxSteps = DefaultLiveDrainMaxSteps
+	}
+	if config.LivePrefetchDepth == 0 {
+		config.LivePrefetchDepth = DefaultLivePrefetchDepth
 	}
 	if config.ConfirmationDrainMaxTransactions == 0 {
 		config.ConfirmationDrainMaxTransactions = DefaultConfirmationDrainMaxTransactions

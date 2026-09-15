@@ -35,6 +35,7 @@ func TestResolveScheduleAppliesSafeDefaults(t *testing.T) {
 		ConfirmationTimeout:              runtimeconfig.DefaultConfirmationTimeout,
 		LiveDrainMaxSteps:                runtimeconfig.DefaultLiveDrainMaxSteps,
 		ConfirmationDrainMaxTransactions: runtimeconfig.DefaultConfirmationDrainMaxTransactions,
+		LivePrefetchDepth:                runtimeconfig.DefaultLivePrefetchDepth,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved defaults:\n got: %+v\nwant: %+v", got, want)
