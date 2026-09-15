@@ -82,6 +82,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains/" + id + "/assets/" + id + "/enable", status: 401, want: legacy401},
+		{method: "POST", path: "/api/v1/blockchains/" + id + "/confirmation-policy", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/coins", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/coins/" + id, status: 401, want: legacy401},

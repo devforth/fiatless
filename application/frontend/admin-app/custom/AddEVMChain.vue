@@ -1,7 +1,7 @@
 <template>
   <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
        shrinks to the button, so two dialogs share the list page's button row. -->
-  <span class="inline-flex">
+  <span v-if="mayConfigure" class="inline-flex">
   <Dialog class="w-[600px]" header="Add EVM Blockchain" :buttons="dialogButtons">
     <template #trigger>
       <Button @click="openDialog" icon="flowbite:plus-solid">Add EVM Chain</Button>
@@ -75,6 +75,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { Select, Input, Dialog, Button } from '@/afcl';
+import { can } from './can';
 import {
   DEFAULT_EVM_SLIP44,
   REQUIRED_NATIVE_DECIMALS,
@@ -83,6 +84,11 @@ import {
   nativeDecimalsOf,
   type RegistryChain,
 } from './addEVMChain';
+
+const props = defineProps<{ adminUser?: unknown }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayConfigure = computed(() => can(props.adminUser, 'custom:blockchains.configure'));
 
 const availableChains = ref<RegistryChain[]>([]);
 const selectedChainId = ref<number | ''>('');

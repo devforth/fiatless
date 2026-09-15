@@ -6,24 +6,25 @@ import type {
   IAdminForth,
 } from "adminforth";
 import { randomUUID } from "crypto";
-import { ADMIN_ROLES, allowedFor } from "../roles.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-
-/**
- * Who holds an account is itself privileged, so only security_admin lists,
- * shows, creates, edits or deletes this table; roles.ts holds the matrix.
- */
-const identityAdministration = allowedFor("admin_users.read");
+import { refuseIfAmplifying, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
 }
 
-const ROLE_LABELS: Record<(typeof ADMIN_ROLES)[number], string> = {
-  observer: "Observer — read only",
-  operator: "Operator — read and network configuration",
-  security_admin: "Security Admin — read and user administration",
-};
+function accountsView(adminforth: IAdminForth): AccountsView {
+  return {
+    users: () =>
+      adminforth.resource("admin_users").list([], 1000, 0, [], ["id", "role"]) as Promise<
+        { id: string; role?: unknown }[]
+      >,
+    roles: () =>
+      adminforth.resource("admin_roles").list([], 1000, 0, [], ["name", "permissions"]) as Promise<
+        { name: string; permissions?: unknown }[]
+      >,
+  };
+}
 
 export default {
   dataSource: "maindb",
@@ -31,16 +32,11 @@ export default {
   resourceId: "admin_users",
   label: "Admin Users",
   recordLabel: (r) => `👤 ${r.email}`,
-  options: {
-    allowedActions: {
-      list: identityAdministration,
-      show: identityAdministration,
-      filter: identityAdministration,
-      create: allowedFor("admin_users.create"),
-      edit: allowedFor("admin_users.edit"),
-      delete: allowedFor("admin_users.delete"),
-    },
-  },
+  // No allowedActions here: withPermissionGates in index.ts binds all six to
+  // `admin_users:<action>`, the same as every other resource. Declaring them
+  // twice is how this console ended up with a Vue component comparing role
+  // strings beside a matrix that had already decided.
+  options: {},
   columns: [
     {
       name: "id",
@@ -74,11 +70,16 @@ export default {
       fillOnCreate: ({ initialRecord, adminUser }) => new Date().toISOString(),
     },
     {
-      // The database holds the same closed set in the `ck_admin_users_role`
-      // CHECK, so a role this list does not offer cannot be stored either.
+      // A reference to an admin_roles row as of migration 19, where it used to
+      // be one of three literals in a CHECK. The dropdown is therefore whatever
+      // roles exist -- including one created five minutes ago -- and the
+      // foreign key is what refuses a name that has no row.
       name: "role",
       type: AdminForthDataTypes.STRING,
-      enum: ADMIN_ROLES.map((value) => ({ value, label: ROLE_LABELS[value] })),
+      required: { create: true },
+      foreignResource: {
+        resourceId: "admin_roles",
+      },
     },
     {
       name: "password",
@@ -123,6 +124,16 @@ export default {
         // fillOnCreate only fills a value that is still undefined.
         record.id = record.id ?? randomUUID();
 
+        // An account cannot create one stronger than itself -- otherwise
+        // `admin_users:create` alone mints a security_admin and logs in as it.
+        const amplifying = await refuseIfAmplifying(
+          accountsView(adminforth),
+          adminUser,
+          typeof record.role === "string" ? record.role : (record.role?.pk ?? null),
+          `Creating an account in role "${typeof record.role === "string" ? record.role : record.role?.pk}"`,
+        );
+        if (amplifying) return amplifying;
+
         // Evidence first: an unattributed console account is what an attacker wants.
         const recorded = await guardWithAudit(auditSink(adminforth), {
           adminUser,
@@ -160,6 +171,37 @@ export default {
           return { ok: false, error: "You cannot change your own role" };
         }
 
+        // BOTH SIDES of the edit, against the actor's own grants. Editing an
+        // account that already outranks you is a takeover -- `password` is
+        // writable here, it is only hidden from show, list and filter -- and
+        // raising one into a stronger role is the same attack forwards. See
+        // lockout.ts.
+        const view = accountsView(adminforth);
+        const standing = await refuseIfAmplifying(
+          view, adminUser, oldRecord.role, `Editing ${oldRecord.email}`,
+        );
+        if (standing) return standing;
+
+        // Moving somebody else off the role that administers roles can be the
+        // last such move. A foreignResource column is rewritten to
+        // { label, pk } when it is READ, so a written value can arrive either
+        // way and both spellings are accepted here.
+        if (updates.role !== undefined) {
+          const nextRole =
+            typeof updates.role === "string" ? updates.role : (updates.role?.pk ?? null);
+          const raising = await refuseIfAmplifying(
+            view, adminUser, nextRole, `Moving ${oldRecord.email} to "${nextRole}"`,
+          );
+          if (raising) return raising;
+
+          const refusal = await refuseIfLastAdministrator(
+            view,
+            { user: { id: oldRecord.id, role: nextRole } },
+            `Moving ${oldRecord.email} to "${nextRole}"`,
+          );
+          if (refusal) return refusal;
+        }
+
         // The audit row carries field NAMES; redactSecrets in consoleAudit.ts
         // keeps the plaintext password out of the values.
         const recorded = await guardWithAudit(auditSink(adminforth), {
@@ -191,6 +233,21 @@ export default {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
+        // Deleting an account that outranks you removes a check on you.
+        const outranking = await refuseIfAmplifying(
+          accountsView(adminforth), adminUser, record.role, `Deleting ${record.email}`,
+        );
+        if (outranking) return outranking;
+
+        // The deleted account holds nothing afterwards, so it cannot be the one
+        // that repairs a console nobody else can administer.
+        const refusal = await refuseIfLastAdministrator(
+          accountsView(adminforth),
+          { user: { id: record.id, role: null } },
+          `Deleting ${record.email}`,
+        );
+        if (refusal) return refusal;
+
         return guardWithAudit(auditSink(adminforth), {
           adminUser,
           action: "admin_users.delete",

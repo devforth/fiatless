@@ -8,11 +8,25 @@ import { buildConsoleAuditRow } from "../consoleAudit.js";
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
 
-const operator = {
+/** Reading a sweep screen is a read of the networks screen; running one is a door. */
+const BLOCKCHAINS_SHOW = "blockchains:show";
+const SWEEPS_RUN = "custom:sweeps.run";
+
+/**
+ * Sessions the way the authorize hook hands them to a gate: `permissions` is
+ * the flat list of keys every gate reads, and `dbUser.role` is only what the
+ * audit row records.
+ */
+const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
-  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
-};
-const observer = { ...operator, dbUser: { ...operator.dbUser, role: "observer" } };
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
+  permissions,
+});
+
+/** Holds both keys: may read the sweep screens and run a sweep from them. */
+const operator = session("operator", [BLOCKCHAINS_SHOW, SWEEPS_RUN]);
+/** Holds the read key only, which is what the two GETs ask for. */
+const observer = session("observer", [BLOCKCHAINS_SHOW]);
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
@@ -153,7 +167,9 @@ test("a malformed network id reaches neither the audit trail nor the backend", a
   assert.equal(captured.status, 400);
 });
 
-test("only the operator may sweep; an observer is refused before anything is recorded", async () => {
+// Reading the sweep screens does not imply running a sweep: the session below
+// holds blockchains:show and not custom:sweeps.run.
+test("only a session holding custom:sweeps.run may sweep; a reader is refused before anything is recorded", async () => {
   const h = harness();
   const { captured, res } = response();
   await withProxy(h.fetchStub as never, () =>
@@ -164,6 +180,7 @@ test("only the operator may sweep; an observer is refused before anything is rec
   );
   assert.deepEqual(h.order, []);
   assert.equal(captured.status, 403);
+  assert.deepEqual(captured.body, { error: `Your role does not hold ${SWEEPS_RUN}` });
 });
 
 test("flipping a gate is audited with the operator's reason, then forwarded to that asset", async () => {
@@ -198,7 +215,7 @@ test("flipping a gate is audited with the operator's reason, then forwarded to t
   assert.equal(h.rows.length, 1, "a malformed asset id was audited");
 });
 
-test("the reads forward the network id and need only console.read", async () => {
+test("the reads forward the network id and need only blockchains:show", async () => {
   const h = harness();
   for (const path of ["sessions", "assets"]) {
     const { captured, res } = response();

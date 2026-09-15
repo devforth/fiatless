@@ -24,6 +24,27 @@ const rate: Rate = {
   usable_for_quote: true,
 };
 
+const REFERENCE_READ = "custom:reference.read";
+const RATE_SOURCES = "custom:rate_sources.configure";
+
+/**
+ * A session the way the authorize hook hands it to a gate: `permissions` is the
+ * flat list of keys every gate reads, and `dbUser.role` is only what the audit
+ * row records -- no gate looks at it any more.
+ */
+const session = (role: unknown, permissions: string[]) => ({
+  pk: "9f6c1d20-0000-4000-8000-000000000001",
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
+  permissions,
+});
+
+/** Holds the reference-feed key and nothing else. */
+const reader = session("observer", [REFERENCE_READ]);
+/** `*` is every key there is: the arm a fresh deployment's first account holds. */
+const wildcard = session("security_admin", ["*"]);
+/** Holds the source-configuration key, and the feed key its screen also reads. */
+const configurer = session("operator", [RATE_SOURCES, REFERENCE_READ]);
+
 test("an open rates screen stops presenting an expired snapshot as eligible", () => {
   assert.deepEqual(referenceState(rate, Date.parse("2026-09-06T10:01:59Z")), { status: "fresh", eligible: true });
   assert.deepEqual(referenceState(rate, Date.parse("2026-09-06T10:02:00Z")), { status: "stale", eligible: false });
@@ -66,7 +87,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer rates-proxy-test-key");
     return new Response(JSON.stringify(body), { status: upstreamStatus, headers: { "content-type": "application/json" } });
   });
-  const invoke = async (role: string) => {
+  const invoke = async (adminUser: unknown) => {
     let statusCode = 200;
     let result: unknown;
     const headers: Record<string, string> = {};
@@ -76,23 +97,27 @@ test("rates use the authorized console proxy and preserve exact prices and backe
       json(value: unknown) { result = value; },
       send(value: Buffer) { result = JSON.parse(value.toString()); },
     };
-    await handler!({ adminUser: { dbUser: { role } } } as never, response as never);
+    await handler!({ adminUser } as never, response as never);
     return { statusCode, result, headers };
   };
 
-  assert.equal((await invoke("unknown")).statusCode, 403);
-  assert.equal(fetchMock.mock.callCount(), 0, "an unauthorized role reached the backend");
-  for (const role of ["observer", "operator", "security_admin"]) {
-    const response = await invoke(role);
-    assert.equal(response.statusCode, 200);
+  // The feed is gated on custom:reference.read. A session holding nothing, and
+  // one holding the other rates key but not this one, are both refused.
+  for (const refused of [session("observer", []), session("operator", [RATE_SOURCES])]) {
+    assert.equal((await invoke(refused)).statusCode, 403, JSON.stringify(refused.permissions));
+  }
+  assert.equal(fetchMock.mock.callCount(), 0, `a session without ${REFERENCE_READ} reached the backend`);
+  for (const permitted of [reader, wildcard]) {
+    const response = await invoke(permitted);
+    assert.equal(response.statusCode, 200, JSON.stringify(permitted.permissions));
     assert.equal(response.headers["Cache-Control"], "no-store");
     assert.deepEqual(response.result, body);
   }
   upstreamStatus = 503;
-  assert.equal((await invoke("observer")).statusCode, 503);
+  assert.equal((await invoke(reader)).statusCode, 503);
   delete process.env.FIATLESS_API_KEY;
   const before = fetchMock.mock.callCount();
-  assert.equal((await invoke("observer")).statusCode, 503);
+  assert.equal((await invoke(reader)).statusCode, 503);
   assert.equal(fetchMock.mock.callCount(), before);
 });
 
@@ -344,7 +369,7 @@ test("changing a source is audited under the console prefix before the backend i
   });
 
   const body = { coin_code: "btc", provider: "gemini", enabled: false, reason: "quoting a market that has not traded since Tuesday" };
-  const invoke = async (role: string) => {
+  const invoke = async (adminUser: unknown) => {
     let statusCode = 200;
     let result: unknown;
     const response = {
@@ -354,19 +379,20 @@ test("changing a source is audited under the console prefix before the backend i
       send(value: Buffer) { result = JSON.parse(value.toString()); },
       end() {},
     };
-    await handler!({ adminUser: { dbUser: { role, email: "ops@example.com" } }, body } as never, response as never);
+    await handler!({ adminUser, body } as never, response as never);
     return { statusCode, result };
   };
 
-  // A read-only or unrecognised role holds no configuration duty: refused
-  // before the audit row, let alone the backend. (security_admin holds every
-  // action for now — the owner's interim decision, pinned in roles.test.ts.)
-  for (const role of ["observer", "superadmin"]) {
-    assert.equal((await invoke(role)).statusCode, 403, role);
+  // Configuring a source is gated on custom:rate_sources.configure, which the
+  // reference-feed key does not imply: a session that can read the rates screen
+  // and one that holds nothing are both refused before the audit row, let alone
+  // the backend.
+  for (const refused of [reader, session("superadmin", [])]) {
+    assert.equal((await invoke(refused)).statusCode, 403, JSON.stringify(refused.permissions));
   }
-  assert.deepEqual(order, [], `${order.join(", ")} happened for a role that may not configure sources`);
+  assert.deepEqual(order, [], `${order.join(", ")} happened for a session without ${RATE_SOURCES}`);
 
-  assert.deepEqual(await invoke("operator"), { statusCode: 200, result: confirmed });
+  assert.deepEqual(await invoke(configurer), { statusCode: 200, result: confirmed });
   assert.deepEqual(order, ["audit", "fetch"], "the backend was asked before the human was named");
   assert.equal(written.length, 1);
   assert.equal(written[0].action, "admin_console.rate_sources.configure");
@@ -378,6 +404,6 @@ test("changing a source is audited under the console prefix before the backend i
   // Evidence that cannot be written stops the change: the backend is never asked.
   auditAccepts = false;
   const before = fetchMock.mock.callCount();
-  assert.equal((await invoke("operator")).statusCode, 503);
+  assert.equal((await invoke(configurer)).statusCode, 503);
   assert.equal(fetchMock.mock.callCount(), before, "an unrecorded change reached the backend");
 });

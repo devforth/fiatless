@@ -68,7 +68,7 @@
               <td class="py-2 pr-4 tabular-nums">{{ asset.allowlist_revision }}</td>
               <td class="py-2 pr-4 tabular-nums">{{ asset.verified_position ?? "—" }}</td>
               <td class="py-2">
-                <Button v-if="canEnable(asset.state)" variant="secondary" :disabled="submitting" @click="openEnable(asset)">Enable</Button>
+                <Button v-if="mayConfigure && canEnable(asset.state)" variant="secondary" :disabled="submitting" @click="openEnable(asset)">Enable</Button>
               </td>
             </tr>
             <tr v-if="enabling === asset.id" class="border-t border-gray-200 dark:border-gray-700">
@@ -108,8 +108,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { Button, Checkbox, Input } from "@/afcl";
+import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { buildEnableRequest, canEnable, describeErrorText, identityOf, type NetworkAsset } from "./addToken";
 
@@ -119,6 +120,9 @@ const props = defineProps<{
   adminUser?: unknown;
   meta?: unknown;
 }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
 
 const CAPABILITIES = ["deposit", "withdraw", "sweep"] as const;
 

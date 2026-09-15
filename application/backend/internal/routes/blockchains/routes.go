@@ -53,6 +53,8 @@ func NewHandler(repos *repositories.Repositories, profiles *runtimeconfig.Dynami
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/blockchains/evm/available", apperr.Wrap(h.GetAvailableEVMChains))
 	router.Handle("POST /api/v1/blockchains", apperr.Wrap(h.CreateEVMChain))
+	router.Handle("POST /api/v1/blockchains/{id}/confirmation-policy",
+		apperr.Wrap(h.SetConfirmationPolicy))
 }
 
 func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) error {

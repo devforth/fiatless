@@ -1,5 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
+import { sensitiveColumn } from "../permissions.js";
 
 const hiddenExactColumn = (name: string, label: string) => ({
   name,
@@ -106,13 +107,13 @@ export default {
       name: "sender_address",
       label: "Sender",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
+      ...sensitiveColumn("chain_transactions", "sender_address", { list: false }),
     },
     {
       name: "recipient_address",
       label: "Recipient",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
+      ...sensitiveColumn("chain_transactions", "recipient_address", { list: false }),
     },
     {
       name: "fee",

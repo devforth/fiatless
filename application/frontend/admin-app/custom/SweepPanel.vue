@@ -18,7 +18,8 @@
         </p>
       </div>
       <div class="flex gap-2">
-        <SweepNow :record="record" @opened="() => void loadSessions()" />
+        <!-- SweepNow gates its own trigger on custom:sweeps.run, so the session has to reach it. -->
+        <SweepNow :record="record" :adminUser="adminUser" @opened="() => void loadSessions()" />
         <Button variant="secondary" :disabled="loading" :loader="loading" @click="() => void reload()">Refresh</Button>
       </div>
     </div>
@@ -30,7 +31,7 @@
         The gate is <code>chain_asset_states.sweep_enabled</code>, read by every sweep tick; a change
         takes effect on the next one, with no restart. Only an active asset can carry it.
       </p>
-      <label class="block max-w-xl text-sm">
+      <label v-if="maySweep" class="block max-w-xl text-sm">
         <span class="mb-1 block font-medium">Reason for the next change</span>
         <Input type="text" fullWidth v-model="reason" placeholder="Pausing USDT consolidation during the fee spike" />
         <span class="mt-1 block text-gray-500 dark:text-gray-400">
@@ -56,10 +57,12 @@
               <td class="py-2 pr-4">{{ asset.state }}</td>
               <td class="py-2 pr-4">
                 <Toggle
+                  v-if="maySweep"
                   :modelValue="asset.sweep_enabled"
                   :disabled="asset.state !== 'active' || flipping !== null || reason.trim() === ''"
                   @update:modelValue="(enabled: boolean) => void flip(asset, enabled)"
                 ><span class="text-gray-700 dark:text-gray-300">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span></Toggle>
+                <span v-else class="text-gray-700 dark:text-gray-300">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span>
               </td>
               <td class="py-2 pr-4">{{ date(asset.updated_at) }}</td>
             </tr>
@@ -111,9 +114,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { Button, Input, Toggle } from "@/afcl";
 import SweepNow from "./SweepNow.vue";
+import { can } from "./can";
 import { formatConsoleDateTime } from "./consoleDate";
 import {
   loadSweepAssets,
@@ -131,6 +135,9 @@ const props = defineProps<{
   adminUser?: unknown;
   meta?: unknown;
 }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const maySweep = computed(() => can(props.adminUser, "custom:sweeps.run"));
 
 const loading = ref(false);
 const error = ref("");

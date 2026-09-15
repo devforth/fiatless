@@ -22,7 +22,11 @@ export default {
         customActionIcons: '@@/SweepNow.vue',
       },
       show: {
-        bottom: ['@@/AssetsPanel.vue', '@@/SweepPanel.vue'],
+        bottom: [
+          '@@/AssetsPanel.vue',
+          '@@/SweepPanel.vue',
+          { file: '@@/RecentTransactions.vue', meta: { field: 'blockchain_id' } },
+        ],
       },
     }
   },

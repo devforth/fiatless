@@ -60,8 +60,11 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// xrpl: 19), the logical-chain reads (/chains: 3) and the cross-chain token
 	// reads (/tokens: 2) were deleted: testnet-only, absent from the OpenAPI
 	// contract, and nothing — the console included — ever called them.
-	if len(apiRoutePolicies) != 33 {
-		t.Fatalf("policy count = %d, want 33", len(apiRoutePolicies))
+	// 34 after the console could set a network's confirmation policy: the one
+	// door that decides when a deposit counts as money, so it carries the same
+	// chain-administration scope as admitting the network itself.
+	if len(apiRoutePolicies) != 34 {
+		t.Fatalf("policy count = %d, want 34", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {

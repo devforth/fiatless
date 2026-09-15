@@ -72,6 +72,15 @@ func DeriveCanonicalAssetID(blockchainID uuid.UUID, assetKey string) uuid.UUID {
 }
 
 func deriveConfirmationPolicyID(blockchainID uuid.UUID, version int64) uuid.UUID {
+	return ConfirmationPolicyID(blockchainID, version)
+}
+
+// ConfirmationPolicyID is the deterministic id of one confirmation policy
+// version. Exported because provisioning is no longer the only writer: an
+// operator raising or lowering a network's confirmation bar adds the next
+// version through the console, and a second id convention would leave two
+// policies claiming the same (blockchain, version).
+func ConfirmationPolicyID(blockchainID uuid.UUID, version int64) uuid.UUID {
 	return uuid.NewSHA1(
 		confirmationPolicyNamespace,
 		[]byte(blockchainID.String()+"|v"+strconv.FormatInt(version, 10)),

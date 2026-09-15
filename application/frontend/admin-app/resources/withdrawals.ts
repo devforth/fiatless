@@ -1,5 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
+import { sensitiveColumn } from "../permissions.js";
 
 // Operator read model. AdminForth connects as fiatless_admin, which holds
 // SELECT and nothing else on this table, so the read-only options below are a
@@ -55,16 +56,19 @@ export default {
     {
       name: "destination_address",
       type: AdminForthDataTypes.STRING,
+      // Where a customer's money goes: withheld unless the role holds
+      // field:withdrawals.destination_address.
+      ...sensitiveColumn("withdrawals", "destination_address"),
     },
     {
       name: "destination_tag",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("withdrawals", "destination_tag", { list: false, filter: false }),
     },
     {
       name: "destination_memo",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("withdrawals", "destination_memo", { list: false, filter: false }),
     },
     {
       name: "tx_hash",

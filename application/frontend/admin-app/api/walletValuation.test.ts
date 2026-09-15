@@ -288,7 +288,9 @@ test("the balances endpoint projects the coin code the valuation joins on", asyn
   };
   await handler!(
     {
-      adminUser: { dbUser: { role: "observer" } },
+      // The balances route is gated on `wallets:show`; `permissions` is what the
+      // gate reads, and `dbUser.role` is only what an audit row would record.
+      adminUser: { dbUser: { role: "observer" }, permissions: ["wallets:show"] },
       params: { walletId: "3f2a1c74-1d0e-4d3b-9a55-0c9b0f1c2d34" },
     } as never,
     response as never,

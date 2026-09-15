@@ -1,7 +1,7 @@
 <template>
   <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
        shrinks to the button, so two dialogs share the list page's button row. -->
-  <span class="inline-flex">
+  <span v-if="mayConfigure" class="inline-flex">
   <Dialog class="w-[640px]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
       <Button @click="openDialog" icon="flowbite:plus-solid">Add token</Button>
@@ -108,6 +108,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Button, Dialog, Input, Select } from "@/afcl";
+import { can } from "./can";
 import {
   REASON_MAX_LENGTH,
   buildAdmitRequest,
@@ -120,6 +121,11 @@ import {
   type NetworkRow,
   type TokenDescription,
 } from "./addToken";
+
+const props = defineProps<{ adminUser?: unknown }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
 
 const networks = ref<NetworkRow[]>([]);
 const coins = ref<CoinRow[]>([]);

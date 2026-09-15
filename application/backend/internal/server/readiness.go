@@ -222,6 +222,11 @@ type taskHealthRow struct {
 	IdleSeconds         float64 `gorm:"column:idle_seconds"`
 	RunningSeconds      float64 `gorm:"column:running_seconds"`
 	ConsecutiveFailures int     `gorm:"column:consecutive_failures"`
+	// FailureAgeSeconds is NULL for a lane that has never failed, which is why
+	// it is a pointer: 0 would read as "failed just now".
+	FailureAgeSeconds *float64 `gorm:"column:failure_age_seconds"`
+	FailureCount      int64    `gorm:"column:failure_count"`
+	SuccessCount      int64    `gorm:"column:success_count"`
 }
 
 func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
@@ -254,6 +259,8 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 		SELECT task_name, state, cycle_delay_seconds, timeout_seconds,
 		       extract(epoch FROM (clock_timestamp() - updated_at))        AS idle_seconds,
 		       extract(epoch FROM (clock_timestamp() - last_started_at))   AS running_seconds,
+		       extract(epoch FROM (clock_timestamp() - last_failure_at))   AS failure_age_seconds,
+		       failure_count, success_count,
 		       consecutive_failures
 		  FROM public.task_health
 		 WHERE task_name IN (?)
@@ -265,7 +272,7 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 		health[row.TaskName] = row
 	}
 
-	var failures, waiting []string
+	var failures, waiting, flapping []string
 	for _, name := range scheduled {
 		row, recorded := health[name]
 		if !recorded {
@@ -274,6 +281,10 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 		}
 		if detail := unhealthyTask(row); detail != "" {
 			failures = append(failures, name+" "+detail)
+			continue
+		}
+		if mostlyFailing(row) {
+			flapping = append(flapping, name)
 		}
 	}
 	switch {
@@ -290,10 +301,52 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 				len(waiting), len(scheduled), strings.Join(waiting, ", ")),
 		}
 	}
-	return readinessCheckResult{
-		Name: "tasks", Status: checkOK,
-		Detail: fmt.Sprintf("%d scheduled tasks heart-beating", len(scheduled)),
+	detail := fmt.Sprintf("%d scheduled tasks heart-beating", len(scheduled))
+	if len(flapping) > 0 {
+		detail += fmt.Sprintf("; %d failing more often than succeeding (see task_health.last_error): %s",
+			len(flapping), strings.Join(flapping, ", "))
 	}
+	return readinessCheckResult{Name: "tasks", Status: checkOK, Detail: detail}
+}
+
+// mostlyFailing reports a lane that fails more often than it succeeds and is
+// still failing now -- broken, but in a way no existing rule can see.
+//
+// WHY THE EXISTING RULES MISS IT. unhealthyTask already fails a lane that
+// alternates (three failures without two clean cycles in a row, pinned by
+// TestReadinessFlappingLane). But a worker that finds NO WORK succeeds, so a
+// lane that fails whenever there is work and succeeds whenever there is none
+// has its streak reset by idleness and never trips that rule.
+//
+// Observed, and the reason this exists: with the sweep lane's GRANTs missing
+// (fixed in migration 23) canonical-tron-sweep-reserve recorded 676 failures
+// against 118 successes with consecutive_failures = 0 throughout, while /readyz
+// reported "16 scheduled tasks heart-beating" and "money_lanes ok" and no
+// deployment ever swept.
+//
+// A RATIO, not a recency test: a chain worker surviving the odd transient node
+// error is normal and must not be named every cycle, but one failing most of
+// its runs is not idle, it is broken. Both halves are required -- the ratio, so
+// a lane that recovered is not reported forever by its own history, and a
+// recent failure, so it is still in that state now.
+//
+// NOT A FAILURE, deliberately: pulling every replica over one chain worker is
+// the outage checkMoneyLanes already declines to cause. This says it out loud
+// on the endpoint an operator reads, so "working" and "failing most of the
+// time" stop looking identical.
+func mostlyFailing(row taskHealthRow) bool {
+	if row.FailureAgeSeconds == nil || row.FailureCount <= row.SuccessCount {
+		return false
+	}
+	// Still in it: within the last few cycles, so a lane that has since
+	// recovered is not named forever by its own history.
+	// Within the last few cycles: long enough that one blip does not latch,
+	// short enough that a lane failing every cycle is always named.
+	window := 3*row.CycleDelaySeconds + row.TimeoutSeconds
+	if window < minimumHeartbeatBudget.Seconds() {
+		window = minimumHeartbeatBudget.Seconds()
+	}
+	return *row.FailureAgeSeconds <= window
 }
 
 // unhealthyTask returns why this lane is not serving, or "" when it is.

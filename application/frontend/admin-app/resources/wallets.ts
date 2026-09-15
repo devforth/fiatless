@@ -1,6 +1,7 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 import { randomUUID } from "crypto";
+import { sensitiveColumn } from "../permissions.js";
 
 export default {
   dataSource: "maindb",
@@ -19,9 +20,10 @@ export default {
     // endpoint, so nothing here widens the resource.
     pageInjections: {
       show: {
-        bottom: {
-          file: "@@/WalletBalances.vue",
-        },
+        bottom: [
+          { file: "@@/WalletBalances.vue" },
+          { file: "@@/RecentTransactions.vue", meta: { field: "wallet_id" } },
+        ],
       },
     },
   },
@@ -40,6 +42,9 @@ export default {
     {
       name: "address",
       type: AdminForthDataTypes.STRING,
+      // The treasury's own on-chain identity: public on the chain, but naming
+      // it here is reconnaissance a read-only role does not need.
+      ...sensitiveColumn("wallets", "address"),
     },
     {
       name: "meta_id",

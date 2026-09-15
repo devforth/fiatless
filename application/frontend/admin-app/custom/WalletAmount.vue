@@ -2,7 +2,7 @@
   <div class="whitespace-nowrap text-right tabular-nums" :title="amount.exact">
     <span
       class="font-medium"
-      :class="credit ? 'text-green-700 dark:text-green-400' : 'text-gray-900 dark:text-gray-100'"
+      :class="credit ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'"
     >
       {{ credit ? "+" : "" }}{{ amount.text
       }}<span v-if="amount.truncated" aria-hidden="true">…</span>

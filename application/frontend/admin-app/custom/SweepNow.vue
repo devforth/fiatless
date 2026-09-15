@@ -1,5 +1,5 @@
 <template>
-  <Dialog ref="dialog" header="Sweep now" :buttons="buttons">
+  <Dialog v-if="mayRun" ref="dialog" header="Sweep now" :buttons="buttons">
     <template #trigger>
       <Button variant="secondary" :title="`Open a consolidation session on ${networkName} now`" @click="reset">
         Sweep now
@@ -37,6 +37,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Button, Dialog } from "@/afcl";
+import { can } from "./can";
 import { formatConsoleDateTime } from "./consoleDate";
 import { openSweepSession, shortId, SweepRefusedError, type SweepSession } from "./sweeps";
 
@@ -50,6 +51,9 @@ const props = defineProps<{
   updateRecords?: () => void;
 }>();
 const emit = defineEmits<{ (e: "opened", sessions: SweepSession[]): void }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayRun = computed(() => can(props.adminUser, "custom:sweeps.run"));
 
 const networkName = computed(() => {
   const name = String(props.record?.name ?? "this network");

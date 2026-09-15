@@ -22,9 +22,19 @@ function sink(result: { ok: boolean; error?: string } = { ok: true }) {
   };
 }
 
+/**
+ * `permissions` is what the authorize hook attaches, and it is what every gate
+ * reads -- `dbUser.role` survives only because the audit row records it as
+ * `actor_role`. The wildcard is deliberate here: these tests are about the
+ * evidence a mutation writes, so the actor has to be one the identity doors'
+ * own guards (lockout.ts: no last-administrator lockout, no handing out more
+ * than you hold) do not refuse first. Those refusals have their own tests in
+ * permissions.test.ts.
+ */
 const humanSession = {
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
+  permissions: ["*"],
 };
 
 test("a console audit row names the human, not the service key", () => {
@@ -244,19 +254,45 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
   const resource = (await import("./resources/adminuser.js")).default;
   const hooks = resource.hooks as any;
 
+  /**
+   * The world these hooks read: the audit sink they write to, plus the two
+   * tables the lockout guard counts role administrators over (lockout.ts). Any
+   * other resource id is a hook reaching somewhere this test does not model,
+   * and says so rather than returning an empty stub.
+   *
+   * `admin-id` holds `*` and no change below touches it, so every edit and
+   * delete here leaves a role administrator standing and the guard has nothing
+   * to refuse. The refusal arm belongs to lockout.ts's own tests.
+   */
   const fakeAdminforth = (sinkResult: { ok: boolean; error?: string }) => {
     const rows: Array<Record<string, unknown>> = [];
+    const tables: Record<string, unknown[]> = {
+      admin_users: [
+        { id: "admin-id", role: "security_admin" },
+        { id: humanSession.dbUser.id, role: "operator" },
+        { id: "other-id", role: "observer" },
+        { id: "gone-id", role: "operator" },
+      ],
+      admin_roles: [
+        { name: "security_admin", permissions: ["*"] },
+        { name: "operator", permissions: ["admin_users:list"] },
+        { name: "observer", permissions: [] },
+      ],
+    };
     return {
       rows,
       adminforth: {
         resource(id: string) {
-          assert.equal(id, "audit_events");
-          return {
-            async create(record: Record<string, unknown>) {
-              rows.push(record);
-              return sinkResult;
-            },
-          };
+          if (id === "audit_events") {
+            return {
+              async create(record: Record<string, unknown>) {
+                rows.push(record);
+                return sinkResult;
+              },
+            };
+          }
+          assert.ok(id in tables, `a hook read the unmodelled resource "${id}"`);
+          return { async list() { return tables[id]; } };
         },
       } as never,
     };

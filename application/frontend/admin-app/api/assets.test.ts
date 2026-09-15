@@ -9,13 +9,36 @@ const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
 const CONTRACT = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 
-const operator = {
+/** The keys the six routes below are gated on, one per door. */
+const REFERENCE_READ = "custom:reference.read";
+const BLOCKCHAINS_SHOW = "blockchains:show";
+const CONFIGURE = "custom:blockchains.configure";
+const COIN_CREATE = "coins:create";
+
+/**
+ * Sessions the way the authorize hook hands them to a gate: `permissions` is
+ * the flat list of keys every gate reads, and `dbUser.role` is only what the
+ * audit row records -- the actor_role assertions below are all that still read
+ * it.
+ */
+const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
-  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
-};
-const observer = { ...operator, dbUser: { ...operator.dbUser, role: "observer" } };
-const unknown = { ...operator, dbUser: { ...operator.dbUser, role: "auditor" } };
-const roleless = { ...operator, dbUser: { ...operator.dbUser, role: undefined } };
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
+  permissions,
+});
+
+/** Holds every key these six routes ask for. */
+const operator = session("operator", [REFERENCE_READ, BLOCKCHAINS_SHOW, CONFIGURE, COIN_CREATE]);
+/** Holds the two read keys and neither writer. */
+const observer = session("observer", [REFERENCE_READ, BLOCKCHAINS_SHOW]);
+/** A role whose grants are empty. */
+const unknown = session("auditor", []);
+/**
+ * No `permissions` array at all -- a session that reached a gate without
+ * passing the authorize hook. It holds nothing, rather than whatever the
+ * default happens to be.
+ */
+const unhooked = { pk: operator.pk, dbUser: { ...operator.dbUser, role: undefined } };
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
@@ -159,25 +182,32 @@ test("describing a contract is a read of the chain: no audit row, the address fo
   assert.equal(h.rows.length, 0);
 });
 
-test("only a configuring role may describe, create, admit or enable; refused before anything is recorded or called", async () => {
+test("each write door names its own key in the refusal, before anything is recorded or called", async () => {
   const h = harness();
-  for (const adminUser of [observer, unknown, roleless]) {
-    for (const [route, req] of [
-      [DESCRIBE, { adminUser, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
-      [CREATE_COIN, { adminUser, body: coinBody }],
-      [ADMIT, { adminUser, params: { blockchainId: NETWORK }, body: admitBody }],
-      [ENABLE, { adminUser, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
+  // Creating a coin is gated on the coins resource's own create key; the other
+  // three are the network-configuration door. The key is named in the refusal
+  // because it is a thing an administrator can grant.
+  for (const adminUser of [observer, unknown, unhooked]) {
+    for (const [route, key, req] of [
+      [DESCRIBE, CONFIGURE, { adminUser, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
+      [CREATE_COIN, COIN_CREATE, { adminUser, body: coinBody }],
+      [ADMIT, CONFIGURE, { adminUser, params: { blockchainId: NETWORK }, body: admitBody }],
+      [ENABLE, CONFIGURE, { adminUser, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
     ] as const) {
       const { captured, res } = response();
       await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res));
       assert.equal(captured.status, 403, `${route} for ${String(adminUser.dbUser.role)}`);
-      assert.deepEqual(captured.body, { error: "Your role may not perform blockchains.configure" });
+      assert.deepEqual(captured.body, { error: `Your role does not hold ${key}` });
     }
   }
   assert.deepEqual(h.order, []);
 });
 
-test("the reads need only console.read and forward the network id with its paging", async () => {
+// The asset list is a read of the networks screen (blockchains:show); the coin
+// catalog is part of the reference feed (custom:reference.read). The observer
+// below holds exactly those two keys and no writer, so "only its read key" is
+// what is being pinned.
+test("the reads need only their read key and forward the network id with its paging", async () => {
   const h = harness();
   h.answer(200, { data: [], page: { next_cursor: null } });
   const { captured, res } = response();

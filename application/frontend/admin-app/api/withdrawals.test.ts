@@ -6,10 +6,25 @@ import { initWithdrawalsApi } from "./withdrawals.js";
 
 process.env.FIATLESS_API_KEY = "console-service-key";
 
-const humanSession = {
+/** The withdrawal form reads the two catalogs; queueing the money is a door. */
+const REFERENCE_READ = "custom:reference.read";
+const WITHDRAWALS_CREATE = "custom:withdrawals.create";
+
+/**
+ * A session the way the authorize hook hands it to a gate: `permissions` is the
+ * flat list of keys every gate reads, and `dbUser.role` is only what the audit
+ * row records.
+ */
+const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
-  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
-};
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
+  permissions,
+});
+
+/** Holds both keys: may fill the form in and queue what it produces. */
+const humanSession = session("operator", [REFERENCE_READ, WITHDRAWALS_CREATE]);
+/** Holds the catalog key only, which is all the two GETs ask for. */
+const catalogReader = session("observer", [REFERENCE_READ]);
 const SUBMISSION_ID = "5e2d1f8a-3c4b-4d6e-8f90-1a2b3c4d5e6f";
 const ASSET_ID = "311d52dc-f56b-40b3-b77d-b68fab806e29";
 const ADDRESS = "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA";
@@ -119,7 +134,7 @@ async function call(
 const post = (c: ReturnType<typeof consoleWith>, body: unknown, session: unknown = humanSession) =>
   call(c, c.routes.find((r) => r.method === "POST")!, { adminUser: session, body });
 
-test("the withdrawal routes sit under the console prefix, and only the money route is operator-gated", async () => {
+test("the withdrawal routes sit under the console prefix, and only the money route needs custom:withdrawals.create", async () => {
   const c = consoleWith();
   assert.deepEqual(
     c.routes.map((r) => `${r.method} ${r.path}`).sort(),
@@ -127,19 +142,26 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   );
   for (const route of c.routes) assert.ok(route.path.startsWith("/admin/"), route.path);
 
-  // security_admin is not in this list: it holds every action for now, the
-  // owner's interim decision pinned in roles.test.ts.
-  for (const role of ["observer", "superadmin", undefined]) {
-    const refused = await post(c, submission(), { dbUser: { role } });
-    assert.equal(refused.status, 403, String(role));
+  // Reading the catalogs the form is built from does not imply queueing money:
+  // a session holding only custom:reference.read is refused, as is one that
+  // holds nothing and one that carries no permissions array at all.
+  for (const refused of [
+    catalogReader,
+    session("superadmin", []),
+    { dbUser: { id: "u", email: "nobody@example.com", role: undefined } },
+  ]) {
+    const answer = await post(c, submission(), refused);
+    assert.equal(answer.status, 403, String(refused.dbUser.role));
+    assert.deepEqual(answer.body, { error: `Your role does not hold ${WITHDRAWALS_CREATE}` });
   }
-  assert.deepEqual(c.rows, [], "a refused role still wrote evidence");
-  assert.deepEqual(c.requests, [], "a refused role still reached the backend");
+  assert.deepEqual(c.rows, [], "a refused session still wrote evidence");
+  assert.deepEqual(c.requests, [], "a refused session still reached the backend");
 
-  // The catalog reads are open to every role that can read the console.
+  // The same session may still read the catalogs: they are the reference feed,
+  // which every screen reads, and are gated on custom:reference.read alone.
   const assets = c.routes.find((r) => r.path.endsWith("/assets"))!;
-  const read = await call(c, assets, { adminUser: { dbUser: { role: "observer" } }, query: {} });
-  assert.equal(read.status, 202, "an observer could not read the asset catalog");
+  const read = await call(c, assets, { adminUser: catalogReader, query: {} });
+  assert.equal(read.status, 202, `a session holding ${REFERENCE_READ} could not read the asset catalog`);
 });
 
 test("evidence is written before the backend is called and carries every field", async () => {

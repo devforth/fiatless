@@ -24,10 +24,27 @@ export const CONSOLE_BASE_URL = "/admin";
  * contain no double underscore; `wallet_id` and `chain_asset_id` do not.
  */
 export function walletTransactionsHref(walletId: string, chainAssetId: string): string {
-  const eq = (field: string, value: string) =>
-    `filter__${field}__eq=${encodeURIComponent(JSON.stringify(value))}`;
-  return (
-    `${CONSOLE_BASE_URL}/resource/wallet_transactions` +
-    `?${eq("wallet_id", walletId)}&${eq("chain_asset_id", chainAssetId)}`
-  );
+  return transactionsHref({ wallet_id: walletId, chain_asset_id: chainAssetId });
+}
+
+/**
+ * The Transactions list, filtered to equal each field given.
+ *
+ * The same query format as above, for the callers that filter on one column:
+ * the "More" link under a wallet's or a blockchain's recent transactions.
+ * Fields are equality-filtered in the order given.
+ */
+export function transactionsHref(equals: Record<string, string>): string {
+  const parts = Object.entries(equals).map(([field, value]) => {
+    // The parser splits the key on `__`, so a field name containing one would
+    // arrive as a different field and silently filter on nothing. Every caller
+    // passes a literal column name, which makes this a programmer error and
+    // worth failing loudly on rather than rendering a link that lies.
+    if (field.includes("__")) {
+      throw new Error(`filter field ${field} cannot contain "__"`);
+    }
+    return `filter__${field}__eq=${encodeURIComponent(JSON.stringify(value))}`;
+  });
+  const query = parts.length > 0 ? `?${parts.join("&")}` : "";
+  return `${CONSOLE_BASE_URL}/resource/wallet_transactions${query}`;
 }

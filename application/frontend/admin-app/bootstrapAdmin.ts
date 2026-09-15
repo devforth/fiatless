@@ -1,5 +1,3 @@
-import type { AdminRole } from "./roles.js";
-
 const BOOTSTRAP_EMAIL_ENV = "ADMINFORTH_BOOTSTRAP_EMAIL";
 const BOOTSTRAP_PASSWORD_ENV = "ADMINFORTH_BOOTSTRAP_PASSWORD";
 
@@ -48,7 +46,12 @@ export interface AdminBootstrapEnvironment {
 export interface AdminBootstrapRecord {
   email: string;
   password_hash: string;
-  role: AdminRole;
+  /**
+   * The name of an admin_roles row. Not a closed union any more: roles are data
+   * as of migration 19, and the foreign key is what refuses a name that has no
+   * row. The one name this file uses is seeded by that migration.
+   */
+  role: string;
 }
 
 export interface AdminBootstrapUsers {
@@ -181,8 +184,12 @@ export async function bootstrapAdminUser({
   const creation = await users.create({
     email,
     password_hash: passwordHash,
-    // The first account administers identities; it may not configure a
-    // network (see roles.ts).
+    // The seeded security_admin holds the `*` grant (seedRoles.ts), so the
+    // first account can reach every door -- including doors added after it was
+    // created, which is the reason `*` exists at all. Narrowing it is a console
+    // action, not a code change: give this account a smaller role once a second
+    // administrator exists (lockout.ts refuses the change that would leave
+    // none).
     role: "security_admin",
   });
   if (!creation?.ok) {

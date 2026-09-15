@@ -65,7 +65,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/tokens/describe`,
     admin.express.authorize(
-      requireAction("blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -90,7 +90,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("blockchains:show", async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -111,7 +111,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, "/api/v1/coins", "GET");
       }),
@@ -121,7 +121,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("blockchains.configure", async (req, res) => {
+      requireAction("coins:create", async (req, res) => {
         if (!(await recorded(res, coinCreateAudit(req.adminUser, bodyOf(req))))) return;
         await proxyToFiatless(req, res, "/api/v1/coins", "POST");
       }),
@@ -131,7 +131,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
     admin.express.authorize(
-      requireAction("blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -146,7 +146,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`,
     admin.express.authorize(
-      requireAction("blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const { blockchainId, chainAssetId } = request(req).params;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });

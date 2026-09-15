@@ -1,6 +1,6 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { can, roleOf, type AdminAction } from "../roles.js";
+import { sessionCan, type PermissionKey } from "../permissions.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
@@ -56,21 +56,51 @@ export const AUDITED_BLOCKCHAIN_FIELDS = [
 ] as const;
 
 /**
- * Route-level half of the role matrix; the resource half is each resource's
- * `allowedActions`, and both call the same `can`.
+ * Route-level half of the permission matrix; the resource half is each
+ * resource's `allowedActions`, installed by withPermissionGates, and both
+ * resolve the same set -- the one the authorize hook attached to the session.
+ *
+ * The key is named in the refusal. That is deliberate and is not the same as
+ * naming a role: a permission key is a thing an administrator can grant, so
+ * saying which one is missing is actionable, while "you need to be a
+ * security_admin" would teach a caller which account to go after.
  */
 export function requireAction(
-  action: AdminAction,
+  action: PermissionKey,
   handler: (req: IAdminUserExpressRequest, res: express.Response) => Promise<void>,
 ) {
   return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
-    if (!can(roleOf(req.adminUser), action)) {
-      // Not "you need role X": a refusal should not teach the caller which
-      // role to acquire.
-      res.status(403).json({ error: `Your role may not perform ${action}` });
+    if (!sessionCan(req.adminUser, action)) {
+      res.status(403).json({ error: `Your role does not hold ${action}` });
       return;
     }
     await handler(req, res);
+  };
+}
+
+/**
+ * The audit row a confirmation-policy change writes before it is attempted.
+ *
+ * The blockchain id is the target because a policy version does not exist yet
+ * when this is recorded -- the backend mints it. `after` carries what was asked
+ * for rather than what happened, which is the point of writing evidence first:
+ * a change that then fails still leaves a record that somebody asked for it.
+ */
+export function confirmationPolicyAudit(
+  adminUser: IAdminUserExpressRequest["adminUser"],
+  blockchainId: string,
+  body: Record<string, unknown>,
+) {
+  return {
+    adminUser: adminUser as never,
+    action: "confirmation_policy.configure",
+    targetType: "blockchain",
+    targetId: blockchainId,
+    after: {
+      required_confirmation_count: body.required_confirmation_count,
+      change_reason: body.change_reason,
+    },
+    metadata: { submitted_fields: Object.keys(body) },
   };
 }
 
@@ -124,7 +154,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/rates`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, "/api/v1/rates", "GET");
       }),
@@ -137,7 +167,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/rates/sources`,
     admin.express.authorize(
-      requireAction("rate_sources.configure", async (req, res) => {
+      requireAction("custom:rate_sources.configure", async (req, res) => {
         const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
         const recorded = await guardWithAudit(auditEvents(), rateSourceAudit(req.adminUser, body));
         if (!recorded.ok) {
@@ -152,7 +182,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
-      requireAction("blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
         const recorded = await guardWithAudit(
           auditEvents(),
@@ -167,10 +197,45 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
     ),
   );
 
+  // No seeded role is granted custom:confirmation_policy.configure, so today
+  // only a `*` holder passes this gate: it decides when a customer's deposit
+  // counts as final, and lowering the bar releases money a reorg can still take
+  // back. Granting the key to a narrower role is a console action; nothing here
+  // needs to change for that.
+  app.post(
+    `${CONSOLE_API_BASE}/blockchains/:blockchainId/confirmation-policy`,
+    admin.express.authorize(
+      requireAction("custom:confirmation_policy.configure", async (req, res) => {
+        const blockchainId = String(
+          (req as unknown as express.Request).params?.blockchainId ?? "",
+        );
+        if (!isUuid(blockchainId)) {
+          res.status(400).json({ error: "Blockchain id must be a uuid" });
+          return;
+        }
+        const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
+        const recorded = await guardWithAudit(
+          auditEvents(),
+          confirmationPolicyAudit(req.adminUser, blockchainId, body),
+        );
+        if (!recorded.ok) {
+          res.status(503).json({ error: recorded.error });
+          return;
+        }
+        await proxyToFiatless(
+          req,
+          res,
+          `/api/v1/blockchains/${encodeURIComponent(blockchainId)}/confirmation-policy`,
+          "POST",
+        );
+      }),
+    ),
+  );
+
   app.get(
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains", "GET");
       }),
     ),
@@ -179,7 +244,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/evm/available`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:blockchains.configure", async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains/evm/available", "GET");
       }),
     ),
@@ -193,7 +258,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/chain-logo/:file`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         const file = chainLogoFileName((req as unknown as express.Request).params.file);
         if (!file) {
           res.status(400).json({ error: "Not a logo file name" });
@@ -208,7 +273,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/wallets/:walletId/balances`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("wallets:show", async (req, res) => {
         const walletId = (req as unknown as express.Request).params.walletId;
         if (!isWalletId(walletId)) {
           res.status(400).json({ error: "Not a wallet id" });

@@ -1,8 +1,12 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
-// The mutable head is safe to inspect, but policy activation remains an
-// audited provisioning operation outside AdminForth in v1.
+// The head names the live policy version; the rule it names lives in
+// confirmation_policies, which the console's role cannot read. The injected
+// panel shows the rule itself from the backend's own /api/v1/networks, and
+// carries the door that activates the next version, gated on
+// custom:confirmation_policy.configure. No seeded role is granted that key, so
+// today only a `*` holder passes it (permissions.ts, seedRoles.ts).
 export default {
   dataSource: "maindb",
   table: "confirmation_policy_heads",
@@ -14,6 +18,9 @@ export default {
       create: false,
       edit: false,
       delete: false,
+    },
+    pageInjections: {
+      show: { bottom: { file: "@@/ConfirmationPolicyPanel.vue" } },
     },
   },
   columns: [

@@ -1,5 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
+import { sensitiveColumn } from "../permissions.js";
 
 // Operator read model. AdminForth connects as fiatless_admin, which holds
 // SELECT and nothing else on this table, so the read-only options below are a
@@ -39,6 +40,9 @@ export default {
     {
       name: "address",
       type: AdminForthDataTypes.STRING,
+      // A deposit address links one customer to everything they have ever
+      // sent.
+      ...sensitiveColumn("deposit_wallets", "address"),
     },
     {
       name: "requested_address_type",

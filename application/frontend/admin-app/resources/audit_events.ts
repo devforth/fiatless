@@ -1,5 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
+import { sensitiveColumn } from "../permissions.js";
 
 // Operator read model. AdminForth connects as fiatless_admin, which holds
 // SELECT and INSERT on this table — the console writes its own evidence here.
@@ -45,20 +46,25 @@ export default {
       name: "target_id",
       type: AdminForthDataTypes.STRING,
     },
+    // The three payload columns carry, verbatim, whatever the hook that wrote
+    // the row put in them -- a withdrawal's destination address, a role's whole
+    // grant list -- so each is gated like the columns it re-serves. Without
+    // this, withholding a column from a role and then letting that role open
+    // this screen withholds nothing. See SENSITIVE_FIELDS in permissions.ts.
     {
       name: "before_state",
       type: AdminForthDataTypes.JSON,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("audit_events", "before_state", { list: false, filter: false }),
     },
     {
       name: "after_state",
       type: AdminForthDataTypes.JSON,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("audit_events", "after_state", { list: false, filter: false }),
     },
     {
       name: "metadata",
       type: AdminForthDataTypes.JSON,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("audit_events", "metadata", { list: false, filter: false }),
     },
     {
       name: "project_id",

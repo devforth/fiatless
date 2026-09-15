@@ -13,6 +13,34 @@ import { CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
 
 type Handler = ReturnType<typeof requireAction>;
 
+const CONFIGURE = "custom:blockchains.configure";
+const REFERENCE_READ = "custom:reference.read";
+
+/**
+ * A session the way the authorize hook hands it to a gate: `permissions` is the
+ * flat list of keys the gate reads, and `dbUser.role` is only what the audit
+ * row records -- the metadata assertion below is the one thing still reading it.
+ */
+const session = (role: unknown, permissions: string[]) => ({
+  pk: "9f6c1d20-0000-4000-8000-000000000001",
+  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "operator@example.com", role },
+  permissions,
+});
+
+/** Holds the network-configuration key, which is what both routes here ask for. */
+const configurer = session("operator", [CONFIGURE, REFERENCE_READ]);
+/** `*` is every key there is: the arm a fresh deployment's first account holds. */
+const wildcard = session("security_admin", ["*"]);
+/**
+ * The two shapes that must be refused: a session that holds the reference feed
+ * but not the configuration key, and one that never passed the authorize hook
+ * and so carries no permissions array at all.
+ */
+const refusedSessions = [
+  session("observer", [REFERENCE_READ]),
+  { pk: "9f6c1d20-0000-4000-8000-000000000002", dbUser: { id: "x", email: "nobody@example.com", role: "auditor" } },
+];
+
 const payload = {
   name: "Base",
   symbol: "ETH",
@@ -51,7 +79,7 @@ function registerConsoleRoutes(events: string[], auditRows: Array<Record<string,
   return handlers;
 }
 
-async function invoke(handler: Handler, role: string, body?: unknown) {
+async function invoke(handler: Handler, adminUser: unknown, body?: unknown) {
   let statusCode = 200;
   let result: unknown;
   const response = {
@@ -61,14 +89,11 @@ async function invoke(handler: Handler, role: string, body?: unknown) {
     send(value: Buffer) { result = JSON.parse(value.toString()); },
     end() {},
   };
-  await handler(
-    { adminUser: { dbUser: { role, email: "operator@example.com" } }, body } as never,
-    response as never,
-  );
+  await handler({ adminUser, body } as never, response as never);
   return { statusCode, result };
 }
 
-test("adding a chain is operator-only, recorded before the backend is called, and answered in the backend's words", async (t) => {
+test("adding a chain needs custom:blockchains.configure, is recorded before the backend is called, and answered in the backend's words", async (t) => {
   const events: string[] = [];
   const auditRows: Array<Record<string, unknown>> = [];
   const audit = { ok: true };
@@ -95,17 +120,16 @@ test("adding a chain is operator-only, recorded before the backend is called, an
     return new Response(JSON.stringify(upstream.body), { status: upstream.status, headers: { "content-type": "application/json" } });
   });
 
-  // security_admin is not in this list: it holds every action for now, the
-  // owner's interim decision pinned in roles.test.ts.
-  for (const role of ["observer", "unknown"]) {
-    const refused = await invoke(create, role, payload);
-    assert.equal(refused.statusCode, 403, role);
-    assert.deepEqual(refused.result, { error: "Your role may not perform blockchains.configure" });
+  // The refusal names the key, which is a thing an administrator can grant.
+  for (const refused of refusedSessions) {
+    const answer = await invoke(create, refused, payload);
+    assert.equal(answer.statusCode, 403, String(refused.dbUser.role));
+    assert.deepEqual(answer.result, { error: `Your role does not hold ${CONFIGURE}` });
   }
-  assert.equal(fetchMock.mock.callCount(), 0, "a refused role reached the backend");
-  assert.equal(auditRows.length, 0, "a refused role was recorded as acting");
+  assert.equal(fetchMock.mock.callCount(), 0, "a refused session reached the backend");
+  assert.equal(auditRows.length, 0, "a refused session was recorded as acting");
 
-  const staged = await invoke(create, "operator", payload);
+  const staged = await invoke(create, configurer, payload);
   assert.equal(staged.statusCode, 202);
   assert.deepEqual(staged.result, upstream.body);
   assert.deepEqual(events, ["audit", "fetch"], "the human must be on record before the service key is used");
@@ -129,27 +153,27 @@ test("adding a chain is operator-only, recorded before the backend is called, an
     status: 400,
     body: { error: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet', request_id: "r1" },
   };
-  const refused = await invoke(create, "operator", payload);
+  const refused = await invoke(create, configurer, payload);
   assert.equal(refused.statusCode, 400);
   assert.deepEqual(refused.result, upstream.body);
 
   // No evidence, no call: the attempt is refused in AdminForth's own shape.
   audit.ok = false;
   const calls = fetchMock.mock.callCount();
-  const unrecorded = await invoke(create, "operator", payload);
+  const unrecorded = await invoke(create, configurer, payload);
   assert.equal(unrecorded.statusCode, 503);
   assert.deepEqual(unrecorded.result, { error: "Could not record console audit evidence: audit_events is read-only" });
   assert.equal(fetchMock.mock.callCount(), calls, "an unrecorded change reached the backend");
   audit.ok = true;
 
   delete process.env.FIATLESS_API_KEY;
-  const unconfigured = await invoke(create, "operator", payload);
+  const unconfigured = await invoke(create, configurer, payload);
   assert.equal(unconfigured.statusCode, 503);
   assert.deepEqual(unconfigured.result, { error: "Backend API credential is not configured" });
   assert.equal(fetchMock.mock.callCount(), calls);
 });
 
-test("the registry list is readable by every role and comes from the backend's registry route", async (t) => {
+test("the registry list is gated on the same key as admitting a chain, and comes from the backend's registry route", async (t) => {
   const events: string[] = [];
   const handlers = registerConsoleRoutes(events, [], { ok: true });
   const available = handlers.get("GET /admin/api/blockchains/evm/available");
@@ -169,11 +193,16 @@ test("the registry list is readable by every role and comes from the backend's r
     return new Response(JSON.stringify(chains), { status: 200, headers: { "content-type": "application/json" } });
   });
 
-  assert.equal((await invoke(available, "unknown")).statusCode, 403);
+  // The registry is only useful to whoever may admit a chain from it, so it
+  // holds custom:blockchains.configure rather than the reference-feed key: a
+  // session that can read the console but not configure it sees no registry.
+  for (const refused of refusedSessions) {
+    assert.equal((await invoke(available, refused)).statusCode, 403, String(refused.dbUser.role));
+  }
   assert.equal(fetchMock.mock.callCount(), 0);
-  for (const role of ["observer", "operator", "security_admin"]) {
-    const listed = await invoke(available, role);
-    assert.equal(listed.statusCode, 200, role);
+  for (const permitted of [configurer, wildcard]) {
+    const listed = await invoke(available, permitted);
+    assert.equal(listed.statusCode, 200, JSON.stringify(permitted.permissions));
     assert.deepEqual(listed.result, chains);
   }
   assert.deepEqual(events, [], "reading the registry is not a change and writes no audit row");

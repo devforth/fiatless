@@ -60,7 +60,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   app.get(
     `${CONSOLE_API_BASE}/assets`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, `/api/v1/assets${pageQuery(queryOf(req))}`, "GET");
       }),
@@ -70,7 +70,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   app.get(
     `${CONSOLE_API_BASE}/networks`,
     admin.express.authorize(
-      requireAction("console.read", async (req, res) => {
+      requireAction("custom:reference.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, `/api/v1/networks${pageQuery(queryOf(req))}`, "GET");
       }),
@@ -100,7 +100,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   app.post(
     `${CONSOLE_API_BASE}/withdrawals`,
     admin.express.authorize(
-      requireAction("withdrawals.create", async (req, res) => {
+      requireAction("custom:withdrawals.create", async (req, res) => {
         const parsed = parseWithdrawalSubmission((req as unknown as express.Request).body);
         if (!parsed.ok) {
           res.status(400).json({ error: parsed.error });

@@ -1,5 +1,6 @@
 <template>
   <Dialog
+    v-if="mayCreate"
     class="w-[640px]"
     header="New withdrawal"
     :buttons="footerButtons"
@@ -94,6 +95,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Button, Dialog, Input, Select, Textarea } from "@/afcl";
+import { can } from "./can";
 import {
   assetOptions,
   describeWithdrawal,
@@ -106,6 +108,11 @@ import {
   type AssetOption,
   type FeePolicy,
 } from "./withdrawalForm";
+
+const props = defineProps<{ adminUser?: unknown }>();
+
+// The console route and the backend enforce the same key; this only decides rendering.
+const mayCreate = computed(() => can(props.adminUser, "custom:withdrawals.create"));
 
 type Step = "form" | "confirm" | "done" | "unknown";
 

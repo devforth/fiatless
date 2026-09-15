@@ -115,6 +115,7 @@
             <div class="flex flex-wrap items-start justify-between gap-3">
               <p class="font-semibold">{{ source.coin_code.toUpperCase() }} · {{ source.provider }}</p>
               <Button
+                v-if="mayConfigure"
                 :disabled="pending !== null"
                 :loader="pending === pairOf(source)"
                 @click="setEnabled(source, true, 'operator review')"
@@ -206,14 +207,14 @@
             </div>
             <div class="flex gap-2">
               <Button
-                v-if="selected.enabled"
+                v-if="mayConfigure && selected.enabled"
                 variant="danger"
                 :disabled="pending !== null"
                 :loader="pending === selectedPair"
                 @click="askToDisable(selected)"
               >Disable</Button>
               <Button
-                v-else
+                v-else-if="mayConfigure"
                 :disabled="pending !== null"
                 :loader="pending === selectedPair"
                 @click="setEnabled(selected, true, 'operator review')"
@@ -305,6 +306,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { Button, Dialog, Input } from "@/afcl";
+import { useCoreStore } from "@/stores/core";
+import { can } from "./can";
 import { formatAssetAmount } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
 import {
@@ -319,6 +322,11 @@ import {
 } from "./rates";
 
 const route = useRoute();
+// A console page is routed, not injected, so no adminUser prop arrives: the
+// session comes from the same store AdminForth passes to the injections. The
+// console route and the backend enforce the same key; this only decides rendering.
+const coreStore = useCoreStore();
+const mayConfigure = computed(() => can(coreStore.adminUser, "custom:rate_sources.configure"));
 const testnet = computed(() => route.meta.mode !== "mainnet");
 const snapshot = ref<RatesResponse | null>(null);
 const loading = ref(false);

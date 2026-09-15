@@ -9,7 +9,7 @@ import type {
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
 import { callFiatless } from "../api/fiatless.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { allowedFor, can, roleOf } from "../roles.js";
+import { sessionCan } from "../permissions.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,12 +56,11 @@ async function createCoinThroughBackend({
   adminUser: AdminUser;
   adminforth: IAdminForth;
 }) {
-  // The Create button is already gated by allowedActions; this is the same
-  // cell of the matrix checked again on the request itself. The role check
-  // reuses `blockchains.configure`: permissions are deferred, and creating a
-  // coin is the same kind of configuration duty.
-  if (!can(roleOf(adminUser), "blockchains.configure")) {
-    return { ok: false, error: "Your role may not perform blockchains.configure" };
+  // The Create button is already gated by `coins:create` -- withPermissionGates
+  // binds every resource action in index.ts -- and this is the same key checked
+  // again on the request itself, because the button only decides rendering.
+  if (!sessionCan(adminUser, "coins:create")) {
+    return { ok: false, error: "Your role does not hold coins:create" };
   }
   const body = coinRequestFromRecord(record);
 
@@ -106,7 +105,6 @@ export default {
     // AdminForth's own page, whose write the beforeSave hook above hands to
     // the backend; edit and delete have no such door yet.
     allowedActions: {
-      create: allowedFor("blockchains.configure"),
       edit: false,
       delete: false,
     },
