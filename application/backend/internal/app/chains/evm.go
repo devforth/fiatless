@@ -31,7 +31,6 @@ import (
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/blockchains/ethereum"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
-	eth_wallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
 	"fiatless/pkg/httpclient"
 	"fiatless/pkg/registry"
 	"fiatless/pkg/services/etherscan"
@@ -166,15 +165,11 @@ func (c *evmChain) RuntimeBlockchainIDs() []uuid.UUID {
 	return ids
 }
 
-type reservedEVMWalletManager interface {
-	CreateWalletWithID(context.Context, uuid.UUID) (*eth_wallet.EthereumWallet, error)
-}
-
 func (c *evmChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocator, error) {
 	managers := c.registry.GetEVMManagers()
 	allocators := make([]*walletallocation.ManagerAllocator, 0, len(managers))
 	for _, manager := range managers {
-		reserved, ok := manager.(reservedEVMWalletManager)
+		reserved, ok := manager.(*evm_wallet.WalletManager)
 		if !ok {
 			return nil, fmt.Errorf("EVM manager for blockchain %s does not support reserved wallet ids", manager.GetBlockchainID())
 		}
