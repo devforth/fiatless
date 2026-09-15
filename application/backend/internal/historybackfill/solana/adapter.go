@@ -22,6 +22,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/historybackfill"
+	"fiatless/internal/solanaoutbound"
 )
 
 // sentinels are the conditions Classify may call permanent; a skipped slot is
@@ -254,7 +255,7 @@ func (a *Adapter) fetchPage(
 	// appears only in balance metadata that old ledger data omits.
 	watched := []string{job.Address}
 	for _, mint := range mints {
-		tokenAccount, err := associatedTokenAccount(job.Address, mint)
+		tokenAccount, err := solanaoutbound.AssociatedTokenAccount(job.Address, mint)
 		if err != nil {
 			return historybackfill.Page{}, historybackfill.PermanentFailure(
 				"history_solana_token_account_invalid", err)
@@ -364,7 +365,7 @@ func (a *Adapter) discover(
 			// An allowlist with no SPL assets is an ordinary configuration.
 			return DiscoveryPage{Exhausted: true}, nil
 		}
-		tokenAccount, err := associatedTokenAccount(address, mints[state.AssetIndex])
+		tokenAccount, err := solanaoutbound.AssociatedTokenAccount(address, mints[state.AssetIndex])
 		if err != nil {
 			return DiscoveryPage{}, historybackfill.PermanentFailure("history_solana_token_account_invalid", err)
 		}

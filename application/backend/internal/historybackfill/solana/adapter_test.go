@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/historybackfill"
+	"fiatless/internal/solanaoutbound"
 )
 
 // Identifiers are built from raw bytes and encoded the way the chain does, so a
@@ -293,7 +294,7 @@ func TestTheDescentContinuesPastNewHeadActivity(t *testing.T) {
 // account, so a token phase that walked the wallet again would report zero token
 // deposits for a funded wallet and no error at all.
 func TestTheCursorWalksNativeThenEveryMint(t *testing.T) {
-	tokenAccount, err := associatedTokenAccount(walletAddress, usdcMint)
+	tokenAccount, err := solanaoutbound.AssociatedTokenAccount(walletAddress, usdcMint)
 	if err != nil {
 		t.Fatalf("derive the associated token account: %v", err)
 	}

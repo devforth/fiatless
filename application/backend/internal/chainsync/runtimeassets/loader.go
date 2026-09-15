@@ -42,6 +42,19 @@ type Snapshot struct {
 	Excluded []ExcludedAsset
 }
 
+// Assets is the snapshot's native and token assets as one chain's own Asset
+// type, which must have exactly Asset's shape.
+func Assets[A ~struct {
+	ChainAssetID uuid.UUID
+	Decimals     uint8
+}](snapshot Snapshot) (native A, tokens map[string]A) {
+	tokens = make(map[string]A, len(snapshot.Tokens))
+	for key, asset := range snapshot.Tokens {
+		tokens[key] = A(asset)
+	}
+	return A(snapshot.Native), tokens
+}
+
 // ExcludedAsset is one allowlisted asset the snapshot does not decode.
 type ExcludedAsset struct {
 	ChainAssetID uuid.UUID

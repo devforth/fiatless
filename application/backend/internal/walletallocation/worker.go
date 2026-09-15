@@ -130,18 +130,25 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 }
 
 func (w *Worker) RetryDelay(attempt int) time.Duration {
+	return RetryDelay(attempt, w.config.RetryBaseDelay, w.config.RetryMaximumDelay)
+}
+
+// RetryDelay is capped exponential backoff for the one-based attempt or
+// failure count a worker is about to persist: base for the first, doubling
+// after, never above maximum.
+func RetryDelay(attempt int, base, maximum time.Duration) time.Duration {
 	if attempt <= 1 {
-		return w.config.RetryBaseDelay
+		return base
 	}
-	delay := w.config.RetryBaseDelay
+	delay := base
 	for step := 1; step < attempt; step++ {
-		if delay >= w.config.RetryMaximumDelay/2 {
-			return w.config.RetryMaximumDelay
+		if delay >= maximum/2 {
+			return maximum
 		}
 		delay *= 2
 	}
-	if delay > w.config.RetryMaximumDelay {
-		return w.config.RetryMaximumDelay
+	if delay > maximum {
+		return maximum
 	}
 	return delay
 }

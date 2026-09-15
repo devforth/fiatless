@@ -40,18 +40,8 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{
-		Revision: loaded.Revision,
-		Native: chaintron.Asset{
-			ChainAssetID: loaded.Native.ChainAssetID, Decimals: loaded.Native.Decimals,
-		},
-		Tokens: make(map[string]chaintron.Asset, len(loaded.Tokens)),
-	}
-	for contract, asset := range loaded.Tokens {
-		snapshot.Tokens[contract] = chaintron.Asset{
-			ChainAssetID: asset.ChainAssetID, Decimals: asset.Decimals,
-		}
-	}
+	native, tokens := shared.Assets[chaintron.Asset](loaded)
+	snapshot := Snapshot{Revision: loaded.Revision, Native: native, Tokens: tokens}
 	if _, err := snapshot.Decoder(); err != nil {
 		return Snapshot{}, fmt.Errorf("build Tron runtime decoder: %w", err)
 	}

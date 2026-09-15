@@ -112,22 +112,4 @@ func (d *NodeDiscovery) FirstAvailableSlot(ctx context.Context) (int64, error) {
 	return int64(first), nil
 }
 
-// associatedTokenAccount is where one mint's balance lives for one owner,
-// derived from (owner, mint).
-func associatedTokenAccount(owner, mint string) (string, error) {
-	ownerKey, err := solanago.PublicKeyFromBase58(owner)
-	if err != nil {
-		return "", fmt.Errorf("unusable token account owner %q: %w", owner, err)
-	}
-	mintKey, err := solanago.PublicKeyFromBase58(mint)
-	if err != nil {
-		return "", fmt.Errorf("unusable mint %q: %w", mint, err)
-	}
-	address, _, err := solanago.FindAssociatedTokenAddress(ownerKey, mintKey)
-	if err != nil {
-		return "", fmt.Errorf("derive the associated token account: %w", err)
-	}
-	return address.String(), nil
-}
-
 var _ Discovery = (*NodeDiscovery)(nil)

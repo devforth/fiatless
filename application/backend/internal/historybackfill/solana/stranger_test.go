@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/historybackfill"
+	"fiatless/internal/solanaoutbound"
 )
 
 func slotWith(observations ...chainsolana.Observation) *stubBlocks {
@@ -65,7 +66,7 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 // token balance owner, and the associated token account the SPL walk is keyed
 // on — whose owner old ledger data omits.
 func TestObservationNamesTheWalletOrItsTokenAccounts(t *testing.T) {
-	tokenAccount, err := associatedTokenAccount(walletAddress, usdcMint)
+	tokenAccount, err := solanaoutbound.AssociatedTokenAccount(walletAddress, usdcMint)
 	if err != nil {
 		t.Fatalf("derive the token account: %v", err)
 	}

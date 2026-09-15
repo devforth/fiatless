@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/canonical"
+	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 )
@@ -272,20 +273,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 // RetryDelay returns capped exponential backoff for the one-based consecutive
 // failure number that Retry is about to persist.
 func (w *Worker) RetryDelay(failureCount int) time.Duration {
-	if failureCount <= 1 {
-		return w.config.RetryBaseDelay
-	}
-	delay := w.config.RetryBaseDelay
-	for step := 1; step < failureCount; step++ {
-		if delay >= w.config.RetryMaximumDelay/2 {
-			return w.config.RetryMaximumDelay
-		}
-		delay *= 2
-	}
-	if delay > w.config.RetryMaximumDelay {
-		return w.config.RetryMaximumDelay
-	}
-	return delay
+	return walletallocation.RetryDelay(failureCount, w.config.RetryBaseDelay, w.config.RetryMaximumDelay)
 }
 
 // callFailure persists the outcome of one adapter attempt. A cancelled attempt
