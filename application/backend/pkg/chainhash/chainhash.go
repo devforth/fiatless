@@ -132,12 +132,6 @@ func ValidTransaction(protocol Protocol, value string) bool {
 	return err == nil && got == value
 }
 
-// ValidBlock is ValidTransaction for a block hash.
-func ValidBlock(protocol Protocol, value string) bool {
-	got, err := Block(protocol, value)
-	return err == nil && got == value
-}
-
 // TransactionPattern is the POSIX regex the database uses for this protocol's
 // transaction hashes, and BlockPattern the same for block hashes. The
 // migrations build their CHECK constraints from these, and a test asserts the

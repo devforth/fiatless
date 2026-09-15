@@ -30,17 +30,12 @@ import (
 // eth_chainId does not match the network being composed.
 const evmSepoliaChainID = 11155111
 
-// evmCompositionHeader builds the header for one height. The canonical source
-// computes a block's hash from the header itself rather than trusting the
-// "hash" field a node reports, so the fixture must serve real headers: an
+// evmCompositionHeaderFor builds the header for one height. The canonical
+// source computes a block's hash from the header itself rather than trusting
+// the "hash" field a node reports, so the fixture must serve real headers: an
 // invented hash would be ignored and the frozen boundary would never match what
-// the indexer is asked to confirm.
-func evmCompositionHeader(number int64) *types.Header {
-	return evmCompositionHeaderFor(evmSepoliaChainID, number)
-}
-
-// evmCompositionHeaderFor gives every chain its own block hashes by mixing the
-// chain id into the state root.
+// the indexer is asked to confirm. Every chain gets its own block hashes by
+// mixing the chain id into the state root.
 //
 // Two networks serving byte-identical headers would make a cross-chain mix-up
 // invisible: the boundary Provision froze on one chain would verify against the

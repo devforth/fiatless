@@ -635,19 +635,8 @@ func (f bitcoinUTXOFixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	return id
 }
 
-// reserve performs the conditional UPDATE the lane's safety rests on: only a
-// coin that is still available can be taken.
-func (f bitcoinUTXOFixture) reserve(txid string, vout int, reservation uuid.UUID) error {
-	affected, err := f.reserveAffected(txid, vout, reservation)
-	if err != nil {
-		return err
-	}
-	if affected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
+// reserveAffected performs the conditional UPDATE the lane's safety rests on:
+// only a coin that is still available can be taken.
 func (f bitcoinUTXOFixture) reserveAffected(
 	txid string, vout int, reservation uuid.UUID,
 ) (int64, error) {

@@ -67,11 +67,6 @@ var (
 	}
 )
 
-func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode string) {
-	t.Helper()
-	return canonicalNetwork(t, db, tronFamily)
-}
-
 // canonicalNetwork seeds a provisioned network whose scanner has ingested
 // one block and is running, through the real provisioning path so revision
 // 1 is live and the checkpoint's foreign key holds.

@@ -122,9 +122,3 @@ func AssertWithdrawalConfirmed(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID
 	t.Helper()
 	assertWithdrawalConfirmed(t, db, withdrawalID)
 }
-
-// NewLaneOrphan wraps a settled withdrawal a caller drove through some other
-// family's outbound store into the shape the shared assertions read.
-func NewLaneOrphan(db *gorm.DB, withdrawalID, transactionID uuid.UUID) LaneOrphan {
-	return laneOrphan{db: db, withdrawalID: withdrawalID, transactionID: transactionID}
-}

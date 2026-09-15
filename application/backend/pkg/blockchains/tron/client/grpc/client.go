@@ -2,8 +2,6 @@ package grpc
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"fiatless/pkg/blockchains/tron/address"
@@ -12,12 +10,10 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 	"time"
 
-	"github.com/ethereum/go-ethereum/crypto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/protobuf/proto"
 )
 
 // callTimeout bounds each helper RPC beneath the caller's own deadline, so a
@@ -151,21 +147,4 @@ func (c *TronClient) GetBlockByNumContext(ctx context.Context, num int64) (*api_
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	return c.client.GetBlockByNum2(ctx, &api_tronpb.NumberMessage{Num: num})
-}
-
-func SignTx(tx *core_tronpb.Transaction, key *ecdsa.PrivateKey) (*core_tronpb.Transaction, error) {
-	rawData, err := proto.Marshal(tx.GetRawData())
-	if err != nil {
-		return nil, err
-	}
-	h256 := sha256.New()
-	h256.Write(rawData)
-	hash := h256.Sum(nil)
-
-	signature, err := crypto.Sign(hash, key)
-	if err != nil {
-		return nil, err
-	}
-	tx.Signature = append(tx.Signature, signature)
-	return tx, nil
 }

@@ -71,15 +71,6 @@ func newSolanaSweepKey(t *testing.T) *solanaSweepKey {
 	return &solanaSweepKey{private: private, address: address}
 }
 
-func (k *solanaSweepKey) signer(t *testing.T) *solanaoutbound.KeySigner {
-	t.Helper()
-	signer, err := solanaoutbound.NewKeySigner(&k.private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signer
-}
-
 // solanaSweepFixtureResolver hands back the key for whichever address it is
 // asked about — the deposit wallet for the authority, the treasury for the fee
 // payer.
