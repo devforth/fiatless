@@ -20,11 +20,18 @@ import (
 // with none of its guards. It exists so the database's refusals can be observed
 // directly: the app-side WHERE clause is only true of the writer that exists
 // today, and the invariants it encodes are about money in flight.
+// One clock read for both stamps, as the lane's own write does: two
+// clock_timestamp() calls in one SET are evaluated in table-column order,
+// updated_at before completed_at, and ck_evm_sweep_sessions_completion
+// requires updated_at >= completed_at, so a microsecond between the two
+// calls refused the row on three runs in five.
 func completeSweepSessionRow(db *gorm.DB, sessionID uuid.UUID) error {
 	return db.Exec(`
-		UPDATE evm_sweep_sessions
-		   SET completed_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ?
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		UPDATE evm_sweep_sessions AS session
+		   SET completed_at = db_time.now, updated_at = db_time.now
+		  FROM db_time
+		 WHERE session.id = ?
 	`, sessionID).Error
 }
 
