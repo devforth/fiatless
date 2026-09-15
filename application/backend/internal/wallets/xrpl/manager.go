@@ -16,7 +16,7 @@ import (
 // only supplies XRPL's derivation, address handling and blockchain id.
 type WalletManager = core.Manager[*xrpl_wallet.XRPLWallet]
 
-func NewWalletManager(generator wallet.KeyGenerator, client *client.XRPLClient, repositories *repositories.Repositories, network kernel.XRPLNetwork) *WalletManager {
+func NewWalletManager(generator *wallet.BIPKeyGenerator, client *client.XRPLClient, repositories *repositories.Repositories, network kernel.XRPLNetwork) *WalletManager {
 	return core.New(core.Driver[*xrpl_wallet.XRPLWallet]{
 		Repos:          repositories,
 		BlockchainID:   constants.GetXRPLBlockchainID(network),

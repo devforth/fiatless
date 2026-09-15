@@ -252,12 +252,6 @@ func TestTronResolverRefusesMissingDependencies(t *testing.T) {
 	if _, err := NewTronSweepSourceSignerResolver(uuid.New(), nil); err == nil {
 		t.Fatal("a nil key generator was accepted")
 	}
-	// A typed-nil generator passes an == nil check and then panics on first use,
-	// which is why the constructor screens through nilEVMSweepResolverDependency.
-	var absent keywallet.KeyGenerator
-	if _, err := NewTronSweepSourceSignerResolver(uuid.New(), absent); err == nil {
-		t.Fatal("a typed-nil key generator was accepted")
-	}
 }
 
 // TestResolvedTronSignerRefusesBadEvidence covers the boundary type directly.

@@ -19,7 +19,7 @@ type WalletManager struct {
 	Client *client.Solana
 }
 
-func NewWalletManager(generator wallet.Ed25519KeyGenerator, client *client.Solana, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
+func NewWalletManager(generator *wallet.SLIP10Ed25519KeyGenerator, client *client.Solana, repositories *repositories.Repositories, network kernel.SolanaNetwork) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet]{
 			Repos:        repositories,

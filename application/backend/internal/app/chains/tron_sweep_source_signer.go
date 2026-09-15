@@ -29,12 +29,12 @@ const (
 // value the whole lane keys on.
 type registryTronSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
-	keyGenerator keywallet.KeyGenerator
+	keyGenerator *keywallet.BIPKeyGenerator
 }
 
 func NewTronSweepSourceSignerResolver(
 	blockchainID uuid.UUID,
-	keyGenerator keywallet.KeyGenerator,
+	keyGenerator *keywallet.BIPKeyGenerator,
 ) (evmsweep.TronSourceSignerResolver, error) {
 	if blockchainID == uuid.Nil {
 		return nil, errors.New("Tron sweep source signer requires a blockchain ID")

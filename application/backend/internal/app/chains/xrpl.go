@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/google/uuid"
 
 	xrpl_rpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
@@ -618,26 +617,18 @@ func resolveXRPLSweepPolicies(
 	)
 }
 
-// xrplBIP32KeyGenerator is the slice of the wallet package the resolver needs;
-// an interface so a test can drive it without a mnemonic.
-type xrplBIP32KeyGenerator interface {
-	CreateBIP32Key(
-		coinType uint32, account uint32, chain uint32, addressIndex uint32,
-	) (*hdkeychain.ExtendedKey, error)
-}
-
 // registryXRPLSweepSourceSignerResolver derives the key for one XRPL
 // consolidation identity and returns it wrapped, never raw. It serves one role:
 // an XRPL Payment is signed by the account the money leaves, so a treasury
 // identity reaching here is refused.
 type registryXRPLSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
-	keyGenerator xrplBIP32KeyGenerator
+	keyGenerator *wallet.BIPKeyGenerator
 }
 
 func newXRPLSweepSourceSignerResolver(
 	blockchainID uuid.UUID,
-	keyGenerator xrplBIP32KeyGenerator,
+	keyGenerator *wallet.BIPKeyGenerator,
 ) (evmsweep.XRPLSourceSignerResolver, error) {
 	if blockchainID == uuid.Nil {
 		return nil, errors.New("XRPL sweep source signer requires a blockchain ID")

@@ -22,7 +22,7 @@ type WalletManager struct {
 	blockchainID uuid.UUID
 }
 
-func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *ethereum.EthClient, repositories *repositories.Repositories, blockchainID uuid.UUID, coinType uint32) *WalletManager {
+func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *ethereum.EthClient, repositories *repositories.Repositories, blockchainID uuid.UUID, coinType uint32) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*eth_wallet.EthereumWallet]{
 			Repos:          repositories,

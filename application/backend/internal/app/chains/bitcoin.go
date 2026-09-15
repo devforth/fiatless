@@ -216,7 +216,7 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 // wrong recovery procedure.
 func bitcoinKeyScheme(
 	addressType btc_address.BitcoinAddressType, mnemonic, passphrase string,
-) (string, wallet.KeyGenerator) {
+) (string, *wallet.BIPKeyGenerator) {
 	switch addressType {
 	case btc_address.P2TR:
 		return "bip86", wallet.NewBIP86KeyGenerator(mnemonic, passphrase)

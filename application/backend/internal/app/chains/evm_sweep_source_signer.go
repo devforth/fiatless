@@ -32,7 +32,7 @@ const (
 
 type registryEVMSweepSourceSignerResolver struct {
 	manager       registry.EVMWalletManager
-	keyGenerator  keywallet.KeyGenerator
+	keyGenerator  *keywallet.BIPKeyGenerator
 	blockchainID  uuid.UUID
 	eip155ChainID int64
 	coinType      uint32
@@ -57,7 +57,7 @@ func (registryEVMSweepSourceSignerResolver) MarshalJSON() ([]byte, error) {
 // same address is still in the admitted wallet namespace.
 func newRegistryEVMSweepSourceSignerResolver(
 	manager registry.EVMWalletManager,
-	keyGenerator keywallet.KeyGenerator,
+	keyGenerator *keywallet.BIPKeyGenerator,
 	eip155ChainID int64,
 	coinType uint32,
 ) (*registryEVMSweepSourceSignerResolver, error) {

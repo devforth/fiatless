@@ -604,26 +604,18 @@ func resolveSolanaSweepPolicies(
 	)
 }
 
-// solanaEd25519KeyGenerator is the slice of the wallet package the resolver
-// needs; an interface so a test can drive it without a mnemonic.
-type solanaEd25519KeyGenerator interface {
-	CreateEd25519PrivateKey(
-		coinType uint32, account uint32, chain uint32, addressIndex uint32,
-	) (ed25519.PrivateKey, error)
-}
-
 // registrySolanaSweepSourceSignerResolver derives the key for one Solana
 // consolidation identity and returns it wrapped, never raw. It serves both
 // roles (treasury fee payer and deposit-wallet authority); every call checks
 // the derived address equals the one the identity carries.
 type registrySolanaSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
-	keyGenerator solanaEd25519KeyGenerator
+	keyGenerator *wallet.SLIP10Ed25519KeyGenerator
 }
 
 func newSolanaSweepSourceSignerResolver(
 	blockchainID uuid.UUID,
-	keyGenerator solanaEd25519KeyGenerator,
+	keyGenerator *wallet.SLIP10Ed25519KeyGenerator,
 ) (evmsweep.SolanaSourceSignerResolver, error) {
 	if blockchainID == uuid.Nil {
 		return nil, errors.New("Solana sweep source signer requires a blockchain ID")

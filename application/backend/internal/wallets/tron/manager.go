@@ -19,7 +19,7 @@ type WalletManager struct {
 	Client *client.Tron
 }
 
-func NewWalletManager(generator wallet.KeyGenerator, client *client.Tron, repositories *repositories.Repositories, network kernel.TronNetwork) *WalletManager {
+func NewWalletManager(generator *wallet.BIPKeyGenerator, client *client.Tron, repositories *repositories.Repositories, network kernel.TronNetwork) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*tron_wallet.TronWallet]{
 			Repos:        repositories,

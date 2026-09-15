@@ -20,7 +20,7 @@ type WalletManager struct {
 }
 
 // NewWalletManager creates a new Bitcoin wallet manager.
-func NewWalletManager(keyGenerator wallet_types.KeyGenerator, client *client.Bitcoin, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
+func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *client.Bitcoin, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*wallet.BitcoinWallet]{
 			Repos:          repositories,

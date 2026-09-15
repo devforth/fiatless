@@ -575,7 +575,7 @@ func evmSweepResolverWallet(t *testing.T, privateKeyHex string) *ethwallet.Ether
 
 func evmSweepResolverDerivedWallet(
 	t *testing.T,
-	generator keywallet.KeyGenerator,
+	generator *keywallet.BIPKeyGenerator,
 	coinType uint32,
 	index uint32,
 ) *ethwallet.EthereumWallet {
