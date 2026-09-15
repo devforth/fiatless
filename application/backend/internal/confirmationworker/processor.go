@@ -71,7 +71,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		return err
 	}
 	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID))
+		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID), lateEventClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -79,8 +79,52 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
+		if err := promoteLateEvents(tx, &transaction, now); err != nil {
+			return decisionError(transaction.ID, err)
+		}
 		return decisionError(transaction.ID, p.materializeConfirmedEffects(ctx, tx, &transaction, now))
 	})
+}
+
+// lateEventClaim finds a confirmed transaction that has since gained an event
+// at its own inclusion block that is still provisional: the history lane
+// attaches a newly admitted token's events to transactions the cursor claims
+// have already passed. Whoever owns the effect: every stored transaction is a
+// tracked-address transaction, and the treasury's effects carry no wallet row
+// (a main wallet has no deposit_wallets entry), so a claim that looked for the
+// owner through deposit_wallets left the treasury's token history provisional
+// forever. Promotion is not attribution; materializeConfirmedEffects still
+// posts only what is owned.
+func lateEventClaim(blockchainID uuid.UUID) claim {
+	return claim{
+		sql: fmt.Sprintf(claimSelect, `
+			state = 'confirmed' AND EXISTS (
+				SELECT 1
+				  FROM chain_events event
+				 WHERE event.chain_transaction_id = chain_transactions.id
+				   AND event.status = 'observed'
+				   AND event.block_position = chain_transactions.inclusion_position
+				   AND event.block_hash = chain_transactions.inclusion_block_hash
+			)`),
+		args: []any{blockchainID},
+	}
+}
+
+// promoteLateEvents gives a confirmed transaction's provisional events at its
+// inclusion block the status advanceTx would have given them, so
+// materializeConfirmedEffects sees their effects. Idempotent: a promoted event
+// is no longer observed.
+func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
+	result := tx.Model(&models.ChainEvent{}).
+		Where("chain_transaction_id = ? AND block_position = ? AND block_hash = ? AND status = 'observed'",
+			transaction.ID, transaction.InclusionPosition, transaction.InclusionBlockHash).
+		Updates(map[string]any{
+			"status": models.ChainEventStatusCanonical, "finality": models.ChainFinalityConfirmed, "updated_at": now,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("promote late chain events: %w", result.Error)
+	}
+	return nil
 }
 
 func decisionError(transactionID uuid.UUID, err error) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"errors"
+	"fiatless/pkg/chainhash"
 	"math/big"
 	"strconv"
 	"strings"
@@ -259,8 +260,10 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare signed Tron transaction: %v", err)
 	}
-	if !strings.HasPrefix(prepared.TxHash, "0x") || len(prepared.TxHash) != 66 {
-		t.Fatalf("transaction hash = %q", prepared.TxHash)
+	// Bare lowercase hex: Tron's own spelling, decided by pkg/chainhash and
+	// matched by the CHECK migration 18 installs.
+	if !chainhash.ValidTransaction(chainhash.Tron, prepared.TxHash) {
+		t.Fatalf("transaction hash = %q, not a canonical Tron hash", prepared.TxHash)
 	}
 	if len(prepared.SignedTransactionBytes()) == 0 {
 		t.Fatal("prepared transaction carries no signed bytes")

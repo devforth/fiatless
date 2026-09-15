@@ -196,15 +196,29 @@ func compatibleEventContentHashes(
 	// execution claim. Keep each observation's original digest while allowing
 	// it to converge with the one immutable proven outcome.
 	outcomes := []*bool{nil, incomingTransaction.Succeeded, storedTransaction.Succeeded}
-	hashes := make(map[[sha256.Size]byte]struct{}, len(outcomes))
+	// The fee follows the same rule: an observation digested before the fee
+	// was known keeps its digest and converges with the one that knows it.
+	type feeEvidence struct {
+		fee    *ledger.ExactAmount
+		rawFee *string
+	}
+	fees := []feeEvidence{
+		{nil, nil},
+		{incomingTransaction.Fee, incomingTransaction.RawFee},
+		{storedTransaction.Fee, storedTransaction.RawFee},
+	}
+	hashes := make(map[[sha256.Size]byte]struct{}, len(outcomes)*len(fees))
 	for _, outcome := range outcomes {
-		transaction := *incomingTransaction
-		transaction.Succeeded = outcome
-		hash, err := eventContentHash(preparedBatch{Batch: Batch{BlockchainID: blockchainID}}, &transaction, incomingEvent)
-		if err != nil {
-			return nil, err
+		for _, fee := range fees {
+			transaction := *incomingTransaction
+			transaction.Succeeded = outcome
+			transaction.Fee, transaction.RawFee = fee.fee, fee.rawFee
+			hash, err := eventContentHash(preparedBatch{Batch: Batch{BlockchainID: blockchainID}}, &transaction, incomingEvent)
+			if err != nil {
+				return nil, err
+			}
+			hashes[hash] = struct{}{}
 		}
-		hashes[hash] = struct{}{}
 	}
 	return hashes, nil
 }

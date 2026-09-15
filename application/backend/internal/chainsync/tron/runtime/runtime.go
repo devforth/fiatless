@@ -59,7 +59,12 @@ func (c Config) shared() chainruntime.Config {
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
 		ScannerPollInterval: 3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 5 * time.Minute,
-		LiveDrainMaxSteps:        25,
+		// 60 blocks per cycle: with the prefetch a block costs ~0.24 s of
+		// commit time (Nile, 2026-09-15), and the 3 s pause between cycles was
+		// a quarter of the catch-up time at 25. Sixty stays inside the 60 s
+		// drain timeout even at the pre-prefetch 0.6 s per block.
+		LiveDrainMaxSteps:        60,
+		LivePrefetchDepth:        8,
 		ConfirmationPollInterval: 5 * time.Second, ConfirmationTimeout: 60 * time.Second,
 		ConfirmationDrainMaxTransactions: 200,
 		WatchdogPollInterval:             30 * time.Second, WatchdogTimeout: 30 * time.Second,

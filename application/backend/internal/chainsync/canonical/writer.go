@@ -712,6 +712,9 @@ func (w *Writer) ensureTransaction(
 		if err := reconcileTransactionOutcome(tx, &incumbent, incoming); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
+		if err := reconcileTransactionFee(tx, &incumbent, incoming); err != nil {
+			return models.ChainTransaction{}, false, nil, err
+		}
 		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
@@ -741,21 +744,48 @@ func (w *Writer) ensureTransaction(
 	}, nil
 }
 
+// transactionEnvelopeMatches compares what both sides KNOW. A missing outcome
+// or a missing fee records the absence of evidence, never a contradictory
+// claim, so it is compatible with a known one and converges to it
+// (reconcileTransactionOutcome, reconcileTransactionFee); two known values that
+// differ are a conflict. The fee joined that rule on 2026-09-14: the Tron
+// decoder had recorded no fee for a free transaction, then began recording
+// the zero it knows, and every re-observation of such a transaction -- a second
+// wallet's history sharing it, a reorg re-import -- was refused as a conflict.
 func transactionEnvelopeMatches(incumbent *models.ChainTransaction, incoming *Transaction) bool {
 	if incumbent == nil ||
 		!optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) ||
 		!optionalStringEqual(incumbent.RecipientAddress, incoming.RecipientAddress) ||
-		!optionalStringEqual(incumbent.RawFee, incoming.RawFee) ||
 		(incumbent.Succeeded != nil && incoming.Succeeded != nil && *incumbent.Succeeded != *incoming.Succeeded) {
 		return false
 	}
-	if (incumbent.Fee == nil) != (incoming.Fee == nil) {
+	if incumbent.Fee != nil && incoming.Fee != nil && incumbent.Fee.Cmp(*incoming.Fee) != 0 {
 		return false
 	}
-	if incumbent.Fee != nil && incumbent.Fee.Cmp(*incoming.Fee) != 0 {
+	if incumbent.RawFee != nil && incoming.RawFee != nil && *incumbent.RawFee != *incoming.RawFee {
 		return false
 	}
 	return true
+}
+
+// reconcileTransactionFee persists a fee the incumbent never knew, the way
+// reconcileTransactionOutcome persists an outcome; a known fee is never
+// rewritten.
+func reconcileTransactionFee(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction) error {
+	if incumbent.Fee != nil || incoming.Fee == nil || incoming.RawFee == nil {
+		return nil
+	}
+	update := tx.Model(&models.ChainTransaction{}).Where("id = ? AND fee IS NULL", incumbent.ID).
+		Updates(map[string]any{"fee": *incoming.Fee, "raw_fee": *incoming.RawFee})
+	if update.Error != nil {
+		return fmt.Errorf("persist chain transaction %q fee: %w", incoming.TxHash, update.Error)
+	}
+	if update.RowsAffected != 1 {
+		return fmt.Errorf("persist chain transaction %q fee: transaction changed concurrently", incoming.TxHash)
+	}
+	fee, rawFee := *incoming.Fee, *incoming.RawFee
+	incumbent.Fee, incumbent.RawFee = &fee, &rawFee
+	return nil
 }
 
 func reconcileTransactionOutcome(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction) error {
@@ -980,7 +1010,7 @@ func (w *Writer) ensureEvent(
 	}
 	result.ProjectLinksCreated = linksCreated
 
-	created, err := insertObservation(tx, batch, &record, incomingTransaction, incoming, contentHash)
+	created, err := insertObservation(tx, batch, &record, chainTransaction, incomingTransaction, incoming, contentHash)
 	if err != nil {
 		return eventWriteResult{}, nil, err
 	}
@@ -1147,6 +1177,7 @@ func insertObservation(
 	tx *gorm.DB,
 	batch preparedBatch,
 	event *models.ChainEvent,
+	storedTransaction *models.ChainTransaction,
 	incomingTransaction *Transaction,
 	incoming *Event,
 	contentHash [sha256.Size]byte,
@@ -1172,9 +1203,24 @@ func insertObservation(
 	if create.RowsAffected == 1 {
 		return true, nil
 	}
+	// The same observation seen again keeps its original digest; it is
+	// refreshed when that digest is any of the encodings compatible with what
+	// is known now (an outcome or a fee learned since), the same set the
+	// content fence accepted a moment ago. A digest outside that set is a
+	// contradiction the fence would have refused, so reaching here with one
+	// means the row changed underneath this transaction.
+	compatible, err := compatibleEventContentHashes(batch.BlockchainID, storedTransaction, incomingTransaction, incoming)
+	if err != nil {
+		return false, err
+	}
+	hashes := make([][]byte, 0, len(compatible)+1)
+	hashes = append(hashes, contentHash[:])
+	for hash := range compatible {
+		hashes = append(hashes, append([]byte(nil), hash[:]...))
+	}
 	update := tx.Model(&models.ChainEventObservation{}).
-		Where("blockchain_id = ? AND chain_event_id = ? AND source = ? AND provider = ? AND observation_key = ? AND content_hash = ?",
-			batch.BlockchainID, event.ID, batch.Source, batch.Provider, incoming.ObservationKey, contentHash[:]).
+		Where("blockchain_id = ? AND chain_event_id = ? AND source = ? AND provider = ? AND observation_key = ? AND content_hash IN ?",
+			batch.BlockchainID, event.ID, batch.Source, batch.Provider, incoming.ObservationKey, hashes).
 		UpdateColumn("last_observed_at", gorm.Expr("GREATEST(last_observed_at, ?)", batch.ObservedAt))
 	if update.Error != nil {
 		return false, fmt.Errorf("refresh event observation %q: %w", incoming.EventKey, update.Error)

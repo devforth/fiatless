@@ -158,7 +158,7 @@ func TestAdmittedTRC20AssetBecomesDecodable(t *testing.T) {
 	sender, payee := tronContractAddress(t, 0x11), tronContractAddress(t, 0x22)
 	target := contract
 	decoded, err := decoder.Decode(tron.Observation{
-		TxHash: "0x" + strings.Repeat("1", 64), BlockHash: "0x" + strings.Repeat("2", 64),
+		TxHash: strings.Repeat("1", 64), BlockHash: strings.Repeat("2", 64),
 		BlockNumber: 5, ContractType: tron.ContractTypeTriggerSmart,
 		From: sender, To: &target, ValueSun: "0", FeeSun: "3400", Succeeded: true,
 		Logs: []tron.LogObservation{{
@@ -217,7 +217,7 @@ func TestUnadmittedTRC20AssetIsInvisible(t *testing.T) {
 	sender, payee := tronContractAddress(t, 0x11), tronContractAddress(t, 0x22)
 	target := contract
 	decoded, err := decoder.Decode(tron.Observation{
-		TxHash: "0x" + strings.Repeat("3", 64), BlockHash: "0x" + strings.Repeat("4", 64),
+		TxHash: strings.Repeat("3", 64), BlockHash: strings.Repeat("4", 64),
 		BlockNumber: 6, ContractType: tron.ContractTypeTriggerSmart,
 		From: sender, To: &target, ValueSun: "0", FeeSun: "0", Succeeded: true,
 		Logs: []tron.LogObservation{{

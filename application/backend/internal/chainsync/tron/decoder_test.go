@@ -273,12 +273,14 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		mutate func(*Observation)
 	}{
 		{"zero transaction hash", func(o *Observation) {
-			o.TxHash = "0x" + strings.Repeat("0", 64)
+			o.TxHash = strings.Repeat("0", 64)
 		}},
 		{"short transaction hash", func(o *Observation) { o.TxHash = "0xabcd" }},
 		{"missing contract type", func(o *Observation) { o.ContractType = "" }},
-		{"value on a contract call", func(o *Observation) {
-			o.ContractType = ContractTypeTriggerSmart
+		// A value on a contract CALL is call_value and is valid (decoder_calls_test.go);
+		// it is every other non-transfer type that cannot carry one.
+		{"value on a transfer-asset contract", func(o *Observation) {
+			o.ContractType = ContractTypeTransferAsset
 		}},
 		{"signed value", func(o *Observation) { o.ValueSun = "-1" }},
 		{"leading-zero value", func(o *Observation) { o.ValueSun = "0100" }},

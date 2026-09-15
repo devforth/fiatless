@@ -125,7 +125,7 @@ func TestSourceBuildsCompleteObservations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Tron block: %v", err)
 	}
-	if envelope.Position != 7 || envelope.Hash != "0x"+hex.EncodeToString(rawHash(7)) {
+	if envelope.Position != 7 || envelope.Hash != hex.EncodeToString(rawHash(7)) {
 		t.Fatalf("block identity = %d / %s", envelope.Position, envelope.Hash)
 	}
 	if len(envelope.Observations) != 1 {

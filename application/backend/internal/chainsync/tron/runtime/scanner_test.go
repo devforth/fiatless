@@ -63,7 +63,8 @@ func (s *tronTestSource) setBlock(block scan.BlockEnvelope[tron.Observation]) {
 	s.headers[block.Position] = block.Header()
 }
 
-func tronTestHash(seed int) string { return fmt.Sprintf("0x%064x", seed) }
+// Bare lowercase hex, the spelling Tron itself uses and pkg/chainhash stores.
+func tronTestHash(seed int) string { return fmt.Sprintf("%064x", seed) }
 
 func tronTestAddress(seed byte) string {
 	raw := make([]byte, 21)

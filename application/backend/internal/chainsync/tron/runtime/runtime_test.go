@@ -249,7 +249,7 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("run Tron live task: %v", err)
 	}
 
-	txHash := "0x" + fmt.Sprintf("%064x", 0x21)
+	txHash := fmt.Sprintf("%064x", 0x21)
 	var transaction models.ChainTransaction
 	if err := db.First(&transaction,
 		"blockchain_id = ? AND tx_hash = ?", blockchainID, txHash).Error; err != nil {

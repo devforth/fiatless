@@ -257,14 +257,16 @@ func observeTronInclusion(
 	t *testing.T, fixture tronReorgFixture, txHash string, feeSun int64,
 ) uuid.UUID {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("5b", 32)
+	// Bare lowercase hex: Tron's own spelling, which is what the decoder now
+	// writes and what a fork node in these tests reports back.
+	blockHash := strings.Repeat("5b", 32)
 	blockID := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, fixture.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
+		blockID, fixture.blockchainID, blockHash, strings.Repeat("5c", 32))
 
 	var policyID uuid.UUID
 	var required, version int

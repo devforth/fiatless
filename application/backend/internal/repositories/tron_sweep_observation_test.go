@@ -77,14 +77,16 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			'tron-sweep-observation-test', 'test binding', now())`,
 		blockchainID, treasury.Address(), "m/44'/195'/0'/0/0")
 
-	blockHash := "0x" + strings.Repeat("ab", 32)
+	// Bare lowercase hex: the spelling the Tron scanner stores (pkg/chainhash,
+	// migration 18), not the EVM one this fixture used to borrow.
+	blockHash := strings.Repeat("ab", 32)
 	blockID, policyID, checkpointID := uuid.New(), uuid.Nil, uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
+		blockID, blockchainID, blockHash, strings.Repeat("cd", 32))
 	// provisioning.Seed writes the confirmation policy; the observation binds to
 	// its id and version, so the fixture reads rather than invents it. The head
 	// row is the authority for which policy version is in force.
@@ -391,5 +393,52 @@ func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
 	}
 	if row.Status != "queued" {
 		t.Fatalf("item status = %q, want queued", row.Status)
+	}
+}
+
+// TestTronObservationRowsRefuseAnEVMSpelledBlockHash pins migration 25's Tron
+// arm from both sides: the observation the lane writes carries the block hash
+// as the scanner stores it (bare lowercase hex), and a copy of that row spelled
+// EVM-style is refused by the CHECK's own name, not by a neighbour.
+func TestTronObservationRowsRefuseAnEVMSpelledBlockHash(t *testing.T) {
+	fixture := seedTronObservationFixture(t)
+	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	network, err := evmsweep.NewTronObservationNetwork(
+		fixture.blockchainID, "0x2b6653dc", "tron-sweep-grpc",
+		tronObservationNode{head: fixture.credited},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, _, err := store.ObserveTronNativeBalance(t.Context(), fixture.itemID, network)
+	if err != nil {
+		t.Fatalf("ObserveTronNativeBalance(): %v", err)
+	}
+	if observation.BlockHash != strings.Repeat("ab", 32) {
+		t.Fatalf("stored block hash = %q, want the bare spelling the scanner writes",
+			observation.BlockHash)
+	}
+
+	err = fixture.db.Exec(`
+		INSERT INTO evm_sweep_balance_observations (
+			id, evm_sweep_item_id, blockchain_id, checkpoint_id, checkpoint_version,
+			confirmation_policy_id, confirmation_policy_version, block_id,
+			block_position, block_hash, source_address, eip155_chain_id, provider,
+			confirmed_effects_balance_atomic, node_balance_atomic, observed_at
+		)
+		SELECT ?, evm_sweep_item_id, blockchain_id, checkpoint_id, checkpoint_version,
+		       confirmation_policy_id, confirmation_policy_version, block_id,
+		       block_position, '0x' || block_hash, source_address, eip155_chain_id, provider,
+		       confirmed_effects_balance_atomic, node_balance_atomic, observed_at
+		  FROM evm_sweep_balance_observations
+		 WHERE id = ?`, uuid.New(), observation.ID).Error
+	if err == nil {
+		t.Fatal("an EVM-spelled block hash was accepted on a Tron observation")
+	}
+	if !strings.Contains(err.Error(), "evm_sweep_balance_observations_block_hash_check") {
+		t.Fatalf("refused for an unrelated reason: %v", err)
 	}
 }
