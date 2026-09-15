@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 )
 
 // TestBoundedBodyRefusesPastTheCeiling is the unit half: the reader hands back
@@ -136,4 +138,63 @@ func TestRPCPacesCallsAndHonoursTheContext(t *testing.T) {
 	if waited := time.Since(started); waited >= time.Second {
 		t.Fatalf("a cancelled call waited %v for its rate-limit turn", waited)
 	}
+}
+
+// TestAKeyedEndpointNeverAppearsInAnError.
+//
+// Every keyed Solana provider puts the key in the URL: Helius as a query
+// parameter, Alchemy and QuickNode in the path. solana-go prints the request
+// URL inside every transport and status error ("rpc call getBlock() on
+// https://…/v2/<key>: …"), and net/http's url.Error does the same, and those
+// errors land in the log and in task_health.last_error. The client keeps the
+// scheme and host, which is what an operator needs, and nothing after them.
+// The error's type and cause stay reachable, because the source classifies
+// refusals by them.
+func TestAKeyedEndpointNeverAppearsInAnError(t *testing.T) {
+	t.Parallel()
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("upstream busy"))
+	}))
+	t.Cleanup(node.Close)
+	host := strings.TrimPrefix(node.URL, "http://")
+
+	for name, endpoint := range map[string]string{
+		"status error":    node.URL + "/v2/SECRETPATHKEY?api-key=SECRETQUERYKEY",
+		"transport error": "http://user:SECRETPASS@127.0.0.1:1/v2/SECRETPATHKEY?api-key=SECRETQUERYKEY",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var slot uint64
+			err := NewRPC(endpoint, 0).RPCCallForInto(context.Background(), &slot, "getSlot", nil)
+			if err == nil {
+				t.Fatal("the call succeeded against a refusing endpoint")
+			}
+			if strings.Contains(err.Error(), "SECRET") {
+				t.Fatalf("the error carries the endpoint's key: %v", err)
+			}
+			if name == "status error" {
+				if !strings.Contains(err.Error(), host) {
+					t.Fatalf("the error lost the host an operator needs: %v", err)
+				}
+				var httpErr *jsonrpc.HTTPError
+				if !errors.As(err, &httpErr) || httpErr.Code != http.StatusServiceUnavailable {
+					t.Fatalf("the status is no longer reachable through the error: %v", err)
+				}
+			} else if !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Fatalf("the cause is no longer reachable through the error: %v", err)
+			}
+		})
+	}
+
+	// The batch path renders the URL through its own messages.
+	t.Run("batch status error", func(t *testing.T) {
+		_, err := NewRPC(node.URL+"/v2/SECRETPATHKEY?api-key=SECRETQUERYKEY", 0).RPCCallBatch(
+			context.Background(), jsonrpc.RPCRequests{jsonrpc.NewRequest("getSlot")})
+		if err == nil {
+			t.Fatal("the batch succeeded against a refusing endpoint")
+		}
+		if strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), host) {
+			t.Fatalf("batch error = %v, want the host and never the key", err)
+		}
+	})
 }
