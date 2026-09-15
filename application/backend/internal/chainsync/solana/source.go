@@ -21,9 +21,13 @@ import (
 var ErrSlotSkipped = fmt.Errorf(
 	"%w: solana slot contains no block", scan.ErrNoBlockAtPosition)
 
-// maxSupportedTransactionVersion admits versioned (v0) transactions; without
-// it the node refuses any block containing one.
-var maxSupportedTransactionVersion uint64 = 0
+// maxSupportedTransactionVersion admits versioned transactions up to v1
+// (SIMD-0385, on devnet since September 2026). getBlock refuses the WHOLE
+// block, not the transaction, when a caller declares a lower version than any
+// transaction in it, so a lower declaration freezes the chain at the first
+// such slot. The decoder reads balances and account keys, which every version
+// carries the same way.
+var maxSupportedTransactionVersion = solanarpc.MaxSupportedTransactionVersion1
 
 // defaultHeadLookback bounds the search for the newest slot that contains a
 // block, so a stalled cluster errors instead of an unbounded getBlocks range.

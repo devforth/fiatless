@@ -122,8 +122,10 @@ func (n *NodeRPC) BlockHeight(ctx context.Context) (uint64, error) {
 // noBlockRewards keeps the epoch-boundary rewards array out of a height read.
 var noBlockRewards = false
 
-// versionedTransactions admits v0 transactions; without it most blocks are refused.
-var versionedTransactions uint64 = 0
+// versionedTransactions admits transactions up to v1 (SIMD-0385), as the
+// canonical source does; a header read carries no transactions, but the node
+// is asked the same way everywhere.
+var versionedTransactions = solanarpc.MaxSupportedTransactionVersion1
 
 // BlockHeightAt is the block height of the block occupying one slot. Slots and
 // heights are not convertible: a skipped slot advances the slot and not the

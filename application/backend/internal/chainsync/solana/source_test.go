@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sort"
 	"testing"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 )
 
 // fakeRPC answers from a fixed set of slots. Only slots present in blocks are
@@ -19,6 +21,10 @@ type fakeRPC struct {
 	blocks   map[uint64]*solanarpc.GetBlockResult
 	fetchErr map[uint64]error
 	listErr  error
+	// newestTransactionVersion is the highest transaction version any block
+	// here carries. Like the node, a read WITH transactions is refused unless
+	// the caller declared at least that version; a header read is exempt.
+	newestTransactionVersion uint64
 }
 
 func (f *fakeRPC) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
@@ -46,7 +52,7 @@ func (f *fakeRPC) GetBlocks(
 }
 
 func (f *fakeRPC) GetBlockWithOpts(
-	_ context.Context, slot uint64, _ *solanarpc.GetBlockOpts,
+	_ context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
 ) (*solanarpc.GetBlockResult, error) {
 	if err, failed := f.fetchErr[slot]; failed {
 		return nil, err
@@ -54,6 +60,16 @@ func (f *fakeRPC) GetBlockWithOpts(
 	block, produced := f.blocks[slot]
 	if !produced {
 		return nil, solanarpc.ErrNotConfirmed
+	}
+	if opts != nil && opts.TransactionDetails != solanarpc.TransactionDetailsNone &&
+		(opts.MaxSupportedTransactionVersion == nil ||
+			*opts.MaxSupportedTransactionVersion < f.newestTransactionVersion) {
+		// The node's exact refusal, code and text.
+		return nil, &jsonrpc.RPCError{Code: -32015, Message: fmt.Sprintf(
+			"Transaction version (%d) is not supported by the requesting client. "+
+				"Please try the request again with the following configuration parameter: "+
+				"\"maxSupportedTransactionVersion\": %d",
+			f.newestTransactionVersion, f.newestTransactionVersion)}
 	}
 	return block, nil
 }
@@ -228,5 +244,68 @@ func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
 	}
 	if _, present := bare.Metadata["block_height"]; present {
 		t.Fatalf("a block the node reports no height for recorded one: %#v", bare.Metadata)
+	}
+}
+
+// TestABlockWithAVersionOneTransactionIsRead.
+//
+// Solana devnet carries transaction version 1 (SIMD-0385: a transactionConfig
+// in the message, no address-table lookups) since September 2026: a sampled
+// block held 24 legacy, 7 v0 and 2 v1 transactions. getBlock refuses the WHOLE
+// block, not the transaction, when the caller declares a lower version, so a
+// source pinned to v0 could not read a single devnet block and the chain froze
+// at its first slot. The declared version must be at least 1, and the decoder
+// must read what it asked for: this transaction is v1 on the wire (0x81
+// prefix), and its balances are what the ledger is built from.
+func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
+	payer, recipient := votePayer(), solanago.MustPublicKeyFromBase58(
+		"BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi")
+	message := solanago.Message{
+		AccountKeys: []solanago.PublicKey{payer, recipient, solanago.SystemProgramID},
+		Header:      solanago.MessageHeader{NumRequiredSignatures: 1, NumReadonlyUnsignedAccounts: 1},
+		Instructions: []solanago.CompiledInstruction{{
+			ProgramIDIndex: 2, Accounts: []uint16{0, 1}, Data: []byte{2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0},
+		}},
+		TransactionConfig: solanago.TransactionConfig{}.WithPriorityFee(1),
+	}
+	if _, err := message.SetVersion(solanago.MessageVersionV1); err != nil {
+		t.Fatalf("build a v1 message: %v", err)
+	}
+	transaction := solanago.Transaction{Signatures: []solanago.Signature{{7}}, Message: message}
+	wire, err := transaction.MarshalBinary()
+	if err != nil {
+		t.Fatalf("encode the v1 transaction: %v", err)
+	}
+	// v1 puts the prefixed message first and the signatures after it.
+	if wire[0] != 0x81 {
+		t.Fatalf("the test transaction is not version 1 on the wire: prefix %#x", wire[0])
+	}
+
+	block := testBlock(0x21, 0x20)
+	block.Transactions = []solanarpc.TransactionWithMeta{{
+		Transaction: solanarpc.DataBytesOrJSONFromBytes(wire),
+		Meta: &solanarpc.TransactionMeta{
+			Fee:          5000,
+			PreBalances:  []uint64{1_000_000_000, 0, 1},
+			PostBalances: []uint64{999_994_999, 1, 1},
+		},
+	}}
+	source := testSource(t, &fakeRPC{
+		slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block},
+		newestTransactionVersion: 1,
+	})
+
+	envelope, err := source.Block(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("read a block carrying a v1 transaction: %v", err)
+	}
+	if len(envelope.Observations) != 1 {
+		t.Fatalf("observations = %d, want the one transfer", len(envelope.Observations))
+	}
+	got := envelope.Observations[0]
+	if got.Signature != transaction.Signatures[0].String() ||
+		len(got.AccountKeys) != 3 || got.AccountKeys[1] != recipient.String() ||
+		got.PostBalances[1]-got.PreBalances[1] != 1 || got.FeeLamports != 5000 {
+		t.Fatalf("observation = %+v, want the v1 transfer's accounts and balances", got)
 	}
 }
