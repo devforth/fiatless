@@ -1,6 +1,7 @@
 package publicapi
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -86,39 +87,15 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
-		return err
-	}
-	values := r.URL.Query()
-	if err := validateQuery(values); err != nil {
-		return err
-	}
-	scope := cursorRequestScope(principal.ProjectID(), listWebhookEndpointsOperation, values)
-	page, err := parsePage(values, h.cursors, scope, h.now())
-	if err != nil {
-		return err
-	}
-	records, err := h.store.ListWebhookEndpoints(
-		r.Context(), principal.ProjectID(), repositories.WebhookEndpointListQuery{
-			Cursor: page.Cursor,
-			Limit:  page.Limit + 1,
-		})
-	if err != nil {
-		return err
-	}
-	records, nextCursor, err := paginate(records, page.Limit, h.cursors, scope, h.now(),
+	return listPage(h, w, r, listWebhookEndpointsOperation,
+		func(ctx context.Context, projectID uuid.UUID, cursor *repositories.PageCursor, limit int) ([]repositories.WebhookEndpointRecord, error) {
+			return h.store.ListWebhookEndpoints(ctx, projectID, repositories.WebhookEndpointListQuery{Cursor: cursor, Limit: limit})
+		},
 		func(record repositories.WebhookEndpointRecord) (time.Time, uuid.UUID) {
 			return record.CreatedAt, record.ID
-		})
-	if err != nil {
-		return err
-	}
-	responses := make([]webhookEndpointResponse, 0, len(records))
-	for _, record := range records {
-		responses = append(responses, toWebhookEndpointResponse(record))
-	}
-	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, nextCursor))
+		},
+		toWebhookEndpointResponse,
+	)
 }
 
 // DisableWebhookEndpoint is idempotent: disabling an already-disabled endpoint

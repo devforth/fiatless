@@ -123,37 +123,15 @@ func (h *Handler) Register(router *routes.Router) {
 }
 
 func (h *Handler) ListNetworks(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
-		return err
-	}
-	values := r.URL.Query()
-	if err := validateQuery(values); err != nil {
-		return err
-	}
-	scope := cursorRequestScope(principal.ProjectID(), listNetworksOperation, values)
-	page, err := parsePage(values, h.cursors, scope, h.now())
-	if err != nil {
-		return err
-	}
-	records, err := h.store.ListNetworks(r.Context(), principal.ProjectID(), repositories.NetworkListQuery{
-		Cursor: page.Cursor,
-		Limit:  page.Limit + 1,
-	})
-	if err != nil {
-		return err
-	}
-	records, nextCursor, err := paginate(records, page.Limit, h.cursors, scope, h.now(), func(record repositories.ExternalNetworkRecord) (time.Time, uuid.UUID) {
-		return record.CreatedAt, record.ID
-	})
-	if err != nil {
-		return err
-	}
-	responses := make([]networkResponse, 0, len(records))
-	for _, record := range records {
-		responses = append(responses, toNetworkResponse(record))
-	}
-	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, nextCursor))
+	return listPage(h, w, r, listNetworksOperation,
+		func(ctx context.Context, projectID uuid.UUID, cursor *repositories.PageCursor, limit int) ([]repositories.ExternalNetworkRecord, error) {
+			return h.store.ListNetworks(ctx, projectID, repositories.NetworkListQuery{Cursor: cursor, Limit: limit})
+		},
+		func(record repositories.ExternalNetworkRecord) (time.Time, uuid.UUID) {
+			return record.CreatedAt, record.ID
+		},
+		toNetworkResponse,
+	)
 }
 
 func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
@@ -288,22 +266,7 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) GetWallet(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
-		return err
-	}
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	record, err := h.store.GetDepositWallet(r.Context(), principal.ProjectID(), id)
-	if err != nil {
-		return err
-	}
-	if record == nil {
-		return repositories.ErrExternalAPINotFound
-	}
-	return writeJSON(w, http.StatusOK, toWalletResponse(*record))
+	return getByID(w, r, h.store.GetDepositWallet, toWalletResponse)
 }
 
 // ListBalances answers the project's custody on one network, unpaginated: the
@@ -459,22 +422,7 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 }
 
 func (h *Handler) GetTransaction(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
-		return err
-	}
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	record, err := h.store.GetTransaction(r.Context(), principal.ProjectID(), id)
-	if err != nil {
-		return err
-	}
-	if record == nil {
-		return repositories.ErrExternalAPINotFound
-	}
-	return writeJSON(w, http.StatusOK, toTransactionResponse(*record))
+	return getByID(w, r, h.store.GetTransaction, toTransactionResponse)
 }
 
 func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error {
@@ -535,22 +483,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 }
 
 func (h *Handler) GetWithdrawal(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
-		return err
-	}
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	record, err := h.store.GetWithdrawal(r.Context(), principal.ProjectID(), id)
-	if err != nil {
-		return err
-	}
-	if record == nil {
-		return repositories.ErrExternalAPINotFound
-	}
-	return writeJSON(w, http.StatusOK, toWithdrawalResponse(*record))
+	return getByID(w, r, h.store.GetWithdrawal, toWithdrawalResponse)
 }
 
 func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
@@ -667,6 +600,72 @@ func newPageEnvelope[T any](data []T, nextCursor *string) pageEnvelope[T] {
 			HasMore:    nextCursor != nil,
 		},
 	}
+}
+
+// getByID answers one GET /{id}: the principal, the path id, the store read
+// scoped to the principal's project, and 404 on a nil record.
+func getByID[R, P any](
+	w http.ResponseWriter,
+	r *http.Request,
+	load func(ctx context.Context, projectID, id uuid.UUID) (*R, error),
+	respond func(R) P,
+) error {
+	principal, err := principalFromRequest(r)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	record, err := load(r.Context(), principal.ProjectID(), id)
+	if err != nil {
+		return err
+	}
+	if record == nil {
+		return repositories.ErrExternalAPINotFound
+	}
+	return writeJSON(w, http.StatusOK, respond(*record))
+}
+
+// listPage answers one unfiltered, cursor-paginated GET: only cursor and limit
+// are accepted, the store reads one row past the limit so has_more is exact,
+// and the envelope carries the next cursor signed for this operation's scope.
+func listPage[R, P any](
+	h *Handler,
+	w http.ResponseWriter,
+	r *http.Request,
+	operation string,
+	load func(ctx context.Context, projectID uuid.UUID, cursor *repositories.PageCursor, limit int) ([]R, error),
+	position func(R) (time.Time, uuid.UUID),
+	respond func(R) P,
+) error {
+	principal, err := principalFromRequest(r)
+	if err != nil {
+		return err
+	}
+	values := r.URL.Query()
+	if err := validateQuery(values); err != nil {
+		return err
+	}
+	scope := cursorRequestScope(principal.ProjectID(), operation, values)
+	page, err := parsePage(values, h.cursors, scope, h.now())
+	if err != nil {
+		return err
+	}
+	records, err := load(r.Context(), principal.ProjectID(), page.Cursor, page.Limit+1)
+	if err != nil {
+		return err
+	}
+	records, nextCursor, err := paginate(records, page.Limit, h.cursors, scope, h.now(), position)
+	if err != nil {
+		return err
+	}
+	responses := make([]P, 0, len(records))
+	for _, record := range records {
+		responses = append(responses, respond(record))
+	}
+	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, nextCursor))
 }
 
 func pathID(r *http.Request) (uuid.UUID, error) {
