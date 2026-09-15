@@ -131,6 +131,52 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	}
 }
 
+// A wallet fails the moment one of its streams exhausts its attempts, while a
+// sibling stream can still be 'retry'. The resume promises a fresh generation,
+// but that sibling became claimable the instant the wallet left 'failed' and
+// took it to 'running' before the enrollment pass, which selects 'pending',
+// could open one. On Sepolia (2026-09-15) the sibling then completed, the
+// completion check saw the dead stream beside it, and the wallet failed again
+// with history_backfill_stream_unrepaired. The stale generation's live jobs are
+// cancelled with the resume, so the fresh generation is the only one that runs.
+func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID := seedHistoryOpsNetwork(t, db)
+	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
+	seedHistoryOpsJob(t, db, networkID, walletID, "dead", 1)
+	seedHistoryOpsStreamJob(t, db, networkID, walletID, "sibling_stream", "retry", 1)
+	// Another wallet's live job is not this operator's business.
+	otherID := seedHistoryOpsWallet(t, db, networkID, "pending")
+	seedHistoryOpsJob(t, db, networkID, otherID, "pending", 1)
+
+	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
+		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
+	})
+	if err != nil {
+		t.Fatalf("resume wallet history: %v", err)
+	}
+	if result.CancelledJobs != 1 {
+		t.Fatalf("cancelled jobs = %d, want the retry sibling", result.CancelledJobs)
+	}
+	var otherStatus string
+	if err := db.Table("history_backfill_jobs").Where("deposit_wallet_id = ?", otherID).
+		Pluck("status", &otherStatus).Error; err != nil || otherStatus != "pending" {
+		t.Fatalf("the other wallet's job = %q, %v; want pending and untouched", otherStatus, err)
+	}
+	var jobs []struct {
+		Stream string `gorm:"column:stream"`
+		Status string `gorm:"column:status"`
+	}
+	if err := db.Table("history_backfill_jobs").Select("stream, status").
+		Where("deposit_wallet_id = ?", walletID).Order("stream").Scan(&jobs).Error; err != nil {
+		t.Fatalf("read jobs: %v", err)
+	}
+	if len(jobs) != 2 || jobs[0].Stream != "sibling_stream" || jobs[0].Status != "cancelled" ||
+		jobs[1].Stream != "test_stream" || jobs[1].Status != "dead" {
+		t.Fatalf("jobs after the resume = %+v, want the retry sibling cancelled and the dead stream kept", jobs)
+	}
+}
+
 // TestResumingAWalletThatDidNotFailIsRefused. A no-op success would tell an
 // operator their diagnosis was right when it was not, and the next thing they do
 // is stop looking.
@@ -277,6 +323,13 @@ func seedHistoryOpsJob(
 	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, status string, generation int64,
 ) {
 	t.Helper()
+	seedHistoryOpsStreamJob(t, db, networkID, walletID, "test_stream", status, generation)
+}
+
+func seedHistoryOpsStreamJob(
+	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, stream, status string, generation int64,
+) {
+	t.Helper()
 	jobID := uuid.New()
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
@@ -287,7 +340,7 @@ func seedHistoryOpsJob(
 				next_attempt_at, last_error, last_error_at, completed_at
 			)
 			SELECT ?, deposit.project_id, deposit.wallet_id, deposit.blockchain_id,
-			       1, deposit.id, 'test_provider', 'test_stream', ?,
+			       1, deposit.id, 'test_provider', ?, ?,
 			       '{"position":1}'::jsonb, clock_timestamp(), '{}'::jsonb, 1, ?, 0, 10,
 			       CASE WHEN ? IN ('pending','retry') THEN clock_timestamp() END,
 			       'history backfill failed with code history_test', clock_timestamp(),
@@ -295,7 +348,7 @@ func seedHistoryOpsJob(
 			            THEN clock_timestamp() END
 			FROM deposit_wallets AS deposit
 			WHERE deposit.id = ?
-		`, jobID, generation, status, status, status, walletID).Error; err != nil {
+		`, jobID, stream, generation, status, status, status, walletID).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`

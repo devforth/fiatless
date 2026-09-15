@@ -374,12 +374,17 @@ func faultedXRPLHistory(t *testing.T, db *gorm.DB) (
 //
 // A wallet with two streams can genuinely reach this state: stream A fails
 // permanently, an operator resumes the wallet, and stream B — still leased from
-// before the failure — finishes afterwards. At that moment the wallet is
+// before the failure — tries to finish afterwards. At that moment the wallet is
 // 'pending' and one of its streams has a terminal failure nobody repaired. If
 // completion asked only whether any job can still make progress, B's success
 // would publish the wallet as fully read while A's history was never imported —
 // and 'completed' is permanent: no job re-runs and every consolidation query
 // treats the flag as proof.
+//
+// Since 2026-09-15 the resume supersedes the failed generation's live jobs, B
+// included: its lease is gone, its completion is refused as a lost lease, and
+// the fresh generation re-walks both streams. The completion arithmetic behind
+// this test still stands for a completion that lands before the resume.
 //
 // Every transition below is a real store call. Two streams on one asset stand in
 // for EVM's native/token pair, which is the shipped shape of a multi-stream
@@ -439,10 +444,16 @@ func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("fiatless history-resume: %v", err)
 	}
-	// The stream that was already in flight finishes now, against a wallet the
-	// operator has just put back to 'pending'.
-	if err := store.Complete(ctx, *surviving); err != nil {
-		t.Fatalf("complete the second stream: %v", err)
+	// The stream that was already in flight tries to finish now, against a
+	// wallet the operator has just put back to 'pending'. The resume superseded
+	// it, so the completion cannot land.
+	if err := store.Complete(ctx, *surviving); !errors.Is(err, historybackfill.ErrLeaseLost) {
+		t.Fatalf("completing the superseded stream: err = %v, want the lost lease", err)
+	}
+	var survivingStatus string
+	if err := db.Raw(`SELECT status FROM history_backfill_jobs WHERE id = ?`, surviving.ID).
+		Scan(&survivingStatus).Error; err != nil || survivingStatus != "cancelled" {
+		t.Fatalf("the in-flight stream is %q after the resume, %v; want cancelled", survivingStatus, err)
 	}
 
 	var deposit models.DepositWallet

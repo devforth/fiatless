@@ -91,16 +91,17 @@ func evmStreamKeys(blockchainID uuid.UUID) (native, token historybackfill.Adapte
 //     and relies on the chain module's enrollment task to re-enqueue at the
 //     next generation;
 //  4. before that task runs, the token stream's job — queued since the original
-//     enrollment and untouched by any of this — is claimed, which moves the
-//     wallet back to 'running';
-//  5. enrollment now cannot re-enqueue the failed stream, because it only
-//     selects wallets at 'pending';
-//  6. the token stream completes. Complete finds one unsynchronized stream (the
-//     native one, whose newest generation is terminally failed) and returns
-//     early, leaving the wallet at 'running'.
-//
-// Nothing can move it after that. No job is claimable, no completion can fire,
-// and ResumeWalletHistory refuses any status but 'failed'.
+//     enrollment and untouched by any of this — used to be claimed, which moved
+//     the wallet back to 'running' where enrollment (which selects 'pending')
+//     could not see it; when it completed, Complete found the native stream's
+//     newest generation terminally failed and had to fail the wallet again
+//     (history_backfill_stream_unrepaired), so the operator resumed twice.
+//     On Sepolia (2026-09-15) that is exactly what happened. The resume now
+//     ends the failed generation's live jobs in its own transaction, so the
+//     token job is not claimable;
+//  5. enrollment sees the wallet at 'pending' and opens the next generation
+//     for both streams;
+//  6. the next generation completes like a new wallet's would.
 func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
@@ -141,104 +142,61 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("a terminal stream failure left the wallet at %q, want failed", status)
 	}
 
-	// 3. The operator repairs it through the real command path.
-	if _, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
+	// 3. The operator repairs it through the real command path. The resume
+	//    also ends the failed generation's live jobs: the token stream's job,
+	//    queued since the original enrollment.
+	resumed, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
 		DepositWalletID: walletID, Operator: "operator@example.com",
 		Reason: "provider outage is over",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("resume the wallet: %v", err)
+	}
+	if resumed.CancelledJobs != 1 {
+		t.Fatalf("the resume cancelled %d live jobs, want the token stream's", resumed.CancelledJobs)
 	}
 	if status := walletStatus(t, fixture.db, walletID); status != "pending" {
 		t.Fatalf("resume left the wallet at %q, want pending", status)
 	}
 
-	// 4. The token stream's original job is claimed before enrollment re-runs.
-	tokenJob, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{token}, time.Minute)
-	if err != nil || tokenJob == nil {
-		t.Fatalf("claim the token stream: job=%v err=%v", tokenJob, err)
+	// 4. The token stream's original job can no longer be claimed ahead of the
+	//    enrollment task, so nothing takes the wallet back to 'running'.
+	stale, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{token}, time.Minute)
+	if stale != nil || (err != nil && !errors.Is(err, historybackfill.ErrNoJob)) {
+		t.Fatalf("the failed generation's token job was claimed after the resume: job=%v err=%v", stale, err)
+	}
+	if status := walletStatus(t, fixture.db, walletID); status != "pending" {
+		t.Fatalf("a claim probe moved the resumed wallet to %q", status)
 	}
 
-	// 5. Enrollment can no longer see the wallet, so the failed native stream
-	//    never gets its next generation.
+	// 5. Enrollment sees the wallet and opens the next generation for both
+	//    streams.
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
 	); err != nil {
 		t.Fatalf("second enrollment pass: %v", err)
 	}
-	if state := fixture.state(t, walletID); state.Jobs != 2 {
-		t.Fatalf("enrollment created a replacement generation (%d jobs); the trap "+
-			"this test exists for is no longer reproduced here", state.Jobs)
+	if state := fixture.state(t, walletID); state.Jobs != 4 {
+		t.Fatalf("the second enrollment pass left %d jobs, want 4: the failed "+
+			"generation's two and a replacement for both streams", state.Jobs)
 	}
 
-	// 6. The token stream completes.
-	if err := store.Complete(ctx, *tokenJob); err != nil {
-		t.Fatalf("complete the token stream: %v", err)
-	}
-
-	// The wallet must not be left in a state nothing can move.
-	status := walletStatus(t, fixture.db, walletID)
-	if status == "running" {
-		// Prove it really is terminal before naming it, so this cannot fail on a
-		// transient ordering difference.
-		claimed, claimErr := store.Claim(ctx, "trap-test",
-			[]historybackfill.AdapterKey{native, token}, time.Minute)
-		if claimed != nil {
-			t.Fatalf("wallet is running and a job WAS claimable (%s/%s); the "+
-				"reproduction is wrong", claimed.Provider, claimed.Stream)
+	// 6. The next generation runs to completion like a new wallet's.
+	for _, key := range []historybackfill.AdapterKey{native, token} {
+		job, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{key}, time.Minute)
+		if err != nil || job == nil {
+			t.Fatalf("claim the next generation's %s: job=%v err=%v", key.Stream, job, err)
 		}
-		if claimErr != nil && !errors.Is(claimErr, historybackfill.ErrNoJob) {
-			t.Fatalf("claim probe failed for an unrelated reason: %v", claimErr)
+		if job.Generation != 2 {
+			t.Fatalf("claimed generation %d of %s, want 2", job.Generation, key.Stream)
 		}
-		_, resumeErr := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
-			DepositWalletID: walletID, Operator: "operator@example.com",
-			Reason: "get it moving again",
-		})
-		if !errors.Is(resumeErr, ops.ErrHistoryNotFailed) {
-			t.Fatalf("the wallet is stuck at running but resume answered %v", resumeErr)
+		if err := store.Complete(ctx, *job); err != nil {
+			t.Fatalf("complete the next generation's %s: %v", key.Stream, err)
 		}
-		t.Fatal("the wallet is trapped at history_sync_status='running' with no " +
-			"claimable job, no transition that can fire, and history-resume " +
-			"refusing it. Every consolidation query requires 'completed', so its " +
-			"deposits are permanently unsweepable and nothing reports it")
 	}
-	// 'failed' is the honest answer: one stream really did fail and was never
-	// repaired. It is also operable — history-resume accepts it, and with the
-	// sibling now completed no job can steal the 'pending' window again.
-	if status != "failed" {
-		t.Fatalf("wallet status = %q; want failed, the operable state that "+
-			"describes a stream whose latest word is a failure", status)
-	}
-	if _, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator@example.com",
-		Reason: "retry the native stream",
-	}); err != nil {
-		t.Fatalf("the repaired state is not resumable: %v", err)
-	}
-
-	// The transition must carry its EVIDENCE. Every other terminal history
-	// transition appends wallet.history_sync.failed in the same transaction; this
-	// branch did not until a separate verifier pointed it out, so a wallet moved
-	// to 'failed' with nothing reporting it — the silent state this unit exists
-	// to remove.
-	// Keyed on the TOKEN job specifically. Counting events for the wallet would
-	// be vacuous: the native stream's earlier Exhaust already wrote one, so
-	// "at least one exists" passes even when this branch writes nothing. The
-	// deduplication key carries the job id, which is what distinguishes the two.
-	var branchEvents int64
-	if err := fixture.db.Raw(`
-		SELECT count(*) FROM outbox_events
-		 WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?
-		   AND event_type = 'wallet.history_sync.failed'
-		   AND deduplication_key LIKE ?
-	`, walletID.String(), "history_job:"+tokenJob.ID.String()+":%").
-		Scan(&branchEvents).Error; err != nil {
-		t.Fatalf("count this branch's history failure events: %v", err)
-	}
-	if branchEvents != 1 {
-		t.Fatalf("the completing stream moved the wallet to 'failed' and wrote %d "+
-			"outbox events for its own job, want 1: every other terminal history "+
-			"transition appends its evidence in the same transaction, and without "+
-			"it nothing downstream reports the state", branchEvents)
+	if status := walletStatus(t, fixture.db, walletID); status != "completed" {
+		t.Fatalf("wallet status = %q after both streams of the next generation "+
+			"completed, want completed", status)
 	}
 }
 

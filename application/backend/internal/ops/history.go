@@ -144,6 +144,8 @@ type ResumeHistoryResult struct {
 	FailureMessage  string
 	AuditEventID    uuid.UUID
 	MainWallet      bool
+	// CancelledJobs counts the stale generation's live jobs the resume cancelled.
+	CancelledJobs int64
 }
 
 // ResumeWalletHistory returns a failed wallet to the history queue. Failure is
@@ -230,6 +232,28 @@ func ResumeWalletHistory(
 		if updated.RowsAffected != 1 {
 			return errors.New("wallet history state changed concurrently")
 		}
+		// The failed generation's live jobs (a sibling stream still 'retry'
+		// when one stream exhausted its attempts) would be claimed the moment
+		// the wallet leaves 'failed', ahead of the enrollment pass that opens
+		// the fresh generation, and their completion would fail the wallet
+		// again against the dead stream. They are superseded, so they end here;
+		// the trigger keeps the terminal rows, the evidence, untouched.
+		cancelled := tx.Exec(`
+			UPDATE history_backfill_jobs
+			SET status = 'cancelled', completed_at = clock_timestamp(),
+			    lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			    next_attempt_at = NULL,
+			    last_error = 'superseded by a history resume', last_error_at = clock_timestamp(),
+			    updated_at = clock_timestamp()
+			WHERE job_protocol = 1
+			  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+			  AND (deposit_wallet_id = ?
+			       OR (deposit_wallet_id IS NULL
+			           AND wallet_id IN (SELECT id FROM wallets WHERE meta_id = ?)))
+		`, current.ID, current.ID)
+		if cancelled.Error != nil {
+			return fmt.Errorf("cancel the failed generation's live jobs: %w", cancelled.Error)
+		}
 
 		result = ResumeHistoryResult{
 			DepositWalletID: current.ID, BlockchainID: current.BlockchainID,
@@ -237,6 +261,7 @@ func ResumeWalletHistory(
 			FailureCode:    derefString(current.FailureCode),
 			FailureMessage: derefString(current.FailureMessage),
 			MainWallet:     table == "wallet_meta",
+			CancelledJobs:  cancelled.RowsAffected,
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: request.Operator, Action: "history.resume",
@@ -246,8 +271,11 @@ func ResumeWalletHistory(
 				"history_sync_failure_code":    result.FailureCode,
 				"history_sync_failure_message": result.FailureMessage,
 			},
-			After:    map[string]any{"history_sync_status": "pending"},
-			Metadata: map[string]any{"reason": request.Reason, "blockchain_id": current.BlockchainID},
+			After: map[string]any{"history_sync_status": "pending"},
+			Metadata: map[string]any{
+				"reason": request.Reason, "blockchain_id": current.BlockchainID,
+				"cancelled_jobs": result.CancelledJobs,
+			},
 		})
 		if err != nil {
 			return err
@@ -343,12 +371,13 @@ func runHistoryResume(ctx context.Context, db *gorm.DB, output io.Writer, args [
   address:      %s
   cleared code: %s
   cleared note: %s
+  cancelled:    %d live job(s) of the failed generation
   audit event:  %s
 
 The wallet is back at history_sync_status='pending'. The running chain module's
 history task enrolls it on its next cycle, at a fresh boundary and the next
 generation; if that chain's lane is not running, nothing will pick it up.
 `, kind, result.DepositWalletID, result.BlockchainID, result.Address,
-		result.FailureCode, result.FailureMessage, result.AuditEventID)
+		result.FailureCode, result.FailureMessage, result.CancelledJobs, result.AuditEventID)
 	return nil
 }
