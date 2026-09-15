@@ -123,6 +123,24 @@ func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract
 	})
 }
 
+// TriggerConstantContractContext runs a contract call on the node without
+// building a transaction: the node executes it and reports the energy it used
+// and the ABI result. TriggerContractContext does neither for a non-constant
+// method -- java-tron only assembles the transaction there -- so an estimate or
+// a read that travels it gets energy_used 0 and no result. Measured on Nile,
+// 2026-09-14, for the same TRC-20 transfer: 0 through TriggerContract, 13045
+// through TriggerConstantContract.
+func (c *TronClient) TriggerConstantContractContext(ctx context.Context, owner, contract *address.TronAddress, data string) (*api_tronpb.TransactionExtention, error) {
+	dataBytes, _ := hex.DecodeString(data)
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return c.client.TriggerConstantContract(ctx, &core_tronpb.TriggerSmartContract{
+		OwnerAddress:    owner.Bytes(),
+		ContractAddress: contract.Bytes(),
+		Data:            dataBytes,
+	})
+}
+
 func (c *TronClient) GetNowBlockContext(ctx context.Context) (*api_tronpb.BlockExtention, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()

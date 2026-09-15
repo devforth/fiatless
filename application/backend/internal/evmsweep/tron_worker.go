@@ -34,21 +34,7 @@ type chainLane interface {
 	// broadcast sends the exact persisted bytes and returns the hash to settle
 	// against: always this lane's own hash, never the network's raw reply.
 	broadcast(ctx context.Context, wire []byte, expectedHash string) (string, error)
-	// provesExpiryUnsent reports whether protect_evm_sweep_leg_execution can
-	// prove a no-send for this family. The trigger reads
-	// tron_sweep_transaction_intents by name and compares its expiration to the
-	// clock, so only Tron reaches expired_unsent; Solana's blockhash horizon and
-	// XRPL's last ledger sit in their own sidecars, unread. sweepTasks schedules
-	// the expiry loop only where this is true: a loop the trigger always refuses
-	// would park every candidate as expiry_proof_refused, permanently.
-	provesExpiryUnsent() bool
 }
-
-// ErrExpiryProofUnavailable reports a lane whose family has no schema-backed
-// no-send proof, so nothing can release its wedged fee holds yet.
-var ErrExpiryProofUnavailable = errors.New(
-	"the schema cannot yet prove a no-send for this sweep family",
-)
 
 // WorkerConfig bounds one chainSweepWorker; every per-chain
 // {Tron,Solana,XRPL}SweepWorkerConfig projects onto it at construction.
@@ -275,16 +261,14 @@ func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// TerminaliseExpired releases one sweep whose signed bytes provably expired
-// without inclusion, returning a wedged fee hold to the project. A family
-// without a schema-readable proof gets ErrExpiryProofUnavailable rather than a
-// silent no-op.
+// TerminaliseExpired releases one sweep whose signed bytes provably cannot be
+// included, returning a wedged fee hold to the project: rejected before send
+// on any family, or expired without inclusion on Tron, whose expiration the
+// schema can read. A refused send on Solana or XRPL is ambiguous and still has
+// no exit; their horizons sit in sidecars the trigger does not read.
 func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
-	}
-	if !w.lane.provesExpiryUnsent() {
-		return ErrExpiryProofUnavailable
 	}
 	_, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoExpiredUnsentExecution) {
@@ -411,7 +395,37 @@ func (w *TronSweepWorker) reserve(
 func (w *TronSweepWorker) prepare(
 	ctx context.Context, lease PreparationLease,
 ) (*PreparedSweepAttempt, error) {
+	if err := w.reobserveDependentTokenLeg(ctx, lease); err != nil {
+		return nil, err
+	}
 	return w.executions.PrepareTronSignedAttempt(ctx, lease, w.planning)
+}
+
+// reobserveDependentTokenLeg re-reads the source wallet's balances before the
+// second leg of a two-leg TRC-20 sweep is signed. The top-up it depends on has
+// confirmed, so the wallet's TRX has changed, and
+// validateDependentTokenLegEvidence refuses to sign a token leg against the
+// plan's own observation. The EVM worker does the same; a lane that skipped it
+// signed the token leg and had the broadcast re-proof refuse it, with the
+// treasury's TRX already delivered into the deposit wallet.
+func (w *TronSweepWorker) reobserveDependentTokenLeg(
+	ctx context.Context, lease PreparationLease,
+) error {
+	if lease.Kind != "token_transfer" || lease.LegOrdinal == 0 {
+		return nil
+	}
+	observationContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)
+	defer cancel()
+	observation, _, err := w.store.ObserveTronTRC20Balances(
+		observationContext, lease.ItemID, w.observation,
+	)
+	if err != nil {
+		return err
+	}
+	if observation.ID == uuid.Nil {
+		return ErrTronTRC20ObservationNode
+	}
+	return nil
 }
 
 func (w *TronSweepWorker) broadcast(
@@ -441,10 +455,6 @@ func (w *TronSweepWorker) broadcastTronSweep(
 	// body we signed.
 	return expectedHash, nil
 }
-
-// provesExpiryUnsent is true for Tron alone: the expiration is inside the
-// signed bytes and protect_evm_sweep_leg_execution reads it.
-func (w *TronSweepWorker) provesExpiryUnsent() bool { return true }
 
 func (w *TronSweepWorker) observeForStandard(
 	ctx context.Context,

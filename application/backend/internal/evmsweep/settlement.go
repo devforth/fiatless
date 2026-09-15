@@ -3,6 +3,7 @@ package evmsweep
 import (
 	"context"
 	"errors"
+	"fiatless/internal/ledger"
 	"fmt"
 	"strings"
 	"time"
@@ -128,8 +129,19 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 			return err
 		}
 		if posting.ID == uuid.Nil {
-			// Ingestion has not written the fee posting yet; the next pass settles.
-			return nil
+			fee, feeErr := ledger.ParseExactAmount(candidate.TransactionFee)
+			if feeErr != nil {
+				return ErrSweepSettlementConflict
+			}
+			if !fee.IsZero() {
+				// Ingestion has not written the fee posting yet; the next pass settles.
+				return nil
+			}
+			// A free leg (staked or free bandwidth on Tron): there is no fee
+			// effect for ingestion to post, so waiting for the posting is
+			// waiting forever. The settlement records the zero it charged with
+			// no posting behind it (migration 27).
+			posting = sweepFeePosting{Amount: "0"}
 		}
 		// Charge this leg's fee to the shared hold before the leg leaves
 		// broadcast, then close the hold only if this was the last leg.
@@ -155,7 +167,7 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 			}
 			result.Failed = true
 		}
-		consumed, err := consumeSweepFeeHold(tx, state, posting.ID, now)
+		consumed, err := consumeSweepFeeHold(tx, state, now)
 		if err != nil {
 			return err
 		}
@@ -459,7 +471,7 @@ func recordSweepFeeSettlement(
 		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
 		ON CONFLICT (evm_sweep_leg_execution_id) DO NOTHING
 	`, uuid.New(), state.Evidence.feeReservation.ID, state.Execution.ExecutionID,
-		posting.ID, state.Session.ProjectID, state.Session.BlockchainID,
+		nullableUUID(posting.ID), state.Session.ProjectID, state.Session.BlockchainID,
 		posting.Amount, workerID, now, now)
 	if result.Error != nil {
 		if isSweepFeeCeilingViolation(result.Error) {
@@ -474,10 +486,16 @@ func recordSweepFeeSettlement(
 // settled; consuming early would release money the remaining leg still spends.
 // It reports whether it consumed, because only the consuming pass may write the
 // item's terminal status.
+func nullableUUID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+
 func consumeSweepFeeHold(
 	tx *gorm.DB,
 	state sweepBroadcastState,
-	postingID uuid.UUID,
 	now time.Time,
 ) (bool, error) {
 	var counts struct {
@@ -510,12 +528,28 @@ func consumeSweepFeeHold(
 		return false, nil
 	}
 
+	// Consumed with the last posting that charged it. A hold whose every leg
+	// settled at zero has no posting to name and is consumed with none
+	// (migration 27): the invariant is "consumed exactly when every leg has
+	// charged its fee", and a fee of zero is a charged fee.
+	var charged struct {
+		PostingID *uuid.UUID `gorm:"column:posting_id"`
+	}
+	if err := tx.Raw(`
+		SELECT project_asset_posting_id AS posting_id
+		  FROM evm_sweep_fee_settlements
+		 WHERE fee_reservation_id = ? AND project_asset_posting_id IS NOT NULL
+		 ORDER BY settled_at DESC, created_at DESC
+		 LIMIT 1
+	`, state.Evidence.feeReservation.ID).Scan(&charged).Error; err != nil {
+		return false, fmt.Errorf("find the EVM sweep fee posting to consume with: %w", err)
+	}
 	result := tx.Exec(`
 		UPDATE evm_sweep_fee_reservations
 		   SET status = 'consumed', settlement_posting_id = ?,
 		       terminal_at = ?, updated_at = ?
 		 WHERE id = ? AND status = 'active'
-	`, postingID, now, now, state.Evidence.feeReservation.ID)
+	`, charged.PostingID, now, now, state.Evidence.feeReservation.ID)
 	if result.Error != nil {
 		if isSweepFeeCeilingViolation(result.Error) {
 			return false, ErrSweepFeeExceedsHold

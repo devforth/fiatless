@@ -127,39 +127,151 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 
 	signature := "0x" + strings.Repeat("ab", 64)
 	evmHash := "0x" + strings.Repeat("cd", 32)
-	for _, target := range []struct{ table, name string }{
-		{"evm_sweep_signed_transaction_intents",
-			"evm_sweep_signed_transaction_intents_tx_hash_check"},
-		{"evm_sweep_transaction_links", "evm_sweep_transaction_links_tx_hash_check"},
-		{"evm_sweep_canonical_reorg_cases",
-			"evm_sweep_canonical_reorg_cases_tx_hash_check"},
+	tronHash := strings.Repeat("ef", 32)
+
+	// THE ANCHOR. Version 20 moved the per-family format rule off the tables
+	// four families share and left it where it names one family, so this is the
+	// constraint that actually decides a Solana signature's shape now.
+	solanaExpression := constraintExpression(t, db,
+		"solana_sweep_transaction_intents",
+		"solana_sweep_transaction_intents_transaction_hash_check")
+	for name, probe := range map[string]struct {
+		value string
+		want  bool
+	}{
+		"a Solana signature":      {value: signature, want: true},
+		"an EVM transaction hash": {value: evmHash, want: false},
+		"a Tron transaction id":   {value: tronHash, want: false},
+		"a bare-hex signature": {
+			value: strings.TrimPrefix(signature, "0x"), want: false,
+		},
+		"a truncated signature":  {value: signature[:100], want: false},
+		"an uppercase signature": {value: "0x" + strings.Repeat("AB", 64), want: false},
+		"the zero signature":     {value: "0x" + strings.Repeat("0", 128), want: false},
 	} {
-		expression := constraintExpression(t, db, target.table, target.name)
+		query := "SELECT " + solanaExpression +
+			" AS verdict FROM (SELECT ?::text AS transaction_hash) AS candidate"
+		var verdict *bool
+		if err := db.Raw(query, probe.value).Scan(&verdict).Error; err != nil {
+			t.Fatalf("evaluate the Solana anchor: %v", err)
+		}
+		if got := verdict == nil || *verdict; got != probe.want {
+			t.Errorf("the Solana anchor: %s returned %v, want %v", name, got, probe.want)
+		}
+	}
+}
+
+// TestTheSharedSweepHashChecksFollowTheFamily is the other half of version 20,
+// and the reason the test above had to move.
+//
+// Every hash CHECK on this lane used to read `^0x[0-9a-f]{64}$` or the 128-hex
+// Solana variant -- on tables that hold four families' rows. Version 18 gave
+// Tron bare lowercase hex, so those CHECKs refused a Tron sweep at its first
+// write and the lane could not broadcast at all.
+//
+// What replaces them is not "no format anywhere". It is format where the table
+// names one family, and, on the one shared table that carries a `protocol`
+// discriminator, an arm that still pins EVM -- because EVM has no per-family
+// intent table of its own, so that arm IS its anchor.
+func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+
+	signature := "0x" + strings.Repeat("ab", 64)
+	evmHash := "0x" + strings.Repeat("cd", 32)
+	tronHash := strings.Repeat("ef", 32)
+
+	// The shared intent table, per protocol. The EVM arm is the strict one.
+	expression := constraintExpression(t, db,
+		"evm_sweep_signed_transaction_intents",
+		"evm_sweep_signed_transaction_intents_tx_hash_check")
+	for name, probe := range map[string]struct {
+		protocol string
+		value    string
+		want     bool
+	}{
+		"evm admits an EVM hash":          {protocol: "evm", value: evmHash, want: true},
+		"evm refuses a Tron id":           {protocol: "evm", value: tronHash, want: false},
+		"evm refuses a Solana signature":  {protocol: "evm", value: signature, want: false},
+		"evm refuses an uppercase hash":   {protocol: "evm", value: "0x" + strings.Repeat("CD", 32), want: false},
+		"evm refuses the empty string":    {protocol: "evm", value: "", want: false},
+		"tron admits its own spelling":    {protocol: "tron", value: tronHash, want: true},
+		"solana admits its signature":     {protocol: "solana", value: signature, want: true},
+		"xrpl admits its own spelling":    {protocol: "xrpl", value: evmHash, want: true},
+		"no family admits the empty hash": {protocol: "tron", value: "   ", want: false},
+	} {
+		query := "SELECT " + expression + " AS verdict FROM " +
+			"(SELECT ?::text AS tx_hash, ?::text AS protocol) AS candidate"
+		var verdict *bool
+		if err := db.Raw(query, probe.value, probe.protocol).Scan(&verdict).Error; err != nil {
+			t.Fatalf("evaluate the shared intent CHECK: %v", err)
+		}
+		if got := verdict == nil || *verdict; got != probe.want {
+			t.Errorf("shared intent CHECK: %s returned %v, want %v", name, got, probe.want)
+		}
+	}
+
+	// The link and reorg tables carry no discriminator, so they hold whatever
+	// the equality triggers copied down from the intent. Non-empty is the whole
+	// constraint, and that is deliberate: a format rule here could only be one
+	// family's, and it would be wrong for the other three.
+	for _, target := range []struct{ table, name string }{
+		{"evm_sweep_transaction_links", "evm_sweep_transaction_links_tx_hash_check"},
+		{"evm_sweep_canonical_reorg_cases", "evm_sweep_canonical_reorg_cases_tx_hash_check"},
+	} {
+		shared := constraintExpression(t, db, target.table, target.name)
 		for name, probe := range map[string]struct {
 			value string
 			want  bool
 		}{
-			"a Solana signature":      {value: signature, want: true},
-			"an EVM transaction hash": {value: evmHash, want: true},
-			"a bare-hex signature": {
-				value: strings.TrimPrefix(signature, "0x"), want: false,
-			},
-			"a truncated signature": {value: signature[:100], want: false},
-			"an uppercase signature": {
-				value: "0x" + strings.Repeat("AB", 64), want: false,
-			},
+			"a Tron id":        {value: tronHash, want: true},
+			"an EVM hash":      {value: evmHash, want: true},
+			"a Solana sig":     {value: signature, want: true},
+			"the empty string": {value: "", want: false},
+			"only whitespace":  {value: "  ", want: false},
 		} {
-			query := "SELECT " + expression +
+			query := "SELECT " + shared +
 				" AS verdict FROM (SELECT ?::text AS tx_hash) AS candidate"
 			var verdict *bool
 			if err := db.Raw(query, probe.value).Scan(&verdict).Error; err != nil {
 				t.Fatalf("evaluate %s: %v", target.name, err)
 			}
-			got := verdict == nil || *verdict
-			if got != probe.want {
-				t.Errorf("%s: %s returned %v, want %v",
-					target.name, name, got, probe.want)
+			if got := verdict == nil || *verdict; got != probe.want {
+				t.Errorf("%s: %s returned %v, want %v", target.name, name, got, probe.want)
 			}
+		}
+	}
+
+	// And the broadcast attempt's result arms, which were the fourth CHECK to
+	// pin the EVM spelling: the pairing of status, completion and error code is
+	// what that constraint is for, and it survives intact.
+	attempts := constraintExpression(t, db,
+		"evm_sweep_broadcast_attempts", "ck_evm_sweep_broadcast_attempts_result")
+	for name, probe := range map[string]struct {
+		status, reference, errorCode string
+		completed                    bool
+		want                         bool
+	}{
+		"accepted with a Tron reference":  {status: "accepted", reference: tronHash, completed: true, want: true},
+		"accepted with an EVM reference":  {status: "accepted", reference: evmHash, completed: true, want: true},
+		"accepted with no reference":      {status: "accepted", completed: true, want: false},
+		"accepted carrying an error code": {status: "accepted", reference: tronHash, errorCode: "nope", completed: true, want: false},
+		"started carrying a reference":    {status: "started", reference: tronHash, want: false},
+		"started, clean":                  {status: "started", want: true},
+		"ambiguous with an error code":    {status: "ambiguous", errorCode: "send_failed", completed: true, want: true},
+		"ambiguous carrying a reference":  {status: "ambiguous", reference: tronHash, errorCode: "send_failed", completed: true, want: false},
+		"ambiguous with no error code":    {status: "ambiguous", completed: true, want: false},
+	} {
+		query := "SELECT " + attempts + ` AS verdict FROM (SELECT ?::text AS status,
+			NULLIF(?::text, '') AS provider_reference,
+			NULLIF(?::text, '') AS safe_error_code,
+			CASE WHEN ? THEN now() ELSE NULL END AS completed_at) AS candidate`
+		var verdict *bool
+		if err := db.Raw(query, probe.status, probe.reference, probe.errorCode, probe.completed).
+			Scan(&verdict).Error; err != nil {
+			t.Fatalf("evaluate the broadcast attempt CHECK (%s): %v", name, err)
+		}
+		if got := verdict == nil || *verdict; got != probe.want {
+			t.Errorf("broadcast attempt CHECK: %s returned %v, want %v", name, got, probe.want)
 		}
 	}
 }

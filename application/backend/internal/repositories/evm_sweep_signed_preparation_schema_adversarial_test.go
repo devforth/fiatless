@@ -173,20 +173,40 @@ func transitionPreparedAttemptToReconciliation(
 func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
-	for _, role := range []string{
-		testutil.PostgresRuntimeRole,
-		testutil.PostgresAdminRole,
-	} {
-		testutil.WithPostgresRole(t, fixture.db, role, func(db *gorm.DB) {
-			var count int64
-			err := db.Raw(`
-				SELECT count(*) FROM evm_sweep_signed_transaction_intents
-			`).Scan(&count).Error
-			if postgresCode(err) != "42501" {
-				t.Fatalf("%s signed-intent read error = %v, want 42501", role, err)
-			}
-		})
-	}
+	// The console identity still may not read a signed intent: it carries the
+	// raw signed transaction, and AdminForth has no business with it.
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresAdminRole, func(db *gorm.DB) {
+		var count int64
+		err := db.Raw(`
+			SELECT count(*) FROM evm_sweep_signed_transaction_intents
+		`).Scan(&count).Error
+		if postgresCode(err) != "42501" {
+			t.Fatalf("%s signed-intent read error = %v, want 42501",
+				testutil.PostgresAdminRole, err)
+		}
+	})
+
+	// The RUNTIME must read it -- version 23. It is the role the signing lane
+	// actually runs as (docs/adr/0007's SET ROLE capability role was never
+	// built: nothing calls SET ROLE, the membership is revoked at bootstrap,
+	// and the role is NOLOGIN), so withholding this is what kept the lane from
+	// working at all. What it still may not do is erase: asserted below.
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
+		var count int64
+		if err := db.Raw(`
+			SELECT count(*) FROM evm_sweep_signed_transaction_intents
+		`).Scan(&count).Error; err != nil {
+			t.Fatalf("%s cannot read signed intents, so it cannot sweep: %v",
+				testutil.PostgresRuntimeRole, err)
+		}
+		err := db.Session(&gorm.Session{NewDB: true}).Exec(`
+			DELETE FROM evm_sweep_signed_transaction_intents WHERE false
+		`).Error
+		if postgresCode(err) != "42501" {
+			t.Fatalf("%s deleted signed-intent evidence, error = %v, want 42501",
+				testutil.PostgresRuntimeRole, err)
+		}
+	})
 
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
 		func(writer *gorm.DB) {

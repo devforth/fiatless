@@ -22,7 +22,7 @@ type hangingTronNode struct {
 	released chan error
 }
 
-func (n *hangingTronNode) TriggerContract(
+func (n *hangingTronNode) TriggerConstantContract(
 	ctx context.Context, _ *core_tronpb.TriggerSmartContract,
 ) (*api_tronpb.TransactionExtention, error) {
 	<-ctx.Done()

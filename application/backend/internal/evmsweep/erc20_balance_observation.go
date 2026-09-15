@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
@@ -70,25 +69,26 @@ func (e *ERC20ObservationRPCError) Unwrap() error {
 }
 
 type erc20ObservationClaim struct {
-	Session               planningSessionRow
-	ItemID                uuid.UUID
-	DepositWalletID       uuid.UUID
-	WalletID              uuid.UUID
-	TokenChainAssetID     uuid.UUID
-	NativeChainAssetID    uuid.UUID
-	SourceAddress         string
-	DerivationPath        string
-	TokenContractAddress  string
-	TokenDecimals         int
-	NativeDecimals        int
-	ChainID               int64
-	CheckpointID          uuid.UUID
-	CheckpointVersion     int64
-	ConfirmationPolicyID  uuid.UUID
-	ConfirmationVersion   int64
-	ReferenceBlockID      uuid.UUID
-	ReferencePosition     int64
-	ReferenceHash         common.Hash
+	Session              planningSessionRow
+	ItemID               uuid.UUID
+	DepositWalletID      uuid.UUID
+	WalletID             uuid.UUID
+	TokenChainAssetID    uuid.UUID
+	NativeChainAssetID   uuid.UUID
+	SourceAddress        string
+	DerivationPath       string
+	TokenContractAddress string
+	TokenDecimals        int
+	NativeDecimals       int
+	ChainID              int64
+	CheckpointID         uuid.UUID
+	CheckpointVersion    int64
+	ConfirmationPolicyID uuid.UUID
+	ConfirmationVersion  int64
+	ReferenceBlockID     uuid.UUID
+	ReferencePosition    int64
+	// ReferenceHash is chain_blocks.block_hash as stored; see the native claim.
+	ReferenceHash         string
 	ConfirmedTokenAtomic  *big.Int
 	ConfirmedNativeAtomic *big.Int
 }
@@ -155,7 +155,7 @@ func (s *Store) ObserveERC20Balances(
 	}
 
 	source := common.HexToAddress(claim.SourceAddress)
-	blockHash := claim.ReferenceHash
+	blockHash := common.HexToHash(claim.ReferenceHash)
 	tokenBalance, err := network.node.ERC20BalanceAtCanonicalHash(
 		ctx, source, common.HexToAddress(claim.TokenContractAddress), blockHash,
 	)
@@ -254,7 +254,7 @@ func (s *Store) prepareERC20Observation(
 		ConfirmationPolicyID: reference.ConfirmationPolicyID,
 		ConfirmationVersion:  reference.ConfirmationVersion,
 		ReferenceBlockID:     block.ID, ReferencePosition: block.Position,
-		ReferenceHash:        common.HexToHash(block.BlockHash),
+		ReferenceHash:        block.BlockHash,
 		ConfirmedTokenAtomic: tokenAtomic, ConfirmedNativeAtomic: nativeAtomic,
 	}, nil
 }
@@ -349,7 +349,7 @@ func (s *Store) persistERC20Observation(
 	`, observationID, claim.ItemID, session.BlockchainID, claim.TokenChainAssetID,
 		claim.NativeChainAssetID, claim.CheckpointID, claim.CheckpointVersion,
 		claim.ConfirmationPolicyID, claim.ConfirmationVersion, claim.ReferenceBlockID,
-		claim.ReferencePosition, strings.ToLower(claim.ReferenceHash.Hex()), claim.SourceAddress,
+		claim.ReferencePosition, claim.ReferenceHash, claim.SourceAddress,
 		claim.TokenContractAddress, storedReplayFence(claim.ChainID), provider,
 		claim.ConfirmedTokenAtomic.String(), tokenBalance.String(),
 		claim.ConfirmedNativeAtomic.String(), nativeBalance.String())
@@ -570,7 +570,7 @@ func sameERC20BalanceObservation(
 		observation.ConfirmationPolicyVersion == claim.ConfirmationVersion &&
 		observation.BlockID == claim.ReferenceBlockID &&
 		observation.BlockPosition == claim.ReferencePosition &&
-		observation.BlockHash == strings.ToLower(claim.ReferenceHash.Hex()) &&
+		observation.BlockHash == claim.ReferenceHash &&
 		observation.SourceAddress == claim.SourceAddress &&
 		observation.TokenContractAddress == claim.TokenContractAddress &&
 		sameReplayFence(observation.EIP155ChainID, claim.ChainID) &&

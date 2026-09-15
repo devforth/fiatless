@@ -14,7 +14,6 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -284,6 +283,31 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	return &attempt, nil
 }
 
+// validateFreshPreparationPlan is the proof BroadcastInitial re-runs before
+// sending, run once more at the signing boundary of the account-model lanes: a
+// plan the broadcast would refuse must not have a key resolved into bytes. Off
+// EVM a pre-send rejection has no resolver -- no reconciliation loop, and only
+// Tron can prove an expiry -- so signing first parks the leg for good. EVM's
+// prepare inlines the same calls because it needs the reference for its
+// pending-nonce authority too.
+func validateFreshPreparationPlan(
+	tx *gorm.DB,
+	session reservationSessionRow,
+	authority preparationAuthority,
+	databaseNow time.Time,
+) error {
+	reference, referenceBlock, err := lockNativeObservationReference(
+		tx, session.planningSession(),
+	)
+	if err != nil {
+		return err
+	}
+	return validatePreparationPlanFreshness(
+		tx, session, authority.Item, authority.Custody, authority.Evidence,
+		reference, referenceBlock, databaseNow, authority.Policy,
+	)
+}
+
 func validatePreparationPlanFreshness(
 	tx *gorm.DB,
 	session reservationSessionRow,
@@ -534,16 +558,11 @@ func validateCanonicalPreparationObservation(
 	blockPosition int64,
 	blockHash string,
 ) error {
-	block, err := lockNativeObservationBlock(
-		tx,
-		blockchainID,
-		blockPosition,
-		common.HexToHash(blockHash),
-	)
+	block, err := lockNativeObservationBlock(tx, blockchainID, blockPosition, blockHash)
 	if err != nil {
 		return ErrExecutionConflict
 	}
-	if block.ID != blockID || block.BlockHash != strings.ToLower(blockHash) {
+	if block.ID != blockID || block.BlockHash != blockHash {
 		return ErrExecutionConflict
 	}
 	return nil

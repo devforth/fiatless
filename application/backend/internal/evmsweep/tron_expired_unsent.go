@@ -18,6 +18,9 @@ const tronExpiredUnsentCandidateWindow = 20
 const (
 	tronExpiredUnsentSkipReason    = "expired_unsent"
 	tronExpiredUnsentReleaseReason = "expired_without_inclusion"
+	// tronRejectedBeforeSendReleaseReason records the other proof: every
+	// broadcast attempt was durably rejected before its send.
+	tronRejectedBeforeSendReleaseReason = "rejected_before_send"
 	// tronExpiredUnsentParkReason marks a leg the expiry lane selected but
 	// could not terminalise: the selector and the trigger disagree about it.
 	tronExpiredUnsentParkReason = "expiry_proof_refused"
@@ -27,9 +30,11 @@ const (
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
 
 // TerminaliseExpiredUnsent releases one sweep whose signed bytes provably
-// cannot be included, TRX or TRC-20. On Tron the expiration is inside the
-// signed bytes, so its passing without inclusion is a definitive no-send
-// proof; protect_evm_sweep_leg_execution enforces it, and this function only
+// cannot be included, on two proofs. Rejected before send, any family: every
+// broadcast attempt was durably rejected before its send, so the bytes never
+// left the process. Expired, Tron only: the expiration inside the signed bytes
+// passed without inclusion while the scanner was current.
+// protect_evm_sweep_leg_execution enforces both, and this function only
 // writes the rows in an order the schema accepts. Left active, the hold
 // understates the project's balance and blocks the asset's next session.
 // A two-leg TRC-20 plan shares one hold: releasing it after the top-up settled
@@ -112,7 +117,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			       terminal_at = clock_timestamp(),
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND evm_sweep_item_id = ? AND status = 'active'
-		`, tronExpiredUnsentReleaseReason, owner,
+		`, candidate.Proof, owner,
 			candidate.FeeReservationID, candidate.ItemID)
 		return requireOneRow(
 			result, "release the expired-unsent fee hold", ErrExecutionConflict,
@@ -175,6 +180,9 @@ type expiredUnsentCandidate struct {
 	BlockchainID     uuid.UUID `gorm:"column:blockchain_id"`
 	FeeReservationID uuid.UUID `gorm:"column:fee_reservation_id"`
 	Status           string    `gorm:"column:status"`
+	// Proof is the release reason the hold records: which no-send proof
+	// selected this leg.
+	Proof string `gorm:"column:proof"`
 }
 
 // claimExpiredUnsentCandidate locks one execution whose bytes provably expired
@@ -227,13 +235,39 @@ func claimExpiredUnsentCandidate(
 // expiredUnsentCandidateSQL is the selector, hoisted so a test can read it:
 // "nothing eligible" is this exit's ordinary answer, so a wrong join reads as
 // a healthy lane with no expired holds.
+// rejectedBeforeSendProof is the family-neutral no-send proof: every broadcast
+// attempt of the intent was durably rejected before its send, so the bytes
+// never left the process. One ambiguous or accepted attempt disqualifies it.
+// The network_send_attempted test restates what the status already means --
+// a send that ran is recorded `ambiguous`, and terminal attempts are immutable,
+// so no row can be `rejected` and sent -- and is kept as the row's own word.
+const rejectedBeforeSendProof = `(
+		       EXISTS (
+		           SELECT 1
+		             FROM evm_sweep_broadcast_attempts AS attempt
+		            WHERE attempt.signed_transaction_intent_id = intent.id
+		       )
+		       AND NOT EXISTS (
+		           SELECT 1
+		             FROM evm_sweep_broadcast_attempts AS attempt
+		            WHERE attempt.signed_transaction_intent_id = intent.id
+		              AND NOT (
+		                  attempt.status = 'rejected'
+		                  AND (attempt.safe_context->>'network_send_attempted') = 'false'
+		              )
+		       )
+		   )`
+
 func expiredUnsentCandidateSQL() string {
 	return `
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
 		       execution.blockchain_id,
 		       execution.fee_reservation_id,
-		       execution.status
+		       execution.status,
+		       CASE WHEN ` + rejectedBeforeSendProof + `
+		            THEN '` + tronRejectedBeforeSendReleaseReason + `'
+		            ELSE '` + tronExpiredUnsentReleaseReason + `' END AS proof
 		  FROM evm_sweep_leg_executions AS execution
 		  JOIN evm_sweep_nonce_allocations AS allocation
 		    ON allocation.evm_sweep_leg_execution_id = execution.id
@@ -241,8 +275,9 @@ func expiredUnsentCandidateSQL() string {
 		   AND allocation.nonce IS NULL
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.evm_sweep_nonce_allocation_id = allocation.id
-		   AND intent.protocol = 'tron'
-		  JOIN tron_sweep_transaction_intents AS sidecar
+		  -- Tron's expiration sidecar; the other families have none, and their
+		  -- only proof is the rejection below.
+		  LEFT JOIN tron_sweep_transaction_intents AS sidecar
 		    ON sidecar.signed_transaction_intent_id = intent.id
 		  JOIN evm_sweep_items AS item
 		    ON item.id = execution.evm_sweep_item_id
@@ -273,8 +308,6 @@ func expiredUnsentCandidateSQL() string {
 		          AND sibling.id <> execution.id
 		          AND sibling.status <> 'settled'
 		   )
-		   -- The expiration has passed: the definitive no-send proof.
-		   AND sidecar.expiration <= clock_timestamp()
 		   -- Nothing in flight whose outcome this transaction does not own.
 		   AND NOT EXISTS (
 		       SELECT 1
@@ -289,35 +322,50 @@ func expiredUnsentCandidateSQL() string {
 		       SELECT 1
 		         FROM chain_transactions AS chain_transaction
 		        WHERE chain_transaction.blockchain_id = execution.blockchain_id
-		          AND chain_transaction.tx_hash = sidecar.transaction_hash
+		          AND chain_transaction.tx_hash = intent.tx_hash
 		          AND chain_transaction.state <> 'reverted'
 		   )
-		   -- THE ABSENCE ABOVE IS ONLY EVIDENCE IF OUR OWN SCANNER IS CURRENT.
-		   --
-		   -- chain_transactions is written by canonical ingestion. A halted or
-		   -- stalled scanner has no record of ANYTHING landing, so a sweep that
-		   -- really was mined looks un-mined, this exit fires, and the fee hold is
-		   -- released for money that actually left the deposit address. That is
-		   -- the one direction this exit must never get wrong: a stuck hold
-		   -- understates a balance, a wrongly released one overstates it.
-		   --
-		   -- The scan must also have SUCCEEDED AFTER the expiration passed. A
-		   -- healthy scanner that last ran before the deadline could not yet have
-		   -- seen an inclusion that happened just before it.
-		   AND EXISTS (
-		       SELECT 1
-		         FROM chain_sync_checkpoints AS checkpoint
-		        WHERE checkpoint.blockchain_id = execution.blockchain_id
-		          AND checkpoint.stream = ?
-		          AND checkpoint.scanner_stale IS FALSE
-		          AND checkpoint.scanner_lag = 0
-		          AND checkpoint.halted_at IS NULL
-		          AND checkpoint.halt_reason IS NULL
-		          AND checkpoint.last_error IS NULL
-		          AND checkpoint.last_successful_scan_at IS NOT NULL
-		          AND checkpoint.last_successful_scan_at > sidecar.expiration
+		   AND (
+		       -- Proof one, any family: rejected before send. The bytes never
+		       -- reached a node, so the chain's silence needs no scanner to
+		       -- vouch for it and no expiration to pass. On Nile (2026-09-14) a
+		       -- token leg rejected before send held the project's TRX for
+		       -- eleven hours behind the expiry proof below; on Solana and
+		       -- XRPL such a leg had no exit at all.
+		       ` + rejectedBeforeSendProof + `
+		       OR (
+		           -- Proof two, Tron only: the expiration has passed, the
+		           -- definitive no-send proof for bytes that may have been sent.
+		           sidecar.expiration IS NOT NULL
+		           AND sidecar.expiration <= clock_timestamp()
+		           -- THE ABSENCE ABOVE IS ONLY EVIDENCE IF OUR OWN SCANNER IS CURRENT.
+		           --
+		           -- chain_transactions is written by canonical ingestion. A halted or
+		           -- stalled scanner has no record of ANYTHING landing, so a sweep that
+		           -- really was mined looks un-mined, this exit fires, and the fee hold is
+		           -- released for money that actually left the deposit address. That is
+		           -- the one direction this exit must never get wrong: a stuck hold
+		           -- understates a balance, a wrongly released one overstates it.
+		           --
+		           -- The scan must also have SUCCEEDED AFTER the expiration passed. A
+		           -- healthy scanner that last ran before the deadline could not yet have
+		           -- seen an inclusion that happened just before it.
+		           AND EXISTS (
+		               SELECT 1
+		                 FROM chain_sync_checkpoints AS checkpoint
+		                WHERE checkpoint.blockchain_id = execution.blockchain_id
+		                  AND checkpoint.stream = ?
+		                  AND checkpoint.scanner_stale IS FALSE
+		                  AND checkpoint.scanner_lag = 0
+		                  AND checkpoint.halted_at IS NULL
+		                  AND checkpoint.halt_reason IS NULL
+		                  AND checkpoint.last_error IS NULL
+		                  AND checkpoint.last_successful_scan_at IS NOT NULL
+		                  AND checkpoint.last_successful_scan_at > sidecar.expiration
+		           )
+		       )
 		   )
-		 ORDER BY sidecar.expiration, execution.id
+		 ORDER BY COALESCE(sidecar.expiration, execution.updated_at), execution.id
 		 FOR UPDATE OF execution SKIP LOCKED
 		 LIMIT ?
 	`

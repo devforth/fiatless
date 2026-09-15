@@ -134,6 +134,13 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 			// without keys resolved for these exact identities; retry instead.
 			return ErrExecutionUnavailable
 		}
+		now, err := loadPlanningDatabaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
+			return err
+		}
 		// The treasury identity, re-derived under the locks and compared whole:
 		// lockPreparationAuthority only compares the leg's own role.
 		lockedTreasury, err := authority.Custody.identity(

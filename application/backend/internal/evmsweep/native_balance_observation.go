@@ -84,8 +84,14 @@ type nativeObservationClaim struct {
 	ConfirmationVersion  int64
 	ReferenceBlockID     uuid.UUID
 	ReferencePosition    int64
-	ReferenceHash        common.Hash
-	ConfirmedAtomic      *big.Int
+	// ReferenceHash is chain_blocks.block_hash as stored, in the family's own
+	// spelling (pkg/chainhash: 0x-prefixed on EVM, bare on Tron). It is
+	// compared and persisted as that string; only an EVM node call turns it
+	// into a common.Hash. Rendering it through common.Hash.Hex() spelled every
+	// family's block EVM-style, so the persist-side block lock never matched a
+	// Tron row and the lane reported "became stale" on every cycle.
+	ReferenceHash   string
+	ConfirmedAtomic *big.Int
 }
 
 type nativeObservationReference struct {
@@ -163,7 +169,7 @@ func (s *Store) ObserveNativeBalance(
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationNode
 	}
 	nodeBalance, err := network.node.BalanceAtCanonicalHash(
-		ctx, common.HexToAddress(claim.SourceAddress), claim.ReferenceHash,
+		ctx, common.HexToAddress(claim.SourceAddress), common.HexToHash(claim.ReferenceHash),
 	)
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, false, &NativeObservationRPCError{cause: err}
@@ -237,7 +243,7 @@ func (s *Store) prepareNativeObservation(
 		ConfirmationPolicyID: reference.ConfirmationPolicyID,
 		ConfirmationVersion:  reference.ConfirmationVersion,
 		ReferenceBlockID:     block.ID, ReferencePosition: block.Position,
-		ReferenceHash: common.HexToHash(block.BlockHash), ConfirmedAtomic: confirmedAtomic,
+		ReferenceHash: block.BlockHash, ConfirmedAtomic: confirmedAtomic,
 	}, nil
 }
 
@@ -311,7 +317,7 @@ func (s *Store) persistNativeObservation(
 	`, observationID, claim.ItemID, session.BlockchainID,
 		claim.CheckpointID, claim.CheckpointVersion,
 		claim.ConfirmationPolicyID, claim.ConfirmationVersion, claim.ReferenceBlockID,
-		claim.ReferencePosition, strings.ToLower(claim.ReferenceHash.Hex()), claim.SourceAddress,
+		claim.ReferencePosition, claim.ReferenceHash, claim.SourceAddress,
 		storedReplayFence(claim.ChainID), provider,
 		claim.ConfirmedAtomic.String(), nodeBalance.String())
 	if insert.Error != nil {
@@ -419,7 +425,7 @@ func lockNativeObservationReference(
 	}
 
 	var position int64
-	var expectedHash common.Hash
+	var expectedHash string
 	switch reference.Mode {
 	case models.ConfirmationPolicyModeCount:
 		if reference.RequiredCount == nil || *reference.RequiredCount <= 0 ||
@@ -432,8 +438,8 @@ func lockNativeObservationReference(
 			!common.IsHexHash(*reference.SafeHash) {
 			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
 		}
-		position, expectedHash = *reference.SafePosition, common.HexToHash(*reference.SafeHash)
-		if expectedHash == (common.Hash{}) {
+		position, expectedHash = *reference.SafePosition, *reference.SafeHash
+		if common.HexToHash(expectedHash) == (common.Hash{}) {
 			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
 		}
 	case models.ConfirmationPolicyModeFinalizedTag:
@@ -441,8 +447,8 @@ func lockNativeObservationReference(
 			*reference.FinalizedPosition < 0 || !common.IsHexHash(*reference.FinalizedHash) {
 			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
 		}
-		position, expectedHash = *reference.FinalizedPosition, common.HexToHash(*reference.FinalizedHash)
-		if expectedHash == (common.Hash{}) {
+		position, expectedHash = *reference.FinalizedPosition, *reference.FinalizedHash
+		if common.HexToHash(expectedHash) == (common.Hash{}) {
 			return nativeObservationReference{}, nativeObservationBlock{}, ErrCheckpointUnavailable
 		}
 	default:
@@ -461,7 +467,7 @@ func lockNativeObservationBlock(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,
 	position int64,
-	expectedHash common.Hash,
+	expectedHash string,
 ) (nativeObservationBlock, error) {
 	if blockchainID == uuid.Nil || position < 0 {
 		return nativeObservationBlock{}, ErrCheckpointUnavailable
@@ -471,9 +477,11 @@ func lockNativeObservationBlock(
 		  FROM chain_blocks
 		 WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`
 	args := []any{blockchainID, position}
-	if expectedHash != (common.Hash{}) {
-		query += " AND lower(block_hash) = ?"
-		args = append(args, strings.ToLower(expectedHash.Hex()))
+	// Exact, in the stored spelling: the hash came out of this table or the
+	// checkpoint the scanner writes, never out of a renderer of our own.
+	if expectedHash != "" {
+		query += " AND block_hash = ?"
+		args = append(args, expectedHash)
 	}
 	query += " FOR SHARE"
 	var block nativeObservationBlock
@@ -481,8 +489,7 @@ func lockNativeObservationBlock(
 	if result.Error != nil {
 		return nativeObservationBlock{}, fmt.Errorf("lock EVM native observation block: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || block.ID == uuid.Nil || !common.IsHexHash(block.BlockHash) ||
-		common.HexToHash(block.BlockHash) == (common.Hash{}) {
+	if result.RowsAffected != 1 || block.ID == uuid.Nil || strings.TrimSpace(block.BlockHash) == "" {
 		return nativeObservationBlock{}, ErrCheckpointUnavailable
 	}
 	return block, nil
@@ -631,7 +638,7 @@ func sameNativeBalanceObservation(
 		observation.ConfirmationPolicyVersion == claim.ConfirmationVersion &&
 		observation.BlockID == claim.ReferenceBlockID &&
 		observation.BlockPosition == claim.ReferencePosition &&
-		observation.BlockHash == strings.ToLower(claim.ReferenceHash.Hex()) &&
+		observation.BlockHash == claim.ReferenceHash &&
 		observation.SourceAddress == claim.SourceAddress &&
 		sameReplayFence(observation.EIP155ChainID, claim.ChainID) &&
 		validObservationProvider(observation.Provider) &&

@@ -3,6 +3,7 @@ package evmsweep
 import (
 	"encoding/json"
 	"errors"
+	"fiatless/pkg/chainhash"
 	"fmt"
 
 	"fiatless/internal/tronoutbound"
@@ -132,9 +133,12 @@ func validTronSigningInput(
 	if !validObservationProvider(input.ProviderID) {
 		return errors.New("Tron sweep signing requires a valid provider id")
 	}
-	if !matchesPOSIX(`^0x[0-9a-f]{64}$`, input.Signed.TxHash()) {
+	// pkg/chainhash decides Tron's spelling (bare lowercase hex, the way Tron
+	// itself writes it) and migration 18's CHECK is built from the same rule,
+	// so this refuses exactly what the database would.
+	if !chainhash.ValidTransaction(chainhash.Tron, input.Signed.TxHash()) {
 		return fmt.Errorf(
-			"%w: Tron sweep transaction hash %q is not 0x-prefixed 64 hex",
+			"%w: Tron sweep transaction hash %q is not a canonical Tron transaction id",
 			ErrExecutionSigning, input.Signed.TxHash(),
 		)
 	}

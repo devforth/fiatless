@@ -919,9 +919,10 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a coherent Solana lane was refused: %v", err)
 	}
-	// Six loops, and the names the coverage check reads are derived from them.
+	// Six loops plus the exit that releases a leg rejected before its send
+	// (version 28), and the names the coverage check reads are derived from them.
 	names := worker.TaskNames(SolanaSweepTaskConfig{})
-	if len(names) != 6 {
+	if len(names) != 7 {
 		t.Fatalf("the Solana lane schedules %d loops: %v", len(names), names)
 	}
 	for _, name := range names {
@@ -976,6 +977,16 @@ func newSolanaSweepFixture(
 	t *testing.T, standard models.AssetStandard, treasuryTokenAccountExists bool,
 ) *solanaSweepFixture {
 	t.Helper()
+	return newSolanaSweepFixtureWithPolicies(
+		t, standard, treasuryTokenAccountExists, solanaSweepPolicies(t),
+	)
+}
+
+func newSolanaSweepFixtureWithPolicies(
+	t *testing.T, standard models.AssetStandard, treasuryTokenAccountExists bool,
+	policies PolicySet,
+) *solanaSweepFixture {
+	t.Helper()
 	treasury, deposit := newSolanaSweepKey(t), newSolanaSweepKey(t)
 	core := seedConsolidationChain(t, consolidationSeed{
 		coinCode: "sol", coinName: "Solana", symbol: "SOL", chainCode: "solana", chainName: "Solana",
@@ -1020,7 +1031,6 @@ func newSolanaSweepFixture(
 	} else {
 		fixture.creditDeposit(t, tokenAsset, "25")
 	}
-	policies := solanaSweepPolicies(t)
 	store, err := NewStore(db, policies)
 	if err != nil {
 		t.Fatal(err)

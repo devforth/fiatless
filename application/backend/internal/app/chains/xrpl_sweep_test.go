@@ -177,6 +177,8 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		"canonical-xrpl-sweep-broadcast":  false,
 		"canonical-xrpl-sweep-settlement": false,
 		"canonical-xrpl-sweep-recovery":   false,
+		// The exit that releases a leg rejected before its send (version 28).
+		"canonical-xrpl-sweep-expiry": false,
 	}
 	scheduled := worker.Tasks(chain.cfg.Sweep)
 	if len(scheduled) != len(want) {

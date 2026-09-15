@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/tronoutbound"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -203,9 +204,46 @@ func (s *ExecutionStore) BroadcastInitial(
 		false,
 	)
 	if cleanupErr == nil {
-		return initialBroadcastOutcomeError(cleanupOutcome)
+		return initialBroadcastRejection(cleanupOutcome, err)
 	}
 	return normalizeInitialBroadcastError(err)
+}
+
+// initialBroadcastRejection is the outcome of a pre-send refusal, carrying
+// which proof refused it. The bare sentinel hid that: a token leg parked in
+// reconciliation behind "rejected before send" while the cause -- its plan
+// evidence had gone stale -- had to be recovered by re-reading every pre-send
+// check. No node is called before the send, so the cause is one of this
+// package's sentinels or a database refusal, never provider text.
+func initialBroadcastRejection(outcome string, cause error) error {
+	if outcome != "rejected" {
+		return initialBroadcastOutcomeError(outcome)
+	}
+	return fmt.Errorf("%w: %s", ErrInitialBroadcastRejected, safeInitialBroadcastCause(cause))
+}
+
+func safeInitialBroadcastCause(err error) string {
+	for _, sentinel := range []error{
+		ErrExecutionConflict,
+		ErrExecutionLeaseLost,
+		ErrInitialBroadcastConflict,
+		ErrCheckpointUnavailable,
+		ErrConfirmationPolicy,
+		ErrPolicyUnavailable,
+		ErrExecutionUnavailable,
+		ErrCustodyIdentity,
+		context.Canceled,
+		context.DeadlineExceeded,
+	} {
+		if errors.Is(err, sentinel) {
+			return sentinel.Error()
+		}
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return "database refusal " + pgErr.Code + " " + pgErr.ConstraintName
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 // RecoverExpiredInitialBroadcastForNetworks moves one expired, durable started

@@ -44,8 +44,9 @@ import (
 // releases a hold without an expiry proof pins the reason code
 // `preparation_attempts_exhausted`, which would be a lie here.
 //
-// Until then chainSweepWorker.TerminaliseExpired answers
-// ErrExpiryProofUnavailable on this lane, and sweepTasks does not schedule it.
+// Since version 28 the exit runs on this lane too, for the other proof: a leg
+// rejected BEFORE its send is provably unsent on any family. A refused send is
+// not that -- the bytes reached the cluster -- so this test stays skipped.
 func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 	t.Skip("blocked on the frozen schema: protect_evm_sweep_leg_execution " +
 		"(migration 8) proves a no-send only from " +
@@ -145,22 +146,21 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 	}
 }
 
-// TestALaneWithoutAnExpiryProofSaysSo is the live half: a Solana lane must not
-// pretend to have an exit it lacks. A silent nil here would read exactly like
-// "nothing to release", and that is the failure mode this package keeps
-// re-learning (a lane that claims no work looks like a lane with no work).
-func TestALaneWithoutAnExpiryProofSaysSo(t *testing.T) {
+// TestASolanaLaneRunsTheExitAndAnIdleTickIsNil: the exit is scheduled on a
+// Solana lane since version 28 (a leg rejected before its send is provably
+// unsent anywhere), and an idle tick -- nothing eligible -- is not an error.
+func TestASolanaLaneRunsTheExitAndAnIdleTickIsNil(t *testing.T) {
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
-	if err := fixture.worker.TerminaliseExpired(context.Background()); !errors.Is(
-		err, ErrExpiryProofUnavailable,
-	) {
-		t.Fatalf("TerminaliseExpired on a Solana lane = %v, want %v",
-			err, ErrExpiryProofUnavailable)
+	if err := fixture.worker.TerminaliseExpired(context.Background()); err != nil {
+		t.Fatalf("TerminaliseExpired on an idle Solana lane = %v, want nil", err)
 	}
-	for _, task := range fixture.worker.Tasks(SolanaSweepTaskConfig{PollInterval: 1}) {
+	scheduled := false
+	for _, task := range fixture.worker.Tasks(SolanaSweepTaskConfig{}) {
 		if task.Name == "canonical-solana-sweep-expiry" {
-			t.Fatal("a Solana lane scheduled an expiry loop the trigger would " +
-				"refuse on every tick, parking each candidate as expiry_proof_refused")
+			scheduled = true
 		}
+	}
+	if !scheduled {
+		t.Fatal("a Solana lane no longer schedules the exit that releases a leg rejected before send")
 	}
 }

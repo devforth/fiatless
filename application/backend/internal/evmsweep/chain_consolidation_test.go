@@ -10,6 +10,7 @@ package evmsweep
 
 import (
 	"context"
+	"fiatless/pkg/chainhash"
 	"fmt"
 	"strings"
 	"testing"
@@ -82,6 +83,24 @@ const consolidationFixtureProject = "00000000-0000-0000-0000-000000000001"
 // native account with an opening credit, and the deposit wallet enrolled with a
 // completed history sync. The requested asset is left to the caller
 // (requestAsset), because Solana's may be a token that does not exist yet.
+// blockHash spells a fixture block hash the way this family's scanner stores
+// it. Tron writes bare lowercase hex (pkg/chainhash, migration 18); the others
+// still store the 0x-prefixed form. A fixture that spells every family's block
+// EVM-style is how the sweep observation lane stayed green while its block
+// lock could never match a real Tron row.
+func (seed consolidationSeed) blockHash(t *testing.T, fill string) string {
+	t.Helper()
+	raw := strings.Repeat(fill, 32)
+	if protocol := chainhash.Protocol(seed.keyPrefix); protocol == chainhash.Tron {
+		normalized, err := chainhash.Block(protocol, raw)
+		if err != nil {
+			t.Fatalf("canonical %s block hash: %v", protocol, err)
+		}
+		return normalized
+	}
+	return "0x" + raw
+}
+
 func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidationCore {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -115,14 +134,14 @@ func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidation
 			created_by, change_reason, created_at
 		) VALUES (?, ?, 'bip44', ?, ?, ?, now(), ?, 'test binding', now())`,
 		blockchainID, seed.signerProfile, seed.coinType, seed.treasuryAddress, path(0), seed.owner)
-	blockHash := "0x" + strings.Repeat("ab", 32)
+	blockHash := seed.blockHash(t, "ab")
 	blockID, checkpointID := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
+		blockID, blockchainID, blockHash, seed.blockHash(t, "cd"))
 	var head struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
 	}
@@ -238,7 +257,18 @@ func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amoun
 		t.Fatalf("read the head block: hash=%q err=%v", block.Hash, err)
 	}
 	txID, eventID := uuid.New(), uuid.New()
+	// Each family spells a hash its own way now (pkg/chainhash). Tron has been
+	// converted to its native bare lowercase hex; the others still store the
+	// old 0x-prefixed form and move as they are converted, so this asks
+	// chainhash for the families it knows and leaves the rest alone.
 	txHash := "0x" + strings.Repeat(key, c.seed.txHashWidth)
+	if protocol := chainhash.Protocol(c.seed.keyPrefix); protocol == chainhash.Tron {
+		normalized, err := chainhash.Transaction(protocol, strings.Repeat(key, c.seed.txHashWidth))
+		if err != nil {
+			t.Fatalf("canonical %s transaction hash: %v", protocol, err)
+		}
+		txHash = normalized
+	}
 	testutil.MustExec(t, c.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
@@ -285,14 +315,14 @@ func (c *consolidationCore) writeOutcome(
 	t *testing.T, txHash string, feeAtomic int64, succeeded bool,
 ) (blockID uuid.UUID, txID uuid.UUID, blockHash string) {
 	t.Helper()
-	blockHash = "0x" + strings.Repeat("5b", 32)
+	blockHash = c.seed.blockHash(t, "5b")
 	blockID = uuid.New()
 	testutil.MustExec(t, c.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, c.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
+		blockID, c.blockchainID, blockHash, c.seed.blockHash(t, "5c"))
 	var required, version int
 	if err := c.db.Raw(`
 		SELECT policy.required_confirmation_count, policy.version
@@ -324,6 +354,12 @@ func (c *consolidationCore) writeOutcome(
 			'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, c.blockchainID, txHash, blockID, blockHash, succeeded,
 		payer, feeDisplay, feeDisplay, c.policyID, version, required, required)
+	// A fee of zero -- ordinary on Tron, where staked or free bandwidth pays
+	// -- leaves the transaction's fee KNOWN at zero and writes no fee event,
+	// effect or posting, exactly as the decoder and ingestion do.
+	if feeAtomic == 0 {
+		return blockID, txID, blockHash
+	}
 	testutil.MustExec(t, c.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash,

@@ -37,8 +37,10 @@ func (config XRPLSweepTaskConfig) WorkerConfig() XRPLSweepWorkerConfig {
 }
 
 // Tasks returns the durable loops of an XRPL consolidation lane: one per
-// stage, since the stages progress and fail independently. There is no expiry
-// loop: see XRPLSweepWorker.provesExpiryUnsent.
+// stage, since the stages progress and fail independently, plus the exit that
+// releases a leg rejected before its send (version 28); a refused send is
+// ambiguous and still has no exit here, its last ledger sits in a sidecar the
+// schema does not read.
 func (w *XRPLSweepWorker) Tasks(config XRPLSweepTaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

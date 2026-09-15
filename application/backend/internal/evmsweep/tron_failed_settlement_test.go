@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"math/big"
-	"strings"
 	"testing"
 	"time"
 
 	"fiatless/internal/models"
 	"fiatless/internal/tronoutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"fiatless/pkg/chainhash"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
@@ -132,8 +132,12 @@ func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 		    ON execution.id = intent.evm_sweep_leg_execution_id
 		 WHERE execution.blockchain_id = ? AND execution.status = 'broadcast'
 	`, f.blockchainID)
-	if !strings.HasPrefix(hash, "0x") || len(hash) != 66 {
-		t.Fatalf("no broadcast Tron sweep intent: %q", hash)
+	// Asked of pkg/chainhash rather than of a length and a prefix: version 18
+	// gave Tron its native bare-hex spelling, and a fixture that restates the
+	// rule by hand is a fixture that can disagree with the writer -- which is
+	// exactly what it did, asserting "0x" + 64 while the lane had moved on.
+	if !chainhash.ValidTransaction(chainhash.Tron, hash) {
+		t.Fatalf("broadcast Tron sweep intent is not in Tron's spelling: %q", hash)
 	}
 	return hash
 }

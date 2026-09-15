@@ -87,7 +87,6 @@ type stubLane struct{ namespace string }
 
 func (l stubLane) Namespace() string                 { return l.namespace }
 func (l stubLane) Standards() []models.AssetStandard { return nil }
-func (l stubLane) provesExpiryUnsent() bool          { return false }
 
 func (l stubLane) reserve(context.Context, sweepReservationCandidate) error {
 	panic("stubLane.reserve must never run")

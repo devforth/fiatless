@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"fiatless/pkg/chainhash"
 )
 
 const (
@@ -1133,11 +1135,45 @@ func validSweepRebroadcastAuthorization(
 		authorization.AttemptNumber > 1
 }
 
-// canonicalSweepTransactionHash reports whether a value is a transaction hash
-// in this deployment's one spelling: 0x-prefixed lowercase hex, 66 characters
-// for a 32-byte id (EVM, Tron) or 130 for Solana's 64-byte first signature.
-// Block hashes stay 32 bytes. The two lengths are an explicit set, not a range.
+// canonicalSweepTransactionHash reports whether a value is one of the
+// transaction-hash spellings this deployment actually stores.
+//
+// It used to read "this deployment's one spelling: 0x-prefixed lowercase hex",
+// with a comment naming "(EVM, Tron)" in one breath. That is the rule migration
+// 18 replaced: Tron stores bare lowercase hex now, so every Tron sweep was
+// refused here before it could broadcast, which is four of the six failures
+// that were standing in this tree.
+//
+// WHY THIS IS NOT SIMPLY chainhash OVER EVERY FAMILY. Because pkg/chainhash is
+// not yet true for every family, whatever migration 18's header says. It
+// declares Solana base58 and XRPL bare UPPERCASE hex, and neither writer
+// adopted it: internal/solanaoutbound/sweep_builder.go emits
+// "0x" + hex(signature) and internal/xrploutbound/node.go's NormalizeHash emits
+// "0x" + lowercase hex, and both per-family CHECKs agree with their writer
+// rather than with chainhash. Writing this function as a loop over
+// chainhash.Protocols therefore FIXED Tron and broke Solana, which is how the
+// divergence was found. Finishing that conversion means changing two writers,
+// two CHECKs, and the event and observation keys those hashes are embedded in
+// -- a purge-and-rescan per lane, like version 18's -- and it is not this
+// function's job to pretend it already happened.
+//
+// So: the one family that has adopted chainhash is checked by chainhash, and
+// the three that spell a hash EVM's way are checked as such, with the reason
+// written down rather than implied.
+//
+// This is a garbage filter, not the identity anchor. Every call site either
+// compares the value to the hash it must equal, or hands it to the database,
+// which pins format per family: <family>_sweep_transaction_intents carries the
+// strict regex, an equality trigger carries that one value down to the shared
+// intent, link and reorg rows, and version 20's EVM arm pins EVM on the shared
+// table, which has no per-family table of its own.
+// solana_money_shape_test.go proves that layering rather than assuming it.
 func canonicalSweepTransactionHash(value string) bool {
+	if chainhash.ValidTransaction(chainhash.Tron, value) {
+		return true
+	}
+	// 66 characters for a 32-byte id (EVM, XRPL) and 130 for Solana's 64-byte
+	// first signature. The two lengths are an explicit set, not a range.
 	if (len(value) != 66 && len(value) != 130) ||
 		!strings.HasPrefix(value, "0x") ||
 		value != strings.ToLower(value) {

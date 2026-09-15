@@ -87,15 +87,33 @@ func (e *TronSweepRPCError) Unwrap() error {
 
 // NetworkReference derives the CAIP-2 reference from the genesis block, read
 // from the chain rather than configured so a node on the wrong network is caught.
+//
+// THE LAST FOUR BYTES, not the first. A Tron block id is
+// <4-byte big-endian block number><28 bytes of header hash>, so the FIRST four
+// bytes of block 0 are 00000000 on every Tron network there is. This read the
+// first four until 2026-09-13 and therefore answered "0x00000000" always, which
+// matches no runtime identity: every Tron balance observation failed with
+// "Tron sweep observation node identity is invalid", the sweep lane planned an
+// item and could never reserve it, and no Tron sweep has ever completed.
+//
+// The authority is internal/chainsync/tron/runtime, whose own constants are
+// derived this way -- "Tron's published network identifiers (the last four
+// bytes of each genesis block id)" -- and whose verifyGenesis slices
+// Blockid[28:]. Those constants (Nile 0xcd8690dc) are what provisioning writes
+// into chain_runtime_identities, which is the value compared here, so the two
+// derivations have to agree by construction.
+//
+// The length test is exact for the same reason: a short id sliced from the
+// wrong end yields a plausible-looking string rather than an error.
 func (node *TronSweepNode) NetworkReference(ctx context.Context) (string, error) {
 	block, err := node.client.CanonicalBlockByNum(ctx, 0)
 	if err != nil {
 		return "", &TronSweepRPCError{cause: err}
 	}
-	if block == nil || len(block.Blockid) < 4 {
+	if block == nil || len(block.Blockid) != 32 {
 		return "", errors.New("Tron genesis block carries no usable block id")
 	}
-	return "0x" + hex.EncodeToString(block.Blockid[:4]), nil
+	return "0x" + hex.EncodeToString(block.Blockid[28:]), nil
 }
 
 // AccountBalanceAtHead reads the TRX balance in SUN. A missing account is zero,
@@ -160,8 +178,8 @@ func (node *TronSweepNode) EstimateEnergyAtHead(
 	if err != nil {
 		return 0, err
 	}
-	extension, err := node.client.TriggerContractContext(
-		ctx, owned, contracted, hex.EncodeToString(data), 0, 0, 0,
+	extension, err := node.client.TriggerConstantContractContext(
+		ctx, owned, contracted, hex.EncodeToString(data),
 	)
 	if err != nil {
 		return 0, &TronSweepRPCError{cause: err}
@@ -198,8 +216,8 @@ func (node *TronSweepNode) constantCall(
 	if err != nil {
 		return nil, err
 	}
-	extension, err := node.client.TriggerContractContext(
-		ctx, owned, contracted, hex.EncodeToString(data), 0, 0, 0,
+	extension, err := node.client.TriggerConstantContractContext(
+		ctx, owned, contracted, hex.EncodeToString(data),
 	)
 	if err != nil {
 		return nil, &TronSweepRPCError{cause: err}

@@ -584,11 +584,9 @@ func lockERC20PlanObservation(
 		}
 	}
 	block, err := lockNativeObservationBlock(
-		tx, session.BlockchainID, observation.BlockPosition,
-		common.HexToHash(observation.BlockHash),
+		tx, session.BlockchainID, observation.BlockPosition, observation.BlockHash,
 	)
-	if err != nil || block.ID != observation.BlockID ||
-		block.BlockHash != strings.ToLower(observation.BlockHash) {
+	if err != nil || block.ID != observation.BlockID || block.BlockHash != observation.BlockHash {
 		if err != nil && !errors.Is(err, ErrCheckpointUnavailable) {
 			return models.EVMSweepERC20BalanceObservation{}, err
 		}

@@ -172,22 +172,19 @@ type sweepLoops interface {
 }
 
 // laneWorker is what sweepTasks needs from an account-model sweep worker: the
-// six loops plus the expiry exit and whether the lane's family can prove one.
+// six loops plus the expiry exit.
 type laneWorker interface {
 	sweepLoops
 	TerminaliseExpired(context.Context) error
-	provesExpiryUnsent() bool
 }
 
-// sweepTasks builds the loops every account-model sweep registers: six always,
-// plus the expiry loop where the family's no-send proof is readable
-// (chainLane.provesExpiryUnsent).
+// sweepTasks builds the loops every account-model sweep registers: six loops
+// plus the expiry exit. The exit runs on every family since version 28: a leg
+// rejected before its send is provably unsent anywhere, and Tron adds the
+// expiration proof on top.
 func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
 	scheduled := sweepLoopTasks(prefix, w, cfg)
-	if !w.provesExpiryUnsent() {
-		return scheduled
-	}
 	expiry, _ := tasks.Pace(cfg.PollInterval)
 	return append(scheduled, tasks.Task{
 		// Separate from recovery: recovery asks "did this worker crash

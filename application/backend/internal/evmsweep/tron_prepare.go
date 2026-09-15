@@ -131,6 +131,12 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		if err != nil {
 			return err
 		}
+		// The same proof BroadcastInitial re-runs before sending. Signing
+		// without it commits a key to bytes the broadcast will refuse: a
+		// dependent token leg needs an observation newer than its top-up.
+		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
+			return err
+		}
 		request, err := tronSweepRequest(authority, resolved, reference, now)
 		if err != nil {
 			return err

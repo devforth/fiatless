@@ -95,10 +95,6 @@ func (w *XRPLSweepWorker) Namespace() string { return XRPLProfile.Namespace }
 
 func (w *XRPLSweepWorker) Standards() []models.AssetStandard { return xrplSweepStandards }
 
-// provesExpiryUnsent is false: the sidecar records last_ledger_sequence, but
-// the schema's no-send proof reads only Tron's expiration.
-func (w *XRPLSweepWorker) provesExpiryUnsent() bool { return false }
-
 // reserve calls ObserveXRPLNativeBalance directly: the plan needs the account
 // reserve beside the balance.
 func (w *XRPLSweepWorker) reserve(

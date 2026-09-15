@@ -125,6 +125,13 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 			// without a key resolved for this exact identity; retry instead.
 			return ErrExecutionUnavailable
 		}
+		now, err := loadPlanningDatabaseTime(tx)
+		if err != nil {
+			return err
+		}
+		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
+			return err
+		}
 
 		payment, plan, err := xrplSweepPayment(authority, resolved, reading, network)
 		if err != nil {

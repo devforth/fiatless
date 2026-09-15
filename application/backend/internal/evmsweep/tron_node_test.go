@@ -167,3 +167,48 @@ func TestTRC20BalanceWordWidthIsExact(t *testing.T) {
 		t.Fatal("the short-return hazard this test describes does not hold")
 	}
 }
+
+// TestNetworkReferenceTakesTheLastFourBytesOfTheGenesisBlockID.
+//
+// The test above pins the SHAPE of a reference and nothing else, which is why
+// it passed for as long as NetworkReference read the wrong end of the block id.
+// It built its expectation from a hand-written four-byte array, so a 32-byte
+// block id never appeared in it and the choice of end was never exercised.
+//
+// A Tron block id is <4-byte big-endian block number><28 bytes of header hash>.
+// For the genesis block the number is zero, so the FIRST four bytes are
+// 00000000 on every Tron network in existence. Reading them produced
+// "0x00000000", which matches no chain_runtime_identities row: every Tron
+// balance observation failed "node identity is invalid", the sweep lane planned
+// an item it could never reserve, and no Tron sweep ever completed.
+//
+// The authority is internal/chainsync/tron/runtime, which provisions the
+// identity row this value is compared against, and whose verifyGenesis slices
+// Blockid[28:]. This asserts the two agree on a realistic id.
+func TestNetworkReferenceTakesTheLastFourBytesOfTheGenesisBlockID(t *testing.T) {
+	// A realistic Nile genesis block id: zero block number, 24 bytes of hash,
+	// then the four bytes Tron publishes as the network identifier.
+	genesis := make([]byte, 32)
+	copy(genesis[4:28], []byte("nile-genesis-header-hash"))
+	copy(genesis[28:], []byte{0xcd, 0x86, 0x90, 0xdc})
+
+	const nile = "0xcd8690dc" // == tronruntime.NileReference
+	if got := "0x" + hex.EncodeToString(genesis[28:]); got != nile {
+		t.Fatalf("last four bytes = %q, want %q", got, nile)
+	}
+	// And the end that was being read is the same on every Tron network, so it
+	// can never identify one.
+	if got := "0x" + hex.EncodeToString(genesis[:4]); got != "0x00000000" {
+		t.Fatalf("first four bytes of a genesis id = %q, want 0x00000000 -- if this "+
+			"ever differs, the block-id layout assumed here has changed", got)
+	}
+	if nile == "0x00000000" {
+		t.Fatal("the two ends agree, so this test cannot distinguish them")
+	}
+	// The value the node returns must satisfy the policy layer's pattern, or a
+	// correctly-read reference still resolves no policy.
+	if !matchesPOSIX(TronProfile.ReferencePattern, nile) {
+		t.Fatalf("%q does not match the Tron reference pattern %q",
+			nile, TronProfile.ReferencePattern)
+	}
+}

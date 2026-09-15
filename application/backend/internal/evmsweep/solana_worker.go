@@ -97,11 +97,6 @@ func (w *SolanaSweepWorker) Namespace() string { return SolanaProfile.Namespace 
 
 func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSweepStandards }
 
-// provesExpiryUnsent is false: the sidecar records the blockhash horizon, but
-// protect_evm_sweep_leg_execution reads only Tron's expiration and no column
-// holds an observed cluster block height for it to compare against.
-func (w *SolanaSweepWorker) provesExpiryUnsent() bool { return false }
-
 // reserve is Solana's ReserveNext body: observe the standard the item carries,
 // then reserve the matching plan. The standard comes from the session's chain
 // asset; a SOL and an SPL consolidation of one address look alike otherwise.
