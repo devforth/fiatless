@@ -208,6 +208,18 @@ func requeueStranded(
 	return nil
 }
 
+// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
+// body and the intent refusal are the shared lane's.
+func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
+	if s == nil || s.lane == nil {
+		return ErrInvalidStore
+	}
+	// XRPL keys a live sequence per withdrawal and has no "still live" state
+	// of its own; a signed intent under this fence surfaces as the shared
+	// refusal and belongs to the sequence's own recovery.
+	return s.lane.FailUnsignedClaim(ctx, lease, code, message)
+}
+
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that
 // never produced a transaction; Claim only matches `queued`.
 func (s *Store) ReleaseClaim(

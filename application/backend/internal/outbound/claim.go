@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -127,7 +128,50 @@ func (s *Store) Claim(
 			          AND candidate.status = 'queued'
 			          AND (candidate.next_attempt_at IS NULL OR
 			               candidate.next_attempt_at <= clock_timestamp())
-			          AND candidate.attempt_count < candidate.max_attempts`+options.CandidateFilter+`
+			          AND candidate.attempt_count < candidate.max_attempts
+			          -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION. A claim
+			          -- increments attempt_count, and
+			          -- enforce_healthy_canonical_checkpoint_for_reservation
+			          -- then refuses the reservation outright when the scanner
+			          -- is behind the head -- correct back-pressure, we do not
+			          -- spend while blind. But the attempt was already spent, so
+			          -- a routine restart burned all ten in minutes and
+			          -- withdrawalreaper marked a payout
+			          -- failed/attempts_exhausted with failure_retryable=false.
+			          -- Observed exactly that: a 5 TRX payout died permanently
+			          -- because a redeploy left the scanner ~12k blocks behind.
+			          --
+			          -- So the same condition is asked BEFORE claiming, where it
+			          -- makes the withdrawal wait instead of fail. This mirrors
+			          -- that trigger clause for clause; the trigger stays the
+			          -- authoritative fence, this is only the gate that stops a
+			          -- wait from being recorded as a failed delivery.
+			          --
+			          -- Safe to apply unconditionally: the trigger only fences a
+			          -- CANONICAL network, and one of its own disjuncts is an
+			          -- activated chain_runtime_identities row -- which the JOIN
+			          -- above already requires. Every candidate this query can
+			          -- reach is therefore canonical, so this excludes nothing
+			          -- the trigger would have admitted.
+			          AND EXISTS (
+			              SELECT 1
+			                FROM chain_sync_checkpoints AS checkpoint
+			               WHERE checkpoint.blockchain_id = candidate.blockchain_id
+			                 AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+			                 AND checkpoint.allowlist_revision = candidate.allowlist_revision
+			                 AND checkpoint.version > 0
+			                 AND checkpoint.next_position > 0
+			                 AND checkpoint.last_block_id IS NOT NULL
+			                 AND checkpoint.last_block_hash IS NOT NULL
+			                 AND btrim(checkpoint.last_block_hash) <> ''
+			                 AND checkpoint.node_heads_observed_at IS NOT NULL
+			                 AND checkpoint.last_successful_scan_at IS NOT NULL
+			                 AND checkpoint.scanner_stale IS FALSE
+			                 AND checkpoint.scanner_lag = 0
+			                 AND checkpoint.halted_at IS NULL
+			                 AND checkpoint.halt_reason IS NULL
+			                 AND checkpoint.last_error IS NULL
+			          )`+options.CandidateFilter+`
 			        ORDER BY candidate.created_at, candidate.id
 			        FOR UPDATE SKIP LOCKED
 			        LIMIT 1
@@ -233,6 +277,54 @@ func (s *Store) ReleaseUnsignedClaim(
 			return ErrClaimSigned
 		}
 		return s.releaseClaim(tx, lease, retryDelay, code)
+	})
+}
+
+// FailUnsignedClaim closes a claimed withdrawal that can never be delivered as
+// claimed -- the project cannot cover it -- instead of returning it to the
+// queue to spend its remaining attempts on the same answer. Like
+// ReleaseUnsignedClaim it refuses while this claim's fence has a signed intent,
+// because that row belongs to the chain's proof of absence. No hold is
+// released here: the holds, the intent and the attempt commit together, so the
+// reservation that refused took every hold of this episode down with it, and an
+// earlier episode's holds are behind an intent this function refuses on. Only
+// `signing` under this fence is closed, so a lease that was lost cannot fail
+// somebody else's episode.
+func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
+	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil {
+		return ErrInvalidStore
+	}
+	message = strings.TrimSpace(message)
+	if code == "" || message == "" || len(message) > 500 {
+		return fmt.Errorf("%w: a safe failure code and message are required", ErrInvalidStore)
+	}
+	return s.transaction(ctx, func(tx *gorm.DB) error {
+		var intents int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM signed_transaction_intents
+			 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
+		`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
+			return fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
+		}
+		if intents > 0 {
+			return ErrClaimSigned
+		}
+		result := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
+			       failure_retryable = FALSE, next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       last_error = ?, last_error_at = clock_timestamp(),
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, code, message, code, lease.WithdrawalID, lease.FencingToken)
+		if result.Error != nil {
+			return fmt.Errorf("fail the %s withdrawal before signing: %w", s.lane.Name, result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
 	})
 }
 

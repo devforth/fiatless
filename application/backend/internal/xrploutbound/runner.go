@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"errors"
+	"fiatless/internal/outbound"
 	"fmt"
 	"strings"
 	"time"
@@ -93,6 +94,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			FeeDrops: w.config.FeeDrops, ProviderID: w.config.ProviderID,
 		})
 	if err != nil {
+		if outbound.IsInsufficientBalance(err) {
+			// A precondition, not a delivery: fail it by name on this attempt
+			// rather than spend the other nine reaching the same answer.
+			return w.store.FailUnsignedClaim(ctx, execution.Lease,
+				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+		}
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.Submit)

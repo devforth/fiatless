@@ -6,9 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fiatless/pkg/chainhash"
 	"fmt"
 	"math/big"
-	"strings"
 	"time"
 
 	tronaddress "fiatless/pkg/blockchains/tron/address"
@@ -77,7 +77,7 @@ func VerifyPersistedSignedTransaction(
 	// The body hash is the id and what was signed; the wire hash is the
 	// integrity digest SHA256() returns.
 	bodyDigest := sha256.Sum256(rawBytes)
-	if "0x"+hex.EncodeToString(bodyDigest[:]) != evidence.TxHash {
+	if tronHash(bodyDigest[:]) != evidence.TxHash {
 		return SignedTransaction{}, ErrPersistedTransactionEvidence
 	}
 	if err := verifyRecoveredSender(
@@ -287,13 +287,24 @@ func identityValueString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-func canonicalTronTransactionHash(value string) bool {
-	if len(value) != 66 || !strings.HasPrefix(value, "0x") ||
-		value != strings.ToLower(value) {
-		return false
+// tronHash spells a Tron transaction id the way Tron itself does -- bare
+// lowercase hex -- and canonicalTronTransactionHash asks whether a stored value
+// is already exactly that. Both defer to pkg/chainhash, which is also where the
+// database CHECK's regex comes from, so the signer and the constraint cannot
+// disagree about what a Tron hash looks like.
+func tronHash(raw []byte) string {
+	normalized, err := chainhash.Transaction(chainhash.Tron, hex.EncodeToString(raw))
+	if err != nil {
+		// Unreachable for a sha256 digest, which is always 32 bytes and never
+		// all zero for a real transaction body; an empty string fails the
+		// equality checks above rather than storing a half-formed hash.
+		return ""
 	}
-	decoded, err := hex.DecodeString(value[2:])
-	return err == nil && len(decoded) == sha256.Size
+	return normalized
+}
+
+func canonicalTronTransactionHash(value string) bool {
+	return chainhash.ValidTransaction(chainhash.Tron, value)
 }
 
 func base58Of(raw []byte) (string, error) {

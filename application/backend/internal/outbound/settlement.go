@@ -19,6 +19,13 @@ import (
 // said belongs in the message.
 const ProtocolExecutionFailed = "protocol_execution_failed"
 
+// FeeNotCharged releases a network_fee hold when the chain recorded a fee of
+// zero -- ordinary on Tron, where staked or free bandwidth pays for a transfer.
+// A posting of zero is refused by the ledger and there is nothing to post; on
+// Nile a free payout sat in `broadcast` with both holds active while settlement
+// refused the zero eleven cycles in a row.
+const FeeNotCharged = "fee_not_charged"
+
 type settlementCandidate struct {
 	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
 	ProjectID     uuid.UUID `gorm:"column:project_id"`
@@ -193,6 +200,23 @@ func (s *Store) settleHolds(
 				return ErrStateConflict
 			}
 			continue
+		}
+		if hold.Purpose == "network_fee" {
+			if fee, feeErr := ledger.ParseExactAmount(amountText); feeErr == nil && fee.IsZero() {
+				released := tx.Exec(`
+					UPDATE withdrawal_reservations
+					   SET status = 'released', release_reason_code = ?, released_by = ?,
+					       terminal_at = ?, updated_at = ?
+					 WHERE id = ? AND status = 'active' AND purpose = 'network_fee'
+				`, FeeNotCharged, owner, now, now, hold.ID)
+				if released.Error != nil {
+					return fmt.Errorf("release the free %s network_fee hold: %w", s.lane.Name, released.Error)
+				}
+				if released.RowsAffected != 1 {
+					return ErrStateConflict
+				}
+				continue
+			}
 		}
 		amount, err := ledger.ParseExactAmount(amountText)
 		if err != nil || amount.IsZero() {

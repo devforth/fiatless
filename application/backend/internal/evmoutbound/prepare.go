@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fiatless/internal/outbound"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -27,7 +28,7 @@ const (
 )
 
 var (
-	ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
+	ErrInsufficientBalance = outbound.ErrInsufficientBalance
 	ErrSigningFailed       = errors.New("local EVM transaction signing failed")
 
 	providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
@@ -687,10 +688,9 @@ func normalizePreparationError(err error) error {
 		if databaseError.Code == "40001" {
 			return ErrLeaseLost
 		}
-		if databaseError.Code == "23514" &&
-			databaseError.Message == "insufficient confirmed project asset balance for reservation" {
-			return ErrInsufficientBalance
-		}
+	}
+	if outbound.IsInsufficientBalance(err) {
+		return ErrInsufficientBalance
 	}
 	return err
 }

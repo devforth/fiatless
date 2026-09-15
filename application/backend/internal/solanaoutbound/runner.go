@@ -103,6 +103,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			DestinationAccountRentLamports: rent,
 		})
 	if err != nil {
+		if outbound.IsInsufficientBalance(err) {
+			// A precondition, not a delivery: fail it by name on this attempt
+			// rather than spend the other nine reaching the same answer.
+			return w.store.FailUnsignedClaim(ctx, execution.Lease,
+				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+		}
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
@@ -171,6 +177,19 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
 	}
 	return nil
+}
+
+// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
+// body and the intent refusal are the shared lane's.
+func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
+	if s == nil || s.lane == nil {
+		return ErrInvalidStore
+	}
+	err := s.lane.FailUnsignedClaim(ctx, lease, code, message)
+	if errors.Is(err, outbound.ErrClaimSigned) {
+		return ErrStillLive
+	}
+	return err
 }
 
 // ReleaseClaim returns a claimed withdrawal to the queue after a signing that

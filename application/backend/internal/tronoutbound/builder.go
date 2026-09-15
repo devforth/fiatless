@@ -141,7 +141,7 @@ func BuildSignedTransaction(signer Signer, request Request) (SignedTransaction, 
 	}
 	return SignedTransaction{
 		wire:       wire,
-		txHash:     "0x" + hex.EncodeToString(txID[:]),
+		txHash:     tronHash(txID[:]),
 		digest:     sha256.Sum256(wire),
 		parameters: validated.parameters(),
 		identity:   validated.protocolIdentity(),
@@ -284,7 +284,11 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 		if toErr != nil {
 			return nil, toErr
 		}
-		body, marshalErr := proto.Marshal(&core.TransferContract{
+		// anypb.New, never a bare Any{Value}: the node unpacks the parameter
+		// by its type_url (java-tron TransactionCapsule.getOwner -> Any.unpack),
+		// and without one it finds no owner and answers SIGERROR. Every Tron
+		// withdrawal and sweep on Nile was refused that way on 2026-09-14.
+		parameter, marshalErr := anypb.New(&core.TransferContract{
 			OwnerAddress: fromRaw, ToAddress: toRaw, Amount: v.amount.Int64(),
 		})
 		if marshalErr != nil {
@@ -292,7 +296,7 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 		}
 		return &core.Transaction_Contract{
 			Type:      core.Transaction_Contract_TransferContract,
-			Parameter: &anypb.Any{Value: body},
+			Parameter: parameter,
 		}, nil
 	}
 
@@ -304,7 +308,7 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 	if err != nil {
 		return nil, err
 	}
-	body, err := proto.Marshal(&core.TriggerSmartContract{
+	parameter, err := anypb.New(&core.TriggerSmartContract{
 		OwnerAddress: fromRaw, ContractAddress: contractRaw, Data: data,
 	})
 	if err != nil {
@@ -312,7 +316,7 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 	}
 	return &core.Transaction_Contract{
 		Type:      core.Transaction_Contract_TriggerSmartContract,
-		Parameter: &anypb.Any{Value: body},
+		Parameter: parameter,
 	}, nil
 }
 

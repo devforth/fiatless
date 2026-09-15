@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"errors"
+	"fiatless/pkg/chainhash"
 	"fmt"
 	"math/big"
 	"os"
@@ -357,6 +358,11 @@ func (f adoptionFixture) observeOutcome(
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
 
+	if feeSun == 0 {
+		// Free, as a transfer paid by staked bandwidth is: the fee is known at
+		// zero and no fee event exists, exactly as the decoder writes it.
+		return
+	}
 	eventID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
@@ -402,13 +408,14 @@ func (f adoptionFixture) waitForExpiry(t *testing.T, expiration time.Time) {
 // could tell apart from the real one.
 func neighbouringHash(t *testing.T, hash string) string {
 	t.Helper()
-	if len(hash) != 66 || !strings.HasPrefix(hash, "0x") {
-		t.Fatalf("hash %q is not a 0x-prefixed Tron transaction id", hash)
+	// Bare lowercase hex, Tron's own spelling; pkg/chainhash is what decides it.
+	if !chainhash.ValidTransaction(chainhash.Tron, hash) {
+		t.Fatalf("hash %q is not a canonical Tron transaction id", hash)
 	}
 	if strings.HasSuffix(hash, "0") {
-		return hash[:65] + "1"
+		return hash[:len(hash)-1] + "1"
 	}
-	return hash[:65] + "0"
+	return hash[:len(hash)-1] + "0"
 }
 
 // TestLandedAmbiguousSendIsAdoptedByExactHash is the strand this lane existed

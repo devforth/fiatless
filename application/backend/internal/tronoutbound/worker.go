@@ -3,6 +3,7 @@ package tronoutbound
 import (
 	"context"
 	"errors"
+	"fiatless/internal/outbound"
 	"fmt"
 	"math/big"
 	"strings"
@@ -115,6 +116,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	prepared, err := w.store.PrepareSignedTransaction(
 		ctx, execution.Lease, w.signer, request)
 	if err != nil {
+		if outbound.IsInsufficientBalance(err) {
+			// A precondition, not a delivery: fail it by name on this attempt
+			// rather than spend the other nine reaching the same answer.
+			return w.store.FailUnsignedClaim(ctx, execution.Lease,
+				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+		}
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 

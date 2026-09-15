@@ -293,3 +293,66 @@ func TestAdmitRefusesXRPItself(t *testing.T) {
 		t.Fatal("XRP is not an issued currency")
 	}
 }
+
+// TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas.
+//
+// Every other test in this file calls ApproveXRPLIssuer over a connection
+// testutil opened as fiatless_schema_owner, which owns the table and may write
+// anything. The real command cannot: cmd/fiatless connects with the configured
+// DSN, and internal/config refuses any DSN whose user is not fiatless_runtime.
+//
+// Version 8 granted that role `GRANT SELECT` on xrpl_supported_issuers and
+// nothing more, so from the day the command was written until version 22 it
+// failed with "permission denied for table xrpl_supported_issuers" on every
+// deployment -- and with it, every XRPL issued-currency admission (the
+// chain_assets trigger raises 'XRPL issuer % is not approved') and every issued
+// payout (xrpl_trust_line_refusal returns 'issuer_is_not_approved'). A whole
+// lane was unreachable behind a green suite, because no test ever held the
+// privileges the binary holds.
+//
+// So this one runs the approval as fiatless_runtime. It is the assertion whose
+// absence hid the defect, and it fails again the day the grant is dropped.
+func TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID, _ := xrplNetwork(t, db)
+
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := ApproveXRPLIssuer(context.Background(), runtime, ApproveXRPLIssuerRequest{
+			BlockchainID: blockchainID, Issuer: issuerAlpha,
+			Operator: "listing@example.com", Reason: "audited issuer",
+		}); err != nil {
+			t.Fatalf("approve as %s: %v -- the binary runs as this role and nothing else, "+
+				"so a privilege error here means the command is dead on every deployment",
+				testutil.PostgresRuntimeRole, err)
+		}
+	})
+
+	// It really landed, and the gate the admission trigger reads can see it.
+	var approved int64
+	if err := db.Raw(`
+		SELECT count(*) FROM xrpl_supported_issuers
+		 WHERE blockchain_id = ? AND issuer_address = ?`,
+		blockchainID, issuerAlpha).Scan(&approved).Error; err != nil {
+		t.Fatalf("count approvals: %v", err)
+	}
+	if approved != 1 {
+		t.Fatalf("approved rows = %d, want 1", approved)
+	}
+
+	// And the grant is INSERT only: the role must not be able to rewrite or
+	// withdraw an approval, which stays a deliberate schema-owner action.
+	// (protect_xrpl_supported_issuer refuses UPDATE outright, but permits a
+	// DELETE with no dependent assets -- so DELETE is held off by privilege,
+	// not by the trigger.)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err := runtime.Session(&gorm.Session{NewDB: true}).Exec(`
+			DELETE FROM xrpl_supported_issuers WHERE blockchain_id = ? AND issuer_address = ?`,
+			blockchainID, issuerAlpha).Error
+		if err == nil {
+			t.Fatal("the runtime role deleted an issuer approval; the grant is wider than INSERT")
+		}
+		if !strings.Contains(err.Error(), "permission denied") {
+			t.Fatalf("delete refused for the wrong reason: %v -- want permission denied", err)
+		}
+	})
+}

@@ -278,6 +278,19 @@ func insertTronIntent(
 	return nil
 }
 
+// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
+// body and the intent refusal are the shared lane's.
+func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
+	if s == nil || s.lane == nil {
+		return ErrInvalidStore
+	}
+	err := s.lane.FailUnsignedClaim(ctx, lease, code, message)
+	if errors.Is(err, outbound.ErrClaimSigned) {
+		return ErrStillLive
+	}
+	return err
+}
+
 // ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
 // produced no signed transaction, recording a safe code. It refuses while this
 // claim has an intent: that case belongs to the expiry proof.

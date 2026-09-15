@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -285,4 +286,24 @@ func (s *Store) insertBroadcastAttempt(
 		return fmt.Errorf("persist %s broadcast attempt: no row inserted", s.lane.Name)
 	}
 	return nil
+}
+
+// ErrInsufficientBalance is the reservation fence's refusal of a withdrawal
+// the project's confirmed balance cannot cover
+// (enforce_project_asset_balance_for_reservation, SQLSTATE 23514).
+var ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
+
+// IsInsufficientBalance reports whether err is that refusal, however wrapped.
+// It is a precondition of the payout, not a delivery that failed: a lane that
+// releases the claim and retries spends the whole attempt budget reaching the
+// same answer and then closes the payout as attempts_exhausted, which says
+// nothing about money. Every family classifies it through this one function so
+// the answer cannot differ by chain.
+func IsInsufficientBalance(err error) bool {
+	if errors.Is(err, ErrInsufficientBalance) {
+		return true
+	}
+	var databaseError *pgconn.PgError
+	return errors.As(err, &databaseError) && databaseError.Code == "23514" &&
+		databaseError.Message == "insufficient confirmed project asset balance for reservation"
 }

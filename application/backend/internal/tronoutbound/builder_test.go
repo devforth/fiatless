@@ -111,7 +111,7 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	rederived := sha256.Sum256(rawBytes)
-	if signed.TxHash() != "0x"+hex.EncodeToString(rederived[:]) {
+	if signed.TxHash() != hex.EncodeToString(rederived[:]) {
 		t.Fatalf("tx hash = %s, does not match the body hash", signed.TxHash())
 	}
 
@@ -356,4 +356,53 @@ func equalBytes(left, right []byte) bool {
 		}
 	}
 	return true
+}
+
+// TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy.
+//
+// A node does not read the contract by our `type` enum alone: java-tron's
+// TransactionCapsule.getOwner does Any.unpack(TransferContract.class), and
+// protobuf's unpack refuses when the Any's type_url does not name that message.
+// With no type_url the owner comes back null, the signature has nobody to match,
+// and the node answers SIGERROR -- which is what every Tron withdrawal and sweep
+// on Nile got on 2026-09-14: three signed intents in a row rejected, none ever
+// on chain, a 12 TRX payout closed as attempts_exhausted. Our own decoder reads
+// by `type` and proto.Unmarshal(Value), so every test in this repository
+// round-tripped a contract a node cannot open. anypb.UnmarshalTo applies the
+// same type_url check Java does, so this test is the node's refusal, locally.
+func TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy(t *testing.T) {
+	signer := newLocalSigner(t)
+	native := baseRequest(t, signer)
+	contract := testAddress(t, 0xaa)
+	token := baseRequest(t, signer)
+	token.Contract = &contract
+	token.FeeLimitSun = 15_000_000
+	token.AmountSun = big.NewInt(1_000_000)
+	for _, test := range []struct {
+		name    string
+		request Request
+		want    string
+		into    proto.Message
+	}{
+		{"native transfer", native, "type.googleapis.com/protocol.TransferContract", &core.TransferContract{}},
+		{"TRC-20 call", token, "type.googleapis.com/protocol.TriggerSmartContract", &core.TriggerSmartContract{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			signed, err := BuildSignedTransaction(signer, test.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var transaction core.Transaction
+			if err := proto.Unmarshal(signed.WireBytes(), &transaction); err != nil {
+				t.Fatal(err)
+			}
+			parameter := transaction.RawData.Contract[0].Parameter
+			if parameter.GetTypeUrl() != test.want {
+				t.Fatalf("contract parameter type_url = %q, want %q", parameter.GetTypeUrl(), test.want)
+			}
+			if err := parameter.UnmarshalTo(test.into); err != nil {
+				t.Fatalf("a node unpacks the contract by its type_url and cannot: %v", err)
+			}
+		})
+	}
 }
