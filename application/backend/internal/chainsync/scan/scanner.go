@@ -1080,10 +1080,21 @@ func ensureCanonicalBlock(
 	if !errors.Is(load.Error, gorm.ErrRecordNotFound) {
 		return models.ChainBlock{}, load.Error
 	}
-	metadata := datatypes.JSON([]byte(`{"stream":"` + stream + `"}`))
-	if bootstrap {
-		metadata = datatypes.JSON([]byte(`{"bootstrap_anchor":true,"stream":"` + stream + `"}`))
+	// The chain's own block metadata (Solana's block height) rides beside the
+	// stream and the bootstrap mark; the stream wins a key collision.
+	fields := make(map[string]any, len(anchor.Metadata)+2)
+	for key, value := range anchor.Metadata {
+		fields[key] = value
 	}
+	fields["stream"] = stream
+	if bootstrap {
+		fields["bootstrap_anchor"] = true
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return models.ChainBlock{}, fmt.Errorf("encode block %d metadata: %w", position, err)
+	}
+	metadata := datatypes.JSON(encoded)
 	hash, parent, blockTime := anchor.Hash, anchor.ParentHash, anchor.BlockTime.UTC()
 	record := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,

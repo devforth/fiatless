@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -218,7 +219,7 @@ func TestSourceNormalizesEveryHashIdentically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Bitcoin block: %v", err)
 	}
-	if header != envelope.Header() {
+	if !reflect.DeepEqual(header, envelope.Header()) {
 		t.Fatalf("header %#v does not match the envelope's %#v", header, envelope.Header())
 	}
 	if header.Hash != "0x"+bareHash(0xa1) || header.ParentHash != "0x"+bareHash(0xa0) {

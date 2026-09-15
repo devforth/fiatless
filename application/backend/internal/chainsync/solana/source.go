@@ -147,7 +147,7 @@ func (s *RPCSource) Block(
 
 	envelope := scan.BlockEnvelope[Observation]{
 		Position: header.Position, Hash: header.Hash,
-		ParentHash: header.ParentHash, BlockTime: header.BlockTime,
+		ParentHash: header.ParentHash, BlockTime: header.BlockTime, Metadata: header.Metadata,
 		Observations: make([]Observation, 0, len(block.Transactions)),
 	}
 	votes := 0
@@ -298,12 +298,19 @@ func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.Block
 			"Solana slot %d has no parent hash; its parent was removed by ledger cleanup",
 			position)
 	}
-	return scan.BlockHeader{
+	header := scan.BlockHeader{
 		Position:   position,
 		Hash:       "0x" + hex.EncodeToString(block.Blockhash[:]),
 		ParentHash: "0x" + hex.EncodeToString(block.PreviousBlockhash[:]),
 		BlockTime:  time.Unix(int64(*block.BlockTime), 0).UTC(),
-	}, nil
+	}
+	if block.BlockHeight != nil {
+		// A height, not a slot: slots skip and heights do not, and a
+		// transaction's blockhash horizon (lastValidBlockHeight) is a height.
+		// The sweep exit's no-send proof reads it from the block row.
+		header.Metadata = map[string]any{"block_height": *block.BlockHeight}
+	}
+	return header, nil
 }
 
 // observationOf assembles one transaction's source-neutral observation.

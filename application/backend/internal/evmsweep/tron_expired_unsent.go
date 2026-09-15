@@ -275,10 +275,14 @@ func expiredUnsentCandidateSQL() string {
 		   AND allocation.nonce IS NULL
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.evm_sweep_nonce_allocation_id = allocation.id
-		  -- Tron's expiration sidecar; the other families have none, and their
-		  -- only proof is the rejection below.
+		  -- Each family's horizon sidecar: Tron's wall-clock expiration, XRPL's
+		  -- last ledger, Solana's last valid block height. At most one matches.
 		  LEFT JOIN tron_sweep_transaction_intents AS sidecar
 		    ON sidecar.signed_transaction_intent_id = intent.id
+		  LEFT JOIN xrpl_sweep_transaction_intents AS xrpl_sidecar
+		    ON xrpl_sidecar.signed_transaction_intent_id = intent.id
+		  LEFT JOIN solana_sweep_transaction_intents AS solana_sidecar
+		    ON solana_sidecar.signed_transaction_intent_id = intent.id
 		  JOIN evm_sweep_items AS item
 		    ON item.id = execution.evm_sweep_item_id
 		   AND item.status = 'reserved'
@@ -363,6 +367,51 @@ func expiredUnsentCandidateSQL() string {
 		                  AND checkpoint.last_successful_scan_at IS NOT NULL
 		                  AND checkpoint.last_successful_scan_at > sidecar.expiration
 		           )
+		       )
+		       OR (
+		           -- Proof three, XRPL: the ledger the scanner has committed is past
+		           -- LastLedgerSequence, so the bytes can never be applied. The same
+		           -- test xrpl_signed_send_is_provably_absent makes for withdrawals.
+		           xrpl_sidecar.last_ledger_sequence IS NOT NULL
+		           AND EXISTS (
+		               SELECT 1
+		                 FROM chain_sync_checkpoints AS checkpoint
+		                WHERE checkpoint.blockchain_id = execution.blockchain_id
+		                  AND checkpoint.stream = '` + XRPLProfile.CheckpointStream + `'
+		                  AND checkpoint.scanner_stale IS FALSE
+		                  AND checkpoint.scanner_lag = 0
+		                  AND checkpoint.halted_at IS NULL
+		                  AND checkpoint.halt_reason IS NULL
+		                  AND checkpoint.last_error IS NULL
+		                  AND checkpoint.next_position > xrpl_sidecar.last_ledger_sequence
+		           )
+		       )
+		       OR (
+		           -- Proof four, Solana: the newest canonical block the scanner
+		           -- committed is past lastValidBlockHeight. A HEIGHT, read from the
+		           -- block row's metadata (the Solana source records it): slots skip
+		           -- and heights do not, so no checkpoint position can stand in.
+		           solana_sidecar.last_valid_block_height IS NOT NULL
+		           AND EXISTS (
+		               SELECT 1
+		                 FROM chain_sync_checkpoints AS checkpoint
+		                WHERE checkpoint.blockchain_id = execution.blockchain_id
+		                  AND checkpoint.stream = '` + SolanaProfile.CheckpointStream + `'
+		                  AND checkpoint.scanner_stale IS FALSE
+		                  AND checkpoint.scanner_lag = 0
+		                  AND checkpoint.halted_at IS NULL
+		                  AND checkpoint.halt_reason IS NULL
+		                  AND checkpoint.last_error IS NULL
+		           )
+		           AND (
+		               SELECT (block.metadata->>'block_height')::bigint
+		                 FROM chain_blocks AS block
+		                WHERE block.blockchain_id = execution.blockchain_id
+		                  AND block.status = 'canonical'
+		                  AND (block.metadata->>'block_height') IS NOT NULL
+		                ORDER BY block.position DESC
+		                LIMIT 1
+		           ) > solana_sidecar.last_valid_block_height
 		       )
 		   )
 		 ORDER BY COALESCE(sidecar.expiration, execution.updated_at), execution.id

@@ -202,3 +202,31 @@ func TestNewRPCSourceRejectsProcessedCommitment(t *testing.T) {
 		t.Fatal("a nil RPC was accepted")
 	}
 }
+
+// A Solana block's height is not its slot: slots skip, heights do not, and a
+// transaction's blockhash horizon (lastValidBlockHeight) is a height. The
+// source carries the node's blockHeight in the envelope's metadata so the
+// block row records it; a node that omits it records nothing.
+func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
+	with := testBlock(0x05, 0x04)
+	height := uint64(42)
+	with.BlockHeight = &height
+	rpc := &fakeRPC{slot: 6, blocks: map[uint64]*solanarpc.GetBlockResult{
+		4: testBlock(0x04, 0x03), 5: with, 6: testBlock(0x06, 0x05),
+	}}
+	source := testSource(t, rpc)
+	envelope, err := source.Block(context.Background(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := envelope.Metadata["block_height"].(uint64); !ok || got != 42 {
+		t.Fatalf("block 5 metadata = %#v, want block_height 42", envelope.Metadata)
+	}
+	bare, err := source.Block(context.Background(), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := bare.Metadata["block_height"]; present {
+		t.Fatalf("a block the node reports no height for recorded one: %#v", bare.Metadata)
+	}
+}

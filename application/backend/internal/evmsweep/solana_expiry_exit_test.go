@@ -3,6 +3,10 @@ package evmsweep
 import (
 	"context"
 	"errors"
+	"fiatless/internal/testutil"
+	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
@@ -28,32 +32,18 @@ import (
 // never be included, and the expiry exit should release the hold, skip the item
 // and let the next round re-plan the address.
 //
-// # Why it is skipped, and what unblocks it
+// # The proof
 //
-// protect_evm_sweep_leg_execution (migration 8) proves a no-send from ONE
-// table: it reads tron_sweep_transaction_intents by name and refuses
-// `expired_unsent` with SQLSTATE 23503 ("expiring a sweep intent unsent
-// requires its protocol expiration record") for any intent without a row there.
-// A Solana intent's proof lives in solana_sweep_transaction_intents
-// (last_valid_block_height, a BLOCK HEIGHT), and no column in the frozen schema
-// holds an observed cluster block height to compare it against --
-// chain_sync_checkpoints positions are slots, and slots skip. So the fix is a
-// migration: teach the trigger this family's proof and give it a durable,
-// scanner-backed block height to read. Every other terminal a signed leg can
-// reach (`operator_attention`) keeps the hold active, and the one skip arm that
-// releases a hold without an expiry proof pins the reason code
-// `preparation_attempts_exhausted`, which would be a lie here.
-//
-// Since version 28 the exit runs on this lane too, for the other proof: a leg
-// rejected BEFORE its send is provably unsent on any family. A refused send is
-// not that -- the bytes reached the cluster -- so this test stays skipped.
+// Since version 30 protect_evm_sweep_leg_execution reads this family's
+// sidecar: solana_sweep_transaction_intents.last_valid_block_height, a BLOCK
+// HEIGHT, against the height of the newest canonical block the scanner has
+// committed (chain_blocks.metadata->>'block_height', written by the Solana
+// source; chain_sync_checkpoints positions are slots, and slots skip). Until
+// that block is behind us the trigger refuses the exit outright, whatever the
+// selector believes. Since version 28 the exit also runs for the other proof, a
+// leg rejected BEFORE its send; a refused send is not that, the bytes reached
+// the cluster, so only the horizon can end it.
 func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
-	t.Skip("blocked on the frozen schema: protect_evm_sweep_leg_execution " +
-		"(migration 8) proves a no-send only from " +
-		"tron_sweep_transaction_intents.expiration; a Solana leg needs the " +
-		"trigger to read solana_sweep_transaction_intents.last_valid_block_height " +
-		"against a durably recorded cluster block height, which no column holds")
-
 	fixture := newSolanaSweepFixture(t, models.AssetStandardNative, true)
 	ctx := context.Background()
 	networks := []uuid.UUID{fixture.blockchainID}
@@ -89,9 +79,6 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 		t.Fatal("the session closed over an active hold; the wedge is not the one under test")
 	}
 
-	// The blockhash horizon passes and the scanner sees every block up to it
-	// without the hash. The durable form of this evidence is what the migration
-	// has to add; the stub cluster is where the production lane would read it.
 	var horizon uint64
 	if err := fixture.db.Raw(`
 		SELECT last_valid_block_height FROM solana_sweep_transaction_intents
@@ -99,7 +86,28 @@ func TestASolanaRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 	`, fixture.blockchainID).Scan(&horizon).Error; err != nil || horizon == 0 {
 		t.Fatalf("read the blockhash horizon: horizon=%d err=%v", horizon, err)
 	}
-	fixture.node.window.CurrentHeight = horizon + 1
+	executionID := fixture.text(t, `
+		SELECT id::text FROM evm_sweep_leg_executions WHERE blockchain_id = ? AND status = 'reconciliation_required'
+	`, fixture.blockchainID)
+
+	// Before the horizon has passed nothing may end the leg: not the exit, and
+	// not a direct write either. The scanner has the horizon's own height.
+	fixture.advanceChain(t, horizon)
+	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
+		t.Fatalf("the exit before the horizon: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM evm_sweep_fee_reservations WHERE blockchain_id = ? AND status = 'active'
+	`, fixture.blockchainID); got != 1 {
+		t.Fatal("the exit released the hold before the blockhash horizon had passed")
+	}
+	requireSweepRefusal(t, fixture.db.Exec(`
+		UPDATE evm_sweep_leg_executions SET status = 'expired_unsent', updated_at = clock_timestamp() WHERE id = ?
+	`, executionID).Error, "55000", "horizon")
+
+	// The blockhash horizon passes and the scanner commits a block beyond it
+	// without the hash.
+	fixture.advanceChain(t, horizon+1)
 
 	// THE EXIT.
 	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
@@ -162,5 +170,46 @@ func TestASolanaLaneRunsTheExitAndAnIdleTickIsNil(t *testing.T) {
 	}
 	if !scheduled {
 		t.Fatal("a Solana lane no longer schedules the exit that releases a leg rejected before send")
+	}
+}
+
+// advanceChain commits the next slot as a canonical block carrying the given
+// cluster block height, and points the checkpoint at it, the way the Solana
+// source and the scanner do: the durable evidence the horizon proof reads.
+func (f *solanaSweepFixture) advanceChain(t *testing.T, height uint64) {
+	t.Helper()
+	position := f.scalar(t, `
+		SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?
+	`, f.blockchainID, SolanaProfile.CheckpointStream)
+	blockID := uuid.New()
+	blockHash := "0x" + strings.Repeat("5a", 31) + fmt.Sprintf("%02x", position%256)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, metadata, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized',
+		          jsonb_build_object('block_height', ?::bigint), now(), now())`,
+		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("5b", 32), height)
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_sync_checkpoints
+		   SET version = version + 1, next_position = ?, last_block_id = ?,
+		       last_block_hash = ?, observed_position = ?, observed_hash = ?,
+		       node_heads_observed_at = now(), last_successful_scan_at = now(),
+		       updated_at = now()
+		 WHERE blockchain_id = ? AND stream = ?`,
+		position+1, blockID, blockHash, position, blockHash,
+		f.blockchainID, SolanaProfile.CheckpointStream)
+}
+
+// requireSweepRefusal asserts WHICH database refusal fired: the SQLSTATE and a
+// word of the message. "some error" would pass on a typo or a missing row.
+func requireSweepRefusal(t *testing.T, err error, sqlState, word string) {
+	t.Helper()
+	var databaseError *pgconn.PgError
+	if !errors.As(err, &databaseError) {
+		t.Fatalf("error = %v, want a database refusal %s mentioning %q", err, sqlState, word)
+	}
+	if databaseError.Code != sqlState || !strings.Contains(databaseError.Message, word) {
+		t.Fatalf("refusal = %s %q, want %s mentioning %q", databaseError.Code, databaseError.Message, sqlState, word)
 	}
 }

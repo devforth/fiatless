@@ -46,6 +46,11 @@ type BlockHeader struct {
 	Hash       string
 	ParentHash string
 	BlockTime  time.Time
+	// Metadata is what a chain records beside the block's identity, persisted
+	// as the block row's jsonb. Solana writes its block height here: slots
+	// and heights are different counters, and a transaction's blockhash
+	// horizon is a height.
+	Metadata map[string]any
 }
 
 // BlockEnvelope is a complete node observation for one block; the checkpoint
@@ -55,6 +60,7 @@ type BlockEnvelope[O any] struct {
 	Hash         string
 	ParentHash   string
 	BlockTime    time.Time
+	Metadata     map[string]any
 	Observations []O
 }
 
@@ -62,7 +68,7 @@ type BlockEnvelope[O any] struct {
 func (e BlockEnvelope[O]) Header() BlockHeader {
 	return BlockHeader{
 		Position: e.Position, Hash: e.Hash,
-		ParentHash: e.ParentHash, BlockTime: e.BlockTime,
+		ParentHash: e.ParentHash, BlockTime: e.BlockTime, Metadata: e.Metadata,
 	}
 }
 

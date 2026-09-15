@@ -65,3 +65,28 @@ func TestAReadThatFailsWithinBudgetIsStillAFailure(t *testing.T) {
 		t.Fatalf("refused head read checkpoint = %#v", checkpoint)
 	}
 }
+
+// A chain may record something beside a block's identity: Solana's block
+// height, which is not its slot and which its transactions' blockhash horizon
+// is measured in. It rides the envelope into the block row's metadata, beside
+// the stream the scanner already records there.
+func TestABlocksMetadataIsPersistedWithIt(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	hash2 := testHash(2)
+	fixture.source.setHeads(2, hash2)
+	block := emptyBlock(2, hash2, testHash(1))
+	block.Metadata = map[string]any{"block_height": uint64(7)}
+	fixture.source.setBlock(block)
+	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var height, stream string
+	if err := fixture.db.Raw(
+		`SELECT metadata->>'block_height', metadata->>'stream' FROM chain_blocks WHERE blockchain_id = ? AND position = 2`,
+		fixture.blockchainID).Row().Scan(&height, &stream); err != nil {
+		t.Fatal(err)
+	}
+	if height != "7" || stream != testStream {
+		t.Fatalf("block 2 metadata: block_height=%q stream=%q, want 7 and %q", height, stream, testStream)
+	}
+}
