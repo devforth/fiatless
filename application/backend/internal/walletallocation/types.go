@@ -4,7 +4,6 @@
 package walletallocation
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -114,13 +113,6 @@ type Allocation struct {
 	Address           string
 	ActualAddressType string
 	RoutingTag        *int64
-}
-
-// Allocator performs the chain-specific deterministic derivation/persistence.
-// Implementations must use Job.ID as the wallet row ID and recover that row on
-// retry rather than allocating another address.
-type Allocator interface {
-	Allocate(context.Context, Job) (Allocation, error)
 }
 
 // SafeError separates a bounded public failure from its private cause. Only

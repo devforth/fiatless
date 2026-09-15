@@ -146,7 +146,7 @@ func (w *Worker) RetryDelay(attempt int) time.Duration {
 	return delay
 }
 
-func (w *Worker) allocateWithHeartbeat(ctx context.Context, job Job, allocator Allocator) (Allocation, error, error) {
+func (w *Worker) allocateWithHeartbeat(ctx context.Context, job Job, allocator *ManagerAllocator) (Allocation, error, error) {
 	allocationCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopHeartbeat := make(chan struct{})

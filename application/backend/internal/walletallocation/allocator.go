@@ -15,6 +15,9 @@ import (
 // tags are handled separately because derived-account XRPL mode has none.
 type ManagerCreateFunc func(context.Context, uuid.UUID) (string, error)
 
+// ManagerAllocator performs the chain-specific deterministic derivation and
+// persistence. It uses Job.ID as the wallet row ID and recovers that row on
+// retry rather than allocating another address.
 type ManagerAllocator struct {
 	networkID   uuid.UUID
 	addressType string
@@ -70,13 +73,13 @@ func (a *ManagerAllocator) Allocate(ctx context.Context, job Job) (Allocation, e
 // Registry is immutable after startup and is keyed by canonical blockchain
 // UUID, including every dynamic EVM network initialized at runtime.
 type Registry struct {
-	allocators map[uuid.UUID]Allocator
+	allocators map[uuid.UUID]*ManagerAllocator
 	types      map[uuid.UUID]string
 }
 
 func NewRegistry(allocators ...*ManagerAllocator) (*Registry, error) {
 	r := &Registry{
-		allocators: make(map[uuid.UUID]Allocator, len(allocators)),
+		allocators: make(map[uuid.UUID]*ManagerAllocator, len(allocators)),
 		types:      make(map[uuid.UUID]string, len(allocators)),
 	}
 	for _, allocator := range allocators {
@@ -92,7 +95,7 @@ func NewRegistry(allocators ...*ManagerAllocator) (*Registry, error) {
 	return r, nil
 }
 
-func (r *Registry) Allocator(networkID uuid.UUID) (Allocator, bool) {
+func (r *Registry) Allocator(networkID uuid.UUID) (*ManagerAllocator, bool) {
 	if r == nil {
 		return nil, false
 	}

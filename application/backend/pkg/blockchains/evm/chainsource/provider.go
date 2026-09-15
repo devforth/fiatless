@@ -35,10 +35,6 @@ type EVMChain struct {
 	Explorers      []string       `json:"explorers"`
 }
 
-type ChainProvider interface {
-	GetAvailableChains(ctx context.Context) ([]EVMChain, error)
-}
-
 type ChainIDNetworkProvider struct {
 	cache      []EVMChain
 	lastUpdate time.Time
