@@ -3,6 +3,8 @@ package scan
 import (
 	"context"
 	"sync"
+
+	"fiatless/pkg/httpclient"
 )
 
 // PrefetchSource wraps a Source so the blocks the scanner will ask for next
@@ -115,7 +117,10 @@ func (p *PrefetchSource[O]) scheduleLocked(ctx context.Context, served uint64) {
 		}
 	}
 	if p.generation == nil {
-		p.generation, p.cancel = context.WithCancel(context.WithoutCancel(ctx))
+		// Background priority: the prefetch shares the node's limiter with the
+		// scanner's own reads and must not queue ahead of them.
+		p.generation, p.cancel = context.WithCancel(
+			httpclient.WithBackgroundPriority(context.WithoutCancel(ctx)))
 	}
 	for position := served + 1; position <= served+uint64(p.depth); position++ {
 		if p.head > 0 && position > p.head {

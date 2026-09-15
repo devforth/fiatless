@@ -137,7 +137,12 @@ func (s *RPCSource) blockReceipts(ctx context.Context, position uint64, block bl
 
 func (s *RPCSource) readBlockReceipts(ctx context.Context, raw RawRPC, position uint64, block blockRead) ([]*types.Receipt, error) {
 	var payload json.RawMessage
-	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", hexutil.EncodeUint64(position)); err != nil {
+	// By the decoded block's HASH, never by number: a load-balanced provider
+	// answered the number from two backends on two forks (Sepolia, 2026-09-15,
+	// twenty hours without finality) and paired one block with another's
+	// receipts on every retry. Receipts by hash belong to this block or do not
+	// exist; a fork then reaches the scanner as a parent-hash mismatch.
+	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", block.hash); err != nil {
 		return nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
 	var receipts []*types.Receipt

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fiatless/pkg/httpclient"
 	"fmt"
 	"os"
 	"strings"
@@ -40,12 +41,30 @@ type fakeSource struct {
 	blockErrors map[uint64]error
 	headerCalls map[uint64]int
 	blockCalls  map[uint64]int
+	// headsHook runs before every Heads answer; a test uses it to make the
+	// head read outlive the step's context.
+	headsHook func(context.Context) error
+	// background records, per position, whether the request was marked as
+	// background work.
+	background map[uint64]bool
 }
 
-func (s *fakeSource) Heads(context.Context) (Heads, error) {
+func (s *fakeSource) Heads(ctx context.Context) (Heads, error) {
+	s.mu.RLock()
+	hook, heads := s.headsHook, s.heads
+	s.mu.RUnlock()
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return Heads{}, err
+		}
+	}
+	return heads, nil
+}
+
+func (s *fakeSource) wasBackground(position uint64) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.heads, nil
+	return s.background[position]
 }
 
 func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, error) {
@@ -67,10 +86,14 @@ func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, er
 	}, nil
 }
 
-func (s *fakeSource) Block(_ context.Context, position uint64) (BlockEnvelope[testObservation], error) {
+func (s *fakeSource) Block(ctx context.Context, position uint64) (BlockEnvelope[testObservation], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.blockCalls[position]++
+	if s.background == nil {
+		s.background = map[uint64]bool{}
+	}
+	s.background[position] = httpclient.IsBackground(ctx)
 	if err := s.blockErrors[position]; err != nil {
 		return BlockEnvelope[testObservation]{}, err
 	}
@@ -287,11 +310,15 @@ func TestFailureCleanupSurvivesCanceledTaskContext(t *testing.T) {
 	cancel()
 	cause := errors.New("injected task failure")
 
-	if err := fixture.scanner.fail(ctx, lease, "injected_failure", cause); !errors.Is(err, cause) {
+	// A canceled context means the step was cut short, not that the node
+	// refused: the lease still comes back (the cleanup runs on its own
+	// context), and nothing is marked.
+	err = fixture.scanner.fail(ctx, lease, "injected_failure", cause)
+	if !errors.Is(err, cause) || !errors.Is(err, ErrStepInterrupted) {
 		t.Fatalf("persist canceled-task failure: %v", err)
 	}
 	checkpoint := fixture.checkpoint(t)
-	if !checkpoint.ScannerStale || checkpoint.LeaseOwner != nil || checkpoint.LastError == nil || *checkpoint.LastError != "injected_failure" {
+	if checkpoint.LeaseOwner != nil || checkpoint.LastError != nil {
 		t.Fatalf("failure cleanup checkpoint = %#v", checkpoint)
 	}
 }

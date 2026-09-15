@@ -120,12 +120,20 @@ func (n *fakeNode) HeaderByNumber(ctx context.Context, number *big.Int) (*types.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key := "latest"
-	if number != nil {
-		key = number.String()
-	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if number == nil {
+		// The latest header is the one at the node's head.
+		n.headerCalls["latest"]++
+		if err := n.headerErrors["latest"]; err != nil {
+			return nil, err
+		}
+		if n.blockNumberErr != nil {
+			return nil, n.blockNumberErr
+		}
+		return n.headers[strconv.FormatUint(n.blockNumber, 10)], nil
+	}
+	key := number.String()
 	n.headerCalls[key]++
 	if err := n.headerErrors[key]; err != nil {
 		return nil, err
@@ -195,7 +203,7 @@ func (n *fakeNode) calls() nodeCallSnapshot {
 		}
 	}
 	return nodeCallSnapshot{
-		chainID: n.chainIDCalls, blockNumber: n.blockNumberCalls,
+		chainID: n.chainIDCalls, blockNumber: n.headerCalls["latest"],
 		numericHeader:   numericHeaders,
 		safeHeader:      n.headerCalls[big.NewInt(int64(gethrpc.SafeBlockNumber)).String()],
 		finalizedHeader: n.headerCalls[big.NewInt(int64(gethrpc.FinalizedBlockNumber)).String()],

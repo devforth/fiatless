@@ -55,7 +55,8 @@ func (r *outboundLifecycleRPC) BlockNumber(context.Context) (uint64, error) {
 
 func (r *outboundLifecycleRPC) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
 	if number == nil {
-		return nil, errors.New("outbound lifecycle requires an explicit block number")
+		// The latest header is the one at the node's head.
+		number = new(big.Int).SetUint64(r.head)
 	}
 	header := r.headers[number.String()]
 	if header == nil {

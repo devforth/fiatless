@@ -195,8 +195,39 @@ func TestDrainChecksContextBeforeEveryInvocation(t *testing.T) {
 		}
 
 		result, err := Drain(ctx, runner, 2)
-		if !errors.Is(err, context.Canceled) || result.Steps != 1 || runner.calls != 1 {
+		if err != nil || result.Disposition != DrainOutOfTime || result.Steps != 1 || runner.calls != 1 {
 			t.Fatalf("unexpected between-step cancellation: result=%+v calls=%d err=%v", result, runner.calls, err)
 		}
 	})
+}
+
+// A live drain runs under a time budget it shares with the node's rate
+// limiter, and while the scanner is behind the budget ends before the step
+// bound does. The step the budget cuts short made no claim about the chain;
+// the drain stops there and the next one carries on. On Sepolia (2026-09-15)
+// every such drain was reported as a node failure and the lane read as
+// unhealthy while it was catching up.
+func TestADrainThatRunsOutOfTimeAfterProgressIsNotAFailure(t *testing.T) {
+	runner := &scriptedRunner{steps: []scriptedRunnerStep{
+		{result: Result{Outcome: OutcomeBlock, NextPosition: 12}},
+		{err: fmt.Errorf("read_heads_failed: %w: %w", ErrStepInterrupted, context.DeadlineExceeded)},
+	}}
+
+	result, err := Drain(context.Background(), runner, 5)
+	if err != nil || result.Disposition != DrainOutOfTime || result.Steps != 1 || runner.calls != 2 {
+		t.Fatalf("out-of-time drain: result=%+v calls=%d err=%v", result, runner.calls, err)
+	}
+}
+
+// With no progress at all the same cut is a failure: a lane that cannot
+// finish one step inside its budget is stuck, and hiding that behind a
+// successful run is what the task runner's timeout rule exists to prevent.
+func TestADrainCutBeforeItsFirstStepIsAFailure(t *testing.T) {
+	cause := fmt.Errorf("read_heads_failed: %w: %w", ErrStepInterrupted, context.DeadlineExceeded)
+	runner := &scriptedRunner{steps: []scriptedRunnerStep{{err: cause}}}
+
+	result, err := Drain(context.Background(), runner, 5)
+	if !errors.Is(err, ErrStepInterrupted) || result.Steps != 0 {
+		t.Fatalf("zero-step cut: result=%+v err=%v", result, err)
+	}
 }

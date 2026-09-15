@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/big"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,8 +29,9 @@ type fakeRPC struct {
 	transactionErrs map[common.Hash]error
 	pending         map[common.Hash]bool
 
-	blockNumberCalls atomic.Int32
-	receiptCalls     atomic.Int32
+	blockNumberCalls  atomic.Int32
+	latestHeaderCalls atomic.Int32
+	receiptCalls      atomic.Int32
 }
 
 func (f *fakeRPC) BlockNumber(context.Context) (uint64, error) {
@@ -38,9 +40,12 @@ func (f *fakeRPC) BlockNumber(context.Context) (uint64, error) {
 }
 
 func (f *fakeRPC) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
-	key := "latest"
+	key := strconv.FormatUint(f.blockNumber, 10)
 	if number != nil {
 		key = number.String()
+	} else {
+		// The latest header is the one at the node's head.
+		f.latestHeaderCalls.Add(1)
 	}
 	if err := f.headerErrs[key]; err != nil {
 		return nil, err
@@ -282,6 +287,27 @@ func TestRPCSourceDoesNotSkipMissingOrMismatchedReceipts(t *testing.T) {
 			t.Fatalf("reverted observation = %#v", observation)
 		}
 	})
+}
+
+// The observed head is one read. It used to be two, eth_blockNumber and then
+// the header at that number, which cost the scanner a second token wait on
+// every head read and, behind a provider pool, could pair a number from one
+// backend with a header from another. The latest header carries both.
+func TestTheObservedHeadIsOneRead(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	heads, err := fixture.source(t).Heads(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heads.Observed.Position != 50 {
+		t.Fatalf("observed position = %d, want 50", heads.Observed.Position)
+	}
+	if calls := fixture.rpc.blockNumberCalls.Load(); calls != 0 {
+		t.Fatalf("eth_blockNumber was called %d times; the latest header already names the position", calls)
+	}
+	if calls := fixture.rpc.latestHeaderCalls.Load(); calls != 1 {
+		t.Fatalf("the latest header was read %d times, want once", calls)
+	}
 }
 
 func TestRPCSourceHeadsValidateOptionalAndRequiredTags(t *testing.T) {

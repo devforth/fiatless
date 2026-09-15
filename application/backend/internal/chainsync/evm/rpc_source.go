@@ -23,7 +23,6 @@ import (
 // RPC is the node-only subset used by the canonical EVM scanner; a public
 // indexer cannot implement it.
 type RPC interface {
-	BlockNumber(context.Context) (uint64, error)
 	HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
 	BlockByNumber(context.Context, *big.Int) (*types.Block, error)
 	TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error)
@@ -147,14 +146,18 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 }
 
 func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, error) {
-	position, err := s.rpc.BlockNumber(ctx)
+	// The latest header names the position and the hash in one read; asking
+	// eth_blockNumber first and then the header at that number cost a second
+	// token wait per head read and, behind a provider pool, could pair a
+	// number from one backend with a header from another.
+	observedHeader, err := s.rpc.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return scan.Heads{}, fmt.Errorf("read observed EVM head: %w", err)
 	}
-	observedHeader, err := s.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(position))
-	if err != nil {
-		return scan.Heads{}, fmt.Errorf("read observed EVM header %d: %w", position, err)
+	if observedHeader == nil || observedHeader.Number == nil || !observedHeader.Number.IsUint64() {
+		return scan.Heads{}, errors.New("read observed EVM head: invalid header")
 	}
+	position := observedHeader.Number.Uint64()
 	observed, err := checkedHeaderHead("observed", position, observedHeader)
 	if err != nil {
 		return scan.Heads{}, err

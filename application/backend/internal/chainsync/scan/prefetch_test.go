@@ -160,3 +160,23 @@ func TestADepthOfZeroIsAPlainDelegate(t *testing.T) {
 		}
 	}
 }
+
+// The prefetch shares the node's limiter with the scanner's own reads. It
+// marks its requests as background so the transport admits them one token at
+// a time and the scanner's head read is never queued behind the whole
+// look-ahead.
+func TestPrefetchedBlocksAreRequestedAsBackgroundWork(t *testing.T) {
+	source, inner := newPrefetchFixture(t, 3)
+	if _, err := source.Block(context.Background(), 5); err != nil {
+		t.Fatal(err)
+	}
+	waitForCalls(t, inner, 6, 7, 8)
+	if inner.wasBackground(5) {
+		t.Fatal("the scanner's own request was marked as background work")
+	}
+	for position := uint64(6); position <= 8; position++ {
+		if !inner.wasBackground(position) {
+			t.Fatalf("the prefetch of %d was not marked as background work", position)
+		}
+	}
+}

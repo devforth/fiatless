@@ -903,23 +903,38 @@ func (s *Scanner[O]) finishNoWork(ctx context.Context, lease models.ChainSyncChe
 	})
 }
 
+// fail gives the lease back after a step that did not complete. When the
+// step's own context is over, the step was cut short by its time budget or a
+// shutdown, not refused by the node or the database: the lease still comes
+// back, but nothing is marked, because the checkpoint is exactly as the last
+// successful step left it. Marking it stale here made every drain that spent
+// its whole budget look like a node failure. Otherwise the checkpoint is
+// stale until the next successful step and carries the code for the console.
 func (s *Scanner[O]) fail(ctx context.Context, lease models.ChainSyncCheckpoint, code string, cause error) error {
 	cleanupCtx, cancel := s.cleanupContext(ctx)
 	defer cancel()
+	var mark *string
+	outcome := fmt.Errorf("%s: %w", code, cause)
+	if ctx.Err() != nil {
+		outcome = fmt.Errorf("%s: %w: %w", code, ErrStepInterrupted, cause)
+	} else {
+		mark = &code
+	}
 	result := s.db.WithContext(cleanupCtx).Exec(`
 		UPDATE chain_sync_checkpoints
 		   SET lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       scanner_stale = true, last_error = ?, updated_at = CURRENT_TIMESTAMP
+		       scanner_stale = scanner_stale OR ?::text IS NOT NULL,
+		       last_error = COALESCE(?::text, last_error), updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ? AND lease_owner = ? AND lease_acquired_at = ?
 		   AND lease_expires_at > CURRENT_TIMESTAMP
-	`, code, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
+	`, mark, mark, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
 	if result.Error != nil {
-		return errors.Join(cause, fmt.Errorf("persist EVM scanner failure: %w", result.Error))
+		return errors.Join(outcome, fmt.Errorf("persist EVM scanner failure: %w", result.Error))
 	}
 	if result.RowsAffected != 1 {
-		return errors.Join(cause, ErrLeaseLost)
+		return errors.Join(outcome, ErrLeaseLost)
 	}
-	return fmt.Errorf("%s: %w", code, cause)
+	return outcome
 }
 
 func (s *Scanner[O]) halt(ctx context.Context, lease models.ChainSyncCheckpoint, heads Heads, reason string, cause error) error {

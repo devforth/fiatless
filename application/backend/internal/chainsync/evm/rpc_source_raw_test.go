@@ -141,7 +141,7 @@ func rawFixtureRPC(t *testing.T, f rpcSourceFixture) *rawFakeRPC {
 	block["uncles"] = []any{}
 	rpc := newRawFakeRPC(f.rpc)
 	rpc.set(t, "eth_getBlockByNumber 0x32", block)
-	rpc.set(t, "eth_getBlockReceipts 0x32", []*types.Receipt{f.receipt})
+	rpc.set(t, "eth_getBlockReceipts "+f.block.Hash().Hex(), []*types.Receipt{f.receipt})
 	return rpc
 }
 
@@ -235,7 +235,7 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 	t.Run("a missing method is remembered and announced once", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
 		rpc := rawFixtureRPC(t, fixture)
-		rpc.errs["eth_getBlockReceipts 0x32"] = methodMissing("eth_getBlockReceipts")
+		rpc.errs["eth_getBlockReceipts "+fixture.block.Hash().Hex()] = methodMissing("eth_getBlockReceipts")
 		logger, records := recordingLogger()
 		source := sourceWith(t, rpc, fixture.chainID, logger)
 		for i := 0; i < 2; i++ {
@@ -261,13 +261,13 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 	t.Run("a failing method is an error and is tried again", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
 		rpc := rawFixtureRPC(t, fixture)
-		rpc.errs["eth_getBlockReceipts 0x32"] = errors.New("502 bad gateway")
+		rpc.errs["eth_getBlockReceipts "+fixture.block.Hash().Hex()] = errors.New("502 bad gateway")
 		source := sourceWith(t, rpc, fixture.chainID, nil)
 		_, err := source.Block(context.Background(), 50)
 		if err == nil || !strings.Contains(err.Error(), "eth_getBlockReceipts") || !strings.Contains(err.Error(), "502") {
 			t.Fatalf("error = %v, want the failing eth_getBlockReceipts call", err)
 		}
-		delete(rpc.errs, "eth_getBlockReceipts 0x32")
+		delete(rpc.errs, "eth_getBlockReceipts "+fixture.block.Hash().Hex())
 		if _, err := source.Block(context.Background(), 50); err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 		rpc := rawFixtureRPC(t, fixture)
 		source := sourceWith(t, rpc, fixture.chainID, nil)
 
-		rpc.set(t, "eth_getBlockReceipts 0x32", []*types.Receipt{})
+		rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []*types.Receipt{})
 		_, err := source.Block(context.Background(), 50)
 		if err == nil || !strings.Contains(err.Error(), "returned 0 receipts for 1 transactions") {
 			t.Fatalf("short receipt list error = %v", err)
@@ -290,7 +290,7 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 
 		other := *fixture.receipt
 		other.TxHash = common.HexToHash("0xbeef")
-		rpc.set(t, "eth_getBlockReceipts 0x32", []*types.Receipt{&other})
+		rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []*types.Receipt{&other})
 		_, err = source.Block(context.Background(), 50)
 		if err == nil || !strings.Contains(err.Error(), "receipt 0 is for transaction") {
 			t.Fatalf("foreign receipt error = %v", err)
@@ -481,8 +481,8 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if unmemoised.rpc.blockNumberCalls.Load() != 2 {
-		t.Fatalf("without a window the node was read %d times, want every time", unmemoised.rpc.blockNumberCalls.Load())
+	if unmemoised.rpc.latestHeaderCalls.Load() != 2 {
+		t.Fatalf("without a window the node was read %d times, want every time", unmemoised.rpc.latestHeaderCalls.Load())
 	}
 
 	fixture := newRPCSourceFixture(t)
@@ -508,28 +508,28 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Observed.Position != 50 || fixture.rpc.blockNumberCalls.Load() != 1 {
-		t.Fatalf("within the window: position %d after %d node reads, want 50 after 1", again.Observed.Position, fixture.rpc.blockNumberCalls.Load())
+	if again.Observed.Position != 50 || fixture.rpc.latestHeaderCalls.Load() != 1 {
+		t.Fatalf("within the window: position %d after %d node reads, want 50 after 1", again.Observed.Position, fixture.rpc.latestHeaderCalls.Load())
 	}
 
 	// Past the window a failed read is an error and caches nothing.
 	now = now.Add(time.Nanosecond)
-	if _, err := source.Heads(context.Background()); err == nil || fixture.rpc.blockNumberCalls.Load() != 2 {
-		t.Fatalf("past the window with no header 51: err = %v after %d node reads", err, fixture.rpc.blockNumberCalls.Load())
+	if _, err := source.Heads(context.Background()); err == nil || fixture.rpc.latestHeaderCalls.Load() != 2 {
+		t.Fatalf("past the window with no header 51: err = %v after %d node reads", err, fixture.rpc.latestHeaderCalls.Load())
 	}
 	fixture.rpc.headers["51"] = &types.Header{ParentHash: fixture.header.Hash(), Number: big.NewInt(51), Difficulty: new(big.Int), GasLimit: 30_000_000, Time: fixture.header.Time + 1}
 	fresh, err := source.Heads(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.Observed.Position != 51 || fixture.rpc.blockNumberCalls.Load() != 3 {
-		t.Fatalf("past the window: position %d after %d node reads, want 51 after 3", fresh.Observed.Position, fixture.rpc.blockNumberCalls.Load())
+	if fresh.Observed.Position != 51 || fixture.rpc.latestHeaderCalls.Load() != 3 {
+		t.Fatalf("past the window: position %d after %d node reads, want 51 after 3", fresh.Observed.Position, fixture.rpc.latestHeaderCalls.Load())
 	}
 
 	// A clock that went backwards is not trusted with the window.
 	now = now.Add(-2 * time.Second)
-	if _, err := source.Heads(context.Background()); err != nil || fixture.rpc.blockNumberCalls.Load() != 4 {
-		t.Fatalf("clock moved back: err = %v after %d node reads, want a fresh read (4)", err, fixture.rpc.blockNumberCalls.Load())
+	if _, err := source.Heads(context.Background()); err != nil || fixture.rpc.latestHeaderCalls.Load() != 4 {
+		t.Fatalf("clock moved back: err = %v after %d node reads, want a fresh read (4)", err, fixture.rpc.latestHeaderCalls.Load())
 	}
 }
 
@@ -542,7 +542,7 @@ func polygonStateSyncRPC(t *testing.T) *rawFakeRPC {
 	t.Helper()
 	rpc := newRawFakeRPC(&fakeRPC{})
 	rpc.results["eth_getBlockByNumber 0x58cdb60"] = fixtureJSON(t, "polygon_93117280_block.json.gz")
-	rpc.results["eth_getBlockReceipts 0x58cdb60"] = fixtureJSON(t, "polygon_93117280_receipts.json.gz")
+	rpc.results["eth_getBlockReceipts "+polygonStateSyncBlockHash] = fixtureJSON(t, "polygon_93117280_receipts.json.gz")
 	return rpc
 }
 
@@ -617,5 +617,37 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	}
 	if rpc.count("eth_getBlockByNumber") != 1 || rpc.count("eth_getBlockReceipts") != 1 || rpc.fakeRPC.receiptCalls.Load() != 0 {
 		t.Fatalf("calls = %v, per-transaction receipts = %d", rpc.calls, rpc.fakeRPC.receiptCalls.Load())
+	}
+}
+
+// TestBlockReceiptsAreRequestedByTheDecodedBlocksHash: a load-balanced
+// provider can answer eth_getBlockByNumber and eth_getBlockReceipts for the
+// same height from two backends on two forks -- on Sepolia (2026-09-15, twenty
+// hours without finality) height 11704817 came back as a block with 129
+// transactions and 236 receipts of another block, and the scanner failed the
+// same height 157 times in a row. Receipts asked for by the decoded block's
+// hash belong to that block or do not exist; a fork then reaches the scanner
+// as a parent-hash mismatch, which it knows how to rewind.
+func TestBlockReceiptsAreRequestedByTheDecodedBlocksHash(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	rpc := rawFixtureRPC(t, fixture)
+	source := sourceWith(t, rpc, fixture.chainID, nil)
+
+	// By number the provider answers with another fork's receipts; by the
+	// block's own hash it answers with the block's.
+	foreign := *fixture.receipt
+	foreign.TxHash = common.HexToHash("0xbeef")
+	rpc.set(t, "eth_getBlockReceipts 0x32", []*types.Receipt{&foreign, &foreign})
+	rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []*types.Receipt{fixture.receipt})
+
+	envelope, err := source.Block(context.Background(), 50)
+	if err != nil {
+		t.Fatalf("Block() paired the block with receipts fetched by number: %v", err)
+	}
+	if len(envelope.Observations) != 1 || envelope.Observations[0].FeeAtomic != "410000" {
+		t.Fatalf("observations = %#v, want the block's own receipt applied", envelope.Observations)
+	}
+	if rpc.count("eth_getBlockReceipts") != 1 {
+		t.Fatalf("eth_getBlockReceipts called %d times, want once, by hash", rpc.count("eth_getBlockReceipts"))
 	}
 }
