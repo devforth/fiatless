@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/xrploutbound"
 )
 
@@ -143,35 +144,25 @@ type XRPLSweepRPC interface {
 	AccountAtValidatedLedger(ctx context.Context, address string) (XRPLAccountReading, error)
 }
 
-// xrplNetworkSource is the slice of internal/chainsync/xrpl this adapter calls
-// for identity. Delegated, not reimplemented: an old rippled omits network_id,
-// and an omitted int decodes to 0, which is mainnet's id. Source.NetworkID
-// returns ErrNetworkIDUnavailable instead of reading silence as mainnet.
-type xrplNetworkSource interface {
-	NetworkID(ctx context.Context) (uint32, error)
-}
-
-// xrplAccountSource is the slice of internal/xrploutbound this adapter calls
-// for account state; *xrploutbound.NodeRPC satisfies it. AccountState refuses
-// a non-validated answer, a missing sequence and an unreadable balance rather
-// than defaulting any of them to zero.
-type xrplAccountSource interface {
-	AccountState(ctx context.Context, address string) (xrploutbound.AccountState, error)
-	NetworkReserve(ctx context.Context) (xrploutbound.NetworkReserve, error)
-}
-
 // XRPLSweepNode adapts the ledger RPC to XRPLSweepRPC. Both halves are fields
 // rather than embedded so Submit does not leak onto this type.
+//
+// Identity is delegated to chainsync/xrpl, not reimplemented: an old rippled
+// omits network_id, and an omitted int decodes to 0, which is mainnet's id.
+// Source.NetworkID returns ErrNetworkIDUnavailable instead of reading silence
+// as mainnet. Account state comes from xrploutbound, whose AccountState
+// refuses a non-validated answer, a missing sequence and an unreadable
+// balance rather than defaulting any of them to zero.
 type XRPLSweepNode struct {
-	network xrplNetworkSource
-	account xrplAccountSource
+	network *chainxrpl.Source
+	account *xrploutbound.NodeRPC
 }
 
 func NewXRPLSweepNode(
-	network xrplNetworkSource,
-	account xrplAccountSource,
+	network *chainxrpl.Source,
+	account *xrploutbound.NodeRPC,
 ) (*XRPLSweepNode, error) {
-	if nilInterface(network) || nilInterface(account) {
+	if network == nil || account == nil {
 		return nil, errors.New(
 			"XRPL sweep node requires a network identity source and an account source",
 		)

@@ -2,7 +2,10 @@ package evmsweep
 
 import (
 	"math/big"
+	"reflect"
 	"testing"
+
+	"fiatless/internal/models"
 )
 
 // TestHeadBalanceIsConsistent covers the shared predicate that replaces three
@@ -31,5 +34,14 @@ func TestHeadBalanceIsConsistent(t *testing.T) {
 					tc.head, tc.confirmed, got, tc.want)
 			}
 		})
+	}
+}
+
+// sameNativeBalanceObservation compares every one of the 16 observation
+// columns. A new column must be added to the predicate or excluded on purpose
+// here, or a replay silently ignores it.
+func TestSameNativeBalanceObservationCoversEveryColumn(t *testing.T) {
+	if fields := reflect.TypeOf(models.EVMSweepBalanceObservation{}).NumField(); fields != 16 {
+		t.Fatalf("EVMSweepBalanceObservation has %d fields; sameNativeBalanceObservation covers 16", fields)
 	}
 }

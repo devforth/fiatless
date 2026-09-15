@@ -2,9 +2,9 @@ package evmsweep
 
 import (
 	"math/big"
+	"reflect"
 	"testing"
 
-	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 )
 
@@ -36,11 +36,9 @@ func TestCalculateNativePlanUsesStrictThresholdWithoutUnderflow(t *testing.T) {
 			ceiling := mustPlanBigInt(t, testCase.ceiling)
 			minimum := mustPlanBigInt(t, testCase.minimum)
 			retain := mustPlanBigInt(t, testCase.retain)
-			var fee *evmoutbound.TransferFeeEstimate
+			var fee *big.Int
 			if testCase.maximumFee != "" {
-				fee = &evmoutbound.TransferFeeEstimate{
-					MaximumFeeAtomic: mustPlanBigInt(t, testCase.maximumFee),
-				}
+				fee = mustPlanBigInt(t, testCase.maximumFee)
 			}
 			outcome, amount := calculateNativePlan(ceiling, minimum, retain, fee)
 			if outcome != testCase.wantOutcome || amount.String() != testCase.wantAmount {
@@ -61,3 +59,13 @@ func mustPlanBigInt(t *testing.T, raw string) *big.Int {
 }
 
 var maxEVMUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+
+// sameNativePlanEvidence compares 27 of the 29 columns; FeeQuoteStartedAt and
+// PlannedAt are database-stamped and compared by samePlanningEvidenceTimes on
+// the replay path. A new column must be added to the predicate or excluded on
+// purpose here, or a replay silently ignores it.
+func TestSameNativePlanEvidenceCoversEveryColumn(t *testing.T) {
+	if fields := reflect.TypeOf(models.EVMSweepNativePlan{}).NumField(); fields != 29 {
+		t.Fatalf("EVMSweepNativePlan has %d fields; sameNativePlanEvidence covers 27 + 2 excluded", fields)
+	}
+}

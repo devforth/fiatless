@@ -183,23 +183,8 @@ func (s *Store) PlanNativeLeg(
 			return models.EVMSweepNativePlan{}, false, ErrNativePlanConflict
 		}
 		if existing.Outcome == models.EVMSweepNativePlanOutcomeTransfer {
-			observedChainID, err := network.node.ChainID(ctx)
-			if err != nil {
-				return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-			}
-			if observedChainID == nil || !observedChainID.IsInt64() ||
-				observedChainID.Int64() != network.chainID {
-				return models.EVMSweepNativePlan{}, false, ErrNativePlanNode
-			}
-			if err := requireCodeFreeSweepAccounts(
-				ctx, network.node, common.HexToHash(claim.Observation.BlockHash),
-				common.HexToAddress(existing.SourceAddress),
-				common.HexToAddress(existing.DestinationAddress),
-			); err != nil {
-				if errors.Is(err, ErrUnsupportedSweepAccount) {
-					return models.EVMSweepNativePlan{}, false, err
-				}
-				return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
+			if err := probeNativeReplay(ctx, network, claim, *existing); err != nil {
+				return models.EVMSweepNativePlan{}, false, err
 			}
 		}
 		var revalidated models.EVMSweepNativePlan
@@ -235,76 +220,9 @@ func (s *Store) PlanNativeLeg(
 
 	var fee *nativeFeeEvidence
 	if nativePlanNeedsFee(claim) {
-		observedChainID, err := network.node.ChainID(ctx)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		if observedChainID == nil || !observedChainID.IsInt64() ||
-			observedChainID.Int64() != network.chainID {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanNode
-		}
-		blockHash := strings.ToLower(claim.Observation.BlockHash)
-		position, baseFee, err := network.node.CanonicalHeaderAtHash(
-			ctx, common.HexToHash(blockHash), claim.Observation.BlockPosition,
-		)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		if position != claim.Observation.BlockPosition || position < 0 ||
-			(baseFee != nil && (baseFee.Sign() < 0 || baseFee.BitLen() > 256)) {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanNode
-		}
-		canonicalHash := common.HexToHash(blockHash)
-		if err := requireCodeFreeSweepAccounts(
-			ctx, network.node, canonicalHash,
-			common.HexToAddress(claim.Item.SourceAddress),
-			common.HexToAddress(claim.Session.TreasuryAddress),
-		); err != nil {
-			if errors.Is(err, ErrUnsupportedSweepAccount) {
-				return models.EVMSweepNativePlan{}, false, err
-			}
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		header := &types.Header{Number: big.NewInt(position)}
-		observedBaseFee := new(big.Int)
-		if baseFee != nil {
-			header.BaseFee = new(big.Int).Set(baseFee)
-			observedBaseFee.Set(baseFee)
-		}
-		// One wei fixes the transfer shape without using the yet-unknown send-max
-		// amount. The destination is the pinned signer-owned treasury address.
-		probe := ethereum.CallMsg{
-			From:  common.HexToAddress(claim.Item.SourceAddress),
-			To:    addressPointer(common.HexToAddress(claim.Session.TreasuryAddress)),
-			Value: big.NewInt(1),
-		}
-		estimatedGas, err := network.node.EstimateGasAtCanonicalHash(
-			ctx, probe, canonicalHash,
-		)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		quoteStartedAt, err := loadPlanningDatabaseTime(s.db.WithContext(ctx))
+		fee, err = priceNativePlan(ctx, s.db.WithContext(ctx), claim, network)
 		if err != nil {
 			return models.EVMSweepNativePlan{}, false, err
-		}
-		quote, err := evmoutbound.ObserveTransferFeeQuote(ctx, network.node, header)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		estimate, err := evmoutbound.PriceTransferFeeFromQuote(
-			network.policy, network.feePolicy, estimatedGas, header, quote,
-		)
-		if err != nil {
-			return models.EVMSweepNativePlan{}, false, &NativePlanningRPCError{cause: err}
-		}
-		if estimate.GasLimit > maxDatabaseGasLimit || estimate.MaximumFeeAtomic == nil ||
-			estimate.MaximumFeeAtomic.Sign() <= 0 || estimate.MaximumFeeAtomic.BitLen() > 256 {
-			return models.EVMSweepNativePlan{}, false, ErrNativePlanNode
-		}
-		fee = &nativeFeeEvidence{
-			estimate: estimate, blockHash: blockHash, baseFee: observedBaseFee,
-			quoteStartedAt: quoteStartedAt,
 		}
 	}
 	proposed, err := buildNativePlan(claim, network, fee)
@@ -373,6 +291,117 @@ func (s *Store) PlanNativeLeg(
 		return nil
 	})
 	return planned, replayed, err
+}
+
+// probeNativeReplay re-reads the chain id and re-proves both accounts are
+// code-free before a persisted transfer plan is replayed.
+func probeNativeReplay(
+	ctx context.Context,
+	network NativePlanningNetwork,
+	claim nativePlanClaim,
+	existing models.EVMSweepNativePlan,
+) error {
+	observedChainID, err := network.node.ChainID(ctx)
+	if err != nil {
+		return &NativePlanningRPCError{cause: err}
+	}
+	if observedChainID == nil || !observedChainID.IsInt64() ||
+		observedChainID.Int64() != network.chainID {
+		return ErrNativePlanNode
+	}
+	if err := requireCodeFreeSweepAccounts(
+		ctx, network.node, common.HexToHash(claim.Observation.BlockHash),
+		common.HexToAddress(existing.SourceAddress),
+		common.HexToAddress(existing.DestinationAddress),
+	); err != nil {
+		if errors.Is(err, ErrUnsupportedSweepAccount) {
+			return err
+		}
+		return &NativePlanningRPCError{cause: err}
+	}
+	return nil
+}
+
+// priceNativePlan quotes the transfer fee at the observation's canonical
+// block: chain id, header, code-free accounts, gas estimate, then the fee
+// policy. The quote start time is read from the database, not the app clock.
+func priceNativePlan(
+	ctx context.Context,
+	db *gorm.DB,
+	claim nativePlanClaim,
+	network NativePlanningNetwork,
+) (*nativeFeeEvidence, error) {
+	observedChainID, err := network.node.ChainID(ctx)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	if observedChainID == nil || !observedChainID.IsInt64() ||
+		observedChainID.Int64() != network.chainID {
+		return nil, ErrNativePlanNode
+	}
+	blockHash := strings.ToLower(claim.Observation.BlockHash)
+	position, baseFee, err := network.node.CanonicalHeaderAtHash(
+		ctx, common.HexToHash(blockHash), claim.Observation.BlockPosition,
+	)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	if position != claim.Observation.BlockPosition || position < 0 ||
+		(baseFee != nil && (baseFee.Sign() < 0 || baseFee.BitLen() > 256)) {
+		return nil, ErrNativePlanNode
+	}
+	canonicalHash := common.HexToHash(blockHash)
+	if err := requireCodeFreeSweepAccounts(
+		ctx, network.node, canonicalHash,
+		common.HexToAddress(claim.Item.SourceAddress),
+		common.HexToAddress(claim.Session.TreasuryAddress),
+	); err != nil {
+		if errors.Is(err, ErrUnsupportedSweepAccount) {
+			return nil, err
+		}
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	header := &types.Header{Number: big.NewInt(position)}
+	observedBaseFee := new(big.Int)
+	if baseFee != nil {
+		header.BaseFee = new(big.Int).Set(baseFee)
+		observedBaseFee.Set(baseFee)
+	}
+	// One wei fixes the transfer shape without using the yet-unknown send-max
+	// amount. The destination is the pinned signer-owned treasury address.
+	probe := ethereum.CallMsg{
+		From:  common.HexToAddress(claim.Item.SourceAddress),
+		To:    addressPointer(common.HexToAddress(claim.Session.TreasuryAddress)),
+		Value: big.NewInt(1),
+	}
+	estimatedGas, err := network.node.EstimateGasAtCanonicalHash(
+		ctx, probe, canonicalHash,
+	)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	quoteStartedAt, err := loadPlanningDatabaseTime(db)
+	if err != nil {
+		return nil, err
+	}
+	quote, err := evmoutbound.ObserveTransferFeeQuote(ctx, network.node, header)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	estimate, err := evmoutbound.PriceTransferFeeFromQuote(
+		network.policy, network.feePolicy, estimatedGas, header, quote,
+	)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
+	if estimate.GasLimit > maxDatabaseGasLimit || estimate.MaximumFeeAtomic == nil ||
+		estimate.MaximumFeeAtomic.Sign() <= 0 || estimate.MaximumFeeAtomic.BitLen() > 256 {
+		return nil, ErrNativePlanNode
+	}
+	return &nativeFeeEvidence{
+		estimate: estimate, blockHash: blockHash, baseFee: observedBaseFee,
+		quoteStartedAt: quoteStartedAt,
+	}, nil
 }
 
 func (s *Store) prepareNativePlan(
@@ -661,29 +690,11 @@ func lockLatestNativePlanObservation(
 	tx *gorm.DB,
 	itemID uuid.UUID,
 ) (latestPlanObservation, error) {
-	var latest latestPlanObservation
-	result := tx.Raw(`
-		SELECT plan.plan_generation, observation.id AS observation_id,
-		       observation.block_id, observation.block_position,
-		       observation.checkpoint_version
-		  FROM evm_sweep_native_plans AS plan
-		  JOIN evm_sweep_balance_observations AS observation
-		    ON observation.id = plan.balance_observation_id
-		 WHERE plan.evm_sweep_item_id = ?
-		 ORDER BY plan.plan_generation DESC
-		 LIMIT 1
-		 FOR SHARE OF plan, observation
-	`, itemID).Scan(&latest)
-	if result.Error != nil {
-		return latestPlanObservation{},
-			fmt.Errorf("read latest EVM native plan observation: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return latestPlanObservation{}, nil
-	} else if result.RowsAffected != 1 {
-		return latestPlanObservation{}, ErrNativePlanConflict
-	}
-	return latest, nil
+	return lockLatestPlanObservation(
+		tx, itemID, "EVM native",
+		"evm_sweep_native_plans", "evm_sweep_balance_observations",
+		"balance_observation_id", ErrNativePlanConflict,
+	)
 }
 
 func persistNativePlan(
@@ -751,19 +762,18 @@ func persistNativePlan(
 	return persisted, insert.RowsAffected == 0, nil
 }
 
-func buildNativePlan(
+// newNativePlanShell is the unquoted plan row every family starts from: the
+// claim's identity and thresholds, the computed outcome and amount, and every
+// fee field an explicit zero. The destination is the session treasury, already
+// canonical for its chain, and EIP155ChainID renders NULL off EIP-155. The
+// retain is a parameter because XRPL folds the account reserve into it.
+func newNativePlanShell(
 	claim nativePlanClaim,
-	network NativePlanningNetwork,
-	fee *nativeFeeEvidence,
-) (models.EVMSweepNativePlan, error) {
-	var estimate *evmoutbound.TransferFeeEstimate
-	if fee != nil {
-		estimate = &fee.estimate
-	}
-	outcome, amount := calculateNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, estimate,
-	)
-	plan := models.EVMSweepNativePlan{
+	outcome models.EVMSweepNativePlanOutcome,
+	amount *big.Int,
+	retain *big.Int,
+) models.EVMSweepNativePlan {
+	return models.EVMSweepNativePlan{
 		ID:             nativePlanID(claim.Item.ItemID, claim.Observation.ID),
 		EVMSweepItemID: claim.Item.ItemID, BalanceObservationID: claim.Observation.ID,
 		BlockchainID: claim.Session.BlockchainID, ChainAssetID: claim.Session.ChainAssetID,
@@ -773,7 +783,7 @@ func buildNativePlan(
 		SweepPolicyDigest:        claim.Session.SweepPolicyDigest,
 		BalanceCeilingAtomic:     exactAtomic(claim.CeilingAtomic),
 		MinimumSweepAmountAtomic: exactAtomic(claim.MinimumAtomic),
-		RetainAmountAtomic:       exactAtomic(claim.RetainAtomic),
+		RetainAmountAtomic:       exactAtomic(retain),
 		FeePolicy:                "none", FeeMode: models.EVMSweepFeeModeNone,
 		FeeObservedBaseFeeAtomic: exactAtomic(big.NewInt(0)),
 		LegacyGasPriceAtomic:     exactAtomic(big.NewInt(0)),
@@ -781,6 +791,21 @@ func buildNativePlan(
 		MaxFeePerGasAtomic:       exactAtomic(big.NewInt(0)),
 		MaximumFeeAtomic:         exactAtomic(big.NewInt(0)), AmountAtomic: exactAtomic(amount),
 	}
+}
+
+func buildNativePlan(
+	claim nativePlanClaim,
+	network NativePlanningNetwork,
+	fee *nativeFeeEvidence,
+) (models.EVMSweepNativePlan, error) {
+	var maximumFee *big.Int
+	if fee != nil {
+		maximumFee = fee.estimate.MaximumFeeAtomic
+	}
+	outcome, amount := calculateNativePlan(
+		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
+	)
+	plan := newNativePlanShell(claim, outcome, amount, claim.RetainAtomic)
 	if fee == nil {
 		return plan, nil
 	}
@@ -805,18 +830,23 @@ func buildNativePlan(
 	return plan, nil
 }
 
+// calculateNativePlan is the conservation rule every native family shares and
+// the schema CHECKs: ceiling = retain + maximum_fee + amount. A nil maximumFee
+// is a plan with no fee term (no quote yet, or a chain whose treasury pays).
+// The threshold is strictly greater-than: an amount equal to the minimum is
+// below threshold, not a transfer.
 func calculateNativePlan(
 	ceiling *big.Int,
 	minimum *big.Int,
 	retain *big.Int,
-	fee *evmoutbound.TransferFeeEstimate,
+	maximumFee *big.Int,
 ) (models.EVMSweepNativePlanOutcome, *big.Int) {
 	if ceiling.Sign() == 0 {
 		return models.EVMSweepNativePlanOutcomeZeroBalance, new(big.Int)
 	}
 	available := new(big.Int).Sub(new(big.Int).Set(ceiling), retain)
-	if fee != nil {
-		available.Sub(available, fee.MaximumFeeAtomic)
+	if maximumFee != nil {
+		available.Sub(available, maximumFee)
 	}
 	if available.Sign() <= 0 || available.Cmp(minimum) <= 0 {
 		return models.EVMSweepNativePlanOutcomeBelowThreshold, new(big.Int)
@@ -942,8 +972,12 @@ func validNativePlan(
 	default:
 		return false
 	}
+	var maximumFee *big.Int
+	if fee != nil {
+		maximumFee = fee.MaximumFeeAtomic
+	}
 	outcome, amount := calculateNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, fee,
+		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
 	)
 	return plan.Outcome == outcome && plan.AmountAtomic.Cmp(exactAtomic(amount)) == 0
 }

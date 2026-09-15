@@ -65,10 +65,10 @@ func NewSolanaPlanningNetwork(
 
 // PlanSolanaNativeLeg fixes an immutable SOL consolidation plan for one observed
 // item. prepareNativePlan and persistNativePlan are shared with EVM and Tron;
-// the fee is a flat lamport cap, and calculateNativePlan is NOT reused: it
-// computes amount = ceiling - retain - fee, but here the treasury pays the fee,
-// so amount = ceiling - retain. ck_evm_sweep_native_plans_outcome encodes that,
-// and the shared arithmetic would strand maximum_fee in every address forever.
+// the fee is a flat lamport cap, and calculateNativePlan runs with NO fee term:
+// the treasury pays the fee, so amount = ceiling - retain, not
+// ceiling - retain - fee. ck_evm_sweep_native_plans_outcome encodes that, and
+// subtracting the fee would strand maximum_fee in every address forever.
 func (s *Store) PlanSolanaNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -153,32 +153,11 @@ func buildSolanaNativePlan(
 	network SolanaPlanningNetwork,
 	fee *referenceNativeFeeEvidence,
 ) models.EVMSweepNativePlan {
-	outcome, amount := calculateSolanaNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic,
+	// No fee term: the treasury pays, so the source keeps ceiling - retain.
+	outcome, amount := calculateNativePlan(
+		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, nil,
 	)
-	plan := models.EVMSweepNativePlan{
-		ID:             nativePlanID(claim.Item.ItemID, claim.Observation.ID),
-		EVMSweepItemID: claim.Item.ItemID, BalanceObservationID: claim.Observation.ID,
-		BlockchainID: claim.Session.BlockchainID, ChainAssetID: claim.Session.ChainAssetID,
-		Outcome:       outcome,
-		SourceAddress: claim.Item.SourceAddress,
-		// Canonical since the session was opened.
-		DestinationAddress: claim.Session.TreasuryAddress,
-		// Zero off EIP-155; storedReplayFence renders it NULL.
-		EIP155ChainID:            storedReplayFence(claim.Item.ChainID),
-		SweepPolicyDigest:        claim.Session.SweepPolicyDigest,
-		BalanceCeilingAtomic:     exactAtomic(claim.CeilingAtomic),
-		MinimumSweepAmountAtomic: exactAtomic(claim.MinimumAtomic),
-		RetainAmountAtomic:       exactAtomic(claim.RetainAtomic),
-		FeePolicy:                "none",
-		FeeMode:                  models.EVMSweepFeeModeNone,
-		FeeObservedBaseFeeAtomic: exactAtomic(big.NewInt(0)),
-		LegacyGasPriceAtomic:     exactAtomic(big.NewInt(0)),
-		MaxPriorityFeeAtomic:     exactAtomic(big.NewInt(0)),
-		MaxFeePerGasAtomic:       exactAtomic(big.NewInt(0)),
-		MaximumFeeAtomic:         exactAtomic(big.NewInt(0)),
-		AmountAtomic:             exactAtomic(amount),
-	}
+	plan := newNativePlanShell(claim, outcome, amount, claim.RetainAtomic)
 	if fee == nil {
 		return plan
 	}
@@ -196,23 +175,6 @@ func buildSolanaNativePlan(
 	return plan
 }
 
-// calculateSolanaNativePlan is the conservation rule for a chain whose fee payer
-// is not the signer: amount = ceiling - retain, with no fee term.
-func calculateSolanaNativePlan(
-	ceiling *big.Int,
-	minimum *big.Int,
-	retain *big.Int,
-) (models.EVMSweepNativePlanOutcome, *big.Int) {
-	if ceiling.Sign() == 0 {
-		return models.EVMSweepNativePlanOutcomeZeroBalance, new(big.Int)
-	}
-	available := new(big.Int).Sub(new(big.Int).Set(ceiling), retain)
-	if available.Sign() <= 0 || available.Cmp(minimum) <= 0 {
-		return models.EVMSweepNativePlanOutcomeBelowThreshold, new(big.Int)
-	}
-	return models.EVMSweepNativePlanOutcomeTransfer, available
-}
-
 // validSolanaNativePlan cross-checks a persisted plan against the claim it was
 // built from, so a replay cannot accept a plan built for different evidence.
 func validSolanaNativePlan(
@@ -223,8 +185,8 @@ func validSolanaNativePlan(
 	if !sameNativePlanIdentity(plan, claim, claim.RetainAtomic) {
 		return false
 	}
-	wantOutcome, wantAmount := calculateSolanaNativePlan(
-		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic,
+	wantOutcome, wantAmount := calculateNativePlan(
+		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, nil,
 	)
 	if plan.Outcome != wantOutcome ||
 		plan.AmountAtomic.Cmp(exactAtomic(wantAmount)) != 0 {

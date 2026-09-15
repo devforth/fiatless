@@ -163,41 +163,7 @@ func (s *Store) PlanERC20Legs(
 			return models.EVMSweepERC20Plan{}, nil, false, ErrERC20PlanConflict
 		}
 		if existing.plan.Outcome == models.EVMSweepERC20PlanOutcomeTransfer {
-			observedChainID, err := network.node.ChainID(ctx)
-			if err != nil {
-				return models.EVMSweepERC20Plan{}, nil, false, &ERC20PlanningRPCError{cause: err}
-			}
-			if observedChainID == nil || !observedChainID.IsInt64() ||
-				observedChainID.Int64() != network.chainID {
-				return models.EVMSweepERC20Plan{}, nil, false, ErrERC20PlanNode
-			}
-			canonicalHash := common.HexToHash(claim.Observation.BlockHash)
-			if err := requireCodeFreeSweepAccounts(
-				ctx, network.node, canonicalHash,
-				common.HexToAddress(existing.plan.SourceAddress),
-				common.HexToAddress(existing.plan.TreasuryAddress),
-			); err != nil {
-				if errors.Is(err, ErrUnsupportedSweepAccount) {
-					return models.EVMSweepERC20Plan{}, nil, false, err
-				}
-				return models.EVMSweepERC20Plan{}, nil, false, &ERC20PlanningRPCError{cause: err}
-			}
-			transferData, err := erc20TransferCalldata(
-				common.HexToAddress(existing.plan.TreasuryAddress),
-				existing.plan.TokenAmountAtomic.Coefficient(),
-			)
-			if err != nil {
-				return models.EVMSweepERC20Plan{}, nil, false, err
-			}
-			callOutput, err := network.node.CallAtCanonicalHash(ctx, ethereum.CallMsg{
-				From:  common.HexToAddress(existing.plan.SourceAddress),
-				To:    addressPointer(common.HexToAddress(existing.plan.TokenContractAddress)),
-				Value: new(big.Int), Data: transferData,
-			}, canonicalHash)
-			if err != nil {
-				return models.EVMSweepERC20Plan{}, nil, false, &ERC20PlanningRPCError{cause: err}
-			}
-			if err := requireCanonicalERC20True(callOutput); err != nil {
+			if err := probeERC20Replay(ctx, network, claim, *existing); err != nil {
 				return models.EVMSweepERC20Plan{}, nil, false, err
 			}
 		}
@@ -311,6 +277,52 @@ func (s *Store) PlanERC20Legs(
 		return models.EVMSweepERC20Plan{}, nil, false, err
 	}
 	return planned.plan, cloneERC20PlanLegs(planned.legs), replayed, nil
+}
+
+// probeERC20Replay re-reads the chain id, re-proves both accounts are
+// code-free and re-simulates the token transfer at the observation's
+// canonical block before a persisted transfer plan is replayed.
+func probeERC20Replay(
+	ctx context.Context,
+	network ERC20PlanningNetwork,
+	claim erc20PlanClaim,
+	existing erc20PlanEvidence,
+) error {
+	observedChainID, err := network.node.ChainID(ctx)
+	if err != nil {
+		return &ERC20PlanningRPCError{cause: err}
+	}
+	if observedChainID == nil || !observedChainID.IsInt64() ||
+		observedChainID.Int64() != network.chainID {
+		return ErrERC20PlanNode
+	}
+	canonicalHash := common.HexToHash(claim.Observation.BlockHash)
+	if err := requireCodeFreeSweepAccounts(
+		ctx, network.node, canonicalHash,
+		common.HexToAddress(existing.plan.SourceAddress),
+		common.HexToAddress(existing.plan.TreasuryAddress),
+	); err != nil {
+		if errors.Is(err, ErrUnsupportedSweepAccount) {
+			return err
+		}
+		return &ERC20PlanningRPCError{cause: err}
+	}
+	transferData, err := erc20TransferCalldata(
+		common.HexToAddress(existing.plan.TreasuryAddress),
+		existing.plan.TokenAmountAtomic.Coefficient(),
+	)
+	if err != nil {
+		return err
+	}
+	callOutput, err := network.node.CallAtCanonicalHash(ctx, ethereum.CallMsg{
+		From:  common.HexToAddress(existing.plan.SourceAddress),
+		To:    addressPointer(common.HexToAddress(existing.plan.TokenContractAddress)),
+		Value: new(big.Int), Data: transferData,
+	}, canonicalHash)
+	if err != nil {
+		return &ERC20PlanningRPCError{cause: err}
+	}
+	return requireCanonicalERC20True(callOutput)
 }
 
 func (s *Store) prepareERC20Plan(
@@ -677,29 +689,11 @@ func lockLatestERC20PlanObservation(
 	tx *gorm.DB,
 	itemID uuid.UUID,
 ) (latestPlanObservation, error) {
-	var latest latestPlanObservation
-	result := tx.Raw(`
-		SELECT plan.plan_generation, observation.id AS observation_id,
-		       observation.block_id, observation.block_position,
-		       observation.checkpoint_version
-		  FROM evm_sweep_erc20_plans AS plan
-		  JOIN evm_sweep_erc20_balance_observations AS observation
-		    ON observation.id = plan.erc20_balance_observation_id
-		 WHERE plan.evm_sweep_item_id = ?
-		 ORDER BY plan.plan_generation DESC
-		 LIMIT 1
-		 FOR SHARE OF plan, observation
-	`, itemID).Scan(&latest)
-	if result.Error != nil {
-		return latestPlanObservation{},
-			fmt.Errorf("read latest EVM ERC-20 plan observation: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return latestPlanObservation{}, nil
-	} else if result.RowsAffected != 1 {
-		return latestPlanObservation{}, ErrERC20PlanConflict
-	}
-	return latest, nil
+	return lockLatestPlanObservation(
+		tx, itemID, "EVM ERC-20",
+		"evm_sweep_erc20_plans", "evm_sweep_erc20_balance_observations",
+		"erc20_balance_observation_id", ErrERC20PlanConflict,
+	)
 }
 
 func buildERC20PlanWithoutFees(claim erc20PlanClaim) (erc20PlanEvidence, error) {

@@ -3,6 +3,7 @@ package evmsweep
 import (
 	"bytes"
 	"math/big"
+	"reflect"
 	"testing"
 
 	"fiatless/internal/models"
@@ -83,5 +84,23 @@ func TestERC20PlanIDsAreDeterministicAndKindSeparated(t *testing.T) {
 	if topUp == uuid.Nil || token == uuid.Nil || topUp == token ||
 		topUp != erc20PlanLegID(planID, models.EVMSweepERC20PlanLegKindGasTopUp) {
 		t.Fatalf("deterministic leg IDs = %s/%s", topUp, token)
+	}
+}
+
+// sameERC20PlanEvidence compares 21 of the 23 plan columns; FeeQuoteStartedAt
+// and PlannedAt are database-stamped and compared by samePlanningEvidenceTimes
+// on the replay path. A new column must be added to the predicate or excluded
+// on purpose here, or a replay silently ignores it.
+func TestSameERC20PlanEvidenceCoversEveryColumn(t *testing.T) {
+	if fields := reflect.TypeOf(models.EVMSweepERC20Plan{}).NumField(); fields != 23 {
+		t.Fatalf("EVMSweepERC20Plan has %d fields; sameERC20PlanEvidence covers 21 + 2 excluded", fields)
+	}
+}
+
+// sameERC20PlanLeg compares every one of the 21 leg columns. A new column must
+// be added to the predicate or excluded on purpose here.
+func TestSameERC20PlanLegCoversEveryColumn(t *testing.T) {
+	if fields := reflect.TypeOf(models.EVMSweepERC20PlanLeg{}).NumField(); fields != 21 {
+		t.Fatalf("EVMSweepERC20PlanLeg has %d fields; sameERC20PlanLeg covers 21", fields)
 	}
 }

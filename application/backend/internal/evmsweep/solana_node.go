@@ -57,27 +57,14 @@ type SolanaSweepRPC interface {
 	BlockHeight(ctx context.Context) (uint64, error)
 }
 
-// solanaSweepClient is the slice of solana-go this adapter calls directly;
-// *solanarpc.Client satisfies it.
-type solanaSweepClient interface {
-	GetGenesisHash(ctx context.Context) (solana.Hash, error)
-	GetBalance(
-		ctx context.Context, account solana.PublicKey, commitment solanarpc.CommitmentType,
-	) (*solanarpc.GetBalanceResult, error)
-	GetTokenAccountBalance(
-		ctx context.Context, account solana.PublicKey, commitment solanarpc.CommitmentType,
-	) (*solanarpc.GetTokenAccountBalanceResult, error)
-}
-
-var _ solanaSweepClient = (*solanarpc.Client)(nil)
-
-// SolanaSweepNode adapts the cluster RPC to SolanaSweepRPC. Window, height and
+// SolanaSweepNode adapts the cluster RPC to SolanaSweepRPC. The genesis hash
+// and balance reads go to the solana-go client directly; window, height and
 // token-account inspection delegate to solanaoutbound.NodeRPC, which already
 // refuses a Token-2022, wrong-mint, wrong-owner, uninitialised or frozen
-// account. It is a field rather than embedded so Send does not leak onto this
-// type.
+// account. Both are fields rather than embedded so Send does not leak onto
+// this type.
 type SolanaSweepNode struct {
-	client     solanaSweepClient
+	client     *solanarpc.Client
 	outbound   *solanaoutbound.NodeRPC
 	commitment solanarpc.CommitmentType
 }
@@ -86,11 +73,11 @@ type SolanaSweepNode struct {
 // finalized, matching the withdrawal lane: a balance read at confirmed can
 // describe a slot the cluster later drops.
 func NewSolanaSweepNode(
-	client solanaSweepClient,
+	client *solanarpc.Client,
 	outbound *solanaoutbound.NodeRPC,
 	commitment solanarpc.CommitmentType,
 ) (*SolanaSweepNode, error) {
-	if nilInterface(client) || outbound == nil {
+	if client == nil || outbound == nil {
 		return nil, errors.New("Solana sweep node requires a cluster client")
 	}
 	if commitment == "" {

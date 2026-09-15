@@ -34,7 +34,9 @@ func (s *stubTronBroadcaster) BroadcastRaw(
 const tronNodeTestReference = "0x2b6653dc"
 
 // validationOnlyStores returns stores whose handles are non-nil and MUST NOT be
-// used for a query.
+// used for a query. The execution store carries an empty Tron keyring so the
+// Tron worker's resolver guard admits it; a Solana or XRPL test swaps in its
+// own resolver.
 //
 // The tests below exercise constructor argument validation, which happens before
 // any statement runs, so a real database would add a container to a package that
@@ -42,7 +44,8 @@ const tronNodeTestReference = "0x2b6653dc"
 // actually reads or writes belongs in internal/repositories, against Postgres.
 func validationOnlyStores(t *testing.T) (*Store, *ExecutionStore) {
 	t.Helper()
-	return &Store{db: &gorm.DB{}}, &ExecutionStore{db: &gorm.DB{}}
+	return &Store{db: &gorm.DB{}},
+		&ExecutionStore{db: &gorm.DB{}, tronResolver: tronSweepKeyring{}}
 }
 
 func tronWorkerFixture(t *testing.T) (*TronSweepWorker, *stubTronBroadcaster) {
@@ -183,6 +186,44 @@ func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
 		 WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != 0 {
 		t.Fatalf("the refused lease still produced %d signed intents", got)
+	}
+}
+
+// TestTronSweepWorkerRefusesAStoreWithoutATronResolver mirrors the Solana and
+// XRPL guards: an execution store built for another family would take Tron
+// leases and refuse every signature, a lane that consolidates nothing.
+func TestTronSweepWorkerRefusesAStoreWithoutATronResolver(t *testing.T) {
+	store, executions := validationOnlyStores(t)
+	foreign := &ExecutionStore{db: executions.db}
+	blockchainID := uuid.New()
+	node := stubTronNode{reference: tronNodeTestReference}
+	observation, err := NewTronObservationNetwork(
+		blockchainID, tronNodeTestReference, "tron-sweep-grpc", node,
+	)
+	if err != nil {
+		t.Fatalf("build an observation network: %v", err)
+	}
+	planning, err := NewTronPlanningNetwork(
+		blockchainID, tronNodeTestReference, "tron-sweep-grpc", node,
+		TronFeePolicyDigest(),
+	)
+	if err != nil {
+		t.Fatalf("build a planning network: %v", err)
+	}
+	config := TronSweepWorkerConfig{
+		Owner: "tron-sweep-test", LeaseDuration: 2 * time.Minute,
+		PlanningPageSize: 100, NodeTimeout: 20 * time.Second,
+		BroadcastTimeout: 45 * time.Second,
+	}
+	if _, err := NewTronSweepWorker(
+		store, foreign, observation, planning, &stubTronBroadcaster{}, config,
+	); !errors.Is(err, ErrInvalidSweepWorker) {
+		t.Fatalf("a store with no Tron resolver was accepted: %v", err)
+	}
+	if _, err := NewTronSweepWorker(
+		store, executions, observation, planning, &stubTronBroadcaster{}, config,
+	); err != nil {
+		t.Fatalf("the same composition with a Tron resolver was refused: %v", err)
 	}
 }
 

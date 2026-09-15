@@ -2,6 +2,7 @@ package evmsweep
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"fiatless/internal/dbclock"
@@ -24,6 +25,42 @@ type latestPlanObservation struct {
 	BlockID           uuid.UUID `gorm:"column:block_id"`
 	BlockPosition     int64     `gorm:"column:block_position"`
 	CheckpointVersion int64     `gorm:"column:checkpoint_version"`
+}
+
+// lockLatestPlanObservation share-locks an item's newest plan row and the
+// observation it was built from, so a concurrent planner cannot advance the
+// generation underneath the caller. planTable, obsTable and obsCol are the
+// family's own identifiers (constants, never input); family labels the error.
+// No row is not an error: the item has never been planned.
+func lockLatestPlanObservation(
+	tx *gorm.DB,
+	itemID uuid.UUID,
+	family, planTable, obsTable, obsCol string,
+	conflictErr error,
+) (latestPlanObservation, error) {
+	var latest latestPlanObservation
+	result := tx.Raw(fmt.Sprintf(`
+		SELECT plan.plan_generation, observation.id AS observation_id,
+		       observation.block_id, observation.block_position,
+		       observation.checkpoint_version
+		  FROM %s AS plan
+		  JOIN %s AS observation
+		    ON observation.id = plan.%s
+		 WHERE plan.evm_sweep_item_id = ?
+		 ORDER BY plan.plan_generation DESC
+		 LIMIT 1
+		 FOR SHARE OF plan, observation
+	`, planTable, obsTable, obsCol), itemID).Scan(&latest)
+	if result.Error != nil {
+		return latestPlanObservation{},
+			fmt.Errorf("read latest %s plan observation: %w", family, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return latestPlanObservation{}, nil
+	} else if result.RowsAffected != 1 {
+		return latestPlanObservation{}, conflictErr
+	}
+	return latest, nil
 }
 
 func nextPlanGenerationForObservation(

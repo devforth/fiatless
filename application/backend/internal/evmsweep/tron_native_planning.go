@@ -64,7 +64,7 @@ func NewTronPlanningNetwork(
 // PlanTronNativeLeg fixes an immutable TRX sweep plan for one observed item.
 // The durable body is planReferenceNativeLeg, shared with Solana and XRPL; the
 // conservation arithmetic (ceiling = retain + maximum_fee + amount, which the
-// schema CHECKs) is calculateTronNativePlan, and only the fee quote differs.
+// schema CHECKs) is calculateNativePlan, and only the fee quote differs.
 func (s *Store) PlanTronNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -152,32 +152,10 @@ func buildTronNativePlan(
 	if fee != nil {
 		maximumFee = big.NewInt(fee.maximumFeeAtomic)
 	}
-	outcome, amount := calculateTronNativePlan(
+	outcome, amount := calculateNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
 	)
-	plan := models.EVMSweepNativePlan{
-		ID:             nativePlanID(claim.Item.ItemID, claim.Observation.ID),
-		EVMSweepItemID: claim.Item.ItemID, BalanceObservationID: claim.Observation.ID,
-		BlockchainID: claim.Session.BlockchainID, ChainAssetID: claim.Session.ChainAssetID,
-		Outcome:       outcome,
-		SourceAddress: claim.Item.SourceAddress,
-		// Canonical since the session was opened.
-		DestinationAddress: claim.Session.TreasuryAddress,
-		// Zero off EIP-155; storedReplayFence renders it NULL.
-		EIP155ChainID:            storedReplayFence(claim.Item.ChainID),
-		SweepPolicyDigest:        claim.Session.SweepPolicyDigest,
-		BalanceCeilingAtomic:     exactAtomic(claim.CeilingAtomic),
-		MinimumSweepAmountAtomic: exactAtomic(claim.MinimumAtomic),
-		RetainAmountAtomic:       exactAtomic(claim.RetainAtomic),
-		FeePolicy:                "none",
-		FeeMode:                  models.EVMSweepFeeModeNone,
-		FeeObservedBaseFeeAtomic: exactAtomic(big.NewInt(0)),
-		LegacyGasPriceAtomic:     exactAtomic(big.NewInt(0)),
-		MaxPriorityFeeAtomic:     exactAtomic(big.NewInt(0)),
-		MaxFeePerGasAtomic:       exactAtomic(big.NewInt(0)),
-		MaximumFeeAtomic:         exactAtomic(big.NewInt(0)),
-		AmountAtomic:             exactAtomic(amount),
-	}
+	plan := newNativePlanShell(claim, outcome, amount, claim.RetainAtomic)
 	if fee == nil {
 		return plan, nil
 	}
@@ -195,28 +173,6 @@ func buildTronNativePlan(
 	// gas_limit stays 0: the tron_resource fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan, nil
-}
-
-// calculateTronNativePlan is calculateNativePlan with a plain fee amount: the
-// EVM version takes an *evmoutbound.TransferFeeEstimate a Tron plan cannot
-// construct. The conservation identity is the one the schema enforces.
-func calculateTronNativePlan(
-	ceiling *big.Int,
-	minimum *big.Int,
-	retain *big.Int,
-	maximumFee *big.Int,
-) (models.EVMSweepNativePlanOutcome, *big.Int) {
-	if ceiling.Sign() == 0 {
-		return models.EVMSweepNativePlanOutcomeZeroBalance, new(big.Int)
-	}
-	available := new(big.Int).Sub(new(big.Int).Set(ceiling), retain)
-	if maximumFee != nil {
-		available.Sub(available, maximumFee)
-	}
-	if available.Sign() <= 0 || available.Cmp(minimum) <= 0 {
-		return models.EVMSweepNativePlanOutcomeBelowThreshold, new(big.Int)
-	}
-	return models.EVMSweepNativePlanOutcomeTransfer, available
 }
 
 // validTronNativePlan cross-checks a persisted plan against the claim it was

@@ -7,76 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 )
-
-// TestTronAndEVMPlanArithmeticCannotDiverge is the reason
-// calculateTronNativePlan exists as a near-copy rather than as a rewrite.
-//
-// Both functions produce the amount that satisfies the conservation identity the
-// schema enforces: ceiling = retain + maximum_fee + amount. The EVM one takes an
-// *evmoutbound.TransferFeeEstimate, which a Tron plan cannot construct, so a
-// second function was unavoidable — and a second implementation of money
-// arithmetic is exactly where a silent drift lives.
-//
-// This test pins them together on the same inputs, including the boundary that is
-// easiest to get wrong: the threshold comparison is strictly greater-than, so an
-// available amount exactly equal to the minimum is BELOW threshold, not a
-// transfer.
-func TestTronAndEVMPlanArithmeticCannotDiverge(t *testing.T) {
-	for name, testCase := range map[string]struct {
-		ceiling, minimum, retain, fee int64
-	}{
-		"comfortable transfer":       {ceiling: 1_000_000, minimum: 10_000, retain: 5_000, fee: 320_000},
-		"exactly at the threshold":   {ceiling: 335_001, minimum: 10_000, retain: 5_000, fee: 320_000},
-		"one above the threshold":    {ceiling: 335_002, minimum: 10_000, retain: 5_000, fee: 320_000},
-		"fee consumes everything":    {ceiling: 320_000, minimum: 1, retain: 0, fee: 320_000},
-		"fee exceeds the balance":    {ceiling: 100, minimum: 1, retain: 0, fee: 320_000},
-		"zero balance":               {ceiling: 0, minimum: 1, retain: 0, fee: 320_000},
-		"retain consumes everything": {ceiling: 5_000, minimum: 1, retain: 5_000, fee: 0},
-	} {
-		ceiling := big.NewInt(testCase.ceiling)
-		minimum := big.NewInt(testCase.minimum)
-		retain := big.NewInt(testCase.retain)
-		fee := big.NewInt(testCase.fee)
-
-		tronOutcome, tronAmount := calculateTronNativePlan(ceiling, minimum, retain, fee)
-		evmOutcome, evmAmount := calculateNativePlan(
-			ceiling, minimum, retain,
-			&evmoutbound.TransferFeeEstimate{MaximumFeeAtomic: fee},
-		)
-		if tronOutcome != evmOutcome {
-			t.Fatalf("%s: outcomes diverged — tron %q, evm %q",
-				name, tronOutcome, evmOutcome)
-		}
-		if tronAmount.Cmp(evmAmount) != 0 {
-			t.Fatalf("%s: amounts diverged — tron %s, evm %s", name, tronAmount, evmAmount)
-		}
-		// And where a transfer is planned, the conservation identity must hold
-		// exactly. The schema CHECKs this too; recomputing here means a drift is
-		// caught in a unit test rather than as a failing INSERT.
-		if tronOutcome == models.EVMSweepNativePlanOutcomeTransfer {
-			spent := new(big.Int).Add(retain, fee)
-			spent.Add(spent, tronAmount)
-			if spent.Cmp(ceiling) != 0 {
-				t.Fatalf("%s: retain+fee+amount = %s, want ceiling %s",
-					name, spent, ceiling)
-			}
-		}
-	}
-
-	// The no-fee path must also agree.
-	ceiling, minimum, retain := big.NewInt(1_000), big.NewInt(10), big.NewInt(100)
-	tronOutcome, tronAmount := calculateTronNativePlan(ceiling, minimum, retain, nil)
-	evmOutcome, evmAmount := calculateNativePlan(ceiling, minimum, retain, nil)
-	if tronOutcome != evmOutcome || tronAmount.Cmp(evmAmount) != 0 {
-		t.Fatalf("the no-fee paths diverged: tron %q/%s, evm %q/%s",
-			tronOutcome, tronAmount, evmOutcome, evmAmount)
-	}
-}
 
 // TestTronPlanZeroesEveryEVMFeeField pins the shape migration 34's
 // `tron_resource` arm demands.

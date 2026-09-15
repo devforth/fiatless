@@ -219,34 +219,12 @@ func buildXRPLNativePlan(
 	}
 	// Same conservation rule as the other signer-pays families:
 	// amount = ceiling - retain - fee, with the reserve-inclusive retain.
-	outcome, amount := calculateTronNativePlan(
+	outcome, amount := calculateNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainWithReserve, maximumFee,
 	)
-	plan := models.EVMSweepNativePlan{
-		ID:             nativePlanID(claim.Item.ItemID, claim.Observation.ID),
-		EVMSweepItemID: claim.Item.ItemID, BalanceObservationID: claim.Observation.ID,
-		BlockchainID: claim.Session.BlockchainID, ChainAssetID: claim.Session.ChainAssetID,
-		Outcome:       outcome,
-		SourceAddress: claim.Item.SourceAddress,
-		// Already canonical: QueueSession writes the treasury through the profile.
-		DestinationAddress: claim.Session.TreasuryAddress,
-		// Zero off EIP-155: stored as NULL, which the pairing trigger requires.
-		EIP155ChainID:     storedReplayFence(claim.Item.ChainID),
-		SweepPolicyDigest: claim.Session.SweepPolicyDigest,
-		// The reserve is inside the retain, not in a column of its own, so the
-		// money CHECK the database runs is the reserve rule.
-		BalanceCeilingAtomic:     exactAtomic(claim.CeilingAtomic),
-		MinimumSweepAmountAtomic: exactAtomic(claim.MinimumAtomic),
-		RetainAmountAtomic:       exactAtomic(claim.RetainWithReserve),
-		FeePolicy:                "none",
-		FeeMode:                  models.EVMSweepFeeModeNone,
-		FeeObservedBaseFeeAtomic: exactAtomic(big.NewInt(0)),
-		LegacyGasPriceAtomic:     exactAtomic(big.NewInt(0)),
-		MaxPriorityFeeAtomic:     exactAtomic(big.NewInt(0)),
-		MaxFeePerGasAtomic:       exactAtomic(big.NewInt(0)),
-		MaximumFeeAtomic:         exactAtomic(big.NewInt(0)),
-		AmountAtomic:             exactAtomic(amount),
-	}
+	// The reserve is inside the retain, not in a column of its own, so the
+	// money CHECK the database runs is the reserve rule.
+	plan := newNativePlanShell(claim.nativePlanClaim, outcome, amount, claim.RetainWithReserve)
 	if fee == nil {
 		return plan
 	}
@@ -284,7 +262,7 @@ func validXRPLNativePlan(
 	if plan.Outcome == models.EVMSweepNativePlanOutcomeTransfer {
 		maximumFee = plan.MaximumFeeAtomic.Coefficient()
 	}
-	wantOutcome, wantAmount := calculateTronNativePlan(
+	wantOutcome, wantAmount := calculateNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainWithReserve, maximumFee,
 	)
 	if plan.Outcome != wantOutcome ||
