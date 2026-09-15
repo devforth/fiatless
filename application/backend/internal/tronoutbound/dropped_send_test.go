@@ -169,6 +169,13 @@ func TestADroppedTronSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 			t.Fatalf("withdrawal = %q, want left for settlement",
 				fixture.text(t, withdrawalState, fixture.withdrawalID))
 		}
+		// And the schema agrees on its own: the hash is on the chain.
+		err := fixture.db.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued', next_attempt_at = clock_timestamp(),
+			       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'broadcast'`, fixture.withdrawalID).Error
+		assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
 		// Settlement's, exactly as for any accepted send.
 		if err := fixture.store.SettleNext(context.Background(), "settler-1"); err != nil {
 			t.Fatalf("settle: %v", err)
@@ -181,24 +188,28 @@ func TestADroppedTronSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	})
 }
 
-// TestADroppedTronSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue.
+// TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead.
 //
-// The proof is the same, but the ending the lane would choose — back to
-// `queued` for a fresh signing — is one the schema refuses: migration 8's
-// lifecycle trigger admits broadcast -> queued only when
-// xrpl_signed_send_is_provably_absent holds, and a Tron withdrawal has no XRPL
-// intent. So the recovery loop must not offer the transition (it would be
-// refused on every cycle) and the row stays parked with its holds. This test
-// is the pin for the migration that widens that arm with the Tron proof: when
-// it lands, the refusal below disappears and this test must be rewritten to
-// expect `queued` with the holds released.
-func TestADroppedTronSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue(t *testing.T) {
+// The proof is the same one that frees a `signing` row, and the ending is the
+// one a signing row gets: back to `queued` for a fresh signing, holds
+// released. Until version 31 the lifecycle trigger admitted broadcast -> queued
+// only through the XRPL proof, so the lane parked the row with its holds and
+// the customer waited on an operator. Since version 31 the schema admits it
+// through tron_signed_send_is_provably_absent, and that proof reads the CHAIN's
+// clock, not the wall clock: the newest canonical block the scanner committed
+// must be past the expiration. Absence is evidence only about blocks that were
+// read, and a scanner that is merely behind is silent for the same reason an
+// unincluded transaction is.
+func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAccepted(t, 2*time.Second)
-	fixture.waitForExpiry(t, prepared.Expiration)
 
+	// The wall clock is past the expiration; the scanner has not read a block
+	// past it. The lane does not offer the requeue, and the schema would refuse
+	// it if something else did.
+	fixture.waitForClock(t, prepared.Expiration)
 	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
-		t.Fatalf("recovery of a parked broadcast row: %v", err)
+		t.Fatalf("recovery behind the scanner: %v", err)
 	}
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawals WHERE id = ? AND status = 'broadcast'
@@ -214,10 +225,73 @@ func TestADroppedTronSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue(
 		   SET status = 'queued', next_attempt_at = clock_timestamp(),
 		       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'broadcast'`, fixture.withdrawalID).Error
-	if err == nil {
-		t.Fatal("the schema admitted broadcast -> queued for a Tron withdrawal; rewrite this test to expect a requeue")
-	}
 	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
+
+	// A block stamped exactly AT the expiration is not past it: the next block
+	// may still carry the transaction, so the bound is strict.
+	fixture.ingestBlockAt(t, prepared.Expiration)
+	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
+		t.Fatalf("recovery at the expiration boundary: %v", err)
+	}
+	if got := fixture.activeHolds(t); got != 2 {
+		t.Fatalf("active holds = %d at the boundary, want both kept", got)
+	}
+	err = fixture.db.Exec(`
+		UPDATE withdrawals
+		   SET status = 'queued', next_attempt_at = clock_timestamp(),
+		       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'broadcast'`, fixture.withdrawalID).Error
+	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
+
+	// The scanner commits a block past the expiration without the hash.
+	fixture.ingestPastExpiry(t)
+	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
+		t.Fatalf("recover a dropped send once its absence was provable: %v", err)
+	}
+	if got, want := fixture.text(t, withdrawalState, fixture.withdrawalID),
+		"queued - expired_without_inclusion attempts=1 fence=1 lease=none ready"; got != want {
+		t.Fatalf("withdrawal after recovery = %q, want %q", got, want)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'released'
+		   AND release_reason_code = 'expired_without_inclusion'`, fixture.withdrawalID); got != 2 {
+		t.Fatalf("released holds = %d, want both as expired_without_inclusion", got)
+	}
+	if got := fixture.activeHolds(t); got != 0 {
+		t.Fatalf("active holds = %d after the requeue, want none", got)
+	}
+}
+
+// TestATronSendReorgedOutAfterItsWindowClosedIsRequeued.
+//
+// A reverted chain transaction is one a reorg dropped. With the window closed
+// it can never be included again, so it is not "on the chain" for the proof,
+// in the lane and in the schema alike.
+func TestATronSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+	prepared := fixture.signAccepted(t, 2*time.Second)
+	fixture.observeInclusion(t, prepared.TxHash, 420_000)
+	mustExec(t, fixture.db, `
+		UPDATE chain_transactions
+		   SET state = 'reverted', reverted_at = clock_timestamp(),
+		       inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
+		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+		       progress_percent = 0, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND tx_hash = ?`, fixture.blockchainID, prepared.TxHash)
+	fixture.waitForExpiry(t, prepared.Expiration)
+
+	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
+		t.Fatalf("recover a reorged-out send after its window closed: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM withdrawals WHERE id = ? AND status = 'queued'
+	`, fixture.withdrawalID); got != 1 {
+		t.Fatalf("withdrawal = %q, want queued", fixture.text(t, withdrawalState, fixture.withdrawalID))
+	}
+	if got := fixture.activeHolds(t); got != 0 {
+		t.Fatalf("active holds = %d after the requeue, want none", got)
+	}
 }
 
 // TestAnExhaustedQueuedTronWithdrawalWithDeadIntentsIsClosed.

@@ -140,10 +140,11 @@ func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 // past last_valid_block_height, no canonical transaction carries the hash, and
 // ingestion has read past that height. The third makes the second mean
 // anything; a scanner that is merely behind is silent for the same reason an
-// unincluded transaction is. A `signing` row requeues; any exhausted row
-// fails; a `broadcast` row (accepted send, then dropped) with attempts left
-// stays parked, holds intact, because the lifecycle trigger admits
-// broadcast -> queued only via xrpl_signed_send_is_provably_absent.
+// unincluded transaction is. A `signing` or `broadcast` row requeues; any
+// exhausted row fails. The lifecycle trigger admits broadcast -> queued only
+// through solana_signed_send_is_provably_absent (version 31), which reads the
+// height the Solana source records on the checkpoint's block; the horizon
+// here is measured from the same block, so the two agree.
 func (s *Store) RecoverExpired(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
 	currentHeight uint64, ingested IngestionHorizon, retryDelay time.Duration,
@@ -178,13 +179,16 @@ func (s *Store) RecoverExpired(
 			        WHERE live.withdrawal_id = withdrawal.id
 			          AND live.last_valid_block_height >= ?
 			   )
-			   -- (2) nothing on chain carries any of their hashes.
+			   -- (2) nothing on chain carries any of their hashes. A reverted
+			   -- transaction is one a reorg dropped, and with the window closed
+			   -- it can never be included again.
 			   AND NOT EXISTS (
 			       SELECT 1
 			         FROM signed_transaction_intents AS signed
 			         JOIN chain_transactions AS transaction
 			           ON transaction.blockchain_id = signed.blockchain_id
 			          AND transaction.tx_hash = signed.tx_hash
+			          AND transaction.state <> 'reverted'
 			        WHERE signed.withdrawal_id = withdrawal.id
 			          AND signed.protocol = 'solana'
 			   )
@@ -210,8 +214,10 @@ func (s *Store) RecoverExpired(
 			          AND checkpoint.halted_at IS NULL
 			          AND block.position >= ?
 			   )
-			   -- and an ending the schema admits today; see the note above.
-			   AND (withdrawal.status = 'signing' OR
+			   -- A queued row is left to its own lane unless it has no attempts
+			   -- left: requeueing an already queued row every cycle is a busy
+			   -- loop, not a recovery.
+			   AND (withdrawal.status <> 'queued' OR
 			        withdrawal.attempt_count >= withdrawal.max_attempts)
 			 ORDER BY withdrawal.last_attempt_at
 			 LIMIT 1

@@ -403,8 +403,19 @@ func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransacti
 	return prepared
 }
 
+// recover runs one recovery cycle with the node claiming currentHeight and
+// ingestion having read a block of ingestedHeight at the watermark slot. The
+// height is also recorded on the checkpoint's block, as the Solana source does
+// (chain_blocks.metadata->>'block_height'): the schema's own proof reads it
+// there, and the lane must never offer a requeue the schema refuses.
 func (f *fixture) recover(t *testing.T, currentHeight, ingestedHeight uint64) error {
 	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE chain_blocks
+		   SET metadata = metadata || jsonb_build_object('block_height', ?::bigint)
+		 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
+		              WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1')`,
+		ingestedHeight, f.blockchainID)
 	return f.store.RecoverExpired(context.Background(), "recovery",
 		[]uuid.UUID{f.blockchainID}, currentHeight, f.ingestion(ingestedHeight), time.Second)
 }

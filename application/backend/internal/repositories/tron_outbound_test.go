@@ -534,12 +534,14 @@ func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 	}
 }
 
-// expireTronTransaction moves the signed expiration behind the database clock,
-// which is the only clock the guards consult. The intent row is immutable by
-// trigger (proved above), so the column is aged with the table's user triggers
-// off. The signed bytes still carry the original expiration; every guard reads
-// the column, and the previous version of this helper waited up to 90 s of real
-// time for the same state.
+// expireTronTransaction moves the signed expiration behind the chain clock,
+// which is the only clock the guards consult: since migration 31 the proof
+// reads the newest canonical block's block_time, so the checkpoint's block is
+// stamped with the database clock after the expiration is aged behind it. The
+// intent row is immutable by trigger (proved above), so the column is aged with
+// the table's user triggers off. The signed bytes still carry the original
+// expiration; every guard reads the column, and the previous version of this
+// helper waited up to 90 s of real time for the same state.
 func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 	t.Helper()
 	testutil.WithTriggersDisabled(t, fixture.db, "tron_transaction_intents", func(tx *gorm.DB) {
@@ -549,6 +551,12 @@ func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 			                             clock_timestamp() - interval '1 second')
 			 WHERE withdrawal_id = ?`, fixture.withdrawalID)
 	})
+	testutil.MustExec(t, fixture.db, `
+		UPDATE chain_blocks
+		   SET block_time = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
+		              WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1')`,
+		fixture.blockchainID)
 }
 
 func seedTronLandedTransaction(t *testing.T, fixture tronOutboundFixture, txHash string) {

@@ -144,6 +144,13 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 		if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("recovery failed a withdrawal whose transaction landed: %v", err)
 		}
+		// And the schema agrees on its own: the hash is on the chain.
+		err := f.db.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued', next_attempt_at = clock_timestamp(),
+			       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'broadcast'`, f.withdrawalID).Error
+		assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
 		// Settlement's, exactly as for any accepted send.
 		if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 			t.Fatalf("settle: %v", err)
@@ -154,23 +161,24 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	})
 }
 
-// TestADroppedSolanaSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue.
+// TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead.
 //
-// The proof is the same, but the ending the lane would choose — back to
-// `queued` for a fresh blockhash — is one the schema refuses: migration 8's
-// lifecycle trigger admits broadcast -> queued only when
-// xrpl_signed_send_is_provably_absent holds, and a Solana withdrawal has no
-// XRPL intent. So the recovery loop must not offer the transition (it would be
-// refused on every cycle) and the row stays parked with its holds. This test is
-// the pin for the migration that widens that arm with the Solana proof: when it
-// lands, the refusal below disappears and this test must be rewritten to
-// expect `queued` with the holds released.
-func TestADroppedSolanaSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeue(t *testing.T) {
+// The proof is the same one that frees a `signing` row, and the ending is the
+// one a signing row gets: back to `queued` for a fresh blockhash, holds
+// released. Until version 31 the lifecycle trigger admitted broadcast -> queued
+// only through the XRPL proof, so the lane parked the row with its holds and
+// the customer waited on an operator. Since version 31 the schema admits it
+// through solana_signed_send_is_provably_absent, which reads the same evidence
+// the lane does: the newest canonical block's height against the window, and
+// no chain transaction carrying any of the signed hashes.
+func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T) {
 	f := newFixture(t)
 	f.accepted(t, 100_000, 100_100)
 
-	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
-		t.Fatalf("recovery of a parked broadcast row = %v, want ErrStillLive", err)
+	// One block short of the window: the lane does not offer the requeue, and
+	// the schema would refuse it if something else did.
+	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("recovery one block short of the horizon = %v, want ErrStillLive", err)
 	}
 	if got := f.status(t); got != "broadcast" {
 		t.Fatalf("withdrawal is %s, want parked in broadcast", got)
@@ -178,17 +186,65 @@ func TestADroppedSolanaSendWithAttemptsLeftIsParkedUntilTheSchemaAdmitsTheRequeu
 	if got := f.activeHolds(t); got != "2" {
 		t.Fatalf("active holds = %s, want both kept while the row is parked", got)
 	}
-	// The exact refusal. Everything else about the requeue is what the signing
-	// path writes; only the origin status differs.
 	err := f.db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued', next_attempt_at = clock_timestamp(),
 		       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'broadcast'`, f.withdrawalID).Error
-	if err == nil {
-		t.Fatal("the schema admitted broadcast -> queued for a Solana withdrawal; rewrite this test to expect a requeue")
-	}
 	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
+
+	// Ingestion has read the last block the transaction could have been in.
+	if err := f.recover(t, 100_101, 100_100); err != nil {
+		t.Fatalf("recover a dropped send once its absence was provable: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT status || ' hash=' || COALESCE(tx_hash, '-') || ' error=' || COALESCE(last_error, '-')
+		  FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued hash=- error=blockhash_expired_without_inclusion" {
+		t.Fatalf("withdrawal after recovery = %q, want requeued without a hash", got)
+	}
+	if got := f.scalar(t, `
+		SELECT COALESCE(string_agg(purpose, ',' ORDER BY purpose), '<none>')
+		  FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'released'
+		   AND release_reason_code = 'blockhash_expired_without_inclusion'`, f.withdrawalID); got != "network_fee,principal" {
+		t.Fatalf("released holds = %s, want both", got)
+	}
+	if got := f.activeHolds(t); got != "0" {
+		t.Fatalf("active holds = %s after the requeue, want none", got)
+	}
+}
+
+// TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued.
+//
+// A reverted chain transaction is one a reorg dropped. With the window closed
+// it can never be included again, so counting it as "on chain" parked the
+// withdrawal forever: settlement needs a confirmed transaction, and recovery
+// saw the hash and stood down. The Tron lane has said so since its adoption
+// path; the Solana proof now agrees, in the lane and in the schema.
+func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
+	f := newFixture(t)
+	prepared := f.accepted(t, 100_000, 100_100)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+	// What the reorg walk writes: a reverted row has no inclusion
+	// (ck_chain_transactions_inclusion) and, in count mode, zero confirmations
+	// (ck_chain_transactions_confirmation_state).
+	mustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = 'reverted', reverted_at = clock_timestamp(),
+		       inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
+		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+		       progress_percent = 0, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND tx_hash = ?`, f.blockchainID, prepared.TxHash)
+
+	if err := f.recover(t, 100_101, 100_100); err != nil {
+		t.Fatalf("recover a reorged-out send after its window closed: %v", err)
+	}
+	if got := f.status(t); got != "queued" {
+		t.Fatalf("withdrawal is %s, want queued", got)
+	}
+	if got := f.activeHolds(t); got != "0" {
+		t.Fatalf("active holds = %s after the requeue, want none", got)
+	}
 }
 
 // TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed.

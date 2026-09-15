@@ -144,10 +144,12 @@ type DeadTransaction struct {
 }
 
 // ResolveExpiredTransaction converts an unknown send outcome into a proven
-// non-send. Tron bakes the expiration into the signed bytes, so once it passes
-// no node will include the transaction; with no chain transaction carrying its
-// hash, the holds can be released and the withdrawal re-signed. Both
-// conditions are required, and the caller must not run it ahead of the scanner.
+// non-send. Tron bakes the expiration into the signed bytes, so once the chain
+// clock passes it no block will include the transaction; with no chain
+// transaction carrying its hash, the holds can be released and the withdrawal
+// re-signed. Both conditions are the schema's (tron_signed_send_is_provably_absent),
+// and the clock it reads is the newest canonical block's, so a scanner that has
+// not read past the expiration yet answers ErrStillLive, never a proof.
 func (s *Store) ResolveExpiredTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -226,10 +228,12 @@ func (s *Store) resolveDead(
 		// send. A `broadcast` row is an accepted send the network dropped, which
 		// nothing else looks at again. A `queued` row counts only once its
 		// attempts are spent, since the generic reaper refuses every withdrawal
-		// with a signed intent. The last predicate is the schema's: the
-		// lifecycle trigger admits broadcast -> queued only via
-		// xrpl_signed_send_is_provably_absent, so a dropped send with attempts
-		// left stays parked, holds intact.
+		// with a signed intent. The proof is the schema's own,
+		// tron_signed_send_is_provably_absent: every intent's expiration is
+		// behind the newest canonical block the scanner committed, and no chain
+		// transaction carries any signed hash. The lifecycle trigger runs the
+		// same function for broadcast -> queued, so the lane never offers a
+		// requeue the schema refuses.
 		result := tx.Raw(`
 			SELECT tron_intent.withdrawal_id,
 			       tron_intent.signed_transaction_intent_id AS intent_id,
@@ -243,9 +247,9 @@ func (s *Store) resolveDead(
 			  JOIN withdrawals AS withdrawal
 			    ON withdrawal.id = tron_intent.withdrawal_id
 			 WHERE withdrawal.status IN ('signing', 'broadcast', 'queued')`+selector+`
-			   AND (withdrawal.status = 'signing' OR
+			   AND (withdrawal.status <> 'queued' OR
 			        withdrawal.attempt_count >= withdrawal.max_attempts)
-			   AND tron_intent.expiration <= clock_timestamp()
+			   AND tron_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 			   AND NOT EXISTS (
 			       SELECT 1
 			         FROM outbound_broadcast_attempts AS attempt
@@ -258,22 +262,6 @@ func (s *Store) resolveDead(
 			          -- without the lease check both endings were blocked and
 			          -- the withdrawal was stranded by a corpse.
 			          AND withdrawal.lease_expires_at > clock_timestamp()
-			   )
-			   AND NOT EXISTS (
-			       SELECT 1
-			         FROM chain_transactions AS landed
-			        WHERE landed.blockchain_id = intent.blockchain_id
-			          AND landed.tx_hash = intent.tx_hash
-			          -- A reverted transaction is not on the chain. Counting it
-			          -- as present stranded the withdrawal forever: adoption
-			          -- refuses it too, so nothing could move the row again.
-			          -- Safe here and only here, because this arm already
-			          -- requires the ref-block window to have CLOSED, and an
-			          -- expired Tron transaction can never be re-included even
-			          -- if the reorg that dropped it reverses. Migration 32's
-			          -- insert guard has always agreed; the two now say the
-			          -- same thing.
-			          AND landed.state <> 'reverted'
 			   )
 			 ORDER BY tron_intent.expiration DESC
 			 LIMIT 1

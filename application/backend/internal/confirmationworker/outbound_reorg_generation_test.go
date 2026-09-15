@@ -422,7 +422,7 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 			}); err != nil {
 			t.Fatalf("reject the first Tron attempt: %v", err)
 		}
-		waitForTronExpiration(t, fixture.db, prepared.Expiration)
+		waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
 		if _, err := fixture.store.RecoverNext(context.Background(), "tron-recovery",
 			[]uuid.UUID{fixture.blockchainID}, 0); err != nil {
 			t.Fatalf("recover the expired Tron attempt: %v", err)
@@ -471,10 +471,13 @@ func tronSigningRequest(window time.Duration) tronoutbound.SigningRequest {
 	}
 }
 
-// waitForTronExpiration polls the DATABASE clock rather than Go's. Recovery
-// compares the expiration against clock_timestamp(), and on a container the two
-// clocks are not the same clock.
-func waitForTronExpiration(t *testing.T, db *gorm.DB, expiration time.Time) {
+// waitForTronExpiration polls the DATABASE clock rather than Go's, then stamps
+// the checkpoint's block with it. Since migration 31 the proof reads the CHAIN
+// clock, the newest canonical block's block_time, not clock_timestamp(): a
+// scanner that has not read past the expiration cannot prove absence. On a
+// container the two clocks are not the same clock, so the block is stamped
+// from the database's.
+func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, expiration time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -483,6 +486,14 @@ func waitForTronExpiration(t *testing.T, db *gorm.DB, expiration time.Time) {
 			t.Fatalf("read the database clock: %v", err)
 		}
 		if passed {
+			if err := db.Exec(`
+				UPDATE chain_blocks
+				   SET block_time = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
+				              WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1')`,
+				blockchainID).Error; err != nil {
+				t.Fatalf("stamp the checkpoint's block past the expiration: %v", err)
+			}
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

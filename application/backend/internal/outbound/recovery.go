@@ -60,9 +60,12 @@ func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner strin
 	return nil
 }
 
-// RequeueSigning returns a `signing` withdrawal to the queue on the chain's
-// proof that nothing it signed can pay anyone, recording the reason. The holds
-// are the caller's: which of them the proof covers is chain-specific.
+// RequeueSigning returns a `signing` or `broadcast` withdrawal to the queue on
+// the chain's proof that nothing it signed can pay anyone, recording the
+// reason. The holds are the caller's: which of them the proof covers is
+// chain-specific. For a `broadcast` row the lifecycle trigger demands the
+// family's own absence proof, so a wrong caller is refused at the schema.
+// ck_withdrawals_prebroadcast refuses a queued row that still carries a hash.
 func RequeueSigning(
 	tx *gorm.DB, withdrawalID uuid.UUID, fence int64, retryDelay time.Duration, reason string,
 ) error {
@@ -70,10 +73,11 @@ func RequeueSigning(
 		UPDATE withdrawals
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+		       tx_hash = NULL, broadcast_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       last_error = ?, last_error_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		 WHERE id = ? AND status IN ('signing', 'broadcast') AND lease_fencing_token = ?
 	`, retryDelay.Microseconds(), reason, withdrawalID, fence)
 	if requeued.Error != nil {
 		return fmt.Errorf("requeue the unsent withdrawal: %w", requeued.Error)

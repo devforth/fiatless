@@ -383,9 +383,53 @@ func (f adoptionFixture) observeOutcome(
 		"-"+strconv.FormatInt(feeSun, 10))
 }
 
-// waitForExpiry advances past the signed expiration using the database clock,
-// which is the only clock the guards consult.
+// waitForExpiry moves the world past the signed expiration: the database clock
+// passes it, and the scanner commits a canonical block past it. The proofs read
+// the block; the clock is what makes that block honest.
 func (f adoptionFixture) waitForExpiry(t *testing.T, expiration time.Time) {
+	t.Helper()
+	f.waitForClock(t, expiration)
+	f.ingestPastExpiry(t)
+}
+
+// ingestPastExpiry commits the next position as a canonical block stamped with
+// the database clock and points the checkpoint at it, the way the scanner does.
+func (f adoptionFixture) ingestPastExpiry(t *testing.T) {
+	t.Helper()
+	var now time.Time
+	if err := f.db.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+		t.Fatalf("read the database time: %v", err)
+	}
+	f.ingestBlockAt(t, now)
+}
+
+// ingestBlockAt commits the next position as a canonical block with exactly
+// this block_time and points the checkpoint at it.
+func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
+	t.Helper()
+	position := f.scalar(t, `
+		SELECT next_position FROM chain_sync_checkpoints
+		 WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1'`, f.blockchainID)
+	blockID := uuid.New()
+	blockHash := fmt.Sprintf("tron-block-%d", position)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
+		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("tron-block-%d", position-1), blockTime)
+	mustExec(t, f.db, `
+		UPDATE chain_sync_checkpoints
+		   SET version = version + 1, next_position = ?, last_block_id = ?,
+		       last_block_hash = ?, observed_position = ?, observed_hash = ?,
+		       node_heads_observed_at = now(), last_successful_scan_at = now(),
+		       updated_at = now()
+		 WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1'`,
+		position+1, blockID, blockHash, position, blockHash, f.blockchainID)
+}
+
+// waitForClock waits for the database clock alone to pass the expiration.
+func (f adoptionFixture) waitForClock(t *testing.T, expiration time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
 	for {
