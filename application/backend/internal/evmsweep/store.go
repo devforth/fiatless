@@ -26,13 +26,33 @@ const (
 type Store struct {
 	db       *gorm.DB
 	policies PolicySet
+	// balanceSkipQuietPeriod overrides the default; see the constant.
+	balanceSkipQuietPeriod time.Duration
 }
 
-func NewStore(db *gorm.DB, policies PolicySet) (*Store, error) {
+// StoreOption tunes a Store at construction.
+type StoreOption func(*Store)
+
+// WithBalanceSkipQuietPeriod sets how long a wallet's balance skip keeps it
+// out of planning while the ledger is quiet for it. Tests shorten it; a
+// non-positive value keeps the default.
+func WithBalanceSkipQuietPeriod(period time.Duration) StoreOption {
+	return func(store *Store) {
+		if period > 0 {
+			store.balanceSkipQuietPeriod = period
+		}
+	}
+}
+
+func NewStore(db *gorm.DB, policies PolicySet, options ...StoreOption) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("EVM sweep store requires a database")
 	}
-	return &Store{db: db, policies: policies}, nil
+	store := &Store{db: db, policies: policies, balanceSkipQuietPeriod: balanceSkipQuietPeriod}
+	for _, option := range options {
+		option(store)
+	}
+	return store, nil
 }
 
 // requireOneRow reports the outcome of a guarded single-row write: a driver
@@ -558,6 +578,14 @@ type planningCandidate struct {
 
 // AdvancePlanningPage copies one stable UUID-keyset page into durable items and
 // advances its cursor in the same transaction.
+// balanceSkipQuietPeriod is how long a wallet's balance skip keeps it out of
+// planning when the ledger has not moved for it since. One hour turns one
+// skipped row per wallet per asset per minute into one per hour, and bounds
+// how long a node's wrong zero can hide a funded wallet.
+// ponytail: a skip whose ledger balance was itself zero could suppress until
+// the next effect with no bound at all; add that when the hourly churn matters.
+const balanceSkipQuietPeriod = time.Hour
+
 func (s *Store) AdvancePlanningPage(
 	ctx context.Context,
 	lease PlanningLease,
@@ -629,11 +657,42 @@ func (s *Store) AdvancePlanningPage(
 				   AND ` + profile.addressExpression("deposit.address") + ` ~ ?
 				   AND deposit.created_at <= ? AND deposit.completed_at <= ?
 				   AND deposit.history_sync_completed_at <= ?
-				   AND requested.created_at <= ?`
+				   AND requested.created_at <= ?
+				   -- Nothing new to decide: the wallet's newest item for this asset
+				   -- was a balance skip and the ledger has carried no effect for it
+				   -- since. Sessions reopen every minute, and enrolling every wallet
+				   -- every time wrote one skipped row per wallet per asset per
+				   -- minute regardless of balances.
+				   -- ponytail: two correlated NOT EXISTS per wallet; a per-wallet
+				   -- "last planned at" column would make this one index probe if the
+				   -- items table outgrows idx_evm_sweep_items_wallet_asset.
+				   -- A skip reason exists only on a skipped row (ck_evm_sweep_items_skip),
+				   -- and a balance skip is followed by a newer item only after a newer
+				   -- effect, so neither needs its own clause. The skip suppresses only
+				   -- for a quiet period: the observation's zero can come from the node
+				   -- as well as from the ledger, and a node behind a fork-soup pool has
+				   -- answered wrong before; a wrong zero heals within the period instead
+				   -- of waiting for the next deposit.
+				   AND NOT EXISTS (
+				       SELECT 1
+				         FROM evm_sweep_items AS previous
+				        WHERE previous.deposit_wallet_id = deposit.id
+				          AND previous.chain_asset_id = ?
+				          AND previous.skip_reason_code IN ('zero_balance', 'below_threshold')
+				          AND previous.created_at > clock_timestamp() - ?::interval
+				          AND NOT EXISTS (
+				              SELECT 1
+				                FROM chain_effects AS effect
+				               WHERE effect.wallet_id = deposit.wallet_id
+				                 AND effect.chain_asset_id = previous.chain_asset_id
+				                 AND effect.created_at > previous.created_at
+				          )
+				   )`
 		args := []any{session.ChainAssetID, session.AllowlistRevision,
 			session.ProjectID, session.BlockchainID, profile.AddressPattern,
 			session.PlanningCutoffAt,
-			session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt}
+			session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
+			session.ChainAssetID, s.balanceSkipQuietPeriod.String()}
 		if cursor != nil {
 			query += " AND deposit.id > ?"
 			args = append(args, *cursor)
