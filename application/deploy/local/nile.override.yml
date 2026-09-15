@@ -36,5 +36,19 @@ services:
       EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
       EVM_SWEEP_ENABLED: "true"
       EVM_SWEEP_POLICIES_JSON: '[{"chain_id":11155111,"asset_key":"native","minimum_sweep_amount":"0.001","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0","minimum_sweep_amount":"1","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0x94a9d9ac8a22534e3faca9f4e7f2e2cf85d5e4c8","minimum_sweep_amount":"1","retain_amount":"0"}]'
+      # XRPL testnet acceptance (2026-09-15): same mnemonic as Tron by reference
+      # (no secret here; set XRPL_WALLET_MNEMONIC in .env for a different one),
+      # the public testnet JSON-RPC node (network_id 1), XRP swept from 5 on
+      # top of the reserve the planner reads from the ledger. The faucet at
+      # https://faucet.altnet.rippletest.net/accounts funds any address.
+      # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched;
+      # s.altnet's complete_ledgers started at 13,073,099 on 2026-09-15 and a
+      # wallet allocated here has its boundary above this floor.
+      XRPL_WALLET_MNEMONIC: ${XRPL_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
+      XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
+      XRPL_OUTBOUND_ENABLED: "true"
+      XRPL_SWEEP_ENABLED: "true"
+      XRPL_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"5","retain_amount":"0"}]'
+      XRPL_HISTORY_FLOOR_LEDGER: "20780000"
       DEPOSIT_WALLET_WORKER_ENABLED: "true"
       HISTORY_BACKFILL_WORKER_ENABLED: "true"
