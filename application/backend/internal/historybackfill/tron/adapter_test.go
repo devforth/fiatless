@@ -32,8 +32,10 @@ type stubDiscovery struct {
 	// trxTotal overrides the row count an honest endpoint would report. Nil
 	// means honest: every row the stub holds.
 	trxTotal *int64
-	trxCalls int
-	err      error
+	// tokenTotal overrides the token walk's reported count the same way.
+	tokenTotal *int64
+	trxCalls   int
+	err        error
 	// cancel fires as the call fails, reproducing the production ordering: the
 	// worker shuts down WHILE the call is in flight, so what comes back is a
 	// truncated body rather than the cancellation itself.
@@ -60,7 +62,7 @@ func (s *stubDiscovery) BlocksForToken(
 		return DiscoveryPage{}, s.err
 	}
 	pages := s.token[contract]
-	return stubPage(pages[offset], limit, reportedTotal(pages, nil)), nil
+	return stubPage(pages[offset], limit, reportedTotal(pages, s.tokenTotal)), nil
 }
 
 // stubPage copies the rows: the adapter filters the returned slice in place, so
@@ -117,7 +119,7 @@ func boundaryJSON(t *testing.T, position int64) historybackfill.Boundary {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
 		"position":           position,
-		"block_hash":         "0x" + repeat("ab", 32),
+		"block_hash":         repeat("ab", 32),
 		"checkpoint_id":      uuid.New().String(),
 		"checkpoint_version": 1,
 		"checkpoint_stream":  "live:tron:canonical:v1",
@@ -180,8 +182,8 @@ func newTestAdapter(
 func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 1200}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
-		900:  {Position: 900, Hash: "0x" + repeat("11", 32), BlockTime: time.Now().UTC()},
-		1200: {Position: 1200, Hash: "0x" + repeat("22", 32), BlockTime: time.Now().UTC()},
+		900:  {Position: 900, Hash: repeat("11", 32), BlockTime: time.Now().UTC()},
+		1200: {Position: 1200, Hash: repeat("22", 32), BlockTime: time.Now().UTC()},
 	}}
 	adapter, blockchainID := newTestAdapter(t, discovery, blocks, nil)
 
@@ -206,7 +208,7 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		900: {
-			Position: 900, Hash: "0x" + repeat("11", 32), BlockTime: time.Now().UTC(),
+			Position: 900, Hash: repeat("11", 32), BlockTime: time.Now().UTC(),
 			Observations: []chaintron.Observation{
 				transferObservation(walletAddress, otherAddress, "5000000"),
 				transferObservation(otherAddress, thirdAddress, "9000000"),
@@ -304,7 +306,7 @@ func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 		&stubDiscovery{}, &stubBlocks{}, nil)
 	job := testJob(t, blockchainID, 1000, nil)
 	raw, err := json.Marshal(map[string]any{
-		"position": 1000, "block_hash": "0x" + repeat("ab", 32),
+		"position": 1000, "block_hash": repeat("ab", 32),
 		"checkpoint_id": uuid.New().String(), "checkpoint_version": 1,
 		"checkpoint_stream": "live:evm:canonical:v1",
 	})
@@ -424,8 +426,8 @@ func TestAMultiPageWalkIsMeasuredFromItsOffset(t *testing.T) {
 func transferObservation(from, to, valueSun string) chaintron.Observation {
 	recipient := to
 	return chaintron.Observation{
-		TxHash:       "0x" + repeat("cd", 32),
-		BlockHash:    "0x" + repeat("11", 32),
+		TxHash:       repeat("cd", 32),
+		BlockHash:    repeat("11", 32),
 		BlockNumber:  900,
 		ContractType: "TransferContract",
 		From:         from, To: &recipient,

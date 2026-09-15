@@ -61,7 +61,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	activateTronWallet(t, db, networkID, depositWalletID)
 
 	const blockPosition = 900
-	blockHash := "0x" + repeat("11", 32)
+	blockHash := repeat("11", 32)
 	observation := transferObservation(otherAddress, walletAddress, "5000000")
 	eventTime := time.Now().UTC().Add(-time.Hour)
 

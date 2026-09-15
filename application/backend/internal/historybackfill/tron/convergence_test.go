@@ -59,7 +59,7 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	activateTronWallet(t, db, networkID, depositWalletID)
 
 	const blockPosition = 900
-	blockHash := "0x" + repeat("11", 32)
+	blockHash := repeat("11", 32)
 	observation := transferObservation(otherAddress, walletAddress, "5000000")
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
@@ -287,7 +287,7 @@ func seedQueuedTronWallet(
 func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()
-	hash := "0x" + repeat("ab", 32)
+	hash := repeat("ab", 32)
 	position := int64(1000)
 	lag := int64(0)
 	mustSeed(t, db, &models.ChainSyncCheckpoint{

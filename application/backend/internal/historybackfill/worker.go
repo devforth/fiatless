@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"os"
 	"strings"
 	"time"
@@ -186,7 +187,53 @@ func commitPageFailure(err error) *SafeError {
 		PublicMessage: "Wallet history synchronization could not save progress and will be retried.",
 		Retryable:     true,
 		Cause:         err,
+		Diagnostic:    safeCommitDiagnostic(err),
 	}
+}
+
+// safeCommitDiagnostic names what refused a page commit without quoting any
+// error text: the SQLSTATE, constraint and table of a database refusal, the
+// context state of a timeout, or the leaf error's type. "history_page_commit_
+// failed" seven times in a row told an operator nothing on Nile (2026-09-14);
+// this tells them which fence, and still cannot leak a connection string.
+func safeCommitDiagnostic(err error) string {
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) {
+		diagnostic := "sqlstate " + databaseError.Code
+		if databaseError.ConstraintName != "" {
+			diagnostic += " constraint " + databaseError.ConstraintName
+		}
+		if databaseError.TableName != "" {
+			diagnostic += " table " + databaseError.TableName
+		}
+		return diagnostic
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "context deadline exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context canceled"
+	}
+	leaf := err
+	for {
+		next := errors.Unwrap(leaf)
+		if next == nil {
+			break
+		}
+		leaf = next
+	}
+	return fmt.Sprintf("%T", leaf)
+}
+
+// failureDiagnostic is the writer-side detail a failure may carry into the
+// task log; empty for every adapter failure, so nothing a provider said is
+// ever echoed.
+func failureDiagnostic(adapterErr error) string {
+	var safe *SafeError
+	if errors.As(adapterErr, &safe) && safe != nil && safe.Diagnostic != "" {
+		return ": " + safe.Diagnostic
+	}
+	return ""
 }
 
 // attemptContext keeps one attempt strictly inside the task runner's deadline
@@ -294,7 +341,7 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(nextFailureCount)); err != nil {
 			return err
 		}
-		return fmt.Errorf("history backfill retry scheduled with code %s", failure.Code)
+		return fmt.Errorf("history backfill retry scheduled with code %s%s", failure.Code, failureDiagnostic(adapterErr))
 	}
 	if failure.Retryable {
 		exhausted := SafeError{
@@ -305,12 +352,12 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 		if err := w.store.Exhaust(ctx, job, exhausted); err != nil {
 			return err
 		}
-		return fmt.Errorf("history backfill exhausted its retry budget with code %s", exhausted.Code)
+		return fmt.Errorf("history backfill exhausted its retry budget with code %s%s", exhausted.Code, failureDiagnostic(adapterErr))
 	}
 	if err := w.store.Fail(ctx, job, failure); err != nil {
 		return err
 	}
-	return fmt.Errorf("history backfill failed permanently with code %s", failure.Code)
+	return fmt.Errorf("history backfill failed permanently with code %s%s", failure.Code, failureDiagnostic(adapterErr))
 }
 
 func (w *Worker) withHeartbeat(

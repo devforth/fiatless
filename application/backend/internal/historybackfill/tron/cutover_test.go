@@ -55,12 +55,12 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	// block_hash. Choosing another would leave the checkpoint claiming block 1000
 	// hashes to one value while the block row history writes for that same block
 	// carries another — a pair of rows no writer in this system can produce.
-	atBoundary := transferAt(cutoverBlock, "0x"+repeat("ab", 32),
-		"0x"+repeat("cd", 32), otherAddress, walletAddress, "5000000")
+	atBoundary := transferAt(cutoverBlock, repeat("ab", 32),
+		repeat("cd", 32), otherAddress, walletAddress, "5000000")
 	// H+1 is the live scanner's next commit. 9 TRX, so every wrong outcome has a
 	// distinct total: 0 for neither, 5 for H only, 9 for H+1 only, 14 for both.
-	aboveBoundary := transferAt(liveBlock, "0x"+repeat("cc", 32),
-		"0x"+repeat("ce", 32), otherAddress, walletAddress, "9000000")
+	aboveBoundary := transferAt(liveBlock, repeat("cc", 32),
+		repeat("ce", 32), otherAddress, walletAddress, "9000000")
 
 	// One page offering both. Tronscan filtering by block range is a request, not
 	// a guarantee, which is what adapter.go:266's comment means by the boundary

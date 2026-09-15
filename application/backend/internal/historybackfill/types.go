@@ -370,6 +370,13 @@ type SafeError struct {
 	PublicMessage string
 	Retryable     bool
 	Cause         error
+	// Diagnostic is the one part of a failure that may reach the task log.
+	// Set only by commitPageFailure, and never from the error's text: a
+	// database error can echo its connection string, so the diagnostic is
+	// built from structured facts alone (SQLSTATE, constraint, table, the
+	// error's type). An adapter's cause may carry a credential and stays
+	// redacted to its code.
+	Diagnostic string
 }
 
 func (e *SafeError) Error() string {

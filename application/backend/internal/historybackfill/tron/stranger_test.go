@@ -21,12 +21,12 @@ import (
 // used to write history_sync_status='failed' on a wallet it never touched.
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := transferObservation(otherAddress, thirdAddress, "not-a-number")
-	stranger.TxHash = "0x" + repeat("ef", 32)
+	stranger.TxHash = repeat("ef", 32)
 	ours := transferObservation(otherAddress, walletAddress, "5000000")
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		900: {
-			Position: 900, Hash: "0x" + repeat("11", 32), BlockTime: time.Now().UTC(),
+			Position: 900, Hash: repeat("11", 32), BlockTime: time.Now().UTC(),
 			Observations: []chaintron.Observation{stranger, ours},
 		},
 	}}
@@ -50,7 +50,7 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		900: {
-			Position: 900, Hash: "0x" + repeat("11", 32), BlockTime: time.Now().UTC(),
+			Position: 900, Hash: repeat("11", 32), BlockTime: time.Now().UTC(),
 			Observations: []chaintron.Observation{broken},
 		},
 	}}

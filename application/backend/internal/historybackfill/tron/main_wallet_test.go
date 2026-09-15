@@ -251,8 +251,8 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 
 	// One send and one deposit, in the newest-first order Tronscan returns.
 	eventTime := time.Now().UTC().Add(-time.Hour)
-	send := transferAt(800, "0x"+repeat("80", 32), "0x"+repeat("e1", 32), treasuryAddress, otherAddress, "2000000")
-	deposit := transferAt(900, "0x"+repeat("90", 32), "0x"+repeat("e2", 32), otherAddress, treasuryAddress, "5000000")
+	send := transferAt(800, repeat("80", 32), repeat("e1", 32), treasuryAddress, otherAddress, "2000000")
+	deposit := transferAt(900, repeat("90", 32), repeat("e2", 32), otherAddress, treasuryAddress, "5000000")
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 800}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		800: blockEnvelope(send, eventTime), 900: blockEnvelope(deposit, eventTime),
@@ -308,9 +308,9 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 
 	// The live scanner's three credits: 5 + 7 + 11 = 23 TRX.
 	credits := []chaintron.Observation{
-		transferAt(901, "0x"+repeat("91", 32), "0x"+repeat("a1", 32), otherAddress, treasuryAddress, "5000000"),
-		transferAt(902, "0x"+repeat("92", 32), "0x"+repeat("a2", 32), otherAddress, treasuryAddress, "7000000"),
-		transferAt(903, "0x"+repeat("93", 32), "0x"+repeat("a3", 32), otherAddress, treasuryAddress, "11000000"),
+		transferAt(901, repeat("91", 32), repeat("a1", 32), otherAddress, treasuryAddress, "5000000"),
+		transferAt(902, repeat("92", 32), repeat("a2", 32), otherAddress, treasuryAddress, "7000000"),
+		transferAt(903, repeat("93", 32), repeat("a3", 32), otherAddress, treasuryAddress, "11000000"),
 	}
 	for _, credit := range credits {
 		liveWriteTronTransfer(t, db, networkID, assetID, credit, eventTime)
@@ -331,8 +331,8 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 	// The treasury's own history: the same three credits, which the live scanner
 	// already stored, and two sends it never saw: 2 + 3 TRX plus 0.001 fee each.
 	sends := []chaintron.Observation{
-		transferAt(801, "0x"+repeat("81", 32), "0x"+repeat("b1", 32), treasuryAddress, otherAddress, "2000000"),
-		transferAt(802, "0x"+repeat("82", 32), "0x"+repeat("b2", 32), treasuryAddress, otherAddress, "3000000"),
+		transferAt(801, repeat("81", 32), repeat("b1", 32), treasuryAddress, otherAddress, "2000000"),
+		transferAt(802, repeat("82", 32), repeat("b2", 32), treasuryAddress, otherAddress, "3000000"),
 	}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}
 	for _, observation := range append(append([]chaintron.Observation(nil), credits...), sends...) {

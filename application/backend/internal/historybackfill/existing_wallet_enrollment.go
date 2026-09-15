@@ -85,6 +85,9 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	if err := refuseUncertifiableMainWallets(ctx, db, uncertifiable); err != nil {
 		return ExistingWalletEnrollmentResult{}, err
 	}
+	if err := reenrollMainWalletsBehindTheManifest(ctx, db, certifiable); err != nil {
+		return ExistingWalletEnrollmentResult{}, err
+	}
 
 	// A wallet this pass already failed is excluded from its remaining
 	// selections; the durable ORDER BY only takes effect on the next pass.
@@ -153,6 +156,53 @@ func refuseUncertifiableMainWallets(ctx context.Context, db *gorm.DB, blockchain
 		WHERE blockchain_id IN ? AND history_sync_status = 'pending'
 	`, MainWalletUncertifiableCode, mainWalletUncertifiableMessage, blockchainIDs).Error; err != nil {
 		return fmt.Errorf("record uncertifiable main wallets: %w", err)
+	}
+	return nil
+}
+
+// reenrollMainWalletsBehindTheManifest sends a walked main wallet back to
+// 'pending' when the live allowlist has grown past the revision its newest
+// completed walk covered. The main wallet's snapshot is the whole manifest,
+// because the live scanner attributes every admitted asset to it; a token
+// admitted after the walk has a live ledger on the treasury and no history,
+// and the treasury is mostly outbound, so the gap overstates its balance.
+// Back at 'pending' it takes the ordinary path: the next selection enqueues
+// a new generation at the live revision, whose snapshot is the grown
+// manifest. A deposit wallet cannot drift this way: its snapshot is bound by
+// fk_history_job_assets_requested_snapshot to its immutable requested assets.
+// ponytail: the new walk covers the whole manifest, native included; walk only
+// the added assets when admissions become frequent enough to matter.
+func reenrollMainWalletsBehindTheManifest(
+	ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID,
+) error {
+	if len(blockchainIDs) == 0 {
+		return nil
+	}
+	if err := db.WithContext(ctx).Exec(`
+		UPDATE wallet_meta AS meta
+		   SET history_sync_status = 'pending',
+		       history_sync_completed_at = NULL
+		  FROM wallets AS wallet
+		 WHERE wallet.meta_id = meta.id
+		   AND wallet.address = meta.main_wallet
+		   AND wallet."index" = 0
+		   AND meta.blockchain_id IN ?
+		   AND meta.history_sync_status = 'completed'
+		   AND EXISTS (
+		       SELECT 1
+		       FROM asset_allowlist_revisions AS revision
+		       WHERE revision.blockchain_id = meta.blockchain_id
+		         AND revision.activated_at <= clock_timestamp()
+		         AND revision.revision > (
+		             SELECT COALESCE(MAX(history.allowlist_revision), 0)
+		             FROM history_backfill_jobs AS history
+		             WHERE history.wallet_id = wallet.id
+		               AND history.job_protocol = 1
+		               AND history.status = 'completed'
+		         )
+		   )
+	`, blockchainIDs).Error; err != nil {
+		return fmt.Errorf("re-enroll main wallets behind the allowlist manifest: %w", err)
 	}
 	return nil
 }

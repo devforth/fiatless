@@ -291,6 +291,10 @@ func (a *Adapter) discover(
 // proxy can return fewer rows than it holds), and accepting one marks the
 // wallet completed permanently. `total` is a second, independent statement
 // that a truncated walk contradicts. A missing count is refused, not assumed.
+// tronscanCountCeiling is the largest count Tronscan reports, and the value it
+// reports for every relatedAddress-filtered TRC-20 walk.
+const tronscanCountCeiling = 10000
+
 func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 	// `start` is a ROW offset, so coverage is counted in rows, not kept blocks.
 	consumed := int64(state.Offset) + int64(page.Rows)
@@ -300,6 +304,24 @@ func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 				"Tronscan ended the %s walk after %d row(s) but reported a total of %d; "+
 					"without a row count this walk cannot be told apart from a truncated one",
 				state.Phase, consumed, page.Total))
+	}
+	// For a TRC-20 walk Tronscan reports no per-address count at all: both
+	// `total` and `rangeTotal` come back as the endpoint's ceiling whatever
+	// the address holds (measured on Nile: 89 rows and 10000/10000, 50 rows
+	// and 10000/10000, the contract itself 355/355). Held to that sentinel,
+	// every wallet with any token history was refused permanently. The
+	// sentinel is not a statement about this walk, so it cannot contradict a
+	// short page below the ceiling; a walk that reaches the ceiling has read
+	// only what the offset pager can offer and is refused, still by name.
+	if state.Phase == phaseTRC20 && page.Total >= tronscanCountCeiling {
+		if consumed >= tronscanCountCeiling {
+			return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
+				fmt.Errorf(
+					"the %s walk reached Tronscan's %d-row ceiling at row %d; "+
+						"the remaining history is not offered by offset, so this wallet has not been read",
+					state.Phase, tronscanCountCeiling, consumed))
+		}
+		return nil
 	}
 	if consumed < page.Total {
 		return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
