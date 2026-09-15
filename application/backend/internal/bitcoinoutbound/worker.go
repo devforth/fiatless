@@ -44,14 +44,14 @@ type Worker struct {
 	store  *Store
 	node   Node
 	fees   FeeSource
-	signer Signer
+	signer *TreasurySigner
 	config WorkerConfig
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")
 
 func NewWorker(
-	store *Store, node Node, fees FeeSource, signer Signer, config WorkerConfig,
+	store *Store, node Node, fees FeeSource, signer *TreasurySigner, config WorkerConfig,
 ) (*Worker, error) {
 	if store == nil || node == nil || fees == nil || signer == nil {
 		return nil, ErrInvalidWorker

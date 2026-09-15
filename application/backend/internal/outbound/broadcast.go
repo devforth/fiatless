@@ -73,12 +73,12 @@ func (s *Store) Broadcast(
 		}
 		switch {
 		case outcome == SendAccepted:
-			return s.markBroadcast(tx, prepared)
+			return s.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
 		case policy == HoldInSigning:
 			return nil
 		case policy == RequeueRejectedParkAmbiguous && outcome == SendAmbiguous:
 			// The withdrawal's state must say a signed transaction may still be included.
-			return s.markBroadcast(tx, prepared)
+			return s.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
 		default:
 			return s.requeue(tx, prepared, retryDelay)
 		}
@@ -89,16 +89,18 @@ func (s *Store) Broadcast(
 	return outcome, nil
 }
 
-// markBroadcast moves the withdrawal out of signing so no second signing can
-// be claimed for it, carrying the hash settlement will look for.
-func (s *Store) markBroadcast(tx *gorm.DB, prepared Prepared) error {
+// MarkBroadcast moves the withdrawal out of signing so no second signing can
+// be claimed for it, carrying the hash settlement will look for. It is the
+// accepted send's write, and the same write a family performs when it adopts a
+// signed transaction found on chain after its send outcome was never learned.
+func (s *Store) MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, txHash string) error {
 	moved := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, prepared.TxHash, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
+	`, txHash, withdrawalID, fence)
 	if moved.Error != nil {
 		return fmt.Errorf("mark %s withdrawal broadcast: %w", s.lane.Name, moved.Error)
 	}

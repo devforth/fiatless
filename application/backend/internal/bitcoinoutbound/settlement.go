@@ -67,7 +67,8 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 			return err
 		}
 		// The project must be able to see the transaction its money went into.
-		if err := ensureWithdrawalVisibility(tx, candidate, now); err != nil {
+		if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
+			candidate.ProjectID, candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
 		// Link before posting: validate_project_asset_posting_reference reads the
@@ -180,32 +181,6 @@ func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
 			ErrUnrecognisedSpend, candidate.SpentByTxID, candidate.ReservationID)
 	}
 	return row.FeeSat, nil
-}
-
-// ensureWithdrawalVisibility links the spending transaction to the project.
-func ensureWithdrawalVisibility(
-	tx *gorm.DB, candidate settlementCandidate, now time.Time,
-) error {
-	role := models.ProjectChainTransactionRole{
-		ProjectID: candidate.ProjectID, ChainTransactionID: candidate.SpendingChainTxID,
-		BlockchainID: candidate.BlockchainID,
-		Role:         models.ProjectTransactionSourceWithdrawal, CreatedAt: now,
-	}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-		Omit(clause.Associations).Create(&role).Error; err != nil {
-		return fmt.Errorf("link the Bitcoin withdrawal project role: %w", err)
-	}
-	var count int64
-	if err := tx.Model(&models.ProjectChainTransactionRole{}).Where(
-		"project_id = ? AND chain_transaction_id = ? AND blockchain_id = ? AND role = 'withdrawal'",
-		candidate.ProjectID, candidate.SpendingChainTxID, candidate.BlockchainID,
-	).Count(&count).Error; err != nil {
-		return fmt.Errorf("verify the Bitcoin withdrawal project role: %w", err)
-	}
-	if count != 1 {
-		return ErrStateConflict
-	}
-	return nil
 }
 
 // settleHolds converts every active ledger hold into a posting: principal at

@@ -235,8 +235,5 @@ func (s *Store) ReleaseClaim(
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
-	if strings.TrimSpace(string(code)) == "" {
-		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
-	}
 	return s.lane.ReleaseClaim(ctx, lease, retryDelay, string(code))
 }

@@ -20,7 +20,7 @@ import (
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context,
 	lease Lease,
-	signer Signer,
+	signer *TreasurySigner,
 	request SigningRequest,
 ) (PreparedTransaction, error) {
 	if s == nil || s.lane == nil || ctx == nil || signer == nil {

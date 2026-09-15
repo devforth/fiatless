@@ -118,18 +118,8 @@ func (s *Store) AdoptLandedTransaction(
 		}
 
 		// The same write an accepted send performs: nothing may re-sign a landed transaction.
-		moved := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, row.TxHash, row.WithdrawalID, row.Fence)
-		if moved.Error != nil {
-			return fmt.Errorf("adopt landed Tron transaction: %w", moved.Error)
-		}
-		if moved.RowsAffected != 1 {
-			return ErrStateConflict
+		if err := s.lane.MarkBroadcast(tx, row.WithdrawalID, row.Fence, row.TxHash); err != nil {
+			return err
 		}
 
 		adopted = AdoptedTransaction{

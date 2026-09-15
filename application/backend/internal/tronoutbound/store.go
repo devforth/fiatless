@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -299,9 +298,6 @@ func (s *Store) ReleaseClaim(
 ) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
-	}
-	if strings.TrimSpace(code) == "" {
-		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
 	err := s.lane.ReleaseUnsignedClaim(ctx, lease, retryDelay, code)
 	if errors.Is(err, outbound.ErrClaimSigned) {

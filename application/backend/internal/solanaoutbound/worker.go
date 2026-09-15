@@ -129,20 +129,8 @@ func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 		if result.RowsAffected != 1 {
 			return ErrStillLive
 		}
-		adopted := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, candidate.TxHash, candidate.WithdrawalID, candidate.Fence)
-		if adopted.Error != nil {
-			return fmt.Errorf("adopt the landed Solana transaction: %w", adopted.Error)
-		}
-		if adopted.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		// The same write an accepted send performs: nothing may re-sign a landed transaction.
+		return s.lane.MarkBroadcast(tx, candidate.WithdrawalID, candidate.Fence, candidate.TxHash)
 	})
 }
 

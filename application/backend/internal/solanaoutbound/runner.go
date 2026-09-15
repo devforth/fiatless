@@ -202,9 +202,6 @@ func (s *Store) ReleaseClaim(
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
-	if strings.TrimSpace(code) == "" {
-		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
-	}
 	err := s.lane.ReleaseUnsignedClaim(ctx, lease, retryDelay, code)
 	if errors.Is(err, outbound.ErrClaimSigned) {
 		return ErrStillLive

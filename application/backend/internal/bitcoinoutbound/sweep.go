@@ -237,7 +237,7 @@ func (s *Store) ClaimSweep(
 // them, and records the intent. An existing reservation is reused: a retry
 // must spend the same outpoints.
 func (s *Store) PrepareSweep(
-	ctx context.Context, run SweepRun, signer Signer,
+	ctx context.Context, run SweepRun, signer *TreasurySigner,
 	feeRateSatPerVByte int64, policy SweepPolicy,
 ) (PreparedSweep, error) {
 	if s == nil || s.db == nil || ctx == nil || signer == nil {

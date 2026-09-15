@@ -44,16 +44,6 @@ type SignedTransaction struct {
 	FeeSat   int64
 }
 
-// Signer owns the keys; btcd types and private keys stay out of the durable layer.
-type Signer interface {
-	// TreasuryAddress must match the network's activated chain_signer_bindings row.
-	TreasuryAddress() string
-	// ScriptFor derives a locking script, refusing an address for another network.
-	ScriptFor(address string) ([]byte, error)
-	// SignReserved signs a transaction spending exactly the coins it is given.
-	SignReserved(plan SigningPlan) (SignedTransaction, error)
-}
-
 // Store is the Bitcoin withdrawal lane: outbound.Store holds the shared claim,
 // holds and evidence; the reservation, re-send, adoption and settlement are here.
 type Store struct {

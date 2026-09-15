@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -74,7 +75,8 @@ func (s *Store) processNextCanonicalWithdrawal(
 		if err != nil {
 			return err
 		}
-		if err := ensureWithdrawalTransactionRole(tx, candidate, now); err != nil {
+		if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM",
+			candidate.ProjectID, candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
 		if candidate.WithdrawalStatus == string(models.WithdrawalStatusBroadcast) {
@@ -229,28 +231,6 @@ func lockNextCanonicalWithdrawal(
 		return canonicalSettlementCandidate{}, ErrCanonicalSettlementConflict
 	}
 	return candidate, nil
-}
-
-func ensureWithdrawalTransactionRole(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {
-	role := models.ProjectChainTransactionRole{
-		ProjectID: candidate.ProjectID, ChainTransactionID: candidate.TransactionID,
-		BlockchainID: candidate.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
-		CreatedAt: now,
-	}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&role).Error; err != nil {
-		return fmt.Errorf("link canonical EVM withdrawal project role: %w", err)
-	}
-	var count int64
-	if err := tx.Model(&models.ProjectChainTransactionRole{}).Where(
-		"project_id = ? AND chain_transaction_id = ? AND blockchain_id = ? AND role = 'withdrawal'",
-		candidate.ProjectID, candidate.TransactionID, candidate.BlockchainID,
-	).Count(&count).Error; err != nil {
-		return fmt.Errorf("verify canonical EVM withdrawal project role: %w", err)
-	}
-	if count != 1 {
-		return ErrCanonicalSettlementConflict
-	}
-	return nil
 }
 
 func linkCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {
