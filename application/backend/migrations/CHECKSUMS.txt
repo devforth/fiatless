@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 24 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 29 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 29.
+# NEXT repair starts at version 30.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -132,3 +132,5 @@ d95ece908707a01ab35343fc79e7517cb781814238756199eb6d136d8e7c1aae  26_a_free_tron
 36535d8c5e94b3005ff905be13ce990e466172434cd2c8e04644fbe2a6b2b126  27_a_free_sweep_leg_settles.up.sql
 47565bc3dee18f1151d86f8c16abfef7a590888f2b755534651b546066d35197  28_a_leg_rejected_before_send_releases_its_hold.down.sql
 403079f01e9e5614d38374eb83242ab14b1a2b9328d917c563dd1fc69766051d  28_a_leg_rejected_before_send_releases_its_hold.up.sql
+8f477f31fe2903d3a218a58596e4d8d78a2952044c2b441c26470b4f20029d6b  29_sweep_planning_probes_by_wallet_and_asset.down.sql
+054f15f71c0c6306e5e64a8c426e478749655fd7771536eab6dce28fbd6efe4b  29_sweep_planning_probes_by_wallet_and_asset.up.sql
