@@ -69,6 +69,27 @@ type claimedJobRow struct {
 	CreatedAt            time.Time `gorm:"column:created_at"`
 }
 
+// walletCandidateCTE picks one due deposit wallet FOR UPDATE SKIP LOCKED.
+// Claim and FinalizeExhausted share everything but the attempts comparator:
+// `<` still has attempts, `>=` has spent them.
+func walletCandidateCTE(attempts string) string {
+	return `
+		WITH candidate AS (
+			SELECT wallet.id
+			FROM deposit_wallets AS wallet
+			WHERE wallet.blockchain_id IN ?
+			  AND wallet.attempt_count ` + attempts + ` wallet.max_attempts
+			  AND (
+				(wallet.status = 'queued' AND wallet.next_attempt_at <= ?)
+				OR
+				(wallet.status = 'allocating' AND wallet.lease_expires_at <= ?)
+			  )
+			ORDER BY COALESCE(wallet.next_attempt_at, wallet.lease_expires_at), wallet.created_at, wallet.id
+			FOR UPDATE OF wallet SKIP LOCKED
+			LIMIT 1
+		)`
+}
+
 func (r *SQLStore) Claim(ctx context.Context, owner string, enabledNetworkIDs []uuid.UUID, leaseDuration time.Duration) (*Job, error) {
 	owner = strings.TrimSpace(owner)
 	if owner == "" || len(owner) > 255 || leaseDuration <= 0 {
@@ -84,21 +105,7 @@ func (r *SQLStore) Claim(ctx context.Context, owner string, enabledNetworkIDs []
 			return err
 		}
 		expiresAt := databaseTime(now.Add(leaseDuration))
-		result := tx.Raw(`
-			WITH candidate AS (
-				SELECT wallet.id
-				FROM deposit_wallets AS wallet
-				WHERE wallet.blockchain_id IN ?
-				  AND wallet.attempt_count < wallet.max_attempts
-				  AND (
-					(wallet.status = 'queued' AND wallet.next_attempt_at <= ?)
-					OR
-					(wallet.status = 'allocating' AND wallet.lease_expires_at <= ?)
-				  )
-				ORDER BY COALESCE(wallet.next_attempt_at, wallet.lease_expires_at), wallet.created_at, wallet.id
-				FOR UPDATE OF wallet SKIP LOCKED
-				LIMIT 1
-			)
+		result := tx.Raw(walletCandidateCTE("<")+`
 			UPDATE deposit_wallets AS wallet
 			SET status = 'allocating',
 				attempt_count = wallet.attempt_count + 1,
@@ -296,21 +303,7 @@ func (r *SQLStore) FinalizeExhausted(ctx context.Context, enabledNetworkIDs []uu
 		if err != nil {
 			return err
 		}
-		result := tx.Raw(`
-			WITH candidate AS (
-				SELECT wallet.id
-				FROM deposit_wallets AS wallet
-				WHERE wallet.blockchain_id IN ?
-				  AND wallet.attempt_count >= wallet.max_attempts
-				  AND (
-					(wallet.status = 'queued' AND wallet.next_attempt_at <= ?)
-					OR
-					(wallet.status = 'allocating' AND wallet.lease_expires_at <= ?)
-				  )
-				ORDER BY COALESCE(wallet.next_attempt_at, wallet.lease_expires_at), wallet.created_at, wallet.id
-				FOR UPDATE OF wallet SKIP LOCKED
-				LIMIT 1
-			)
+		result := tx.Raw(walletCandidateCTE(">=")+`
 			UPDATE deposit_wallets AS wallet
 			SET status = 'failed', next_attempt_at = NULL,
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,

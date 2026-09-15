@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/withdrawaldestination"
 
 	"github.com/google/uuid"
@@ -668,26 +669,8 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 						  FROM chain_sync_checkpoints AS checkpoint
 						 WHERE checkpoint.blockchain_id = blockchain.id
 						   AND checkpoint.stream = 'live:evm:canonical:v1'
-						   AND checkpoint.allowlist_revision = (
-						       SELECT revision.revision
-						         FROM asset_allowlist_revisions AS revision
-						        WHERE revision.blockchain_id = blockchain.id
-						          AND revision.activated_at <= CURRENT_TIMESTAMP
-						        ORDER BY revision.revision DESC
-						        LIMIT 1
-						   )
-						   AND checkpoint.version > 0
-						   AND checkpoint.next_position > 0
-						   AND checkpoint.last_block_id IS NOT NULL
-						   AND checkpoint.last_block_hash IS NOT NULL
-						   AND btrim(checkpoint.last_block_hash) <> ''
-						   AND checkpoint.node_heads_observed_at IS NOT NULL
-						   AND checkpoint.last_successful_scan_at IS NOT NULL
-						   AND checkpoint.scanner_stale IS FALSE
-						   AND checkpoint.scanner_lag = 0
-						   AND checkpoint.halted_at IS NULL
-						   AND checkpoint.halt_reason IS NULL
-						   AND checkpoint.last_error IS NULL
+						   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "CURRENT_TIMESTAMP")+`
+						   AND `+sqlfrag.HealthyCheckpoint+`
 					)
 					ELSE true
 				END

@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -193,18 +194,7 @@ func (s *Store) claim(
 				    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 				   AND checkpoint.stream = 'live:evm:canonical:v1'
 				   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
-				   AND checkpoint.version > 0
-				   AND checkpoint.next_position > 0
-				   AND checkpoint.last_block_id IS NOT NULL
-				   AND checkpoint.last_block_hash IS NOT NULL
-				   AND btrim(checkpoint.last_block_hash) <> ''
-				   AND checkpoint.node_heads_observed_at IS NOT NULL
-				   AND checkpoint.last_successful_scan_at IS NOT NULL
-				   AND checkpoint.scanner_stale IS FALSE
-				   AND checkpoint.scanner_lag = 0
-				   AND checkpoint.halted_at IS NULL
-				   AND checkpoint.halt_reason IS NULL
-				   AND checkpoint.last_error IS NULL
+				   AND `+sqlfrag.HealthyCheckpoint+`
 				 CROSS JOIN db_time
 				 WHERE withdrawal.status = 'queued'
 				   AND withdrawal.blockchain_id IN ?
@@ -216,14 +206,7 @@ func (s *Store) claim(
 				   AND asset_state.state = 'active'
 				   AND asset_state.withdraw_enabled
 				   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
-				   AND withdrawal.allowlist_revision = (
-					SELECT revision.revision
-					  FROM asset_allowlist_revisions AS revision
-					 WHERE revision.blockchain_id = withdrawal.blockchain_id
-					   AND revision.activated_at <= db_time.now
-					 ORDER BY revision.revision DESC
-					 LIMIT 1
-				   )
+				   AND withdrawal.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "db_time.now")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
@@ -319,25 +302,6 @@ func (s *Store) claim(
 			   AND withdrawal.status = 'queued'
 			   AND withdrawal.next_attempt_at <= db_time.now
 			   AND withdrawal.attempt_count < withdrawal.max_attempts
-			   AND EXISTS (
-				SELECT 1
-				  FROM chain_sync_checkpoints AS checkpoint
-				 WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
-				   AND checkpoint.stream = 'live:evm:canonical:v1'
-				   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
-				   AND checkpoint.version > 0
-				   AND checkpoint.next_position > 0
-				   AND checkpoint.last_block_id IS NOT NULL
-				   AND checkpoint.last_block_hash IS NOT NULL
-				   AND btrim(checkpoint.last_block_hash) <> ''
-				   AND checkpoint.node_heads_observed_at IS NOT NULL
-				   AND checkpoint.last_successful_scan_at IS NOT NULL
-				   AND checkpoint.scanner_stale IS FALSE
-				   AND checkpoint.scanner_lag = 0
-				   AND checkpoint.halted_at IS NULL
-				   AND checkpoint.halt_reason IS NULL
-				   AND checkpoint.last_error IS NULL
-			   )
 			   AND NOT EXISTS (
 				SELECT 1
 				  FROM withdrawals AS signing_withdrawal
@@ -492,22 +456,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > db_time.now
-		   AND project.status = 'active'
-		   AND chain.is_active
-		   AND asset_state.state = 'active'
-		   AND asset_state.withdraw_enabled
-		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
-		   AND native_state.state = 'active'
-		   AND native_state.withdraw_enabled
-		   AND native_state.allowlist_revision = withdrawal.allowlist_revision
-		   AND withdrawal.allowlist_revision = (
-			SELECT revision.revision
-			  FROM asset_allowlist_revisions AS revision
-			 WHERE revision.blockchain_id = withdrawal.blockchain_id
-			   AND revision.activated_at <= db_time.now
-			 ORDER BY revision.revision DESC
-			 LIMIT 1
-		   )
 		   AND runtime.activated_at <= db_time.now
 		   AND signer.activated_at <= db_time.now
 	`, lease.WithdrawalID, lease.Owner, lease.FencingToken).Scan(&row)

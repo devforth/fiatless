@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/sqlfrag"
+
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -353,26 +355,8 @@ func selectReconciliationCandidate(
 		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
-		   AND checkpoint.allowlist_revision = (
-		       SELECT revision.revision
-		         FROM asset_allowlist_revisions AS revision
-		        WHERE revision.blockchain_id = reconciliation.blockchain_id
-		          AND revision.activated_at <= (SELECT now FROM db_time)
-		        ORDER BY revision.revision DESC
-		        LIMIT 1
-		   )
-		   AND checkpoint.version > 0
-		   AND checkpoint.next_position > 0
-		   AND checkpoint.last_block_id IS NOT NULL
-		   AND checkpoint.last_block_hash IS NOT NULL
-		   AND btrim(checkpoint.last_block_hash) <> ''
-		   AND checkpoint.node_heads_observed_at IS NOT NULL
-		   AND checkpoint.last_successful_scan_at IS NOT NULL
-		   AND checkpoint.scanner_stale IS FALSE
-		   AND checkpoint.scanner_lag = 0
-		   AND checkpoint.halted_at IS NULL
-		   AND checkpoint.halt_reason IS NULL
-		   AND checkpoint.last_error IS NULL
+		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("reconciliation.blockchain_id", "(SELECT now FROM db_time)")+`
+		   AND `+sqlfrag.HealthyCheckpoint+`
 		  LEFT JOIN outbound_broadcast_attempts AS attempt
 		    ON attempt.id = reconciliation.broadcast_attempt_id
 		   AND attempt.signed_transaction_intent_id = reconciliation.signed_transaction_intent_id

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -132,27 +133,12 @@ func (s *Store) QueueSession(
 			  JOIN chain_sync_checkpoints AS checkpoint
 			    ON checkpoint.blockchain_id = blockchain.id
 			   AND checkpoint.allowlist_revision = asset_state.allowlist_revision
-			   AND checkpoint.version > 0 AND checkpoint.next_position > 0
-			   AND checkpoint.last_block_id IS NOT NULL
-			   AND checkpoint.last_block_hash IS NOT NULL
-			   AND btrim(checkpoint.last_block_hash) <> ''
-			   AND checkpoint.node_heads_observed_at IS NOT NULL
-			   AND checkpoint.last_successful_scan_at IS NOT NULL
-			   AND checkpoint.scanner_stale IS FALSE AND checkpoint.scanner_lag = 0
-			   AND checkpoint.halted_at IS NULL AND checkpoint.halt_reason IS NULL
-			   AND checkpoint.last_error IS NULL
+			   AND `+sqlfrag.HealthyCheckpoint+`
 			 CROSS JOIN db_time
 				 WHERE project.id = ? AND project.status = 'active'
 				   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 				   AND asset_state.state = 'active' AND asset_state.sweep_enabled
-				   AND asset_state.allowlist_revision = (
-				       SELECT revision.revision
-				         FROM asset_allowlist_revisions AS revision
-				        WHERE revision.blockchain_id = blockchain.id
-				          AND revision.activated_at <= db_time.now
-				        ORDER BY revision.revision DESC
-				        LIMIT 1
-				   )
+				   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
 				   AND native_state.state = 'active' AND native_state.sweep_enabled
 				   AND native_state.allowlist_revision = asset_state.allowlist_revision
 				   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
@@ -324,15 +310,7 @@ func (s *Store) ClaimPlanningForNetworks(
 			        WHERE checkpoint.blockchain_id = session.blockchain_id
 			          AND checkpoint.stream = stream_family.checkpoint_stream
 			          AND checkpoint.allowlist_revision = session.allowlist_revision
-			          AND checkpoint.version > 0 AND checkpoint.next_position > 0
-			          AND checkpoint.last_block_id IS NOT NULL
-			          AND checkpoint.last_block_hash IS NOT NULL
-			          AND btrim(checkpoint.last_block_hash) <> ''
-			          AND checkpoint.node_heads_observed_at IS NOT NULL
-			          AND checkpoint.last_successful_scan_at IS NOT NULL
-			          AND checkpoint.scanner_stale IS FALSE AND checkpoint.scanner_lag = 0
-			          AND checkpoint.halted_at IS NULL AND checkpoint.halt_reason IS NULL
-			          AND checkpoint.last_error IS NULL
+			          AND `+sqlfrag.HealthyCheckpoint+`
 			   )
 			 ORDER BY session.created_at, session.id
 			 FOR UPDATE OF session SKIP LOCKED
@@ -491,14 +469,7 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		          AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		          AND asset_state.state = 'active' AND asset_state.sweep_enabled
 		          AND asset_state.allowlist_revision = session.allowlist_revision
-		          AND session.allowlist_revision = (
-		              SELECT revision.revision
-		                FROM asset_allowlist_revisions AS revision
-		               WHERE revision.blockchain_id = session.blockchain_id
-		                 AND revision.activated_at <= db_time.now
-		               ORDER BY revision.revision DESC
-		               LIMIT 1
-		          )
+		          AND session.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("session.blockchain_id", "db_time.now")+`
 		          AND native_state.state = 'active' AND native_state.sweep_enabled
 		          AND native_state.allowlist_revision = session.allowlist_revision
 		          AND native_asset.amount_model = 'atomic_integer'
@@ -844,14 +815,7 @@ func lockPlanningAuthority(
 		   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		   AND asset_state.state = 'active' AND asset_state.sweep_enabled
 		   AND asset_state.allowlist_revision = ?
-		   AND asset_state.allowlist_revision = (
-		       SELECT revision.revision
-		         FROM asset_allowlist_revisions AS revision
-		        WHERE revision.blockchain_id = blockchain.id
-		          AND revision.activated_at <= db_time.now
-		        ORDER BY revision.revision DESC
-		        LIMIT 1
-		   )
+		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
 		   AND native_state.state = 'active' AND native_state.sweep_enabled
 		   AND native_state.allowlist_revision = ?
 		   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
@@ -923,15 +887,7 @@ func lockPlanningCheckpoint(tx *gorm.DB, session planningSessionRow) error {
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = ?
 		   AND checkpoint.allowlist_revision = ?
-		   AND checkpoint.version > 0 AND checkpoint.next_position > 0
-		   AND checkpoint.last_block_id IS NOT NULL
-		   AND checkpoint.last_block_hash IS NOT NULL
-		   AND btrim(checkpoint.last_block_hash) <> ''
-		   AND checkpoint.node_heads_observed_at IS NOT NULL
-		   AND checkpoint.last_successful_scan_at IS NOT NULL
-		   AND checkpoint.scanner_stale IS FALSE AND checkpoint.scanner_lag = 0
-		   AND checkpoint.halted_at IS NULL AND checkpoint.halt_reason IS NULL
-		   AND checkpoint.last_error IS NULL
+		   AND `+sqlfrag.HealthyCheckpoint+`
 		 FOR SHARE
 	`, session.BlockchainID, profile.CheckpointStream,
 		session.AllowlistRevision).Scan(&row)

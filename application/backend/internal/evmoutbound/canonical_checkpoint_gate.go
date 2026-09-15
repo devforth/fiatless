@@ -7,6 +7,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -128,26 +129,8 @@ func lockCaughtUpCanonicalCheckpoint(
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
-		   AND checkpoint.allowlist_revision = (
-		       SELECT revision.revision
-		         FROM asset_allowlist_revisions AS revision
-		        WHERE revision.blockchain_id = checkpoint.blockchain_id
-		          AND revision.activated_at <= clock_timestamp()
-		        ORDER BY revision.revision DESC
-		        LIMIT 1
-		   )
-		   AND checkpoint.version > 0
-		   AND checkpoint.next_position > 0
-		   AND checkpoint.last_block_id IS NOT NULL
-		   AND checkpoint.last_block_hash IS NOT NULL
-		   AND btrim(checkpoint.last_block_hash) <> ''
-		   AND checkpoint.node_heads_observed_at IS NOT NULL
-		   AND checkpoint.last_successful_scan_at IS NOT NULL
-		   AND checkpoint.scanner_stale IS FALSE
-		   AND checkpoint.scanner_lag = 0
-		   AND checkpoint.halted_at IS NULL
-		   AND checkpoint.halt_reason IS NULL
-		   AND checkpoint.last_error IS NULL
+		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("checkpoint.blockchain_id", "clock_timestamp()")+`
+		   AND `+sqlfrag.HealthyCheckpoint+`
 		 FOR SHARE
 	`, blockchainID).Scan(&checkpoint)
 	if result.Error != nil {
@@ -288,14 +271,7 @@ func lockCanonicalSendAdmission(
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
 		   AND withdrawal.allowlist_revision = ?
-		   AND withdrawal.allowlist_revision = (
-		       SELECT revision.revision
-		         FROM asset_allowlist_revisions AS revision
-		        WHERE revision.blockchain_id = withdrawal.blockchain_id
-		          AND revision.activated_at <= clock_timestamp()
-		        ORDER BY revision.revision DESC
-		        LIMIT 1
-		   )
+		   AND withdrawal.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "clock_timestamp()")+`
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR
 		       (configured_chain.code = 'evm-' || runtime.reference AND

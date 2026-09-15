@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -401,15 +402,7 @@ func lockNativeObservationReference(
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = ?
 		   AND checkpoint.allowlist_revision = ?
-		   AND checkpoint.version > 0 AND checkpoint.next_position > 0
-		   AND checkpoint.last_block_id IS NOT NULL
-		   AND checkpoint.last_block_hash IS NOT NULL
-		   AND btrim(checkpoint.last_block_hash) <> ''
-		   AND checkpoint.node_heads_observed_at IS NOT NULL
-		   AND checkpoint.last_successful_scan_at IS NOT NULL
-		   AND checkpoint.scanner_stale IS FALSE AND checkpoint.scanner_lag = 0
-		   AND checkpoint.halted_at IS NULL AND checkpoint.halt_reason IS NULL
-		   AND checkpoint.last_error IS NULL
+		   AND `+sqlfrag.HealthyCheckpoint+`
 		   AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now
 		   AND policy.mode IN ('count','safe_tag','finalized_tag')
 		 FOR SHARE OF checkpoint, head, policy

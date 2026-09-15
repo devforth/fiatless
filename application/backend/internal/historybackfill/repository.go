@@ -162,6 +162,33 @@ func (s statusRow) status(tx *gorm.DB) (string, error) {
 	return current, nil
 }
 
+// jobCandidateCTE picks one due history job FOR UPDATE SKIP LOCKED, with its
+// wallet and deposit rows alongside. Claim and FinalizeExhausted share
+// everything but the attempts comparator: `<` still has attempts, `>=` has
+// spent them. The %s is the adapter-key predicate the caller formats in.
+func jobCandidateCTE(attempts string) string {
+	return `
+		WITH candidate AS (
+			SELECT job.id, job.wallet_id, job.deposit_wallet_id
+			FROM history_backfill_jobs AS job
+			JOIN wallets AS wallet ON wallet.id = job.wallet_id
+			JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
+			LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
+			WHERE job.job_protocol = 1
+			  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
+			      IN ('pending', 'running')
+			  AND job.attempt_count ` + attempts + ` job.max_attempts
+			  AND (%s)
+			  AND (
+				(job.status IN ('pending', 'retry') AND job.next_attempt_at <= ?)
+				OR (job.status = 'running' AND job.lease_expires_at <= ?)
+			  )
+			ORDER BY COALESCE(job.next_attempt_at, job.lease_expires_at), job.created_at, job.id
+			FOR UPDATE OF job SKIP LOCKED
+			LIMIT 1
+		)`
+}
+
 func (s *SQLStore) Claim(
 	ctx context.Context,
 	owner string,
@@ -190,26 +217,7 @@ func (s *SQLStore) Claim(
 		// The main wallet's job has no deposit row; its address and status come
 		// from wallets and wallet_meta. A deposit wallet's floor and routing tag
 		// are its own; the main wallet has neither.
-		query := fmt.Sprintf(`
-			WITH candidate AS (
-				SELECT job.id, job.wallet_id, job.deposit_wallet_id
-				FROM history_backfill_jobs AS job
-				JOIN wallets AS wallet ON wallet.id = job.wallet_id
-				JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
-				LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
-				WHERE job.job_protocol = 1
-				  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
-				      IN ('pending', 'running')
-				  AND job.attempt_count < job.max_attempts
-				  AND (%s)
-				  AND (
-					(job.status IN ('pending', 'retry') AND job.next_attempt_at <= ?)
-					OR (job.status = 'running' AND job.lease_expires_at <= ?)
-				  )
-				ORDER BY COALESCE(job.next_attempt_at, job.lease_expires_at), job.created_at, job.id
-				FOR UPDATE OF job SKIP LOCKED
-				LIMIT 1
-			)
+		query := fmt.Sprintf(jobCandidateCTE("<")+`
 			UPDATE history_backfill_jobs AS job
 			SET status = 'running', delivery_count = job.delivery_count + 1,
 				next_attempt_at = NULL, last_attempt_at = ?,
@@ -570,26 +578,7 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 		if err != nil {
 			return err
 		}
-		query := fmt.Sprintf(`
-			WITH candidate AS (
-				SELECT job.id, job.wallet_id, job.deposit_wallet_id
-				FROM history_backfill_jobs AS job
-				JOIN wallets AS wallet ON wallet.id = job.wallet_id
-				JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
-				LEFT JOIN deposit_wallets AS deposit ON deposit.id = job.deposit_wallet_id
-				WHERE job.job_protocol = 1
-				  AND COALESCE(deposit.history_sync_status, meta.history_sync_status)
-				      IN ('pending', 'running')
-				  AND job.attempt_count >= job.max_attempts
-				  AND (%s)
-				  AND (
-					(job.status IN ('pending', 'retry') AND job.next_attempt_at <= ?)
-					OR (job.status = 'running' AND job.lease_expires_at <= ?)
-				  )
-				ORDER BY COALESCE(job.next_attempt_at, job.lease_expires_at), job.created_at, job.id
-				FOR UPDATE OF job SKIP LOCKED
-				LIMIT 1
-			)
+		query := fmt.Sprintf(jobCandidateCTE(">=")+`
 			UPDATE history_backfill_jobs AS job
 			SET status = 'dead', next_attempt_at = NULL,
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,

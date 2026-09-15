@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/sqlfrag"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -159,18 +161,7 @@ func (s *Store) Claim(
 			               WHERE checkpoint.blockchain_id = candidate.blockchain_id
 			                 AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 			                 AND checkpoint.allowlist_revision = candidate.allowlist_revision
-			                 AND checkpoint.version > 0
-			                 AND checkpoint.next_position > 0
-			                 AND checkpoint.last_block_id IS NOT NULL
-			                 AND checkpoint.last_block_hash IS NOT NULL
-			                 AND btrim(checkpoint.last_block_hash) <> ''
-			                 AND checkpoint.node_heads_observed_at IS NOT NULL
-			                 AND checkpoint.last_successful_scan_at IS NOT NULL
-			                 AND checkpoint.scanner_stale IS FALSE
-			                 AND checkpoint.scanner_lag = 0
-			                 AND checkpoint.halted_at IS NULL
-			                 AND checkpoint.halt_reason IS NULL
-			                 AND checkpoint.last_error IS NULL
+			                 AND `+sqlfrag.HealthyCheckpoint+`
 			          )`+options.CandidateFilter+`
 			        ORDER BY candidate.created_at, candidate.id
 			        FOR UPDATE SKIP LOCKED
