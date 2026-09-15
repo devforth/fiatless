@@ -37,6 +37,17 @@ type RawRPC interface {
 	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
+// BatchRPC is the optional node capability to carry several JSON-RPC calls
+// in one HTTP request. The head read uses it for its three tagged headers:
+// one token of the client's rate limiter instead of three, and one round
+// trip instead of three queued one behind the other. Behind a 10 RPS limiter
+// the three single calls cost 30% of the scanner's budget every second it
+// was behind the head. A node that refuses batches answers the whole
+// request with an error, and the head is then read one call at a time.
+type BatchRPC interface {
+	BatchCallContext(context.Context, []gethrpc.BatchElem) error
+}
+
 // TransactionRPC is the by-hash node capability the historical importer
 // needs; live scanning walks whole blocks and has no use for it.
 type TransactionRPC interface {
@@ -145,15 +156,25 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	return heads, nil
 }
 
+// headHeaders is one head read's three answers, however they were fetched.
+type headHeaders struct {
+	observed, safe, finalized          *types.Header
+	observedErr, safeErr, finalizedErr error
+}
+
 func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, error) {
 	// The latest header names the position and the hash in one read; asking
 	// eth_blockNumber first and then the header at that number cost a second
 	// token wait per head read and, behind a provider pool, could pair a
 	// number from one backend with a header from another.
-	observedHeader, err := s.rpc.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return scan.Heads{}, fmt.Errorf("read observed EVM head: %w", err)
+	answers, batched := s.readHeadHeadersBatched(ctx)
+	if !batched {
+		answers = s.readHeadHeadersOneByOne(ctx)
 	}
+	if answers.observedErr != nil {
+		return scan.Heads{}, fmt.Errorf("read observed EVM head: %w", answers.observedErr)
+	}
+	observedHeader := answers.observed
 	if observedHeader == nil || observedHeader.Number == nil || !observedHeader.Number.IsUint64() {
 		return scan.Heads{}, errors.New("read observed EVM head: invalid header")
 	}
@@ -164,11 +185,11 @@ func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, e
 	}
 
 	heads := scan.Heads{Observed: observed, ObservedAt: now.UTC()}
-	heads.Safe, err = s.optionalTaggedHead(ctx, "safe", big.NewInt(int64(gethrpc.SafeBlockNumber)), s.requireSafeTag)
+	heads.Safe, err = taggedHead("safe", answers.safe, answers.safeErr, s.requireSafeTag)
 	if err != nil {
 		return scan.Heads{}, err
 	}
-	heads.Finalized, err = s.optionalTaggedHead(ctx, "finalized", big.NewInt(int64(gethrpc.FinalizedBlockNumber)), s.requireFinalizedTag)
+	heads.Finalized, err = taggedHead("finalized", answers.finalized, answers.finalizedErr, s.requireFinalizedTag)
 	if err != nil {
 		return scan.Heads{}, err
 	}
@@ -184,8 +205,41 @@ func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, e
 	return heads, nil
 }
 
-func (s *RPCSource) optionalTaggedHead(ctx context.Context, name string, tag *big.Int, required bool) (*scan.Head, error) {
-	header, err := s.rpc.HeaderByNumber(ctx, tag)
+// readHeadHeadersBatched asks a BatchRPC node for the three tagged headers
+// in one request. It reports false when the node is not a BatchRPC or
+// refused the batch as a whole; a per-element error is an answer.
+func (s *RPCSource) readHeadHeadersBatched(ctx context.Context) (headHeaders, bool) {
+	batch, ok := s.rpc.(BatchRPC)
+	if !ok {
+		return headHeaders{}, false
+	}
+	var answers headHeaders
+	elems := []gethrpc.BatchElem{
+		{Method: "eth_getBlockByNumber", Args: []any{"latest", false}, Result: &answers.observed},
+		{Method: "eth_getBlockByNumber", Args: []any{"safe", false}, Result: &answers.safe},
+		{Method: "eth_getBlockByNumber", Args: []any{"finalized", false}, Result: &answers.finalized},
+	}
+	if err := batch.BatchCallContext(ctx, elems); err != nil {
+		return headHeaders{}, false
+	}
+	answers.observedErr, answers.safeErr, answers.finalizedErr = elems[0].Error, elems[1].Error, elems[2].Error
+	return answers, true
+}
+
+func (s *RPCSource) readHeadHeadersOneByOne(ctx context.Context) headHeaders {
+	var answers headHeaders
+	answers.observed, answers.observedErr = s.rpc.HeaderByNumber(ctx, nil)
+	if answers.observedErr != nil {
+		return answers
+	}
+	answers.safe, answers.safeErr = s.rpc.HeaderByNumber(ctx, big.NewInt(int64(gethrpc.SafeBlockNumber)))
+	answers.finalized, answers.finalizedErr = s.rpc.HeaderByNumber(ctx, big.NewInt(int64(gethrpc.FinalizedBlockNumber)))
+	return answers
+}
+
+// taggedHead validates one optional tag's answer: an error or an empty
+// answer is "absent" unless the tag is required.
+func taggedHead(name string, header *types.Header, err error, required bool) (*scan.Head, error) {
 	if err != nil {
 		if !required {
 			return nil, nil

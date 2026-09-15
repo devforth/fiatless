@@ -98,6 +98,15 @@ func (c *EthereumClient) CallContext(ctx context.Context, result any, method str
 	return c.rpcClient.CallContext(ctx, result, method, args...)
 }
 
+// BatchCallContext forwards several JSON-RPC calls in one HTTP request. The
+// rate limiter counts the request once; each element carries its own error.
+func (c *EthereumClient) BatchCallContext(ctx context.Context, batch []gethrpc.BatchElem) error {
+	if c == nil || c.rpcClient == nil {
+		return ErrUninitialized
+	}
+	return c.rpcClient.BatchCallContext(ctx, batch)
+}
+
 // BalanceAtCanonicalHash reads native balance at one exact canonical block via
 // the raw EIP-1898 selector; ethclient.BalanceAtHash uses
 // requireCanonical=false, which is not sufficient for spend evidence.
