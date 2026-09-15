@@ -29,7 +29,7 @@
 #
 # The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 30 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 31.
+# NEXT repair starts at version 32.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -136,3 +136,5 @@ d95ece908707a01ab35343fc79e7517cb781814238756199eb6d136d8e7c1aae  26_a_free_tron
 054f15f71c0c6306e5e64a8c426e478749655fd7771536eab6dce28fbd6efe4b  29_sweep_planning_probes_by_wallet_and_asset.up.sql
 3f9ed201c8e7d9973ec0dff994dce581b684b8beadbddbae66f85c0a893096f6  30_every_family_proves_its_sweep_expiration.down.sql
 7e318ab2083520093916170574163ad1c53fb76d266fe1699b42146155d32b97  30_every_family_proves_its_sweep_expiration.up.sql
+1f9c25c473c32f1f0d710254415bf72827378b3756580446e398413664e2e37b  31_every_family_proves_its_withdrawal_absence.down.sql
+16dabba48d9893a1167279fbb923f517a7b4a7202adcc366171d3d4f8c75027c  31_every_family_proves_its_withdrawal_absence.up.sql

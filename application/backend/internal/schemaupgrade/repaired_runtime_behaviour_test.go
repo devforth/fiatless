@@ -22,7 +22,7 @@ func startPostgres(t *testing.T) func() {
 	return cleanup
 }
 
-// TestTheXRPLAbsenceProofIsCallableByRuntimeAndNotVacuous carries forward the one
+// TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous carries forward the one
 // property TestPinnedHistoricalUpgradeMatchesFreshInstall asserted that nothing else
 // did.
 //
@@ -42,26 +42,30 @@ func startPostgres(t *testing.T) func() {
 // So both halves are asserted here: that runtime can call it at all, and that it says
 // FALSE for a withdrawal with no XRPL intent. The second is what makes the first
 // non-vacuous.
-func TestTheXRPLAbsenceProofIsCallableByRuntimeAndNotVacuous(t *testing.T) {
+func TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
-		var provablyAbsent bool
-		// An unknown withdrawal has no XRPL intent at all, and the function requires
-		// at least one — so FALSE is the correct answer, and getting it back proves
-		// the function exists, runs, and is EXECUTE-able as runtime.
-		if err := runtimeDB.Raw(`
-			SELECT public.xrpl_signed_send_is_provably_absent(
-				'00000000-0000-0000-0000-0000000000ff'::uuid,
-				'00000000-0000-0000-0000-0000000000fe'::uuid)`).
-			Scan(&provablyAbsent).Error; err != nil {
-			t.Fatalf("runtime call of xrpl_signed_send_is_provably_absent: %v", err)
-		}
-		if provablyAbsent {
-			t.Error("xrpl_signed_send_is_provably_absent returned true for a " +
-				"withdrawal with no XRPL intent; that vacuous true would let an " +
-				"unrelated withdrawal be re-signed")
+		// Version 31 gave Solana and Tron the same proof; the lifecycle trigger
+		// runs all three as the updating role, so each must be callable.
+		for _, family := range []string{"xrpl", "solana", "tron"} {
+			var provablyAbsent bool
+			// An unknown withdrawal has no intent at all, and the function requires
+			// at least one — so FALSE is the correct answer, and getting it back
+			// proves the function exists, runs, and is EXECUTE-able as runtime.
+			if err := runtimeDB.Raw(`
+				SELECT public.` + family + `_signed_send_is_provably_absent(
+					'00000000-0000-0000-0000-0000000000ff'::uuid,
+					'00000000-0000-0000-0000-0000000000fe'::uuid)`).
+				Scan(&provablyAbsent).Error; err != nil {
+				t.Fatalf("runtime call of %s_signed_send_is_provably_absent: %v", family, err)
+			}
+			if provablyAbsent {
+				t.Errorf("%s_signed_send_is_provably_absent returned true for a "+
+					"withdrawal with no intent; that vacuous true would let an "+
+					"unrelated withdrawal be re-signed", family)
+			}
 		}
 	})
 
