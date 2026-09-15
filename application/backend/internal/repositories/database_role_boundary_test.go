@@ -103,6 +103,12 @@ var databaseRoleAdminReads = append(
 	// migration 89, persistent task health — the console shows an operator which
 	// loops last succeeded, so the grant is deliberate rather than incidental.
 	"task_health",
+	// Migration 19 in THIS directory: the console's roles and the permission
+	// keys each holds. Read on every authorized request to resolve the
+	// session's permissions, and written from the role editor. fiatless_runtime
+	// is granted nothing on it — no backend lane resolves a console permission
+	// — and the up migration proves that before it commits.
+	"admin_roles",
 	// Migration 11 in THIS directory (not the legacy stream): a view, and the
 	// only money object the console may read. It exists so the wallet page can
 	// show per-asset balances without the role holding chain_effects,
@@ -377,15 +383,46 @@ func TestDatabaseRoleBoundaryEnforcesExactSweepLockTickets(t *testing.T) {
 	})
 }
 
+// TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter.
+//
+// THE BOUNDARY MOVED IN VERSION 23, from "the runtime may not touch the sweep
+// tables" to "the runtime may not ERASE them". The original rule came from
+// docs/adr/0007-durable-evm-sweeping.md, which had every sweep transaction
+// assume fiatless_sweep_writer via SET ROLE. That was never built -- no
+// production code calls SET ROLE, bootstrap-db-roles.sh REVOKEs the membership
+// that would allow it, the capability role is NOLOGIN, and it held INSERT on
+// one of seventeen tables anyway. So the rule this test pinned was not a
+// boundary the system respected; it was the reason the lane raised
+// `permission denied` every ten seconds and no deployment ever swept, while
+// /readyz reported the money lane healthy.
+//
+// What is still enforced, and is now the real rule, is below: these tables are
+// the evidence of what the lane did with money, so the runtime appends and
+// advances state and may never DELETE or TRUNCATE. fiatless_admin -- the
+// console's identity -- stays out entirely, which is the separation that does
+// hold something in.
 func TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
-		for _, table := range databaseRoleSweepTables {
-			if databaseRoleCanMutateTable(t, db, role, table) {
-				t.Errorf("role %s can mutate public.%s", role, table)
-			}
+	// The console identity may not touch the sweep lane at all; unchanged.
+	for _, table := range databaseRoleSweepTables {
+		if databaseRoleCanMutateTable(t, db, testutil.PostgresAdminRole, table) {
+			t.Errorf("role %s can mutate public.%s", testutil.PostgresAdminRole, table)
 		}
+	}
+
+	// The runtime must be able to write them -- it is the only role that can,
+	// and a sweep that cannot write its own bookkeeping cannot run. Asserted
+	// positively so this test fails again if version 23 is ever reverted
+	// without the lane being given another way in.
+	for _, table := range databaseRoleSweepTables {
+		if !databaseRoleCanMutateTable(t, db, testutil.PostgresRuntimeRole, table) {
+			t.Errorf("role %s cannot write public.%s, so the sweep lane cannot run",
+				testutil.PostgresRuntimeRole, table)
+		}
+	}
+
+	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
 		testutil.WithPostgresRole(t, db, role, func(roleDB *gorm.DB) {
 			for _, table := range databaseRoleSweepTables {
 				err := roleDB.Session(&gorm.Session{NewDB: true}).
@@ -499,27 +536,49 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	if !databaseRoleEqualStrings(got, want) {
 		t.Fatalf("AdminForth readable relations = %v, want %v", got, want)
 	}
-	// admin_users is the console's CRUD authority; audit_events is INSERT-only
-	// (migration 107) so a console mutation can name the human who made it.
-	// Nothing else may be written from the console, at all — see
-	// admin_console_boundary_test.go for what each of those two actually admits.
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_users", "audit_events"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_users audit_events]", got)
+	// admin_users and admin_roles are the console's CRUD authority — who holds an
+	// account, and what an account may do (migration 19); audit_events is
+	// INSERT-only (migration 107) so a console mutation can name the human who
+	// made it. Nothing else may be written from the console, at all — see
+	// admin_console_boundary_test.go for what each of those actually admits.
+	//
+	// This list is the reviewed statement of the console's write surface, so a
+	// migration that grants it one more table fails here until somebody says so
+	// out loud. Migration 19 is exactly that: it widened the surface by one.
+	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_roles", "admin_users", "audit_events"}) {
+		t.Fatalf("AdminForth mutable relations = %v, want [admin_roles admin_users audit_events]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
+		// `security_admin` is the only role migration 19 seeds; the console
+		// creates the rest itself, which is the write exercised first here.
+		if err := admin.Exec(`
+			INSERT INTO admin_roles (name, label, permissions)
+			VALUES ('boundary_probe', 'Boundary probe', '["wallets:list"]'::jsonb)
+		`).Error; err != nil {
+			t.Fatalf("AdminForth create role: %v", err)
+		}
 		id := uuid.New()
 		if err := admin.Exec(`
 			INSERT INTO admin_users (id, email, password_hash, role)
-			VALUES (?, ?, 'role-boundary-hash', 'observer')
+			VALUES (?, ?, 'role-boundary-hash', 'boundary_probe')
 		`, id, "role-boundary-"+id.String()+"@example.test").Error; err != nil {
 			t.Fatalf("AdminForth create user: %v", err)
 		}
 		if result := admin.Exec("UPDATE admin_users SET role = 'security_admin' WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("AdminForth update user: rows=%d err=%v", result.RowsAffected, result.Error)
 		}
+		if result := admin.Exec(`
+			UPDATE admin_roles SET permissions = '["wallets:list","wallets:show"]'::jsonb
+			 WHERE name = 'boundary_probe'
+		`); result.Error != nil || result.RowsAffected != 1 {
+			t.Fatalf("AdminForth edit role: rows=%d err=%v", result.RowsAffected, result.Error)
+		}
 		if result := admin.Exec("DELETE FROM admin_users WHERE id = ?", id); result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("AdminForth delete user: rows=%d err=%v", result.RowsAffected, result.Error)
+		}
+		if result := admin.Exec("DELETE FROM admin_roles WHERE name = 'boundary_probe'"); result.Error != nil || result.RowsAffected != 1 {
+			t.Fatalf("AdminForth delete role: rows=%d err=%v", result.RowsAffected, result.Error)
 		}
 	})
 }

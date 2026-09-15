@@ -478,6 +478,26 @@ write originated from a Go function: the future dedicated writer process and
 its credential are an explicit trusted boundary. That credential must not be
 available to the API, AdminForth, humans, or generic jobs, and every pooled
 transaction must execute and verify `SET ROLE fiatless_sweep_writer`.
+
+> **SUPERSEDED by migration 23 (2026-09-13). The paragraph above describes a
+> design that was never built, and believing it cost the lane entirely.** No
+> production code ever called `SET ROLE` (it appears only in
+> `internal/testutil`); `bootstrap-db-roles.sh` REVOKEs every membership between
+> the fiatless roles, so `fiatless_runtime` could not assume the capability role;
+> the role is `NOLOGIN`, so nothing could connect as it either; and it held
+> INSERT on one of seventeen `evm_sweep_*` tables and UPDATE on none, so even the
+> intended design would have failed on the statement after the first insert. The
+> result: with the lane switched on it raised `permission denied` every ten
+> seconds while `/readyz` reported `money_lanes ok`, and no deployment ever swept.
+>
+> The separation is not being rebuilt, because it does not hold anything in:
+> `fiatless_runtime` already has full DML on `withdrawals`, the ledger and
+> `chain_effects`, so fencing only the sweep lane's own bookkeeping guards a door
+> in a wall that is not there — while costing a `SET ROLE` in every sweep
+> transaction whose omission is exactly the outage above. Migration 23 grants
+> `fiatless_runtime` SELECT, INSERT and UPDATE on those tables and withholds
+> DELETE, which is the part of the separation that is worth keeping: the lane
+> appends evidence of what it did with money and never erases it.
 Planning and reservation now have deterministic database-time
 expire/re-observe/replan behavior and bounded observation/quote evidence.
 Final send does not yet exist and therefore cannot revalidate those bounds.

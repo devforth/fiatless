@@ -88,21 +88,38 @@ const runtimeVersionQuery = `SELECT version, dirty FROM public.schema_migrations
 // runtimeUnreadableTables are the public tables fiatless_runtime is DELIBERATELY
 // kept out of, and the reason version 10 grants on one relation instead of
 // reaching for ALTER DEFAULT PRIVILEGES ... GRANT SELECT ON TABLES, which would
-// have opened all six.
+// have opened every table in the schema.
 //
-// admin_users holds console credentials; the five sweep tables are the signing
-// and fee-reservation surface the runtime role has no business reading. A grant
-// that leaked to any of them would be a worse defect than the 503 it repaired,
-// so this list is asserted as an EXACT set below rather than table by table:
-// naming them individually proves nothing about a seventh table that also became
-// unreadable, or about a table that quietly became readable.
+// admin_users holds console credentials and admin_roles holds what each console
+// role may do (migration 19). A grant that leaked to either would be a worse
+// defect than the 503 version 10 repaired, so this list is asserted as an EXACT
+// set below rather than table by table: naming them individually proves nothing
+// about a third table that also became unreadable, or about one that quietly
+// became readable.
+//
+// admin_roles is here because migration 19 granted it to fiatless_admin alone --
+// no backend lane resolves a console permission, and a role table the runtime
+// can read is a role table the runtime can be tricked into reading. That
+// migration proves the absence of the grant before it commits; this proves it
+// stayed absent.
+//
+// THE FIVE SWEEP TABLES LEFT THIS SET IN VERSION 23, and their departure is the
+// fix rather than the leak this guard is looking for. They were listed as "the
+// signing and fee-reservation surface the runtime role has no business reading"
+// -- but the runtime role IS the sweep lane: docs/adr/0007's plan to run those
+// transactions as fiatless_sweep_writer via SET ROLE was never built (nothing
+// calls SET ROLE, bootstrap-db-roles.sh REVOKEs the membership, the role is
+// NOLOGIN), so withholding them did not move the work to a smaller identity, it
+// stopped the work. With the lane switched on it raised `permission denied for
+// table evm_sweep_fee_reservations` every ten seconds and no deployment ever
+// swept. What still holds is that the runtime cannot ERASE them -- DELETE and
+// TRUNCATE stay off, asserted in
+// internal/repositories/database_role_boundary_test.go -- and that
+// fiatless_admin, the console's identity, still cannot read a signed intent at
+// all.
 var runtimeUnreadableTables = []string{
+	"admin_roles",
 	"admin_users",
-	"evm_sweep_broadcast_attempts",
-	"evm_sweep_fee_reservations",
-	"evm_sweep_leg_executions",
-	"evm_sweep_nonce_allocations",
-	"evm_sweep_signed_transaction_intents",
 }
 
 // TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse is the acceptance
@@ -120,7 +137,7 @@ var runtimeUnreadableTables = []string{
 // It asserts against pg_catalog on a built database rather than against the
 // migration's text, and it asserts in both directions, because the two failure
 // modes are opposite: too little and readiness stays broken; too much and the
-// role boundary six other tables depend on is gone.
+// role boundary runtimeUnreadableTables names is gone.
 func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
@@ -140,7 +157,10 @@ func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 			"unreadable: %v", len(readable), unreadable)
 	}
 
-	// GUARD 2 — the anti-leak net. Exactly the six, no more and no fewer.
+	// GUARD 2 — the anti-leak net. Exactly runtimeUnreadableTables, no more and
+	// no fewer. Stated as the list rather than a count, because a count in a
+	// comment goes stale the first time the set changes and reads as authority
+	// while it does.
 	want := append([]string(nil), runtimeUnreadableTables...)
 	sort.Strings(want)
 	if strings.Join(unreadable, ",") != strings.Join(want, ",") {
@@ -173,7 +193,7 @@ func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 			`INSERT INTO public.schema_migrations (version, dirty) VALUES (1, false)`).Error
 		requireSQLState(t, err, "42501", "fiatless_runtime INSERT into schema_migrations")
 
-		// GUARD 5 — the six are still refused in practice, and refused for the
+		// GUARD 5 — they are still refused in practice, and refused for the
 		// right reason. admin_users stands for the set: a 42501 here proves the
 		// relation exists and the privilege system said no, which is exactly
 		// what 42P01 from a misspelling would NOT prove.
@@ -227,7 +247,7 @@ func TestVersionTenRollbackTakesTheVersionReadAwayAgain(t *testing.T) {
 // only has_table_privilege sees all three.
 //
 // Base tables only ('r' and partitioned 'p'). Views carry their own grant
-// surface and the six deliberate exclusions are all tables, so widening the
+// surface and the deliberate exclusions are all tables, so widening the
 // relkind list would mix a different question into the same set comparison.
 func runtimeTableAccess(t *testing.T, db *gorm.DB) (readable, unreadable []string) {
 	t.Helper()
