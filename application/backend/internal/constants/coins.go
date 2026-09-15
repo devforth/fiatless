@@ -64,7 +64,16 @@ func (c Coin) CoinID() uuid.UUID {
 var Coins = []Coin{
 	// ---- Native coins ----
 	{
-		Code: "trx", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: false,
+		// IsActive: true like every other coin here. It was false, alone in this
+		// list and with no comment, since the initial import -- so a fresh
+		// deployment seeded TRX inactive and the two testnet coin reads that
+		// filter on the flag omitted it. Nothing in the money, deposit, sweep,
+		// rate or merchant-API path observes this column (the merchant catalog
+		// filters chains.is_active), so this is consistency, not a repair: a
+		// database that has already booted keeps the old value, because
+		// initCoins inserts and never reconciles, and an operator may set it
+		// through POST /api/v1/coins.
+		Code: "trx", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "coinranking": "qUhEFk1I61atv"},
 		Deployments: []Deployment{
 			{BlockchainID: TronMainnetBlockchainID, Type: models.TokenTypeNative, Decimals: 6},

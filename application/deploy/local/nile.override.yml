@@ -8,6 +8,20 @@ services:
       TRON_CANONICAL_ENABLED: "true"
       TRON_NODE_TLS: "false"
       TRON_OUTBOUND_ENABLED: "true"
-      TRON_SWEEP_ENABLED: "false"
+      # Sweeping is ON here as of 2026-09-13. It was "false" because the lane
+      # could not run at all: the chain-neutral sweep tables carried no write
+      # grants for fiatless_runtime, so with the switch on it raised
+      # `permission denied` every ten seconds while /readyz reported the money
+      # lane healthy. Migration 23 fixed the grants; this stack is where the
+      # lane gets exercised, so it is enabled.
+      TRON_SWEEP_ENABLED: "true"
+      # At least one asset policy is required when the switch is on, and the
+      # lane refuses to compose without it. asset_key must equal
+      # chain_assets.asset_key EXACTLY ('native'); a key that matches nothing
+      # yields a lane that composes, schedules, and never claims a session.
+      TRON_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"10","retain_amount":"0"},{"asset_key":"tron:trc20:TDzBZRCi3zVho5wsEmYVRBu5GDijUtYS4U","minimum_sweep_amount":"1","retain_amount":"0"}]'
+      # withdrawals:write is on the local key so the payout lane can be driven
+      # from the API on this testnet stack; compose.yml's default key omits it.
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
       DEPOSIT_WALLET_WORKER_ENABLED: "true"
       HISTORY_BACKFILL_WORKER_ENABLED: "true"
