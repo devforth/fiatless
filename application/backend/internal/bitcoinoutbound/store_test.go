@@ -713,8 +713,13 @@ func TestSignedCoinsCannotBeHandedBack(t *testing.T) {
 // refusal the worker can wait on, not a partially written intent.
 func TestSigningRefusesAnUnfundedTreasury(t *testing.T) {
 	f := newOutboundFixture(t)
-	// A coin far too small to cover the payment plus its fee.
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 1_000)
+	// EXACTLY the payment, and not a satoshi for the fee. The claim gate in
+	// fencedCandidateFilter compares the treasury's coins against the amount
+	// alone and lets this through on purpose; pricing fees, dust and change is
+	// signing's job, and this is the case that proves signing still does it. A
+	// coin BELOW the amount never reaches here at all -- that is a wait, and
+	// TestAWithdrawalWaitingForCoinsKeepsItsAttempts owns it.
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 500_000)
 
 	execution := f.claim(t)
 	_, err := f.store.PrepareSignedTransaction(
@@ -781,8 +786,10 @@ func TestAFailedSigningReleasesTheClaim(t *testing.T) {
 		fees  *stubFees
 		funds int64
 	}{
-		"no usable fee estimate":  {fees: &stubFees{err: errors.New("no estimate")}, funds: 900_000},
-		"treasury cannot fund it": {fees: &stubFees{rate: 10}, funds: 1_000},
+		"no usable fee estimate": {fees: &stubFees{err: errors.New("no estimate")}, funds: 900_000},
+		// Exactly the payment and nothing for the fee: past the claim gate,
+		// refused by signing. Below the amount would never be claimed.
+		"treasury cannot fund it": {fees: &stubFees{rate: 10}, funds: 500_000},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)

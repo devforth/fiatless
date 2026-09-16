@@ -106,12 +106,86 @@ type SigningRequest struct {
 	ProviderID        string
 }
 
-// fencedCandidateFilter keeps a withdrawal with an open operator case unclaimable.
+// fencedCandidateFilter keeps a withdrawal unclaimable while an operator case is
+// open against it, and while the treasury cannot possibly fund it.
 const fencedCandidateFilter = `
 			          AND NOT EXISTS (
 			              SELECT 1 FROM outbound_reconciliation_cases AS parked
 			               WHERE parked.withdrawal_id = candidate.id
 			                 AND parked.status NOT IN ('resolved', 'cancelled')
+			          )
+			          -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION: the Bitcoin
+			          -- half of the rule internal/outbound/claim.go states for
+			          -- scanner lag. A treasury whose coins are momentarily all
+			          -- reserved is WAITING, not failing -- a burst of payouts
+			          -- takes them, and the change from the first is unspendable
+			          -- until its transaction confirms. The claim increments
+			          -- attempt_count before the selector is ever asked, so ten
+			          -- turns of that ordinary window retire the payout as
+			          -- failed/attempts_exhausted with the treasury solvent.
+			          -- Observed on signet 2026-09-16: three payouts issued
+			          -- together, two settled, the third burned all ten attempts
+			          -- and died with 1,375,375 sat sitting available.
+			          --
+			          -- Refunding the attempt instead is not available here and
+			          -- that is deliberate: protect_withdrawal_... admits a
+			          -- change to attempt_count ONLY on a fenced signing claim,
+			          -- where the reconciliation-case trigger beside it also
+			          -- admits an exact no-send deferral. So withdrawals get the
+			          -- gate and cases get the refund, by design.
+			          --
+			          -- A GATE, NOT THE FENCE. It mirrors lockAvailableCoins on
+			          -- which coins exist -- at the custody main address, the
+			          -- creating transaction not reverted -- and compares their
+			          -- total against the amount ALONE. Selection still owns
+			          -- fees, dust and change, so a claim that fails on those is
+			          -- a genuine fault and still costs an attempt, exactly as
+			          -- the scanner-lag gate leaves its trigger authoritative.
+			          --
+			          -- Only 'available' is counted, and a coin reserved for THIS
+			          -- withdrawal deliberately is not. It cannot matter: the
+			          -- reservation and the intent are written in one transaction
+			          -- inside lane.Prepare, so a withdrawal holding coins always
+			          -- has an intent, and the clause above has already let it
+			          -- through. An earlier draft counted them anyway; the whole
+			          -- suite stayed green with that clause deleted, which is what
+			          -- redundant is. Re-signing over the same outpoints is
+			          -- ActiveForWithdrawalTx's job, not this gate's.
+			          --
+			          -- 100000000 is not configuration: amount_sat is satoshi by
+			          -- name and Bitcoin's eight decimals are fixed by the
+			          -- protocol, which is why the decoder hardcodes them too.
+			          AND (
+			              -- Only a withdrawal that has never signed anything is
+			              -- WAITING for coins. Once an intent exists its bytes may
+			              -- be on the network and recovery owns the row: adoption
+			              -- finishes it, or attempts run out and
+			              -- ParkUnresolvableSigning opens an operator case, which
+			              -- is what those attempts are FOR. Gating it would fence
+			              -- a stranded payment away from the very path that
+			              -- resolves it. The same line ParkUnresolvableSigning
+			              -- draws: "One that never reached an intent has no bytes
+			              -- on any network and no coins held, and is an ordinary
+			              -- retry rather than an incident."
+			              EXISTS (
+			                  SELECT 1 FROM bitcoin_transaction_intents AS signed
+			                   WHERE signed.withdrawal_id = candidate.id
+			                     AND signed.blockchain_id = candidate.blockchain_id
+			              )
+			              OR EXISTS (
+			                  SELECT 1
+			                    FROM bitcoin_utxos AS coin
+			                    JOIN chain_transactions AS creator
+			                      ON creator.id = coin.chain_transaction_id
+			                     AND creator.blockchain_id = coin.blockchain_id
+			                     AND creator.state <> 'reverted'
+			                    JOIN chain_signer_bindings AS custody
+			                      ON custody.blockchain_id = coin.blockchain_id
+			                     AND custody.main_address = coin.address
+			                   WHERE coin.blockchain_id = candidate.blockchain_id
+			                     AND coin.status = 'available'
+			                  HAVING sum(coin.amount_sat) >= candidate.amount * 100000000
+			              )
 			          )`
 
 // Claim takes the next ready Bitcoin withdrawal under a fenced lease, on a
