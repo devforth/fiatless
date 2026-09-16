@@ -38,6 +38,20 @@ type NodeConfig struct {
 
 const defaultNodeTimeout = 2 * time.Minute
 
+// idleConnTimeout is how long a keep-alive connection to the node may sit
+// unused in the pool. It must stay BELOW Bitcoin Core's own
+// `-rpcservertimeout` (30 seconds by default), because Core closes an idle
+// connection when that expires and net/http will not retry the POST that lands
+// on it: a POST is replayable only with an Idempotency-Key, so the read failure
+// reaches the caller as a bare EOF. Left to http.DefaultTransport's 90 seconds,
+// with the scanner polling every 30, that collision produced 9 to 24 spurious
+// "node failure" errors an hour on signet — each one marking the checkpoint
+// scanner_stale and gating the sweep off until the next clean cycle.
+//
+// Ten seconds keeps pooling where it pays (the back-to-back reads inside one
+// drain) and drops the connection between polls, where it only rots.
+const idleConnTimeout = 10 * time.Second
+
 // maxNodeResponseBytes bounds one response, an order of magnitude above a
 // verbosity-3 mainnet block.
 const maxNodeResponseBytes = 512 << 20
@@ -51,9 +65,17 @@ func NewNodeClient(config NodeConfig) (*NodeClient, error) {
 	if timeout <= 0 {
 		timeout = defaultNodeTimeout
 	}
+	// Cloned from the standard transport so the dialer, proxy and TLS defaults
+	// are the ordinary ones; only the idle lifetime differs.
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("http.DefaultTransport is not an *http.Transport")
+	}
+	transport = transport.Clone()
+	transport.IdleConnTimeout = idleConnTimeout
 	return &NodeClient{
 		endpoint: endpoint, username: config.Username, password: config.Password,
-		http: &http.Client{Timeout: timeout},
+		http: &http.Client{Timeout: timeout, Transport: transport},
 	}, nil
 }
 
