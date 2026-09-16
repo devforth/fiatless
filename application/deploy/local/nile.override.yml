@@ -50,5 +50,69 @@ services:
       XRPL_SWEEP_ENABLED: "true"
       XRPL_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"5","retain_amount":"0"}]'
       XRPL_HISTORY_FLOOR_LEDGER: "20780000"
+      # Bitcoin signet acceptance (2026-09-15): the bitcoind service below for
+      # blocks, and a public Esplora for the address index Core does not keep.
+      # Same mnemonic as Tron by reference.
+      #
+      # CONFIRMATIONS 2 (and the reorg depth that must sit under it) because a
+      # signet block is ~10 minutes: the default 6 would put every step an hour
+      # apart. It exercises the same code, only sooner.
+      #
+      # The address type belongs to the DEPLOYMENT, not to a wallet: this value
+      # decides the treasury AND every deposit address, and two custody guards
+      # refuse a start that changes it (wallet_meta.main_wallet, then the
+      # immutable chain_signer_bindings row). So the acceptance runs all four
+      # the signer supports as four separate cycles, purging the chain and both
+      # guards between them -- not one consolidation over mixed inputs. Proven
+      # 2026-09-16: p2pkh, p2sh-p2wpkh, p2wpkh and p2tr each swept and
+      # reconciled to the satoshi, and their transaction sizes differ exactly as
+      # the script types require. Note p2wpkh is the config spelling; `bech32`
+      # is only the public API's outward name for it and fails at startup here.
+      BITCOIN_WALLET_MNEMONIC: ${BITCOIN_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
+      BITCOIN_WALLET_ADDRESS_TYPE: "p2tr"
+      BITCOIN_NODE_URL: "http://bitcoind:38332"
+      BITCOIN_NODE_USER: ${BITCOIN_NODE_USER:-fiatless}
+      BITCOIN_NODE_PASSWORD: ${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local}
+      BITCOIN_HISTORY_INDEX_URL: "https://mempool.space/signet/api"
+      BITCOIN_HISTORY_INDEX_RPS: "2"
+      BITCOIN_CANONICAL_CONFIRMATIONS: "2"
+      BITCOIN_CANONICAL_MAX_REORG_DEPTH: "1"
+      BITCOIN_OUTBOUND_ENABLED: "true"
+      BITCOIN_SWEEP_ENABLED: "true"
+      BITCOIN_SWEEP_MINIMUM_SAT: "20000"
       DEPOSIT_WALLET_WORKER_ENABLED: "true"
       HISTORY_BACKFILL_WORKER_ENABLED: "true"
+
+  # Bitcoin signet node for the acceptance loop. Signet is the right network
+  # here: a few hundred megabytes, a free faucet, and the same consensus rules
+  # as mainnet. No txindex — the app calls getblock/getblockhash/getblockcount/
+  # getblockchaininfo/getnetworkinfo/estimatesmartfee/sendrawtransaction and
+  # never getrawtransaction, so the address index it does need comes from an
+  # Esplora instance instead (BITCOIN_HISTORY_INDEX_URL).
+  bitcoind:
+    image: bitcoin/bitcoin:29.0
+    restart: unless-stopped
+    command:
+      - -signet
+      - -server=1
+      - -rpcbind=0.0.0.0
+      - -rpcallowip=0.0.0.0/0
+      - -rpcport=38332
+      - -rpcuser=${BITCOIN_NODE_USER:-fiatless}
+      - -rpcpassword=${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local}
+      - -dbcache=1024
+      - -listen=1
+      - -printtoconsole=1
+    volumes:
+      - bitcoin_signet_data:/home/bitcoin/.bitcoin
+    ports:
+      - "127.0.0.1:38332:38332"
+    healthcheck:
+      test: ["CMD-SHELL", "bitcoin-cli -signet -rpcport=38332 -rpcuser=${BITCOIN_NODE_USER:-fiatless} -rpcpassword=${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local} getblockchaininfo > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  bitcoin_signet_data:
