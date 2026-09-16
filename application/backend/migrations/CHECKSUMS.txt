@@ -29,7 +29,7 @@
 #
 # The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 30 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 32.
+# NEXT repair starts at version 33.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -138,3 +138,5 @@ d95ece908707a01ab35343fc79e7517cb781814238756199eb6d136d8e7c1aae  26_a_free_tron
 7e318ab2083520093916170574163ad1c53fb76d266fe1699b42146155d32b97  30_every_family_proves_its_sweep_expiration.up.sql
 1f9c25c473c32f1f0d710254415bf72827378b3756580446e398413664e2e37b  31_every_family_proves_its_withdrawal_absence.down.sql
 16dabba48d9893a1167279fbb923f517a7b4a7202adcc366171d3d4f8c75027c  31_every_family_proves_its_withdrawal_absence.up.sql
+3f97a1173532b501da34c186198a46c180c44ec950fbc9329efc5c654e367afd  32_the_utxo_lane_reads_its_bounds_from_an_index.down.sql
+e1eb11b7024e0ec0ba87d854caf1a8af8288c5016c0170486936394687d72a11  32_the_utxo_lane_reads_its_bounds_from_an_index.up.sql
