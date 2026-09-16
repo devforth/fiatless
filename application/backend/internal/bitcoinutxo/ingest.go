@@ -98,6 +98,10 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 
 // advance is the high-water lane: one bounded window of newly confirmed blocks.
 func (i *Ingester) advance(tx *gorm.DB, next int64) (IngestResult, error) {
+	next, err := i.windowStart(tx, next)
+	if err != nil {
+		return IngestResult{}, err
+	}
 	result := IngestResult{FromPosition: next, ToPosition: next}
 	upper, err := i.windowEnd(tx, next)
 	if err != nil {
@@ -257,6 +261,49 @@ func (i *Ingester) confirmedPositions(tx *gorm.DB, from, to int64) ([]int64, err
 // transaction, and the shallowest transaction still detected or confirming
 // (the barrier; the cursor cannot go back to collect coins it skipped).
 // 'reverted' is terminal and never a barrier.
+// windowStart moves the cursor over positions that hold nothing to do. The
+// cursor is a block HEIGHT starting at zero, so a deployment provisioned at the
+// chain head has its first deposit hundreds of thousands of positions above it
+// with nothing in between, and stepping MaxPositionsPerRun at a time crawls
+// that emptiness for hours (16.8 of them on signet, over three days on
+// mainnet) while every cycle reports success and creates no coin. The deposit
+// is credited in the ledger throughout; it is simply not spendable, because the
+// sweep reserves from bitcoin_utxos and nothing was minted there.
+//
+// The jump is safe by construction: "no confirmed transaction in the stretch"
+// is exactly "no coin to create and no spend to apply". It is read from this
+// deployment's own durable rows — the lane never asks the node — and it stops
+// at the shallowest position still confirming, because a transaction that has
+// not confirmed yet holds its place and its outputs must be applied before
+// anything that spends them.
+func (i *Ingester) windowStart(tx *gorm.DB, next int64) (int64, error) {
+	var bounds struct {
+		Resume  *int64 `gorm:"column:resume"`
+		Barrier *int64 `gorm:"column:barrier"`
+	}
+	if err := tx.Raw(`
+		SELECT
+			(SELECT min(inclusion_position) FROM chain_transactions
+			  WHERE blockchain_id = ? AND state = 'confirmed'
+			    AND inclusion_position >= ?) AS resume,
+			(SELECT min(inclusion_position) FROM chain_transactions
+			  WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
+			    AND inclusion_position >= ?) AS barrier
+	`, i.blockchainID, next, i.blockchainID, next).Scan(&bounds).Error; err != nil {
+		return 0, fmt.Errorf("find the next bitcoin UTXO position: %w", err)
+	}
+	start := next
+	if bounds.Resume != nil && *bounds.Resume > start {
+		start = *bounds.Resume
+	}
+	// Never past work that has not confirmed: park on it instead and let the
+	// window open when it does.
+	if bounds.Barrier != nil && *bounds.Barrier < start {
+		start = *bounds.Barrier
+	}
+	return start, nil
+}
+
 func (i *Ingester) windowEnd(tx *gorm.DB, next int64) (int64, error) {
 	var bounds struct {
 		Frontier *int64 `gorm:"column:frontier"`

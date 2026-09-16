@@ -492,3 +492,119 @@ func TestAPartlySpentReservationStaysLive(t *testing.T) {
 		t.Fatalf("reservation is %q while it still holds a coin, want active", status)
 	}
 }
+
+// cursorNext reads the lane's high-water mark.
+func (f *ingestFixture) cursorNext(t *testing.T) int64 {
+	t.Helper()
+	return f.count(t, `SELECT next_position FROM bitcoin_utxo_ingestion_cursors
+	                    WHERE blockchain_id = ?`)
+}
+
+// TestTheLaneJumpsTheEmptyStretchToTheFirstCoin.
+//
+// The cursor is a block height starting at zero, and the window is bounded by
+// MaxPositionsPerRun. A deployment provisioned at the chain head therefore has
+// its first deposit thousands of positions above the cursor with NOTHING in
+// between, and the lane walked that emptiness a hundred positions at a time.
+//
+// Measured on signet: the cursor was at 120,800 with the deposit at 322,279,
+// moving 200 positions a minute — 16.8 hours before the coin could be seen, and
+// every one of those cycles reported success with zero coins created. On
+// mainnet the same cold start is over three days. The deposit is credited in
+// the ledger the whole time; it is simply not spendable, because the sweep
+// reserves from bitcoin_utxos and nothing had been minted there.
+//
+// Skipping a stretch that holds no confirmed transaction is safe by
+// construction: there is no coin to create and no spend to apply, which is
+// exactly what "no rows in the window" means.
+func TestTheLaneJumpsTheEmptyStretchToTheFirstCoin(t *testing.T) {
+	f := newIngestFixture(t)
+	// Far past one window of MaxPositionsPerRun, and past fifty of them.
+	f.nextPosition = 5000
+	_, position := f.transaction(t, "aa", "confirmed", map[string]string{
+		"out:0": ownedAddress + "|0.005",
+	})
+
+	ingester := f.ingester(t)
+	// The fixture seeds its own confirmed transaction at position 1, so the
+	// first cycle consumes that. The SECOND is the one under test: from there
+	// to the deposit is nothing but empty positions.
+	if _, err := ingester.RunOnce(context.Background()); err != nil {
+		t.Fatalf("ingest the fixture's own position: %v", err)
+	}
+	if got := f.cursorNext(t); got >= position {
+		t.Fatalf("the first cycle already reached %d, so this proves nothing", got)
+	}
+	result, err := ingester.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	if result.CoinsCreated != 1 {
+		t.Fatalf("one cycle created %d coins with the only transaction at position %d; "+
+			"the lane is still stepping through empty positions", result.CoinsCreated, position)
+	}
+	if got := f.coinCount(t); got != 1 {
+		t.Fatalf("coins = %d, want the deposit", got)
+	}
+	if got := f.cursorNext(t); got <= position {
+		t.Fatalf("cursor stopped at %d, want past the transaction at %d", got, position)
+	}
+}
+
+// TestTheJumpStopsAtUnconfirmedWork is the half that keeps the jump honest.
+//
+// Skipping empty positions must not skip positions that merely have nothing
+// CONFIRMED yet: a transaction still confirming holds its place, and jumping
+// over it would mint the coins beyond it first and leave its own outputs to be
+// applied after a spend that depends on them.
+func TestTheJumpStopsAtUnconfirmedWork(t *testing.T) {
+	f := newIngestFixture(t)
+	f.nextPosition = 5000
+	_, pending := f.transaction(t, "aa", "detected", map[string]string{
+		"out:0": ownedAddress + "|0.005",
+	})
+	f.nextPosition = 9000
+	f.transaction(t, "bb", "confirmed", map[string]string{
+		"out:0": ownedAddress + "|0.007",
+	})
+
+	ingester := f.ingester(t)
+	// Clear the fixture's own position first, so the cycle under test starts
+	// ABOVE it and the only way forward is a jump.
+	if _, err := ingester.RunOnce(context.Background()); err != nil {
+		t.Fatalf("ingest the fixture's own position: %v", err)
+	}
+	if got := f.cursorNext(t); got >= pending {
+		t.Fatalf("the first cycle already reached %d, so this proves nothing", got)
+	}
+
+	result, err := ingester.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	if result.CoinsCreated != 0 {
+		t.Fatalf("created %d coins past an unconfirmed barrier", result.CoinsCreated)
+	}
+	if got := f.cursorNext(t); got > pending {
+		t.Fatalf("cursor reached %d, past the transaction still confirming at %d", got, pending)
+	}
+	if got := f.coinCount(t); got != 0 {
+		t.Fatalf("coins = %d, want none while the barrier stands", got)
+	}
+
+	// And once it confirms, both are reached.
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = 'confirmed', current_confirmation_count = 1,
+		       remaining_confirmation_count = 0, progress_percent = 100,
+		       confirmed_at = now()
+		 WHERE blockchain_id = ? AND state = 'detected'`, f.blockchainID)
+	for cycle := 0; cycle < 2; cycle++ {
+		if _, err := ingester.RunOnce(context.Background()); err != nil {
+			t.Fatalf("ingest after the barrier lifted: %v", err)
+		}
+	}
+	if got := f.coinCount(t); got != 2 {
+		t.Fatalf("coins = %d, want both once nothing blocks the way", got)
+	}
+}
