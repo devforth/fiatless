@@ -12,6 +12,7 @@ import {
   CHAIN_LOGO_ANNOTATION,
   EXPLORER_TX_ANNOTATION,
   foreignKeyOf,
+  shortAddress,
 } from "../custom/addressDisplay.js";
 import { explorerTxUrl } from "../custom/explorerLink.js";
 import {
@@ -149,7 +150,7 @@ const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adm
     // catalog reads, not one per row: six families and twelve networks,
     // whatever the page size.
     const [networks, families] = await Promise.all([
-      adminforth.resource("blockchains").list([], 1000, 0, [], ["id", "chain_id", "explorer_url"]),
+      adminforth.resource("blockchains").list([], 1000, 0, [], ["id", "chain_id", "name", "network", "explorer_url"]),
       adminforth.resource("chains").list([], 1000, 0, [], ["id", "code", "logo_url"]),
     ]);
     const familyById = new Map<string, { code: unknown; logo: unknown }>();
@@ -158,13 +159,15 @@ const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adm
         familyById.set(family.id, { code: family.code, logo: family.logo_url });
       }
     }
-    const byNetwork = new Map<string, { logo: unknown; code: unknown; explorer: unknown }>();
+    const byNetwork = new Map<string, { logo: unknown; code: unknown; name: unknown; network: unknown; explorer: unknown }>();
     for (const network of networks) {
       if (typeof network?.id !== "string") continue;
       const family = typeof network.chain_id === "string" ? familyById.get(network.chain_id) : undefined;
       byNetwork.set(network.id, {
         logo: family?.logo ?? null,
         code: family?.code ?? null,
+        name: network.name,
+        network: network.network,
         explorer: network.explorer_url ?? null,
       });
     }
@@ -175,6 +178,9 @@ const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adm
       const blockchainId = foreignKeyOf(row, "blockchain_id");
       const chain = blockchainId ? byNetwork.get(blockchainId) : undefined;
       row[CHAIN_LOGO_ANNOTATION] = chain?.logo ?? null;
+      row._chain_code = chain?.code ?? null;
+      row._chain_name = chain?.name ?? null;
+      row._chain_network = chain?.network ?? null;
       // Built here rather than in the browser: the spelling each explorer wants
       // differs per family, and one place deciding it is one place to be wrong.
       row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash, chain?.code);
@@ -195,7 +201,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   table: "wallet_transactions",
   resourceId: "wallet_transactions",
   label: "Transactions",
-  recordLabel: (r) => `${r.tx_hash || r.id}`,
+  recordLabel: (r) => `Transaction ${shortAddress(r.tx_hash || r.id)}`,
   options: {
     allowedActions: {
       create: false,
@@ -205,6 +211,13 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     // A wallet history reads backwards from now. `event_time` is the block
     // time, not the row's confirmation stamp, so this really is chain order.
     defaultSort: { columnName: "event_time", direction: "desc" },
+    pageInjections: { show: { afterBreadcrumbs: ["@@/BitcoinTransactionFlow.vue"] } },
+    showFieldGroups: [
+      { groupName: "Wallet movement", columns: ["event_time", "blockchain_id", "wallet_amount", "symbol", "sender_address", "recipient_address"] },
+      { groupName: "Confirmation", columns: ["state", "current_confirmation_count", "required_confirmation_count", "confirmation_mode", "current_phase", "target_phase", "scanner_stale", "confirmed_at"] },
+      { groupName: "Chain record", columns: ["tx_hash", "block_position", "fee", "chain_transaction_id"] },
+      { groupName: "Record identifiers", columns: ["id", "wallet_id", "chain_asset_id"] },
+    ],
   },
   hooks: {
     list: {
@@ -216,6 +229,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   columns: [
     {
       name: "id",
+      label: "Movement ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: false },
@@ -226,6 +240,13 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       type: AdminForthDataTypes.DATETIME,
     },
     {
+      name: "blockchain_id",
+      label: "Chain",
+      type: AdminForthDataTypes.STRING,
+      foreignResource: { resourceId: "blockchains" },
+      components: { list: "@@/LedgerChain.vue" },
+    },
+    {
       // STRING, never DECIMAL: ValueRenderer.vue puts a decimal column through
       // parseFloat, and no amount on this console is ever a JavaScript float.
       // The cell prints it exactly, signed, with the row's own symbol.
@@ -234,7 +255,6 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       type: AdminForthDataTypes.STRING,
       components: {
         list: "@@/WalletAmount.vue",
-        show: "@@/WalletAmount.vue",
       },
       showIn: { show: true, list: true, filter: false },
     },
@@ -246,25 +266,44 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       showIn: { show: true, list: false, filter: true },
     },
     {
+      name: "counterparty",
+      label: "Counterparty",
+      virtual: true,
+      type: AdminForthDataTypes.STRING,
+      components: { list: "@@/TransactionCounterparty.vue" },
+      showIn: { list: true, show: false, filter: false, create: false, edit: false },
+    },
+    {
       // Short on the list, and a link out to the chain's own explorer. The row
       // click already opens this record's show page, so sending the hash there
       // too would spend the only affordance the column has on a destination
       // the whole row already reaches.
       name: "tx_hash",
-      label: "Transaction Hash",
+      label: "Transaction",
       type: AdminForthDataTypes.STRING,
       components: { list: "@@/TransactionHash.vue" },
     },
     {
       name: "state",
+      label: "Confirmation",
       type: AdminForthDataTypes.STRING,
       components: {
-        list: "@@/TransactionState.vue",
+        list: "@@/TransactionConfirmation.vue",
         show: "@@/TransactionState.vue",
       },
       // The filter stays the raw value: the badge is how a state reads, not
       // what it is called in the database.
       showIn: { show: true, list: true, filter: true },
+    },
+    {
+      name: "scanner_stale",
+      label: "Scanner",
+      type: AdminForthDataTypes.STRING,
+      enum: [
+        { value: false, label: "Scanning" },
+        { value: true, label: "Stale" },
+      ],
+      showIn: { show: true, list: false, filter: false },
     },
     {
       // Off the list: the state badge carries the count that qualifies it, so
@@ -336,18 +375,19 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "sender_address",
       label: "From",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionAddress.vue" },
-      ...sensitiveColumn("wallet_transactions", "sender_address"),
+      components: { list: "@@/TransactionAddress.vue", show: "@@/TransactionParty.vue" },
+      ...sensitiveColumn("wallet_transactions", "sender_address", { list: false }),
     },
     {
       name: "recipient_address",
       label: "To",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionAddress.vue" },
-      ...sensitiveColumn("wallet_transactions", "recipient_address"),
+      components: { list: "@@/TransactionAddress.vue", show: "@@/TransactionParty.vue" },
+      ...sensitiveColumn("wallet_transactions", "recipient_address", { list: false }),
     },
     {
       name: "fee",
+      label: "Network fee",
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: false },
     },
@@ -368,21 +408,15 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       // foreign resources: the link puts a raw uuid in the query string and the
       // connector has to match it as-is.
       name: "wallet_id",
-      label: "Wallet",
+      label: "Wallet ID",
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: true },
     },
     {
       name: "chain_asset_id",
-      label: "Chain Asset",
+      label: "Chain asset ID",
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: true },
-    },
-    {
-      name: "blockchain_id",
-      label: "Blockchain",
-      type: AdminForthDataTypes.STRING,
-      foreignResource: { resourceId: "blockchains" },
     },
     {
       // Click through to the canonical record, which carries the confirmation

@@ -1,12 +1,12 @@
 <template>
-  <section class="mt-6 space-y-4 text-gray-900 dark:text-gray-100" aria-labelledby="confirmation-policy-heading">
+  <section class="mb-5 space-y-4 rounded-md border border-consoleLineStrong bg-consoleSurface p-5 text-consoleText" aria-labelledby="confirmation-policy-heading" :aria-busy="loading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 id="confirmation-policy-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+        <h2 id="confirmation-policy-heading" class="text-base font-semibold text-consoleText">
           Active rule
         </h2>
-        <p class="text-sm text-gray-500 dark:text-gray-400">
-          What this network requires before a deposit counts as money.
+        <p class="mt-1 text-sm leading-6 text-consoleTextDim">
+          What this network requires before a deposit is confirmed.
         </p>
       </div>
       <!-- AdminForth's modal trigger wrapper is w-full (Modal.vue:4), which
@@ -14,7 +14,7 @@
            shrinks to the button again. Same wrapper AddEVMChain.vue uses. -->
       <span v-if="maySet" class="inline-flex">
       <Dialog
-        class="w-[520px]"
+        class="w-[calc(100vw-2rem)] max-w-[520px]"
         header="Change the confirmation rule"
         :buttons="footerButtons"
         :closeByClickOutside="false"
@@ -24,11 +24,11 @@
              this build does not bind through Dialog's v-if -- every dialog in
              this directory that actually opens uses this shape. -->
         <template #trigger>
-          <Button variant="secondary" :disabled="loading" @click="openDialog">Change</Button>
+          <Button variant="secondary" :disabled="loading" @click="openDialog">Change rule</Button>
         </template>
 
-        <div class="space-y-3 text-gray-900 dark:text-gray-100">
-          <p class="text-sm text-gray-500 dark:text-gray-400">
+        <div class="space-y-3 text-consoleText">
+          <p class="text-sm text-consoleTextDim">
             Currently <strong>{{ policy?.required_confirmation_count }}</strong> confirmations.
           </p>
           <label class="block text-sm font-medium">
@@ -42,39 +42,37 @@
           <p
             v-if="lowering"
             role="alert"
-            class="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+            class="rounded border border-pillWarningEdge bg-pillWarningFill p-2 text-sm text-consoleWarning"
           >
             Lowering the bar credits deposits on less finality. A reorg can still take back money
             released under the lower rule.
           </p>
-          <p v-if="submitError" role="alert" class="text-sm text-red-700 dark:text-red-300">{{ submitError }}</p>
+          <p v-if="submitError" role="alert" class="text-sm text-consoleNegative">{{ submitError }}</p>
         </div>
       </Dialog>
       </span>
     </div>
 
     <Skeleton v-if="loading" class="h-20 w-full" />
-    <p v-else-if="error" role="alert" class="text-sm text-red-700 dark:text-red-300">{{ error }}</p>
+    <p v-else-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
     <template v-else-if="policy">
       <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span class="text-3xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">
+        <span class="text-3xl font-semibold tabular-nums text-consoleText">
           {{ policy.required_confirmation_count ?? policy.target_phase }}
         </span>
-        <span class="text-sm text-gray-500 dark:text-gray-400">
+        <span class="text-sm text-consoleTextDim">
           {{ policy.mode === "count" ? "confirmations" : `target phase (${policy.mode})` }}
         </span>
-        <span class="text-sm text-gray-500 dark:text-gray-400">· version {{ policy.version }}</span>
+        <span class="text-sm text-consoleTextDim">· version {{ policy.version }}</span>
       </div>
-      <p class="text-sm text-gray-500 dark:text-gray-400">
-        A policy version is immutable. Changing the rule adds the next version and moves the
-        pointer; every transaction keeps the version it was detected under, so nothing already
-        credited is re-judged.
+      <p class="max-w-[80ch] text-sm leading-6 text-consoleTextDim">
+        Changing the rule creates a new version. Transactions already detected keep their original rule.
       </p>
-      <p v-if="policy.mode !== 'count'" class="text-sm text-gray-500 dark:text-gray-400">
+      <p v-if="policy.mode !== 'count'" class="text-sm text-consoleTextDim">
         Only count-based rules are editable here.
       </p>
     </template>
-    <p v-else class="text-sm text-gray-500 dark:text-gray-400">
+    <p v-else class="text-sm text-consoleTextDim">
       This network has no active policy; it is not provisioned.
     </p>
 

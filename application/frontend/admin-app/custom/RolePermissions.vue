@@ -1,34 +1,47 @@
 <template>
   <!-- The injected area supplies a dim default text colour in dark mode, so the
        root names its own; every coloured element below carries a light+dark pair. -->
-  <div class="w-full min-w-0 space-y-5 text-gray-900 dark:text-gray-100">
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-      <p class="text-sm font-medium text-gray-900 dark:text-gray-100">
-        {{ selectedCount }} of {{ allKeys.length }} permissions selected
+  <div class="role-permissions-editor w-full min-w-0 space-y-5 text-consoleText" :data-editable="editable">
+    <div class="permission-summary">
+      <div>
+        <h2 class="permission-eyebrow">{{ editable ? 'Granted' : 'Access granted by this role' }}</h2>
+        <p class="permission-total">{{ selectedCount }} <span>of {{ allKeys.length }}</span></p>
+        <p class="text-xs text-consoleTextDim">{{ selectedHighRiskCount }} {{ selectedHighRiskCount === 1 ? 'permission writes' : 'permissions write' }} or {{ selectedHighRiskCount === 1 ? 'reveals' : 'reveal' }} data</p>
+      </div>
+      <p v-if="editable" role="status" aria-live="polite" class="text-sm" :class="changedCount ? 'text-consoleWarning' : 'text-consoleTextDim'">
+        {{ changedCount ? `${changedCount} changed, not saved` : 'No unsaved permission changes' }}
       </p>
-      <p class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+      <p v-else class="permission-read-description text-consoleTextDim">Everyone assigned this role receives the access shown below. Changes to the role apply to all of those accounts.</p>
+    </div>
+    <div class="permission-legend text-xs text-consoleTextDim">
+      <span>✓ granted</span>
+      <p class="flex items-center gap-1.5">
         <span
-          class="h-2.5 w-2.5 shrink-0 rounded ring-1 ring-amber-400 dark:ring-amber-500 bg-amber-50 dark:bg-amber-950"
+          class="h-2.5 w-2.5 shrink-0 rounded ring-1 ring-pillWarningEdge bg-pillWarningFill"
           aria-hidden="true"
         />
-        Amber marks a permission that writes or reveals data. It is marked, never blocked.
+        {{ editable ? 'Boxed — this grant writes or reveals data. Marked, never blocked.' : 'Boxed checkmark — permission to write or reveal data' }}
       </p>
+      <span v-if="!editable">– not granted</span>
+      <span>— the action does not exist for that subject</span>
     </div>
+    <p v-if="editable" class="text-xs text-consoleTextDim">Column and row boxes set every cell they head. Nothing is written until you save.</p>
 
     <p
       v-if="wildcard"
-      role="alert"
-      class="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+      :role="editable ? 'alert' : 'note'"
+      class="rounded border border-pillWarningEdge bg-pillWarningFill p-2 text-sm text-consoleWarning"
     >
-      This role holds every permission there is, through the <code>*</code> bootstrap grant, so every
+      <template v-if="editable">This role holds every permission there is, through the <code>*</code> bootstrap grant, so every
       box below starts ticked. Saving this role from the console replaces the wildcard with exactly
-      the list shown here — what the role can do today, spelled out.
+      the list shown here — what the role can do today, spelled out.</template>
+      <template v-else><strong>Unrestricted access.</strong> The stored <code>*</code> grant includes every permission in this console, including permissions added in the future. The matrix shows the access available today.</template>
     </p>
 
-    <p v-if="strays.length > 0 && allKeys.length > 0" class="text-sm text-gray-500 dark:text-gray-400">
+    <p v-if="strays.length > 0 && allKeys.length > 0" class="text-sm text-consoleTextDim">
       {{ strays.length }} stored key{{ strays.length === 1 ? "" : "s" }} no longer exist in this
-      console and grant nothing: <code class="break-all">{{ strays.join(", ") }}</code>. Saving drops
-      {{ strays.length === 1 ? "it" : "them" }}.
+      console and grant nothing: <code class="break-all">{{ strays.join(", ") }}</code>.<template v-if="editable"> Saving drops
+      {{ strays.length === 1 ? "it" : "them" }}.</template>
     </p>
 
     <div v-if="offerBasedOn && (roles.length > 0 || basedOnError)" class="space-y-1">
@@ -37,7 +50,7 @@
            caption into a click target that toggles the dropdown. No `for`
            either: Select's inner input carries a hardcoded, shared id. -->
       <template v-if="roles.length > 0">
-        <p class="block text-sm font-medium text-gray-900 dark:text-gray-100">Based on</p>
+        <p class="block text-sm font-medium text-consoleText">Based on</p>
         <Select
           class="mt-1 w-full sm:w-96"
           v-model="basedOn"
@@ -46,36 +59,47 @@
           @update:modelValue="copyFrom"
         />
       </template>
-      <p v-if="basedOnError" role="alert" class="text-sm text-red-700 dark:text-red-300">
+      <p v-if="basedOnError" role="alert" class="text-sm text-consoleNegative">
         {{ basedOnError }}
       </p>
-      <p v-else class="text-xs text-gray-500 dark:text-gray-400">
+      <p v-else class="text-xs text-consoleTextDim">
         Replaces the ticks below with that role's permissions. Nothing is linked: the two roles drift
         apart from here.
       </p>
     </div>
 
-    <p v-if="grid.length === 0" class="text-sm text-gray-500 dark:text-gray-400">
-      No permission catalog reached this editor, so there is nothing to tick. The grid is derived
-      from the console's own configuration at boot.
+    <p v-if="grid.length === 0" class="text-sm text-consoleTextDim" role="status">
+      {{ editable ? 'The permission catalog is unavailable, so there is nothing to select.' : 'The permission catalog is unavailable. This view cannot describe the role’s effective access.' }} Reload the page to try again.
     </p>
 
-    <section v-for="(section, sectionIndex) in grid" :key="sectionIndex" class="space-y-2">
-      <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ section.title }}</h3>
-        <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
-          {{ countOf(section.keys) }}/{{ section.keys.length }}
+    <section v-for="(section, sectionIndex) in grid" :key="sectionIndex" class="permission-section">
+      <div class="permission-section-heading">
+        <label v-if="editable" class="permission-select-all">
+          <input type="checkbox" :checked="section.keys.length > 0 && countOf(section.keys) === section.keys.length" :indeterminate="countOf(section.keys) > 0 && countOf(section.keys) < section.keys.length" @change="apply(section.keys, ($event.target as HTMLInputElement).checked)" />
+          <span class="sr-only">All {{ section.title }} permissions</span>
+        </label>
+        <h3 class="text-sm font-semibold text-consoleText">{{ section.title }}</h3>
+        <span class="text-xs tabular-nums text-consoleTextDim">
+          {{ countOf(section.keys) }} of {{ section.keys.length }}{{ editable ? '' : ' granted' }}
         </span>
-        <span v-if="editable" class="flex items-center gap-2">
-          <button type="button" :class="LINK" @click="apply(section.keys, true)">Select all</button>
-          <button type="button" :class="LINK" @click="apply(section.keys, false)">Clear</button>
-        </span>
+        <span v-if="editable" class="ml-auto text-xs text-consoleTextFaint">Section {{ sectionIndex + 1 }} of {{ grid.length }}</span>
       </div>
 
-      <!-- Each table scrolls inside its own box; the page never scrolls sideways. -->
-      <div class="overflow-x-auto">
-        <table class="w-full min-w-[34rem] text-left text-sm text-gray-900 dark:text-gray-100">
-          <thead class="text-xs uppercase text-gray-500 dark:text-gray-400">
+      <p v-if="section.note" class="px-3 py-2 text-xs text-consoleTextDim">
+        {{ section.note }}
+      </p>
+
+      <!-- The box scrolls sideways only where it has to. An overflow-x
+           container is a scroll container on BOTH axes, which would anchor the
+           sticky header below to a box that never scrolls vertically and
+           silently do nothing; above `sm` the table fits its 34rem minimum. -->
+      <div class="permission-scroll overflow-x-auto" :tabindex="editable ? undefined : 0" :role="editable ? undefined : 'region'" :aria-label="editable ? undefined : `${section.title} permissions; scroll horizontally on small screens`">
+        <!-- Sized to its content, not to the band: stretched to 1900px the
+             Subject column took 1169px and left a section's single tick ~700px
+             from the label it belongs to, with nothing in between. -->
+        <table class="permission-table min-w-[34rem] text-left text-sm text-consoleText" :class="{ 'permission-table-single': !editable && section.columns.length === 1 }">
+          <caption v-if="!editable" class="sr-only">{{ section.title }}: {{ countOf(section.keys) }} of {{ section.keys.length }} permissions granted</caption>
+          <thead class="sticky top-14 z-10 bg-consoleSurface text-xs uppercase text-consoleTextDim">
             <tr>
               <th scope="col" class="py-2 pr-4 font-medium">Subject</th>
               <th
@@ -84,14 +108,12 @@
                 scope="col"
                 class="px-2 py-2 text-center font-medium"
               >
-                <div>{{ column.label }}</div>
-                <div v-if="editable" class="mt-0.5 flex justify-center gap-1.5 normal-case">
-                  <button type="button" :class="LINK" @click="apply(column.keys, true)">All</button>
-                  <button type="button" :class="LINK" @click="apply(column.keys, false)">Clear</button>
-                </div>
-              </th>
-              <th v-if="editable" scope="col" class="px-2 py-2 font-medium">
-                <span class="sr-only">Whole row</span>
+                <label v-if="editable && column.keys.length" class="permission-column-toggle">
+                  <input type="checkbox" :checked="countOf(column.keys) === column.keys.length" :indeterminate="countOf(column.keys) > 0 && countOf(column.keys) < column.keys.length" @change="apply(column.keys, ($event.target as HTMLInputElement).checked)" />
+                  <span>{{ column.label }}</span>
+                  <span class="sr-only"> — all {{ section.title }} subjects</span>
+                </label>
+                <span v-else>{{ column.label }}</span>
               </th>
             </tr>
           </thead>
@@ -99,58 +121,78 @@
             <tr
               v-for="row in section.rows"
               :key="row.id"
-              class="border-t border-gray-200 dark:border-gray-700"
+              class="border-t border-consoleLine"
             >
               <th scope="row" class="py-2 pr-4 align-top text-left font-normal">
-                <div class="font-medium text-gray-900 dark:text-gray-100">{{ row.label }}</div>
-                <div v-if="row.description" class="max-w-md text-xs text-gray-500 dark:text-gray-400">
+                <div class="flex items-center gap-2 font-medium text-consoleText">
+                  <label v-if="editable" class="permission-select-all">
+                    <input type="checkbox" :checked="row.keys.length > 0 && countOf(row.keys) === row.keys.length" :indeterminate="countOf(row.keys) > 0 && countOf(row.keys) < row.keys.length" @change="apply(row.keys, ($event.target as HTMLInputElement).checked)" />
+                    <span class="sr-only">All {{ row.label }} permissions</span>
+                  </label>
+                  {{ row.label }}
+                </div>
+                <div class="permission-subject-key font-mono text-xs text-consoleTextFaint" :class="editable ? 'pl-9' : ''">{{ row.id }}</div>
+                <div v-if="row.description && !section.note" class="max-w-md text-xs text-consoleTextDim">
                   {{ row.description }}
                 </div>
               </th>
               <td
                 v-for="(cell, cellIndex) in row.cells"
                 :key="cellIndex"
-                class="px-2 py-2 align-top text-center"
+                class="px-2 py-1 align-top text-center"
                 :title="cell.title"
               >
                 <template v-if="cell.missing">
-                  <span class="text-gray-400 dark:text-gray-500" aria-hidden="true">—</span>
+                  <span class="text-consoleTextDim" aria-hidden="true">—</span>
                   <span class="sr-only">{{ cell.title }}</span>
                 </template>
-                <span
+                <!-- A native label around a native box, because the target has
+                     to be the cell and not the 16px tick: this is the form
+                     that decides who can move money, and afcl's Checkbox
+                     renders a `for` label of its own, which cannot be nested
+                     inside another one. The box keeps its 16px look. -->
+                <label
                   v-else-if="editable"
-                  class="inline-flex items-center justify-center rounded py-0.5 pl-2"
-                  :class="cell.high ? 'ring-1 ring-amber-400 bg-amber-50 dark:ring-amber-500 dark:bg-amber-950' : ''"
+                  class="relative mx-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded"
+                  :class="cell.high ? HIGH_CHIP : ''"
                 >
-                  <Checkbox
-                    :modelValue="selected.has(cell.key)"
-                    @update:modelValue="(on) => apply([cell.key], on)"
-                  >
-                    <span class="sr-only">{{ cell.label }}</span>
-                  </Checkbox>
-                </span>
+                  <input
+                    type="checkbox"
+                    class="h-4 w-4 cursor-pointer accent-consoleLink [color-scheme:dark]"
+                    :checked="selected.has(cell.key)"
+                    @change="toggle(cell.key, $event)"
+                  />
+                  <span class="sr-only">{{ cell.label }}</span>
+                  <span v-if="originalSelected.has(cell.key) !== selected.has(cell.key)" class="permission-change" :class="selected.has(cell.key) ? 'text-consolePositive' : 'text-consoleWarning'">{{ selected.has(cell.key) ? 'added' : 'removed' }}</span>
+                </label>
                 <template v-else>
-                  <svg
-                    v-if="selected.has(cell.key)"
-                    class="mx-auto h-4 w-4"
-                    :class="cell.high ? 'text-amber-600 dark:text-amber-400' : 'text-green-700 dark:text-green-400'"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    aria-hidden="true"
+                  <!-- Read mode drew the high-risk tick in amber and the rest
+                       in green: one glyph, one size, one position, hue the only
+                       difference. The edit page already rings the high-risk
+                       cell; the same ring belongs on the grant an access review
+                       is reading. -->
+                  <span
+                    class="mx-auto flex h-7 w-7 items-center justify-center rounded"
+                    :class="cell.high && selected.has(cell.key) ? HIGH_CHIP : ''"
                   >
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                  <span v-else class="text-gray-400 dark:text-gray-500" aria-hidden="true">–</span>
+                    <svg
+                      v-if="selected.has(cell.key)"
+                      class="h-4 w-4"
+                      :class="cell.high ? 'text-consoleWarning text-consoleWarning' : 'text-consolePositive text-consolePositive'"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.5"
+                      aria-hidden="true"
+                    >
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span v-else class="text-consoleTextDim" aria-hidden="true">–</span>
+                  </span>
                   <span class="sr-only">
-                    {{ cell.label }}: {{ selected.has(cell.key) ? "granted" : "not granted" }}
+                    {{ cell.label }}: {{ selected.has(cell.key) ? (cell.high ? "granted; writes or reveals data" : "granted") : "not granted" }}
                   </span>
                 </template>
-              </td>
-              <td v-if="editable" class="whitespace-nowrap px-2 py-2 align-top text-right">
-                <button type="button" :class="LINK" @click="apply(row.keys, true)">All</button>
-                <button type="button" :class="LINK" @click="apply(row.keys, false)">Clear</button>
               </td>
             </tr>
           </tbody>
@@ -162,7 +204,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Checkbox, Select } from "@/afcl";
+import { Select } from "@/afcl";
 import { callAdminForthApi } from "@/utils";
 import {
   WILDCARD,
@@ -213,8 +255,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: "update:value", value: string[]): void }>();
 
-const LINK =
-  "rounded text-xs font-medium text-blue-700 hover:underline dark:text-blue-400 mx-0.5";
+/** High risk, said with a shape as well as a hue. */
+const HIGH_CHIP = "ring-1 ring-pillWarningEdge bg-pillWarningFill ring-pillWarningEdge bg-pillWarningFill";
 
 const meta = computed(() => (props.meta ?? {}) as { catalog?: CatalogSection[]; readonly?: boolean });
 const sections = computed<CatalogSection[]>(() =>
@@ -267,8 +309,15 @@ const grid = computed(() =>
         keys: cells.filter((cell) => !cell.missing).map((cell) => cell.key),
       };
     });
+    // Twelve rows carrying one identical sentence is one sentence. The
+    // Sensitive fields section says the same thing under every row it has,
+    // which roughly doubles the height of the tallest section on a page that
+    // is already three screens long, and says nothing after the first read.
+    const first = rows[0]?.description ?? "";
+    const note = first !== "" && rows.every((row) => row.description === first) ? first : "";
     return {
       title: section.title,
+      note,
       rows,
       columns: actions.map((action, actionIndex) => ({
         id: action.id,
@@ -285,9 +334,12 @@ const grid = computed(() =>
 const allKeys = computed(() => [...new Set(grid.value.flatMap((section) => section.keys))]);
 
 const selected = ref(new Set<string>());
+const originalSelected = ref(new Set<string>());
 const wildcard = ref(false);
 const strays = ref<string[]>([]);
 const selectedCount = computed(() => selected.value.size);
+const selectedHighRiskCount = computed(() => new Set(grid.value.flatMap((section) => section.rows.flatMap((row) => row.cells.filter((cell) => cell.high && selected.value.has(cell.key)).map((cell) => cell.key)))).size);
+const changedCount = computed(() => allKeys.value.filter((key) => originalSelected.value.has(key) !== selected.value.has(key)).length);
 const countOf = (keys: readonly string[]) => keys.filter((key) => selected.value.has(key)).length;
 
 // What we last emitted, so the value coming back through `record` is not read
@@ -311,6 +363,7 @@ function syncFrom(value: unknown): boolean {
   wildcard.value = adoption.wildcard;
   strays.value = adoption.strays;
   selected.value = adoption.selected;
+  originalSelected.value = new Set(adoption.selected);
   return true;
 }
 
@@ -319,6 +372,10 @@ const needsRewrite = () =>
   // Never rewrite against an empty catalog: every stored key would read as a
   // stray and the emission would be [], wiping the role's grants on save.
   allKeys.value.length > 0 && (wildcard.value || strays.value.length > 0);
+
+function toggle(key: string, event: Event) {
+  apply([key], (event.target as HTMLInputElement).checked);
+}
 
 function apply(keys: readonly string[], on: boolean) {
   for (const key of keys) {
@@ -407,3 +464,57 @@ onMounted(() => {
   if (offerBasedOn.value) void loadRoles();
 });
 </script>
+
+<style scoped>
+/* Only the resource group hosting this editor loses the vendor label/value
+   columns. The nested permission tables keep their own headers and labels. */
+:global(.af-resource-parent div:has(> table > tbody > tr > td .role-permissions-editor)) { border:0; border-radius:0; overflow:visible; }
+:global(.af-resource-parent table:has(.role-permissions-editor)),
+:global(.af-resource-parent table:has(.role-permissions-editor) > tbody),
+:global(.af-resource-parent table:has(.role-permissions-editor) > tbody > tr) { display:block; width:100%; }
+:global(.af-resource-parent table:has(.role-permissions-editor) > thead),
+:global(.af-resource-parent table:has(.role-permissions-editor) > tbody > tr > td:first-child) { display:none; }
+:global(.af-resource-parent table:has(.role-permissions-editor) > tbody > tr > td:last-child) { display:block; width:100%; padding:0 !important; white-space:normal; }
+:global(.af-resource-parent:has(.role-permissions-editor) form > .flex > div:first-child) { max-width:800px; }
+/* Reposition the existing action bar; its native validation, save handler and
+   leave guard stay intact. Read-only role views retain their normal toolbar. */
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"])) { display:flex; flex-direction:column; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child) { order:2; position:sticky; bottom:0; z-index:20; margin-top:20px; padding:12px 0; border-top:1px solid #2C3742; background:#0E1318; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child) { justify-content:flex-end; margin-bottom:0; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child nav) { margin-right:auto; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child > div > button:nth-of-type(2)) { color:#0B1015; background:#6BA6FF; border-color:#6BA6FF; }
+:global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child > div > button:nth-of-type(2):hover:not(:disabled)) { background:#91BDFF; border-color:#91BDFF; }
+.permission-summary { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px; border:1px solid #2C3742; border-radius:6px; background:#151C23; }
+.permission-eyebrow { color:#9AA7B4; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+.permission-total { margin:3px 0; font:600 24px ui-monospace,monospace; }
+.permission-total span { font-size:14px; color:#9AA7B4; font-weight:400; }
+.permission-read-description { max-width:28rem; font-size:13px; line-height:1.6; }
+.permission-legend { display:flex; flex-wrap:wrap; gap:8px 24px; }
+.permission-section { border:1px solid #2C3742; border-radius:6px; background:#151C23; }
+.permission-section-heading { min-height:42px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:4px 12px; background:#1C242D; border-bottom:1px solid #2C3742; border-radius:6px 6px 0 0; }
+.permission-table { width:100%; table-layout:fixed; }
+/* Keep absolute screen-reader labels inside the horizontal scroll region. */
+.permission-scroll { position:relative; }
+.permission-table th:first-child { width:36%; padding-left:12px; }
+.permission-table tbody td { padding-top:6px; padding-bottom:16px; vertical-align:middle; }
+:global(html.dark .af-resource-parent .role-permissions-editor .permission-table th) { padding:7px 8px; }
+:global(html.dark .af-resource-parent .role-permissions-editor .permission-table th:first-child) { padding-left:12px; }
+:global(html.dark .af-resource-parent .role-permissions-editor .permission-table td) { padding:6px 8px 16px; }
+.permission-select-all { display:inline-flex; width:28px; height:28px; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
+.permission-column-toggle { display:flex; align-items:center; justify-content:center; gap:6px; min-height:32px; cursor:pointer; }
+input[type=checkbox] { width:15px; height:15px; accent-color:#6BA6FF; color-scheme:dark; cursor:pointer; }
+.permission-change { position:absolute; top:31px; left:50%; transform:translateX(-50%); font-size:10px; line-height:12px; }
+.role-permissions-editor[data-editable="false"] .permission-summary { align-items:flex-start; }
+.role-permissions-editor[data-editable="false"] .permission-total { margin:6px 0; }
+.role-permissions-editor[data-editable="false"] .permission-legend { line-height:1.6; }
+.role-permissions-editor[data-editable="false"] .permission-table thead { position:static; }
+.role-permissions-editor[data-editable="false"] .permission-table-single { min-width:0; }
+.role-permissions-editor[data-editable="false"] .permission-table-single th:first-child { width:auto; }
+.role-permissions-editor[data-editable="false"] .permission-table-single th:last-child { width:7rem; }
+.role-permissions-editor[data-editable="false"] .permission-subject-key { overflow-wrap:anywhere; margin-top:3px; }
+.role-permissions-editor[data-editable="false"] .permission-section-heading { min-height:48px; padding:8px 12px; }
+.role-permissions-editor[data-editable="false"] .permission-scroll:focus-visible { outline:2px solid #6BA6FF; outline-offset:-2px; }
+:global(html.dark .af-resource-parent .role-permissions-editor[data-editable="false"] .permission-table tbody th),
+:global(html.dark .af-resource-parent .role-permissions-editor[data-editable="false"] .permission-table tbody td) { padding-top:10px; padding-bottom:10px; vertical-align:middle; }
+@media(max-width:600px) { .permission-summary { align-items:flex-start; flex-direction:column; } }
+</style>

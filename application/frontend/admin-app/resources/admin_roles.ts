@@ -174,13 +174,21 @@ const resource = {
   table: "admin_roles",
   resourceId: "admin_roles",
   label: "Roles",
-  recordLabel: (r) => `🔑 ${r.label || r.name}`,
+  recordLabel: (r) => `${r.label || r.name}`,
   options: {
     // Every action is bound to `admin_roles:<action>` by withPermissionGates in
     // index.ts, the same as every other resource. Nothing is declared false:
     // creating, editing and deleting a role is the point of the table.
     defaultSort: { columnName: "created_at", direction: "asc" },
     listPageSize: 25,
+    fieldGroups: [
+      { groupName: "Role", columns: ["name", "label", "summary", "created_at"] },
+      { groupName: "Permissions", columns: ["permissions"], noTitle: true },
+    ],
+    showFieldGroups: [
+      { groupName: "Role", columns: ["label", "name", "created_at"] },
+      { groupName: "Permissions", columns: ["permissions"], noTitle: true },
+    ],
   },
   columns: [
     {

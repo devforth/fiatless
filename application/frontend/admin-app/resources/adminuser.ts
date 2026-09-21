@@ -31,15 +31,23 @@ export default {
   table: "admin_users",
   resourceId: "admin_users",
   label: "Admin Users",
-  recordLabel: (r) => `👤 ${r.email}`,
+  recordLabel: (r) => `${r.email}`,
   // No allowedActions here: withPermissionGates in index.ts binds all six to
   // `admin_users:<action>`, the same as every other resource. Declaring them
   // twice is how this console ended up with a Vue component comparing role
   // strings beside a matrix that had already decided.
-  options: {},
+  options: {
+    // A short list of people, alphabetical by the name it is keyed on.
+    defaultSort: { columnName: "email", direction: "asc" },
+    showFieldGroups: [
+      { groupName: "Account", columns: ["email", "role"] },
+      { groupName: "Record details", columns: ["created_at", "id"] },
+    ],
+  },
   columns: [
     {
       name: "id",
+      label: "Account ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       fillOnCreate: ({ initialRecord, adminUser }) => randomUUID(),
@@ -50,6 +58,7 @@ export default {
     },
     {
       name: "email",
+      label: "Email address",
       required: true,
       isUnique: true,
       type: AdminForthDataTypes.STRING,
@@ -62,6 +71,7 @@ export default {
     },
     {
       name: "created_at",
+      label: "Created",
       type: AdminForthDataTypes.DATETIME,
       showIn: {
         edit: false,
@@ -75,6 +85,7 @@ export default {
       // roles exist -- including one created five minutes ago -- and the
       // foreign key is what refuses a name that has no row.
       name: "role",
+      label: "Assigned role",
       type: AdminForthDataTypes.STRING,
       required: { create: true },
       foreignResource: {

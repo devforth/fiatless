@@ -14,17 +14,26 @@ export default {
   table: "chains",
   resourceId: "chains",
   label: "Chains",
-  recordLabel: (r) => `🔗 ${r.name} (${r.code})`,
+  recordLabel: (r) => `${r.name} (${r.code})`,
   options: {
     allowedActions: {
       create: false,
       edit: false,
       delete: false,
     },
+    // A catalogue, so alphabetical. `chain` is the virtual cell that renders
+    // the logo and cannot be sorted on; `name` is the value behind it.
+    defaultSort: { columnName: "name", direction: "asc" },
+    showFieldGroups: [
+      { groupName: "Chain family", columns: ["name", "symbol", "native_coin_id", "is_active"] },
+      { groupName: "Networks", columns: [], noTitle: true },
+      { groupName: "Registry details", columns: ["id", "code", "logo_url"] },
+    ],
   },
   plugins: [
     new ForeignInlineListPlugin({
       foreignResourceId: "blockchains",
+      placeInGroup: { name: "Networks", position: 0 },
       modifyTableResourceConfig: (resourceConfig: AdminForthResource) => {
         const chainIdColumn = resourceConfig.columns.find(
           (column: AdminForthResourceColumn) => column.name === "chain_id",
@@ -45,6 +54,7 @@ export default {
   columns: [
     {
       name: "id",
+      label: "Chain ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       fillOnCreate: () => randomUUID(),
@@ -70,6 +80,7 @@ export default {
     },
     {
       name: "code",
+      label: "Family code",
       type: AdminForthDataTypes.STRING,
       required: true,
       isUnique: true,
@@ -86,12 +97,14 @@ export default {
     },
     {
       name: "symbol",
+      label: "Native symbol",
       type: AdminForthDataTypes.STRING,
       required: true,
       showIn: { list: false },
     },
     {
       name: "native_coin_id",
+      label: "Native coin",
       type: AdminForthDataTypes.STRING,
       foreignResource: {
         resourceId: "coins",
@@ -100,13 +113,26 @@ export default {
     },
     {
       name: "logo_url",
+      label: "Logo file",
       type: AdminForthDataTypes.STRING,
       showIn: { list: false },
     },
     {
+      // The word an operator thinks in, not Yes/No, and deliberately not
+      // AdminForth's boolean cell: that one paints "No" in red-400 on the
+      // pill's own gray-700 (ValueRenderer.vue:62), which measures 3.73:1 --
+      // the failing half of the pair is the state that says a chain is
+      // switched off. The pill already carries its own background, so the fix
+      // is not another background; it is dropping a badge that cannot clear
+      // 4.5:1 from here and letting the cell read at the table's own contrast,
+      // where the word alone carries the state.
       name: "is_active",
-      label: "Is active",
-      type: AdminForthDataTypes.BOOLEAN,
+      label: "Family status",
+      type: AdminForthDataTypes.STRING,
+      enum: [
+        { value: true, label: "Active" },
+        { value: false, label: "Off" },
+      ],
       required: true,
     },
     {

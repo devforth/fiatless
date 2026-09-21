@@ -1,24 +1,24 @@
 <template>
   <div class="min-w-40">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="font-medium text-gray-900 dark:text-gray-100">
+      <span class="font-medium text-consoleText">
         {{ progress.headline }}
       </span>
       <span
         v-if="progress.percent"
-        class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-200"
+        class="rounded bg-consoleRaised px-1.5 py-0.5 text-xs text-consoleTextDim text-consoleText"
       >
         {{ progress.percent }}
       </span>
       <span
         v-if="progress.stale"
-        class="rounded border border-red-300 bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-800 dark:border-red-700 dark:bg-red-900 dark:text-red-100"
+        class="rounded border border-pillNegativeEdge bg-pillNegativeFill px-1.5 py-0.5 text-xs font-semibold text-consoleNegative"
         aria-label="Scanner stale; confirmation progress is frozen"
       >
         Stale
       </span>
     </div>
-    <div v-if="progress.remaining" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+    <div v-if="progress.remaining" class="mt-1 text-xs text-consoleTextDim">
       {{ progress.remaining }}
     </div>
   </div>

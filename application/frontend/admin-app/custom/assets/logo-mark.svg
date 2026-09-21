@@ -1,0 +1,23 @@
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fiatless">
+  <title>Fiatless</title>
+  <!--
+    The Fiatless mark: an F whose middle arm breaks out to the left.
+
+    Every currency glyph built from a letter is that letter plus a strike —
+    ₣ ₮ ₴ ₦ ₩. The protruding middle arm is that strike, so the mark reads as
+    an F and as money in the same shape. One weight, square terminals, no
+    gradient: it holds at 16px as a favicon and at 22px in the sidebar, which
+    the previous outlined-and-gradiented mark did not.
+
+    The console's interactive blue, not a second brand blue. AdminForth renders
+    brandLogo as an <img>, so the file cannot inherit the page's text colour and
+    has to name one; naming the palette's own #6BA6FF is what stops the mark
+    drifting the next time the palette moves. It measures 7.75:1 on the sidebar
+    (#0B1015) and 7.58:1 on the page (#0E1318).
+  -->
+  <g fill="#6BA6FF">
+    <rect x="10" y="4" width="5" height="24" rx="1"/>
+    <rect x="10" y="4" width="16" height="5" rx="1"/>
+    <rect x="5" y="13" width="16" height="4.5" rx="1"/>
+  </g>
+</svg>

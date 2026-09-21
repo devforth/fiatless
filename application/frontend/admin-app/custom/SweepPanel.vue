@@ -1,11 +1,11 @@
 <template>
   <!-- The show page's injected area inherits a dim default in dark mode; the
        panel names its own text colour so headings, cells and symbols read. -->
-  <section class="mt-6 space-y-4 text-gray-900 dark:text-gray-100" aria-labelledby="sweeping-heading">
+  <section class="mt-6 space-y-4 text-consoleText" aria-labelledby="sweeping-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 id="sweeping-heading" class="text-lg font-semibold">Sweeping</h2>
-        <p class="text-sm text-gray-500 dark:text-gray-400">
+        <p class="text-sm text-consoleTextDim">
           <template v-if="laneEnabled === null">Reading the lane…</template>
           <template v-else-if="laneEnabled">
             A consolidation lane for this network is running in the backend; it opens a session
@@ -23,25 +23,25 @@
         <Button variant="secondary" :disabled="loading" :loader="loading" @click="() => void reload()">Refresh</Button>
       </div>
     </div>
-    <p v-if="error" class="text-sm text-red-700 dark:text-red-300">{{ error }}</p>
+    <p v-if="error" class="text-sm text-consoleNegative">{{ error }}</p>
 
     <div class="space-y-2">
       <h3 class="font-medium">Assets</h3>
-      <p class="text-sm text-gray-500 dark:text-gray-400">
+      <p class="text-sm text-consoleTextDim">
         The gate is <code>chain_asset_states.sweep_enabled</code>, read by every sweep tick; a change
         takes effect on the next one, with no restart. Only an active asset can carry it.
       </p>
       <label v-if="maySweep" class="block max-w-xl text-sm">
         <span class="mb-1 block font-medium">Reason for the next change</span>
         <Input type="text" fullWidth v-model="reason" placeholder="Pausing USDT consolidation during the fee spike" />
-        <span class="mt-1 block text-gray-500 dark:text-gray-400">
+        <span class="mt-1 block text-consoleTextDim">
           Required before a gate can be flipped; recorded against your name in the console audit trail and on the backend's.
         </span>
       </label>
-      <p v-if="gateError" class="text-sm text-red-700 dark:text-red-300">{{ gateError }}</p>
+      <p v-if="gateError" class="text-sm text-consoleNegative">{{ gateError }}</p>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
-          <thead class="text-xs uppercase text-gray-500 dark:text-gray-400">
+          <thead class="text-xs uppercase text-consoleTextDim">
             <tr>
               <th class="py-2 pr-4">Asset</th>
               <th class="py-2 pr-4">Standard</th>
@@ -51,8 +51,8 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="asset in assets" :key="asset.id" class="border-t border-gray-200 dark:border-gray-700">
-              <td class="py-2 pr-4">{{ asset.symbol }} <span class="text-gray-500 dark:text-gray-400">{{ asset.name }}</span></td>
+            <tr v-for="asset in assets" :key="asset.id" class="border-t border-consoleLine">
+              <td class="py-2 pr-4">{{ asset.symbol }} <span class="text-consoleTextDim">{{ asset.name }}</span></td>
               <td class="py-2 pr-4">{{ asset.standard }}</td>
               <td class="py-2 pr-4">{{ asset.state }}</td>
               <td class="py-2 pr-4">
@@ -61,13 +61,13 @@
                   :modelValue="asset.sweep_enabled"
                   :disabled="asset.state !== 'active' || flipping !== null || reason.trim() === ''"
                   @update:modelValue="(enabled: boolean) => void flip(asset, enabled)"
-                ><span class="text-gray-700 dark:text-gray-300">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span></Toggle>
-                <span v-else class="text-gray-700 dark:text-gray-300">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span>
+                ><span class="text-consoleTextDim">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span></Toggle>
+                <span v-else class="text-consoleTextDim">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span>
               </td>
               <td class="py-2 pr-4">{{ date(asset.updated_at) }}</td>
             </tr>
             <tr v-if="!loading && assets.length === 0">
-              <td colspan="5" class="py-2 text-gray-500 dark:text-gray-400">No assets are admitted on this network.</td>
+              <td colspan="5" class="py-2 text-consoleTextDim">No assets are admitted on this network.</td>
             </tr>
           </tbody>
         </table>
@@ -78,7 +78,7 @@
       <h3 class="font-medium">Recent sessions</h3>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
-          <thead class="text-xs uppercase text-gray-500 dark:text-gray-400">
+          <thead class="text-xs uppercase text-consoleTextDim">
             <tr>
               <th class="py-2 pr-4">Session</th>
               <th class="py-2 pr-4">Asset</th>
@@ -90,21 +90,21 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="session in sessions" :key="session.id" class="border-t border-gray-200 dark:border-gray-700">
+            <tr v-for="session in sessions" :key="session.id" class="border-t border-consoleLine">
               <td class="py-2 pr-4 tabular-nums"><code :title="session.id">{{ shortId(session.id) }}</code></td>
               <td class="py-2 pr-4">{{ session.asset_key }}</td>
               <td class="py-2 pr-4">
-                {{ session.state }}<span v-if="session.failure_code" class="text-red-700 dark:text-red-300"> · {{ session.failure_code }}</span>
+                {{ session.state }}<span v-if="session.failure_code" class="text-consoleNegative"> · {{ session.failure_code }}</span>
               </td>
               <td class="py-2 pr-4">{{ date(session.opened_at) }}</td>
               <td class="py-2 pr-4">{{ session.completed_at ? date(session.completed_at) : "—" }}</td>
               <td class="py-2 pr-4 tabular-nums" :title="items(session)">
-                {{ session.items_total }} <span class="text-gray-500 dark:text-gray-400">({{ items(session) }})</span>
+                {{ session.items_total }} <span class="text-consoleTextDim">({{ items(session) }})</span>
               </td>
               <td class="py-2 pr-4">{{ session.created_by }}</td>
             </tr>
             <tr v-if="!loading && sessions.length === 0">
-              <td colspan="7" class="py-2 text-gray-500 dark:text-gray-400">No sessions yet.</td>
+              <td colspan="7" class="py-2 text-consoleTextDim">No sessions yet.</td>
             </tr>
           </tbody>
         </table>

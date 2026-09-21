@@ -1,13 +1,26 @@
 <template>
-  <div class="whitespace-nowrap text-right tabular-nums" :title="amount.exact">
-    <span
-      class="font-medium"
-      :class="credit ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'"
-    >
+  <!-- Right-aligned inside a measure of its own: the list column is narrower
+       than this cap, so the column is unchanged, while the show page stops
+       flinging the amount to the far edge of a 1,399px value cell. -->
+  <div
+    class="console-figure max-w-[16rem] whitespace-nowrap text-right tabular-nums"
+    :title="amount.exact"
+  >
+    <!-- The SIGN carries the direction; the colour only reinforces it.
+         This cell used to paint every debit in the failure colour, so every
+         payout the console ever made — the product working exactly as
+         intended — was rendered in the same red as a reverted transaction and
+         a stuck withdrawal. A debit is ordinary, so it takes the ordinary text
+         colour and says what it is with a minus sign. -->
+    <span class="font-medium" :class="credit ? 'text-consolePositive' : 'text-consoleText'">
       {{ credit ? "+" : "" }}{{ amount.text
-      }}<span v-if="amount.truncated" aria-hidden="true">…</span>
+      }}<span
+        v-if="amount.truncated"
+        class="text-consoleWarning"
+        :title="amount.exact"
+      >…</span>
     </span>
-    <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
+    <span class="ml-1 text-xs font-normal text-consoleTextFaint">
       {{ record.symbol }}
     </span>
   </div>

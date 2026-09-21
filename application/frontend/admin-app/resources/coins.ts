@@ -99,7 +99,7 @@ export default {
   table: "coins",
   resourceId: "coins",
   label: "Coins",
-  recordLabel: (r) => `${r.symbol} (${r.code})`,
+  recordLabel: (r) => `${r.name} (${r.symbol})`,
   options: {
     // The console's database role holds SELECT only on coins. Create is
     // AdminForth's own page, whose write the beforeSave hook above hands to
@@ -108,10 +108,18 @@ export default {
       edit: false,
       delete: false,
     },
+    defaultSort: { columnName: "symbol", direction: "asc" },
+    showFieldGroups: [
+      { groupName: "Coin", columns: ["name", "symbol", "is_active"] },
+      { groupName: "Market reference sources", columns: ["meta"] },
+      { groupName: "Network deployments", columns: [], noTitle: true },
+      { groupName: "Registry details", columns: ["id", "code", "logo_url"] },
+    ],
   },
   plugins: [
     new ForeignInlineListPlugin({
       foreignResourceId: "tokens",
+      placeInGroup: { name: "Network deployments", position: 0 },
       modifyTableResourceConfig: (resourceConfig: AdminForthResource) => {
         const coinIdColumn = resourceConfig.columns.find(
           (column: AdminForthResourceColumn) => column.name === "coin_id",
@@ -134,6 +142,7 @@ export default {
       // No fillOnCreate: the backend derives the id from the code, and the
       // hook aborts AdminForth's write before one could be filled in anyway.
       name: "id",
+      label: "Coin ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       showIn: { list: false, edit: false, create: false },
@@ -158,6 +167,7 @@ export default {
     },
     {
       name: "code",
+      label: "Registry code",
       type: AdminForthDataTypes.STRING,
       required: true,
       isUnique: true,
@@ -182,6 +192,7 @@ export default {
     },
     {
       name: "logo_url",
+      label: "Logo file",
       type: AdminForthDataTypes.STRING,
       editingNote: {
         create: "Optional. A file the backend serves from /static/, e.g. /static/usdt.svg; anything else is refused.",
@@ -190,18 +201,19 @@ export default {
     },
     {
       name: "meta",
-      label: "Metadata (rate source mappings)",
+      label: "Provider mappings",
       type: AdminForthDataTypes.JSON,
       // Shown on create so the create endpoint accepts the value: a column
       // hidden there is refused as "restricted from creation".
       showIn: { show: true, list: false, filter: false, edit: false, create: true },
       components: {
         create: { file: "@@/RateSources.vue" },
+        show: { file: "@@/CoinRateSources.vue" },
       },
     },
     {
       name: "is_active",
-      label: "Is active",
+      label: "Enabled",
       type: AdminForthDataTypes.BOOLEAN,
       required: true,
       suggestOnCreate: true,

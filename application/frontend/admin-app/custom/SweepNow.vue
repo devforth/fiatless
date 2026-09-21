@@ -12,12 +12,12 @@
         next poll. The lane sweeps every enabled asset above its threshold to the treasury, on its own
         schedule; nothing is signed or sent from this dialog.
       </p>
-      <p class="text-gray-500 dark:text-gray-400">
+      <p class="text-consoleTextDim">
         If a session is already open it is shown instead of opening a second one. The request is
         recorded against your name in the console audit trail before it is attempted.
       </p>
 
-      <div v-if="sessions.length" class="rounded border border-gray-300 p-3 dark:border-gray-600">
+      <div v-if="sessions.length" class="rounded border border-consoleLine p-3 border-consoleLineStrong">
         <p class="font-medium">{{ sessions.length === 1 ? "Session open" : "Sessions open" }}</p>
         <ul class="mt-1 space-y-1">
           <li v-for="session in sessions" :key="session.id" class="tabular-nums">
@@ -26,10 +26,10 @@
           </li>
         </ul>
       </div>
-      <p v-if="refusal" class="rounded border border-amber-300 p-3 text-amber-800 dark:border-amber-600 dark:text-amber-300">
+      <p v-if="refusal" class="rounded border border-pillWarningEdge p-3 text-consoleWarning">
         Refused: <code>{{ refusal.reason }}</code> — {{ refusal.message }}
       </p>
-      <p v-if="error" class="text-red-700 dark:text-red-300">{{ error }}</p>
+      <p v-if="error" class="text-consoleNegative">{{ error }}</p>
     </div>
   </Dialog>
 </template>

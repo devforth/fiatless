@@ -8,15 +8,15 @@
     />
     <div
       v-else
-      class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700 ring-1 ring-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:ring-gray-700"
+      class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-consoleRaised text-sm font-semibold text-consoleTextDim ring-1 ring-consoleLine bg-consoleSurface text-consoleText"
       aria-hidden="true"
     >
       {{ fallbackInitial }}
     </div>
     <div class="min-w-0">
-      <div class="truncate font-medium text-gray-900 dark:text-gray-100">
+      <div class="truncate font-medium text-consoleText">
         {{ name }}
-        <span v-if="symbol" class="font-normal text-gray-500 dark:text-gray-400">
+        <span v-if="symbol" class="font-normal text-consoleTextDim">
           ({{ symbol }})
         </span>
       </div>

@@ -11,49 +11,56 @@
 // state means the same thing everywhere it is drawn.
 
 import { formatConfirmationProgress } from "./confirmationProgress.js";
+import { TONES, type ConsoleTone } from "./consoleTone.js";
 
 export type TransactionStateBadge = {
   /** What the operator reads. */
   label: string;
   /** What the state means, on hover. */
   title: string;
-  /** Tailwind classes for the pill, light and dark. */
+  /** Tailwind classes for the pill. */
   pill: string;
   /** Tailwind classes for the leading dot. */
   dot: string;
+  /** Which of the console's four tones this state takes. */
+  tone: ConsoleTone;
 };
+
+/** One state's presentation, written as a tone plus its words. */
+function badge(tone: ConsoleTone, label: string, title: string): TransactionStateBadge {
+  return { label, title, tone, pill: TONES[tone].pill, dot: TONES[tone].dot };
+}
 
 const UNKNOWN: Omit<TransactionStateBadge, "label"> = {
   title: "This state is not one this console knows.",
-  pill: "border-gray-300 bg-gray-100 text-gray-800 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200",
-  dot: "bg-gray-400 dark:bg-gray-500",
+  tone: "neutral",
+  pill: TONES.neutral.pill,
+  dot: TONES.neutral.dot,
 };
 
 const BADGES: Record<string, TransactionStateBadge> = {
-  detected: {
-    label: "Detected",
-    title: "Seen on chain. No confirmations yet, and not yet spendable.",
-    pill: "border-blue-300 bg-blue-100 text-blue-800 dark:border-blue-700 dark:bg-blue-900 dark:text-blue-100",
-    dot: "bg-blue-500 dark:bg-blue-400",
-  },
-  confirming: {
-    label: "Confirming",
-    title: "Accruing confirmations towards this chain's policy.",
-    pill: "border-yellow-300 bg-yellow-100 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-900 dark:text-yellow-100",
-    dot: "bg-yellow-500 dark:bg-yellow-400",
-  },
-  confirmed: {
-    label: "Confirmed",
-    title: "Met the confirmation policy. This is the only state that is money.",
-    pill: "border-green-300 bg-green-100 text-green-800 dark:border-green-700 dark:bg-green-900 dark:text-green-100",
-    dot: "bg-green-500 dark:bg-green-400",
-  },
-  reverted: {
-    label: "Reverted",
-    title: "A reorg orphaned the block that carried it. The movement did not happen.",
-    pill: "border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-900 dark:text-red-100",
-    dot: "bg-red-500 dark:bg-red-400",
-  },
+  // Neutral, not blue: "seen, nothing proven" is the absence of a state, and
+  // the console spends its one interactive colour on links and focus alone.
+  detected: badge(
+    "neutral",
+    "Detected",
+    "Seen on chain. No confirmations yet, and not yet spendable.",
+  ),
+  confirming: badge(
+    "warning",
+    "Confirming",
+    "Accruing confirmations towards this chain's policy.",
+  ),
+  confirmed: badge(
+    "positive",
+    "Confirmed",
+    "Met the confirmation policy. This is the only state that is money.",
+  ),
+  reverted: badge(
+    "negative",
+    "Reverted",
+    "A reorg orphaned the block that carried it. The movement did not happen.",
+  ),
 };
 
 /**

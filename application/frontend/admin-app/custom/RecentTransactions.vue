@@ -1,59 +1,59 @@
 <template>
   <!-- The show page's injected area inherits a dim default in dark mode; the
        panel names its own text colour so headings and cells read. -->
-  <section class="mt-6 space-y-3 text-gray-900 dark:text-gray-100" aria-labelledby="recent-transactions-heading">
+  <section class="mt-6 space-y-3 text-consoleText" aria-labelledby="recent-transactions-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 id="recent-transactions-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">
+        <h2 id="recent-transactions-heading" class="text-lg font-semibold text-consoleText">
           Recent transactions
         </h2>
-        <p class="text-sm text-gray-500 dark:text-gray-400">
+        <p class="text-sm text-consoleTextDim">
           The newest {{ LIMIT }} by block time<span v-if="total !== null">, of {{ total }}</span>.
         </p>
       </div>
       <a
         v-if="href"
         :href="href"
-        class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-100 dark:hover:bg-gray-800"
+        class="rounded-lg border border-consoleLine px-3 py-2 text-sm font-medium text-consoleText hover:bg-consoleRaised border-consoleLineStrong hover:bg-consoleSurface"
       >
-        More
+        View all transactions
       </a>
     </div>
 
     <Skeleton v-if="loading" class="h-24 w-full" />
-    <p v-else-if="error" role="alert" class="text-sm text-red-700 dark:text-red-300">{{ error }}</p>
-    <p v-else-if="rows.length === 0" class="text-sm text-gray-500 dark:text-gray-400">
+    <p v-else-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
+    <p v-else-if="rows.length === 0" class="text-sm text-consoleTextDim">
       No transactions yet.
     </p>
     <div v-else class="overflow-x-auto">
-      <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100">
-        <thead class="text-xs uppercase text-gray-500 dark:text-gray-400">
+      <table class="w-full text-left text-sm text-consoleText" aria-labelledby="recent-transactions-heading">
+        <thead class="text-xs uppercase text-consoleTextDim">
           <tr>
-            <th class="py-2 pr-4">Time</th>
-            <th class="py-2 pr-4 text-right">Amount</th>
-            <th class="py-2 pr-4">Transaction</th>
-            <th class="py-2">State</th>
+            <th scope="col" class="py-2 pr-4">Time</th>
+            <th scope="col" class="py-2 pr-4 text-right">Amount</th>
+            <th scope="col" class="py-2 pr-4">Transaction</th>
+            <th scope="col" class="py-2">Confirmation</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="String(row.id)" class="border-t border-gray-200 dark:border-gray-700">
-            <td class="whitespace-nowrap py-2 pr-4 text-gray-500 dark:text-gray-400">
+          <tr v-for="row in rows" :key="String(row.id)" class="border-t border-consoleLine">
+            <td class="whitespace-nowrap py-2 pr-4 text-consoleTextDim">
               {{ formatConsoleDateTime(row.event_time) }}
             </td>
             <td class="py-2 pr-4">
               <div class="whitespace-nowrap text-right tabular-nums" :title="amountOf(row).exact">
                 <span
                   class="font-medium"
-                  :class="isCredit(row) ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'"
+                  :class="isCredit(row) ? 'text-consolePositive' : 'text-consoleText'"
                 >
                   {{ isCredit(row) ? "+" : "" }}{{ amountOf(row).text
                   }}<span v-if="amountOf(row).truncated" aria-hidden="true">…</span>
                 </span>
-                <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">{{ row.symbol }}</span>
+                <span class="ml-1 text-xs font-normal text-consoleTextDim">{{ row.symbol }}</span>
               </div>
             </td>
             <td class="py-2 pr-4">
-              <a :href="showHref(row)" class="font-mono text-xs text-blue-700 hover:underline dark:text-blue-400">
+              <a :href="showHref(row)" class="font-mono text-xs text-consoleLink hover:underline">
                 {{ shortHash(row.tx_hash) }}
               </a>
             </td>

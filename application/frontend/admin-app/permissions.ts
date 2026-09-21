@@ -898,6 +898,12 @@ export function catalogInputFromConfig(config: ConsoleConfigShape): CatalogInput
   const pages = (config.customization?.customPages ?? [])
     .map((page) => page.path)
     .filter((path): path is string => typeof path === "string" && path.length > 0)
+    // A custom renderer for an existing resource keeps its resource grants.
+    // It is not a second page operators must be granted access to separately.
+    .filter((path) => !config.resources?.some((resource) => {
+      const resourcePath = `/resource/${resource.resourceId ?? resource.table}`;
+      return path === resourcePath || path.startsWith(`${resourcePath}/`);
+    }))
     .map((path) => ({ path, label: pageLabels.get(path) ?? path }));
 
   return { resources: config.resources ?? [], groups, pages };

@@ -1,10 +1,12 @@
 <template>
-  <div class="wallet-usd mt-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
+  <!-- The show page's injected area inherits a dim default in dark mode; the
+       panel names its own text colour so headings and cells read. -->
+  <section class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText" aria-labelledby="wallet-balances-heading">
     <div class="mb-3 flex items-baseline justify-between gap-3">
-      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Balances</h3>
+      <h2 id="wallet-balances-heading" class="text-lg font-semibold text-consoleText">Balances</h2>
       <span
         v-if="balances.length"
-        class="text-xs text-gray-500 dark:text-gray-400"
+        class="text-sm text-consoleTextDim"
       >
         {{ balances.length }} {{ balances.length === 1 ? "asset" : "assets" }}
       </span>
@@ -19,21 +21,21 @@
 
     <p
       v-else-if="error"
-      class="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-700 dark:bg-red-900 dark:text-red-100"
+      class="rounded border border-pillNegativeEdge bg-pillNegativeFill px-3 py-2 text-sm text-consoleNegative"
       role="alert"
     >
       {{ error }}
     </p>
 
-    <p v-else-if="!balances.length" class="text-sm text-gray-500 dark:text-gray-400">
-      No balances yet — this wallet has never been credited on any chain.
+    <p v-else-if="!balances.length" class="text-sm text-consoleTextDim">
+      No recorded balances for this wallet.
     </p>
 
     <!-- One row per balance, read off the valuation: `rows` is the balances in
          the endpoint's order, each with its USD figure, so the figure sits with
          the amount it values and no second list has to repeat the asset. -->
-    <ul v-else class="divide-y divide-gray-100 dark:divide-gray-800">
-      <li v-for="row in valuation.rows" :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`" class="flex items-center gap-3 py-3">
+    <ul v-else class="divide-y divide-consoleLine">
+      <li v-for="row in valuation.rows" :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`" class="grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 py-4 sm:grid-cols-[36px_minmax(0,1fr)_minmax(160px,auto)] sm:items-center">
         <img
           v-if="logoOf(row.asset)"
           :src="logoOf(row.asset)"
@@ -42,24 +44,24 @@
         />
         <div
           v-else
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700 ring-1 ring-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:ring-gray-700"
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-consoleRaised text-sm font-semibold text-consoleTextDim ring-1 ring-consoleLine"
           aria-hidden="true"
         >
           {{ initialOf(row.asset) }}
         </div>
 
         <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span class="truncate font-medium text-gray-900 dark:text-gray-100">{{ row.asset.symbol }}</span>
-            <span class="truncate text-sm text-gray-500 dark:text-gray-400">{{ row.asset.asset_name }}</span>
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span class="break-words font-medium text-consoleText">{{ row.asset.symbol }}</span>
+            <span class="break-words text-sm text-consoleTextDim">{{ row.asset.asset_name }}</span>
           </div>
-          <div class="mt-0.5 truncate text-xs text-gray-400 dark:text-gray-500">
+          <div class="mt-1 break-words text-[13px] leading-6 text-consoleTextDim">
             {{ row.asset.standard }}
             <span aria-hidden="true"> · </span>
             <a
               v-if="transactionsHref(row.asset)"
               :href="transactionsHref(row.asset)"
-              class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-400"
+              class="text-consoleLink underline decoration-dotted underline-offset-2 hover:decoration-solid"
             >{{ transactionLabel(row.asset) }}</a>
             <template v-else>{{ transactionLabel(row.asset) }}</template>
             <template v-if="activityAt(row.asset)">
@@ -68,31 +70,31 @@
           </div>
         </div>
 
-        <div class="shrink-0 text-right">
+        <div class="col-start-2 min-w-0 text-left sm:col-start-3 sm:text-right">
           <div
-            class="text-lg font-semibold tabular-nums text-gray-900 dark:text-gray-100"
+            class="break-words font-mono text-lg font-semibold tabular-nums text-consoleText"
             :title="confirmed(row.asset).exact"
           >
             {{ confirmed(row.asset).text }}<span v-if="confirmed(row.asset).truncated" aria-hidden="true">…</span>
-            <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">{{ row.asset.symbol }}</span>
+            <span class="ml-1 text-[13px] font-normal text-consoleTextDim">{{ row.asset.symbol }}</span>
           </div>
           <!-- The USD figure under the amount it values, or "-" when there is no
                eligible reference. The swatch is the colour of this asset's slice
                in the chart below, so the two cards read together. The caveat
                travels with the figure, not only in the caption: a row read on
                its own must not look corroborated. -->
-          <div class="mt-0.5 flex items-center justify-end gap-1.5 text-sm tabular-nums text-gray-900 dark:text-gray-100">
+          <div class="mt-1 flex flex-wrap items-center justify-start gap-1.5 text-sm tabular-nums text-consoleText sm:justify-end">
             <span class="h-2.5 w-2.5 shrink-0 rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
             <template v-if="row.usd !== null">
-              <span :title="usdOf(row).exact">{{ usdOf(row).text }}<span v-if="usdOf(row).truncated" aria-hidden="true">…</span></span>
-              <span class="text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
-              <span v-if="row.provisional" class="text-xs text-amber-700 dark:text-amber-300">({{ row.reason }})</span>
+              <span :title="usdOf(row).exact"><span v-if="usdOf(row).truncated">≈ </span>{{ usdOf(row).text }}</span>
+              <span class="text-[13px] font-normal text-consoleTextDim">USD</span>
+              <span v-if="row.provisional" class="text-[13px] text-consoleWarning">({{ row.reason }})</span>
             </template>
-            <span v-else class="text-gray-500 dark:text-gray-400" :title="row.reason">-</span>
+            <span v-else class="text-consoleTextDim">Unvalued · {{ row.reason }}</span>
           </div>
           <div
             v-if="hasPending(row.asset)"
-            class="mt-0.5 text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300"
+            class="mt-1 break-words text-[13px] font-medium tabular-nums text-consoleWarning"
             :title="pending(row.asset).exact"
           >
             {{ pending(row.asset).text }}<span v-if="pending(row.asset).truncated" aria-hidden="true">…</span> pending
@@ -102,7 +104,7 @@
                one. -->
           <div
             v-if="!row.asset.history_complete"
-            class="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"
+            class="mt-1 text-[13px] font-medium text-consoleWarning"
             data-history="partial"
           >
             partial — history {{ historyWord(row.asset) }}
@@ -110,7 +112,7 @@
         </div>
       </li>
     </ul>
-  </div>
+  </section>
 
   <!-- Valued in USD. A card of its own, but the same component: it values
        exactly the rows the card above fetched, and two components fetching the
@@ -118,33 +120,34 @@
        state where there are no rows to value. -->
   <section
     v-if="!loading && !error && balances.length"
-    class="wallet-usd mt-4 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900"
+    class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText"
+    aria-labelledby="wallet-valuation-heading"
   >
     <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-      <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Valued in USD</h3>
-      <p class="tabular-nums text-xl font-semibold text-gray-900 dark:text-gray-100" :title="totalUsd.exact">
+      <h2 id="wallet-valuation-heading" class="text-lg font-semibold text-consoleText">Valued in USD</h2>
+      <p class="tabular-nums text-xl font-semibold text-consoleText" :title="totalUsd.exact">
         <span v-if="valuation.segments.length || !valuation.unvalued.length">
-          {{ totalUsd.text }}<span v-if="totalUsd.truncated" aria-hidden="true">…</span>
-          <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">USD</span>
+          <span v-if="totalUsd.truncated">≈ </span>{{ totalUsd.text }}
+          <span class="ml-1 text-[13px] font-normal text-consoleTextDim">USD</span>
         </span>
-        <span v-else class="text-base font-medium text-gray-500 dark:text-gray-400">Unknown</span>
+        <span v-else class="text-base font-medium text-consoleTextDim">Unknown</span>
       </p>
     </div>
 
-    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+    <p class="mt-2 text-sm leading-6 text-consoleTextDim">
       Confirmed balances at market reference prices. These do not lock a payment price and do not
       change any crypto balance.
-      <span v-if="unvaluedNote" class="text-amber-700 dark:text-amber-300">{{ unvaluedNote }}</span>
-      <span v-if="partialNote" class="text-amber-700 dark:text-amber-300">{{ partialNote }}</span>
-      <span v-if="provisionalNote" class="text-amber-700 dark:text-amber-300">{{ provisionalNote }}</span>
     </p>
+    <p v-if="unvaluedNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ unvaluedNote }}</p>
+    <p v-if="partialNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ partialNote }}</p>
+    <p v-if="provisionalNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ provisionalNote }}</p>
 
     <!-- Only priced assets get a slice; an unvalued asset has no share to draw,
          and inventing one would put a guess on the screen. The chart is read
          without its colours too: the host's label carries every share as a
          figure, the legend names every slice, and each asset's USD figure is
          in the Balances rows beside the same swatch. -->
-    <div v-if="valuation.segments.length" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
+    <div v-if="valuation.segments.length > 1" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
       <PieChart :data="pieData" :options="pieOptions" />
     </div>
   </section>
@@ -174,8 +177,10 @@ const error = ref("");
 
 const logoOf = (asset: AssetBalance) => chainLogoSrc(asset.logo_url);
 const initialOf = (asset: AssetBalance) => String(asset.symbol || "?").charAt(0).toUpperCase();
-const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amount);
-const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount);
+// Record details show every digit, including variable-scale XRPL assets whose
+// catalog decimals is null. Input length is always enough for its fraction.
+const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amount, String(asset.confirmed_amount).length);
+const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount, String(asset.pending_amount).length);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
 const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
 // The state behind an incomplete history: pending, running or failed for a

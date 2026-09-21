@@ -168,6 +168,7 @@ const SEEDED_OBSERVER = [
   // superset of the key two lines of seedRoles.ts deliberately withhold.
   "outbound_canonical_reorg_cases:filter", "outbound_canonical_reorg_cases:list", "outbound_canonical_reorg_cases:show",
   "outbound_reconciliation_cases:filter", "outbound_reconciliation_cases:list", "outbound_reconciliation_cases:show",
+  "page:/overview",
   "page:/rates",
   "tokens:filter", "tokens:list", "tokens:show",
   "wallet_transactions:filter", "wallet_transactions:list", "wallet_transactions:show",
@@ -203,8 +204,13 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds.map((role) => role.name), ["observer", "operator"]);
   assert.deepEqual(seeds[0].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[1].permissions, SEEDED_OPERATOR);
-  assert.equal(SEEDED_OBSERVER.length, 44, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 61, "an operator grant was added or removed without a decision");
+  // 45 since 2026-09-16: page:/overview. An observer SHOULD see the
+  // payout-readiness board — it is the read that answers "is money moving",
+  // and every figure on it is separately gated by wallets:show anyway.
+  assert.equal(SEEDED_OBSERVER.length, 45, "an observer read was added or removed without a decision");
+  // 62 since 2026-09-16: SEEDED_OPERATOR spreads SEEDED_OBSERVER, so it
+  // inherits page:/overview. An operator sees everything an observer does.
+  assert.equal(SEEDED_OPERATOR.length, 62, "an operator grant was added or removed without a decision");
 });
 
 test("the seeded roles hold no key the console does not check", async () => {
@@ -317,7 +323,9 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 21, "a console route was added or removed without a permission decision");
+  // Overview operations and the two wallet catalogues reuse existing grants;
+  // wallet balance details still require wallets:show inside the list route.
+  assert.equal(routes, 26, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -470,7 +478,8 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 74,
+  // 75 since 2026-09-16: page:/overview, the payout-readiness landing page.
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 75,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -490,6 +499,21 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("confirmation_policy.configure"), "high");
   assert.equal(risk("sweeps.run"), "high");
   assert.equal(risk("reference.read"), "normal");
+});
+
+test("custom resource renderers retain resource grants without adding page grants", () => {
+  const input = catalogInputFromConfig({
+    resources: [{ resourceId: "wallets", table: "wallets" }],
+    customization: { customPages: [
+      { path: "/resource/wallets" },
+      { path: "/resource/wallets/show/:id" },
+      { path: "/overview" },
+    ] },
+  });
+  assert.deepEqual(input.pages, [{ path: "/overview", label: "/overview" }]);
+  const keys = catalogKeys(input);
+  assert.ok(keys.has("wallets:list"));
+  assert.ok(!keys.has("page:/resource/wallets"));
 });
 
 test("a role's list-page summary names the wildcard instead of counting it", () => {
@@ -895,13 +919,21 @@ test("every console route registration carries a gate", async () => {
     const body = await readFile(path.join(here, "api", file), "utf8");
     registrations += [...body.matchAll(/\bapp\.(get|post|put|patch|delete)\s*\(/g)].length;
     gates += [...body.matchAll(/requireAction\(\s*"/g)].length;
+    // Bitcoin evidence has one route for two allowlisted record resources.
+    // Its gate is selected from that record's resource; the API tests exercise
+    // both show grants and reject cross-resource permission substitution.
+    if (file === "bitcoinFlow.ts") {
+      assert.match(body, /const permission = resourceKey\(resource, "show"\)/);
+      assert.match(body, /if \(!sessionCan\(req.adminUser, permission\)\)/);
+      gates += 1;
+    }
   }
   assert.equal(
     registrations,
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 21, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 27, "a console route was added or removed without a permission decision");
 });
 
 /**

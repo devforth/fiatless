@@ -1,6 +1,6 @@
 <template>
   <span
-    class="inline-flex h-7 items-center whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold leading-none"
+    class="inline-flex h-[22px] items-center whitespace-nowrap rounded-full border px-[9px] text-xs font-medium leading-none"
     :class="badgeClasses"
     :aria-label="`Current mode: ${modeLabel}`"
   >
@@ -12,6 +12,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { TONES } from "./consoleTone";
+import { deploymentModeLabel, resolveDeploymentMode } from "./deploymentMode";
+
 const props = defineProps<{
   meta?: {
     mode?: string;
@@ -19,17 +22,22 @@ const props = defineProps<{
   adminUser?: unknown;
 }>();
 
-const normalizedMode = computed(() =>
-  props.meta?.mode?.toLowerCase() === "mainnet" ? "mainnet" : "testnet"
-);
+const normalizedMode = computed(() => resolveDeploymentMode(props.meta));
 
-const modeLabel = computed(() =>
-  normalizedMode.value === "mainnet" ? "Mainnet" : "Testnet"
-);
+const modeLabel = computed(() => deploymentModeLabel(normalizedMode.value));
 
+// The console's pill vocabulary, not a second set of greens and yellows.
+//
+// A mode pill deliberately carries NO leading dot, which is the one thing that
+// tells it apart from a transaction state at a glance: a dot means "this is
+// the condition of a thing", and a deployment mode is not a condition of
+// anything on the page.
+//
+// Mainnet is the positive tone and testnet the warning tone, which reads
+// backwards for a second until you remember what this badge is for: it is the
+// answer to "is this real money?", and on a testnet console every figure on
+// every screen is play money. The warning is the true statement.
 const badgeClasses = computed(() =>
-  normalizedMode.value === "mainnet"
-    ? "border-green-300 bg-green-100 text-green-800 dark:border-green-700 dark:bg-green-900 dark:text-green-100"
-    : "border-yellow-300 bg-yellow-100 text-yellow-800 dark:border-yellow-700 dark:bg-yellow-900 dark:text-yellow-100"
+  normalizedMode.value === "mainnet" ? TONES.positive.pill : TONES.warning.pill
 );
 </script>

@@ -32,10 +32,17 @@ export default {
       edit: false,
       delete: false,
     },
+    defaultSort: { columnName: "symbol", direction: "asc" },
+    showFieldGroups: [
+      { groupName: "Asset deployment", columns: ["coin_id", "blockchain_id", "name", "symbol"] },
+      { groupName: "Contract and precision", columns: ["contract_address", "type", "decimals"] },
+      { groupName: "Registry details", columns: ["id", "created_at"] },
+    ],
   },
   columns: [
     {
       name: "id",
+      label: "Token ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       fillOnCreate: () => randomUUID(),
@@ -47,6 +54,7 @@ export default {
     },
     {
       name: "coin_id",
+      label: "Ledger coin",
       type: AdminForthDataTypes.STRING,
       required: true,
       foreignResource: {
@@ -55,6 +63,7 @@ export default {
     },
     {
       name: "blockchain_id",
+      label: "Network",
       type: AdminForthDataTypes.STRING,
       required: true,
       foreignResource: {
@@ -63,6 +72,7 @@ export default {
     },
     {
       name: "contract_address",
+      label: "Contract address",
       type: AdminForthDataTypes.STRING,
       editingNote: { create: "Leave empty for a native coin." },
       showIn: {
@@ -74,11 +84,13 @@ export default {
     },
     {
       name: "type",
+      label: "Token standard",
       type: AdminForthDataTypes.STRING,
       editingNote: { create: "Chain standard, e.g. NATIVE, TRC20, ERC20, BEP20." },
     },
     {
       name: "decimals",
+      label: "Decimal places",
       type: AdminForthDataTypes.INTEGER,
       required: true,
       editingNote: { create: "Deployment precision; can differ by chain (e.g. BSC USDT is 18, Tron/ETH USDT is 6)." },
@@ -121,8 +133,9 @@ export default {
     },
     {
       name: "created_at",
+      label: "Registered at",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { all: false },
+      showIn: { all: false, show: true },
     },
   ],
   hooks: {

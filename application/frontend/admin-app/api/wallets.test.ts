@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { initWalletsApi } from "./wallets.js";
+
+function harness() {
+  const routes = new Map<string, (req: unknown, res: unknown) => Promise<void>>();
+  const queries: { sql: string; params: unknown[] }[] = [];
+  const client = { async query(sql: string, params: unknown[] = []) {
+    queries.push({ sql, params });
+    if (sql.includes("count(*)::int")) return { rows: [{ total: 2, chain_count: 1 }] };
+    if (sql.includes("SELECT DISTINCT")) return { rows: [{ id: "chain", name: "Bitcoin", network: "SIGNET" }] };
+    if (sql.includes("wallet_id = ANY")) return { rows: [{ wallet_id: "one", confirmed_amount: "9007199254740993.123456789012345678" }] };
+    return { rows: [{ id: "one" }, { id: "two" }] };
+  } };
+  initWalletsApi({ get: (path: string, handler: (req: unknown, res: unknown) => Promise<void>) => routes.set(path, handler) } as never, {
+    express: { authorize: (handler: unknown) => handler }, resource: () => ({ dataConnector: { client } }),
+  } as never);
+  let status = 200;
+  let body: any;
+  const res = { setHeader() {}, status(code: number) { status = code; return res; }, json(value: unknown) { body = value; } };
+  return { routes, queries, res, result: () => ({ status, body }) };
+}
+
+test("wallet catalogue refuses callers without its list permission before any query", async () => {
+  const h = harness();
+  await h.routes.get("/admin/api/wallets/list")!({ adminUser: { permissions: ["wallets:show"] }, query: {} }, h.res);
+  assert.equal(h.result().status, 403);
+  assert.equal(h.queries.length, 0);
+});
+
+test("wallet catalogue batches balances, preserves exact amounts, and gates address queries", async () => {
+  const h = harness();
+  await h.routes.get("/admin/api/wallets/list")!({ adminUser: { permissions: ["wallets:list", "wallets:show"] }, query: { search: "hidden%", sort: "address; DROP TABLE wallets", page: "100", limit: "999999" } }, h.res);
+  assert.equal(h.result().status, 200);
+  assert.equal(h.queries.length, 4, "one batch for the whole page, not one balance query per wallet");
+  assert.equal(h.result().body.rows[0].balances[0].confirmed_amount, "9007199254740993.123456789012345678");
+  assert.deepEqual(h.result().body.rows[1].balances, []);
+  assert.equal(h.result().body.address_visible, false);
+  assert.equal(h.result().body.page, 1);
+  assert.equal(h.result().body.limit, 25);
+  assert.equal(h.queries[0].params[2], false);
+  assert.equal(h.queries[0].params[1], "%hidden\\%%");
+  assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN w.address END/);
+  assert.match(h.queries[2].sql, /ORDER BY b.name ASC/);
+  assert.doesNotMatch(h.queries[2].sql, /DROP TABLE/);
+});
+
+test("list permission alone cannot read or search balances or last activity", async () => {
+  const h = harness();
+  await h.routes.get("/admin/api/wallets/list")!({ adminUser: { permissions: ["wallets:list"] }, query: { search: "BTC" } }, h.res);
+  assert.equal(h.result().body.balances_visible, false);
+  assert.equal(h.result().body.rows[0].balances, undefined);
+  assert.equal(h.queries.length, 3);
+  assert.ok(h.queries.every(({ sql }) => !sql.includes('wallet_asset_balances')));
+});
+
+test("deposit catalogue exposes history evidence and restricts both address and routing tag", async () => {
+  const h = harness();
+  await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { not_accepting: "true" } }, h.res);
+  assert.equal(h.queries.length, 3);
+  assert.equal(h.queries[0].params[3], true);
+  assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN d.routing_tag::text END/);
+  assert.match(h.queries[2].sql, /d.history_sync_failure_message/);
+  assert.match(h.queries[0].sql, /d.status <> 'active' OR d.history_sync_status <> 'completed'/);
+});

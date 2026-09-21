@@ -1,6 +1,7 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
+import { shortAddress } from "../custom/addressDisplay.js";
 
 const hiddenExactColumn = (name: string, label: string) => ({
   name,
@@ -16,17 +17,28 @@ export default {
   table: "chain_transactions",
   resourceId: "chain_transactions",
   label: "Canonical Transactions",
-  recordLabel: (record) => record.tx_hash || record.id,
+  recordLabel: (record) => `Canonical transaction ${shortAddress(record.tx_hash || record.id)}`,
   options: {
     allowedActions: {
       create: false,
       edit: false,
       delete: false,
     },
+    // Newest snapshot first: this table only grows, and the row an operator
+    // opens it for is the one that was just recalculated.
+    defaultSort: { columnName: "confirmation_calculated_at", direction: "desc" },
+    pageInjections: { show: { afterBreadcrumbs: ["@@/BitcoinTransactionFlow.vue"] } },
+    showFieldGroups: [
+      { groupName: "Transaction", columns: ["blockchain_id", "tx_hash", "state", "sender_address", "recipient_address", "fee", "raw_fee"] },
+      { groupName: "Confirmation", columns: ["current_confirmation_count", "confirmation_mode", "required_confirmation_count", "remaining_confirmation_count", "progress_percent", "current_phase", "target_phase", "confirmation_calculated_at"] },
+      { groupName: "Chain evidence", columns: ["scanner_stale", "scanner_lag", "effective_policy_id", "effective_policy_version", "inclusion_position", "processed_position", "required_position", "inclusion_block_hash"] },
+      { groupName: "Record history", columns: ["id", "confirmed_at", "reverted_at", "created_at", "updated_at"] },
+    ],
   },
   columns: [
     {
       name: "id",
+      label: "Transaction ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: true },
@@ -44,7 +56,9 @@ export default {
     },
     {
       name: "state",
+      label: "Confirmation state",
       type: AdminForthDataTypes.STRING,
+      components: { show: "@@/TransactionState.vue" },
     },
     {
       name: "current_confirmation_count",
@@ -57,12 +71,12 @@ export default {
     },
     {
       name: "confirmation_mode",
-      label: "Mode",
+      label: "Confirmation mode",
       type: AdminForthDataTypes.STRING,
     },
     hiddenExactColumn("required_confirmation_count", "Required Confirmations"),
     hiddenExactColumn("remaining_confirmation_count", "Remaining Confirmations"),
-    hiddenExactColumn("progress_percent", "Progress Percent"),
+    hiddenExactColumn("progress_percent", "Progress (%)"),
     {
       name: "current_phase",
       label: "Current Phase",
@@ -76,20 +90,29 @@ export default {
       showIn: { show: true, list: false },
     },
     {
+      // Same inversion as the Chain Sync board: AdminForth's boolean cell
+      // paints `false` a red "No" and `true` a green "Yes", and here `true` is
+      // the bad answer. STRING + enum takes the label branch instead, so the
+      // healthy row reads calm and the stale one says so. See
+      // resources/chain_sync_checkpoints.ts for the full reasoning.
       name: "scanner_stale",
-      label: "Scanner Stale",
-      type: AdminForthDataTypes.BOOLEAN,
+      label: "Scanner",
+      type: AdminForthDataTypes.STRING,
+      enum: [
+        { value: false, label: "Scanning" },
+        { value: true, label: "Stale" },
+      ],
       showIn: { show: true, list: false, filter: true },
     },
     hiddenExactColumn("scanner_lag", "Scanner Lag"),
     {
       name: "confirmation_calculated_at",
-      label: "Calculated At",
+      label: "Last confirmation check",
       type: AdminForthDataTypes.DATETIME,
     },
     {
       name: "effective_policy_id",
-      label: "Policy ID",
+      label: "Confirmation policy ID",
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false, filter: true },
     },
@@ -107,16 +130,19 @@ export default {
       name: "sender_address",
       label: "Sender",
       type: AdminForthDataTypes.STRING,
+      components: { show: "@@/TransactionParty.vue" },
       ...sensitiveColumn("chain_transactions", "sender_address", { list: false }),
     },
     {
       name: "recipient_address",
       label: "Recipient",
       type: AdminForthDataTypes.STRING,
+      components: { show: "@@/TransactionParty.vue" },
       ...sensitiveColumn("chain_transactions", "recipient_address", { list: false }),
     },
     {
       name: "fee",
+      label: "Network fee",
       type: AdminForthDataTypes.STRING,
       showIn: { show: true, list: false },
     },

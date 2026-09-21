@@ -122,3 +122,33 @@ export function explorerTxUrl(template: unknown, txHash: unknown, chainCode: unk
   if (!spelled) return null;
   return template.replace(PLACEHOLDER, encodeURIComponent(spelled));
 }
+
+
+/**
+ * The hash written the way the row's own explorer link writes it.
+ *
+ * The list cell used to print the stored value, which is the right spelling on
+ * exactly one family: an XRPL row showed "0x627e..." beside a link to
+ * "627E75A0...", and a Bitcoin row showed a "0x" its explorer has never heard
+ * of. What an operator copies out of this console has to be the string that
+ * finds the transaction again.
+ *
+ * The chain code is not on the row -- only the finished URL is -- so the
+ * spelling is recovered by asking which of the four the URL was built with,
+ * rather than by parsing the template, whose placeholder position is a
+ * database value. "prefixed" is tried first because every other spelling is a
+ * substring of it. Falls back to the stored value: an unrecognised URL means
+ * only that this function is behind the link builder, and the stored hash is
+ * still worth reading.
+ */
+export function displayedHash(storedHash: unknown, explorerUrl: unknown): string {
+  const stored = typeof storedHash === "string" ? storedHash : "";
+  const url = typeof explorerUrl === "string" ? explorerUrl : "";
+  if (stored.length === 0 || url.length === 0) return stored;
+  const spellings: HashSpelling[] = ["prefixed", "bare_upper", "base58", "bare"];
+  for (const spelling of spellings) {
+    const spelled = spellHash(stored, spelling);
+    if (spelled && url.includes(encodeURIComponent(spelled))) return spelled;
+  }
+  return stored;
+}

@@ -2,44 +2,42 @@
   <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
        shrinks to the button, so two dialogs share the list page's button row. -->
   <span v-if="mayConfigure" class="inline-flex">
-  <Dialog class="w-[600px]" header="Add EVM Blockchain" :buttons="dialogButtons">
+  <Dialog class="fiatless-stage-dialog w-[600px] max-w-[calc(100vw-32px)]" header="Add EVM chain" :buttons="dialogButtons">
     <template #trigger>
-      <Button @click="openDialog" icon="flowbite:plus-solid">Add EVM Chain</Button>
+      <Button class="h-8" @click="openDialog" icon="flowbite:plus-solid">Add EVM chain</Button>
     </template>
 
-    <div class="space-y-4 p-4">
-      <p v-if="registryError" role="alert" class="rounded border border-red-300 p-3 text-sm text-red-700 dark:text-red-300">
+    <div class="space-y-4">
+      <p class="text-[13px] text-consoleTextDim">Stages the network as pending. It composes on the next backend restart.</p>
+      <p v-if="registryError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
         {{ registryError }}
       </p>
       <div>
-        <label class="block mb-1 text-sm font-medium text-gray-900 dark:text-gray-300">Select EVM chain from the registry</label>
+        <label class="block mb-1 text-sm font-medium text-consoleText text-consoleTextDim">Select EVM chain from the registry</label>
         <Select class="w-full" v-model="selectedChainId" :options="chainOptions" @update:modelValue="onChainSelected" placeholder="Select a chain" />
       </div>
 
       <div v-if="selectedChain" class="space-y-3">
-        <p class="text-xs text-gray-600 dark:text-gray-400">
-          Profile IDs are the <code>id</code> values in this deployment's
-          <code>EVM_DYNAMIC_SIGNER_PROFILES_JSON</code>, <code>EVM_DYNAMIC_NODE_PROFILES_JSON</code> and
-          <code>EVM_DYNAMIC_INDEXER_PROFILES_JSON</code>, with <code>environment</code> "testnet" and a node profile
-          whose <code>chain_id</code> is {{ selectedChain.chain_id }}. No endpoint URL, environment-variable name,
-          mnemonic or API key is sent by this form or stored with the chain.
+        <p class="text-xs text-consoleTextDim">
+          Use the testnet profile IDs registered by your operations team, with a node profile for
+          chain {{ selectedChain.chain_id }}. No endpoint URL, mnemonic or API key is sent by this form.
         </p>
         <div>
-          <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Signer profile ID</label>
-          <Input type="text" v-model="signerProfile" placeholder="evm-hot-a" />
+          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Signer profile ID</label>
+          <Input type="text" fullWidth v-model="signerProfile" placeholder="evm-hot-a" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Node profile ID</label>
-          <Input type="text" v-model="nodeProfile" placeholder="polygon-node" />
+          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Node profile ID</label>
+          <Input type="text" fullWidth v-model="nodeProfile" placeholder="polygon-node" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Historical indexer profile ID</label>
-          <Input type="text" v-model="indexerProfile" placeholder="polygon-indexer" />
+          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Historical indexer profile ID</label>
+          <Input type="text" fullWidth v-model="indexerProfile" placeholder="polygon-indexer" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-gray-900 dark:text-gray-300">Coin type (SLIP-44)</label>
-          <Input type="number" v-model="slip44" />
-          <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">
+          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Coin type (SLIP-44)</label>
+          <Input type="number" fullWidth v-model="slip44" />
+          <p class="mt-1 text-xs text-consoleTextDim">
             60 is what EVM wallets and the built-in networks derive with on every chain. The treasury address derived
             at this coin type is bound immutably when the backend restarts.
             <span v-if="registrySlip44 !== null && registrySlip44 !== slip44">
@@ -49,7 +47,7 @@
         </div>
         <p
           class="text-xs"
-          :class="isV1NativeAssetSupported ? 'text-amber-700 dark:text-amber-300' : 'text-red-700 dark:text-red-300'"
+          :class="isV1NativeAssetSupported ? 'text-consoleTextDim' : 'text-consoleNegative'"
         >
           Dynamic EVM v1 supports native assets with exactly 18 decimals.
           <span v-if="selectedNativeDecimals === null">This registry entry does not declare decimals, so 18 will be sent explicitly.</span>
@@ -62,8 +60,8 @@
         role="alert"
         class="rounded border p-3 text-sm"
         :class="result.ok
-          ? 'border-green-300 text-green-800 dark:text-green-300'
-          : 'border-red-300 text-red-700 dark:text-red-300'"
+          ? 'border-pillPositiveEdge text-consolePositive text-consolePositive'
+          : 'border-pillNegativeEdge text-consoleNegative text-consoleNegative'"
       >
         {{ result.message }}
       </p>
@@ -124,11 +122,15 @@ const dialogButtons = computed(() =>
     ? [{ label: 'Close', onclick: () => window.location.reload() }]
     : [
         {
-          label: 'Save',
+          label: 'Cancel',
+          onclick: (dialog: { hide: () => void }) => dialog.hide(),
+          options: { variant: 'secondary', disabled: saving.value },
+        },
+        {
+          label: 'Stage this chain',
           onclick: () => void saveBlockchain(),
           options: { disabled: !selectedChain.value || saving.value, loader: saving.value },
         },
-        { label: 'Cancel', onclick: (dialog: { hide: () => void }) => dialog.hide() },
       ],
 );
 

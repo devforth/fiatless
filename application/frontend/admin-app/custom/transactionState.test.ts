@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { TONES } from "./consoleTone.js";
 import {
   TRANSACTION_STATES,
   transactionStateBadge,
@@ -16,7 +17,10 @@ test("every state the database allows has its own badge", () => {
     const badge = transactionStateBadge(state);
     assert.notEqual(badge.label, state, `${state} should be relabelled for reading`);
     assert.ok(badge.title.length > 0, `${state} should say what it means`);
-    assert.ok(badge.pill.includes("dark:"), `${state} should be legible in dark mode`);
+    // The console is `singleTheme: "dark"`, so a `dark:` variant is no longer
+    // what makes a pill legible — belonging to the console's tone vocabulary
+    // is, and theme.test.ts checks every tone's word against its own fill.
+    assert.ok(badge.pill === TONES[badge.tone].pill, `${state} should use a console tone`);
     assert.ok(badge.dot.length > 0);
   }
   assert.equal(transactionStateBadge("confirmed").label, "Confirmed");
@@ -30,12 +34,15 @@ test("the four states are visually distinct from each other", () => {
   assert.equal(new Set(pills).size, TRANSACTION_STATES.length);
   const dots = TRANSACTION_STATES.map((state) => transactionStateBadge(state).dot);
   assert.equal(new Set(dots).size, TRANSACTION_STATES.length);
-  // Only confirmed is green, and reverted is the only red.
-  assert.ok(transactionStateBadge("confirmed").pill.includes("green"));
-  assert.ok(transactionStateBadge("reverted").pill.includes("red"));
-  assert.ok(!transactionStateBadge("reverted").pill.includes("green"));
-  assert.ok(!transactionStateBadge("confirming").pill.includes("green"));
-  assert.ok(!transactionStateBadge("detected").pill.includes("green"));
+  // Asserted on the TONE rather than on the word "green" appearing in a class
+  // string. The old spelling check passed for a pill that merely mentioned
+  // green anywhere in forty characters of Tailwind, and would have gone on
+  // passing through the whole re-colour while the console changed underneath
+  // it.
+  assert.equal(transactionStateBadge("confirmed").tone, "positive");
+  assert.equal(transactionStateBadge("reverted").tone, "negative");
+  assert.equal(transactionStateBadge("confirming").tone, "warning");
+  assert.equal(transactionStateBadge("detected").tone, "neutral");
 });
 
 test("an unrecognised state keeps its own spelling rather than disappearing", () => {
@@ -44,7 +51,9 @@ test("an unrecognised state keeps its own spelling rather than disappearing", ()
   // known label asserts something about money that nobody checked.
   const badge = transactionStateBadge("quarantined_by_something_new");
   assert.equal(badge.label, "quarantined_by_something_new");
-  assert.ok(!badge.pill.includes("green"));
+  // Never positive: an unknown state must not be able to look like settled
+  // money, which is the only reading that would cost anyone anything.
+  assert.notEqual(badge.tone, "positive");
   assert.ok(badge.title.length > 0);
 });
 

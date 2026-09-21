@@ -1,0 +1,20 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fiatless">
+  <title>Fiatless</title>
+  <!--
+    The same mark, inverted into a filled tile for the browser tab.
+
+    A tab favicon is 16px against whatever chrome the browser paints, so the
+    line version disappears on a light tab strip. The tile carries its own
+    background, and the glyph takes the console's darkest surface rather than
+    black: #0B1015 on #6BA6FF is 7.75:1, the same ratio the mark has on the
+    sidebar, so the two read as one thing.
+
+    Radius 14 of 64 is the boards' modal radius scaled to the tile.
+  -->
+  <rect width="64" height="64" rx="14" fill="#6BA6FF"/>
+  <g fill="#0B1015" transform="translate(12 12) scale(1.25)">
+    <rect x="10" y="4" width="5" height="24" rx="1"/>
+    <rect x="10" y="4" width="16" height="5" rx="1"/>
+    <rect x="5" y="13" width="16" height="4.5" rx="1"/>
+  </g>
+</svg>

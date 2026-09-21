@@ -2,48 +2,48 @@
   <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
        shrinks to the button, so two dialogs share the list page's button row. -->
   <span v-if="mayConfigure" class="inline-flex">
-  <Dialog class="w-[640px]" header="Add token" :buttons="dialogButtons">
+  <Dialog class="w-[640px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
-      <Button @click="openDialog" icon="flowbite:plus-solid">Add token</Button>
+      <Button class="h-8" variant="secondary" @click="openDialog" icon="flowbite:plus-solid">Add token</Button>
     </template>
 
     <div class="space-y-4 p-4 text-sm">
-      <p v-if="loadError" role="alert" class="rounded border border-red-300 p-3 text-red-700 dark:text-red-300">
+      <p v-if="loadError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-consoleNegative">
         {{ loadError }}
       </p>
 
       <div>
-        <label class="mb-1 block font-medium text-gray-900 dark:text-gray-300">Network</label>
+        <label class="mb-1 block font-medium text-consoleText text-consoleTextDim">Network</label>
         <Select class="w-full" v-model="networkId" :options="networkOptions" placeholder="Select a network" @update:modelValue="resetLookup" />
       </div>
       <div>
-        <label class="mb-1 block font-medium text-gray-900 dark:text-gray-300">Contract address</label>
+        <label class="mb-1 block font-medium text-consoleText text-consoleTextDim">Contract address</label>
         <Input type="text" fullWidth v-model="contract" placeholder="0x… or T…" @update:modelValue="resetLookup" />
       </div>
-      <p class="rounded border border-amber-300 p-3 text-amber-800 dark:border-amber-600 dark:text-amber-300">
+      <p class="rounded border border-pillWarningEdge p-3 text-consoleWarning">
         Anyone can deploy a token, including a copy of an existing one. Attaching a contract to an existing coin
         makes Fiatless credit that coin for it. Verify the contract on the network's explorer before you confirm.
       </p>
       <div class="flex flex-wrap items-center gap-3">
         <Button variant="secondary" :disabled="!canLookUp || lookingUp" :loader="lookingUp" @click="() => void lookUp()">Look up</Button>
-        <span v-if="lookupError" role="alert" class="text-red-700 dark:text-red-300">{{ lookupError }}</span>
+        <span v-if="lookupError" role="alert" class="text-consoleNegative">{{ lookupError }}</span>
       </div>
 
-      <div v-if="described" class="rounded border border-gray-300 p-3 dark:border-gray-600">
+      <div v-if="described" class="rounded border border-consoleLine p-3 border-consoleLineStrong">
         <p class="font-medium">What the chain says</p>
         <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-          <dt class="text-gray-500 dark:text-gray-400">Standard</dt>
+          <dt class="text-consoleTextDim">Standard</dt>
           <dd>{{ described.standard }}</dd>
-          <dt class="text-gray-500 dark:text-gray-400">Contract</dt>
+          <dt class="text-consoleTextDim">Contract</dt>
           <dd><code class="break-all">{{ described.contract }}</code></dd>
-          <dt class="text-gray-500 dark:text-gray-400">Name</dt>
+          <dt class="text-consoleTextDim">Name</dt>
           <dd>{{ described.name }}</dd>
-          <dt class="text-gray-500 dark:text-gray-400">Symbol</dt>
+          <dt class="text-consoleTextDim">Symbol</dt>
           <dd>{{ described.symbol }}</dd>
-          <dt class="text-gray-500 dark:text-gray-400">Decimals</dt>
+          <dt class="text-consoleTextDim">Decimals</dt>
           <dd class="tabular-nums">{{ described.decimals }}</dd>
         </dl>
-        <p v-if="described.already_admitted" class="mt-3 rounded border border-amber-300 p-2 text-amber-800 dark:border-amber-600 dark:text-amber-300">
+        <p v-if="described.already_admitted" class="mt-3 rounded border border-pillWarningEdge p-2 text-consoleWarning">
           Already admitted on this network, state <code>{{ described.state ?? "unknown" }}</code>. There is nothing to add;
           enable or inspect it on <a :href="networkHref" class="underline">the network's page</a>.
         </p>
@@ -52,7 +52,7 @@
       <template v-if="described && !described.already_admitted">
         <fieldset class="space-y-2">
           <legend class="font-medium">Ledger coin</legend>
-          <p v-if="suggestion" class="rounded border border-amber-300 p-2 text-amber-800 dark:border-amber-600 dark:text-amber-300">
+          <p v-if="suggestion" class="rounded border border-pillWarningEdge p-2 text-consoleWarning">
             Same symbol as {{ suggestion.name }} ({{ suggestion.code }}). Only attach if this is that coin's real contract on this network.
           </p>
           <label class="flex items-center gap-2">
@@ -68,35 +68,35 @@
           </label>
           <div v-if="coinMode === 'new'" class="ml-6 grid gap-2 sm:grid-cols-3">
             <label class="block">
-              <span class="mb-1 block text-xs font-medium text-gray-900 dark:text-gray-300">Code</span>
+              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Code</span>
               <Input type="text" fullWidth v-model="newCode" />
             </label>
             <label class="block">
-              <span class="mb-1 block text-xs font-medium text-gray-900 dark:text-gray-300">Name</span>
+              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Name</span>
               <Input type="text" fullWidth v-model="newName" />
             </label>
             <label class="block">
-              <span class="mb-1 block text-xs font-medium text-gray-900 dark:text-gray-300">Symbol</span>
+              <span class="mb-1 block text-xs font-medium text-consoleText text-consoleTextDim">Symbol</span>
               <Input type="text" fullWidth v-model="newSymbol" />
             </label>
           </div>
         </fieldset>
 
         <label class="block">
-          <span class="mb-1 block font-medium text-gray-900 dark:text-gray-300">Reason</span>
+          <span class="mb-1 block font-medium text-consoleText text-consoleTextDim">Reason</span>
           <Input type="text" fullWidth v-model="reason" placeholder="Why this token is admitted on this network" />
-          <span class="mt-1 block text-gray-500 dark:text-gray-400">
+          <span class="mt-1 block text-consoleTextDim">
             Required, 1–{{ REASON_MAX_LENGTH }} characters; recorded against your name in the console audit trail and on the backend's.
           </span>
         </label>
       </template>
 
-      <p v-if="note" class="text-gray-500 dark:text-gray-400">{{ note }}</p>
+      <p v-if="note" class="text-consoleTextDim">{{ note }}</p>
       <p
         v-if="result"
         role="alert"
         class="rounded border p-3"
-        :class="result.ok ? 'border-green-300 text-green-800 dark:text-green-300' : 'border-red-300 text-red-700 dark:text-red-300'"
+        :class="result.ok ? 'border-pillPositiveEdge text-consolePositive text-consolePositive' : 'border-pillNegativeEdge text-consoleNegative text-consoleNegative'"
       >
         {{ result.message }}
       </p>
@@ -175,7 +175,13 @@ const dialogButtons = computed(() =>
           onclick: () => void confirm(),
           options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
         },
-        { label: "Cancel", onclick: (dialog: { hide: () => void }) => dialog.hide() },
+        // Secondary, not the same button as Confirm: the two sat side by side
+        // in identical primary styling on a door that admits a token.
+        {
+          label: "Cancel",
+          onclick: (dialog: { hide: () => void }) => dialog.hide(),
+          options: { variant: "secondary" },
+        },
       ],
 );
 
