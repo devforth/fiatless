@@ -62,7 +62,6 @@ BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
        NEW.session_id IS DISTINCT FROM OLD.session_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.fee_reservation_id IS DISTINCT FROM OLD.fee_reservation_id OR
@@ -356,7 +355,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.native_chain_asset_id IS DISTINCT FROM OLD.native_chain_asset_id OR
        NEW.project_asset_account_id IS DISTINCT FROM OLD.project_asset_account_id OR

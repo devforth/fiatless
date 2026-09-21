@@ -38,7 +38,7 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	withdrawal, err := store.GetWithdrawal(t.Context(), testProjectID, persisted.ID)
+	withdrawal, err := store.GetWithdrawal(t.Context(), persisted.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	if persisted.Status != models.WithdrawalStatusBroadcast || persisted.ChainTransactionID != nil {
 		t.Fatalf("resolved prelink persisted withdrawal = status:%s transaction:%v", persisted.Status, persisted.ChainTransactionID)
 	}
-	withdrawal, err = store.GetWithdrawal(t.Context(), testProjectID, persisted.ID)
+	withdrawal, err = store.GetWithdrawal(t.Context(), persisted.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

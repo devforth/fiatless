@@ -199,7 +199,7 @@ func createDepositWallet(
 	networkID, assetID uuid.UUID, label string,
 ) error {
 	_, err := store.CreateQueuedDepositWallet(
-		context.Background(), admissionProjectID, admissionClaim(label),
+		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
 			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "revision-pin-test",
@@ -211,7 +211,7 @@ func createWithdrawal(
 	store *repositories.SQLExternalAPIStore, assetID uuid.UUID, label string,
 ) error {
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), admissionProjectID, admissionClaim(label),
+		context.Background(), admissionClaim(label),
 		repositories.CreateWithdrawalParams{
 			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",

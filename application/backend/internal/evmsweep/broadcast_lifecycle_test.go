@@ -327,7 +327,6 @@ func terminalizeBroadcastReconciliationFixture(
 	state.Allocation.Status = "reconciliation_required"
 	state.Reconciliation = &sweepBroadcastReconciliationRow{
 		ID:           deterministicInitialBroadcastCaseID(state.Intent.ID),
-		ProjectID:    state.Session.ProjectID,
 		BlockchainID: state.Session.BlockchainID,
 		ExecutionID:  state.Execution.ExecutionID,
 		IntentID:     state.Intent.ID,
@@ -407,7 +406,6 @@ func broadcastEvidenceFixture(
 	reservationID := uuid.New()
 	evidence.feeReservation.ID = reservationID
 	evidence.feeReservation.EVMSweepItemID = identity.EVMSweepItemID
-	evidence.feeReservation.ProjectID = identity.ProjectID
 	evidence.feeReservation.BlockchainID = identity.BlockchainID
 	evidence.feeReservation.NativeChainAssetID = nativeAssetID
 	evidence.feeReservation.ProjectAssetAccountID = accountID
@@ -422,7 +420,6 @@ func broadcastEvidenceFixture(
 	intentDigest := bytes.Clone(digest[:])
 	session := reservationSessionRow{
 		SessionID:         uuid.New(),
-		ProjectID:         identity.ProjectID,
 		BlockchainID:      identity.BlockchainID,
 		ChainAssetID:      chainAssetID,
 		AllowlistRevision: 1,
@@ -432,14 +429,14 @@ func broadcastEvidenceFixture(
 	}
 	item := lockedExecutionItem{
 		ItemID: identity.EVMSweepItemID, SessionID: session.SessionID,
-		ProjectID: identity.ProjectID, BlockchainID: identity.BlockchainID,
+		BlockchainID: identity.BlockchainID,
 		ChainAssetID: chainAssetID, DepositWalletID: identity.DepositWalletID,
 		SourceAddress: identity.SourceAddress, DerivationPath: identity.DerivationPath,
 		Status: string(models.EVMSweepItemStatusReserved),
 	}
 	execution := preparationExecutionRow{
 		ExecutionID: executionID, ItemID: item.ItemID, SessionID: session.SessionID,
-		ProjectID: identity.ProjectID, BlockchainID: identity.BlockchainID,
+		BlockchainID: identity.BlockchainID,
 		ChainAssetID: chainAssetID, FeeReservationID: reservationID,
 		NativePlanID: nativePlanID, ERC20PlanID: erc20PlanID,
 		ERC20PlanLegID: erc20LegID, PlanGeneration: 1, Kind: kind,
@@ -451,7 +448,7 @@ func broadcastEvidenceFixture(
 	state := sweepBroadcastState{
 		Locator: sweepBroadcastLocator{
 			ExecutionID: executionID, ItemID: item.ItemID,
-			SessionID: session.SessionID, ProjectID: identity.ProjectID,
+			SessionID:    session.SessionID,
 			BlockchainID: identity.BlockchainID, ChainAssetID: chainAssetID,
 			NonceStateID: nonceStateID, AllocationID: allocationID,
 			IntentID: intentID, AttemptID: attemptID,
@@ -506,7 +503,7 @@ func broadcastEvidenceFixture(
 			StartedAt: now, CreatedAt: now, UpdatedAt: now,
 		},
 		Account: sweepBroadcastAccountRow{
-			ID: accountID, ProjectID: identity.ProjectID,
+			ID:           accountID,
 			BlockchainID: identity.BlockchainID, ChainAssetID: nativeAssetID,
 			Status: "active",
 		},

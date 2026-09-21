@@ -203,7 +203,7 @@ func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
 
 // TestOnlyThisWalletsTransactionsAreImported. A Tron block carries everyone's
 // transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the project's ledger.
+// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{

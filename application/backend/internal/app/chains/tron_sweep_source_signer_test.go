@@ -45,7 +45,6 @@ func newTronSweepResolverFixture(t *testing.T) tronSweepResolverFixture {
 		resolver: resolver,
 		identity: evmsweep.SourceSignerIdentity{
 			Role:            evmsweep.SignerRoleDepositWallet,
-			ProjectID:       uuid.New(),
 			BlockchainID:    blockchainID,
 			EVMSweepItemID:  uuid.New(),
 			DepositWalletID: uuid.New(),
@@ -195,7 +194,6 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 	// It must carry the identity, so two wallets never share a reference.
 	for _, required := range []string{
 		fixture.identity.BlockchainID.String(),
-		fixture.identity.ProjectID.String(),
 		fixture.identity.WalletID.String(),
 	} {
 		if !strings.Contains(reference, required) {

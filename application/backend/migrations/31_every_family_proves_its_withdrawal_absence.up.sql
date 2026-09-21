@@ -138,7 +138,6 @@ CREATE OR REPLACE FUNCTION public.protect_withdrawal_identity_and_lifecycle()
 AS $function$
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.allowlist_revision IS DISTINCT FROM OLD.allowlist_revision OR

@@ -47,11 +47,11 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 		VALUES (?, ?, ?, 1, 'm/44h/0h/0h/0/1')`, depositID, depositAddress, metaID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
+			id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
 			history_sync_status, history_sync_completed_at, next_attempt_at,
 			completed_at, requested_by
-		) VALUES (?, '00000000-0000-0000-0000-000000000001', ?, ?, ?,
+		) VALUES (?, ?, ?, ?,
 			'tron_base58', 'tron_base58', ?, 'active',
 			'completed', now(), NULL, now(), 'wallet history coverage test')`,
 		depositID, f.blockchainID, depositID, "coverage-"+depositID.String(), depositAddress)
@@ -124,10 +124,10 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 			jobID := uuid.New()
 			if err := tx.Exec(`
 				INSERT INTO history_backfill_jobs (
-					id, project_id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+					id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
 					provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 					opaque_cursor, allowlist_revision, status, max_attempts, next_attempt_at
-				) VALUES (?, NULL, ?, ?, 1, NULL, 'tronscan', 'tron_history', 1,
+				) VALUES (?, ?, ?, 1, NULL, 'tronscan', 'tron_history', 1,
 					'{"position": 1}'::jsonb, now(), '{}'::jsonb, ?, 'pending', 5, now())`,
 				jobID, walletID, f.blockchainID, f.revision).Error; err != nil {
 				return err
@@ -141,7 +141,7 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 		})
 	}
 	if err := insert(f.walletID); err != nil {
-		t.Fatalf("a main-wallet history job with no deposit wallet and no project was refused: %v", err)
+		t.Fatalf("a main-wallet history job with no deposit wallet was refused: %v", err)
 	}
 	requireSQLState(t, insert(strayID), "23503",
 		"a history job with no deposit wallet for a wallet that is not the main wallet")

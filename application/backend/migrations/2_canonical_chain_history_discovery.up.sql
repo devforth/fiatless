@@ -317,7 +317,6 @@ ALTER TABLE public.history_backfill_job_assets OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.history_backfill_jobs (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     wallet_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     provider character varying(100) NOT NULL,
@@ -375,7 +374,6 @@ ALTER TABLE public.history_backfill_jobs OWNER TO fiatless_schema_owner;
 --
 
 CREATE TABLE public.project_chain_transaction_roles (
-    project_id uuid NOT NULL,
     chain_transaction_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     role character varying(16) NOT NULL,
@@ -391,7 +389,6 @@ ALTER TABLE public.project_chain_transaction_roles OWNER TO fiatless_schema_owne
 --
 
 CREATE TABLE public.project_chain_transactions (
-    project_id uuid NOT NULL,
     chain_transaction_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     source character varying(16) NOT NULL,
@@ -548,13 +545,13 @@ CREATE INDEX idx_history_job_assets_asset ON public.history_backfill_job_assets 
 -- Name: idx_project_chain_transaction_roles_listing; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_project_chain_transaction_roles_listing ON public.project_chain_transaction_roles USING btree (project_id, created_at DESC, chain_transaction_id DESC, role);
+CREATE INDEX idx_project_chain_transaction_roles_listing ON public.project_chain_transaction_roles USING btree (created_at DESC, chain_transaction_id DESC, role);
 
 --
 -- Name: idx_project_chain_transactions_listing; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_project_chain_transactions_listing ON public.project_chain_transactions USING btree (project_id, created_at DESC, chain_transaction_id DESC);
+CREATE INDEX idx_project_chain_transactions_listing ON public.project_chain_transactions USING btree (created_at DESC, chain_transaction_id DESC);
 
 --
 -- Name: idx_wallet_sync_cursors_blockchain; Type: INDEX; Schema: public; Owner: fiatless_schema_owner

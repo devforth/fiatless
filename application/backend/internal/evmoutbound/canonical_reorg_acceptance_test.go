@@ -21,7 +21,6 @@ import (
 type canonicalReorgCaseRow struct {
 	ID                       uuid.UUID  `gorm:"column:id"`
 	WithdrawalID             uuid.UUID  `gorm:"column:withdrawal_id"`
-	ProjectID                uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID             uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID             uuid.UUID  `gorm:"column:chain_asset_id"`
 	ChainTransactionID       uuid.UUID  `gorm:"column:chain_transaction_id"`
@@ -237,8 +236,8 @@ func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGenerati
 	assertCanonicalReorgOutbox(t, fixture, thirdCase)
 	if got := canonicalReorgCount(
 		t, fixture.broadcast.db, "outbox_events",
-		"project_id = ? AND aggregate_id = ? AND event_type = 'transaction.reverted'",
-		testProjectID, fixture.transaction.ID.String(),
+		"aggregate_id = ? AND event_type = 'transaction.reverted'",
+		fixture.transaction.ID.String(),
 	); got != 3 {
 		t.Fatalf("same-block canonical transaction reverted generations = %d, want 3", got)
 	}
@@ -435,7 +434,7 @@ func loadCanonicalReorgCaseGeneration(
 	t.Helper()
 	var row canonicalReorgCaseRow
 	if err := fixture.broadcast.db.Raw(`
-		SELECT id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+		SELECT id, withdrawal_id, blockchain_id, chain_asset_id,
 		       chain_transaction_id, signed_transaction_intent_id,
 		       evm_nonce_allocation_id, generation, status, tx_hash,
 		       former_withdrawal_status, former_transaction_state,
@@ -532,12 +531,12 @@ func assertResolvedCanonicalReorg(
 		t.Fatal("reappearance block has no hash")
 	}
 	oldConfirmedKey := fmt.Sprintf(
-		"chain-transaction:%s:confirmed:%s:canonicality-generation:1:%s",
-		fixture.transaction.ID, *fixture.block.BlockHash, testProjectID,
+		"chain-transaction:%s:confirmed:%s:canonicality-generation:1",
+		fixture.transaction.ID, *fixture.block.BlockHash,
 	)
 	newConfirmedKey := fmt.Sprintf(
-		"chain-transaction:%s:confirmed:%s:canonicality-generation:%d:%s",
-		fixture.transaction.ID, *newBlock.BlockHash, 2*caseRow.Generation+1, testProjectID,
+		"chain-transaction:%s:confirmed:%s:canonicality-generation:%d",
+		fixture.transaction.ID, *newBlock.BlockHash, 2*caseRow.Generation+1,
 	)
 	reconfirmedKey := fmt.Sprintf(
 		"withdrawal:%s:reconfirmed:%d:%s",
@@ -554,8 +553,8 @@ func assertResolvedCanonicalReorg(
 		}
 		if got := canonicalReorgCount(
 			t, fixture.broadcast.db, "outbox_events",
-			"project_id = ? AND event_type = ? AND deduplication_key = ?",
-			testProjectID, queryType, key,
+			"event_type = ? AND deduplication_key = ?",
+			queryType, key,
 		); got != 1 {
 			t.Fatalf("%s exact outbox rows = %d, want 1 (key %q)", eventType, got, key)
 		}
@@ -566,15 +565,15 @@ func assertResolvedCanonicalReorg(
 	)
 	if got := canonicalReorgCount(
 		t, fixture.broadcast.db, "outbox_events",
-		"project_id = ? AND aggregate_id = ? AND event_type = 'transaction.confirmed'",
-		testProjectID, fixture.transaction.ID.String(),
+		"aggregate_id = ? AND event_type = 'transaction.confirmed'",
+		fixture.transaction.ID.String(),
 	); got != caseRow.Generation+1 {
 		t.Fatalf("canonical transaction confirmed generations = %d, want %d", got, caseRow.Generation+1)
 	}
 	if got := canonicalReorgCount(
 		t, fixture.broadcast.db, "audit_events",
-		"project_id = ? AND action = 'withdrawal.canonical_reorg_resolved' AND target_id = ?",
-		testProjectID, fixture.broadcast.prepared.WithdrawalID.String(),
+		"action = 'withdrawal.canonical_reorg_resolved' AND target_id = ?",
+		fixture.broadcast.prepared.WithdrawalID.String(),
 	); got != caseRow.Generation {
 		t.Fatalf("canonical reappearance resolution audits = %d, want %d", got, caseRow.Generation)
 	}
@@ -615,8 +614,8 @@ func assertRepeatedCanonicalReorg(
 		t.Fatalf("first-generation reappearance re-debits = %d, want 2", got)
 	}
 	transactionKey := fmt.Sprintf(
-		"chain-transaction:%s:reverted:%s:canonicality-generation:%d:%s",
-		fixture.transaction.ID, *newBlock.BlockHash, 2*second.Generation, testProjectID,
+		"chain-transaction:%s:reverted:%s:canonicality-generation:%d",
+		fixture.transaction.ID, *newBlock.BlockHash, 2*second.Generation,
 	)
 	withdrawalKey := fmt.Sprintf(
 		"withdrawal:%s:reorg_detected:2:%s",
@@ -627,8 +626,8 @@ func assertRepeatedCanonicalReorg(
 	} {
 		if got := canonicalReorgCount(
 			t, fixture.broadcast.db, "outbox_events",
-			"project_id = ? AND event_type = ? AND deduplication_key = ?",
-			testProjectID, eventType, key,
+			"event_type = ? AND deduplication_key = ?",
+			eventType, key,
 		); got != 1 {
 			t.Fatalf("second-generation %s rows = %d, want 1", eventType, got)
 		}
@@ -733,7 +732,7 @@ func assertCanonicalReorgCase(
 	t.Helper()
 	var rows []canonicalReorgCaseRow
 	if err := fixture.broadcast.db.Raw(`
-		SELECT id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+		SELECT id, withdrawal_id, blockchain_id, chain_asset_id,
 		       chain_transaction_id, signed_transaction_intent_id,
 		       evm_nonce_allocation_id, generation, status, tx_hash,
 		       former_withdrawal_status, former_transaction_state,
@@ -750,7 +749,7 @@ func assertCanonicalReorgCase(
 	}
 	row := rows[0]
 	if row.ID == uuid.Nil || row.WithdrawalID != fixture.broadcast.prepared.WithdrawalID ||
-		row.ProjectID != testProjectID || row.BlockchainID != fixture.transaction.BlockchainID ||
+		row.BlockchainID != fixture.transaction.BlockchainID ||
 		row.ChainTransactionID != fixture.transaction.ID ||
 		row.SignedTransactionIntent != fixture.broadcast.prepared.SignedTransactionIntentID ||
 		row.EVMNonceAllocationID != fixture.broadcast.prepared.NonceAllocationID ||
@@ -781,9 +780,9 @@ func assertCanonicalReorgOutbox(t *testing.T, fixture canonicalSettlementFixture
 		t.Fatalf("reverted transaction canonicality generation = %d", transaction.CanonicalityGeneration)
 	}
 	transactionKey := fmt.Sprintf(
-		"chain-transaction:%s:reverted:%s:canonicality-generation:%d:%s",
+		"chain-transaction:%s:reverted:%s:canonicality-generation:%d",
 		fixture.transaction.ID, *caseRow.FormerInclusionBlockHash,
-		transaction.CanonicalityGeneration, testProjectID,
+		transaction.CanonicalityGeneration,
 	)
 	withdrawalKey := fmt.Sprintf(
 		"withdrawal:%s:reorg_detected:%d:%s",
@@ -795,8 +794,8 @@ func assertCanonicalReorgOutbox(t *testing.T, fixture canonicalSettlementFixture
 	} {
 		if got := canonicalReorgCount(
 			t, fixture.broadcast.db, "outbox_events",
-			"project_id = ? AND event_type = ? AND deduplication_key = ?",
-			testProjectID, eventType, key,
+			"event_type = ? AND deduplication_key = ?",
+			eventType, key,
 		); got != 1 {
 			t.Fatalf("%s exact outbox rows = %d, want 1 (key %q)", eventType, got, key)
 		}
@@ -826,8 +825,8 @@ func assertCanonicalityOutboxPayload(
 		       payload->>'reorg_generation' AS reorg_generation,
 		       payload->>? AS coordinate
 		  FROM outbox_events
-		 WHERE project_id = ? AND deduplication_key = ?
-	`, coordinateField, testProjectID, key).Scan(&payload)
+		 WHERE deduplication_key = ?
+	`, coordinateField, key).Scan(&payload)
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("load canonicality outbox payload %q: rows=%d err=%v", key, result.RowsAffected, result.Error)
 	}
@@ -899,7 +898,6 @@ func assertCanonicalReorgAccountFences(
 		  FROM outbound_canonical_reorg_account_fences AS fence
 		  JOIN project_asset_accounts AS account
 		    ON account.id = fence.project_asset_account_id
-		   AND account.project_id = fence.project_id
 		   AND account.blockchain_id = fence.blockchain_id
 		   AND account.chain_asset_id = fence.chain_asset_id
 		 WHERE fence.case_id = ?

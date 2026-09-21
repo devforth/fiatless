@@ -358,7 +358,7 @@ func lockNativeObservationSession(
 	}
 	var session planningSessionRow
 	result := tx.Raw(`
-		SELECT id AS session_id, project_id, blockchain_id, chain_asset_id,
+		SELECT id AS session_id, blockchain_id, chain_asset_id,
 		       allowlist_revision, sweep_policy_digest, treasury_address,
 		       planning_cutoff_at, planning_cursor
 		  FROM evm_sweep_sessions
@@ -506,7 +506,6 @@ func lockNativeObservationItem(
 		  FROM evm_sweep_items AS item
 		  JOIN deposit_wallets AS deposit
 		    ON deposit.id = item.deposit_wallet_id
-		   AND deposit.project_id = item.project_id
 		   AND deposit.blockchain_id = item.blockchain_id
 		  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id
 		  JOIN wallet_meta AS metadata
@@ -515,7 +514,7 @@ func lockNativeObservationItem(
 		    ON asset.id = item.chain_asset_id AND asset.blockchain_id = item.blockchain_id
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = item.blockchain_id
-		 WHERE item.id = ? AND item.session_id = ? AND item.project_id = ?
+		 WHERE item.id = ? AND item.session_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
 		   AND item.status = 'queued'
 		   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
@@ -523,7 +522,7 @@ func lockNativeObservationItem(
 		   AND asset.standard = 'native' AND asset.amount_model = 'atomic_integer'
 		   AND asset.decimals BETWEEN 0 AND 255
 		 FOR SHARE OF item, deposit, wallet, metadata, asset, runtime
-	`, itemID, session.SessionID, session.ProjectID,
+	`, itemID, session.SessionID,
 		session.BlockchainID, session.ChainAssetID).Scan(&item)
 	if result.Error != nil {
 		return nativeObservationItem{}, fmt.Errorf("lock native sweep observation item: %w", result.Error)
@@ -598,7 +597,7 @@ func loadConfirmedNativeAtomic(
 }
 
 func sameNativeObservationSession(left, right planningSessionRow) bool {
-	return left.SessionID == right.SessionID && left.ProjectID == right.ProjectID &&
+	return left.SessionID == right.SessionID &&
 		left.BlockchainID == right.BlockchainID && left.ChainAssetID == right.ChainAssetID &&
 		left.AllowlistRevision == right.AllowlistRevision &&
 		left.SweepPolicyDigest == right.SweepPolicyDigest &&

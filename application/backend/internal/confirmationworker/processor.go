@@ -423,7 +423,6 @@ func modelState(state confirmations.State) models.ChainTransactionState {
 
 type confirmedEffectRow struct {
 	EffectID     uuid.UUID              `gorm:"column:effect_id"`
-	ProjectID    uuid.UUID              `gorm:"column:project_id"`
 	BlockchainID uuid.UUID              `gorm:"column:blockchain_id"`
 	ChainAssetID uuid.UUID              `gorm:"column:chain_asset_id"`
 	Amount       string                 `gorm:"column:amount"`
@@ -432,10 +431,10 @@ type confirmedEffectRow struct {
 	EffectIndex  int                    `gorm:"column:effect_index"`
 }
 
-// ownedTransactionAmounts sums what one project's own effects moved in a
+// ownedTransactionAmounts sums what the install's own effects moved in a
 // transaction, per asset, by the same ownership rule materialisation uses.
 func ownedTransactionAmounts(
-	tx *gorm.DB, transactionID, projectID uuid.UUID,
+	tx *gorm.DB, transactionID uuid.UUID,
 ) ([]map[string]string, error) {
 	var rows []struct {
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
@@ -443,16 +442,14 @@ func ownedTransactionAmounts(
 	}
 	// The UNION names the transaction once per branch.
 	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
-	arguments := make([]any, 0, strings.Count(inner, "?")+1)
+	arguments := make([]any, 0, strings.Count(inner, "?"))
 	for range strings.Count(inner, "?") {
 		arguments = append(arguments, transactionID)
 	}
-	arguments = append(arguments, projectID)
 	query := fmt.Sprintf(`
 		SELECT owned.chain_asset_id, SUM(owned.amount::numeric)::text AS amount
 		  FROM (%s) AS owned
-		 WHERE owned.project_id = ?
-		   AND owned.kind <> 'fee'
+		 WHERE owned.kind <> 'fee'
 		 GROUP BY owned.chain_asset_id
 		 ORDER BY owned.chain_asset_id
 	`, inner)
@@ -469,7 +466,7 @@ func ownedTransactionAmounts(
 	return amounts, nil
 }
 
-// ownedConfirmedEffectsQuery resolves which effects a project owns; scope is
+// ownedConfirmedEffectsQuery resolves which effects the install owns; scope is
 // the predicate on `event` (one transaction for materialization, the whole
 // chain for the late-link claim), and both must render the same text or the
 // claim re-selects a transaction forever or never reaches an effect. The
@@ -479,7 +476,7 @@ func ownedTransactionAmounts(
 // posting.
 func ownedConfirmedEffectsQuery(scope string) string {
 	return fmt.Sprintf(`
-		SELECT effect.id AS effect_id, deposit.project_id,
+		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
 		       effect.kind,
@@ -493,15 +490,14 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		 AND deposit.blockchain_id = effect.blockchain_id
 		 AND deposit.status = 'active'
 		JOIN project_chain_transactions visibility
-		  ON visibility.project_id = deposit.project_id
-		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		  ON visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
 		WHERE %[1]s
 		  AND event.status = 'canonical'
 		  AND event.finality IN ('confirmed', 'finalized')
 		  AND effect.wallet_id IS NOT NULL
 		UNION ALL
-		SELECT effect.id AS effect_id, link.project_id,
+		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
 		       effect.kind,
@@ -514,8 +510,7 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		  ON link.chain_transaction_id = event.chain_transaction_id
 		 AND link.blockchain_id = event.blockchain_id
 		JOIN project_chain_transactions visibility
-		  ON visibility.project_id = link.project_id
-		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		  ON visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
 		WHERE %[1]s
 		  AND event.status = 'canonical'
@@ -545,7 +540,7 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		-- Restricted to the treasury row on purpose. The source addresses are
 		-- deposit wallets and are already claimed by the first branch; letting
 		-- this branch match them too would post each debit twice.
-		SELECT effect.id AS effect_id, bitcoin_link.project_id,
+		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
 		       effect.kind,
@@ -559,8 +554,7 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		 AND bitcoin_link.blockchain_id = effect.blockchain_id
 		 AND bitcoin_link.is_treasury
 		JOIN project_chain_transactions visibility
-		  ON visibility.project_id = bitcoin_link.project_id
-		 AND visibility.chain_transaction_id = event.chain_transaction_id
+		  ON visibility.chain_transaction_id = event.chain_transaction_id
 		 AND visibility.blockchain_id = event.blockchain_id
 		WHERE %[1]s
 		  AND event.status = 'canonical'
@@ -576,10 +570,10 @@ func ownedConfirmedEffectsQuery(scope string) string {
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	var effects []confirmedEffectRow
 	if err := tx.WithContext(ctx).Raw(fmt.Sprintf(`
-		SELECT effect_id, project_id, blockchain_id, chain_asset_id,
+		SELECT effect_id, blockchain_id, chain_asset_id,
 		       amount, kind, effective_at, effect_index
 		  FROM (%s) AS owned
-		 ORDER BY project_id, effect_index, effect_id
+		 ORDER BY effect_index, effect_id
 	`, ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
@@ -607,7 +601,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		}
 		posting := models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: account.ID,
-			ProjectID: effect.ProjectID, BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
+			BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
 			Direction: direction, Amount: exactAmount, RawAmount: amount,
 			Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
 			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
@@ -632,31 +626,31 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		if leaf.Direction == root.Direction {
 			continue
 		}
-		auditID, ok := reapplicationAudits[effect.ProjectID]
+		auditID, ok := reapplicationAudits[transaction.ID]
 		if !ok {
 			auditID, err = appendChainEffectCycleAudit(
-				tx, p.workerID, effect.ProjectID, transaction.ID, transaction.TxHash,
+				tx, p.workerID, transaction.ID, transaction.TxHash,
 				transaction.InclusionBlockHash, "ledger.chain_effects.reapplied",
 				"canonical_chain_reinclusion", now,
 			)
 			if err != nil {
 				return err
 			}
-			reapplicationAudits[effect.ProjectID] = auditID
+			reapplicationAudits[transaction.ID] = auditID
 		}
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
-	// A project whose link arrived after confirmation must still be told; the
-	// outbox deduplicates per transaction, status, scope and project.
+	// A link that arrived after confirmation must still be notified; the
+	// outbox deduplicates per transaction, status and scope.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
 
 func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.ProjectAssetAccount, error) {
 	record := models.ProjectAssetAccount{
-		ID: uuid.New(), ProjectID: effect.ProjectID, BlockchainID: effect.BlockchainID,
+		ID: uuid.New(), BlockchainID: effect.BlockchainID,
 		ChainAssetID: effect.ChainAssetID, Status: models.ProjectAssetAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
@@ -665,7 +659,7 @@ func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time)
 	}
 	var account models.ProjectAssetAccount
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("project_id = ? AND chain_asset_id = ?", effect.ProjectID, effect.ChainAssetID).
+		Where("chain_asset_id = ?", effect.ChainAssetID).
 		First(&account).Error; err != nil {
 		return models.ProjectAssetAccount{}, fmt.Errorf("load project asset account: %w", err)
 	}
@@ -700,7 +694,7 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		JOIN chain_transactions transaction ON transaction.id = event.chain_transaction_id
 		WHERE transaction.id = ? AND transaction.state = 'reverted'
 		  AND posting.source_type = 'chain_effect'
-		ORDER BY posting.project_id, posting.id
+		ORDER BY posting.id
 		FOR UPDATE OF posting
 	`, transactionID).Scan(&originals).Error; err != nil {
 		return fmt.Errorf("load reorg postings: %w", err)
@@ -714,16 +708,16 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		if leaf.Direction != original.Direction {
 			continue
 		}
-		auditID, ok := audits[original.ProjectID]
+		auditID, ok := audits[transactionID]
 		if !ok {
 			auditID, err = appendChainEffectCycleAudit(
-				tx, p.workerID, original.ProjectID, transactionID, original.TxHash, nil,
+				tx, p.workerID, transactionID, original.TxHash, nil,
 				"ledger.chain_effects.reversed", "canonical_chain_reorg", now,
 			)
 			if err != nil {
 				return err
 			}
-			audits[original.ProjectID] = auditID
+			audits[transactionID] = auditID
 		}
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
 			return fmt.Errorf("insert reorg reversal posting: %w", err)
@@ -743,46 +737,47 @@ func (p *Processor) appendStatusOutbox(
 	status models.ChainTransactionState,
 	now time.Time,
 ) error {
-	type visibility struct{ ProjectID uuid.UUID }
-	var projects []visibility
-	if err := tx.Table("project_chain_transactions").Select("project_id").
-		Where("chain_transaction_id = ?", transaction.ID).Order("project_id").Scan(&projects).Error; err != nil {
+	// A visibility row is what makes a transaction the install's own; the
+	// treasury's own movements have none. This used to fan the emission out
+	// once per project, so it read the column; now only its existence matters.
+	var visible bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM project_chain_transactions
+			 WHERE chain_transaction_id = ?
+		)
+	`, transaction.ID).Scan(&visible).Error; err != nil {
 		return fmt.Errorf("load transaction visibility for outbox: %w", err)
 	}
-	if len(projects) == 0 {
+	if !visible {
 		return nil
 	}
 	scope, payloadCoordinate, err := statusOutboxScope(tx, transaction, status)
 	if err != nil {
 		return err
 	}
-	for _, project := range projects {
-		payload := map[string]any{
-			"transaction_id": transaction.ID.String(), "network_id": transaction.BlockchainID.String(),
-			"tx_hash": transaction.TxHash, "status": string(status),
-		}
-		for key, value := range payloadCoordinate {
-			payload[key] = value
-		}
-		// What moved for THIS project only; two projects can own different
-		// effects of one transaction.
-		amounts, err := ownedTransactionAmounts(tx, transaction.ID, project.ProjectID)
-		if err != nil {
-			return err
-		}
-		if len(amounts) > 0 {
-			payload["amounts"] = amounts
-		}
-		payloadBytes, _ := json.Marshal(payload)
-		record := models.OutboxEvent{
-			ID: uuid.New(), ProjectID: &project.ProjectID,
-			DeduplicationKey: "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope + ":" + project.ProjectID.String(),
-			EventType:        eventType, AggregateType: "chain_transaction", AggregateID: transaction.ID.String(),
-			SchemaVersion: 1, Payload: datatypes.JSON(payloadBytes), OccurredAt: now, AvailableAt: now, CreatedAt: now,
-		}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
-			return fmt.Errorf("append transaction status outbox: %w", err)
-		}
+	payload := map[string]any{
+		"transaction_id": transaction.ID.String(), "network_id": transaction.BlockchainID.String(),
+		"tx_hash": transaction.TxHash, "status": string(status),
+	}
+	for key, value := range payloadCoordinate {
+		payload[key] = value
+	}
+	amounts, err := ownedTransactionAmounts(tx, transaction.ID)
+	if err != nil {
+		return err
+	}
+	if len(amounts) > 0 {
+		payload["amounts"] = amounts
+	}
+	payloadBytes, _ := json.Marshal(payload)
+	record := models.OutboxEvent{
+		ID: uuid.New(), DeduplicationKey: "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope,
+		EventType: eventType, AggregateType: "chain_transaction", AggregateID: transaction.ID.String(),
+		SchemaVersion: 1, Payload: datatypes.JSON(payloadBytes), OccurredAt: now, AvailableAt: now, CreatedAt: now,
+	}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
+		return fmt.Errorf("append transaction status outbox: %w", err)
 	}
 	return nil
 }

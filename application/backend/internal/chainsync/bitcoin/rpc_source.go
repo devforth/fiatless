@@ -200,6 +200,8 @@ type rpcVout struct {
 // anything non-standard; it is passed through empty rather than guessed.
 type rpcScriptPubKey struct {
 	Address string `json:"address"`
+	Type    string `json:"type"`
+	Hex     string `json:"hex"`
 }
 
 func headerOf(position uint64, header rpcHeader) (scan.BlockHeader, error) {

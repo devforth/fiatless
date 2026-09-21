@@ -117,7 +117,6 @@ type recoveryCandidate struct {
 	AttemptInitialContext bool       `gorm:"column:attempt_initial_context"`
 	AttemptStartedAt      time.Time  `gorm:"column:attempt_started_at"`
 	IntentID              uuid.UUID  `gorm:"column:intent_id"`
-	IntentProjectID       uuid.UUID  `gorm:"column:intent_project_id"`
 	IntentBlockchainID    uuid.UUID  `gorm:"column:intent_blockchain_id"`
 	IntentAssetID         uuid.UUID  `gorm:"column:intent_asset_id"`
 	IntentGeneration      int64      `gorm:"column:intent_generation"`
@@ -131,7 +130,6 @@ type recoveryCandidate struct {
 	IntentSignedBy        string     `gorm:"column:intent_signed_by"`
 	IntentSignedAt        time.Time  `gorm:"column:intent_signed_at"`
 	WithdrawalID          uuid.UUID  `gorm:"column:withdrawal_id"`
-	WithdrawalProjectID   uuid.UUID  `gorm:"column:withdrawal_project_id"`
 	WithdrawalBlockchain  uuid.UUID  `gorm:"column:withdrawal_blockchain_id"`
 	WithdrawalAssetID     uuid.UUID  `gorm:"column:withdrawal_asset_id"`
 	WithdrawalOwner       string     `gorm:"column:withdrawal_owner"`
@@ -155,7 +153,6 @@ func recoveryLockCandidate(
 		       attempt.safe_context = ?::jsonb AS attempt_initial_context,
 		       attempt.started_at AS attempt_started_at,
 		       intent.id AS intent_id,
-		       intent.project_id AS intent_project_id,
 		       intent.blockchain_id AS intent_blockchain_id,
 		       intent.chain_asset_id AS intent_asset_id,
 		       intent.signing_generation AS intent_generation,
@@ -169,7 +166,6 @@ func recoveryLockCandidate(
 		       intent.signed_by AS intent_signed_by,
 		       intent.signed_at AS intent_signed_at,
 		       withdrawal.id AS withdrawal_id,
-		       withdrawal.project_id AS withdrawal_project_id,
 		       withdrawal.blockchain_id AS withdrawal_blockchain_id,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       withdrawal.lease_owner AS withdrawal_owner,
@@ -183,7 +179,6 @@ func recoveryLockCandidate(
 		   AND intent.blockchain_id = attempt.blockchain_id
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		 CROSS JOIN db_time
@@ -251,7 +246,6 @@ func recoveryLockAllocation(tx *gorm.DB, candidate recoveryCandidate) (recoveryA
 
 type recoveryReservation struct {
 	ID              uuid.UUID `gorm:"column:id"`
-	ProjectID       uuid.UUID `gorm:"column:project_id"`
 	BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
 	Purpose         string    `gorm:"column:purpose"`
@@ -263,7 +257,7 @@ type recoveryReservation struct {
 func recoveryLockReservations(tx *gorm.DB, withdrawalID uuid.UUID) ([]recoveryReservation, error) {
 	var reservations []recoveryReservation
 	result := tx.Raw(`
-		SELECT id, project_id, blockchain_id, chain_asset_id, purpose,
+		SELECT id, blockchain_id, chain_asset_id, purpose,
 		       generation, withdrawal_fencing_token AS withdrawal_fence, reserved_by
 		  FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'
@@ -285,7 +279,6 @@ func recoveryStructuralEvidenceValid(
 		candidate.AttemptNumber != 1 || !candidate.AttemptInitialContext ||
 		candidate.IntentID == uuid.Nil || candidate.IntentProtocol != "evm" ||
 		candidate.IntentAllocationID == nil || *candidate.IntentAllocationID != allocation.ID ||
-		candidate.IntentProjectID != candidate.WithdrawalProjectID ||
 		candidate.IntentBlockchainID != candidate.WithdrawalBlockchain ||
 		candidate.IntentAssetID != candidate.WithdrawalAssetID ||
 		candidate.IntentFence != candidate.AttemptFence ||
@@ -307,7 +300,7 @@ func recoveryStructuralEvidenceValid(
 
 	seen := map[string]bool{}
 	for _, reservation := range reservations {
-		if reservation.ID == uuid.Nil || reservation.ProjectID != candidate.WithdrawalProjectID ||
+		if reservation.ID == uuid.Nil ||
 			reservation.BlockchainID != candidate.WithdrawalBlockchain ||
 			reservation.Generation != candidate.IntentGeneration ||
 			reservation.WithdrawalFence != candidate.AttemptFence ||
@@ -451,15 +444,15 @@ func recoveryInsertCase(
 	)
 	result := tx.Exec(`
 		INSERT INTO outbound_reconciliation_cases (
-			id, project_id, blockchain_id, withdrawal_id,
+			id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, broadcast_attempt_id,
 			generation, reason_code, status, attempt_count, max_attempts,
 			next_attempt_at, lease_fencing_token,
 			last_safe_error_code, last_error_at, safe_context,
 			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
+		) VALUES (?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
 		          ?, 0, ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, candidate.IntentProjectID, candidate.IntentBlockchainID,
+	`, caseID, candidate.IntentBlockchainID,
 		candidate.WithdrawalID, candidate.IntentID, candidate.AttemptID,
 		reason, now, code, now, safeContext, recoveredBy, now, now)
 	if result.Error != nil || result.RowsAffected != 1 {

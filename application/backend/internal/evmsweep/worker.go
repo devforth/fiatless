@@ -177,7 +177,6 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 			return err
 		}
 		if session.SessionID != lease.SessionID ||
-			session.ProjectID != lease.ProjectID ||
 			session.BlockchainID != lease.BlockchainID ||
 			session.ChainAssetID != lease.ChainAssetID {
 			return ErrExecutionLeaseLost
@@ -202,14 +201,12 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 			  JOIN evm_sweep_leg_executions AS execution
 			    ON execution.evm_sweep_item_id = item.id
 			   AND execution.session_id = item.session_id
-			   AND execution.project_id = item.project_id
 			   AND execution.blockchain_id = item.blockchain_id
 			   AND execution.chain_asset_id = item.chain_asset_id
 			  JOIN chain_runtime_identities AS runtime
 			    ON runtime.blockchain_id = item.blockchain_id
 			 WHERE item.id = ?
 			   AND item.session_id = ?
-			   AND item.project_id = ?
 			   AND item.blockchain_id = ?
 			   AND item.chain_asset_id = ?
 			   AND item.status = 'reserved'
@@ -235,7 +232,6 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 		`,
 			lease.ItemID,
 			lease.SessionID,
-			lease.ProjectID,
 			lease.BlockchainID,
 			lease.ChainAssetID,
 			lease.ExecutionID,

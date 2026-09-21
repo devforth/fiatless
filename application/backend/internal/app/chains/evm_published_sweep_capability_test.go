@@ -368,7 +368,7 @@ func listPublishedEVMAssets(
 		t.Fatalf("construct the external API store: %v", err)
 	}
 	records, err := store.ListAssets(
-		context.Background(), admissionProjectID, repositories.AssetListQuery{Limit: 100})
+		context.Background(), repositories.AssetListQuery{Limit: 100})
 	if err != nil {
 		t.Fatalf("list the published assets: %v", err)
 	}

@@ -27,7 +27,6 @@ var (
 
 type expiredUnsignedClaimCandidate struct {
 	WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
-	ProjectID    uuid.UUID `gorm:"column:project_id"`
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 	LeaseFence   int64     `gorm:"column:lease_fencing_token"`
@@ -117,7 +116,6 @@ func lockExpiredUnsignedClaim(
 			SELECT clock_timestamp() AS now
 		)
 		SELECT withdrawal.id AS withdrawal_id,
-		       withdrawal.project_id,
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
 		       withdrawal.lease_fencing_token,
@@ -178,7 +176,7 @@ func lockExpiredUnsignedClaim(
 		return expiredUnsignedClaimCandidate{}, false, fmt.Errorf("lock expired EVM unsigned claim: %w", result.Error)
 	}
 	found := result.RowsAffected == 1 && candidate.WithdrawalID != uuid.Nil
-	if found && (candidate.ProjectID == uuid.Nil || candidate.BlockchainID == uuid.Nil ||
+	if found && (candidate.BlockchainID == uuid.Nil ||
 		candidate.ChainAssetID == uuid.Nil || candidate.LeaseFence <= 0 ||
 		candidate.AttemptCount <= 0 || candidate.MaxAttempts <= 0 || candidate.Now.IsZero()) {
 		return expiredUnsignedClaimCandidate{}, false, ErrExpiredUnsignedClaimEvidence
@@ -272,10 +270,10 @@ func appendExpiredUnsignedClaimEvent(
 	)
 	result := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, ?, ?, ?)
-	`, id, candidate.ProjectID, deduplicationKey, eventType,
+		) VALUES (?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, ?, ?, ?)
+	`, id, deduplicationKey, eventType,
 		candidate.WithdrawalID.String(), string(payload), candidate.Now, candidate.Now, candidate.Now)
 	if result.Error != nil {
 		return fmt.Errorf("append expired EVM unsigned-claim event: %w", result.Error)

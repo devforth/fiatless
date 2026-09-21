@@ -27,19 +27,19 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 	debitAudit := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
-		) SELECT ?, project_id, 'system', 'tron-adoption-test', 'tron.balance.drain',
+		) SELECT ?, 'system', 'tron-adoption-test', 'tron.balance.drain',
 			'project_asset_account', project_asset_account_id::text, '{}'::jsonb, now(), now()
 		  FROM project_asset_postings WHERE blockchain_id = ? AND direction = 'credit'`,
 		debitAudit, fixture.blockchainID)
 	mustExec(t, fixture.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		)
-		SELECT gen_random_uuid(), project_asset_account_id, project_id, blockchain_id,
+		SELECT gen_random_uuid(), project_asset_account_id, blockchain_id,
 		       chain_asset_id, 'debit', amount, raw_amount, role, source_type, ?,
 		       created_by, now(), now()
 		  FROM project_asset_postings

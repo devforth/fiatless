@@ -313,14 +313,14 @@ func canonicalEVMLedgerSnapshot(
 	var snapshot canonicalEVMLedger
 	if err := db.Raw(`
 		SELECT
-			(SELECT count(*) FROM chain_events WHERE blockchain_id = $1) AS events,
+			(SELECT count(*) FROM chain_events WHERE blockchain_id = ?) AS events,
 			(SELECT count(*) FROM chain_event_observations AS o
 			   JOIN chain_events AS e ON e.id = o.chain_event_id
-			  WHERE e.blockchain_id = $1) AS observations,
-			(SELECT count(*) FROM chain_effects WHERE blockchain_id = $1) AS effects,
+			  WHERE e.blockchain_id = ?) AS observations,
+			(SELECT count(*) FROM chain_effects WHERE blockchain_id = ?) AS effects,
 			(SELECT coalesce(sum(raw_amount::numeric), 0)::text
-			   FROM chain_effects WHERE blockchain_id = $1) AS credited_total
-	`, blockchainID).Row().Scan(
+			   FROM chain_effects WHERE blockchain_id = ?) AS credited_total
+	`, blockchainID, blockchainID, blockchainID, blockchainID).Row().Scan(
 		&snapshot.events, &snapshot.observations, &snapshot.effects, &snapshot.creditedTotal,
 	); err != nil {
 		t.Fatalf("snapshot the canonical ledger: %v", err)

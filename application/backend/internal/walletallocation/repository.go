@@ -58,7 +58,6 @@ func NewSQLStore(db *gorm.DB, hooks ...ActivationHook) (*SQLStore, error) {
 
 type claimedJobRow struct {
 	ID                   uuid.UUID `gorm:"column:id"`
-	ProjectID            uuid.UUID `gorm:"column:project_id"`
 	BlockchainID         uuid.UUID `gorm:"column:blockchain_id"`
 	ExternalID           string    `gorm:"column:external_id"`
 	RequestedAddressType string    `gorm:"column:requested_address_type"`
@@ -117,7 +116,7 @@ func (r *SQLStore) Claim(ctx context.Context, owner string, enabledNetworkIDs []
 				updated_at = ?
 			FROM candidate
 			WHERE wallet.id = candidate.id
-			RETURNING wallet.id, wallet.project_id, wallet.blockchain_id,
+			RETURNING wallet.id, wallet.blockchain_id,
 				wallet.external_id, wallet.requested_address_type,
 				wallet.attempt_count, wallet.max_attempts, wallet.lease_owner,
 				wallet.lease_expires_at, wallet.created_at
@@ -312,7 +311,7 @@ func (r *SQLStore) FinalizeExhausted(ctx context.Context, enabledNetworkIDs []uu
 				completed_at = ?, updated_at = ?
 			FROM candidate
 			WHERE wallet.id = candidate.id
-			RETURNING wallet.id, wallet.project_id, wallet.blockchain_id,
+			RETURNING wallet.id, wallet.blockchain_id,
 				wallet.external_id, wallet.requested_address_type,
 				wallet.attempt_count, wallet.max_attempts, ''::text AS lease_owner,
 				?::timestamptz AS lease_expires_at, wallet.created_at
@@ -423,7 +422,7 @@ func requestedAssetUnavailable() error {
 
 func (row claimedJobRow) job() Job {
 	return Job{
-		ID: row.ID, ProjectID: row.ProjectID, BlockchainID: row.BlockchainID,
+		ID: row.ID, BlockchainID: row.BlockchainID,
 		ExternalID: row.ExternalID, RequestedAddressType: row.RequestedAddressType,
 		AttemptCount: row.AttemptCount, MaxAttempts: row.MaxAttempts,
 		LeaseOwner: row.LeaseOwner, LeaseExpiresAt: row.LeaseExpiresAt, CreatedAt: row.CreatedAt,
@@ -431,7 +430,7 @@ func (row claimedJobRow) job() Job {
 }
 
 func validateLease(job Job) error {
-	if job.ID == uuid.Nil || job.ProjectID == uuid.Nil || job.BlockchainID == uuid.Nil ||
+	if job.ID == uuid.Nil || job.BlockchainID == uuid.Nil ||
 		strings.TrimSpace(job.LeaseOwner) == "" || job.AttemptCount <= 0 || job.MaxAttempts <= 0 {
 		return errors.New("invalid deposit wallet lease")
 	}
@@ -459,9 +458,8 @@ func appendTransitionEvent(tx *gorm.DB, job Job, eventType, suffix, status strin
 		return fmt.Errorf("marshal wallet allocation outbox event: %w", err)
 	}
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &job.ProjectID,
-		DeduplicationKey: "deposit_wallet:" + job.ID.String() + ":" + eventType + ":" + suffix,
-		EventType:        eventType, AggregateType: "deposit_wallet", AggregateID: job.ID.String(),
+		ID: uuid.New(), DeduplicationKey: "deposit_wallet:" + job.ID.String() + ":" + eventType + ":" + suffix,
+		EventType: eventType, AggregateType: "deposit_wallet", AggregateID: job.ID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(payload),
 		OccurredAt: occurredAt, AvailableAt: occurredAt, CreatedAt: occurredAt,
 	}

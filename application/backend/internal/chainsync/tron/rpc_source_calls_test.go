@@ -204,3 +204,76 @@ func TestSourceRefusesAValuedLegItCannotClassify(t *testing.T) {
 		t.Fatalf("a valueless unknown leg was surfaced: %#v", got.InternalTransfers)
 	}
 }
+
+// TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal.
+//
+// Observed on Nile 2026-09-18, transaction
+// 56469be1a0e3a95a55c0959a02047b0755185a098b4f720fd444715a2badd49c, which
+// FROZE the chain: the canonical scanner refused every block from 06:26
+// onwards with `note "withdrawExpireUnfreezeWhileUnfreezing" this decoder
+// cannot classify`, so scanner_stale went true and Tron payouts stopped.
+//
+// The note is a contract withdrawing its own already-expired unfreeze while a
+// second unfreeze is still running. Two facts from the real transaction info
+// decide the classification, and both were read off the node rather than
+// assumed:
+//
+//  1. caller_address == transferTo_address == contract_address
+//     (41fe136b…90bd, TZ8du1HkatTWDbS6FLZei4dQfjfpSm9mxp). The leg moves TRX
+//     from an account to ITSELF, so it records no movement between accounts.
+//  2. The transaction info carries NO top-level amount field — its keys are
+//     blockNumber, blockTimeStamp, contractResult, contract_address, fee, id,
+//     internal_transactions, log, receipt. The 11,985,624 SUN exists only
+//     inside internal_transactions[5].
+//
+// Fact 2 is why the first guess was wrong. `withdrawExpireUnfreeze` is already
+// classified as moving nothing here BECAUSE stakeAmountsOf reads its amount
+// from the transaction info instead, and counting both would credit twice. For
+// the INTERNAL form there is no such field, so there is nothing to double
+// count — and had this note been added to the same list on that reasoning
+// alone, a leg that did move value between accounts would now be dropped
+// silently. Hence the companion test below.
+func TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal(t *testing.T) {
+	info := successInfo(0x77, 0)
+	info.InternalTransactions = []*core.InternalTransaction{
+		// The real pair, in the order and shape the node reported them.
+		notedLeg("unfreezeBalanceV2ForBandwidth", 0xcc, 0xcc, trx(37_735_803)),
+		notedLeg("withdrawExpireUnfreezeWhileUnfreezing", 0xcc, 0xcc, trx(11_985_624)),
+		notedLeg("call", 0xcc, 0x33, trx(11)),
+	}
+	got := soleObservation(t, contractCall(t, 0x77, 0x11, 0xcc, 0, true), info)
+	if len(got.InternalTransfers) != 1 {
+		t.Fatalf("internal transfers = %#v, want only the ordinary call leg", got.InternalTransfers)
+	}
+	if got.InternalTransfers[0].Index != 2 || got.InternalTransfers[0].ValueSun != "11" {
+		t.Fatalf("internal transfers = %#v, want position 2 carrying 11 SUN", got.InternalTransfers)
+	}
+}
+
+// TestSourceStillRefusesAnExpiredUnfreezeWithdrawalBetweenTwoAccounts.
+//
+// The classification above rests on the leg being a self-transfer. A note that
+// moves value between DIFFERENT accounts is an inter-account movement whatever
+// it is called, and this decoder has never seen that form of it — so it keeps
+// failing closed rather than dropping money it does not understand.
+//
+// Without this test the fix above is a licence to silently discard any future
+// variant of the note that does move value, which is the failure the original
+// refusal existed to prevent.
+func TestSourceStillRefusesAnExpiredUnfreezeWithdrawalBetweenTwoAccounts(t *testing.T) {
+	info := successInfo(0x78, 0)
+	info.InternalTransactions = []*core.InternalTransaction{
+		notedLeg("withdrawExpireUnfreezeWhileUnfreezing", 0xcc, 0x11, trx(11_985_624)),
+	}
+	crossing := &fakeTronRPC{
+		blocks: map[int64]*api.BlockExtention{53: testBlock(53, 53, 52, contractCall(t, 0x78, 0x11, 0xcc, 0, true))},
+		infos:  map[int64][]*core.TransactionInfo{53: {info}},
+	}
+	_, err := newTestSource(t, crossing).Block(context.Background(), 53)
+	if err == nil {
+		t.Fatal("a value-carrying leg between two accounts was accepted under a staking note")
+	}
+	if !strings.Contains(err.Error(), "withdrawExpireUnfreezeWhileUnfreezing") {
+		t.Fatalf("refusal names the wrong thing: %v", err)
+	}
+}

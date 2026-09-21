@@ -16,59 +16,6 @@ $guard$;
 -- pre-squash stream is tag legacy-migration-baseline-v0; this file is the
 -- END STATE of the objects it owns, not a replay of how they got there.
 
---
--- Name: api_keys; Type: TABLE; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE TABLE public.api_keys (
-    id uuid NOT NULL,
-    project_id uuid NOT NULL,
-    name character varying(255) NOT NULL,
-    key_prefix character varying(32) NOT NULL,
-    key_hash bytea NOT NULL,
-    hash_algorithm character varying(32) NOT NULL,
-    scopes jsonb NOT NULL,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    expires_at timestamp(6) with time zone,
-    revoked_at timestamp(6) with time zone,
-    revoked_by character varying(255),
-    revocation_reason text,
-    last_used_at timestamp(6) with time zone,
-    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    rate_limit_per_minute integer DEFAULT 600 NOT NULL,
-    CONSTRAINT api_keys_check CHECK ((updated_at >= created_at)),
-    CONSTRAINT api_keys_hash_algorithm_check CHECK ((btrim((hash_algorithm)::text) <> ''::text)),
-    CONSTRAINT api_keys_key_hash_check CHECK (((octet_length(key_hash) >= 32) AND (octet_length(key_hash) <= 512))),
-    CONSTRAINT api_keys_key_prefix_check CHECK ((btrim((key_prefix)::text) <> ''::text)),
-    CONSTRAINT api_keys_metadata_check CHECK ((jsonb_typeof(metadata) = 'object'::text)),
-    CONSTRAINT api_keys_name_check CHECK ((btrim((name)::text) <> ''::text)),
-    CONSTRAINT api_keys_scopes_check CHECK (((jsonb_typeof(scopes) = 'array'::text) AND (jsonb_array_length(scopes) > 0))),
-    CONSTRAINT ck_api_keys_expiry CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
-    CONSTRAINT ck_api_keys_last_used CHECK (((last_used_at IS NULL) OR (last_used_at >= created_at))),
-    CONSTRAINT ck_api_keys_rate_limit CHECK ((rate_limit_per_minute > 0)),
-    CONSTRAINT ck_api_keys_revocation CHECK ((((revoked_at IS NULL) AND (revoked_by IS NULL) AND (revocation_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revoked_at >= created_at) AND (revoked_by IS NOT NULL) AND (btrim((revoked_by)::text) <> ''::text) AND (revocation_reason IS NOT NULL) AND (btrim(revocation_reason) <> ''::text))))
-);
-
-
-ALTER TABLE public.api_keys OWNER TO fiatless_schema_owner;
-
---
--- Name: api_rate_limit_counters; Type: TABLE; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE TABLE public.api_rate_limit_counters (
-    subject_type character varying(16) NOT NULL,
-    subject_id character varying(128) NOT NULL,
-    window_start timestamp(6) with time zone NOT NULL,
-    request_count bigint NOT NULL,
-    CONSTRAINT api_rate_limit_counters_request_count_check CHECK ((request_count > 0)),
-    CONSTRAINT api_rate_limit_counters_subject_id_check CHECK ((btrim((subject_id)::text) <> ''::text)),
-    CONSTRAINT api_rate_limit_counters_subject_type_check CHECK (((subject_type)::text = ANY (ARRAY[('api_key'::character varying)::text, ('project'::character varying)::text])))
-);
-
-
-ALTER TABLE public.api_rate_limit_counters OWNER TO fiatless_schema_owner;
 
 --
 -- Name: idempotency_keys; Type: TABLE; Schema: public; Owner: fiatless_schema_owner
@@ -76,8 +23,6 @@ ALTER TABLE public.api_rate_limit_counters OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.idempotency_keys (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
-    api_key_id uuid,
     idempotency_key character varying(255) NOT NULL,
     operation character varying(255) NOT NULL,
     request_hash bytea NOT NULL,
@@ -116,7 +61,6 @@ CREATE TABLE public.webhook_deliveries (
     id uuid NOT NULL,
     outbox_event_id uuid NOT NULL,
     webhook_endpoint_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     status character varying(16) DEFAULT 'pending'::character varying NOT NULL,
     attempt_count integer DEFAULT 0 NOT NULL,
     max_attempts integer DEFAULT 12 NOT NULL,
@@ -159,7 +103,6 @@ ALTER TABLE public.webhook_deliveries OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.webhook_endpoints (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     url text NOT NULL,
     description character varying(255),
     secret_version integer DEFAULT 1 NOT NULL,
@@ -181,12 +124,6 @@ CREATE TABLE public.webhook_endpoints (
 ALTER TABLE public.webhook_endpoints OWNER TO fiatless_schema_owner;
 
 --
--- Name: idx_api_keys_project_active; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE INDEX idx_api_keys_project_active ON public.api_keys USING btree (project_id, expires_at, id) WHERE (revoked_at IS NULL);
-
---
 -- Name: idx_idempotency_keys_expiry; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -205,10 +142,10 @@ CREATE INDEX idx_idempotency_keys_processing ON public.idempotency_keys USING bt
 CREATE INDEX idx_webhook_deliveries_expired_lease ON public.webhook_deliveries USING btree (lease_expires_at, id) WHERE ((status)::text = 'delivering'::text);
 
 --
--- Name: idx_webhook_deliveries_project_page; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
+-- Name: idx_webhook_deliveries_page; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_webhook_deliveries_project_page ON public.webhook_deliveries USING btree (project_id, created_at DESC, id DESC);
+CREATE INDEX idx_webhook_deliveries_page ON public.webhook_deliveries USING btree (created_at DESC, id DESC);
 
 --
 -- Name: idx_webhook_deliveries_ready; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
@@ -217,15 +154,9 @@ CREATE INDEX idx_webhook_deliveries_project_page ON public.webhook_deliveries US
 CREATE INDEX idx_webhook_deliveries_ready ON public.webhook_deliveries USING btree (next_attempt_at, created_at, id) WHERE ((status)::text = 'pending'::text);
 
 --
--- Name: idx_webhook_endpoints_project_active; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
+-- Name: idx_webhook_endpoints_active; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_webhook_endpoints_project_active ON public.webhook_endpoints USING btree (project_id, id) WHERE ((status)::text = 'active'::text);
-
---
--- Name: uq_api_keys_key_hash; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE UNIQUE INDEX uq_api_keys_key_hash ON public.api_keys USING btree (key_hash);
+CREATE INDEX idx_webhook_endpoints_active ON public.webhook_endpoints USING btree (id) WHERE ((status)::text = 'active'::text);
 
 COMMIT;

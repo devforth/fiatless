@@ -21,9 +21,6 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// defaultProjectID is seeded by migration 8.
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // TestAllocatingADepositWalletCompletesItsHistory is the end-to-end reachability
 // proof, and it exists because every part of this lane fails SILENTLY.
 //
@@ -233,7 +230,7 @@ func seedQueuedDepositWallet(
 		t.Fatalf("seed wallet: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: defaultProjectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "xrpl-history-" + walletID.String(),
 		RequestedAddressType: "xrpl_classic",
 		Status:               models.DepositWalletStatusQueued,

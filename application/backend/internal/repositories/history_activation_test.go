@@ -20,7 +20,6 @@ import (
 
 type historyActivationFixture struct {
 	db           *gorm.DB
-	projectID    uuid.UUID
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
 	walletID     uuid.UUID
@@ -49,7 +48,7 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	}
 	now := time.Now().UTC()
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: defaultExternalProjectID, BlockchainID: asset.NetworkID,
+		ID: walletID, BlockchainID: asset.NetworkID,
 		ExternalID: "history-activation-" + walletID.String(), RequestedAddressType: "evm_hex",
 		Status:            models.DepositWalletStatusQueued,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
@@ -78,7 +77,7 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 		t.Fatal(err)
 	}
 	return historyActivationFixture{
-		db: db, projectID: defaultExternalProjectID, blockchainID: asset.NetworkID,
+		db: db, blockchainID: asset.NetworkID,
 		assetID: asset.AssetID, walletID: walletID, address: address, checkpointID: checkpointID,
 	}
 }

@@ -126,21 +126,21 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 
 	if err := db.Exec(`
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"tron_outbound_test":true}'::jsonb)
-	`, accountID, outboundDefaultProjectID, blockchainID, assetID).Error; err != nil {
+			id, blockchain_id, chain_asset_id, status, metadata
+		) VALUES (?, ?, ?, 'active', '{"tron_outbound_test":true}'::jsonb)
+	`, accountID, blockchainID, assetID).Error; err != nil {
 		t.Fatalf("seed project asset account: %v", err)
 	}
 	fundTronAccount(t, db, accountID, blockchainID, assetID, "100")
 
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-outbound-test', now(), now())
-	`, withdrawalID, outboundDefaultProjectID, blockchainID, assetID,
+	`, withdrawalID, blockchainID, assetID,
 		tronTestAddress(t, 0x22)).Error; err != nil {
 		t.Fatalf("seed withdrawal: %v", err)
 	}
@@ -167,24 +167,23 @@ func fundTronAccount(
 ) {
 	t.Helper()
 	auditID := uuid.New()
-	project := outboundDefaultProjectID
 	if err := db.Exec(`
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', 'tron-outbound-test', 'tron.balance.seed',
+		) VALUES (?, 'system', 'tron-outbound-test', 'tron.balance.seed',
 			'project_asset_account', ?, '{}'::jsonb, now(), now())
-	`, auditID, project, accountID.String()).Error; err != nil {
+	`, auditID, accountID.String()).Error; err != nil {
 		t.Fatalf("seed audit event: %v", err)
 	}
 	if err := db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
 			'operator_adjustment', ?, 'tron-outbound-test', now(), now())
-	`, uuid.New(), accountID, project, blockchainID, assetID,
+	`, uuid.New(), accountID, blockchainID, assetID,
 		amount, amount, auditID).Error; err != nil {
 		t.Fatalf("seed funding posting: %v", err)
 	}
@@ -316,14 +315,14 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 	secondIntent := uuid.New()
 	if err := fixture.db.Exec(`
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, serializer, signer_key_reference,
 			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?,
 			'tron-protobuf-v1', ?, 'local-signer-v1', ?, now())
-	`, secondIntent, fixture.withdrawalID, outboundDefaultProjectID,
+	`, secondIntent, fixture.withdrawalID,
 		fixture.blockchainID, fixture.assetID, execution.Lease.AttemptCount+1,
 		execution.Lease.FencingToken, "0x"+strings.Repeat("b", 64),
 		[]byte("second-signed-bytes"), make([]byte, 32),
@@ -334,13 +333,13 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 
 	err := fixture.db.Exec(`
 		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			ref_block_number, ref_block_bytes, ref_block_hash,
 			transaction_timestamp, expiration, fee_limit_sun,
 			source_address, destination_address, amount_sun
-		) VALUES (?, ?, ?, ?, 1, '\x0102'::bytea, '\x0102030405060708'::bytea,
+		) VALUES (?, ?, ?, 1, '\x0102'::bytea, '\x0102030405060708'::bytea,
 			now(), now() + interval '1 minute', 0, ?, ?, 1)
-	`, secondIntent, fixture.withdrawalID, outboundDefaultProjectID,
+	`, secondIntent, fixture.withdrawalID,
 		fixture.blockchainID, fixture.signer.Address(),
 		tronTestAddress(t, 0x33)).Error
 	if err == nil {

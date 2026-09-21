@@ -19,18 +19,17 @@ import (
 // ran inside one READ COMMITTED transaction, but neither locked anything the
 // competing insert would conflict with, so two requests arriving together at
 // the limit both read the same count, both passed, and both inserted. The
-// project ended up over quota permanently, with no error anywhere — and
-// (project_id, url) does not help, because the two requests carry different
-// URLs.
+// install ended up over quota permanently, with no error anywhere — and the
+// unique url does not help, because the two requests carry different URLs.
 //
 // The proof is deterministic rather than a goroutine race, because a goroutine
 // race here measures connection setup latency: whichever caller already holds a
 // pooled connection commits before the others finish authenticating, and the
 // bug hides. Two explicit transactions state the invariant directly — while one
-// registration is in flight, a second registration for the same project must
-// WAIT, and must then observe the committed count. That is exactly what
-// migration 77's per-project advisory lock buys, and it holds for every writer,
-// including ones that never call this package.
+// registration is in flight, a second registration must WAIT, and must then
+// observe the committed count. That is exactly what the quota trigger's
+// advisory lock buys, and it holds for every writer, including ones that never
+// call this package.
 func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	const quota = 20
 	db := testutil.NewPostgresDB(t)
@@ -38,7 +37,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 
 	for index := 0; index < quota-1; index++ {
 		if _, _, err := store.RegisterWebhookEndpoint(
-			t.Context(), defaultExternalProjectID, repositories.RegisterWebhookEndpointParams{
+			t.Context(), repositories.RegisterWebhookEndpointParams{
 				URL:          fmt.Sprintf("https://quota.example.com/seed/%d", index),
 				RegisteredBy: "quota-test",
 			}); err != nil {
@@ -68,7 +67,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	}
 	defer holder.Rollback()
 	if _, err := holder.ExecContext(t.Context(), insertWebhookEndpointSQL,
-		uuid.New(), defaultExternalProjectID, "https://quota.example.com/holder"); err != nil {
+		uuid.New(), "https://quota.example.com/holder"); err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
 
@@ -83,7 +82,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = blocked.ExecContext(t.Context(), insertWebhookEndpointSQL,
-		uuid.New(), defaultExternalProjectID, "https://quota.example.com/contender")
+		uuid.New(), "https://quota.example.com/contender")
 	_ = blocked.Rollback()
 	var blockedErr *pgconn.PgError
 	if !errors.As(err, &blockedErr) || blockedErr.Code != "55P03" {
@@ -97,7 +96,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 		t.Fatalf("commit first registration: %v", err)
 	}
 	if _, _, err := store.RegisterWebhookEndpoint(
-		t.Context(), defaultExternalProjectID, repositories.RegisterWebhookEndpointParams{
+		t.Context(), repositories.RegisterWebhookEndpointParams{
 			URL:          "https://quota.example.com/contender",
 			RegisteredBy: "quota-test",
 		}); !errors.Is(err, repositories.ErrExternalAPIConflict) {
@@ -107,20 +106,20 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	var active int64
 	if err := db.Raw(`
 		SELECT count(*) FROM webhook_endpoints
-		 WHERE project_id = ? AND status = 'active'
-	`, defaultExternalProjectID).Scan(&active).Error; err != nil {
+		 WHERE status = 'active'
+	`).Scan(&active).Error; err != nil {
 		t.Fatal(err)
 	}
 	if active != quota {
-		t.Fatalf("project holds %d active endpoints, want exactly the quota %d", active, quota)
+		t.Fatalf("install holds %d active endpoints, want exactly the quota %d", active, quota)
 	}
 }
 
 const insertWebhookEndpointSQL = `
 	INSERT INTO webhook_endpoints (
-		id, project_id, url, description, secret_version, status,
+		id, url, description, secret_version, status,
 		created_by, created_at, updated_at
-	) VALUES ($1, $2, $3, NULL, 1, 'active', 'quota-test', now(), now())`
+	) VALUES ($1, $2, NULL, 1, 'active', 'quota-test', now(), now())`
 
 // TestWebhookDeliveryInspectionAndIdempotentReplay.
 //
@@ -148,8 +147,8 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		   SET attempt_count = max_attempts - 1,
 		       next_attempt_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
-		 WHERE project_id = ? AND status = 'pending'
-	`, outboundDefaultProjectID).Error; err != nil {
+		 WHERE status = 'pending'
+	`).Error; err != nil {
 		t.Fatalf("advance attempts: %v", err)
 	}
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
@@ -157,7 +156,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	}
 
 	deadLetters, err := store.ListWebhookDeliveries(
-		t.Context(), outboundDefaultProjectID,
+		t.Context(),
 		repositories.WebhookDeliveryListQuery{Limit: 10, Status: "failed"})
 	if err != nil {
 		t.Fatalf("list dead letters: %v", err)
@@ -176,7 +175,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	status = http.StatusOK
 
 	replay, created, err := store.ReplayWebhookDelivery(
-		t.Context(), outboundDefaultProjectID, dead.ID, "operator-key")
+		t.Context(), dead.ID, "operator-key")
 	if err != nil {
 		t.Fatalf("replay dead letter: %v", err)
 	}
@@ -188,7 +187,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 
 	// Invoking it twice must not queue a second delivery.
 	repeat, repeatCreated, err := store.ReplayWebhookDelivery(
-		t.Context(), outboundDefaultProjectID, dead.ID, "operator-key")
+		t.Context(), dead.ID, "operator-key")
 	if err != nil {
 		t.Fatalf("repeat replay: %v", err)
 	}
@@ -197,8 +196,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 			repeatCreated, repeat.ID, replay.ID)
 	}
 	if got := webhookScalar(t, fixture.db,
-		`SELECT count(*) FROM webhook_deliveries WHERE project_id = ?`,
-		outboundDefaultProjectID); got != 2 {
+		`SELECT count(*) FROM webhook_deliveries`); got != 2 {
 		t.Fatalf("delivery rows = %d, want the dead letter plus exactly one replay", got)
 	}
 
@@ -227,14 +225,14 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 
 	// A delivery that already succeeded must never be sent again...
 	if _, _, err := store.ReplayWebhookDelivery(
-		t.Context(), outboundDefaultProjectID, replay.ID, "operator-key",
+		t.Context(), replay.ID, "operator-key",
 	); !errors.Is(err, repositories.ErrExternalAPIConflict) {
 		t.Fatalf("replaying a delivered delivery error = %v, want a conflict", err)
 	}
 	// ...and neither may the dead letter whose replay succeeded: it resolves to
 	// the delivered generation and dispatches nothing.
 	resolved, resolvedCreated, err := store.ReplayWebhookDelivery(
-		t.Context(), outboundDefaultProjectID, dead.ID, "operator-key")
+		t.Context(), dead.ID, "operator-key")
 	if err != nil {
 		t.Fatalf("replay after a successful replay: %v", err)
 	}
@@ -242,25 +240,12 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("replay after success = %#v created=%v", resolved, resolvedCreated)
 	}
 	if got := webhookScalar(t, fixture.db,
-		`SELECT count(*) FROM webhook_deliveries WHERE project_id = ?`,
-		outboundDefaultProjectID); got != 2 {
+		`SELECT count(*) FROM webhook_deliveries`); got != 2 {
 		t.Fatalf("delivery rows = %d after replaying a succeeded chain, want 2", got)
 	}
 
-	// Another project cannot inspect or replay this one's deliveries.
-	otherProject := seedDurableProject(t, fixture.db, "webhook-inspection-isolation")
-	foreign, err := store.ListWebhookDeliveries(t.Context(), otherProject.ID,
-		repositories.WebhookDeliveryListQuery{Limit: 10})
-	if err != nil || len(foreign) != 0 {
-		t.Fatalf("cross-project delivery list = %#v, err=%v", foreign, err)
-	}
 	if _, _, err := store.ReplayWebhookDelivery(
-		t.Context(), otherProject.ID, dead.ID, "operator-key",
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project replay error = %v, want not found", err)
-	}
-	if _, _, err := store.ReplayWebhookDelivery(
-		t.Context(), outboundDefaultProjectID, uuid.New(), "operator-key",
+		t.Context(), uuid.New(), "operator-key",
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("unknown delivery replay error = %v, want not found", err)
 	}

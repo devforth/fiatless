@@ -82,8 +82,8 @@ func settleSweepForReorg(t *testing.T) sweepReorgFixture {
 	}
 	if err := fixture.db.Raw(`
 		SELECT id FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, outboundDefaultProjectID, fixture.asset.BlockchainID,
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, fixture.asset.BlockchainID,
 		fixture.asset.NativeAssetID).Scan(&account).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
 
 	err := db.Exec(`
 		INSERT INTO evm_sweep_canonical_reorg_cases (
-			id, evm_sweep_leg_execution_id, project_id, blockchain_id,
+			id, evm_sweep_leg_execution_id, blockchain_id,
 			chain_asset_id, chain_transaction_id, signed_transaction_intent_id,
 			transaction_link_id, fee_reservation_id, generation, tx_hash,
 			source_address, destination_address, former_execution_status,
@@ -474,13 +474,13 @@ func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
 			former_inclusion_position, former_inclusion_block_hash,
 			detected_by, detected_at, created_at, updated_at
 		) VALUES (
-			gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, ?, 1,
+			gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, 1,
 			'0x' || repeat('a', 64),
 			'0x' || repeat('1', 40), '0x' || repeat('2', 40),
 			'settled', 'confirmed', ?, 1, 'block-hash',
 			'reorg-test', now(), now(), now()
 		)
-	`, uuid.New(), outboundDefaultProjectID, uuid.New(), uuid.New(), uuid.New(),
+	`, uuid.New(), uuid.New(), uuid.New(), uuid.New(),
 		uuid.New(), uuid.New(), uuid.New(), uuid.New()).Error
 	if err == nil {
 		t.Fatal("a canonical reorg case with no settled leg was accepted")
@@ -516,10 +516,10 @@ func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *t
 	insertFence := func(caseID, accountID uuid.UUID) error {
 		return fixture.db.Exec(`
 			INSERT INTO evm_sweep_canonical_reorg_account_fences (
-				case_id, project_asset_account_id, project_id, blockchain_id,
+				case_id, project_asset_account_id, blockchain_id,
 				chain_asset_id, purpose, created_at
-			) VALUES (?, ?, ?, ?, ?, 'principal', clock_timestamp())`,
-			caseID, accountID, outboundDefaultProjectID, fixture.blockchainID,
+			) VALUES (?, ?, ?, ?, 'principal', clock_timestamp())`,
+			caseID, accountID, fixture.blockchainID,
 			reorgCase.ChainAssetID).Error
 	}
 	err := insertFence(uuid.New(), fixture.accountID)
@@ -569,14 +569,14 @@ func TestEVMSweepReorgCaseMustFenceItsPrincipalAccount(t *testing.T) {
 		}
 		if err := tx.Exec(`
 			INSERT INTO evm_sweep_canonical_reorg_cases (
-				id, evm_sweep_leg_execution_id, project_id, blockchain_id, chain_asset_id,
+				id, evm_sweep_leg_execution_id, blockchain_id, chain_asset_id,
 				chain_transaction_id, signed_transaction_intent_id, transaction_link_id,
 				fee_reservation_id, generation, tx_hash, source_address, destination_address,
 				former_execution_status, former_transaction_state, former_inclusion_block_id,
 				former_inclusion_position, former_inclusion_block_hash, detected_by,
 				detected_at, created_at, updated_at
 			)
-			SELECT gen_random_uuid(), execution.id, execution.project_id,
+			SELECT gen_random_uuid(), execution.id,
 			       execution.blockchain_id, execution.chain_asset_id,
 			       link.chain_transaction_id, link.signed_transaction_intent_id, link.id,
 			       execution.fee_reservation_id, 1, link.tx_hash,

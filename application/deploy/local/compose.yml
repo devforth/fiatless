@@ -74,8 +74,7 @@ services:
       RATES_COINRANKING_API_KEY: ${RATES_COINRANKING_API_KEY:-}
       RATES_MAX_AGE: ${RATES_MAX_AGE:-2m}
       RATES_MAX_DEVIATION_BPS: ${RATES_MAX_DEVIATION_BPS:-200}
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
-      API_CURSOR_HMAC_KEY: a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
     ports:
       - "127.0.0.1:${FIATLESS_PORT:-8080}:8080"
     depends_on:

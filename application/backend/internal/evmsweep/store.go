@@ -78,7 +78,7 @@ func (s *Store) QueueSession(
 	request QueueSessionRequest,
 ) (models.EVMSweepSession, error) {
 	request.CreatedBy = strings.TrimSpace(request.CreatedBy)
-	if request.ProjectID == uuid.Nil || request.BlockchainID == uuid.Nil ||
+	if request.BlockchainID == uuid.Nil ||
 		request.ChainAssetID == uuid.Nil || request.RequestToken == uuid.Nil ||
 		request.CreatedBy == "" || len(request.CreatedBy) > 255 {
 		return models.EVMSweepSession{}, errors.New("invalid EVM sweep session request")
@@ -91,7 +91,7 @@ func (s *Store) QueueSession(
 		if err := tx.Exec("LOCK TABLE evm_sweep_sessions IN ROW EXCLUSIVE MODE").Error; err != nil {
 			return fmt.Errorf("lock EVM sweep session queue: %w", err)
 		}
-		existing, found, err := loadSessionByRequest(tx, request.ProjectID, request.RequestToken)
+		existing, found, err := loadSessionByRequest(tx, request.RequestToken)
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (s *Store) QueueSession(
 			       db_time.now AS database_time,
 			       `+networkIdentityColumns+`,
 			       asset.asset_key, asset.standard, asset.decimals
-			  FROM projects AS project
+			  FROM db_time
 			  JOIN blockchains AS blockchain ON blockchain.id = ?
 			  JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
 			  JOIN chain_assets AS asset
@@ -134,18 +134,16 @@ func (s *Store) QueueSession(
 			    ON checkpoint.blockchain_id = blockchain.id
 			   AND checkpoint.allowlist_revision = asset_state.allowlist_revision
 			   AND `+sqlfrag.HealthyCheckpoint+`
-			 CROSS JOIN db_time
-				 WHERE project.id = ? AND project.status = 'active'
-				   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
+				 WHERE asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 				   AND asset_state.state = 'active' AND asset_state.sweep_enabled
 				   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
 				   AND native_state.state = 'active' AND native_state.sweep_enabled
 				   AND native_state.allowlist_revision = asset_state.allowlist_revision
 				   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
 				   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
-			 FOR SHARE OF project, blockchain, chain, asset, asset_state, native_asset,
+			 FOR SHARE OF blockchain, chain, asset, asset_state, native_asset,
 			              native_state, runtime, signer, checkpoint
-			`, request.BlockchainID, request.ChainAssetID, request.ProjectID).Scan(&policy)
+			`, request.BlockchainID, request.ChainAssetID).Scan(&policy)
 		if result.Error != nil {
 			return fmt.Errorf("validate queued sweep policy: %w", result.Error)
 		}
@@ -161,7 +159,7 @@ func (s *Store) QueueSession(
 		}
 
 		candidate := models.EVMSweepSession{
-			ID: uuid.New(), ProjectID: request.ProjectID, BlockchainID: request.BlockchainID,
+			ID: uuid.New(), BlockchainID: request.BlockchainID,
 			ChainAssetID: request.ChainAssetID, RequestToken: request.RequestToken,
 			AllowlistRevision: policy.AllowlistRevision, SweepPolicyDigest: policyDigest,
 			TreasuryAddress: treasuryAddress, PlanningCutoffAt: policy.DatabaseTime.UTC(),
@@ -175,7 +173,7 @@ func (s *Store) QueueSession(
 			return fmt.Errorf("queue EVM sweep session: %w", result.Error)
 		}
 
-		persisted, found, err := loadSessionByRequest(tx, request.ProjectID, request.RequestToken)
+		persisted, found, err := loadSessionByRequest(tx, request.RequestToken)
 		if err != nil {
 			return err
 		}
@@ -190,16 +188,15 @@ func (s *Store) QueueSession(
 
 func loadSessionByRequest(
 	tx *gorm.DB,
-	projectID uuid.UUID,
 	requestToken uuid.UUID,
 ) (models.EVMSweepSession, bool, error) {
 	var session models.EVMSweepSession
 	result := tx.Raw(`
 		SELECT *
 		  FROM evm_sweep_sessions
-		 WHERE project_id = ? AND request_token = ?
+		 WHERE request_token = ?
 		 FOR SHARE
-	`, projectID, requestToken).Scan(&session)
+	`, requestToken).Scan(&session)
 	if result.Error != nil {
 		return models.EVMSweepSession{}, false, fmt.Errorf("load EVM sweep session request: %w", result.Error)
 	}
@@ -207,15 +204,13 @@ func loadSessionByRequest(
 }
 
 func sameSessionRequest(session models.EVMSweepSession, request QueueSessionRequest) bool {
-	return session.ProjectID == request.ProjectID &&
-		session.BlockchainID == request.BlockchainID &&
+	return session.BlockchainID == request.BlockchainID &&
 		session.ChainAssetID == request.ChainAssetID &&
 		session.RequestToken == request.RequestToken
 }
 
 type planningClaimRow struct {
 	SessionID         uuid.UUID  `gorm:"column:session_id"`
-	ProjectID         uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID      uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID      uuid.UUID  `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64      `gorm:"column:allowlist_revision"`
@@ -231,8 +226,7 @@ type planningClaimRow struct {
 
 func (row planningClaimRow) lease() (PlanningLease, error) {
 	lease := PlanningLease{
-		SessionID: row.SessionID, ProjectID: row.ProjectID,
-		BlockchainID: row.BlockchainID, ChainAssetID: row.ChainAssetID,
+		SessionID: row.SessionID, BlockchainID: row.BlockchainID, ChainAssetID: row.ChainAssetID,
 		AllowlistRevision: row.AllowlistRevision, Owner: row.Owner,
 		FencingToken: row.Fence, AttemptCount: row.Attempt, MaxAttempts: row.MaxAttempts,
 		AcquiredAt: row.AcquiredAt.UTC(), ExpiresAt: row.ExpiresAt.UTC(),
@@ -287,7 +281,7 @@ func (s *Store) ClaimPlanningForNetworks(
 		var candidate planningSessionRow
 		result := tx.Raw(`
 			WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
-			SELECT session.id AS session_id, session.project_id, session.blockchain_id,
+			SELECT session.id AS session_id, session.blockchain_id,
 			       session.chain_asset_id, session.allowlist_revision,
 			       session.sweep_policy_digest, session.treasury_address,
 			       session.planning_cutoff_at, session.planning_cursor
@@ -369,7 +363,7 @@ func (s *Store) ClaimPlanningForNetworks(
 			       session.status = 'queued' OR
 			       (session.status = 'planning' AND session.lease_expires_at <= db_time.now)
 			   )
-			 RETURNING session.id AS session_id, session.project_id,
+			 RETURNING session.id AS session_id,
 			           session.blockchain_id, session.chain_asset_id,
 			           session.allowlist_revision, session.lease_owner,
 			           session.lease_fencing_token, session.attempt_count,
@@ -430,7 +424,7 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 	var session planningSessionRow
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
-		SELECT session.id AS session_id, session.project_id, session.blockchain_id,
+		SELECT session.id AS session_id, session.blockchain_id,
 		       session.chain_asset_id, session.allowlist_revision,
 		       session.sweep_policy_digest, session.treasury_address,
 		       session.planning_cutoff_at, session.planning_cursor
@@ -445,8 +439,7 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		   )
 		   AND NOT EXISTS (
 		       SELECT 1
-		         FROM projects AS project
-		         JOIN blockchains AS blockchain ON blockchain.id = session.blockchain_id
+		         FROM blockchains AS blockchain
 		         JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
 		         JOIN chain_assets AS asset
 		           ON asset.id = session.chain_asset_id
@@ -464,7 +457,7 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		         JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
 		         JOIN chain_signer_bindings AS signer ON signer.blockchain_id = blockchain.id
 		         `+familyJoinSQL("family")+`
-		        WHERE project.id = session.project_id AND project.status = 'active'
+		        WHERE blockchain.id = session.blockchain_id
 		          AND asset.standard IN ?
 		          AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		          AND asset_state.state = 'active' AND asset_state.sweep_enabled
@@ -529,7 +522,6 @@ func failPlanningSession(tx *gorm.DB, sessionID uuid.UUID, failureCode string) e
 
 type planningSessionRow struct {
 	SessionID         uuid.UUID  `gorm:"column:session_id"`
-	ProjectID         uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID      uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID      uuid.UUID  `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64      `gorm:"column:allowlist_revision"`
@@ -571,15 +563,15 @@ func (s *Store) AdvancePlanningPage(
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var session planningSessionRow
 		result := tx.Raw(`
-			SELECT id AS session_id, project_id, blockchain_id, chain_asset_id,
+			SELECT id AS session_id, blockchain_id, chain_asset_id,
 			       allowlist_revision, sweep_policy_digest, treasury_address, planning_cutoff_at,
 			       planning_cursor
 			  FROM evm_sweep_sessions
-			 WHERE id = ? AND project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
+			 WHERE id = ? AND blockchain_id = ? AND chain_asset_id = ?
 			   AND status = 'planning' AND lease_owner = ? AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
 			 FOR UPDATE
-		`, lease.SessionID, lease.ProjectID, lease.BlockchainID, lease.ChainAssetID,
+		`, lease.SessionID, lease.BlockchainID, lease.ChainAssetID,
 			lease.Owner, lease.FencingToken).Scan(&session)
 		if result.Error != nil {
 			return fmt.Errorf("lock EVM sweep planning session: %w", result.Error)
@@ -622,7 +614,7 @@ func (s *Store) AdvancePlanningPage(
 			   AND requested.blockchain_id = deposit.blockchain_id
 			   AND requested.chain_asset_id = ?
 			   AND requested.allowlist_revision <= ?
-			 WHERE deposit.project_id = ? AND deposit.blockchain_id = ?
+			 WHERE deposit.blockchain_id = ?
 			   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 			   AND deposit.wallet_id IS NOT NULL AND deposit.address IS NOT NULL
 				   AND ` + profile.addressExpression("deposit.address") + ` ~ ?
@@ -660,7 +652,7 @@ func (s *Store) AdvancePlanningPage(
 				          )
 				   )`
 		args := []any{session.ChainAssetID, session.AllowlistRevision,
-			session.ProjectID, session.BlockchainID, profile.AddressPattern,
+			session.BlockchainID, profile.AddressPattern,
 			session.PlanningCutoffAt,
 			session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
 			session.ChainAssetID, s.balanceSkipQuietPeriod.String()}
@@ -759,7 +751,7 @@ func validatePlanningCandidate(
 }
 
 func validPlanningLease(lease PlanningLease) bool {
-	return lease.SessionID != uuid.Nil && lease.ProjectID != uuid.Nil &&
+	return lease.SessionID != uuid.Nil &&
 		lease.BlockchainID != uuid.Nil && lease.ChainAssetID != uuid.Nil &&
 		strings.TrimSpace(lease.Owner) != "" && len(lease.Owner) <= 255 &&
 		lease.FencingToken > 0
@@ -793,7 +785,7 @@ func lockPlanningAuthority(
 		SELECT blockchain.id AS blockchain_id,
 		       runtime.namespace, runtime.reference, chain.code AS chain_code,
 		       asset.asset_key, asset.standard, asset.decimals
-		  FROM projects AS project
+		  FROM db_time
 		  JOIN blockchains AS blockchain ON blockchain.id = ?
 		  JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
 		  JOIN chain_assets AS asset
@@ -810,9 +802,7 @@ func lockPlanningAuthority(
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = blockchain.id
-		 CROSS JOIN db_time
-		 WHERE project.id = ? AND project.status = 'active'
-		   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
+		 WHERE asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		   AND asset_state.state = 'active' AND asset_state.sweep_enabled
 		   AND asset_state.allowlist_revision = ?
 		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
@@ -823,9 +813,9 @@ func lockPlanningAuthority(
 		   AND `+treasuryColumn+` = ?
 		   AND `+treasuryColumn+` <> ?
 		   AND chain.code ~ ?
-		 FOR SHARE OF project, blockchain, chain, asset, asset_state, native_asset,
+		 FOR SHARE OF blockchain, chain, asset, asset_state, native_asset,
 		              native_state, runtime, signer
-	`, session.BlockchainID, session.ChainAssetID, session.ProjectID,
+	`, session.BlockchainID, session.ChainAssetID,
 		session.AllowlistRevision, session.AllowlistRevision,
 		profile.comparableAddress(session.TreasuryAddress), profile.BurnAddress,
 		profile.ChainCodePattern).Scan(&row)
@@ -910,14 +900,14 @@ func persistPlanningItem(
 		return tx.Exec(`
 			WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 			INSERT INTO evm_sweep_items (
-				id, session_id, project_id, blockchain_id, chain_asset_id,
+				id, session_id, blockchain_id, chain_asset_id,
 				deposit_wallet_id, source_address, derivation_path, status,
 				skip_reason_code, created_at, updated_at
 			)
-			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, db_time.now, db_time.now
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, db_time.now, db_time.now
 			  FROM db_time
 			ON CONFLICT DO NOTHING
-		`, itemID, session.SessionID, session.ProjectID, session.BlockchainID,
+		`, itemID, session.SessionID, session.BlockchainID,
 			session.ChainAssetID, candidate.DepositWalletID, candidate.SourceAddress,
 			candidate.DerivationPath, status, skipReason).Error
 	}

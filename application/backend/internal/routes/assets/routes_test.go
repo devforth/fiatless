@@ -176,8 +176,8 @@ func (h *harness) newRequest(t *testing.T, method, path, body string) *http.Requ
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	digest := sha256.Sum256([]byte("console-assets-secret"))
 	verifier, err := apiauth.NewVerifier(fmt.Sprintf(
-		`[{"id":"console","project_id":%q,"sha256":%q,"scopes":["admin:chains"]}]`,
-		uuid.New(), hex.EncodeToString(digest[:])))
+		`[{"id":"console","sha256":%q,"scopes":["admin:chains"]}]`,
+		hex.EncodeToString(digest[:])))
 	if err != nil {
 		t.Fatal(err)
 	}

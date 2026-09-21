@@ -20,7 +20,6 @@ import (
 )
 
 var databaseRoleLockTickets = map[string]string{
-	"projects":                             "id",
 	"blockchains":                          "id",
 	"chains":                               "id",
 	"chain_assets":                         "id",
@@ -386,9 +385,9 @@ func TestDatabaseRoleBoundaryEnforcesExactSweepLockTickets(t *testing.T) {
 // TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter.
 //
 // THE BOUNDARY MOVED IN VERSION 23, from "the runtime may not touch the sweep
-// tables" to "the runtime may not ERASE them". The original rule came from
-// docs/adr/0007-durable-evm-sweeping.md, which had every sweep transaction
-// assume fiatless_sweep_writer via SET ROLE. That was never built -- no
+// tables" to "the runtime may not ERASE them". The original rule assumed every
+// sweep transaction would assume fiatless_sweep_writer via SET ROLE. That was
+// never built -- no
 // production code calls SET ROLE, bootstrap-db-roles.sh REVOKEs the membership
 // that would allow it, the capability role is NOLOGIN, and it held INSERT on
 // one of seventeen tables anyway. So the rule this test pinned was not a
@@ -606,7 +605,7 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 			t.Fatal(err)
 		}
 		session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-			ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
+			BlockchainID: asset.BlockchainID,
 			ChainAssetID: asset.NativeAssetID, RequestToken: uuid.New(),
 			CreatedBy: "database-role-boundary-test",
 		})
@@ -708,7 +707,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 			t.Fatal(err)
 		}
 		session, err := store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-			ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
+			BlockchainID: asset.BlockchainID,
 			ChainAssetID: asset.TokenAssetID, RequestToken: uuid.New(),
 			CreatedBy: "database-role-erc20-boundary-test",
 		})

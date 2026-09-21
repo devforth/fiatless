@@ -606,7 +606,7 @@ func newSweepFeeReservation(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	return evmsweep.EVMSweepFeeReservation{
 		ID: uuid.New(), EVMSweepItemID: item.ID,
-		ProjectID: item.ProjectID, BlockchainID: item.BlockchainID,
+		BlockchainID:          item.BlockchainID,
 		NativeChainAssetID:    account.ChainAssetID,
 		ProjectAssetAccountID: account.ID,
 		NativePlanID:          nativePlanID, ERC20PlanID: erc20PlanID,
@@ -653,13 +653,13 @@ func insertSweepFeeReservation(
 ) error {
 	return db.Exec(`
 		INSERT INTO evm_sweep_fee_reservations (
-			id, evm_sweep_item_id, project_id, blockchain_id,
+			id, evm_sweep_item_id, blockchain_id,
 			native_chain_asset_id, project_asset_account_id,
 			native_plan_id, erc20_plan_id, plan_generation,
 			amount, raw_amount, reservation_token, reserved_by,
 			status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, reservation.ID, reservation.EVMSweepItemID, reservation.ProjectID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, reservation.ID, reservation.EVMSweepItemID,
 		reservation.BlockchainID, reservation.NativeChainAssetID,
 		reservation.ProjectAssetAccountID, reservation.NativePlanID,
 		reservation.ERC20PlanID, reservation.PlanGeneration, reservation.Amount,

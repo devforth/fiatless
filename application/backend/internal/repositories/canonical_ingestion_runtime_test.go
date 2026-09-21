@@ -19,7 +19,6 @@ import (
 
 type canonicalIngestFixture struct {
 	db           *gorm.DB
-	projectID    uuid.UUID
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
 	walletID     uuid.UUID
@@ -46,7 +45,7 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 	}
 	now := time.Now().UTC()
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: defaultExternalProjectID, BlockchainID: asset.NetworkID,
+		ID: walletID, BlockchainID: asset.NetworkID,
 		WalletID: &walletID, ExternalID: "canonical-ingest-" + walletID.String(),
 		RequestedAddressType: "evm_hex", ActualAddressType: stringPtr("evm_hex"),
 		Address:           stringPtr("0x" + strings.Repeat("22", 20)),
@@ -72,7 +71,7 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 		t.Fatalf("seed canonical checkpoint: %v", err)
 	}
 	return canonicalIngestFixture{
-		db: db, projectID: defaultExternalProjectID, blockchainID: asset.NetworkID,
+		db: db, blockchainID: asset.NetworkID,
 		assetID: asset.AssetID, walletID: walletID, checkpointID: checkpointID,
 	}
 }
@@ -86,7 +85,7 @@ func (f canonicalIngestFixture) insertHistoryJob(t *testing.T, stream string, in
 	err := f.db.Transaction(func(tx *gorm.DB) error {
 		boundaryCapturedAt := time.Now().UTC()
 		job := models.HistoryBackfillJob{
-			ID: id, ProjectID: f.projectID, WalletID: f.walletID,
+			ID: id, WalletID: f.walletID,
 			BlockchainID:    f.blockchainID,
 			JobProtocol:     models.HistoryBackfillJobProtocolCanonical,
 			DepositWalletID: &f.walletID,

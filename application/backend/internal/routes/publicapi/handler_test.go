@@ -32,15 +32,10 @@ const (
 	testSolanaPublicKey     = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 )
 
-type publicAPICall struct {
-	method    string
-	projectID uuid.UUID
-}
-
 type fakePublicAPIStore struct {
 	err error
 
-	calls []publicAPICall
+	calls []string
 
 	networks                []repositories.ExternalNetworkRecord
 	assets                  []repositories.ExternalAssetRecord
@@ -82,113 +77,113 @@ type fakePublicAPIStore struct {
 	withdrawalParams []repositories.CreateWithdrawalParams
 }
 
-func (s *fakePublicAPIStore) record(method string, projectID uuid.UUID) {
-	s.calls = append(s.calls, publicAPICall{method: method, projectID: projectID})
+func (s *fakePublicAPIStore) record(method string) {
+	s.calls = append(s.calls, method)
 }
 
-func (s *fakePublicAPIStore) ListNetworks(_ context.Context, projectID uuid.UUID, query repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error) {
-	s.record("ListNetworks", projectID)
+func (s *fakePublicAPIStore) ListNetworks(_ context.Context, query repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error) {
+	s.record("ListNetworks")
 	s.networkQuery = query
 	return s.networks, s.err
 }
 
-func (s *fakePublicAPIStore) ListAssets(_ context.Context, projectID uuid.UUID, query repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error) {
-	s.record("ListAssets", projectID)
+func (s *fakePublicAPIStore) ListAssets(_ context.Context, query repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error) {
+	s.record("ListAssets")
 	s.assetQuery = query
 	return s.assets, s.err
 }
 
-func (s *fakePublicAPIStore) CreateQueuedDepositWallet(_ context.Context, projectID uuid.UUID, claim repositories.IdempotencyClaim, params repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error) {
-	s.record("CreateQueuedDepositWallet", projectID)
+func (s *fakePublicAPIStore) CreateQueuedDepositWallet(_ context.Context, claim repositories.IdempotencyClaim, params repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error) {
+	s.record("CreateQueuedDepositWallet")
 	s.walletClaims = append(s.walletClaims, claim)
 	s.walletParams = append(s.walletParams, params)
 	return s.stored, s.err
 }
 
-func (s *fakePublicAPIStore) GetDepositWallet(_ context.Context, projectID, id uuid.UUID) (*repositories.DepositWalletRecord, error) {
-	s.record("GetDepositWallet", projectID)
+func (s *fakePublicAPIStore) GetDepositWallet(_ context.Context, id uuid.UUID) (*repositories.DepositWalletRecord, error) {
+	s.record("GetDepositWallet")
 	s.walletIDs = append(s.walletIDs, id)
 	return s.wallet, s.err
 }
 
-func (s *fakePublicAPIStore) GetProjectBalances(_ context.Context, projectID, networkID uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error) {
-	s.record("GetProjectBalances", projectID)
+func (s *fakePublicAPIStore) GetProjectBalances(_ context.Context, networkID uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error) {
+	s.record("GetProjectBalances")
 	s.balanceNetworkIDs = append(s.balanceNetworkIDs, networkID)
 	return s.balances, s.err
 }
 
-func (s *fakePublicAPIStore) ListDepositWallets(_ context.Context, projectID uuid.UUID, query repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error) {
-	s.record("ListDepositWallets", projectID)
+func (s *fakePublicAPIStore) ListDepositWallets(_ context.Context, query repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error) {
+	s.record("ListDepositWallets")
 	s.walletQuery = query
 	return s.wallets, s.err
 }
 
-func (s *fakePublicAPIStore) ListTransactions(_ context.Context, projectID uuid.UUID, query repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error) {
-	s.record("ListTransactions", projectID)
+func (s *fakePublicAPIStore) ListTransactions(_ context.Context, query repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error) {
+	s.record("ListTransactions")
 	s.transactionQuery = query
 	return s.transactions, s.err
 }
 
-func (s *fakePublicAPIStore) GetTransaction(_ context.Context, projectID, id uuid.UUID) (*repositories.ExternalTransactionRecord, error) {
-	s.record("GetTransaction", projectID)
+func (s *fakePublicAPIStore) GetTransaction(_ context.Context, id uuid.UUID) (*repositories.ExternalTransactionRecord, error) {
+	s.record("GetTransaction")
 	s.transactionIDs = append(s.transactionIDs, id)
 	return s.transaction, s.err
 }
 
-func (s *fakePublicAPIStore) CreateQueuedWithdrawal(_ context.Context, projectID uuid.UUID, claim repositories.IdempotencyClaim, params repositories.CreateWithdrawalParams) (repositories.StoredCommandResponse, error) {
-	s.record("CreateQueuedWithdrawal", projectID)
+func (s *fakePublicAPIStore) CreateQueuedWithdrawal(_ context.Context, claim repositories.IdempotencyClaim, params repositories.CreateWithdrawalParams) (repositories.StoredCommandResponse, error) {
+	s.record("CreateQueuedWithdrawal")
 	s.withdrawalClaims = append(s.withdrawalClaims, claim)
 	s.withdrawalParams = append(s.withdrawalParams, params)
 	return s.stored, s.err
 }
 
-func (s *fakePublicAPIStore) GetWithdrawalDestinationDescriptor(_ context.Context, projectID, _ uuid.UUID) (repositories.WithdrawalDestinationDescriptor, error) {
-	s.record("GetWithdrawalDestinationDescriptor", projectID)
+func (s *fakePublicAPIStore) GetWithdrawalDestinationDescriptor(_ context.Context, _ uuid.UUID) (repositories.WithdrawalDestinationDescriptor, error) {
+	s.record("GetWithdrawalDestinationDescriptor")
 	if s.withdrawalDescriptorErr != nil {
 		return repositories.WithdrawalDestinationDescriptor{}, s.withdrawalDescriptorErr
 	}
 	return s.withdrawalDescriptor, nil
 }
 
-func (s *fakePublicAPIStore) GetWithdrawal(_ context.Context, projectID, id uuid.UUID) (*repositories.WithdrawalRecord, error) {
-	s.record("GetWithdrawal", projectID)
+func (s *fakePublicAPIStore) GetWithdrawal(_ context.Context, id uuid.UUID) (*repositories.WithdrawalRecord, error) {
+	s.record("GetWithdrawal")
 	s.withdrawalIDs = append(s.withdrawalIDs, id)
 	return s.withdrawal, s.err
 }
 
-func (s *fakePublicAPIStore) RegisterWebhookEndpoint(_ context.Context, projectID uuid.UUID, params repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error) {
-	s.record("RegisterWebhookEndpoint", projectID)
+func (s *fakePublicAPIStore) RegisterWebhookEndpoint(_ context.Context, params repositories.RegisterWebhookEndpointParams) (repositories.WebhookEndpointRecord, bool, error) {
+	s.record("RegisterWebhookEndpoint")
 	s.webhookParams = append(s.webhookParams, params)
 	return s.webhookEndpoint, s.webhookCreated, s.err
 }
 
-func (s *fakePublicAPIStore) ListWebhookEndpoints(_ context.Context, projectID uuid.UUID, query repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error) {
-	s.record("ListWebhookEndpoints", projectID)
+func (s *fakePublicAPIStore) ListWebhookEndpoints(_ context.Context, query repositories.WebhookEndpointListQuery) ([]repositories.WebhookEndpointRecord, error) {
+	s.record("ListWebhookEndpoints")
 	s.webhookQuery = query
 	return s.webhookEndpoints, s.err
 }
 
-func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, projectID, id uuid.UUID, reasonCode string) (repositories.WebhookEndpointRecord, error) {
-	s.record("DisableWebhookEndpoint", projectID)
+func (s *fakePublicAPIStore) DisableWebhookEndpoint(_ context.Context, id uuid.UUID, reasonCode string) (repositories.WebhookEndpointRecord, error) {
+	s.record("DisableWebhookEndpoint")
 	s.webhookIDs = append(s.webhookIDs, id)
 	s.webhookReasonCodes = append(s.webhookReasonCodes, reasonCode)
 	return s.webhookEndpoint, s.err
 }
 
-func (s *fakePublicAPIStore) RotateWebhookEndpointSecret(_ context.Context, projectID, id uuid.UUID) (repositories.WebhookEndpointRecord, error) {
-	s.record("RotateWebhookEndpointSecret", projectID)
+func (s *fakePublicAPIStore) RotateWebhookEndpointSecret(_ context.Context, id uuid.UUID) (repositories.WebhookEndpointRecord, error) {
+	s.record("RotateWebhookEndpointSecret")
 	s.webhookIDs = append(s.webhookIDs, id)
 	return s.webhookEndpoint, s.err
 }
 
-func (s *fakePublicAPIStore) ListWebhookDeliveries(_ context.Context, projectID uuid.UUID, query repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error) {
-	s.record("ListWebhookDeliveries", projectID)
+func (s *fakePublicAPIStore) ListWebhookDeliveries(_ context.Context, query repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error) {
+	s.record("ListWebhookDeliveries")
 	s.deliveryQuery = query
 	return s.webhookDeliveries, s.err
 }
 
-func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, projectID, id uuid.UUID, requestedBy string) (repositories.WebhookDeliveryRecord, bool, error) {
-	s.record("ReplayWebhookDelivery", projectID)
+func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UUID, requestedBy string) (repositories.WebhookDeliveryRecord, bool, error) {
+	s.record("ReplayWebhookDelivery")
 	s.webhookIDs = append(s.webhookIDs, id)
 	s.replayRequestedBy = append(s.replayRequestedBy, requestedBy)
 	return s.webhookDelivery, s.replayCreated, s.err
@@ -226,8 +221,9 @@ func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
 	}
 }
 
-func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
+// Each route must reach exactly the store methods it needs, in order: the
+// withdrawal flow has to read the destination descriptor before it queues.
+func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
@@ -268,9 +264,9 @@ func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublicAPIStore{
-				wallet:      &repositories.DepositWalletRecord{ID: resourceID, ProjectID: projectID, NetworkID: networkID, ExternalID: "order-1", CreatedAt: now, UpdatedAt: now},
+				wallet:      &repositories.DepositWalletRecord{ID: resourceID, NetworkID: networkID, ExternalID: "order-1", CreatedAt: now, UpdatedAt: now},
 				transaction: &repositories.ExternalTransactionRecord{ID: resourceID, NetworkID: networkID, TxHash: "hash", EffectivePolicyID: uuid.New(), ConfirmationCalculatedAt: now, CreatedAt: now, UpdatedAt: now},
-				withdrawal:  &repositories.WithdrawalRecord{ID: resourceID, ProjectID: projectID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"), CreatedAt: now, UpdatedAt: now},
+				withdrawal:  &repositories.WithdrawalRecord{ID: resourceID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"), CreatedAt: now, UpdatedAt: now},
 				stored:      queuedStoredResponse(resourceID, false),
 				withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
 					ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet), AssetStandard: models.AssetStandardNative,
@@ -278,7 +274,7 @@ func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
 			}
 			handler := newTestHandler(store)
 			handler.now = func() time.Time { return now }
-			request := withPublicAPIPrincipal(t, test.request(), projectID)
+			request := withPublicAPIPrincipal(t, test.request())
 			response := httptest.NewRecorder()
 
 			adaptError(test.handler(handler)).ServeHTTP(response, request)
@@ -294,8 +290,8 @@ func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
 				t.Fatalf("store calls = %+v, want %v", store.calls, wantMethods)
 			}
 			for index, method := range wantMethods {
-				if store.calls[index].method != method || store.calls[index].projectID != projectID {
-					t.Fatalf("store calls = %+v, want %v scoped to %s", store.calls, wantMethods, projectID)
+				if store.calls[index] != method {
+					t.Fatalf("store calls = %+v, want %v", store.calls, wantMethods)
 				}
 			}
 		})
@@ -306,7 +302,6 @@ func TestPublicAPIUsesAuthenticatedProjectForEveryStoreCall(t *testing.T) {
 // is selected by network and answers with that network — there is no wallet in
 // the request or the response, because there is no per-wallet balance.
 func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetA := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 	assetB := uuid.MustParse("50000000-0000-0000-0000-000000000005")
@@ -325,7 +320,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 		},
 	}}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
-	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request, projectID))
+	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -358,7 +353,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 
 	emptyStore := &fakePublicAPIStore{balances: nil}
 	emptyRequest := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
-	emptyResponse := execute(t, newTestHandler(emptyStore).ListBalances, withPublicAPIPrincipal(t, emptyRequest, projectID))
+	emptyResponse := execute(t, newTestHandler(emptyStore).ListBalances, withPublicAPIPrincipal(t, emptyRequest))
 	emptyDocument := decodeJSONDocument(t, emptyResponse)
 	if empty, ok := emptyDocument["balances"].([]any); !ok || len(empty) != 0 {
 		t.Fatalf("empty balances must be [], got %#v", emptyDocument["balances"])
@@ -366,15 +361,14 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 }
 
 // TestPublicAPIBalancesRefuseAnUnselectedNetwork keeps the resource honest: a
-// project-scoped balance without a network would silently mix networks, so the
-// selector is required and the store is never reached without it.
+// balance without a network would silently mix networks, so the selector is
+// required and the store is never reached without it.
 func TestPublicAPIBalancesRefuseAnUnselectedNetwork(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	for _, query := range []string{"", "?network_id=", "?network_id=not-a-uuid",
 		"?network_id=00000000-0000-0000-0000-000000000000"} {
 		store := &fakePublicAPIStore{}
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/balances"+query, nil)
-		response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request, projectID))
+		response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
 		if response.Code != http.StatusBadRequest {
 			t.Errorf("GET /balances%q status = %d, want 400; body=%s",
 				query, response.Code, response.Body.String())
@@ -386,7 +380,6 @@ func TestPublicAPIBalancesRefuseAnUnselectedNetwork(t *testing.T) {
 }
 
 func TestPublicAPIRejectsMissingPrincipalAndIdempotencyKeyBeforeStore(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 
@@ -418,7 +411,7 @@ func TestPublicAPIRejectsMissingPrincipalAndIdempotencyKeyBeforeStore(t *testing
 			store := &fakePublicAPIStore{}
 			handler := newTestHandler(store)
 			request := jsonRequest(http.MethodPost, "/api/v1/"+test.name+"s", test.body, false)
-			request = withPublicAPIPrincipal(t, request, projectID)
+			request = withPublicAPIPrincipal(t, request)
 			response := httptest.NewRecorder()
 
 			adaptError(test.handler(handler)).ServeHTTP(response, request)
@@ -432,7 +425,6 @@ func TestPublicAPIRejectsMissingPrincipalAndIdempotencyKeyBeforeStore(t *testing
 }
 
 func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	transactionID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
 	policyID := uuid.MustParse("60000000-0000-0000-0000-000000000006")
@@ -456,7 +448,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 			RequiredPosition: &requiredPosition, ProcessedPosition: &processed, ConfirmationCalculatedAt: now,
 			Fee: &fee, CreatedAt: now, UpdatedAt: now,
 		}}
-		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID), projectID))
+		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)))
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 		}
@@ -487,7 +479,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 			CurrentPhase: &currentPhase, TargetPhase: &targetPhase, ConfirmationCalculatedAt: now,
 			CreatedAt: now, UpdatedAt: now,
 		}}
-		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID), projectID))
+		response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)))
 		document := decodeJSONDocument(t, response)
 		confirmations := document["confirmations"].(map[string]any)
 		for _, field := range []string{"current", "required", "remaining", "progress_percent", "required_position"} {
@@ -511,12 +503,12 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 			ConfirmationCalculatedAt: now, CreatedAt: now, UpdatedAt: now,
 		}
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
-			ID: uuid.New(), ProjectID: projectID, NetworkID: networkID, AssetID: uuid.New(), Amount: amount,
+			ID: uuid.New(), NetworkID: networkID, AssetID: uuid.New(), Amount: amount,
 			RawAmount: amount.String(), Source: "treasury", DestinationAddress: "destination", DestinationType: "address",
 			FeePolicy: "normal", Status: models.WithdrawalStatus("confirming"), Transaction: &linked,
 			CreatedAt: now, UpdatedAt: now,
 		}}
-		response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/withdrawals/"+store.withdrawal.ID.String(), store.withdrawal.ID), projectID))
+		response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/withdrawals/"+store.withdrawal.ID.String(), store.withdrawal.ID)))
 		document := decodeJSONDocument(t, response)
 		if document["amount"] != amount.String() {
 			t.Fatalf("withdrawal amount = %#v, want exact string %q", document["amount"], amount.String())
@@ -529,7 +521,6 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 }
 
 func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
@@ -537,7 +528,7 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 
 	t.Run("wallet history", func(t *testing.T) {
 		store := &fakePublicAPIStore{wallet: &repositories.DepositWalletRecord{
-			ID: resourceID, ProjectID: projectID, NetworkID: networkID, ExternalID: "failed-wallet",
+			ID: resourceID, NetworkID: networkID, ExternalID: "failed-wallet",
 			RequestedAddressType: "p2tr", Status: models.DepositWalletStatusActive,
 			HistorySyncStatus:         models.DepositHistorySyncStatusFailed,
 			HistorySyncFailureMessage: &rawFailure,
@@ -546,7 +537,7 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 			},
 			CreatedAt: now, UpdatedAt: now,
 		}}
-		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID), projectID)
+		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID))
 		response := execute(t, newTestHandler(store).GetWallet, request)
 		if strings.Contains(response.Body.String(), rawFailure) || strings.Contains(response.Body.String(), "api-key") {
 			t.Fatalf("raw wallet error leaked: %s", response.Body.String())
@@ -562,7 +553,7 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 	t.Run("withdrawal", func(t *testing.T) {
 		completedAt := now.Add(time.Minute)
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
-			ID: resourceID, ProjectID: projectID, NetworkID: networkID, AssetID: uuid.New(),
+			ID: resourceID, NetworkID: networkID, AssetID: uuid.New(),
 			Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: "destination",
 			DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusFailed,
 			FailureMessage: &rawFailure,
@@ -571,7 +562,7 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 			},
 			CompletedAt: &completedAt, CreatedAt: now, UpdatedAt: now,
 		}}
-		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/withdrawals/"+resourceID.String(), resourceID), projectID)
+		request := withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/withdrawals/"+resourceID.String(), resourceID))
 		response := execute(t, newTestHandler(store).GetWithdrawal, request)
 		if strings.Contains(response.Body.String(), rawFailure) || strings.Contains(response.Body.String(), "api-key") {
 			t.Fatalf("raw withdrawal error leaked: %s", response.Body.String())
@@ -595,7 +586,6 @@ func TestPublicAPIFailuresAreStructuredAndNeverExposeRawStoreErrors(t *testing.T
 }
 
 func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetA := uuid.MustParse("40000000-0000-0000-0000-000000000001")
 	assetB := uuid.MustParse("40000000-0000-0000-0000-000000000002")
@@ -622,7 +612,7 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 	for index, body := range bodies {
 		request := jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)
 		request.Header.Set("Idempotency-Key", fmt.Sprintf("wallet-key-%d", index))
-		request = withPublicAPIPrincipal(t, request, projectID)
+		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, handler.CreateWallet, request)
 		if response.Code != http.StatusAccepted || response.Header().Get("Idempotent-Replayed") != "true" {
 			t.Fatalf("replay response = %d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
@@ -648,7 +638,7 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 
 	withdrawalBody := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"125.500000","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal"}`, assetA, testBitcoinSignetP2WPKH)
 	withdrawalRequest := jsonRequest(http.MethodPost, "/api/v1/withdrawals", withdrawalBody, true)
-	withdrawalRequest = withPublicAPIPrincipal(t, withdrawalRequest, projectID)
+	withdrawalRequest = withPublicAPIPrincipal(t, withdrawalRequest)
 	withdrawalResponse := execute(t, handler.CreateWithdrawal, withdrawalRequest)
 	if withdrawalResponse.Code != http.StatusAccepted || len(store.withdrawalParams) != 1 {
 		t.Fatalf("withdrawal response=%d body=%s params=%+v", withdrawalResponse.Code, withdrawalResponse.Body.String(), store.withdrawalParams)
@@ -663,7 +653,7 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q,"type":"wallet_owner","tag":null,"memo":null},"fee_policy":%q}`, assetA, testSolanaPublicKey, feePolicy)
 		request := jsonRequest(http.MethodPost, "/api/v1/withdrawals", body, true)
 		request.Header.Set("Idempotency-Key", "withdrawal-"+feePolicy)
-		request = withPublicAPIPrincipal(t, request, projectID)
+		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, handler.CreateWithdrawal, request)
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("%s fee policy status=%d body=%s", feePolicy, response.Code, response.Body.String())
@@ -677,7 +667,6 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 }
 
 func TestPublicAPIWithdrawalCanonicalizesBeforeIdempotencyHash(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000001")
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	store := &fakePublicAPIStore{
@@ -692,7 +681,7 @@ func TestPublicAPIWithdrawalCanonicalizesBeforeIdempotencyHash(t *testing.T) {
 		body := fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1.000","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal"}`, assetID, address)
 		request := jsonRequest(http.MethodPost, "/api/v1/withdrawals", body, true)
 		request.Header.Set("Idempotency-Key", fmt.Sprintf("canonical-withdrawal-%d", index))
-		request = withPublicAPIPrincipal(t, request, projectID)
+		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, handler.CreateWithdrawal, request)
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("request %d status=%d body=%s", index, response.Code, response.Body.String())
@@ -712,7 +701,6 @@ func TestPublicAPIWithdrawalCanonicalizesBeforeIdempotencyHash(t *testing.T) {
 }
 
 func TestPublicAPIErrorMapping(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	tests := []struct {
 		name       string
 		err        error
@@ -732,7 +720,7 @@ func TestPublicAPIErrorMapping(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublicAPIStore{err: fmt.Errorf("wrapped store error: %w", test.err)}
 			handler := newTestHandler(store)
-			request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil), projectID)
+			request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil))
 			response := execute(t, handler.ListNetworks, request)
 			assertCodedError(t, response, test.wantStatus, test.wantCode, "public-api-test")
 			if strings.Contains(response.Body.String(), "database secret") || strings.Contains(response.Body.String(), "wrapped store") {
@@ -742,14 +730,12 @@ func TestPublicAPIErrorMapping(t *testing.T) {
 	}
 }
 
-func TestPublicAPITransactionFiltersAndCursorPagination(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
+func TestPublicAPITransactionFiltersAndBoundReachTheStore(t *testing.T) {
 	walletID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 	from := time.Date(2026, time.July, 10, 1, 2, 3, 0, time.UTC)
 	to := from.Add(24 * time.Hour)
-	cursorPosition := repositories.PageCursor{CreatedAt: to, ID: uuid.MustParse("50000000-0000-0000-0000-000000000005")}
 	rows := []repositories.ExternalTransactionRecord{
 		{ID: uuid.MustParse("60000000-0000-0000-0000-000000000001"), CreatedAt: to.Add(-time.Hour)},
 		{ID: uuid.MustParse("60000000-0000-0000-0000-000000000002"), CreatedAt: to.Add(-2 * time.Hour)},
@@ -771,20 +757,14 @@ func TestPublicAPITransactionFiltersAndCursorPagination(t *testing.T) {
 		"created_to":        {to.Format(time.RFC3339)},
 		"limit":             {"2"},
 	}
-	scope := cursorRequestScope(projectID, listTransactionsOperation, values)
-	cursor, err := encodePageCursor(handler.cursors, cursorPosition, scope, handler.now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	values.Set("cursor", cursor)
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/transactions?"+values.Encode(), nil)
-	request = withPublicAPIPrincipal(t, request, projectID)
+	request = withPublicAPIPrincipal(t, request)
 	response := execute(t, handler.ListTransactions, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 	query := store.transactionQuery
-	if query.Limit != 3 || query.Cursor == nil || *query.Cursor != cursorPosition ||
+	if query.Limit != 3 ||
 		query.WalletID == nil || *query.WalletID != walletID ||
 		query.NetworkID == nil || *query.NetworkID != networkID ||
 		query.AssetID == nil || *query.AssetID != assetID ||
@@ -805,21 +785,9 @@ func TestPublicAPITransactionFiltersAndCursorPagination(t *testing.T) {
 	if page["has_more"] != true {
 		t.Fatalf("page.has_more = %#v, want true", page["has_more"])
 	}
-	next, ok := page["next_cursor"].(string)
-	if !ok || next == "" {
-		t.Fatalf("next_cursor = %#v", page["next_cursor"])
-	}
-	decoded, err := decodePageCursor(handler.cursors, next, scope, handler.now())
-	if err != nil {
-		t.Fatalf("decode next cursor: %v", err)
-	}
-	if decoded.ID != rows[1].ID || !decoded.CreatedAt.Equal(rows[1].CreatedAt) {
-		t.Fatalf("next cursor = %+v, want row %+v", decoded, rows[1])
-	}
 }
 
-func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
+func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 	walletID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
@@ -838,14 +806,14 @@ func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
 			"/api/v1/assets?network_id="+networkID.String()+"&state=active&limit=5",
 			nil,
 		)
-		request = withPublicAPIPrincipal(t, request, projectID)
+		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, newTestHandler(store).ListAssets, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 		}
 		if store.assetQuery.NetworkID == nil || *store.assetQuery.NetworkID != networkID ||
 			store.assetQuery.State == nil || *store.assetQuery.State != models.ChainAssetStateActive ||
-			store.assetQuery.Limit != 6 || store.calls[0].projectID != projectID {
+			store.assetQuery.Limit != 6 {
 			t.Fatalf("asset query = %+v calls=%+v", store.assetQuery, store.calls)
 		}
 		document := decodeJSONDocument(t, response)
@@ -860,12 +828,11 @@ func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
 	})
 
 	t.Run("wallet", func(t *testing.T) {
-		cursorPosition := repositories.PageCursor{CreatedAt: now.Add(time.Hour), ID: uuid.New()}
 		address := "bc1ptest"
 		addressType := "p2tr"
 		routingTag := "48291"
 		store := &fakePublicAPIStore{wallets: []repositories.DepositWalletRecord{{
-			ID: walletID, ProjectID: projectID, NetworkID: networkID, ExternalID: "order-48291",
+			ID: walletID, NetworkID: networkID, ExternalID: "order-48291",
 			Address: &address, ActualAddressType: &addressType, RequestedAddressType: "bech32", RoutingTag: &routingTag,
 			Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatus("pending"),
 			CreatedAt: now, UpdatedAt: now,
@@ -878,14 +845,8 @@ func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
 		}
 		handler := newTestHandler(store)
 		handler.now = func() time.Time { return now }
-		scope := cursorRequestScope(projectID, listWalletsOperation, values)
-		cursor, err := encodePageCursor(handler.cursors, cursorPosition, scope, handler.now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		values.Set("cursor", cursor)
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/wallets?"+values.Encode(), nil)
-		request = withPublicAPIPrincipal(t, request, projectID)
+		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, handler.ListWallets, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
@@ -893,8 +854,7 @@ func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
 		query := store.walletQuery
 		if query.NetworkID == nil || *query.NetworkID != networkID || query.ExternalID != "order-48291" ||
 			query.Status == nil || *query.Status != models.DepositWalletStatusActive ||
-			query.Cursor == nil || *query.Cursor != cursorPosition || query.Limit != 8 ||
-			store.calls[0].projectID != projectID {
+			query.Limit != 8 {
 			t.Fatalf("wallet query = %+v calls=%+v", query, store.calls)
 		}
 		document := decodeJSONDocument(t, response)
@@ -907,7 +867,6 @@ func TestPublicAPIAssetAndWalletFiltersRemainProjectScoped(t *testing.T) {
 }
 
 func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 
@@ -960,7 +919,7 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 			return r
 		}},
 		{name: "unknown query", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request {
-			return httptest.NewRequest(http.MethodGet, "/api/v1/networks?project_id="+projectID.String(), nil)
+			return httptest.NewRequest(http.MethodGet, "/api/v1/networks?unknown=1", nil)
 		}},
 		{name: "duplicate limit", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/networks?limit=1&limit=2", nil)
@@ -980,7 +939,7 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublicAPIStore{}
 			handler := newTestHandler(store)
-			request := withPublicAPIPrincipal(t, test.request(), projectID)
+			request := withPublicAPIPrincipal(t, test.request())
 			response := execute(t, test.handler(handler), request)
 			if response.Code < 400 || response.Code >= 500 {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
@@ -993,7 +952,6 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 }
 
 func TestPublicAPIRejectsEmptyWalletAssetSetBeforeStore(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	store := &fakePublicAPIStore{}
 	request := jsonRequest(
@@ -1005,7 +963,7 @@ func TestPublicAPIRejectsEmptyWalletAssetSetBeforeStore(t *testing.T) {
 	response := execute(
 		t,
 		newTestHandler(store).CreateWallet,
-		withPublicAPIPrincipal(t, request, projectID),
+		withPublicAPIPrincipal(t, request),
 	)
 	assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
 	if len(store.calls) != 0 {
@@ -1042,12 +1000,11 @@ func pathRequest(method, target string, id uuid.UUID) *http.Request {
 	return request
 }
 
-func withPublicAPIPrincipal(t *testing.T, request *http.Request, projectID uuid.UUID) *http.Request {
+func withPublicAPIPrincipal(t *testing.T, request *http.Request) *http.Request {
 	t.Helper()
 	digest := sha256.Sum256([]byte("public-api-test-secret"))
 	config := fmt.Sprintf(
-		`[{"id":"public-api-test-key","project_id":%q,"sha256":%q,"scopes":["ledger:read"]}]`,
-		projectID,
+		`[{"id":"public-api-test-key","sha256":%q,"scopes":["ledger:read"]}]`,
 		hex.EncodeToString(digest[:]),
 	)
 	verifier, err := apiauth.NewVerifier(config)
@@ -1104,11 +1061,7 @@ func assertJSONNumber(t *testing.T, got any, want string) {
 func publicAPIPtr[T any](value T) *T { return &value }
 
 func newTestHandler(store Store) *Handler {
-	return NewHandler(store, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, testWebhookConfig)
+	return NewHandler(store, testWebhookConfig)
 }
 
 // testWebhookConfig keeps the webhook routes reachable in handler tests; the

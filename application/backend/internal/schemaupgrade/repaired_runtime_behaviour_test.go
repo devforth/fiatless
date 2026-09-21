@@ -110,7 +110,7 @@ const runtimeVersionQuery = `SELECT version, dirty FROM public.schema_migrations
 // THE FIVE SWEEP TABLES LEFT THIS SET IN VERSION 23, and their departure is the
 // fix rather than the leak this guard is looking for. They were listed as "the
 // signing and fee-reservation surface the runtime role has no business reading"
-// -- but the runtime role IS the sweep lane: docs/adr/0007's plan to run those
+// -- but the runtime role IS the sweep lane: the plan to run those
 // transactions as fiatless_sweep_writer via SET ROLE was never built (nothing
 // calls SET ROLE, bootstrap-db-roles.sh REVOKEs the membership, the role is
 // NOLOGIN), so withholding them did not move the work to a smaller identity, it

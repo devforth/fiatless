@@ -134,10 +134,9 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	// own convention for "no default exists; supply your own", and it is how a
 	// real operator meets an API key or a node endpoint.
 	operatorSupplied := map[string]string{
-		"API_AUTH_KEYS_JSON":  compositionTestAPIKeys(),
-		"API_CURSOR_HMAC_KEY": compositionTestCursorKey(t),
-		"ETHERSCAN_API_KEY":   "env-example-composition-key",
-		"ETHEREUM_NODE_URL":   envExampleEVMNode(t),
+		"API_AUTH_KEYS_JSON": compositionTestAPIKeys(),
+		"ETHERSCAN_API_KEY":  "env-example-composition-key",
+		"ETHEREUM_NODE_URL":  envExampleEVMNode(t),
 	}
 	for _, name := range sortedNames(operatorSupplied) {
 		line, present := shipped[name]

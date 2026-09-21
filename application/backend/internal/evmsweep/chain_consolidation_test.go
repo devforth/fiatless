@@ -38,7 +38,7 @@ type consolidationSeed struct {
 	treasuryAddress            string
 	depositAddress             string
 	owner                      string
-	seedCredit                 string // the project's opening balance, in display units
+	seedCredit                 string // the ledger's opening balance, in display units
 	// feeEventKind names the fee effect canonical ingestion writes for this
 	// family; keyPrefix is the family's event-key namespace; txHashWidth is how
 	// many times an 8-hex key repeats in a fake transaction hash (8 -> 64 hex,
@@ -63,7 +63,6 @@ type consolidationCore struct {
 	blockchainID uuid.UUID
 	nativeAsset  uuid.UUID
 	sweptAsset   uuid.UUID
-	projectID    uuid.UUID
 	accountID    uuid.UUID
 	sessionID    uuid.UUID
 	depositID    uuid.UUID
@@ -75,12 +74,10 @@ type consolidationCore struct {
 	suffix       string
 }
 
-const consolidationFixtureProject = "00000000-0000-0000-0000-000000000001"
-
 // seedConsolidationChain writes the rows every lane needs: the chain and its
 // canonical provisioning, the treasury signer binding, one finalized block and
-// the checkpoint that names it, the treasury and deposit wallets, the project's
-// native account with an opening credit, and the deposit wallet enrolled with a
+// the checkpoint that names it, the treasury and deposit wallets, the native
+// asset account with an opening credit, and the deposit wallet enrolled with a
 // completed history sync. The requested asset is left to the caller
 // (requestAsset), because Solana's may be a token that does not exist yet.
 // blockHash spells a fixture block hash the way this family's scanner stores
@@ -104,7 +101,6 @@ func (seed consolidationSeed) blockHash(t *testing.T, fill string) string {
 func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidationCore {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	projectID := uuid.MustParse(consolidationFixtureProject)
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	nativeAsset := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
@@ -171,43 +167,43 @@ func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidation
 	accountID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"consolidation_test":true}'::jsonb)`,
-		accountID, projectID, blockchainID, nativeAsset)
+			id, blockchain_id, chain_asset_id, status, metadata
+		) VALUES (?, ?, ?, 'active', '{"consolidation_test":true}'::jsonb)`,
+		accountID, blockchainID, nativeAsset)
 	auditID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', ?, 'consolidation.balance.seed', 'project_asset_account',
+		) VALUES (?, 'system', ?, 'consolidation.balance.seed', 'project_asset_account',
 			?, '{}'::jsonb, now(), now())`,
-		auditID, projectID, seed.owner, accountID.String())
+		auditID, seed.owner, accountID.String())
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
 			'operator_adjustment', ?, ?, now(), now())`,
-		uuid.New(), accountID, projectID, blockchainID, nativeAsset,
+		uuid.New(), accountID, blockchainID, nativeAsset,
 		seed.seedCredit, seed.seedCredit, auditID, seed.owner)
 	depositID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
+			id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
 			history_sync_status, history_sync_completed_at, max_attempts,
 			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, ?,
 			'active', 'completed', now() - interval '2 minutes', 10, NULL, ?,
 			now() - interval '2 minutes', now() - interval '3 minutes',
 			now() - interval '2 minutes')`,
-		depositID, projectID, blockchainID, depositWalletRowID,
+		depositID, blockchainID, depositWalletRowID,
 		seed.chainCode+"-sweep-"+suffix, seed.addressType, seed.addressType,
 		seed.depositAddress, seed.owner)
 	return &consolidationCore{
 		seed: seed, db: db, blockchainID: blockchainID, nativeAsset: nativeAsset,
-		sweptAsset: nativeAsset, projectID: projectID, accountID: accountID,
+		sweptAsset: nativeAsset, accountID: accountID,
 		depositID: depositID, depositRowID: depositWalletRowID, metaID: metaID,
 		blockID: blockID, policyID: head.PolicyID, coinID: coinID, suffix: suffix,
 	}
@@ -299,7 +295,7 @@ func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amoun
 
 // observeOutcome writes what canonical ingestion would after the broadcast
 // transaction lands: the confirmed transaction, its fee event and effect, and
-// the network-fee debit posting on the project's native account. On every
+// the network-fee debit posting on the native asset account. On every
 // family the fee is burned whether or not the transfer succeeded, so the fee
 // rows are written either way; the success flag is the transaction's own.
 func (c *consolidationCore) observeOutcome(
@@ -378,12 +374,12 @@ func (c *consolidationCore) writeOutcome(
 		feeDisplay, "-"+feeDisplay)
 	testutil.MustExec(t, c.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, chain_effect_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
+		) VALUES (?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
 			'chain_effect', ?, ?, now(), now())`,
-		uuid.New(), c.accountID, c.projectID, c.blockchainID, c.nativeAsset,
+		uuid.New(), c.accountID, c.blockchainID, c.nativeAsset,
 		feeDisplay, feeDisplay, effectID, c.seed.owner)
 	return blockID, txID, blockHash
 }

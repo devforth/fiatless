@@ -173,10 +173,10 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 	}
 	if err := tx.Raw(`
 		SELECT id, chain_asset_id FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id IN ?
+		 WHERE blockchain_id = ? AND chain_asset_id IN ?
 		   AND status = 'active' AND status_reason_code IS NULL
 		 ORDER BY id FOR UPDATE
-	`, lease.ProjectID, lease.BlockchainID, assetIDs).Scan(&rows).Error; err != nil {
+	`, lease.BlockchainID, assetIDs).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lock project asset accounts: %w", err)
 	}
 	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
@@ -215,12 +215,12 @@ func (s *Store) releasePriorLedgerHolds(tx *gorm.DB, lease Lease, reason string)
 func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Hold) error {
 	result := tx.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, project_id,
+			id, withdrawal_id, project_asset_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
 			amount, raw_amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
-	`, id, lease.WithdrawalID, hold.AccountID, lease.ProjectID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
+	`, id, lease.WithdrawalID, hold.AccountID,
 		lease.BlockchainID, hold.AssetID, hold.Purpose, lease.AttemptCount,
 		hold.Amount.String(), hold.Amount.String(), lease.FencingToken,
 		uuid.New(), lease.Owner)
@@ -243,13 +243,13 @@ func (s *Store) insertSignedIntent(
 	digest := sha256.Sum256(signed.Wire)
 	result := tx.Exec(`
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, serializer, signer_key_reference,
 			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, lease.WithdrawalID, lease.ProjectID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, prepared.SignedTransactionIntentID, lease.WithdrawalID,
 		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
 		s.lane.Serializer, "local-chain-signer-binding-v1:"+lease.BlockchainID.String(),

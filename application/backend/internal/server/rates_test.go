@@ -16,8 +16,8 @@ func TestRatesRouteIsProtectedInMainnetAndTestnet(t *testing.T) {
 	reader := sha256.Sum256([]byte("rate-reader"))
 	writer := sha256.Sum256([]byte("rate-writer"))
 	keys := fmt.Sprintf(`[
-		{"id":"reader","project_id":"00000000-0000-0000-0000-000000000001","sha256":%q,"scopes":["ledger:read"]},
-		{"id":"writer","project_id":"00000000-0000-0000-0000-000000000001","sha256":%q,"scopes":["wallets:write"]}
+		{"id":"reader","sha256":%q,"scopes":["ledger:read"]},
+		{"id":"writer","sha256":%q,"scopes":["wallets:write"]}
 	]`, hex.EncodeToString(reader[:]), hex.EncodeToString(writer[:]))
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		t.Run(string(mode), func(t *testing.T) {

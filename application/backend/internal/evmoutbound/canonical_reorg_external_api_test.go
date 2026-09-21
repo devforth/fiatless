@@ -30,7 +30,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 
-	withdrawal, err := store.GetWithdrawal(t.Context(), testProjectID, settled.WithdrawalID)
+	withdrawal, err := store.GetWithdrawal(t.Context(), settled.WithdrawalID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	)
 
 	seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
-	balances, err := store.GetProjectBalances(t.Context(), testProjectID, networkID)
+	balances, err := store.GetProjectBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("escalate reorg case: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
-	withdrawal, err = store.GetWithdrawal(t.Context(), testProjectID, settled.WithdrawalID)
+	withdrawal, err = store.GetWithdrawal(t.Context(), settled.WithdrawalID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,14 +90,14 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal("operator-attention canonical reorg accounts were manually unfrozen")
 	}
 
-	withdrawal, err = store.GetWithdrawal(t.Context(), testProjectID, settled.WithdrawalID)
+	withdrawal, err = store.GetWithdrawal(t.Context(), settled.WithdrawalID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
 		t, withdrawal, "operator_attention", models.WithdrawalStatusConfirmed,
 	)
-	balances, err = store.GetProjectBalances(t.Context(), testProjectID, networkID)
+	balances, err = store.GetProjectBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func seedCanonicalReorgExternalAPIWallet(
 	now := databaseTime(t, fixture.broadcast.db)
 	walletID := uuid.New()
 	createModel(t, fixture.broadcast.db, &models.DepositWallet{
-		ID: walletID, ProjectID: testProjectID, BlockchainID: fixture.transaction.BlockchainID,
+		ID: walletID, BlockchainID: fixture.transaction.BlockchainID,
 		ExternalID: "canonical-reorg-api", RequestedAddressType: "evm_hex",
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "canonical-reorg-api-test",

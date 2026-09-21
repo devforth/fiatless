@@ -23,7 +23,6 @@ $guard$;
 CREATE TABLE public.outbound_canonical_reorg_account_fences (
     case_id uuid NOT NULL,
     project_asset_account_id uuid CONSTRAINT outbound_canonical_reorg_acco_project_asset_account_id_not_null NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     purpose character varying(16) NOT NULL,
@@ -41,7 +40,6 @@ ALTER TABLE public.outbound_canonical_reorg_account_fences OWNER TO fiatless_sch
 CREATE TABLE public.outbound_canonical_reorg_cases (
     id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     chain_transaction_id uuid NOT NULL,
@@ -105,7 +103,6 @@ ALTER TABLE public.outbound_canonical_reorg_posting_links OWNER TO fiatless_sche
 
 CREATE TABLE public.outbox_events (
     id uuid NOT NULL,
-    project_id uuid,
     deduplication_key character varying(512) NOT NULL,
     event_type character varying(255) NOT NULL,
     aggregate_type character varying(100) NOT NULL,
@@ -146,7 +143,6 @@ ALTER TABLE public.outbox_events OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.project_asset_accounts (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     status character varying(16) DEFAULT 'active'::character varying NOT NULL,
@@ -172,7 +168,6 @@ ALTER TABLE public.project_asset_accounts OWNER TO fiatless_schema_owner;
 CREATE TABLE public.project_asset_postings (
     id uuid NOT NULL,
     project_asset_account_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     direction character varying(8) NOT NULL,
@@ -247,7 +242,7 @@ CREATE INDEX idx_outbox_events_ready ON public.outbox_events USING btree (availa
 -- Name: idx_project_asset_accounts_project; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_project_asset_accounts_project ON public.project_asset_accounts USING btree (project_id, status, blockchain_id, chain_asset_id);
+CREATE INDEX idx_project_asset_accounts_project ON public.project_asset_accounts USING btree (status, blockchain_id, chain_asset_id);
 
 --
 -- Name: idx_project_asset_postings_balance; Type: INDEX; Schema: public; Owner: fiatless_schema_owner

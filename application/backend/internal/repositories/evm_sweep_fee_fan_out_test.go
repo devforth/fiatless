@@ -94,11 +94,11 @@ func TestEVMSweepFeeSettlementRequiresAnActiveHold(t *testing.T) {
 	err := fixture.db.Exec(`
 		INSERT INTO evm_sweep_fee_settlements (
 			id, fee_reservation_id, evm_sweep_leg_execution_id,
-			project_asset_posting_id, project_id, blockchain_id, amount,
+			project_asset_posting_id, blockchain_id, amount,
 			settled_by, settled_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, 'test', now(), now())
+		) VALUES (?, ?, ?, ?, ?, ?::numeric, 'test', now(), now())
 	`, uuid.New(), hold.ID, prepared.ExecutionID, uuid.New(),
-		fixture.item.ProjectID, fixture.asset.BlockchainID, amount).Error
+		fixture.asset.BlockchainID, amount).Error
 	if err == nil {
 		t.Fatal("a leg recorded a second fee settlement")
 	}
@@ -150,11 +150,11 @@ func TestEVMSweepFeeSettlementRefusesAPostingFromADifferentAccount(t *testing.T)
 	err := fresh.db.Exec(`
 		INSERT INTO evm_sweep_fee_settlements (
 			id, fee_reservation_id, evm_sweep_leg_execution_id,
-			project_asset_posting_id, project_id, blockchain_id, amount,
+			project_asset_posting_id, blockchain_id, amount,
 			settled_by, settled_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, 'test', now(), now())
+		) VALUES (?, ?, ?, ?, ?, ?::numeric, 'test', now(), now())
 	`, uuid.New(), fresh.reservation.ID, freshPrepared.ExecutionID, posting,
-		fresh.item.ProjectID, fresh.asset.BlockchainID, amount+"0").Error
+		fresh.asset.BlockchainID, amount+"0").Error
 	if err == nil {
 		t.Fatal("a fee settlement recorded against a posting it does not support")
 	}

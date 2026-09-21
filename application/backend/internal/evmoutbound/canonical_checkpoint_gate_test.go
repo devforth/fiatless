@@ -277,9 +277,8 @@ func insertCanonicalSendPrincipalReversal(tx *gorm.DB, prepared PreparedSignedAt
 		return err
 	}
 	now := time.Now().UTC()
-	projectID := original.ProjectID
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &projectID, ActorType: models.AuditActorTypeSystem,
+		ID: uuid.New(), ActorType: models.AuditActorTypeSystem,
 		ActorID: "canonical-send-reorg-test", Action: "canonical_send.reorg_reversal",
 		TargetType: "project_asset_posting", TargetID: original.ID.String(),
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)), OccurredAt: now,
@@ -289,7 +288,7 @@ func insertCanonicalSendPrincipalReversal(tx *gorm.DB, prepared PreparedSignedAt
 	}
 	reversal := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: original.ProjectAssetAccountID,
-		ProjectID: original.ProjectID, BlockchainID: original.BlockchainID,
+		BlockchainID: original.BlockchainID,
 		ChainAssetID: original.ChainAssetID, Direction: models.ProjectAssetPostingDirectionDebit,
 		Amount: original.Amount, RawAmount: original.RawAmount,
 		Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,

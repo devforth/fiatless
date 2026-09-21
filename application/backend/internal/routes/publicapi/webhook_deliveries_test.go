@@ -20,7 +20,6 @@ import (
 // evidence — and only the evidence. The endpoint's own response body is never
 // stored, and nothing here may leak a signing secret.
 func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	deliveryID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	endpointID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	eventID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
@@ -40,7 +39,7 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 	request := httptest.NewRequest(http.MethodGet,
 		"/api/v1/webhook-deliveries?status=failed&endpoint_id="+endpointID.String(), nil)
 	response := execute(t, newTestHandler(store).ListWebhookDeliveries,
-		withPublicAPIPrincipal(t, request, projectID))
+		withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -76,7 +75,6 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 // store the authenticated key, because a replay is an operator action and the
 // database records who asked for it.
 func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	deadLetterID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	replayID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
 	now := time.Date(2026, time.July, 27, 9, 0, 0, 0, time.UTC)
@@ -94,7 +92,7 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 		request := pathRequest(http.MethodPost,
 			"/api/v1/webhook-deliveries/"+deadLetterID.String()+"/replay", deadLetterID)
 		response := execute(t, newTestHandler(store).ReplayWebhookDelivery,
-			withPublicAPIPrincipal(t, request, projectID))
+			withPublicAPIPrincipal(t, request))
 		if response.Code != http.StatusOK {
 			t.Fatalf("replay %d status=%d body=%s", attempt, response.Code, response.Body.String())
 		}
@@ -118,19 +116,14 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 // A deployment with no signing key cannot produce a verifiable callback, so it
 // must refuse to queue one rather than dispatching an unsignable request.
 func TestPublicAPIWebhookReplayRefusesWithoutASigner(t *testing.T) {
-	projectID := uuid.New()
 	deliveryID := uuid.New()
 	store := &fakePublicAPIStore{}
-	handler := NewHandler(store, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, config.WebhookConfig{})
+	handler := NewHandler(store, config.WebhookConfig{})
 
 	request := pathRequest(http.MethodPost,
 		"/api/v1/webhook-deliveries/"+deliveryID.String()+"/replay", deliveryID)
 	response := execute(t, handler.ReplayWebhookDelivery,
-		withPublicAPIPrincipal(t, request, projectID))
+		withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status=%d, want 503; body=%s", response.Code, response.Body.String())
 	}

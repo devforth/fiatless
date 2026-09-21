@@ -64,7 +64,7 @@ func TestEVMSweepSignedIntentBindsOneAllocationGeneration(t *testing.T) {
 	}
 }
 
-func TestEVMSweepReconciliationBindsProjectAndOneIntent(t *testing.T) {
+func TestEVMSweepReconciliationBindsOneIntent(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease,
@@ -74,42 +74,22 @@ func TestEVMSweepReconciliationBindsProjectAndOneIntent(t *testing.T) {
 		t.Fatalf("prepare signed attempt: %v", err)
 	}
 
-	foreignProjectID := uuid.New()
-	if err := fixture.db.Exec(`
-		INSERT INTO projects (id, slug, name)
-		VALUES (?, ?, 'Foreign reconciliation project')
-	`, foreignProjectID, "foreign-reconciliation-"+foreignProjectID.String()).Error; err != nil {
-		t.Fatalf("seed foreign project: %v", err)
-	}
-
-	var foreignErr error
 	var duplicateErr error
 	caseID := uuid.New()
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
 		func(writer *gorm.DB) {
-			foreignErr = writer.Transaction(func(tx *gorm.DB) error {
-				return transitionPreparedAttemptToReconciliation(
-					tx, uuid.New(), foreignProjectID, fixture, *prepared,
-				)
-			})
-			if foreignErr == nil {
-				t.Fatal("foreign-project reconciliation case was accepted")
-			}
 			if err := writer.Transaction(func(tx *gorm.DB) error {
 				return transitionPreparedAttemptToReconciliation(
-					tx, caseID, fixture.item.ProjectID, fixture, *prepared,
+					tx, caseID, fixture, *prepared,
 				)
 			}); err != nil {
 				t.Fatalf("insert exact reconciliation case: %v", err)
 			}
 			duplicateErr = insertSweepReconciliationCase(
-				writer, uuid.New(), fixture.item.ProjectID, fixture,
+				writer, uuid.New(), fixture,
 				prepared.SignedIntentID, prepared.BroadcastAttemptID,
 			)
 		})
-	if code := postgresCode(foreignErr); code != "23514" && code != "23503" {
-		t.Fatalf("foreign-project reconciliation error = %v", foreignErr)
-	}
 	if postgresCode(duplicateErr) != "23505" {
 		t.Fatalf("second reconciliation case error = %v, want 23505", duplicateErr)
 	}
@@ -131,7 +111,6 @@ func TestEVMSweepReconciliationBindsProjectAndOneIntent(t *testing.T) {
 func transitionPreparedAttemptToReconciliation(
 	db *gorm.DB,
 	caseID uuid.UUID,
-	projectID uuid.UUID,
 	fixture preparedFixture,
 	prepared evmsweep.PreparedSweepAttempt,
 ) error {
@@ -165,7 +144,7 @@ func transitionPreparedAttemptToReconciliation(
 		return err
 	}
 	return insertSweepReconciliationCase(
-		db, caseID, projectID, fixture,
+		db, caseID, fixture,
 		prepared.SignedIntentID, prepared.BroadcastAttemptID,
 	)
 }
@@ -187,8 +166,8 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 	})
 
 	// The RUNTIME must read it -- version 23. It is the role the signing lane
-	// actually runs as (docs/adr/0007's SET ROLE capability role was never
-	// built: nothing calls SET ROLE, the membership is revoked at bootstrap,
+	// actually runs as (the SET ROLE capability role was never built: nothing
+	// calls SET ROLE, the membership is revoked at bootstrap,
 	// and the role is NOLOGIN), so withholding this is what kept the lane from
 	// working at all. What it still may not do is erase: asserted below.
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
@@ -313,20 +292,20 @@ func TestEVMSweepExecutionRejectsNonQueuedInitialState(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	err := fixture.db.Exec(`
 		INSERT INTO evm_sweep_leg_executions (
-			id, evm_sweep_item_id, session_id, project_id, blockchain_id,
+			id, evm_sweep_item_id, session_id, blockchain_id,
 			chain_asset_id, fee_reservation_id, native_plan_id,
 			plan_generation, leg_ordinal, kind, source_address,
 			destination_address, status, lease_owner, lease_acquired_at,
 			lease_expires_at, lease_fencing_token, attempt_count,
 			max_attempts, last_attempt_at, created_by
 		) VALUES (
-			?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'native_transfer', ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?, 0, 'native_transfer', ?, ?,
 			'signing', 'forged-owner', clock_timestamp(),
 			clock_timestamp() + INTERVAL '1 minute', 1, 1, 20,
 			clock_timestamp(), 'forged-owner'
 		)
 	`, uuid.New(), fixture.item.ID, fixture.item.SessionID,
-		fixture.item.ProjectID, fixture.item.BlockchainID,
+		fixture.item.BlockchainID,
 		fixture.plan.ChainAssetID, fixture.reservation.ID, fixture.plan.ID,
 		fixture.plan.PlanGeneration, fixture.plan.SourceAddress,
 		fixture.plan.DestinationAddress).Error
@@ -368,22 +347,21 @@ func insertSyntheticSweepIntent(
 func insertSweepReconciliationCase(
 	db *gorm.DB,
 	caseID uuid.UUID,
-	projectID uuid.UUID,
 	fixture preparedFixture,
 	intentID uuid.UUID,
 	attemptID uuid.UUID,
 ) error {
 	return db.Exec(`
 		INSERT INTO evm_sweep_reconciliation_cases (
-			id, project_id, blockchain_id, evm_sweep_leg_execution_id,
+			id, blockchain_id, evm_sweep_leg_execution_id,
 			signed_transaction_intent_id, broadcast_attempt_id, generation,
 			reason_code, status, attempt_count, max_attempts,
 			next_attempt_at, lease_fencing_token, created_by
 		) VALUES (
-			?, ?, ?, ?, ?, ?, 1, 'ambiguous_send', 'pending', 0, 20,
+			?, ?, ?, ?, ?, 1, 'ambiguous_send', 'pending', 0, 20,
 			clock_timestamp(), 0, 'reconciliation-test'
 		)
-	`, caseID, projectID, fixture.asset.BlockchainID,
+	`, caseID, fixture.asset.BlockchainID,
 		fixture.lease.ExecutionID, intentID, attemptID).Error
 }
 

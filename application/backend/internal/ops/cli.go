@@ -73,55 +73,11 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why it is safe to activate
 
-  create-api-key
-               Issue a durable API credential, or adopt an existing digest from
-               API_AUTH_KEYS_JSON so that it becomes revocable. The plaintext
-               secret is printed once and never stored.
-               -project <uuid>      tenant the credential is bound to
-               -project-name <text> create the tenant if it does not exist yet
-               -name <text>         what this credential is for
-               -scopes <a,b,c>      granted scopes, comma separated
-               -expires-in <dur>    optional lifetime, e.g. 720h
-               -rate-limit <n>      requests per minute (default 600)
-               -sha256 <digest>     adopt this digest instead of issuing a secret
-               -operator <name>     who is accountable
-               -reason <text>       why this credential exists
-
-  list-api-keys
-               Show every durable credential with its id, status and ceiling.
-               -project <uuid>      optional: only this tenant's credentials
-
-  revoke-api-key
-               Stop a credential. It stops working on the very next request,
-               without a restart, even if its digest is still in the
-               environment variable.
-               -key <uuid>          the credential id printed by list-api-keys
-               -operator <name>     who is accountable
-               -reason <text>       why it is being withdrawn
-
-  rotate-api-key
-               Issue a replacement and revoke the original in one transaction.
-               The replacement inherits project, scopes, ceiling and remaining
-               lifetime. The new secret is printed once.
-               -key <uuid>          the credential being replaced
-               -operator <name>     who is accountable
-               -reason <text>       why it is being rotated
-
-  set-rate-limit
-               Change a durable inbound ceiling. Takes effect on the next
-               request, including inside the minute already in progress.
-               -key <uuid>          per-credential ceiling, or
-               -project <uuid>      per-tenant ceiling shared by its credentials
-               -per-minute <n>      requests per minute
-               -operator <name>     who is accountable
-               -reason <text>       why the ceiling is changing
-
 With no command, fiatless runs the server.
 
-A deployment that upgrades with only API_AUTH_KEYS_JSON set keeps working
-unchanged: those keys still authenticate, they cannot be revoked until their
-digest is adopted with create-api-key -sha256, and they are rate limited at
-600 requests/minute per key and 1200 per project.
+Credentials come from API_AUTH_KEYS_JSON and nowhere else. They are rate
+limited at 600 requests/minute per key and 1200 per project; changing or
+withdrawing one means editing that variable and restarting.
 `
 
 // Run dispatches an operator subcommand. It returns flag.ErrHelp when the
@@ -150,16 +106,6 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runHistoryStatus(ctx, db, output)
 	case "history-resume":
 		return runHistoryResume(ctx, db, output, args[1:])
-	case "create-api-key":
-		return runCreateAPIKey(ctx, db, output, args[1:])
-	case "list-api-keys":
-		return runListAPIKeys(ctx, db, output, args[1:])
-	case "revoke-api-key":
-		return runRevokeAPIKey(ctx, db, output, args[1:])
-	case "rotate-api-key":
-		return runRotateAPIKey(ctx, db, output, args[1:])
-	case "set-rate-limit":
-		return runSetRateLimit(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])

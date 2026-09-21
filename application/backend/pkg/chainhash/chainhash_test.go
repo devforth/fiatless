@@ -102,9 +102,11 @@ func TestOneSpellingPerProtocol(t *testing.T) {
 	}
 }
 
-// TestPatternAndWriterAgree is the check that ADR 0010's failure cannot come
-// back: the database CHECK is built from Pattern, and a CHECK that refuses what
-// the writer emits makes a lane permanently unsatisfiable.
+// TestPatternAndWriterAgree is the check that one specific failure cannot come
+// back: a CHECK demanded bare hex while a trigger compared against the
+// 0x-prefixed intent hash, and the sweep exit it fenced became permanently
+// unreachable. The database CHECK is built from Pattern, and a CHECK that
+// refuses what the writer emits makes a lane permanently unsatisfiable.
 func TestPatternAndWriterAgree(t *testing.T) {
 	for _, protocol := range Protocols {
 		txPattern, ok := TransactionPattern(protocol)

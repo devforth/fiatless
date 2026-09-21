@@ -135,7 +135,6 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 		ExecutionID:    uuid.New(),
 		SessionID:      uuid.New(),
 		ItemID:         uuid.New(),
-		ProjectID:      uuid.New(),
 		BlockchainID:   uuid.New(),
 		ChainAssetID:   uuid.New(),
 		PlanID:         uuid.New(),

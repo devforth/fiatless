@@ -34,7 +34,6 @@ var (
 	testNativeID     = uuid.MustParse("20000000-0000-0000-0000-000000000001")
 	testTokenID      = uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	testJobID        = uuid.MustParse("30000000-0000-0000-0000-000000000001")
-	testProjectID    = uuid.MustParse("40000000-0000-0000-0000-000000000001")
 	testDepositID    = uuid.MustParse("50000000-0000-0000-0000-000000000001")
 	testWalletID     = uuid.MustParse("60000000-0000-0000-0000-000000000001")
 	testCheckpointID = uuid.MustParse("70000000-0000-0000-0000-000000000001")
@@ -289,7 +288,7 @@ func testJob(t *testing.T, chain *nodeChain, stream string) historybackfill.Job 
 	// that refusal instead of what it was written for.
 	floor := int64(0)
 	return historybackfill.Job{
-		ID: testJobID, ProjectID: testProjectID, DepositWalletID: testDepositID,
+		ID: testJobID, DepositWalletID: testDepositID,
 		WalletID: testWalletID, BlockchainID: testBlockchainID,
 		Address:  strings.ToLower(chain.wallet.Hex()),
 		Provider: ProviderEtherscanV2, Stream: stream, Generation: 1,

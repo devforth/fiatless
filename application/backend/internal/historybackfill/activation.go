@@ -178,22 +178,20 @@ func (e *ActivationEnqueuer) WalletActivated(
 ) error {
 	return e.enqueueHistory(ctx, tx, historyTarget{
 		BlockchainID: allocationJob.BlockchainID, WalletID: allocation.WalletID,
-		Address: allocation.Address, ProjectID: allocationJob.ProjectID,
-		DepositWalletID: allocationJob.ID,
+		Address: allocation.Address, DepositWalletID: allocationJob.ID,
 	}, true)
 }
 
 // historyTarget is the address one enrollment covers: a deposit wallet, or
-// the network's main wallet, which is the treasury, has no deposit_wallets
-// row and belongs to no project (ProjectID and DepositWalletID are uuid.Nil
-// together). The treasury needs a history of its own because it is mostly
+// the network's main wallet, which is the treasury and has no deposit_wallets
+// row (DepositWalletID is uuid.Nil). The treasury needs a history of its own
+// because it is mostly
 // outbound: the live scanner sees only what happens after it started, and a
 // ledger missing the sends sums to a balance far above the truth.
 type historyTarget struct {
 	BlockchainID    uuid.UUID
 	WalletID        uuid.UUID
 	Address         string
-	ProjectID       uuid.UUID
 	DepositWalletID uuid.UUID
 }
 
@@ -201,7 +199,6 @@ func (t historyTarget) isMainWallet() bool { return t.DepositWalletID == uuid.Ni
 
 func (t historyTarget) validate() error {
 	if t.BlockchainID == uuid.Nil || t.WalletID == uuid.Nil || strings.TrimSpace(t.Address) == "" ||
-		(t.DepositWalletID == uuid.Nil) != (t.ProjectID == uuid.Nil) ||
 		(!t.isMainWallet() && t.DepositWalletID != t.WalletID) {
 		return errors.New("invalid activated wallet identity for history enqueue")
 	}
@@ -330,11 +327,11 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		}
 	}
 
-	// NULL for the main wallet: it belongs to no project and is no deposit.
-	var projectID, depositWalletID *uuid.UUID
+	// NULL for the main wallet: it is no deposit.
+	var depositWalletID *uuid.UUID
 	if !target.isMainWallet() {
-		project, deposit := target.ProjectID, target.DepositWalletID
-		projectID, depositWalletID = &project, &deposit
+		deposit := target.DepositWalletID
+		depositWalletID = &deposit
 	}
 
 	assigned := make(map[uuid.UUID]bool, len(assets))
@@ -351,19 +348,19 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			continue
 		}
 		generation, err := nextHistoryGeneration(
-			tx, projectID, target.WalletID, stream.provider, stream.stream)
+			tx, target.WalletID, stream.provider, stream.stream)
 		if err != nil {
 			return err
 		}
 		jobID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, project_id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
 				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
 				max_attempts, next_attempt_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
-		`, jobID, projectID, target.WalletID, target.BlockchainID,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
+		`, jobID, target.WalletID, target.BlockchainID,
 			models.HistoryBackfillJobProtocolCanonical, depositWalletID,
 			stream.provider, stream.stream, generation, string(boundary), capturedAt,
 			checkpoint.AllowlistRevision, models.HistoryBackfillJobStatusPending,
@@ -382,8 +379,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			}
 		}
 		historyJob := Job{
-			ID: jobID, ProjectID: target.ProjectID,
-			DepositWalletID: target.DepositWalletID, WalletID: target.WalletID,
+			ID: jobID, DepositWalletID: target.DepositWalletID, WalletID: target.WalletID,
 			BlockchainID: target.BlockchainID, Provider: stream.provider,
 			Stream: stream.stream, Generation: generation, DeliveryCount: 0,
 		}
@@ -414,14 +410,14 @@ func (e *ActivationEnqueuer) enqueueHistory(
 // generation. Racing writers are settled by uq_history_backfill_job_generation,
 // or by uq_history_backfill_main_wallet_generation for a job with no project.
 func nextHistoryGeneration(
-	tx *gorm.DB, projectID *uuid.UUID, walletID uuid.UUID, provider, stream string,
+	tx *gorm.DB, walletID uuid.UUID, provider, stream string,
 ) (int64, error) {
 	var generation int64
 	if err := tx.Raw(`
 		SELECT COALESCE(MAX(generation), 0) + 1
 		FROM history_backfill_jobs
-		WHERE project_id IS NOT DISTINCT FROM ? AND wallet_id = ? AND provider = ? AND stream = ?
-	`, projectID, walletID, provider, stream).Scan(&generation).Error; err != nil {
+		WHERE wallet_id = ? AND provider = ? AND stream = ?
+	`, walletID, provider, stream).Scan(&generation).Error; err != nil {
 		return 0, fmt.Errorf("read the next wallet history generation: %w", err)
 	}
 	if generation <= 0 {

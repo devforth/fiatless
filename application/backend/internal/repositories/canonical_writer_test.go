@@ -30,9 +30,8 @@ type canonicalWriterNetwork struct {
 }
 
 type canonicalWriterWallet struct {
-	walletID  uuid.UUID
-	projectID uuid.UUID
-	address   string
+	walletID uuid.UUID
+	address  string
 }
 
 func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonicalWriterNetwork {
@@ -122,23 +121,8 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	}
 }
 
-func seedCanonicalWriterProject(t *testing.T, db *gorm.DB, prefix string) uuid.UUID {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	project := models.Project{
-		ID: uuid.New(), Slug: prefix + "-" + strings.ToLower(uuid.NewString()), Name: prefix,
-		Status: models.ProjectStatusActive, Metadata: datatypes.JSON([]byte(`{}`)),
-		CreatedAt: now, UpdatedAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&project).Error; err != nil {
-		t.Fatalf("seed canonical writer project: %v", err)
-	}
-	return project.ID
-}
-
 func (network canonicalWriterNetwork) seedWallet(
 	t *testing.T,
-	projectID uuid.UUID,
 	address string,
 	active bool,
 ) canonicalWriterWallet {
@@ -177,12 +161,12 @@ func (network canonicalWriterNetwork) seedWallet(
 		t.Fatalf("seed canonical writer wallet: %v", err)
 	}
 	if !active {
-		return canonicalWriterWallet{walletID: walletID, projectID: projectID, address: address}
+		return canonicalWriterWallet{walletID: walletID, address: address}
 	}
 	depositID := uuid.New()
 	addressType := "evm_hex"
 	if err := network.db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: depositID, ProjectID: projectID, BlockchainID: network.blockchainID,
+		ID: depositID, BlockchainID: network.blockchainID,
 		WalletID: &walletID, ExternalID: "canonical-writer-" + depositID.String(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
@@ -197,7 +181,7 @@ func (network canonicalWriterNetwork) seedWallet(
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer requested asset: %v", err)
 	}
-	return canonicalWriterWallet{walletID: walletID, projectID: projectID, address: address}
+	return canonicalWriterWallet{walletID: walletID, address: address}
 }
 
 func (network canonicalWriterNetwork) transferBatch(
@@ -257,21 +241,18 @@ func (network canonicalWriterNetwork) transferBatch(
 	}
 }
 
-func TestCanonicalWriterExactReplayPolicyAndOwnershipIsolation(t *testing.T) {
+func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	primary := newCanonicalWriterNetwork(t, db, "writer-primary")
 	secondary := newCanonicalWriterNetwork(t, db, "writer-secondary")
-	projectA := defaultExternalProjectID
-	projectB := seedCanonicalWriterProject(t, db, "writer-project-b")
-
 	from := "0x" + strings.Repeat("Bb", 20)
 	to := "0x" + strings.Repeat("Aa", 20)
-	fromWallet := primary.seedWallet(t, projectB, from, true)
-	toWallet := primary.seedWallet(t, projectA, to, true)
-	// The same normalized address is controlled by another project on another
-	// network. It must never be selected for the primary network's effect.
-	secondary.seedWallet(t, projectB, strings.ToUpper(to), true)
-	inactive := primary.seedWallet(t, projectA, "0x"+strings.Repeat("cc", 20), false)
+	fromWallet := primary.seedWallet(t, from, true)
+	toWallet := primary.seedWallet(t, to, true)
+	// The same normalized address is controlled on another network. It must
+	// never be selected for the primary network's effect.
+	secondary.seedWallet(t, strings.ToUpper(to), true)
+	inactive := primary.seedWallet(t, "0x"+strings.Repeat("cc", 20), false)
 
 	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(primary.blockchainID, canonical.AddressCaseInsensitive))
 	if err != nil {
@@ -283,7 +264,7 @@ func TestCanonicalWriterExactReplayPolicyAndOwnershipIsolation(t *testing.T) {
 		t.Fatalf("write canonical batch: %v", err)
 	}
 	if result.TransactionsCreated != 1 || result.EventsCreated != 1 || result.EffectsCreated != 2 ||
-		result.ObservationsCreated != 1 || result.WalletEffects != 2 || result.ProjectLinksCreated != 2 {
+		result.ObservationsCreated != 1 || result.WalletEffects != 2 || result.ProjectLinksCreated != 1 {
 		t.Fatalf("first canonical write result = %#v", result)
 	}
 
@@ -344,26 +325,18 @@ func TestCanonicalWriterExactReplayPolicyAndOwnershipIsolation(t *testing.T) {
 	}
 	if len(effects) != 2 || effects[0].WalletID == nil || *effects[0].WalletID != fromWallet.walletID ||
 		effects[1].WalletID == nil || *effects[1].WalletID != toWallet.walletID {
-		t.Fatalf("network/project-scoped effects = %#v", effects)
+		t.Fatalf("network-scoped effects = %#v", effects)
 	}
 	if effects[0].Amount.String() != "-123456789012345678901.234567890123456789" ||
 		effects[1].Amount.String() != "123456789012345678901.234567890123456789" {
 		t.Fatalf("exact canonical amounts = %s, %s", effects[0].Amount.String(), effects[1].Amount.String())
 	}
 	var visibility []models.ProjectChainTransaction
-	if err := db.Where("chain_transaction_id = ?", transaction.ID).Order("project_id").Find(&visibility).Error; err != nil {
+	if err := db.Where("chain_transaction_id = ?", transaction.ID).Find(&visibility).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(visibility) != 2 || visibility[0].Source != models.ProjectTransactionSourceDeposit ||
-		visibility[1].Source != models.ProjectTransactionSourceDeposit {
-		t.Fatalf("project transaction visibility = %#v", visibility)
-	}
-	visibleProjects := map[uuid.UUID]bool{}
-	for _, link := range visibility {
-		visibleProjects[link.ProjectID] = true
-	}
-	if !visibleProjects[projectA] || !visibleProjects[projectB] {
-		t.Fatalf("visible projects = %#v", visibleProjects)
+	if len(visibility) != 1 || visibility[0].Source != models.ProjectTransactionSourceDeposit {
+		t.Fatalf("transaction visibility = %#v", visibility)
 	}
 
 	inactiveBatch := primary.transferBatch(t, "34", 8, "0x"+strings.Repeat("dd", 20), inactive.address, "1000000000000000000")
@@ -383,9 +356,8 @@ func TestCanonicalWriterExactReplayPolicyAndOwnershipIsolation(t *testing.T) {
 func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-multi-role")
-	projectID := defaultExternalProjectID
 	to := "0x" + strings.Repeat("a7", 20)
-	wallet := network.seedWallet(t, projectID, to, false)
+	wallet := network.seedWallet(t, to, false)
 
 	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
 	if err != nil {
@@ -406,8 +378,8 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ProjectID: projectID, ChainTransactionID: transaction.ID,
-		BlockchainID: network.blockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       network.blockchainID, Role: models.ProjectTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create pre-existing withdrawal role: %v", err)
@@ -416,7 +388,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	addressType := "evm_hex"
 	depositID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: depositID, ProjectID: projectID, BlockchainID: network.blockchainID,
+		ID: depositID, BlockchainID: network.blockchainID,
 		WalletID: &wallet.walletID, ExternalID: "writer-multi-role-" + depositID.String(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &to,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
@@ -441,7 +413,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	}
 
 	var roles []models.ProjectChainTransactionRole
-	if err := db.Where("project_id = ? AND chain_transaction_id = ?", projectID, transaction.ID).
+	if err := db.Where("chain_transaction_id = ?", transaction.ID).
 		Order("role").Find(&roles).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +422,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 		t.Fatalf("transaction roles = %#v", roles)
 	}
 	var compatibility []models.ProjectChainTransaction
-	if err := db.Where("project_id = ? AND chain_transaction_id = ?", projectID, transaction.ID).
+	if err := db.Where("chain_transaction_id = ?", transaction.ID).
 		Find(&compatibility).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -462,9 +434,8 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-reinclusion")
-	project := defaultExternalProjectID
 	to := "0x" + strings.Repeat("aa", 20)
-	network.seedWallet(t, project, to, true)
+	network.seedWallet(t, to, true)
 	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
 	if err != nil {
 		t.Fatal(err)

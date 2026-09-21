@@ -76,7 +76,6 @@ BEGIN
       INTO hold_account, hold_asset, hold_amount, hold_status
       FROM public.evm_sweep_fee_reservations AS reservation
      WHERE reservation.id = NEW.fee_reservation_id
-       AND reservation.project_id = NEW.project_id
        AND reservation.blockchain_id = NEW.blockchain_id
      FOR UPDATE;
     IF NOT FOUND THEN
@@ -161,7 +160,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.native_chain_asset_id IS DISTINCT FROM OLD.native_chain_asset_id OR
        NEW.project_asset_account_id IS DISTINCT FROM OLD.project_asset_account_id OR

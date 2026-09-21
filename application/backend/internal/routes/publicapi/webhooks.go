@@ -10,11 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	listWebhookEndpointsOperation  = "GET /api/v1/webhook-endpoints"
-	listWebhookDeliveriesOperation = "GET /api/v1/webhook-deliveries"
-)
-
 type registerWebhookEndpointRequest struct {
 	URL         string `json:"url"`
 	Description string `json:"description"`
@@ -67,7 +62,7 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	record, created, err := h.store.RegisterWebhookEndpoint(
-		r.Context(), principal.ProjectID(), repositories.RegisterWebhookEndpointParams{
+		r.Context(), repositories.RegisterWebhookEndpointParams{
 			URL:          request.URL,
 			Description:  request.Description,
 			RegisteredBy: principal.KeyID(),
@@ -87,9 +82,9 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) error {
-	return listPage(h, w, r, listWebhookEndpointsOperation,
-		func(ctx context.Context, projectID uuid.UUID, cursor *repositories.PageCursor, limit int) ([]repositories.WebhookEndpointRecord, error) {
-			return h.store.ListWebhookEndpoints(ctx, projectID, repositories.WebhookEndpointListQuery{Cursor: cursor, Limit: limit})
+	return listPage(h, w, r,
+		func(ctx context.Context, cursor *repositories.PageCursor, limit int) ([]repositories.WebhookEndpointRecord, error) {
+			return h.store.ListWebhookEndpoints(ctx, repositories.WebhookEndpointListQuery{Cursor: cursor, Limit: limit})
 		},
 		func(record repositories.WebhookEndpointRecord) (time.Time, uuid.UUID) {
 			return record.CreatedAt, record.ID
@@ -101,8 +96,7 @@ func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) e
 // DisableWebhookEndpoint is idempotent: disabling an already-disabled endpoint
 // succeeds and returns its stored reason rather than overwriting it.
 func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
+	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
 	endpointID, err := parseNonzeroUUID(r.PathValue("id"))
@@ -116,7 +110,7 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	record, err := h.store.DisableWebhookEndpoint(
-		r.Context(), principal.ProjectID(), endpointID, request.ReasonCode)
+		r.Context(), endpointID, request.ReasonCode)
 	if err != nil {
 		return err
 	}
@@ -126,8 +120,7 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 // RotateWebhookEndpointSecret invalidates the previous secret immediately. The
 // new secret appears only in this response.
 func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
+	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
 	if err := h.requireWebhookSigner(); err != nil {
@@ -138,7 +131,7 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 		return invalidField("id", err)
 	}
 	record, err := h.store.RotateWebhookEndpointSecret(
-		r.Context(), principal.ProjectID(), endpointID)
+		r.Context(), endpointID)
 	if err != nil {
 		return err
 	}
@@ -211,16 +204,14 @@ func utcOrNil(value *time.Time) *time.Time {
 // dead-letter queue: those deliveries have exhausted their bounded attempts
 // and will never be retried without an explicit replay.
 func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) error {
-	principal, err := principalFromRequest(r)
-	if err != nil {
+	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
 	values := r.URL.Query()
 	if err := validateQuery(values, "endpoint_id", "status"); err != nil {
 		return err
 	}
-	scope := cursorRequestScope(principal.ProjectID(), listWebhookDeliveriesOperation, values)
-	page, err := parsePage(values, h.cursors, scope, h.now())
+	page, err := parsePage(values)
 	if err != nil {
 		return err
 	}
@@ -240,22 +231,19 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 		}
 		query.Status = raw
 	}
-	records, err := h.store.ListWebhookDeliveries(r.Context(), principal.ProjectID(), query)
+	records, err := h.store.ListWebhookDeliveries(r.Context(), query)
 	if err != nil {
 		return err
 	}
-	records, nextCursor, err := paginate(records, page.Limit, h.cursors, scope, h.now(),
+	records, next := paginate(records, page.Limit,
 		func(record repositories.WebhookDeliveryRecord) (time.Time, uuid.UUID) {
 			return record.CreatedAt, record.ID
 		})
-	if err != nil {
-		return err
-	}
 	responses := make([]webhookDeliveryResponse, 0, len(records))
 	for _, record := range records {
 		responses = append(responses, toWebhookDeliveryResponse(record))
 	}
-	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, nextCursor))
+	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, next))
 }
 
 // ReplayWebhookDelivery re-dispatches one dead-lettered delivery. A second
@@ -274,7 +262,7 @@ func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) 
 		return invalidField("id", err)
 	}
 	record, _, err := h.store.ReplayWebhookDelivery(
-		r.Context(), principal.ProjectID(), deliveryID, principal.KeyID())
+		r.Context(), deliveryID, principal.KeyID())
 	if err != nil {
 		return err
 	}

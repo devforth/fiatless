@@ -705,7 +705,9 @@ func parseHexAtomic(field, value string) (*big.Int, error) {
 // Tronscan addresses a transaction by, and what an operator pastes into a
 // ticket. pkg/chainhash owns that decision for every family, and the database
 // CHECK is built from the same rule, so the writer and the constraint cannot
-// disagree -- which is the way this went wrong before (docs/adr/0010).
+// disagree -- which is the way this went wrong before: a CHECK demanding bare
+// hex against a trigger comparing an 0x-prefixed hash left a sweep exit
+// permanently unreachable.
 //
 // Both accept an 0x prefix on the way in. Tron's own API does not send one, but
 // a caller replaying older evidence might, and parsing liberally while emitting

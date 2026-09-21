@@ -95,7 +95,6 @@ func (c Config) Validate() error {
 // Job is the immutable command identity plus the current lease attempt.
 type Job struct {
 	ID                   uuid.UUID
-	ProjectID            uuid.UUID
 	BlockchainID         uuid.UUID
 	ExternalID           string
 	RequestedAddressType string

@@ -36,13 +36,13 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 			}
 			first, err := store.CreateQueuedDepositWallet(
-				context.Background(), defaultExternalProjectID, claim, params,
+				context.Background(), claim, params,
 			)
 			if err != nil {
 				t.Fatalf("create wallet under a skewed caller clock: %v", err)
 			}
 			replay, err := store.CreateQueuedDepositWallet(
-				context.Background(), defaultExternalProjectID, claim, params,
+				context.Background(), claim, params,
 			)
 			if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID {
 				t.Fatalf("replay = %#v, %v", replay, err)
@@ -56,8 +56,8 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 				SELECT expires_at > clock_timestamp() + interval '24 hours' - interval '1 minute' AS not_early,
 				       expires_at <= clock_timestamp() + interval '24 hours'                    AS not_late
 				  FROM idempotency_keys
-				 WHERE project_id = ? AND idempotency_key = ?
-			`, defaultExternalProjectID, key).Scan(&row).Error; err != nil {
+				 WHERE idempotency_key = ?
+			`, key).Scan(&row).Error; err != nil {
 				t.Fatalf("read expiry against the database clock: %v", err)
 			}
 			if !row.NotEarly || !row.NotLate {

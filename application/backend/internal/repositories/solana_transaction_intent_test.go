@@ -64,12 +64,12 @@ func seedSolanaIntentFixture(t *testing.T) *solanaIntentFixture {
 	withdrawalID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'solana-test', now(), now())`,
-		withdrawalID, outboundDefaultProjectID, blockchainID, assetID, solanaDestination)
+		withdrawalID, blockchainID, assetID, solanaDestination)
 
 	owner := "solana-outbound-test"
 	fence := claimOutboundWithdrawal(t, db, withdrawalID, owner)
@@ -98,14 +98,14 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 	}
 	if err := f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, serializer, signer_key_reference,
 			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
 			'solana-binary-v1', ?, 'local-signer-v1', ?, now())
-	`, intentID, f.withdrawalID, outboundDefaultProjectID, f.blockchainID,
+	`, intentID, f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence,
 		"0x"+strings.Repeat("0", 63)+string("0123456789abcdef"[intent.seed%16]),
 		[]byte{intent.seed, 0x03}, digest,
@@ -115,11 +115,11 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 
 	return f.db.Exec(`
 		INSERT INTO solana_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			recent_blockhash, last_valid_block_height, signed_at_block_height,
 			source_address, destination_address, amount_lamports, fee_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 2500000000, 5000)
-	`, intentID, f.withdrawalID, outboundDefaultProjectID, f.blockchainID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2500000000, 5000)
+	`, intentID, f.withdrawalID, f.blockchainID,
 		blockhash, intent.lastValid, intent.signedAtHeight,
 		solanaSource, solanaDestination).Error
 }

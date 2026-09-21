@@ -171,16 +171,16 @@ func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 
 	accountID := f.scalar(t, `
 		SELECT id::text FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, defaultProjectID, f.blockchainID, f.assetID)
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, f.blockchainID, f.assetID)
 	err := f.db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, withdrawal_id,
 			created_by, effective_at
-		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, ?, 'debit', 2.5::numeric, '2.5',
+		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 2.5::numeric, '2.5',
 			'principal', 'withdrawal_settlement', ?, 'settler-1', clock_timestamp())`,
-		accountID, defaultProjectID, f.blockchainID, f.assetID, f.withdrawalID).Error
+		accountID, f.blockchainID, f.assetID, f.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "must match one confirmed withdrawal")
 }
 
@@ -194,17 +194,17 @@ func TestTheDatabaseRefusesARentPostingOnAFailedWithdrawal(t *testing.T) {
 
 	accountID := f.scalar(t, `
 		SELECT id::text FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, defaultProjectID, f.blockchainID, f.nativeAssetID)
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, f.blockchainID, f.nativeAssetID)
 	err := f.db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, withdrawal_id,
 			created_by, effective_at
-		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, ?, 'debit', 0.00203928::numeric,
+		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 0.00203928::numeric,
 			'0.00203928', 'rent', 'withdrawal_settlement', ?, 'settler-1',
 			clock_timestamp())`,
-		accountID, defaultProjectID, f.blockchainID, f.nativeAssetID,
+		accountID, f.blockchainID, f.nativeAssetID,
 		f.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "rent settlement requires a confirmed successful withdrawal")
 }

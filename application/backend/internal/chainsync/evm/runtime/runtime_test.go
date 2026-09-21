@@ -1285,7 +1285,7 @@ func seedRuntimeDepositWallet(
 	}
 	addressCopy, typeCopy := address, "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: runtimeProjectID, BlockchainID: blockchainID,
+		ID: walletID, BlockchainID: blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
 		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,
@@ -1411,8 +1411,6 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 		t.Fatalf("poisoned wallet history status = %q, want a truthful terminal state", poisonedStatus)
 	}
 }
-
-var runtimeProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
 
 var (
 	_ evmruntime.Node             = (*fakeNode)(nil)

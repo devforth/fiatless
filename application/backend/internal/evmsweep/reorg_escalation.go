@@ -32,7 +32,6 @@ var (
 type staleReorgCase struct {
 	CaseID      uuid.UUID `gorm:"column:id"`
 	ExecutionID uuid.UUID `gorm:"column:evm_sweep_leg_execution_id"`
-	ProjectID   uuid.UUID `gorm:"column:project_id"`
 	Generation  int64     `gorm:"column:generation"`
 	TxHash      string    `gorm:"column:tx_hash"`
 }
@@ -59,7 +58,7 @@ func ParkStaleReorgCases(
 
 	var candidates []staleReorgCase
 	if err := db.WithContext(ctx).Raw(`
-		SELECT id, evm_sweep_leg_execution_id, project_id, generation, tx_hash
+		SELECT id, evm_sweep_leg_execution_id, generation, tx_hash
 		  FROM evm_sweep_canonical_reorg_cases
 		 WHERE status = 'open'
 		   AND blockchain_id IN ?
@@ -150,9 +149,8 @@ func appendStaleReorgEscalationEvent(
 		"case_id": candidate.CaseID.String(), "generation": candidate.Generation,
 		"tx_hash": candidate.TxHash, "reason_code": reappearanceTimedOutReason,
 	})
-	projectID := candidate.ProjectID
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &projectID, ActorType: models.AuditActorTypeWorker,
+		ID: uuid.New(), ActorType: models.AuditActorTypeWorker,
 		ActorID: workerID, Action: "sweep.canonical_reorg_timed_out",
 		TargetType: "evm_sweep_leg_execution", TargetID: candidate.ExecutionID.String(),
 		Metadata: datatypes.JSON(metadata), OccurredAt: now, CreatedAt: now,
@@ -173,8 +171,7 @@ func appendStaleReorgEscalationEvent(
 		return fmt.Errorf("encode stale EVM sweep reorg event: %w", err)
 	}
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &projectID,
-		DeduplicationKey: fmt.Sprintf(
+		ID: uuid.New(), DeduplicationKey: fmt.Sprintf(
 			"sweep-reorg:%s:sweep.reorg_operator_attention", candidate.CaseID),
 		EventType: "sweep.reorg_operator_attention", AggregateType: "evm_sweep_leg_execution",
 		AggregateID: candidate.ExecutionID.String(), SchemaVersion: 1,

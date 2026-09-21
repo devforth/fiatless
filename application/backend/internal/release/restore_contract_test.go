@@ -42,7 +42,7 @@ func TestRestoreEvidenceIsStableAndNonVacuous(t *testing.T) {
 	installSchemaMigrations(t, db)
 
 	baseline := captureRestoreEvidence(t, db)
-	seedProject(t, db, "restore-contract-fixture")
+	seedCoin(t, db, "restore-contract-fixture")
 
 	first := captureRestoreEvidence(t, db)
 	second := captureRestoreEvidence(t, db)
@@ -52,12 +52,12 @@ func TestRestoreEvidenceIsStableAndNonVacuous(t *testing.T) {
 			strings.Join(first, "\n"), strings.Join(second, "\n"))
 	}
 
-	projects := evidenceLine(t, first, "table projects ")
-	if projects == evidenceLine(t, baseline, "table projects ") {
-		t.Fatalf("evidence did not move when a row was added, so it cannot see one going missing either: %q", projects)
+	coins := evidenceLine(t, first, "table coins ")
+	if coins == evidenceLine(t, baseline, "table coins ") {
+		t.Fatalf("evidence did not move when a row was added, so it cannot see one going missing either: %q", coins)
 	}
-	if strings.Contains(projects, "digest=empty") {
-		t.Fatalf("evidence reports no content digest for a non-empty table: %q", projects)
+	if strings.Contains(coins, "digest=empty") {
+		t.Fatalf("evidence reports no content digest for a non-empty table: %q", coins)
 	}
 
 	wantVersion := highestMigrationVersion(t)
@@ -74,29 +74,29 @@ func TestRestoreEvidenceIsStableAndNonVacuous(t *testing.T) {
 func TestRestoreEvidenceDetectsALostRow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
-	seedProject(t, db, "restore-contract-fixture")
-	seedProject(t, db, "restore-contract-survivor")
+	seedCoin(t, db, "restore-contract-fixture")
+	seedCoin(t, db, "restore-contract-survivor")
 
 	before := captureRestoreEvidence(t, db)
 
-	if err := db.Exec(`DELETE FROM public.projects WHERE slug = 'restore-contract-fixture'`).Error; err != nil {
+	if err := db.Exec(`DELETE FROM public.coins WHERE code = 'restore-contract-fixture'`).Error; err != nil {
 		t.Fatalf("simulate a lossy restore: %v", err)
 	}
 	after := captureRestoreEvidence(t, db)
 
-	beforeProjects := evidenceLine(t, before, "table projects ")
-	afterProjects := evidenceLine(t, after, "table projects ")
-	if beforeProjects == afterProjects {
-		t.Fatalf("evidence did not change when a committed row disappeared: %q", afterProjects)
+	beforeCoins := evidenceLine(t, before, "table coins ")
+	afterCoins := evidenceLine(t, after, "table coins ")
+	if beforeCoins == afterCoins {
+		t.Fatalf("evidence did not change when a committed row disappeared: %q", afterCoins)
 	}
-	if got, want := reportedRows(t, afterProjects), reportedRows(t, beforeProjects)-1; got != want {
-		t.Fatalf("expected exactly one lost row to be reported (%d), got %d: %q", want, got, afterProjects)
+	if got, want := reportedRows(t, afterCoins), reportedRows(t, beforeCoins)-1; got != want {
+		t.Fatalf("expected exactly one lost row to be reported (%d), got %d: %q", want, got, afterCoins)
 	}
 
 	// Everything else must be untouched: an evidence set that changes wholesale
 	// on any edit tells an operator nothing about WHERE the restore lost data.
 	for i := range before {
-		if strings.HasPrefix(before[i], "table projects ") {
+		if strings.HasPrefix(before[i], "table coins ") {
 			continue
 		}
 		if before[i] != after[i] {
@@ -112,25 +112,25 @@ func TestRestoreEvidenceDetectsALostRow(t *testing.T) {
 func TestRestoreEvidenceDetectsAnEditedRow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
-	seedProject(t, db, "restore-contract-fixture")
+	seedCoin(t, db, "restore-contract-fixture")
 
 	before := captureRestoreEvidence(t, db)
 
 	if err := db.Exec(
-		`UPDATE public.projects SET name = 'silently different' WHERE slug = 'restore-contract-fixture'`,
+		`UPDATE public.coins SET name = 'silently different' WHERE code = 'restore-contract-fixture'`,
 	).Error; err != nil {
 		t.Fatalf("simulate a mid-write restore: %v", err)
 	}
 	after := captureRestoreEvidence(t, db)
 
-	beforeProjects := evidenceLine(t, before, "table projects ")
-	afterProjects := evidenceLine(t, after, "table projects ")
-	if reportedRows(t, beforeProjects) != reportedRows(t, afterProjects) {
+	beforeCoins := evidenceLine(t, before, "table coins ")
+	afterCoins := evidenceLine(t, after, "table coins ")
+	if reportedRows(t, beforeCoins) != reportedRows(t, afterCoins) {
 		t.Fatalf("the fixture changed the row count, so this test would pass on a count-only digest: %q -> %q",
-			beforeProjects, afterProjects)
+			beforeCoins, afterCoins)
 	}
-	if beforeProjects == afterProjects {
-		t.Fatalf("evidence did not change when committed content was altered under an unchanged row count: %q", afterProjects)
+	if beforeCoins == afterCoins {
+		t.Fatalf("evidence did not change when committed content was altered under an unchanged row count: %q", afterCoins)
 	}
 }
 
@@ -295,14 +295,17 @@ func installSchemaMigrations(t *testing.T, db *gorm.DB) {
 	}
 }
 
-func seedProject(t *testing.T, db *gorm.DB, slug string) {
+// seedCoin writes one row the restore assertions can name. Any table with a
+// stable key and a mutable field would do; coins is the one with no inbound
+// reference to arrange around.
+func seedCoin(t *testing.T, db *gorm.DB, code string) {
 	t.Helper()
 
 	if err := db.Exec(
-		`INSERT INTO public.projects (id, slug, name) VALUES (?, ?, ?)`,
-		uuid.NewString(), slug, "Restore contract "+slug,
+		`INSERT INTO public.coins (id, code, name, symbol) VALUES (?, ?, ?, ?)`,
+		uuid.NewString(), code, "Restore contract "+code, "RC",
 	).Error; err != nil {
-		t.Fatalf("seed project %s: %v", slug, err)
+		t.Fatalf("seed coin %s: %v", code, err)
 	}
 }
 

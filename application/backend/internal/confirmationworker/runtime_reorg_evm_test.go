@@ -301,14 +301,14 @@ func seedEVMWithdrawal(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUI
 	// differ so a reversal posted to the wrong role cannot pass unnoticed.
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5',
+		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5',
 			'address', ?, 'normal', 'queued', 10, now() - interval '1 minute',
 			'evm-reorg-test', now(), now())`,
-		withdrawalID, confirmationworker.DefaultProjectID, blockchainID, assetID,
+		withdrawalID, blockchainID, assetID,
 		evmLaneDestination)
 	return withdrawalID
 }

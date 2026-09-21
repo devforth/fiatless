@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/app"
 	"fiatless/internal/config"
@@ -25,15 +24,13 @@ func TestRouteTable(t *testing.T) {
 	allDigest := sha256.Sum256([]byte(allScopes))
 	readDigest := sha256.Sum256([]byte(readOnly))
 	keysJSON := fmt.Sprintf(`[
-		{"id":"all","project_id":"00000000-0000-0000-0000-000000000001","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage","admin:metrics","admin:chains","admin:sweep"]},
-		{"id":"ro","project_id":"00000000-0000-0000-0000-000000000001","sha256":%q,"scopes":["ledger:read"]}]`,
+		{"id":"all","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage","admin:metrics","admin:chains","admin:sweep"]},
+		{"id":"ro","sha256":%q,"scopes":["ledger:read"]}]`,
 		hex.EncodeToString(allDigest[:]), hex.EncodeToString(readDigest[:]))
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
 	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
-		KeyID: "test-v1", HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s", TTL: 15 * time.Minute,
-	}, config.WebhookConfig{}))
+	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
 	registerHealthRoutes(router, nil)
 
 	const requestID = "route-table"
@@ -67,6 +64,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/balances", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/transactions", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/transactions/" + id, status: 401, want: public401},
+		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/withdrawals", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/withdrawals/" + id, status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-endpoints", status: 401, want: public401},
@@ -117,6 +115,7 @@ func TestRouteTable(t *testing.T) {
 		// Wrong credential, then a right credential with the wrong scope.
 		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
 		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 
 		// Request decoding. The fixture handlers have no repositories, so a

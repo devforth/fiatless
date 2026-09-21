@@ -1,12 +1,9 @@
 package server
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
-
-	"gorm.io/gorm"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/applog"
@@ -16,12 +13,10 @@ import (
 
 const bearerChallenge = `Bearer realm="fiatless"`
 
-// authorizeAPI authenticates, rate limits and authorizes every registered
-// /api/v1 route; a route missing from the policy table fails closed. db is the
-// durable authority behind the bootstrap key set and holds the shared
-// rate-limit counters; nil degrades to bootstrap keys only, no revocation, no limiting.
-func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) http.Handler {
-	authority := apiauth.NewAuthority(verifier, db)
+// authorizeAPI authenticates and authorizes every registered
+// /api/v1 route; a route missing from the policy table fails closed. db holds
+// the shared rate-limit counters; nil degrades to no limiting.
+func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// r.Pattern is the registered "METHOD /path/{var}"; the policy
@@ -52,57 +47,13 @@ func authorizeAPI(verifier *apiauth.Verifier, db *gorm.DB) func(http.Handler) ht
 				respondUnauthorized(w, r, publicErrors)
 				return
 			}
-			principal, err := authority.Authenticate(r.Context(), secret)
-			if err != nil {
-				// The three credential refusals are one 401 to the caller and
-				// three distinct log lines to the operator. Anything else is the
-				// database failing to answer "is this revoked?", which is not a "no".
-				switch {
-				case errors.Is(err, apiauth.ErrCredentialUnknown):
-				case errors.Is(err, apiauth.ErrCredentialRevoked),
-					errors.Is(err, apiauth.ErrCredentialExpired):
-					applog.L().Warn("refused a durable API credential",
-						slog.String("request_id", reqctx.RequestID(r.Context())),
-						slog.Any("err", err),
-					)
-				default:
-					applog.L().Error("API credential could not be resolved",
-						slog.String("request_id", reqctx.RequestID(r.Context())),
-						slog.Any("err", err),
-					)
-					respondInternal(w, r, publicErrors)
-					return
-				}
+			// Every credential is a digest in the configured key set, compared
+			// in constant time. There is nothing to ask a database, so there is
+			// no infrastructure failure here that could be mistaken for a "no".
+			principal, ok := verifier.Authenticate(secret)
+			if !ok {
 				respondUnauthorized(w, r, publicErrors)
 				return
-			}
-
-			// Counted before authorization, so a credential cannot spend an
-			// unlimited number of requests being refused for scope. The limiter
-			// keys on the authenticated principal, so an unknown credential is
-			// refused above and never counted: this is not brute-force
-			// protection for credential guessing, which belongs at the ingress.
-			if db != nil {
-				verdict, err := consumeRateLimit(r.Context(), db, principal)
-				if err != nil {
-					applog.L().Error("API rate limit could not be consumed",
-						slog.String("request_id", reqctx.RequestID(r.Context())),
-						slog.String("key_id", principal.KeyID()),
-						slog.Any("err", err),
-					)
-					respondInternal(w, r, publicErrors)
-					return
-				}
-				verdict.apply(w.Header())
-				if !verdict.allowed {
-					if publicErrors {
-						respondPublicError(w, r, http.StatusTooManyRequests, "rate_limited",
-							"request rate limit exceeded; retry after the interval in Retry-After")
-					} else {
-						utils.RespondWithError(w, http.StatusTooManyRequests, "rate limited", reqctx.RequestID(r.Context()))
-					}
-					return
-				}
 			}
 
 			if !principal.HasAll(scopes...) {

@@ -36,7 +36,6 @@ var (
 // database ownership. String formatting omits the signed bytes.
 type ReconciliationLease struct {
 	CaseID                     uuid.UUID
-	ProjectID                  uuid.UUID
 	BlockchainID               uuid.UUID
 	WithdrawalID               uuid.UUID
 	SignedTransactionIntentID  uuid.UUID
@@ -74,7 +73,6 @@ func (lease ReconciliationLease) GoString() string { return lease.String() }
 
 type reconciliationEvidenceRow struct {
 	CaseID                     uuid.UUID  `gorm:"column:case_id"`
-	ProjectID                  uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID               uuid.UUID  `gorm:"column:blockchain_id"`
 	WithdrawalID               uuid.UUID  `gorm:"column:withdrawal_id"`
 	SignedTransactionIntentID  uuid.UUID  `gorm:"column:signed_transaction_intent_id"`
@@ -320,7 +318,6 @@ func selectReconciliationCandidate(
 			SELECT clock_timestamp() AS now
 		)
 		SELECT reconciliation.id AS case_id,
-		       reconciliation.project_id,
 		       reconciliation.blockchain_id,
 		       reconciliation.withdrawal_id,
 		       reconciliation.signed_transaction_intent_id,
@@ -348,7 +345,6 @@ func selectReconciliationCandidate(
 		   AND intent.blockchain_id = reconciliation.blockchain_id
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		  JOIN chain_sync_checkpoints AS checkpoint
@@ -388,7 +384,6 @@ func loadReconciliationEvidence(tx *gorm.DB, caseID uuid.UUID) (reconciliationEv
 	var row reconciliationEvidenceRow
 	result := tx.Raw(`
 		SELECT reconciliation.id AS case_id,
-		       reconciliation.project_id,
 		       reconciliation.blockchain_id,
 		       reconciliation.withdrawal_id,
 		       reconciliation.signed_transaction_intent_id,
@@ -428,7 +423,7 @@ func loadReconciliationEvidence(tx *gorm.DB, caseID uuid.UUID) (reconciliationEv
 }
 
 func validReconciliationEvidence(row reconciliationEvidenceRow) bool {
-	if row.CaseID == uuid.Nil || row.ProjectID == uuid.Nil || row.BlockchainID == uuid.Nil ||
+	if row.CaseID == uuid.Nil || row.BlockchainID == uuid.Nil ||
 		row.WithdrawalID == uuid.Nil || row.SignedTransactionIntentID == uuid.Nil ||
 		row.OriginalBroadcastAttemptID == nil || *row.OriginalBroadcastAttemptID == uuid.Nil ||
 		row.IntentProtocol != "evm" || row.WithdrawalFencingToken <= 0 ||
@@ -627,8 +622,7 @@ func reconciliationLease(
 	claimed claimedReconciliationRow,
 ) ReconciliationLease {
 	return ReconciliationLease{
-		CaseID: evidence.CaseID, ProjectID: evidence.ProjectID,
-		BlockchainID: evidence.BlockchainID, WithdrawalID: evidence.WithdrawalID,
+		CaseID: evidence.CaseID, BlockchainID: evidence.BlockchainID, WithdrawalID: evidence.WithdrawalID,
 		SignedTransactionIntentID:  evidence.SignedTransactionIntentID,
 		OriginalBroadcastAttemptID: *evidence.OriginalBroadcastAttemptID,
 		WithdrawalFencingToken:     evidence.WithdrawalFencingToken,

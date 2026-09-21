@@ -230,7 +230,6 @@ type sweepSettlementCandidate struct {
 	ExecutionID            uuid.UUID  `gorm:"column:execution_id"`
 	ItemID                 uuid.UUID  `gorm:"column:item_id"`
 	SessionID              uuid.UUID  `gorm:"column:session_id"`
-	ProjectID              uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID           uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID           uuid.UUID  `gorm:"column:chain_asset_id"`
 	NonceStateID           uuid.UUID  `gorm:"column:nonce_state_id"`
@@ -259,7 +258,7 @@ func findSweepSettlementCandidate(
 	result := tx.Raw(`
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
-		       execution.session_id, execution.project_id,
+		       execution.session_id,
 		       execution.blockchain_id, execution.chain_asset_id,
 		       allocation.nonce_state_id,
 		       allocation.id AS allocation_id,
@@ -317,7 +316,6 @@ func sweepSettlementLocator(
 		ExecutionID:  candidate.ExecutionID,
 		ItemID:       candidate.ItemID,
 		SessionID:    candidate.SessionID,
-		ProjectID:    candidate.ProjectID,
 		BlockchainID: candidate.BlockchainID,
 		ChainAssetID: candidate.ChainAssetID,
 		NonceStateID: candidate.NonceStateID,
@@ -350,18 +348,18 @@ func ensureSweepTransactionRole(
 ) error {
 	if err := tx.Exec(`
 		INSERT INTO project_chain_transaction_roles (
-			project_id, chain_transaction_id, blockchain_id, role, created_at
-		) VALUES (?, ?, ?, 'sweep', ?)
+			chain_transaction_id, blockchain_id, role, created_at
+		) VALUES (?, ?, 'sweep', ?)
 		ON CONFLICT DO NOTHING
-	`, candidate.ProjectID, candidate.TransactionID,
+	`, candidate.TransactionID,
 		candidate.BlockchainID, now).Error; err != nil {
 		return fmt.Errorf("grant EVM sweep transaction visibility: %w", err)
 	}
 	var present int64
 	if err := tx.Raw(`
 		SELECT count(*) FROM project_chain_transaction_roles
-		 WHERE project_id = ? AND chain_transaction_id = ? AND role = 'sweep'
-	`, candidate.ProjectID, candidate.TransactionID).Scan(&present).Error; err != nil {
+		 WHERE chain_transaction_id = ? AND role = 'sweep'
+	`, candidate.TransactionID).Scan(&present).Error; err != nil {
 		return fmt.Errorf("verify EVM sweep transaction visibility: %w", err)
 	}
 	if present != 1 {
@@ -400,11 +398,11 @@ func ensureSweepTransactionLink(
 	if err := tx.Exec(`
 		INSERT INTO evm_sweep_transaction_links (
 			id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
-			chain_transaction_id, project_id, blockchain_id, tx_hash,
+			chain_transaction_id, blockchain_id, tx_hash,
 			source_address, destination_address, linked_by, linked_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, uuid.New(), candidate.ExecutionID, candidate.IntentID,
-		candidate.TransactionID, candidate.ProjectID, candidate.BlockchainID,
+		candidate.TransactionID, candidate.BlockchainID,
 		candidate.TxHash, state.Execution.SourceAddress,
 		state.Execution.DestinationAddress, workerID, now, now).Error; err != nil {
 		return false, fmt.Errorf("link EVM sweep settlement transaction: %w", err)
@@ -435,14 +433,13 @@ func lockSweepFeePosting(
 		    ON event.id = effect.event_id
 		   AND event.blockchain_id = effect.blockchain_id
 		 WHERE event.chain_transaction_id = ?
-		   AND posting.project_id = ?
 		   AND posting.project_asset_account_id = ?
 		   AND posting.role = 'network_fee'
 		   AND posting.direction = 'debit'
 		 ORDER BY posting.created_at, posting.id
 		 LIMIT 1
 		 FOR UPDATE OF posting
-	`, candidate.TransactionID, candidate.ProjectID,
+	`, candidate.TransactionID,
 		state.Evidence.feeReservation.ProjectAssetAccountID).Scan(&posting)
 	if result.Error != nil {
 		return sweepFeePosting{}, fmt.Errorf("lock EVM sweep fee posting: %w", result.Error)
@@ -466,12 +463,12 @@ func recordSweepFeeSettlement(
 	result := tx.Exec(`
 		INSERT INTO evm_sweep_fee_settlements (
 			id, fee_reservation_id, evm_sweep_leg_execution_id,
-			project_asset_posting_id, project_id, blockchain_id, amount,
+			project_asset_posting_id, blockchain_id, amount,
 			settled_by, settled_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
 		ON CONFLICT (evm_sweep_leg_execution_id) DO NOTHING
 	`, uuid.New(), state.Evidence.feeReservation.ID, state.Execution.ExecutionID,
-		nullableUUID(posting.ID), state.Session.ProjectID, state.Session.BlockchainID,
+		nullableUUID(posting.ID), state.Session.BlockchainID,
 		posting.Amount, workerID, now, now)
 	if result.Error != nil {
 		if isSweepFeeCeilingViolation(result.Error) {
@@ -573,10 +570,10 @@ func markSweepItemSettled(
 	result := tx.Exec(`
 		UPDATE evm_sweep_items
 		   SET status = 'settled', updated_at = ?
-		 WHERE id = ? AND session_id = ? AND project_id = ?
+		 WHERE id = ? AND session_id = ?
 		   AND blockchain_id = ? AND status = 'reserved'
 	`, now, state.Item.ItemID, state.Session.SessionID,
-		state.Session.ProjectID, state.Session.BlockchainID)
+		state.Session.BlockchainID)
 	return requireOneRow(result, "settle EVM sweep item", ErrSweepSettlementConflict)
 }
 
@@ -604,10 +601,10 @@ func parkFailedSweepExecution(
 		       attention_reason_code = '`+sweepExecutionFailedReason+`',
 		       attention_requested_at = ?, updated_at = ?
 		 WHERE id = ? AND evm_sweep_item_id = ? AND session_id = ?
-		   AND project_id = ? AND blockchain_id = ?
+		   AND blockchain_id = ?
 		   AND status = 'broadcast'
 	`, now, now, state.Execution.ExecutionID, state.Item.ItemID,
-		state.Session.SessionID, state.Session.ProjectID,
+		state.Session.SessionID,
 		state.Session.BlockchainID)
 	return requireOneRow(
 		result, "park the failed EVM sweep leg execution", ErrSweepSettlementConflict,
@@ -642,10 +639,10 @@ func markSweepExecutionSettled(
 		UPDATE evm_sweep_leg_executions
 		   SET status = 'settled', updated_at = ?
 		 WHERE id = ? AND evm_sweep_item_id = ? AND session_id = ?
-		   AND project_id = ? AND blockchain_id = ?
+		   AND blockchain_id = ?
 		   AND status = 'broadcast'
 	`, now, state.Execution.ExecutionID, state.Item.ItemID,
-		state.Session.SessionID, state.Session.ProjectID,
+		state.Session.SessionID,
 		state.Session.BlockchainID)
 	return requireOneRow(
 		result, "settle EVM sweep leg execution", ErrSweepSettlementConflict,

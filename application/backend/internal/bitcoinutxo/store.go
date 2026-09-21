@@ -58,7 +58,6 @@ func NewStore(db *gorm.DB) (*Store, error) {
 // ReserveRequest funds one payment out of a network's available coins.
 type ReserveRequest struct {
 	BlockchainID uuid.UUID
-	ProjectID    uuid.UUID
 	Purpose      Purpose
 	// WithdrawalID is required for PurposeWithdrawal and must be nil otherwise.
 	WithdrawalID *uuid.UUID
@@ -82,7 +81,6 @@ type ReserveRequest struct {
 type Reservation struct {
 	ID             uuid.UUID
 	BlockchainID   uuid.UUID
-	ProjectID      uuid.UUID
 	WithdrawalID   *uuid.UUID
 	Purpose        Purpose
 	Status         string
@@ -136,7 +134,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 
 	err := func() error {
 		candidates, err := lockAvailableCoins(
-			tx, request.BlockchainID, request.SourceAddresses, nil, nil)
+			tx, request.BlockchainID, request.SourceAddresses, nil, false)
 		if err != nil {
 			return err
 		}
@@ -162,8 +160,8 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 
 		reservation = &Reservation{
 			ID: reservationID, BlockchainID: request.BlockchainID,
-			ProjectID: request.ProjectID, WithdrawalID: request.WithdrawalID,
-			Purpose: request.Purpose, Status: "active",
+			WithdrawalID: request.WithdrawalID,
+			Purpose:      request.Purpose, Status: "active",
 			Coins: selection.Coins, ReservedSat: selection.InputSat,
 			FeeSat: selection.FeeSat, ChangeSat: selection.ChangeSat,
 			TargetSat: request.TargetSat, FencingToken: fencingToken,
@@ -177,16 +175,16 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	return reservation, nil
 }
 
-// lockAvailableCoins locks the coins a reservation may draw on. depositWalletsOf,
-// when set, restricts the result to coins at an ACTIVE deposit wallet of that
-// project: a consolidation pays one treasury output credited to one project, so
-// another project's deposits, or coins at wallet_meta.main_wallet and
-// chain_signer_bindings.main_address (which produce no debit when the
-// consolidation materialises), must not be swept into it. The withdrawal path
-// passes nil: it spends the treasury, which is not a deposit wallet.
+// lockAvailableCoins locks the coins a reservation may draw on.
+// depositWalletsOnly restricts the result to coins at an ACTIVE deposit wallet:
+// a consolidation debits the wallet each coin came from, and coins at
+// wallet_meta.main_wallet or chain_signer_bindings.main_address produce no
+// debit when it materialises, so sweeping them in would credit the treasury
+// twice. The withdrawal path passes false: it spends the treasury, which is
+// not a deposit wallet.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
-	depositWalletsOf *uuid.UUID,
+	depositWalletsOnly bool,
 ) ([]Candidate, error) {
 	var rows []struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -215,7 +213,7 @@ func lockAvailableCoins(
 		   AND creator.state <> 'reverted'
 		 WHERE coin.blockchain_id = ? AND coin.status = 'available'`
 	arguments := []any{blockchainID}
-	if depositWalletsOf != nil {
+	if depositWalletsOnly {
 		// EXISTS rather than an IN list: a deployment has as many deposit
 		// wallets as it has ever handed out.
 		query += `
@@ -227,9 +225,7 @@ func lockAvailableCoins(
 		          AND deposit.blockchain_id = coin.blockchain_id
 		          AND deposit.status = 'active'
 		        WHERE wallet.address = coin.address
-		          AND deposit.project_id = ?
 		   )`
-		arguments = append(arguments, *depositWalletsOf)
 	}
 	if len(sourceAddresses) > 0 {
 		query += ` AND coin.address IN ?`
@@ -271,16 +267,16 @@ func insertReservation(
 	// window against the database clock.
 	err := tx.Raw(`
 		INSERT INTO bitcoin_utxo_reservations (
-			id, blockchain_id, project_id, withdrawal_id, purpose, status,
+			id, blockchain_id, withdrawal_id, purpose, status,
 			lease_owner, lease_acquired_at, lease_expires_at, lease_fencing_token,
 			reserved_amount_sat, input_count, created_by, created_at, updated_at)
 		VALUES (
-			?, ?, ?, ?, ?, 'active',
+			?, ?, ?, ?, 'active',
 			?, clock_timestamp(), clock_timestamp() + make_interval(secs => ?), 1,
 			?, ?, ?, clock_timestamp(), clock_timestamp())
 		RETURNING lease_expires_at, lease_fencing_token
 	`,
-		reservationID, request.BlockchainID, request.ProjectID, request.WithdrawalID,
+		reservationID, request.BlockchainID, request.WithdrawalID,
 		string(request.Purpose), request.Owner, request.LeaseDuration.Seconds(),
 		selection.InputSat, len(selection.Coins), request.Owner,
 	).Scan(&result).Error
@@ -528,7 +524,6 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 	var row struct {
 		ID             uuid.UUID  `gorm:"column:id"`
 		BlockchainID   uuid.UUID  `gorm:"column:blockchain_id"`
-		ProjectID      uuid.UUID  `gorm:"column:project_id"`
 		WithdrawalID   *uuid.UUID `gorm:"column:withdrawal_id"`
 		Purpose        string     `gorm:"column:purpose"`
 		Status         string     `gorm:"column:status"`
@@ -538,7 +533,7 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 		LeaseExpiresAt *time.Time `gorm:"column:lease_expires_at"`
 	}
 	result := tx.Raw(`
-		SELECT id, blockchain_id, project_id, withdrawal_id, purpose, status,
+		SELECT id, blockchain_id, withdrawal_id, purpose, status,
 		       reserved_amount_sat, lease_fencing_token,
 		       COALESCE(lease_owner, '') AS lease_owner, lease_expires_at
 		  FROM bitcoin_utxo_reservations
@@ -575,8 +570,7 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 		})
 	}
 	reservation := &Reservation{
-		ID: row.ID, BlockchainID: row.BlockchainID, ProjectID: row.ProjectID,
-		WithdrawalID: row.WithdrawalID, Purpose: Purpose(row.Purpose),
+		ID: row.ID, BlockchainID: row.BlockchainID, WithdrawalID: row.WithdrawalID, Purpose: Purpose(row.Purpose),
 		Status: row.Status, Coins: coins, ReservedSat: row.ReservedSat,
 		FencingToken: row.FencingToken, LeaseOwner: row.LeaseOwner,
 	}
@@ -587,8 +581,8 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 }
 
 func validateReserveRequest(request ReserveRequest) error {
-	if request.BlockchainID == uuid.Nil || request.ProjectID == uuid.Nil {
-		return errors.New("bitcoin reservation requires a blockchain and a project")
+	if request.BlockchainID == uuid.Nil {
+		return errors.New("bitcoin reservation requires a blockchain")
 	}
 	switch request.Purpose {
 	case PurposeWithdrawal:
@@ -659,13 +653,12 @@ func ActiveForWithdrawalTx(
 	}
 	var row struct {
 		ID           uuid.UUID `gorm:"column:id"`
-		ProjectID    uuid.UUID `gorm:"column:project_id"`
 		ReservedSat  int64     `gorm:"column:reserved_amount_sat"`
 		FencingToken int64     `gorm:"column:lease_fencing_token"`
 		LeaseOwner   string    `gorm:"column:lease_owner"`
 	}
 	result := tx.Raw(`
-		SELECT id, project_id, reserved_amount_sat, lease_fencing_token,
+		SELECT id, reserved_amount_sat, lease_fencing_token,
 		       COALESCE(lease_owner, '') AS lease_owner
 		  FROM bitcoin_utxo_reservations
 		 WHERE blockchain_id = ? AND withdrawal_id = ? AND status = 'active'
@@ -682,8 +675,7 @@ func ActiveForWithdrawalTx(
 		return nil, err
 	}
 	return &Reservation{
-		ID: row.ID, BlockchainID: blockchainID, ProjectID: row.ProjectID,
-		WithdrawalID: &withdrawalID, Purpose: PurposeWithdrawal, Status: "active",
+		ID: row.ID, BlockchainID: blockchainID, WithdrawalID: &withdrawalID, Purpose: PurposeWithdrawal, Status: "active",
 		Coins: coins, ReservedSat: row.ReservedSat,
 		FencingToken: row.FencingToken, LeaseOwner: row.LeaseOwner,
 	}, nil
@@ -719,7 +711,6 @@ func loadReservedCoins(tx *gorm.DB, reservationID uuid.UUID) ([]Candidate, error
 // ConsolidationRequest gathers deposit-address coins into the treasury.
 type ConsolidationRequest struct {
 	BlockchainID uuid.UUID
-	ProjectID    uuid.UUID
 
 	// TreasuryScript pays the output; TreasuryAddress excludes the treasury's
 	// own coins from selection.
@@ -744,8 +735,8 @@ func ReserveConsolidationTx(
 	if tx == nil {
 		return nil, errors.New("bitcoin consolidation requires a transaction")
 	}
-	if request.BlockchainID == uuid.Nil || request.ProjectID == uuid.Nil {
-		return nil, errors.New("bitcoin consolidation requires a blockchain and a project")
+	if request.BlockchainID == uuid.Nil {
+		return nil, errors.New("bitcoin consolidation requires a blockchain")
 	}
 	if len(request.TreasuryScript) == 0 || strings.TrimSpace(request.TreasuryAddress) == "" {
 		return nil, errors.New("bitcoin consolidation requires a treasury script and address")
@@ -758,8 +749,7 @@ func ReserveConsolidationTx(
 	}
 
 	candidates, err := lockAvailableCoins(
-		tx, request.BlockchainID, nil, []string{request.TreasuryAddress},
-		&request.ProjectID)
+		tx, request.BlockchainID, nil, []string{request.TreasuryAddress}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -777,8 +767,7 @@ func ReserveConsolidationTx(
 
 	reservationID := uuid.New()
 	reserve := ReserveRequest{
-		BlockchainID: request.BlockchainID, ProjectID: request.ProjectID,
-		Purpose: PurposeConsolidation, Owner: request.Owner,
+		BlockchainID: request.BlockchainID, Purpose: PurposeConsolidation, Owner: request.Owner,
 		LeaseDuration: request.LeaseDuration,
 	}
 	leaseExpiresAt, fencingToken, err := insertReservation(
@@ -791,7 +780,7 @@ func ReserveConsolidationTx(
 	}
 	return &Reservation{
 		ID: reservationID, BlockchainID: request.BlockchainID,
-		ProjectID: request.ProjectID, Purpose: PurposeConsolidation, Status: "active",
+		Purpose: PurposeConsolidation, Status: "active",
 		Coins: selection.Coins, ReservedSat: selection.InputSat,
 		FeeSat: selection.FeeSat, ChangeSat: 0,
 		// The treasury output is the target: the inputs less the fee.

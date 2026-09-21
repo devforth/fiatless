@@ -35,7 +35,6 @@ const (
 type OutboundCanonicalReorgCase struct {
 	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WithdrawalID              uuid.UUID `gorm:"type:uuid"`
-	ProjectID                 uuid.UUID `gorm:"type:uuid"`
 	BlockchainID              uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID              uuid.UUID `gorm:"type:uuid"`
 	ChainTransactionID        uuid.UUID `gorm:"type:uuid"`
@@ -66,7 +65,6 @@ func (OutboundCanonicalReorgCase) TableName() string {
 type OutboundCanonicalReorgAccountFence struct {
 	CaseID                uuid.UUID                            `gorm:"type:uuid;primaryKey"`
 	ProjectAssetAccountID uuid.UUID                            `gorm:"type:uuid;primaryKey"`
-	ProjectID             uuid.UUID                            `gorm:"type:uuid"`
 	BlockchainID          uuid.UUID                            `gorm:"type:uuid"`
 	ChainAssetID          uuid.UUID                            `gorm:"type:uuid"`
 	Purpose               OutboundCanonicalReorgAccountPurpose `gorm:"primaryKey"`

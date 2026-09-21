@@ -21,10 +21,10 @@ import (
 const lateLinkStream = "live:tron:canonical:v1"
 
 // lateLinkFixture is a CONFIRMED transaction carrying two effects: one credit
-// to a project's deposit wallet, and one debit at an address nobody controls.
-// The project visibility link — the last join every ownership branch needs —
-// is deliberately absent, which is the state a linking lane leaves behind when
-// it is down for the window in which the transaction confirms.
+// to a deposit wallet, and one debit at an address nobody controls. The
+// visibility link — the last join every ownership branch needs — is
+// deliberately absent, which is the state a linking lane leaves behind when it
+// is down for the window in which the transaction confirms.
 type lateLinkFixture struct {
 	db             *gorm.DB
 	blockchainID   uuid.UUID
@@ -114,12 +114,12 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	// directly, so no path — retry, replica or future caller — can invent one.
 	err = fixture.db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, chain_effect_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 12.5::numeric, '12.5', 'chain_effect',
+		) VALUES (?, ?, ?, ?, 'credit', 12.5::numeric, '12.5', 'chain_effect',
 			'chain_effect', ?, 'late-link-test', now(), now())`,
-		uuid.New(), posted[0].AccountID, defaultProjectID, fixture.blockchainID,
+		uuid.New(), posted[0].AccountID, fixture.blockchainID,
 		fixture.assetID, fixture.ownedEffectID).Error
 	if err == nil || !strings.Contains(err.Error(), "uq_project_asset_postings_effect") {
 		t.Fatalf("duplicate effect posting = %v, want uq_project_asset_postings_effect", err)
@@ -203,9 +203,9 @@ func linkTransactionToProject(t *testing.T, fixture lateLinkFixture) {
 	t.Helper()
 	mustExec(t, fixture.db, `
 		INSERT INTO project_chain_transaction_roles (
-			project_id, chain_transaction_id, blockchain_id, role, created_at
-		) VALUES (?, ?, ?, 'deposit', now())`,
-		defaultProjectID, fixture.transactionID, fixture.blockchainID)
+			chain_transaction_id, blockchain_id, role, created_at
+		) VALUES (?, ?, 'deposit', now())`,
+		fixture.transactionID, fixture.blockchainID)
 }
 
 func chainEffectPostings(t *testing.T, fixture lateLinkFixture) int {
@@ -281,15 +281,15 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		walletID, depositAddress, metaID, "m/44'/195'/0'/0/1")
 	mustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
+			id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
 			history_sync_status, history_sync_completed_at, max_attempts,
 			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?,
+		) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?,
 			'active', 'completed', now() - interval '2 minutes', 10, NULL,
 			'late-link-test', now() - interval '2 minutes',
 			now() - interval '3 minutes', now() - interval '2 minutes')`,
-		uuid.New(), defaultProjectID, blockchainID, walletID,
+		uuid.New(), blockchainID, walletID,
 		"late-link-"+suffix, depositAddress)
 
 	var policyID uuid.UUID
@@ -363,13 +363,13 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	}
 }
 
-// TestALateLinkedProjectIsAlsoNotified. The credit alone is not the whole
-// obligation: the confirmation event was emitted when the transaction
-// confirmed, for whoever was visible THEN, so a project whose ownership link
-// arrived afterwards got the money in its ledger and no notification that
-// anything happened. Re-emitting is safe because the outbox deduplicates per
-// transaction, status, scope and project.
-func TestALateLinkedProjectIsAlsoNotified(t *testing.T) {
+// TestALateLinkedTransactionIsAlsoNotified. The credit alone is not the whole
+// obligation: the confirmation event is emitted when the transaction confirms,
+// and only for a transaction that is visible THEN, so a transaction whose
+// ownership link arrived afterwards got the money into the ledger and no
+// notification that anything happened. Re-emitting is safe because the outbox
+// deduplicates per transaction, status and scope.
+func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-link-notify-test")
 	if err != nil {
@@ -391,7 +391,7 @@ func TestALateLinkedProjectIsAlsoNotified(t *testing.T) {
 		t.Fatal(err)
 	}
 	if events != 1 {
-		t.Fatalf("the late-linked project has %d confirmation events, want exactly 1", events)
+		t.Fatalf("the late-linked transaction has %d confirmation events, want exactly 1", events)
 	}
 
 	// Running again must not emit a second one.
@@ -410,8 +410,8 @@ func TestALateLinkedProjectIsAlsoNotified(t *testing.T) {
 // TestTheConfirmationEventCarriesWhatMoved. A merchant that receives
 // transaction.confirmed and still has to call back to learn the amount is
 // making exactly the round trip the event exists to remove. The amounts are
-// scoped to the receiving project, because two projects can own different
-// effects of one transaction and neither may see the other's.
+// scoped to the effects this install owns: the counterparty leg of the same
+// transaction moved money that was never ours, and must not appear.
 func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "confirmed-payload-test")

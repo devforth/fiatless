@@ -23,8 +23,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var defaultExternalProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 const externalBitcoinSignetP2WPKH = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 
 type externalAssetFixture struct {
@@ -233,14 +231,14 @@ func externalClaim(label string) repositories.IdempotencyClaim {
 func seedBalanceWallet(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, networkID uuid.UUID,
+	networkID uuid.UUID,
 	assetIDs ...uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	walletID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: projectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID: "balance-" + walletID.String(), RequestedAddressType: "evm_hex",
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "external-balance-test",
@@ -271,7 +269,7 @@ func debitOutboundAdjustment(
 	auditID := createOutboundAudit(t, db, "outbound.balance.debit")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: account.ProjectID, BlockchainID: account.BlockchainID,
+		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionDebit,
 		Amount:       exact, RawAmount: exact.String(),
@@ -362,8 +360,8 @@ func consumeBalanceReservation(
 		t.Fatalf("create consumed-reservation transaction: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
-		ProjectID: defaultExternalProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.BlockchainID, Source: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create consumed-reservation project visibility: %v", err)
@@ -420,7 +418,7 @@ func consumeBalanceReservation(
 
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: account.ProjectID, BlockchainID: account.BlockchainID,
+		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionDebit,
 		Amount:       exact, RawAmount: exact.String(),
@@ -445,7 +443,7 @@ func consumeBalanceReservation(
 
 func externalPtr[T any](value T) *T { return &value }
 
-func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T) {
+func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -462,7 +460,7 @@ func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			response, err := store.CreateQueuedDepositWallet(context.Background(), defaultExternalProjectID, claim, params)
+			response, err := store.CreateQueuedDepositWallet(context.Background(), claim, params)
 			responses <- response
 			errs <- err
 		}()
@@ -520,7 +518,7 @@ func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T
 		}
 	}
 
-	wallet, err := store.GetDepositWallet(context.Background(), defaultExternalProjectID, resourceID)
+	wallet, err := store.GetDepositWallet(context.Background(), resourceID)
 	if err != nil {
 		t.Fatalf("get queued wallet: %v", err)
 	}
@@ -528,26 +526,15 @@ func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T
 		t.Fatalf("queued wallet = %#v", wallet)
 	}
 	transactions, err := store.ListTransactions(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		repositories.TransactionListQuery{WalletID: &resourceID, Limit: 10},
 	)
 	if err != nil || len(transactions) != 0 {
 		t.Fatalf("queued wallet transaction page = %#v, %v", transactions, err)
 	}
-	otherProject := seedDurableProject(t, db, "external-wallet-isolation")
-	if _, err := store.GetDepositWallet(context.Background(), otherProject.ID, resourceID); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project wallet error = %v", err)
-	}
-	if _, err := store.ListTransactions(
-		context.Background(), otherProject.ID,
-		repositories.TransactionListQuery{WalletID: &resourceID, Limit: 10},
-	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project wallet transaction filter error = %v", err)
-	}
-
 	conflicting := claim
 	conflicting.RequestHash = sha256.Sum256([]byte("different wallet payload"))
-	if _, err := store.CreateQueuedDepositWallet(context.Background(), defaultExternalProjectID, conflicting, params); !errors.Is(err, repositories.ErrIdempotencyConflict) {
+	if _, err := store.CreateQueuedDepositWallet(context.Background(), conflicting, params); !errors.Is(err, repositories.ErrIdempotencyConflict) {
 		t.Fatalf("different idempotency payload error = %v", err)
 	}
 
@@ -555,7 +542,7 @@ func TestExternalAPIWalletIdempotencyConcurrencyAndProjectIsolation(t *testing.T
 	wrongAddress := params
 	wrongAddress.ExternalID = "wrong-address-family"
 	wrongAddress.AddressType = "tron_base58check"
-	if _, err := store.CreateQueuedDepositWallet(context.Background(), defaultExternalProjectID, wrongAddressClaim, wrongAddress); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
+	if _, err := store.CreateQueuedDepositWallet(context.Background(), wrongAddressClaim, wrongAddress); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("cross-family address type error = %v", err)
 	}
 }
@@ -571,7 +558,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
 	seedBalanceWallet(
-		t, db, defaultExternalProjectID, fixture.BlockchainID,
+		t, db, fixture.BlockchainID,
 		fixture.NativeAssetID, fixture.TokenAssetID,
 	)
 
@@ -614,7 +601,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	consumeBalanceReservation(t, db, fixture, tokenAccount, "4")
 
 	records, err := store.GetProjectBalances(
-		context.Background(), defaultExternalProjectID, fixture.BlockchainID,
+		context.Background(), fixture.BlockchainID,
 	)
 	if err != nil {
 		t.Fatalf("read exact project balances: %v", err)
@@ -647,7 +634,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	// not with another network's numbers.
 	otherNetwork := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	emptyRecords, err := store.GetProjectBalances(
-		context.Background(), defaultExternalProjectID, otherNetwork.NetworkID,
+		context.Background(), otherNetwork.NetworkID,
 	)
 	if err != nil || len(emptyRecords) != 0 {
 		t.Fatalf("unused network balances = %#v, err=%v", emptyRecords, err)
@@ -656,22 +643,9 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	// An unknown network is a 404, so a typo cannot silently read as "you hold
 	// nothing here".
 	if _, err := store.GetProjectBalances(
-		context.Background(), defaultExternalProjectID, uuid.New(),
+		context.Background(), uuid.New(),
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("unknown network balance error = %v", err)
-	}
-
-	otherProject := seedDurableProject(t, db, "external-balance-isolation")
-	otherRecords, err := store.GetProjectBalances(
-		context.Background(), otherProject.ID, fixture.BlockchainID,
-	)
-	if err != nil {
-		t.Fatalf("read other project balances: %v", err)
-	}
-	for _, record := range otherRecords {
-		if record.Confirmed.String() != "0" || record.Held.String() != "0" {
-			t.Fatalf("another project observed this project's custody: %#v", record)
-		}
 	}
 }
 
@@ -682,7 +656,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	amount := testutil.MustParseExactAmount("1.23000000")
 	claim := externalClaim("withdrawal-" + uuid.NewString())
 
-	response, err := store.CreateQueuedWithdrawal(context.Background(), defaultExternalProjectID, claim, repositories.CreateWithdrawalParams{
+	response, err := store.CreateQueuedWithdrawal(context.Background(), claim, repositories.CreateWithdrawalParams{
 		AssetID: fixture.AssetID, Amount: amount,
 		DestinationAddress: strings.ToUpper(externalBitcoinSignetP2WPKH), DestinationType: "address",
 		FeePolicy: "normal", RequestedBy: "bootstrap-key",
@@ -704,7 +678,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 		t.Fatalf("withdrawal body = %#v", body)
 	}
 
-	withdrawal, err := store.GetWithdrawal(context.Background(), defaultExternalProjectID, response.ResourceID)
+	withdrawal, err := store.GetWithdrawal(context.Background(), response.ResourceID)
 	if err != nil {
 		t.Fatalf("get withdrawal: %v", err)
 	}
@@ -712,13 +686,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 		withdrawal.DestinationAddress != externalBitcoinSignetP2WPKH || withdrawal.Transaction != nil {
 		t.Fatalf("stored withdrawal = %#v", withdrawal)
 	}
-	otherProject := seedDurableProject(t, db, "external-withdrawal-isolation")
-	if _, err := store.GetWithdrawal(context.Background(), otherProject.ID, response.ResourceID); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project withdrawal error = %v", err)
-	}
-
 	precisionClaim := externalClaim("withdrawal-precision-" + uuid.NewString())
-	if _, err := store.CreateQueuedWithdrawal(context.Background(), defaultExternalProjectID, precisionClaim, repositories.CreateWithdrawalParams{
+	if _, err := store.CreateQueuedWithdrawal(context.Background(), precisionClaim, repositories.CreateWithdrawalParams{
 		AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
 		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
 		FeePolicy: "normal", RequestedBy: "bootstrap-key",
@@ -744,7 +713,6 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(),
-		defaultExternalProjectID,
 		externalClaim("invalid-destination-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -781,7 +749,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	retryable := true
 
 	failedWallet := models.DepositWallet{
-		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
+		ID: uuid.New(), BlockchainID: fixture.NetworkID,
 		ExternalID: "safe-failure-wallet", RequestedAddressType: "p2tr",
 		Status: models.DepositWalletStatusFailed, HistorySyncStatus: models.DepositHistorySyncStatusFailed,
 		HistorySyncFailureCode: &historyCode, HistorySyncFailureMessage: &historyMessage,
@@ -793,7 +761,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	if err := db.Omit(clause.Associations).Create(&failedWallet).Error; err != nil {
 		t.Fatalf("create failed wallet: %v", err)
 	}
-	wallet, err := store.GetDepositWallet(context.Background(), defaultExternalProjectID, failedWallet.ID)
+	wallet, err := store.GetDepositWallet(context.Background(), failedWallet.ID)
 	if err != nil {
 		t.Fatalf("get failed wallet: %v", err)
 	}
@@ -805,7 +773,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	}
 
 	failedWithdrawal := models.Withdrawal{
-		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
+		ID: uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
@@ -817,7 +785,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	if err := db.Omit(clause.Associations).Create(&failedWithdrawal).Error; err != nil {
 		t.Fatalf("create failed withdrawal: %v", err)
 	}
-	withdrawal, err := store.GetWithdrawal(context.Background(), defaultExternalProjectID, failedWithdrawal.ID)
+	withdrawal, err := store.GetWithdrawal(context.Background(), failedWithdrawal.ID)
 	if err != nil {
 		t.Fatalf("get failed withdrawal: %v", err)
 	}
@@ -833,7 +801,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	queuedWallet := models.DepositWallet{
-		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
+		ID: uuid.New(), BlockchainID: fixture.NetworkID,
 		ExternalID: "guard-wallet", RequestedAddressType: "p2tr",
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "guard-test", CreatedAt: now, UpdatedAt: now,
@@ -897,7 +865,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 		t.Fatal("deposit asset from another blockchain unexpectedly attached")
 	}
 	invalidWithdrawalLease := models.Withdrawal{
-		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
+		ID: uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
@@ -918,15 +886,15 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 		t.Fatalf("create guard chain transaction: %v", err)
 	}
 	visibility := models.ProjectChainTransaction{
-		ProjectID: defaultExternalProjectID, ChainTransactionID: chainTransaction.ID,
-		BlockchainID: fixture.NetworkID, Source: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: chainTransaction.ID,
+		BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceWithdrawal,
 	}
 	if err := db.Omit(clause.Associations).Create(&visibility).Error; err != nil {
 		t.Fatalf("create guard visibility: %v", err)
 	}
 	broadcastAt := now
 	valid := models.Withdrawal{
-		ID: uuid.New(), ProjectID: defaultExternalProjectID, BlockchainID: fixture.NetworkID,
+		ID: uuid.New(), BlockchainID: fixture.NetworkID,
 		ChainAssetID: fixture.AssetID, AllowlistRevision: 1, Source: "treasury",
 		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
@@ -944,14 +912,6 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	wrongHash.TxHash = durablePtr("different-chain-hash")
 	if err := db.Omit(clause.Associations).Create(&wrongHash).Error; err == nil {
 		t.Fatal("withdrawal linked to a different transaction hash unexpectedly succeeded")
-	}
-
-	otherProject := seedDurableProject(t, db, "external-link-isolation")
-	crossProject := valid
-	crossProject.ID = uuid.New()
-	crossProject.ProjectID = otherProject.ID
-	if err := db.Omit(clause.Associations).Create(&crossProject).Error; err == nil {
-		t.Fatal("withdrawal linked to another project's transaction unexpectedly succeeded")
 	}
 }
 
@@ -975,22 +935,22 @@ func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
 			t.Fatalf("create paged transaction: %v", err)
 		}
 		if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
-			ProjectID: defaultExternalProjectID, ChainTransactionID: id,
-			BlockchainID: fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
+			ChainTransactionID: id,
+			BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
 			CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("create paged visibility: %v", err)
 		}
 	}
 
-	first, err := store.ListTransactions(context.Background(), defaultExternalProjectID, repositories.TransactionListQuery{Limit: 2})
+	first, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{Limit: 2})
 	if err != nil {
 		t.Fatalf("list first transaction page: %v", err)
 	}
 	if len(first) != 2 || first[0].ID.String() < first[1].ID.String() {
 		t.Fatalf("first transaction page order = %#v", first)
 	}
-	second, err := store.ListTransactions(context.Background(), defaultExternalProjectID, repositories.TransactionListQuery{
+	second, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
 		Cursor: &repositories.PageCursor{CreatedAt: first[1].CreatedAt, ID: first[1].ID}, Limit: 2,
 	})
 	if err != nil {
@@ -999,18 +959,13 @@ func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
 	if len(second) != 1 || second[0].ID == first[0].ID || second[0].ID == first[1].ID {
 		t.Fatalf("second transaction page = %#v", second)
 	}
-	transaction, err := store.GetTransaction(context.Background(), defaultExternalProjectID, first[0].ID)
+	transaction, err := store.GetTransaction(context.Background(), first[0].ID)
 	if err != nil || transaction.RequiredConfirmationCount == nil || *transaction.RequiredConfirmationCount != 19 {
 		t.Fatalf("get persisted confirmation snapshot = %#v, %v", transaction, err)
 	}
-
-	otherProject := seedDurableProject(t, db, "external-transaction-isolation")
-	if _, err := store.GetTransaction(context.Background(), otherProject.ID, first[0].ID); !errors.Is(err, repositories.ErrExternalAPINotFound) {
-		t.Fatalf("cross-project transaction error = %v", err)
-	}
 }
 
-func TestExternalAPITransactionRolesAreAdditiveProjectScopedAndDuplicateFree(t *testing.T) {
+func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "evm-roles", durablePtr(18), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
@@ -1023,29 +978,20 @@ func TestExternalAPITransactionRolesAreAdditiveProjectScopedAndDuplicateFree(t *
 		t.Fatalf("create multi-role transaction: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
-		ProjectID: defaultExternalProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.NetworkID, Source: models.ProjectTransactionSourceDeposit,
 		CreatedAt: transaction.CreatedAt,
 	}).Error; err != nil {
 		t.Fatalf("create compatibility deposit visibility: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ProjectID: defaultExternalProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.NetworkID, Role: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceWithdrawal,
 		CreatedAt: transaction.CreatedAt,
 	}).Error; err != nil {
 		t.Fatalf("add withdrawal role: %v", err)
 	}
-	otherProject := seedDurableProject(t, db, "external-role-isolation")
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ProjectID: otherProject.ID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.NetworkID, Role: models.ProjectTransactionSourceManual,
-		CreatedAt: transaction.CreatedAt,
-	}).Error; err != nil {
-		t.Fatalf("add other-project role: %v", err)
-	}
-
-	records, err := store.ListTransactions(context.Background(), defaultExternalProjectID, repositories.TransactionListQuery{Limit: 10})
+	records, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("list multi-role transaction: %v", err)
 	}
@@ -1059,7 +1005,7 @@ func TestExternalAPITransactionRolesAreAdditiveProjectScopedAndDuplicateFree(t *
 	if !reflect.DeepEqual(records[0].Sources, wantSources) {
 		t.Fatalf("transaction sources = %#v, want %#v", records[0].Sources, wantSources)
 	}
-	loaded, err := store.GetTransaction(context.Background(), defaultExternalProjectID, transaction.ID)
+	loaded, err := store.GetTransaction(context.Background(), transaction.ID)
 	if err != nil {
 		t.Fatalf("get multi-role transaction: %v", err)
 	}
@@ -1068,18 +1014,18 @@ func TestExternalAPITransactionRolesAreAdditiveProjectScopedAndDuplicateFree(t *
 	}
 
 	for _, source := range []string{"deposit", "withdrawal"} {
-		filtered, filterErr := store.ListTransactions(context.Background(), defaultExternalProjectID, repositories.TransactionListQuery{
+		filtered, filterErr := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
 			Source: source, Limit: 10,
 		})
 		if filterErr != nil || len(filtered) != 1 || filtered[0].ID != transaction.ID {
 			t.Fatalf("filter %q = %#v, %v", source, filtered, filterErr)
 		}
 	}
-	manual, err := store.ListTransactions(context.Background(), defaultExternalProjectID, repositories.TransactionListQuery{
+	manual, err := store.ListTransactions(context.Background(), repositories.TransactionListQuery{
 		Source: "manual", Limit: 10,
 	})
 	if err != nil || len(manual) != 0 {
-		t.Fatalf("other-project manual role leaked = %#v, %v", manual, err)
+		t.Fatalf("unheld role filter returned rows = %#v, %v", manual, err)
 	}
 }
 
@@ -1089,7 +1035,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	disabled := seedExternalAssetFixture(t, db, "tron", durablePtr(6), ledger.AmountModelAtomicInteger)
 	allEnabledStore := newExternalStore(t, db, enabled.NetworkID, disabled.NetworkID)
 	existingDisabled, err := allEnabledStore.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("pre-disable-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "existing-disabled-wallet",
@@ -1105,12 +1051,12 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct empty fail-closed external API store: %v", err)
 	}
-	emptyNetworks, err := emptyStore.ListNetworks(context.Background(), defaultExternalProjectID, repositories.NetworkListQuery{Limit: 10})
+	emptyNetworks, err := emptyStore.ListNetworks(context.Background(), repositories.NetworkListQuery{Limit: 10})
 	if err != nil || len(emptyNetworks) != 0 {
 		t.Fatalf("empty runtime network catalog = %#v, %v", emptyNetworks, err)
 	}
 	if _, err := emptyStore.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("empty-runtime-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "empty-runtime-wallet",
@@ -1119,14 +1065,14 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("empty runtime wallet command error = %v", err)
 	}
-	networks, err := store.ListNetworks(context.Background(), defaultExternalProjectID, repositories.NetworkListQuery{Limit: 10})
+	networks, err := store.ListNetworks(context.Background(), repositories.NetworkListQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("list enabled networks: %v", err)
 	}
 	if len(networks) != 1 || networks[0].ID != enabled.NetworkID {
 		t.Fatalf("enabled network catalog = %#v", networks)
 	}
-	assets, err := store.ListAssets(context.Background(), defaultExternalProjectID, repositories.AssetListQuery{Limit: 10})
+	assets, err := store.ListAssets(context.Background(), repositories.AssetListQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("list enabled assets: %v", err)
 	}
@@ -1135,7 +1081,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	}
 
 	if _, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("disabled-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "disabled-network-wallet",
@@ -1145,7 +1091,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		t.Fatalf("disabled wallet command error = %v", err)
 	}
 	if _, err := store.CreateQueuedWithdrawal(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("disabled-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			AssetID: disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -1158,7 +1104,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 
 	// Existing project-owned resources remain readable after a runtime disable;
 	// only catalogs and new command acceptance are gated.
-	if _, err := store.GetDepositWallet(context.Background(), defaultExternalProjectID, existingDisabled.ResourceID); err != nil {
+	if _, err := store.GetDepositWallet(context.Background(), existingDisabled.ResourceID); err != nil {
 		t.Fatalf("read existing wallet after runtime disable: %v", err)
 	}
 
@@ -1169,12 +1115,12 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	`, enabled.NetworkID).Error; err != nil {
 		t.Fatalf("deactivate enabled chain: %v", err)
 	}
-	assets, err = store.ListAssets(context.Background(), defaultExternalProjectID, repositories.AssetListQuery{Limit: 10})
+	assets, err = store.ListAssets(context.Background(), repositories.AssetListQuery{Limit: 10})
 	if err != nil || len(assets) != 0 {
 		t.Fatalf("inactive-chain asset catalog = %#v, %v", assets, err)
 	}
 	if _, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("inactive-chain-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "inactive-chain-wallet",
@@ -1196,7 +1142,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 			)
 			label := configured + "-" + uuid.NewString()
 			created, err := store.CreateQueuedDepositWallet(
-				context.Background(), defaultExternalProjectID,
+				context.Background(),
 				externalClaim("runtime-address-default-"+label),
 				repositories.CreateDepositWalletParams{
 					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-default-" + label,
@@ -1222,7 +1168,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 			}
 			mismatch := addressTypes[(index+1)%len(addressTypes)]
 			_, err = store.CreateQueuedDepositWallet(
-				context.Background(), defaultExternalProjectID,
+				context.Background(),
 				externalClaim("runtime-address-mismatch-"+label),
 				repositories.CreateDepositWalletParams{
 					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-mismatch-" + label,
@@ -1244,7 +1190,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 
 	noCapability := newExternalStoreWithCapabilities(t, db, nil, fixture.NetworkID)
 	_, err := noCapability.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("runtime-address-unavailable-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "runtime-address-unavailable",

@@ -144,7 +144,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		// The treasury identity, re-derived under the locks and compared whole:
 		// lockPreparationAuthority only compares the leg's own role.
 		lockedTreasury, err := authority.Custody.identity(
-			session.ProjectID, session.BlockchainID, SignerRoleTreasury,
+			session.BlockchainID, SignerRoleTreasury,
 		)
 		if err != nil {
 			return err
@@ -213,12 +213,12 @@ func (s *ExecutionStore) loadSolanaTreasuryIdentity(
 ) (SourceSignerIdentity, error) {
 	custody, err := readExecutionCustody(
 		s.db.WithContext(ctx), lease.ItemID, lease.SessionID,
-		lease.ProjectID, lease.BlockchainID, lease.ChainAssetID, false,
+		lease.BlockchainID, lease.ChainAssetID, false,
 	)
 	if err != nil {
 		return SourceSignerIdentity{}, err
 	}
-	return custody.identity(lease.ProjectID, lease.BlockchainID, SignerRoleTreasury)
+	return custody.identity(lease.BlockchainID, SignerRoleTreasury)
 }
 
 // validSolanaBlockhashWindow refuses a window that is already closed: signing

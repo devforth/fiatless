@@ -406,13 +406,12 @@ func bitcoinNativeAssetID(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.U
 
 func seedBitcoinProjectAccount(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID) {
 	t.Helper()
-	projectID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	accountID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, projectID, networkID, assetID)
+			id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, 'active', now(), now())`,
+		accountID, networkID, assetID)
 }
 
 // seedBitcoinCoinProvenance creates the block and transaction a coin must point
@@ -471,18 +470,17 @@ func registerBitcoinDepositWallet(
 		Row().Scan(&walletID); err != nil {
 		t.Fatalf("the manager wrote no wallet row for %s: %v", address, err)
 	}
-	projectID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
 	// history_sync_status must be 'completed': every sweep selection query
 	// requires it, so a wallet left at 'pending' is silently never swept.
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
+			id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
 			history_sync_status, history_sync_completed_at, max_attempts,
 			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 'completed',
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'completed',
 			now(), 10, NULL, 'forms-test', now(), now(), now())`,
-		uuid.New(), projectID, networkID, walletID,
+		uuid.New(), networkID, walletID,
 		fmt.Sprintf("forms-%s-%d", networkID.String()[:8], index),
 		bitcoinExternalAddressType(t, db, address),
 		bitcoinExternalAddressType(t, db, address), address)

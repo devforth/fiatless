@@ -341,12 +341,11 @@ BEGIN
     END IF;
 
     INSERT INTO public.outbox_events (
-        id, project_id, deduplication_key, event_type, aggregate_type,
+        id, deduplication_key, event_type, aggregate_type,
         aggregate_id, schema_version, payload, occurred_at, available_at,
         created_at
     ) VALUES (
         gen_random_uuid(),
-        NEW.project_id,
         'withdrawal:' || NEW.id::text || ':' || lifecycle_event,
         lifecycle_event,
         'withdrawal',
@@ -1396,7 +1395,6 @@ BEGIN
       JOIN public.blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
       JOIN public.chains AS chain ON chain.id = blockchain.chain_id
      WHERE withdrawal.id = NEW.withdrawal_id
-       AND withdrawal.project_id = NEW.project_id
        AND withdrawal.blockchain_id = NEW.blockchain_id;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'withdrawal reservation has no matching network identity'
@@ -1503,7 +1501,6 @@ BEGIN
         SELECT 1
         FROM deposit_wallets deposit
         WHERE deposit.id = NEW.deposit_wallet_id
-          AND deposit.project_id = NEW.project_id
           AND deposit.blockchain_id = NEW.blockchain_id
           AND deposit.wallet_id = NEW.wallet_id
           AND deposit.status = 'active'
@@ -1563,16 +1560,15 @@ BEGIN
         RETURN NEW;
     END IF;
     PERFORM pg_advisory_xact_lock(
-        hashtextextended('fiatless:webhook_endpoint_quota:' || NEW.project_id::text, 0)
+        hashtextextended('fiatless:webhook_endpoint_quota', 0)
     );
     SELECT count(*) INTO active_count
       FROM public.webhook_endpoints
-     WHERE project_id = NEW.project_id
-       AND status = 'active';
+     WHERE status = 'active';
     IF active_count >= quota THEN
         RAISE EXCEPTION
-            'project % already has % active webhook endpoints (quota %)',
-            NEW.project_id, active_count, quota
+            'there are already % active webhook endpoints (quota %)',
+            active_count, quota
             USING ERRCODE = '54000';
     END IF;
     RETURN NEW;
@@ -1586,7 +1582,7 @@ ALTER FUNCTION public.enforce_webhook_endpoint_quota() OWNER TO fiatless_schema_
 -- Name: FUNCTION enforce_webhook_endpoint_quota(); Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
 --
 
-COMMENT ON FUNCTION public.enforce_webhook_endpoint_quota() IS 'Serializes the per-project active webhook endpoint quota with a transaction-scoped advisory lock. The lock key string is immutable.';
+COMMENT ON FUNCTION public.enforce_webhook_endpoint_quota() IS 'Serializes the active webhook endpoint quota with a transaction-scoped advisory lock. The lock key string is immutable.';
 
 --
 -- Name: enforce_xrpl_sweep_native_plan_reserve(); Type: FUNCTION; Schema: public; Owner: fiatless_schema_owner
@@ -1729,12 +1725,11 @@ BEGIN
       INTO account_status
       FROM project_asset_accounts
      WHERE id = NEW.project_asset_account_id
-       AND project_id = NEW.project_id
        AND blockchain_id = NEW.blockchain_id
        AND chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'posting account identity does not match project/network/asset'
+        RAISE EXCEPTION 'posting account identity does not match network/asset'
             USING ERRCODE = '23503';
     END IF;
     IF account_status = 'closed' THEN
@@ -1760,11 +1755,11 @@ CREATE FUNCTION public.mirror_project_chain_transaction_compatibility() RETURNS 
     AS $$
 BEGIN
     INSERT INTO project_chain_transactions (
-        project_id, chain_transaction_id, blockchain_id, source, created_at
+        chain_transaction_id, blockchain_id, source, created_at
     ) VALUES (
-        NEW.project_id, NEW.chain_transaction_id, NEW.blockchain_id,
+        NEW.chain_transaction_id, NEW.blockchain_id,
         NEW.role, NEW.created_at
-    ) ON CONFLICT (project_id, chain_transaction_id) DO NOTHING;
+    ) ON CONFLICT (chain_transaction_id) DO NOTHING;
     RETURN NEW;
 END;
 $$;
@@ -1781,11 +1776,11 @@ CREATE FUNCTION public.mirror_project_chain_transaction_role() RETURNS trigger
     AS $$
 BEGIN
     INSERT INTO project_chain_transaction_roles (
-        project_id, chain_transaction_id, blockchain_id, role, created_at
+        chain_transaction_id, blockchain_id, role, created_at
     ) VALUES (
-        NEW.project_id, NEW.chain_transaction_id, NEW.blockchain_id,
+        NEW.chain_transaction_id, NEW.blockchain_id,
         NEW.source, NEW.created_at
-    ) ON CONFLICT (project_id, chain_transaction_id, role) DO NOTHING;
+    ) ON CONFLICT (chain_transaction_id, role) DO NOTHING;
     RETURN NEW;
 END;
 $$;
@@ -1793,29 +1788,6 @@ $$;
 
 ALTER FUNCTION public.mirror_project_chain_transaction_role() OWNER TO fiatless_schema_owner;
 
---
--- Name: protect_api_key_identity(); Type: FUNCTION; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE FUNCTION public.protect_api_key_identity() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
-       NEW.key_prefix IS DISTINCT FROM OLD.key_prefix OR
-       NEW.key_hash IS DISTINCT FROM OLD.key_hash OR
-       NEW.hash_algorithm IS DISTINCT FROM OLD.hash_algorithm OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
-        RAISE EXCEPTION 'API key identity and key digest are immutable; rotate by creating a new key'
-            USING ERRCODE = '55000';
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
-ALTER FUNCTION public.protect_api_key_identity() OWNER TO fiatless_schema_owner;
 
 --
 -- Name: protect_bitcoin_reservation_lifecycle(); Type: FUNCTION; Schema: public; Owner: fiatless_schema_owner
@@ -1828,7 +1800,6 @@ CREATE FUNCTION public.protect_bitcoin_reservation_lifecycle() RETURNS trigger
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
        NEW.purpose IS DISTINCT FROM OLD.purpose OR
        NEW.created_by IS DISTINCT FROM OLD.created_by THEN
@@ -2084,7 +2055,6 @@ CREATE FUNCTION public.protect_deposit_wallet_identity() RETURNS trigger
     AS $$
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.external_id IS DISTINCT FROM OLD.external_id OR
        NEW.requested_address_type IS DISTINCT FROM OLD.requested_address_type OR
@@ -2357,7 +2327,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_leg_execution_id IS DISTINCT FROM OLD.evm_sweep_leg_execution_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.chain_transaction_id IS DISTINCT FROM OLD.chain_transaction_id OR
@@ -2426,7 +2395,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.native_chain_asset_id IS DISTINCT FROM OLD.native_chain_asset_id OR
        NEW.project_asset_account_id IS DISTINCT FROM OLD.project_asset_account_id OR
@@ -2534,7 +2502,6 @@ BEGIN
       INTO hold_account, hold_asset, hold_amount, hold_status
       FROM public.evm_sweep_fee_reservations AS reservation
      WHERE reservation.id = NEW.fee_reservation_id
-       AND reservation.project_id = NEW.project_id
        AND reservation.blockchain_id = NEW.blockchain_id
      FOR UPDATE;
     IF NOT FOUND THEN
@@ -2608,7 +2575,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.session_id IS DISTINCT FROM OLD.session_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.deposit_wallet_id IS DISTINCT FROM OLD.deposit_wallet_id OR
@@ -2691,7 +2657,6 @@ BEGIN
             SELECT 1
               FROM public.evm_sweep_fee_reservations AS reservation
              WHERE reservation.evm_sweep_item_id = NEW.id
-               AND reservation.project_id = NEW.project_id
                AND reservation.blockchain_id = NEW.blockchain_id
                AND reservation.status = 'consumed'
         ) INTO has_consumed_fee_hold;
@@ -2749,7 +2714,6 @@ BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
        NEW.session_id IS DISTINCT FROM OLD.session_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.fee_reservation_id IS DISTINCT FROM OLD.fee_reservation_id OR
@@ -3103,7 +3067,6 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.evm_sweep_leg_execution_id IS DISTINCT FROM OLD.evm_sweep_leg_execution_id OR
        NEW.signed_transaction_intent_id IS DISTINCT FROM OLD.signed_transaction_intent_id OR
@@ -3302,7 +3265,6 @@ BEGIN
     END IF;
 
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.wallet_id IS DISTINCT FROM OLD.wallet_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.provider IS DISTINCT FROM OLD.provider OR
@@ -3336,8 +3298,6 @@ CREATE FUNCTION public.protect_idempotency_key_identity() RETURNS trigger
     AS $$
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
-       NEW.api_key_id IS DISTINCT FROM OLD.api_key_id OR
        NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key OR
        NEW.operation IS DISTINCT FROM OLD.operation OR
        NEW.request_hash IS DISTINCT FROM OLD.request_hash OR
@@ -3426,7 +3386,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.chain_transaction_id IS DISTINCT FROM OLD.chain_transaction_id OR
@@ -3562,7 +3521,6 @@ CREATE FUNCTION public.protect_outbound_reconciliation_case() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    audit_project UUID;
     exact_no_send_deferral BOOLEAN;
 BEGIN
     IF TG_OP = 'DELETE' THEN
@@ -3570,7 +3528,6 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
        NEW.signed_transaction_intent_id IS DISTINCT FROM OLD.signed_transaction_intent_id OR
@@ -3644,12 +3601,11 @@ BEGIN
             USING ERRCODE = '40001';
     END IF;
     IF NEW.resolution_audit_event_id IS NOT NULL THEN
-        SELECT audit.project_id
-          INTO audit_project
+        PERFORM 1
           FROM audit_events audit
          WHERE audit.id = NEW.resolution_audit_event_id;
-        IF NOT FOUND OR audit_project IS DISTINCT FROM NEW.project_id THEN
-            RAISE EXCEPTION 'reconciliation audit event must belong to the project'
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'reconciliation resolution audit event does not exist'
                 USING ERRCODE = '23514';
         END IF;
     END IF;
@@ -3680,7 +3636,6 @@ BEGIN
     END IF;
 
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.deduplication_key IS DISTINCT FROM OLD.deduplication_key OR
        NEW.event_type IS DISTINCT FROM OLD.event_type OR
        NEW.aggregate_type IS DISTINCT FROM OLD.aggregate_type OR
@@ -3716,7 +3671,6 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.created_at IS DISTINCT FROM OLD.created_at THEN
@@ -3784,7 +3738,6 @@ BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.outbox_event_id IS DISTINCT FROM OLD.outbox_event_id OR
        NEW.webhook_endpoint_id IS DISTINCT FROM OLD.webhook_endpoint_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.max_attempts IS DISTINCT FROM OLD.max_attempts OR
        NEW.replay_generation IS DISTINCT FROM OLD.replay_generation OR
        NEW.replayed_from_delivery_id IS DISTINCT FROM OLD.replayed_from_delivery_id OR
@@ -3846,7 +3799,6 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.url IS DISTINCT FROM OLD.url OR
        NEW.created_by IS DISTINCT FROM OLD.created_by OR
        NEW.created_at IS DISTINCT FROM OLD.created_at THEN
@@ -3877,7 +3829,6 @@ CREATE FUNCTION public.protect_withdrawal_identity_and_lifecycle() RETURNS trigg
     AS $$
 BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.allowlist_revision IS DISTINCT FROM OLD.allowlist_revision OR
@@ -3999,7 +3950,6 @@ CREATE FUNCTION public.protect_withdrawal_reservation() RETURNS trigger
 DECLARE
     posting_account UUID;
     posting_withdrawal UUID;
-    posting_project UUID;
     posting_blockchain UUID;
     posting_asset UUID;
     posting_amount NUMERIC;
@@ -4014,7 +3964,6 @@ BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
        NEW.project_asset_account_id IS DISTINCT FROM OLD.project_asset_account_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
        NEW.purpose IS DISTINCT FROM OLD.purpose OR
@@ -4039,17 +3988,13 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF NEW.status = 'consumed' THEN
-        SELECT project_asset_account_id, withdrawal_id, project_id, blockchain_id,
-               chain_asset_id, amount, direction, role, source_type
-          INTO posting_account, posting_withdrawal, posting_project,
-               posting_blockchain, posting_asset, posting_amount,
-               posting_direction, posting_role, posting_source
+        SELECT project_asset_account_id, withdrawal_id, blockchain_id, chain_asset_id, amount, direction, role, source_type
+          INTO posting_account, posting_withdrawal, posting_blockchain, posting_asset, posting_amount, posting_direction, posting_role, posting_source
           FROM project_asset_postings
          WHERE id = NEW.settlement_posting_id;
         IF NOT FOUND OR
            posting_account IS DISTINCT FROM NEW.project_asset_account_id OR
            posting_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-           posting_project IS DISTINCT FROM NEW.project_id OR
            posting_blockchain IS DISTINCT FROM NEW.blockchain_id OR
            posting_asset IS DISTINCT FROM NEW.chain_asset_id OR
            posting_direction <> 'debit' OR
@@ -4839,14 +4784,13 @@ CREATE FUNCTION public.validate_bitcoin_sweep_run_reservation() RETURNS trigger
     AS $$
 DECLARE
     reservation_purpose TEXT;
-    reservation_project UUID;
     reservation_blockchain UUID;
 BEGIN
     IF NEW.reservation_id IS NULL THEN
         RETURN NEW;
     END IF;
-    SELECT purpose, project_id, blockchain_id
-      INTO reservation_purpose, reservation_project, reservation_blockchain
+    SELECT purpose, blockchain_id
+      INTO reservation_purpose, reservation_blockchain
       FROM public.bitcoin_utxo_reservations
      WHERE id = NEW.reservation_id;
     IF NOT FOUND THEN
@@ -4859,9 +4803,8 @@ BEGIN
             NEW.id, reservation_purpose
             USING ERRCODE = '23514';
     END IF;
-    IF reservation_project IS DISTINCT FROM NEW.project_id OR
-       reservation_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
-        RAISE EXCEPTION 'bitcoin sweep run % and its reservation disagree about project or network',
+    IF reservation_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
+        RAISE EXCEPTION 'bitcoin sweep run % and its reservation disagree about the network',
             NEW.id
             USING ERRCODE = '23514';
     END IF;
@@ -5232,14 +5175,13 @@ CREATE FUNCTION public.validate_new_bitcoin_sweep_intent() RETURNS trigger
     AS $$
 DECLARE
     run_reservation UUID;
-    run_project UUID;
     run_blockchain UUID;
     reserved_sat BIGINT;
     reserved_inputs INTEGER;
     reservation_status TEXT;
 BEGIN
-    SELECT reservation_id, project_id, blockchain_id
-      INTO run_reservation, run_project, run_blockchain
+    SELECT reservation_id, blockchain_id
+      INTO run_reservation, run_blockchain
       FROM public.bitcoin_sweep_runs
      WHERE id = NEW.run_id;
     IF NOT FOUND THEN
@@ -5251,9 +5193,8 @@ BEGIN
             NEW.reservation_id, run_reservation
             USING ERRCODE = '23514';
     END IF;
-    IF run_project IS DISTINCT FROM NEW.project_id OR
-       run_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
-        RAISE EXCEPTION 'bitcoin sweep intent and its run disagree about project or network'
+    IF run_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
+        RAISE EXCEPTION 'bitcoin sweep intent and its run disagree about the network'
             USING ERRCODE = '23514';
     END IF;
 
@@ -5294,14 +5235,12 @@ CREATE FUNCTION public.validate_new_bitcoin_transaction_intent() RETURNS trigger
 DECLARE
     intent_protocol TEXT;
     intent_withdrawal UUID;
-    intent_project UUID;
     intent_blockchain UUID;
     intent_asset UUID;
     intent_hash TEXT;
     withdrawal_asset UUID;
     asset_standard TEXT;
     reservation_network UUID;
-    reservation_project UUID;
     reservation_withdrawal UUID;
     reservation_purpose TEXT;
     reservation_status TEXT;
@@ -5309,10 +5248,8 @@ DECLARE
     reservation_amount BIGINT;
     conflicting_intent UUID;
 BEGIN
-    SELECT intent.protocol, intent.withdrawal_id, intent.project_id,
-           intent.blockchain_id, intent.chain_asset_id, intent.tx_hash
-      INTO intent_protocol, intent_withdrawal, intent_project,
-           intent_blockchain, intent_asset, intent_hash
+    SELECT intent.protocol, intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id, intent.tx_hash
+      INTO intent_protocol, intent_withdrawal, intent_blockchain, intent_asset, intent_hash
       FROM public.signed_transaction_intents AS intent
      WHERE intent.id = NEW.signed_transaction_intent_id
      FOR SHARE;
@@ -5326,7 +5263,6 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF intent_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-       intent_project IS DISTINCT FROM NEW.project_id OR
        intent_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
         RAISE EXCEPTION 'Bitcoin transaction intent scope differs from its signed intent'
             USING ERRCODE = '23514';
@@ -5363,12 +5299,8 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    SELECT reservation.blockchain_id, reservation.project_id, reservation.withdrawal_id,
-           reservation.purpose, reservation.status, reservation.input_count,
-           reservation.reserved_amount_sat
-      INTO reservation_network, reservation_project, reservation_withdrawal,
-           reservation_purpose, reservation_status, reservation_inputs,
-           reservation_amount
+    SELECT reservation.blockchain_id, reservation.withdrawal_id, reservation.purpose, reservation.status, reservation.input_count, reservation.reserved_amount_sat
+      INTO reservation_network, reservation_withdrawal, reservation_purpose, reservation_status, reservation_inputs, reservation_amount
       FROM public.bitcoin_utxo_reservations AS reservation
      WHERE reservation.id = NEW.reservation_id
      FOR SHARE;
@@ -5383,8 +5315,7 @@ BEGIN
         RAISE EXCEPTION 'Bitcoin transaction intent cannot use a % reservation', reservation_status
             USING ERRCODE = '23514';
     END IF;
-    IF reservation_network IS DISTINCT FROM NEW.blockchain_id OR
-       reservation_project IS DISTINCT FROM NEW.project_id THEN
+    IF reservation_network IS DISTINCT FROM NEW.blockchain_id THEN
         RAISE EXCEPTION 'Bitcoin transaction intent and its reservation are on different networks'
             USING ERRCODE = '23514';
     END IF;
@@ -5548,7 +5479,6 @@ BEGIN
       INTO case_status, case_asset
       FROM public.evm_sweep_canonical_reorg_cases AS reorg
      WHERE reorg.id = NEW.case_id
-       AND reorg.project_id = NEW.project_id
        AND reorg.blockchain_id = NEW.blockchain_id;
     IF NOT FOUND OR case_status = 'resolved' THEN
         RAISE EXCEPTION 'EVM sweep reorg account fence requires an unresolved case'
@@ -5565,7 +5495,6 @@ BEGIN
       INTO account_status, account_reason
       FROM public.project_asset_accounts AS account
      WHERE account.id = NEW.project_asset_account_id
-       AND account.project_id = NEW.project_id
        AND account.blockchain_id = NEW.blockchain_id
        AND account.chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
@@ -5603,7 +5532,6 @@ DECLARE
     block_position BIGINT;
     block_hash TEXT;
     expected_generation BIGINT;
-    audit_project UUID;
 BEGIN
     IF NEW.status <> 'open' OR NEW.reappeared_at IS NOT NULL OR
        NEW.operator_attention_at IS NOT NULL OR NEW.resolved_at IS NOT NULL THEN
@@ -5619,7 +5547,6 @@ BEGIN
            execution_fee_reservation, execution_asset
       FROM public.evm_sweep_leg_executions AS execution
      WHERE execution.id = NEW.evm_sweep_leg_execution_id
-       AND execution.project_id = NEW.project_id
        AND execution.blockchain_id = NEW.blockchain_id
      FOR UPDATE;
     IF NOT FOUND OR execution_status <> 'settled' THEN
@@ -5684,10 +5611,10 @@ BEGIN
     END IF;
 
     IF NEW.audit_event_id IS NOT NULL THEN
-        SELECT event.project_id INTO audit_project
+        PERFORM 1
           FROM public.audit_events AS event WHERE event.id = NEW.audit_event_id;
-        IF NOT FOUND OR audit_project IS DISTINCT FROM NEW.project_id THEN
-            RAISE EXCEPTION 'EVM sweep canonical reorg audit event must belong to the case project'
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'EVM sweep canonical reorg audit event does not exist'
                 USING ERRCODE = '23514';
         END IF;
     END IF;
@@ -5727,7 +5654,6 @@ BEGIN
       FROM public.evm_sweep_items AS item
       JOIN public.evm_sweep_sessions AS session ON session.id = item.session_id
      WHERE item.id = NEW.evm_sweep_item_id
-       AND item.project_id = NEW.project_id
        AND item.blockchain_id = NEW.blockchain_id
      FOR SHARE OF item, session;
     IF NOT FOUND OR item_status NOT IN ('queued','reserved') OR
@@ -5842,7 +5768,6 @@ BEGIN
       INTO account_status
       FROM public.project_asset_accounts AS account
      WHERE account.id = NEW.project_asset_account_id
-       AND account.project_id = NEW.project_id
        AND account.blockchain_id = NEW.blockchain_id
        AND account.chain_asset_id = NEW.native_chain_asset_id
      FOR UPDATE;
@@ -5917,16 +5842,13 @@ BEGIN
       JOIN public.evm_sweep_items AS item
         ON item.id = NEW.evm_sweep_item_id
        AND item.session_id = session.id
-       AND item.project_id = session.project_id
        AND item.blockchain_id = session.blockchain_id
        AND item.chain_asset_id = session.chain_asset_id
       JOIN public.evm_sweep_fee_reservations AS reservation
         ON reservation.id = NEW.fee_reservation_id
        AND reservation.evm_sweep_item_id = item.id
-       AND reservation.project_id = item.project_id
        AND reservation.blockchain_id = item.blockchain_id
      WHERE session.id = NEW.session_id
-       AND session.project_id = NEW.project_id
        AND session.blockchain_id = NEW.blockchain_id
        AND session.chain_asset_id = NEW.chain_asset_id
      FOR SHARE OF session, item, reservation;
@@ -6119,7 +6041,6 @@ BEGIN
        AND attempt.evm_sweep_leg_execution_id = execution.id
        AND attempt.blockchain_id = execution.blockchain_id
      WHERE execution.id = NEW.evm_sweep_leg_execution_id
-       AND execution.project_id = NEW.project_id
        AND execution.blockchain_id = NEW.blockchain_id
      FOR SHARE OF execution, allocation;
     IF NOT FOUND OR current_execution_status <> 'reconciliation_required' OR
@@ -6284,7 +6205,6 @@ BEGIN
       INTO execution_source, execution_destination, execution_status
       FROM public.evm_sweep_leg_executions AS execution
      WHERE execution.id = NEW.evm_sweep_leg_execution_id
-       AND execution.project_id = NEW.project_id
        AND execution.blockchain_id = NEW.blockchain_id
      FOR SHARE;
     IF NOT FOUND OR
@@ -6409,7 +6329,6 @@ BEGIN
       JOIN signed_transaction_intents intent
         ON intent.id = reorg.signed_transaction_intent_id
      WHERE reorg.id = NEW.case_id
-       AND reorg.project_id = NEW.project_id
        AND reorg.blockchain_id = NEW.blockchain_id;
     IF NOT FOUND OR case_status = 'resolved' THEN
         RAISE EXCEPTION 'account fence requires an unresolved canonical reorg case'
@@ -6420,7 +6339,6 @@ BEGIN
       INTO account_status, account_reason
       FROM project_asset_accounts account
      WHERE account.id = NEW.project_asset_account_id
-       AND account.project_id = NEW.project_id
        AND account.blockchain_id = NEW.blockchain_id
        AND account.chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
@@ -6440,7 +6358,6 @@ BEGIN
          WHERE reservation.withdrawal_id = case_withdrawal
            AND reservation.generation = case_generation
            AND reservation.project_asset_account_id = NEW.project_asset_account_id
-           AND reservation.project_id = NEW.project_id
            AND reservation.blockchain_id = NEW.blockchain_id
            AND reservation.chain_asset_id = NEW.chain_asset_id
            AND reservation.purpose = NEW.purpose
@@ -6473,7 +6390,6 @@ DECLARE
     intent_nonce_id UUID;
     block_position BIGINT;
     block_hash TEXT;
-    audit_project UUID;
     expected_generation BIGINT;
     duplicate_case outbound_canonical_reorg_cases%ROWTYPE;
 BEGIN
@@ -6487,7 +6403,6 @@ BEGIN
       INTO withdrawal_status, withdrawal_transaction_id, withdrawal_tx_hash
       FROM withdrawals withdrawal
      WHERE withdrawal.id = NEW.withdrawal_id
-       AND withdrawal.project_id = NEW.project_id
        AND withdrawal.blockchain_id = NEW.blockchain_id
        AND withdrawal.chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
@@ -6520,7 +6435,6 @@ BEGIN
       FROM signed_transaction_intents intent
      WHERE intent.id = NEW.signed_transaction_intent_id
        AND intent.withdrawal_id = NEW.withdrawal_id
-       AND intent.project_id = NEW.project_id
        AND intent.blockchain_id = NEW.blockchain_id
        AND intent.chain_asset_id = NEW.chain_asset_id;
     IF NOT FOUND OR intent_tx_hash IS DISTINCT FROM NEW.tx_hash OR
@@ -6555,11 +6469,11 @@ BEGIN
     END IF;
 
     IF NEW.audit_event_id IS NOT NULL THEN
-        SELECT audit.project_id INTO audit_project
+        PERFORM 1
           FROM audit_events audit
          WHERE audit.id = NEW.audit_event_id;
-        IF NOT FOUND OR audit_project IS DISTINCT FROM NEW.project_id THEN
-            RAISE EXCEPTION 'canonical reorg audit event must belong to the withdrawal project'
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'canonical reorg audit event does not exist'
                 USING ERRCODE = '23514';
         END IF;
     END IF;
@@ -6569,8 +6483,7 @@ BEGIN
      WHERE existing.withdrawal_id = NEW.withdrawal_id
        AND existing.generation = NEW.generation;
     IF FOUND THEN
-        IF duplicate_case.project_id IS DISTINCT FROM NEW.project_id OR
-           duplicate_case.blockchain_id IS DISTINCT FROM NEW.blockchain_id OR
+        IF duplicate_case.blockchain_id IS DISTINCT FROM NEW.blockchain_id OR
            duplicate_case.chain_asset_id IS DISTINCT FROM NEW.chain_asset_id OR
            duplicate_case.chain_transaction_id IS DISTINCT FROM NEW.chain_transaction_id OR
            duplicate_case.signed_transaction_intent_id IS DISTINCT FROM NEW.signed_transaction_intent_id OR
@@ -6636,8 +6549,8 @@ DECLARE
     original_account UUID;
     original_role VARCHAR(32);
 BEGIN
-    SELECT reorg.status, reorg.withdrawal_id, reorg.project_id, reorg.blockchain_id
-      INTO case_status, case_withdrawal, case_project, case_blockchain
+    SELECT reorg.status, reorg.withdrawal_id, reorg.blockchain_id
+      INTO case_status, case_withdrawal, case_blockchain
       FROM outbound_canonical_reorg_cases reorg
      WHERE reorg.id = NEW.case_id;
     IF NOT FOUND OR case_status = 'resolved' THEN
@@ -6645,10 +6558,8 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    SELECT posting.project_id, posting.blockchain_id, posting.project_asset_account_id,
-           posting.direction, posting.role, posting.source_type, posting.reverses_posting_id
-      INTO posting_project, posting_blockchain, posting_account,
-           posting_direction, posting_role, posting_source, reversed_posting_id
+    SELECT posting.blockchain_id, posting.project_asset_account_id, posting.direction, posting.role, posting.source_type, posting.reverses_posting_id
+      INTO posting_blockchain, posting_account, posting_direction, posting_role, posting_source, reversed_posting_id
       FROM project_asset_postings posting
      WHERE posting.id = NEW.posting_id;
     IF NOT FOUND OR posting_project IS DISTINCT FROM case_project OR
@@ -6666,13 +6577,13 @@ BEGIN
         END IF;
         WITH RECURSIVE posting_chain AS (
             SELECT posting.id, posting.reverses_posting_id, posting.withdrawal_id,
-                   posting.project_asset_account_id, posting.project_id,
+                   posting.project_asset_account_id,
                    posting.blockchain_id, posting.role, posting.source_type
               FROM project_asset_postings posting
              WHERE posting.id = reversed_posting_id
             UNION ALL
             SELECT parent.id, parent.reverses_posting_id, parent.withdrawal_id,
-                   parent.project_asset_account_id, parent.project_id,
+                   parent.project_asset_account_id,
                    parent.blockchain_id, parent.role, parent.source_type
               FROM project_asset_postings parent
               JOIN posting_chain child ON child.reverses_posting_id = parent.id
@@ -6683,7 +6594,6 @@ BEGIN
          WHERE root.reverses_posting_id IS NULL
            AND root.source_type = 'withdrawal_settlement'
            AND root.role IN ('principal', 'network_fee', 'rent')
-           AND root.project_id = case_project
            AND root.blockchain_id = case_blockchain;
         -- 'rent' is the POSTING's word for what the reservation called
         -- 'account_rent'. Migration 59 chose both spellings independently and
@@ -6730,20 +6640,18 @@ CREATE FUNCTION public.validate_new_outbound_reconciliation_case() RETURNS trigg
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    intent_project UUID;
 BEGIN
     IF NEW.status <> 'pending' OR NEW.attempt_count <> 0 OR NEW.lease_fencing_token <> 0 THEN
         RAISE EXCEPTION 'new outbound reconciliation case must start pending and unclaimed'
             USING ERRCODE = '23514';
     END IF;
-    SELECT project_id
-      INTO intent_project
+    PERFORM 1
       FROM signed_transaction_intents
      WHERE id = NEW.signed_transaction_intent_id
        AND withdrawal_id = NEW.withdrawal_id
        AND blockchain_id = NEW.blockchain_id;
-    IF NOT FOUND OR intent_project IS DISTINCT FROM NEW.project_id THEN
-        RAISE EXCEPTION 'outbound reconciliation project must match signed transaction intent'
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'outbound reconciliation case must match its signed transaction intent'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
@@ -6817,7 +6725,6 @@ CREATE FUNCTION public.validate_new_solana_transaction_intent() RETURNS trigger
 DECLARE
     intent_protocol TEXT;
     intent_withdrawal UUID;
-    intent_project UUID;
     intent_blockchain UUID;
     intent_asset UUID;
     withdrawal_asset UUID;
@@ -6825,10 +6732,8 @@ DECLARE
     asset_mint TEXT;
     live_intent UUID;
 BEGIN
-    SELECT intent.protocol, intent.withdrawal_id, intent.project_id,
-           intent.blockchain_id, intent.chain_asset_id
-      INTO intent_protocol, intent_withdrawal, intent_project,
-           intent_blockchain, intent_asset
+    SELECT intent.protocol, intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id
+      INTO intent_protocol, intent_withdrawal, intent_blockchain, intent_asset
       FROM public.signed_transaction_intents AS intent
      WHERE intent.id = NEW.signed_transaction_intent_id
      FOR SHARE;
@@ -6842,7 +6747,6 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF intent_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-       intent_project IS DISTINCT FROM NEW.project_id OR
        intent_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
         RAISE EXCEPTION 'Solana transaction intent scope differs from its signed intent'
             USING ERRCODE = '23514';
@@ -6998,7 +6902,6 @@ CREATE FUNCTION public.validate_new_tron_transaction_intent() RETURNS trigger
 DECLARE
     intent_protocol TEXT;
     intent_withdrawal UUID;
-    intent_project UUID;
     intent_blockchain UUID;
     intent_asset UUID;
     withdrawal_asset UUID;
@@ -7006,10 +6909,8 @@ DECLARE
     asset_contract TEXT;
     live_intent UUID;
 BEGIN
-    SELECT intent.protocol, intent.withdrawal_id, intent.project_id,
-           intent.blockchain_id, intent.chain_asset_id
-      INTO intent_protocol, intent_withdrawal, intent_project,
-           intent_blockchain, intent_asset
+    SELECT intent.protocol, intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id
+      INTO intent_protocol, intent_withdrawal, intent_blockchain, intent_asset
       FROM public.signed_transaction_intents AS intent
      WHERE intent.id = NEW.signed_transaction_intent_id
      FOR SHARE;
@@ -7023,7 +6924,6 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF intent_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-       intent_project IS DISTINCT FROM NEW.project_id OR
        intent_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
         RAISE EXCEPTION 'Tron transaction intent scope differs from its signed intent'
             USING ERRCODE = '23514';
@@ -7123,7 +7023,6 @@ CREATE FUNCTION public.validate_new_webhook_delivery() RETURNS trigger
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 DECLARE
-    event_project UUID;
     endpoint_status TEXT;
 BEGIN
     IF NEW.status <> 'pending' OR NEW.attempt_count <> 0 OR
@@ -7133,17 +7032,17 @@ BEGIN
         RAISE EXCEPTION 'new webhook delivery must start pending and unclaimed'
             USING ERRCODE = '23514';
     END IF;
-    SELECT project_id INTO event_project
+    PERFORM 1
       FROM public.outbox_events WHERE id = NEW.outbox_event_id;
-    IF NOT FOUND OR event_project IS DISTINCT FROM NEW.project_id THEN
-        RAISE EXCEPTION 'webhook delivery must belong to its event project'
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'webhook delivery must name an outbox event that exists'
             USING ERRCODE = '23514';
     END IF;
     SELECT status INTO endpoint_status
       FROM public.webhook_endpoints
-     WHERE id = NEW.webhook_endpoint_id AND project_id = NEW.project_id;
+     WHERE id = NEW.webhook_endpoint_id;
     IF NOT FOUND OR endpoint_status <> 'active' THEN
-        RAISE EXCEPTION 'webhook delivery requires an active endpoint of the same project'
+        RAISE EXCEPTION 'webhook delivery requires an active endpoint'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
@@ -7184,7 +7083,6 @@ BEGIN
            current_owner, current_lease_expires_at
       FROM public.withdrawals
      WHERE id = NEW.withdrawal_id
-       AND project_id = NEW.project_id
        AND blockchain_id = NEW.blockchain_id
      FOR UPDATE;
     IF NOT FOUND OR withdrawal_status <> 'signing' OR
@@ -7200,7 +7098,6 @@ BEGIN
       INTO account_status
       FROM public.project_asset_accounts AS account
      WHERE account.id = NEW.project_asset_account_id
-       AND account.project_id = NEW.project_id
        AND account.blockchain_id = NEW.blockchain_id
        AND account.chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
@@ -7374,7 +7271,6 @@ CREATE FUNCTION public.validate_new_xrpl_transaction_intent() RETURNS trigger
 DECLARE
     intent_protocol TEXT;
     intent_withdrawal UUID;
-    intent_project UUID;
     intent_blockchain UUID;
     intent_asset UUID;
     withdrawal_asset UUID;
@@ -7389,10 +7285,8 @@ DECLARE
     conflicting_sequence BIGINT;
     conflicting_hash TEXT;
 BEGIN
-    SELECT intent.protocol, intent.withdrawal_id, intent.project_id,
-           intent.blockchain_id, intent.chain_asset_id
-      INTO intent_protocol, intent_withdrawal, intent_project,
-           intent_blockchain, intent_asset
+    SELECT intent.protocol, intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id
+      INTO intent_protocol, intent_withdrawal, intent_blockchain, intent_asset
       FROM public.signed_transaction_intents AS intent
      WHERE intent.id = NEW.signed_transaction_intent_id
      FOR SHARE;
@@ -7406,7 +7300,6 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF intent_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-       intent_project IS DISTINCT FROM NEW.project_id OR
        intent_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
         RAISE EXCEPTION 'XRPL transaction intent scope differs from its signed intent'
             USING ERRCODE = '23514';
@@ -7836,7 +7729,6 @@ BEGIN
           LEFT JOIN chain_signer_bindings signer
             ON signer.blockchain_id = withdrawal.blockchain_id
          WHERE withdrawal.id = NEW.withdrawal_id
-           AND withdrawal.project_id = NEW.project_id
            AND withdrawal.blockchain_id = NEW.blockchain_id;
         IF NOT FOUND OR transaction_state <> 'confirmed' OR NEW.direction <> 'debit' THEN
             RAISE EXCEPTION 'withdrawal settlement requires one confirmed chain transaction debit'
@@ -7845,12 +7737,11 @@ BEGIN
         IF NOT EXISTS (
             SELECT 1
               FROM project_chain_transaction_roles visibility
-             WHERE visibility.project_id = NEW.project_id
-               AND visibility.chain_transaction_id = withdrawal_transaction_id
+             WHERE visibility.chain_transaction_id = withdrawal_transaction_id
                AND visibility.blockchain_id = NEW.blockchain_id
                AND visibility.role = 'withdrawal'
         ) THEN
-            RAISE EXCEPTION 'withdrawal settlement requires project visibility with withdrawal role'
+            RAISE EXCEPTION 'withdrawal settlement requires transaction visibility with the withdrawal role'
                 USING ERRCODE = '23514';
         END IF;
 
@@ -8116,7 +8007,6 @@ BEGIN
                AND reservation.status = 'consumed'
                AND reservation.withdrawal_id = NEW.withdrawal_id
                AND reservation.project_asset_account_id = NEW.project_asset_account_id
-               AND reservation.project_id = NEW.project_id
                AND reservation.blockchain_id = NEW.blockchain_id
                AND reservation.chain_asset_id = NEW.chain_asset_id
                AND reservation.purpose = expected_purpose
@@ -8134,12 +8024,11 @@ BEGIN
                 USING ERRCODE = '23514';
         END IF;
     WHEN 'operator_adjustment' THEN
-        SELECT audit.project_id
-          INTO referenced_project
+        PERFORM 1
           FROM audit_events audit
          WHERE audit.id = NEW.audit_event_id;
-        IF NOT FOUND OR referenced_project IS DISTINCT FROM NEW.project_id THEN
-            RAISE EXCEPTION 'operator adjustment requires a project-scoped audit event'
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'operator adjustment requires an audit event'
                 USING ERRCODE = '23514';
         END IF;
     WHEN 'reversal' THEN
@@ -8149,14 +8038,12 @@ BEGIN
           FROM project_asset_postings original
          WHERE original.id = NEW.reverses_posting_id
            AND original.project_asset_account_id = NEW.project_asset_account_id;
-        SELECT audit.project_id
-          INTO referenced_project
+        PERFORM 1
           FROM audit_events audit
          WHERE audit.id = NEW.audit_event_id;
-        IF referenced_amount IS NULL OR referenced_amount IS DISTINCT FROM NEW.amount OR
-           referenced_direction IS DISTINCT FROM NEW.direction OR
-           referenced_project IS DISTINCT FROM NEW.project_id THEN
-            RAISE EXCEPTION 'reversal must exactly invert one posting and have project-scoped audit provenance'
+        IF NOT FOUND OR referenced_amount IS NULL OR referenced_amount IS DISTINCT FROM NEW.amount OR
+           referenced_direction IS DISTINCT FROM NEW.direction THEN
+            RAISE EXCEPTION 'reversal must exactly invert one posting and have audit provenance'
                 USING ERRCODE = '23514';
         END IF;
     ELSE
@@ -8192,7 +8079,6 @@ BEGIN
       INTO current_status, current_fence, current_owner, current_lease_expires_at
       FROM withdrawals
      WHERE id = NEW.withdrawal_id
-       AND project_id = NEW.project_id
        AND blockchain_id = NEW.blockchain_id
        AND chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
@@ -8367,12 +8253,11 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
           FROM project_chain_transaction_roles visibility
-         WHERE visibility.project_id = NEW.project_id
-           AND visibility.chain_transaction_id = NEW.chain_transaction_id
+         WHERE visibility.chain_transaction_id = NEW.chain_transaction_id
            AND visibility.blockchain_id = NEW.blockchain_id
            AND visibility.role = 'withdrawal'
     ) THEN
-        RAISE EXCEPTION 'withdrawal transaction is not visible to its project with withdrawal role'
+        RAISE EXCEPTION 'withdrawal transaction has no visibility row with the withdrawal role'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
@@ -8766,7 +8651,6 @@ COMMENT ON TABLE public.withdrawal_reservations IS 'Durable exact balance holds 
 
 CREATE VIEW public.active_project_asset_holds AS
  SELECT reservation.project_asset_account_id,
-    reservation.project_id,
     reservation.blockchain_id,
     reservation.chain_asset_id,
     reservation.amount,
@@ -8779,7 +8663,6 @@ CREATE VIEW public.active_project_asset_holds AS
   WHERE ((reservation.status)::text = 'active'::text)
 UNION ALL
  SELECT reservation.project_asset_account_id,
-    reservation.project_id,
     reservation.blockchain_id,
     reservation.native_chain_asset_id AS chain_asset_id,
     reservation.amount,
@@ -8799,24 +8682,6 @@ ALTER VIEW public.active_project_asset_holds OWNER TO fiatless_schema_owner;
 --
 
 COMMENT ON COLUMN public.admin_users.role IS 'One of observer, operator, security_admin. operator and security_admin are incomparable by design; see admin-app/roles.ts.';
-
---
--- Name: COLUMN api_keys.key_hash; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
---
-
-COMMENT ON COLUMN public.api_keys.key_hash IS 'One-way API-key digest or KDF result only. Plaintext credentials are forbidden.';
-
---
--- Name: COLUMN api_keys.rate_limit_per_minute; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
---
-
-COMMENT ON COLUMN public.api_keys.rate_limit_per_minute IS 'Durable per-key inbound request ceiling. Changing it takes effect on the next request, without a restart.';
-
---
--- Name: TABLE api_rate_limit_counters; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
---
-
-COMMENT ON TABLE public.api_rate_limit_counters IS 'Fixed one-minute request counters shared by every replica. Derived state: safe to truncate.';
 
 --
 -- Name: TABLE bitcoin_sweep_broadcast_attempts; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
@@ -9005,12 +8870,6 @@ COMMENT ON TABLE public.project_chain_transaction_roles IS 'Append-only multi-ro
 COMMENT ON TABLE public.project_chain_transactions IS 'Project-scoped visibility projection for global protocol transactions.';
 
 --
--- Name: COLUMN projects.rate_limit_per_minute; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
---
-
-COMMENT ON COLUMN public.projects.rate_limit_per_minute IS 'Durable per-project inbound request ceiling, shared by every key the project owns.';
-
---
 -- Name: COLUMN signed_transaction_intents.signed_transaction_bytes; Type: COMMENT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -9095,27 +8954,6 @@ ALTER TABLE ONLY public.admin_users
 
 ALTER TABLE ONLY public.admin_users
     ADD CONSTRAINT admin_users_pkey PRIMARY KEY (id);
-
---
--- Name: api_keys api_keys_key_prefix_key; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_keys
-    ADD CONSTRAINT api_keys_key_prefix_key UNIQUE (key_prefix);
-
---
--- Name: api_keys api_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_keys
-    ADD CONSTRAINT api_keys_pkey PRIMARY KEY (id);
-
---
--- Name: api_rate_limit_counters api_rate_limit_counters_pkey; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_rate_limit_counters
-    ADD CONSTRAINT api_rate_limit_counters_pkey PRIMARY KEY (subject_type, subject_id);
 
 --
 -- Name: asset_allowlist_revisions asset_allowlist_revisions_blockchain_id_content_hash_key; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -9633,28 +9471,14 @@ ALTER TABLE ONLY public.project_asset_postings
 --
 
 ALTER TABLE ONLY public.project_chain_transaction_roles
-    ADD CONSTRAINT project_chain_transaction_roles_pkey PRIMARY KEY (project_id, chain_transaction_id, role);
+    ADD CONSTRAINT project_chain_transaction_roles_pkey PRIMARY KEY (chain_transaction_id, role);
 
 --
 -- Name: project_chain_transactions project_chain_transactions_pkey; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.project_chain_transactions
-    ADD CONSTRAINT project_chain_transactions_pkey PRIMARY KEY (project_id, chain_transaction_id);
-
---
--- Name: projects projects_pkey; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.projects
-    ADD CONSTRAINT projects_pkey PRIMARY KEY (id);
-
---
--- Name: projects projects_slug_key; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.projects
-    ADD CONSTRAINT projects_slug_key UNIQUE (slug);
+    ADD CONSTRAINT project_chain_transactions_pkey PRIMARY KEY (chain_transaction_id);
 
 --
 -- Name: signed_transaction_intents signed_transaction_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -9725,20 +9549,6 @@ ALTER TABLE ONLY public.tron_sweep_transaction_intents
 
 ALTER TABLE ONLY public.tron_transaction_intents
     ADD CONSTRAINT tron_transaction_intents_pkey PRIMARY KEY (signed_transaction_intent_id);
-
---
--- Name: api_keys uq_api_keys_id_project; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_keys
-    ADD CONSTRAINT uq_api_keys_id_project UNIQUE (id, project_id);
-
---
--- Name: api_keys uq_api_keys_project_name; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_keys
-    ADD CONSTRAINT uq_api_keys_project_name UNIQUE (project_id, name);
 
 --
 -- Name: bitcoin_sweep_broadcast_attempts uq_bitcoin_sweep_broadcast_attempts_intent; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -9881,18 +9691,11 @@ ALTER TABLE ONLY public.deposit_wallets
     ADD CONSTRAINT uq_deposit_wallets_id_blockchain UNIQUE (id, blockchain_id);
 
 --
--- Name: deposit_wallets uq_deposit_wallets_id_project_blockchain; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
+-- Name: deposit_wallets uq_deposit_wallets_network_external; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.deposit_wallets
-    ADD CONSTRAINT uq_deposit_wallets_id_project_blockchain UNIQUE (id, project_id, blockchain_id);
-
---
--- Name: deposit_wallets uq_deposit_wallets_project_network_external; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.deposit_wallets
-    ADD CONSTRAINT uq_deposit_wallets_project_network_external UNIQUE (project_id, blockchain_id, external_id);
+    ADD CONSTRAINT uq_deposit_wallets_network_external UNIQUE (blockchain_id, external_id);
 
 --
 -- Name: evm_account_nonce_states uq_evm_account_nonce_states_account; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -9983,7 +9786,7 @@ ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
 --
 
 ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
-    ADD CONSTRAINT uq_evm_sweep_canonical_reorg_case_scope UNIQUE (id, project_id, blockchain_id);
+    ADD CONSTRAINT uq_evm_sweep_canonical_reorg_case_scope UNIQUE (id, blockchain_id);
 
 --
 -- Name: evm_sweep_erc20_plan_legs uq_evm_sweep_erc20_execution_leg; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10067,7 +9870,7 @@ ALTER TABLE ONLY public.evm_sweep_erc20_plans
 --
 
 ALTER TABLE ONLY public.evm_sweep_fee_reservations
-    ADD CONSTRAINT uq_evm_sweep_fee_res_execution_identity UNIQUE (id, evm_sweep_item_id, project_id, blockchain_id);
+    ADD CONSTRAINT uq_evm_sweep_fee_res_execution_identity UNIQUE (id, evm_sweep_item_id, blockchain_id);
 
 --
 -- Name: evm_sweep_fee_reservations uq_evm_sweep_fee_reservations_item; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10102,7 +9905,7 @@ ALTER TABLE ONLY public.evm_sweep_fee_settlements
 --
 
 ALTER TABLE ONLY public.evm_sweep_items
-    ADD CONSTRAINT uq_evm_sweep_items_execution_identity UNIQUE (id, session_id, project_id, blockchain_id, chain_asset_id);
+    ADD CONSTRAINT uq_evm_sweep_items_execution_identity UNIQUE (id, session_id, blockchain_id, chain_asset_id);
 
 --
 -- Name: evm_sweep_items uq_evm_sweep_items_id_blockchain; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10117,13 +9920,6 @@ ALTER TABLE ONLY public.evm_sweep_items
 
 ALTER TABLE ONLY public.evm_sweep_items
     ADD CONSTRAINT uq_evm_sweep_items_id_network_asset UNIQUE (id, blockchain_id, chain_asset_id);
-
---
--- Name: evm_sweep_items uq_evm_sweep_items_id_project_network; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.evm_sweep_items
-    ADD CONSTRAINT uq_evm_sweep_items_id_project_network UNIQUE (id, project_id, blockchain_id);
 
 --
 -- Name: evm_sweep_items uq_evm_sweep_items_session_wallet; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10159,13 +9955,6 @@ ALTER TABLE ONLY public.evm_sweep_leg_executions
 
 ALTER TABLE ONLY public.evm_sweep_leg_executions
     ADD CONSTRAINT uq_evm_sweep_leg_executions_plan_leg UNIQUE (evm_sweep_item_id, plan_generation, leg_ordinal);
-
---
--- Name: evm_sweep_leg_executions uq_evm_sweep_leg_executions_project_identity; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.evm_sweep_leg_executions
-    ADD CONSTRAINT uq_evm_sweep_leg_executions_project_identity UNIQUE (id, project_id, blockchain_id);
 
 --
 -- Name: evm_sweep_native_plans uq_evm_sweep_native_execution_plan; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10242,14 +10031,14 @@ ALTER TABLE ONLY public.evm_sweep_reconciliation_cases
 --
 
 ALTER TABLE ONLY public.evm_sweep_sessions
-    ADD CONSTRAINT uq_evm_sweep_sessions_identity UNIQUE (id, project_id, blockchain_id, chain_asset_id);
+    ADD CONSTRAINT uq_evm_sweep_sessions_identity UNIQUE (id, blockchain_id, chain_asset_id);
 
 --
 -- Name: evm_sweep_sessions uq_evm_sweep_sessions_request; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.evm_sweep_sessions
-    ADD CONSTRAINT uq_evm_sweep_sessions_request UNIQUE (project_id, request_token);
+    ADD CONSTRAINT uq_evm_sweep_sessions_request UNIQUE (request_token);
 
 --
 -- Name: evm_sweep_signed_transaction_intents uq_evm_sweep_signed_intents_allocation; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10312,7 +10101,7 @@ ALTER TABLE ONLY public.evm_sweep_transaction_links
 --
 
 ALTER TABLE ONLY public.history_backfill_jobs
-    ADD CONSTRAINT uq_history_backfill_job_generation UNIQUE (project_id, wallet_id, provider, stream, generation);
+    ADD CONSTRAINT uq_history_backfill_job_generation UNIQUE (wallet_id, provider, stream, generation);
 
 --
 -- Name: history_backfill_jobs uq_history_backfill_jobs_id_deposit_blockchain; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10322,11 +10111,11 @@ ALTER TABLE ONLY public.history_backfill_jobs
     ADD CONSTRAINT uq_history_backfill_jobs_id_deposit_blockchain UNIQUE (id, deposit_wallet_id, blockchain_id);
 
 --
--- Name: idempotency_keys uq_idempotency_keys_project_key; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
+-- Name: idempotency_keys uq_idempotency_keys_key; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.idempotency_keys
-    ADD CONSTRAINT uq_idempotency_keys_project_key UNIQUE (project_id, idempotency_key);
+    ADD CONSTRAINT uq_idempotency_keys_key UNIQUE (idempotency_key);
 
 --
 -- Name: outbound_broadcast_attempts uq_outbound_broadcast_attempt_number; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10361,7 +10150,7 @@ ALTER TABLE ONLY public.outbound_canonical_reorg_cases
 --
 
 ALTER TABLE ONLY public.outbound_canonical_reorg_cases
-    ADD CONSTRAINT uq_outbound_canonical_reorg_case_scope UNIQUE (id, project_id, blockchain_id);
+    ADD CONSTRAINT uq_outbound_canonical_reorg_case_scope UNIQUE (id, blockchain_id);
 
 --
 -- Name: outbound_canonical_reorg_posting_links uq_outbound_canonical_reorg_posting_link; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10389,14 +10178,14 @@ ALTER TABLE ONLY public.outbound_reconciliation_cases
 --
 
 ALTER TABLE ONLY public.project_asset_accounts
-    ADD CONSTRAINT uq_project_asset_accounts_identity UNIQUE (id, project_id, blockchain_id, chain_asset_id);
+    ADD CONSTRAINT uq_project_asset_accounts_identity UNIQUE (id, blockchain_id, chain_asset_id);
 
 --
 -- Name: project_asset_accounts uq_project_asset_accounts_project_asset; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.project_asset_accounts
-    ADD CONSTRAINT uq_project_asset_accounts_project_asset UNIQUE (project_id, chain_asset_id);
+    ADD CONSTRAINT uq_project_asset_accounts_project_asset UNIQUE (chain_asset_id);
 
 --
 -- Name: project_asset_postings uq_project_asset_postings_identity; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10469,18 +10258,11 @@ ALTER TABLE ONLY public.webhook_deliveries
     ADD CONSTRAINT uq_webhook_deliveries_event_endpoint_generation UNIQUE (outbox_event_id, webhook_endpoint_id, replay_generation);
 
 --
--- Name: webhook_endpoints uq_webhook_endpoints_identity; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
+-- Name: webhook_endpoints uq_webhook_endpoints_url; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.webhook_endpoints
-    ADD CONSTRAINT uq_webhook_endpoints_identity UNIQUE (id, project_id);
-
---
--- Name: webhook_endpoints uq_webhook_endpoints_project_url; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.webhook_endpoints
-    ADD CONSTRAINT uq_webhook_endpoints_project_url UNIQUE (project_id, url);
+    ADD CONSTRAINT uq_webhook_endpoints_url UNIQUE (url);
 
 --
 -- Name: withdrawal_reservations uq_withdrawal_reservations_generation; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10488,13 +10270,6 @@ ALTER TABLE ONLY public.webhook_endpoints
 
 ALTER TABLE ONLY public.withdrawal_reservations
     ADD CONSTRAINT uq_withdrawal_reservations_generation UNIQUE (withdrawal_id, purpose, generation);
-
---
--- Name: withdrawals uq_withdrawals_id_blockchain; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.withdrawals
-    ADD CONSTRAINT uq_withdrawals_id_blockchain UNIQUE (id, blockchain_id);
 
 --
 -- Name: xrpl_sweep_transaction_intents uq_xrpl_sweep_transaction_intents_identity; Type: CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -10600,12 +10375,6 @@ ALTER TABLE ONLY public.xrpl_sweep_transaction_intents
 
 ALTER TABLE ONLY public.xrpl_transaction_intents
     ADD CONSTRAINT xrpl_transaction_intents_pkey PRIMARY KEY (signed_transaction_intent_id);
-
---
--- Name: api_keys api_keys_identity_immutable; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE TRIGGER api_keys_identity_immutable BEFORE UPDATE ON public.api_keys FOR EACH ROW EXECUTE FUNCTION public.protect_api_key_identity();
 
 --
 -- Name: asset_allowlist_revisions asset_allowlist_revisions_immutable; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
@@ -11214,12 +10983,6 @@ CREATE TRIGGER fiatless_sweep_writer_lock_ticket_guard BEFORE UPDATE ON public.e
 CREATE TRIGGER fiatless_sweep_writer_lock_ticket_guard BEFORE UPDATE ON public.project_asset_accounts FOR EACH STATEMENT EXECUTE FUNCTION public.reject_fiatless_sweep_writer_lock_ticket_update();
 
 --
--- Name: projects fiatless_sweep_writer_lock_ticket_guard; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE TRIGGER fiatless_sweep_writer_lock_ticket_guard BEFORE UPDATE ON public.projects FOR EACH STATEMENT EXECUTE FUNCTION public.reject_fiatless_sweep_writer_lock_ticket_update();
-
---
 -- Name: wallet_meta fiatless_sweep_writer_lock_ticket_guard; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -11538,10 +11301,10 @@ CREATE TRIGGER withdrawal_reservations_insert_guard BEFORE INSERT ON public.with
 CREATE TRIGGER withdrawals_asset_amount_guard BEFORE INSERT ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_asset_and_amount();
 
 --
--- Name: withdrawals withdrawals_confirmation_project_guard; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
+-- Name: withdrawals withdrawals_confirmation_guard; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE CONSTRAINT TRIGGER withdrawals_confirmation_project_guard AFTER INSERT OR UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id, project_id ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_confirmation_project_link();
+CREATE CONSTRAINT TRIGGER withdrawals_confirmation_guard AFTER INSERT OR UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_confirmation_project_link();
 
 --
 -- Name: withdrawals withdrawals_identity_lifecycle_guard; Type: TRIGGER; Schema: public; Owner: fiatless_schema_owner
@@ -11616,25 +11379,11 @@ CREATE TRIGGER xrpl_transaction_intents_validate BEFORE INSERT ON public.xrpl_tr
 CREATE TRIGGER xrpl_trust_lines_protected BEFORE INSERT OR DELETE OR UPDATE ON public.xrpl_trust_lines FOR EACH ROW EXECUTE FUNCTION public.protect_xrpl_trust_line();
 
 --
--- Name: api_keys api_keys_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.api_keys
-    ADD CONSTRAINT api_keys_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: asset_allowlist_revisions asset_allowlist_revisions_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.asset_allowlist_revisions
     ADD CONSTRAINT asset_allowlist_revisions_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: audit_events audit_events_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.audit_events
-    ADD CONSTRAINT audit_events_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: bitcoin_sweep_broadcast_attempts bitcoin_sweep_broadcast_attempts_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -11665,13 +11414,6 @@ ALTER TABLE ONLY public.bitcoin_sweep_intents
     ADD CONSTRAINT bitcoin_sweep_intents_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: bitcoin_sweep_intents bitcoin_sweep_intents_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.bitcoin_sweep_intents
-    ADD CONSTRAINT bitcoin_sweep_intents_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: bitcoin_sweep_intents bitcoin_sweep_intents_reservation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -11693,13 +11435,6 @@ ALTER TABLE ONLY public.bitcoin_sweep_runs
     ADD CONSTRAINT bitcoin_sweep_runs_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: bitcoin_sweep_runs bitcoin_sweep_runs_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.bitcoin_sweep_runs
-    ADD CONSTRAINT bitcoin_sweep_runs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: bitcoin_sweep_runs bitcoin_sweep_runs_reservation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -11712,13 +11447,6 @@ ALTER TABLE ONLY public.bitcoin_sweep_runs
 
 ALTER TABLE ONLY public.bitcoin_sweep_transaction_links
     ADD CONSTRAINT bitcoin_sweep_transaction_links_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: bitcoin_sweep_transaction_links bitcoin_sweep_transaction_links_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.bitcoin_sweep_transaction_links
-    ADD CONSTRAINT bitcoin_sweep_transaction_links_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: bitcoin_sweep_transaction_links bitcoin_sweep_transaction_links_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -11742,13 +11470,6 @@ ALTER TABLE ONLY public.bitcoin_transaction_intents
     ADD CONSTRAINT bitcoin_transaction_intents_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: bitcoin_transaction_intents bitcoin_transaction_intents_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.bitcoin_transaction_intents
-    ADD CONSTRAINT bitcoin_transaction_intents_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: bitcoin_transaction_intents bitcoin_transaction_intents_reservation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -11768,13 +11489,6 @@ ALTER TABLE ONLY public.bitcoin_utxo_ingestion_cursors
 
 ALTER TABLE ONLY public.bitcoin_utxo_reservations
     ADD CONSTRAINT bitcoin_utxo_reservations_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id);
-
---
--- Name: bitcoin_utxo_reservations bitcoin_utxo_reservations_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.bitcoin_utxo_reservations
-    ADD CONSTRAINT bitcoin_utxo_reservations_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id);
 
 --
 -- Name: bitcoin_utxo_reservations bitcoin_utxo_reservations_withdrawal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -11938,13 +11652,6 @@ ALTER TABLE ONLY public.deposit_wallets
     ADD CONSTRAINT deposit_wallets_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: deposit_wallets deposit_wallets_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.deposit_wallets
-    ADD CONSTRAINT deposit_wallets_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: deposit_wallets deposit_wallets_wallet_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -11971,27 +11678,6 @@ ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
 
 ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
     ADD CONSTRAINT evm_sweep_canonical_reorg_cases_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: evm_sweep_canonical_reorg_cases evm_sweep_canonical_reorg_cases_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
-    ADD CONSTRAINT evm_sweep_canonical_reorg_cases_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
--- Name: evm_sweep_reconciliation_cases evm_sweep_reconciliation_cases_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.evm_sweep_reconciliation_cases
-    ADD CONSTRAINT evm_sweep_reconciliation_cases_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
--- Name: audit_events fk_audit_events_api_key_project; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.audit_events
-    ADD CONSTRAINT fk_audit_events_api_key_project FOREIGN KEY (api_key_id, project_id) REFERENCES public.api_keys(id, project_id) ON DELETE RESTRICT;
 
 --
 -- Name: bitcoin_sweep_runs fk_bitcoin_sweep_runs_asset; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12208,21 +11894,21 @@ ALTER TABLE ONLY public.evm_sweep_broadcast_attempts
 --
 
 ALTER TABLE ONLY public.evm_sweep_canonical_reorg_account_fences
-    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_account_fence_account FOREIGN KEY (project_asset_account_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_account_fence_account FOREIGN KEY (project_asset_account_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_canonical_reorg_account_fences fk_evm_sweep_canonical_reorg_account_fence_case; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.evm_sweep_canonical_reorg_account_fences
-    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_account_fence_case FOREIGN KEY (case_id, project_id, blockchain_id) REFERENCES public.evm_sweep_canonical_reorg_cases(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_account_fence_case FOREIGN KEY (case_id, blockchain_id) REFERENCES public.evm_sweep_canonical_reorg_cases(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_canonical_reorg_cases fk_evm_sweep_canonical_reorg_case_execution; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.evm_sweep_canonical_reorg_cases
-    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_case_execution FOREIGN KEY (evm_sweep_leg_execution_id, project_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_canonical_reorg_case_execution FOREIGN KEY (evm_sweep_leg_execution_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_canonical_reorg_cases fk_evm_sweep_canonical_reorg_case_former_block; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12334,7 +12020,7 @@ ALTER TABLE ONLY public.evm_sweep_erc20_plans
 --
 
 ALTER TABLE ONLY public.evm_sweep_fee_reservations
-    ADD CONSTRAINT fk_evm_sweep_fee_reservations_account FOREIGN KEY (project_asset_account_id, project_id, blockchain_id, native_chain_asset_id) REFERENCES public.project_asset_accounts(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_fee_reservations_account FOREIGN KEY (project_asset_account_id, blockchain_id, native_chain_asset_id) REFERENCES public.project_asset_accounts(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_fee_reservations fk_evm_sweep_fee_reservations_erc20_plan; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12348,7 +12034,7 @@ ALTER TABLE ONLY public.evm_sweep_fee_reservations
 --
 
 ALTER TABLE ONLY public.evm_sweep_fee_reservations
-    ADD CONSTRAINT fk_evm_sweep_fee_reservations_item FOREIGN KEY (evm_sweep_item_id, project_id, blockchain_id) REFERENCES public.evm_sweep_items(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_fee_reservations_item FOREIGN KEY (evm_sweep_item_id, blockchain_id) REFERENCES public.evm_sweep_items(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_fee_reservations fk_evm_sweep_fee_reservations_native_asset; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12376,7 +12062,7 @@ ALTER TABLE ONLY public.evm_sweep_fee_reservations
 --
 
 ALTER TABLE ONLY public.evm_sweep_fee_settlements
-    ADD CONSTRAINT fk_evm_sweep_fee_settlements_execution FOREIGN KEY (evm_sweep_leg_execution_id, project_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_fee_settlements_execution FOREIGN KEY (evm_sweep_leg_execution_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_fee_settlements fk_evm_sweep_fee_settlements_posting; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12397,14 +12083,14 @@ ALTER TABLE ONLY public.evm_sweep_fee_settlements
 --
 
 ALTER TABLE ONLY public.evm_sweep_items
-    ADD CONSTRAINT fk_evm_sweep_items_session FOREIGN KEY (session_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.evm_sweep_sessions(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_items_session FOREIGN KEY (session_id, blockchain_id, chain_asset_id) REFERENCES public.evm_sweep_sessions(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_items fk_evm_sweep_items_wallet; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.evm_sweep_items
-    ADD CONSTRAINT fk_evm_sweep_items_wallet FOREIGN KEY (deposit_wallet_id, project_id, blockchain_id) REFERENCES public.deposit_wallets(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_items_wallet FOREIGN KEY (deposit_wallet_id, blockchain_id) REFERENCES public.deposit_wallets(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_leg_executions fk_evm_sweep_leg_executions_erc20_leg; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12425,14 +12111,14 @@ ALTER TABLE ONLY public.evm_sweep_leg_executions
 --
 
 ALTER TABLE ONLY public.evm_sweep_leg_executions
-    ADD CONSTRAINT fk_evm_sweep_leg_executions_fee FOREIGN KEY (fee_reservation_id, evm_sweep_item_id, project_id, blockchain_id) REFERENCES public.evm_sweep_fee_reservations(id, evm_sweep_item_id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_leg_executions_fee FOREIGN KEY (fee_reservation_id, evm_sweep_item_id, blockchain_id) REFERENCES public.evm_sweep_fee_reservations(id, evm_sweep_item_id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_leg_executions fk_evm_sweep_leg_executions_item; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.evm_sweep_leg_executions
-    ADD CONSTRAINT fk_evm_sweep_leg_executions_item FOREIGN KEY (evm_sweep_item_id, session_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.evm_sweep_items(id, session_id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_leg_executions_item FOREIGN KEY (evm_sweep_item_id, session_id, blockchain_id, chain_asset_id) REFERENCES public.evm_sweep_items(id, session_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_leg_executions fk_evm_sweep_leg_executions_native_plan; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12481,7 +12167,7 @@ ALTER TABLE ONLY public.evm_sweep_reconciliation_cases
 --
 
 ALTER TABLE ONLY public.evm_sweep_reconciliation_cases
-    ADD CONSTRAINT fk_evm_sweep_reconciliation_execution FOREIGN KEY (evm_sweep_leg_execution_id, project_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_reconciliation_execution FOREIGN KEY (evm_sweep_leg_execution_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_reconciliation_cases fk_evm_sweep_reconciliation_intent; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12496,13 +12182,6 @@ ALTER TABLE ONLY public.evm_sweep_reconciliation_cases
 
 ALTER TABLE ONLY public.evm_sweep_sessions
     ADD CONSTRAINT fk_evm_sweep_sessions_asset FOREIGN KEY (chain_asset_id, blockchain_id) REFERENCES public.chain_assets(id, blockchain_id) ON DELETE RESTRICT;
-
---
--- Name: evm_sweep_sessions fk_evm_sweep_sessions_project; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.evm_sweep_sessions
-    ADD CONSTRAINT fk_evm_sweep_sessions_project FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_signed_transaction_intents fk_evm_sweep_signed_intents_allocation; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12523,7 +12202,7 @@ ALTER TABLE ONLY public.evm_sweep_signed_transaction_intents
 --
 
 ALTER TABLE ONLY public.evm_sweep_transaction_links
-    ADD CONSTRAINT fk_evm_sweep_transaction_links_execution FOREIGN KEY (evm_sweep_leg_execution_id, project_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_evm_sweep_transaction_links_execution FOREIGN KEY (evm_sweep_leg_execution_id, blockchain_id) REFERENCES public.evm_sweep_leg_executions(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: evm_sweep_transaction_links fk_evm_sweep_transaction_links_intent; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12551,7 +12230,7 @@ ALTER TABLE ONLY public.history_backfill_jobs
 --
 
 ALTER TABLE ONLY public.history_backfill_jobs
-    ADD CONSTRAINT fk_history_backfill_jobs_deposit_wallet FOREIGN KEY (deposit_wallet_id, project_id, blockchain_id) REFERENCES public.deposit_wallets(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_history_backfill_jobs_deposit_wallet FOREIGN KEY (deposit_wallet_id, blockchain_id) REFERENCES public.deposit_wallets(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: history_backfill_job_assets fk_history_job_assets_asset; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12575,13 +12254,6 @@ ALTER TABLE ONLY public.history_backfill_job_assets
     ADD CONSTRAINT fk_history_job_assets_requested_snapshot FOREIGN KEY (deposit_wallet_id, chain_asset_id, blockchain_id, allowlist_revision) REFERENCES public.deposit_wallet_requested_assets(deposit_wallet_id, chain_asset_id, blockchain_id, allowlist_revision) ON DELETE RESTRICT;
 
 --
--- Name: idempotency_keys fk_idempotency_keys_api_key_project; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.idempotency_keys
-    ADD CONSTRAINT fk_idempotency_keys_api_key_project FOREIGN KEY (api_key_id, project_id) REFERENCES public.api_keys(id, project_id) ON DELETE RESTRICT;
-
---
 -- Name: outbound_broadcast_attempts fk_outbound_broadcast_attempts_intent; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -12600,14 +12272,14 @@ ALTER TABLE ONLY public.outbound_broadcast_attempts
 --
 
 ALTER TABLE ONLY public.outbound_canonical_reorg_account_fences
-    ADD CONSTRAINT fk_outbound_canonical_reorg_account_fence_account FOREIGN KEY (project_asset_account_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_outbound_canonical_reorg_account_fence_account FOREIGN KEY (project_asset_account_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: outbound_canonical_reorg_account_fences fk_outbound_canonical_reorg_account_fence_case; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.outbound_canonical_reorg_account_fences
-    ADD CONSTRAINT fk_outbound_canonical_reorg_account_fence_case FOREIGN KEY (case_id, project_id, blockchain_id) REFERENCES public.outbound_canonical_reorg_cases(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_outbound_canonical_reorg_account_fence_case FOREIGN KEY (case_id, blockchain_id) REFERENCES public.outbound_canonical_reorg_cases(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: outbound_canonical_reorg_cases fk_outbound_canonical_reorg_case_former_block; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12642,7 +12314,7 @@ ALTER TABLE ONLY public.outbound_canonical_reorg_cases
 --
 
 ALTER TABLE ONLY public.outbound_canonical_reorg_cases
-    ADD CONSTRAINT fk_outbound_canonical_reorg_case_withdrawal FOREIGN KEY (withdrawal_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.withdrawals(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_outbound_canonical_reorg_case_withdrawal FOREIGN KEY (withdrawal_id, blockchain_id, chain_asset_id) REFERENCES public.withdrawals(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: outbound_reconciliation_cases fk_outbound_reconciliation_attempt; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12670,7 +12342,7 @@ ALTER TABLE ONLY public.project_asset_accounts
 --
 
 ALTER TABLE ONLY public.project_asset_postings
-    ADD CONSTRAINT fk_project_asset_postings_account FOREIGN KEY (project_asset_account_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_project_asset_postings_account FOREIGN KEY (project_asset_account_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: project_asset_postings fk_project_asset_postings_effect; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12684,7 +12356,7 @@ ALTER TABLE ONLY public.project_asset_postings
 --
 
 ALTER TABLE ONLY public.project_asset_postings
-    ADD CONSTRAINT fk_project_asset_postings_withdrawal FOREIGN KEY (withdrawal_id, project_id, blockchain_id) REFERENCES public.withdrawals(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_project_asset_postings_withdrawal FOREIGN KEY (withdrawal_id, blockchain_id) REFERENCES public.withdrawals(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: project_chain_transaction_roles fk_project_chain_transaction_roles_transaction; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12712,7 +12384,7 @@ ALTER TABLE ONLY public.signed_transaction_intents
 --
 
 ALTER TABLE ONLY public.signed_transaction_intents
-    ADD CONSTRAINT fk_signed_transaction_intents_withdrawal FOREIGN KEY (withdrawal_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.withdrawals(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_signed_transaction_intents_withdrawal FOREIGN KEY (withdrawal_id, blockchain_id, chain_asset_id) REFERENCES public.withdrawals(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: solana_sweep_transaction_intents fk_solana_sweep_transaction_intents_intent; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12747,21 +12419,21 @@ ALTER TABLE ONLY public.tron_transaction_intents
 --
 
 ALTER TABLE ONLY public.webhook_deliveries
-    ADD CONSTRAINT fk_webhook_deliveries_endpoint FOREIGN KEY (webhook_endpoint_id, project_id) REFERENCES public.webhook_endpoints(id, project_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_webhook_deliveries_endpoint FOREIGN KEY (webhook_endpoint_id) REFERENCES public.webhook_endpoints(id) ON DELETE RESTRICT;
 
 --
 -- Name: withdrawal_reservations fk_withdrawal_reservations_account; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.withdrawal_reservations
-    ADD CONSTRAINT fk_withdrawal_reservations_account FOREIGN KEY (project_asset_account_id, project_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, project_id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_withdrawal_reservations_account FOREIGN KEY (project_asset_account_id, blockchain_id, chain_asset_id) REFERENCES public.project_asset_accounts(id, blockchain_id, chain_asset_id) ON DELETE RESTRICT;
 
 --
 -- Name: withdrawal_reservations fk_withdrawal_reservations_withdrawal; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.withdrawal_reservations
-    ADD CONSTRAINT fk_withdrawal_reservations_withdrawal FOREIGN KEY (withdrawal_id, project_id, blockchain_id) REFERENCES public.withdrawals(id, project_id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_withdrawal_reservations_withdrawal FOREIGN KEY (withdrawal_id, blockchain_id) REFERENCES public.withdrawals(id, blockchain_id) ON DELETE RESTRICT;
 
 --
 -- Name: withdrawals fk_withdrawals_allowlist; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12820,25 +12492,11 @@ ALTER TABLE ONLY public.history_backfill_jobs
     ADD CONSTRAINT history_backfill_jobs_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: history_backfill_jobs history_backfill_jobs_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.history_backfill_jobs
-    ADD CONSTRAINT history_backfill_jobs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: history_backfill_jobs history_backfill_jobs_wallet_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.history_backfill_jobs
     ADD CONSTRAINT history_backfill_jobs_wallet_id_fkey FOREIGN KEY (wallet_id) REFERENCES public.wallets(id) ON DELETE RESTRICT;
-
---
--- Name: idempotency_keys idempotency_keys_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.idempotency_keys
-    ADD CONSTRAINT idempotency_keys_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: outbound_canonical_reorg_cases outbound_canonical_reorg_cases_audit_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12853,13 +12511,6 @@ ALTER TABLE ONLY public.outbound_canonical_reorg_cases
 
 ALTER TABLE ONLY public.outbound_canonical_reorg_cases
     ADD CONSTRAINT outbound_canonical_reorg_cases_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: outbound_canonical_reorg_cases outbound_canonical_reorg_cases_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.outbound_canonical_reorg_cases
-    ADD CONSTRAINT outbound_canonical_reorg_cases_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: outbound_canonical_reorg_posting_links outbound_canonical_reorg_posting_links_case_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12883,13 +12534,6 @@ ALTER TABLE ONLY public.outbound_reconciliation_cases
     ADD CONSTRAINT outbound_reconciliation_cases_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: outbound_reconciliation_cases outbound_reconciliation_cases_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.outbound_reconciliation_cases
-    ADD CONSTRAINT outbound_reconciliation_cases_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: outbound_reconciliation_cases outbound_reconciliation_cases_resolution_audit_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -12897,25 +12541,11 @@ ALTER TABLE ONLY public.outbound_reconciliation_cases
     ADD CONSTRAINT outbound_reconciliation_cases_resolution_audit_event_id_fkey FOREIGN KEY (resolution_audit_event_id) REFERENCES public.audit_events(id) ON DELETE RESTRICT;
 
 --
--- Name: outbox_events outbox_events_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.outbox_events
-    ADD CONSTRAINT outbox_events_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: project_asset_accounts project_asset_accounts_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
 ALTER TABLE ONLY public.project_asset_accounts
     ADD CONSTRAINT project_asset_accounts_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: project_asset_accounts project_asset_accounts_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.project_asset_accounts
-    ADD CONSTRAINT project_asset_accounts_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: project_asset_postings project_asset_postings_audit_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -12932,20 +12562,6 @@ ALTER TABLE ONLY public.project_asset_postings
     ADD CONSTRAINT project_asset_postings_reverses_posting_id_fkey FOREIGN KEY (reverses_posting_id) REFERENCES public.project_asset_postings(id) ON DELETE RESTRICT;
 
 --
--- Name: project_chain_transaction_roles project_chain_transaction_roles_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.project_chain_transaction_roles
-    ADD CONSTRAINT project_chain_transaction_roles_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
--- Name: project_chain_transactions project_chain_transactions_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.project_chain_transactions
-    ADD CONSTRAINT project_chain_transactions_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: solana_sweep_transaction_intents solana_sweep_transaction_intents_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -12958,13 +12574,6 @@ ALTER TABLE ONLY public.solana_sweep_transaction_intents
 
 ALTER TABLE ONLY public.solana_transaction_intents
     ADD CONSTRAINT solana_transaction_intents_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: solana_transaction_intents solana_transaction_intents_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.solana_transaction_intents
-    ADD CONSTRAINT solana_transaction_intents_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: sweeping_sessions sweeping_sessions_token_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -13030,13 +12639,6 @@ ALTER TABLE ONLY public.tron_transaction_intents
     ADD CONSTRAINT tron_transaction_intents_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
 
 --
--- Name: tron_transaction_intents tron_transaction_intents_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.tron_transaction_intents
-    ADD CONSTRAINT tron_transaction_intents_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: utxos utxos_transaction_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -13093,13 +12695,6 @@ ALTER TABLE ONLY public.webhook_deliveries
     ADD CONSTRAINT webhook_deliveries_replayed_from_delivery_id_fkey FOREIGN KEY (replayed_from_delivery_id) REFERENCES public.webhook_deliveries(id) ON DELETE RESTRICT;
 
 --
--- Name: webhook_endpoints webhook_endpoints_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.webhook_endpoints
-    ADD CONSTRAINT webhook_endpoints_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
-
---
 -- Name: withdrawal_reservations withdrawal_reservations_settlement_posting_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -13112,13 +12707,6 @@ ALTER TABLE ONLY public.withdrawal_reservations
 
 ALTER TABLE ONLY public.withdrawals
     ADD CONSTRAINT withdrawals_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: withdrawals withdrawals_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.withdrawals
-    ADD CONSTRAINT withdrawals_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: xrpl_account_reserves xrpl_account_reserves_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -13154,13 +12742,6 @@ ALTER TABLE ONLY public.xrpl_sweep_transaction_intents
 
 ALTER TABLE ONLY public.xrpl_transaction_intents
     ADD CONSTRAINT xrpl_transaction_intents_blockchain_id_fkey FOREIGN KEY (blockchain_id) REFERENCES public.blockchains(id) ON DELETE RESTRICT;
-
---
--- Name: xrpl_transaction_intents xrpl_transaction_intents_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
---
-
-ALTER TABLE ONLY public.xrpl_transaction_intents
-    ADD CONSTRAINT xrpl_transaction_intents_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE RESTRICT;
 
 --
 -- Name: xrpl_trust_lines xrpl_trust_lines_blockchain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: fiatless_schema_owner
@@ -13337,12 +12918,6 @@ GRANT ALL ON FUNCTION public.mirror_project_chain_transaction_compatibility() TO
 REVOKE ALL ON FUNCTION public.mirror_project_chain_transaction_role() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.mirror_project_chain_transaction_role() TO fiatless_runtime;
 
---
--- Name: FUNCTION protect_api_key_identity(); Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-REVOKE ALL ON FUNCTION public.protect_api_key_identity() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_api_key_identity() TO fiatless_runtime;
 
 --
 -- Name: FUNCTION protect_bitcoin_reservation_lifecycle(); Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -14271,12 +13846,6 @@ GRANT INSERT(id) ON TABLE public.evm_sweep_fee_reservations TO fiatless_sweep_wr
 GRANT INSERT(evm_sweep_item_id) ON TABLE public.evm_sweep_fee_reservations TO fiatless_sweep_writer;
 
 --
--- Name: COLUMN evm_sweep_fee_reservations.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_fee_reservations TO fiatless_sweep_writer;
-
---
 -- Name: COLUMN evm_sweep_fee_reservations.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -14401,12 +13970,6 @@ GRANT INSERT(evm_sweep_item_id) ON TABLE public.evm_sweep_leg_executions TO fiat
 --
 
 GRANT INSERT(session_id) ON TABLE public.evm_sweep_leg_executions TO fiatless_sweep_writer;
-
---
--- Name: COLUMN evm_sweep_leg_executions.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_leg_executions TO fiatless_sweep_writer;
 
 --
 -- Name: COLUMN evm_sweep_leg_executions.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -14898,18 +14461,6 @@ GRANT SELECT ON TABLE public.active_project_asset_holds TO fiatless_sweep_writer
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.admin_users TO fiatless_admin;
-
---
--- Name: TABLE api_keys; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.api_keys TO fiatless_runtime;
-
---
--- Name: TABLE api_rate_limit_counters; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.api_rate_limit_counters TO fiatless_runtime;
 
 --
 -- Name: TABLE asset_allowlist_revisions; Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -15777,12 +15328,6 @@ GRANT INSERT(evm_sweep_leg_execution_id) ON TABLE public.evm_sweep_fee_settlemen
 GRANT INSERT(project_asset_posting_id) ON TABLE public.evm_sweep_fee_settlements TO fiatless_sweep_writer;
 
 --
--- Name: COLUMN evm_sweep_fee_settlements.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_fee_settlements TO fiatless_sweep_writer;
-
---
 -- Name: COLUMN evm_sweep_fee_settlements.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -15830,12 +15375,6 @@ GRANT INSERT(id) ON TABLE public.evm_sweep_items TO fiatless_sweep_writer;
 --
 
 GRANT INSERT(session_id) ON TABLE public.evm_sweep_items TO fiatless_sweep_writer;
-
---
--- Name: COLUMN evm_sweep_items.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_items TO fiatless_sweep_writer;
 
 --
 -- Name: COLUMN evm_sweep_items.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -15921,12 +15460,6 @@ GRANT SELECT ON TABLE public.evm_sweep_reconciliation_cases TO fiatless_runtime;
 --
 
 GRANT INSERT(id) ON TABLE public.evm_sweep_reconciliation_cases TO fiatless_sweep_writer;
-
---
--- Name: COLUMN evm_sweep_reconciliation_cases.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_reconciliation_cases TO fiatless_sweep_writer;
 
 --
 -- Name: COLUMN evm_sweep_reconciliation_cases.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -16321,12 +15854,6 @@ GRANT INSERT(signed_transaction_intent_id) ON TABLE public.evm_sweep_transaction
 GRANT INSERT(chain_transaction_id) ON TABLE public.evm_sweep_transaction_links TO fiatless_sweep_writer;
 
 --
--- Name: COLUMN evm_sweep_transaction_links.project_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT INSERT(project_id) ON TABLE public.evm_sweep_transaction_links TO fiatless_sweep_writer;
-
---
 -- Name: COLUMN evm_sweep_transaction_links.blockchain_id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
 --
 
@@ -16455,19 +15982,6 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_chain_transaction_role
 --
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_chain_transactions TO fiatless_runtime;
-
---
--- Name: TABLE projects; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.projects TO fiatless_runtime;
-GRANT SELECT ON TABLE public.projects TO fiatless_sweep_writer;
-
---
--- Name: COLUMN projects.id; Type: ACL; Schema: public; Owner: fiatless_schema_owner
---
-
-GRANT UPDATE(id) ON TABLE public.projects TO fiatless_sweep_writer;
 
 --
 -- Name: TABLE signed_transaction_intents; Type: ACL; Schema: public; Owner: fiatless_schema_owner
@@ -16883,20 +16397,5 @@ ALTER DEFAULT PRIVILEGES FOR ROLE fiatless_schema_owner REVOKE ALL ON FUNCTIONS 
 --
 -- PostgreSQL database dump complete
 --
-
--- V1 is deliberately single-tenant. The deterministic project makes bootstrap
--- API keys project-scoped without hiding an implicit tenant in application code.
--- The metadata marker lets the rollback remove only a row this migration created,
--- and only while it remains unreferenced.
-INSERT INTO projects (id, slug, name, status, metadata)
-VALUES (
-    '00000000-0000-0000-0000-000000000001',
-    'default',
-    'Default project',
-    'active',
-    '{"provisioned_by":"migration:8_functions_triggers_views_constraints_grants"}'::jsonb
-)
-ON CONFLICT (id) DO NOTHING;
-
 
 COMMIT;

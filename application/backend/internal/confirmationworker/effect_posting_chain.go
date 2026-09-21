@@ -24,7 +24,7 @@ func validateChainEffectPostingRoot(
 	amount ledger.ExactAmount,
 ) error {
 	if root.ChainEffectID == nil || *root.ChainEffectID != effect.EffectID ||
-		root.ProjectAssetAccountID != account.ID || root.ProjectID != effect.ProjectID ||
+		root.ProjectAssetAccountID != account.ID ||
 		root.BlockchainID != effect.BlockchainID || root.ChainAssetID != effect.ChainAssetID ||
 		root.Direction != direction || root.Role != role ||
 		root.SourceType != models.ProjectAssetPostingSourceChainEffect ||
@@ -37,7 +37,7 @@ func validateChainEffectPostingRoot(
 func appendChainEffectCycleAudit(
 	tx *gorm.DB,
 	workerID string,
-	projectID, transactionID uuid.UUID,
+	transactionID uuid.UUID,
 	txHash string,
 	inclusionBlockHash *string,
 	action, reason string,
@@ -52,7 +52,7 @@ func appendChainEffectCycleAudit(
 	encoded, _ := json.Marshal(metadata)
 	auditID := uuid.New()
 	audit := models.AuditEvent{
-		ID: auditID, ProjectID: &projectID, ActorType: models.AuditActorTypeWorker,
+		ID: auditID, ActorType: models.AuditActorTypeWorker,
 		ActorID: workerID, Action: action, TargetType: "chain_transaction",
 		TargetID: transactionID.String(), Metadata: datatypes.JSON(encoded),
 		OccurredAt: now, CreatedAt: now,
@@ -76,7 +76,7 @@ func appendExactPostingReversal(
 	}
 	reversal := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
-		ProjectID: leaf.ProjectID, BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
+		BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
 		Direction: direction, Amount: leaf.Amount, RawAmount: leaf.Amount.String(),
 		Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 		AuditEventID: &auditID, ReversesPostingID: &leaf.ID,

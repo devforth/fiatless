@@ -147,7 +147,6 @@ type ChainAssetState struct {
 
 type DepositWallet struct {
 	ID                          uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID                   uuid.UUID `gorm:"type:uuid"`
 	BlockchainID                uuid.UUID `gorm:"type:uuid"`
 	WalletID                    *uuid.UUID
 	ExternalID                  string
@@ -189,7 +188,6 @@ type DepositWalletRequestedAsset struct {
 
 type Withdrawal struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID          uuid.UUID `gorm:"type:uuid"`
 	BlockchainID       uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID       uuid.UUID `gorm:"type:uuid"`
 	AllowlistRevision  int64
@@ -224,7 +222,6 @@ type Withdrawal struct {
 }
 
 type ProjectChainTransaction struct {
-	ProjectID          uuid.UUID `gorm:"type:uuid;primaryKey"`
 	ChainTransactionID uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID `gorm:"type:uuid"`
 	Source             ProjectTransactionSource
@@ -234,7 +231,6 @@ type ProjectChainTransaction struct {
 // ProjectChainTransactionRole is the append-only multi-role visibility view.
 // The compatibility ProjectChainTransaction row remains while callers migrate.
 type ProjectChainTransactionRole struct {
-	ProjectID          uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	ChainTransactionID uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID                `gorm:"type:uuid"`
 	Role               ProjectTransactionSource `gorm:"type:varchar(16);primaryKey"`

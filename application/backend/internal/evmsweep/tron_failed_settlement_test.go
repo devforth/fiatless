@@ -24,7 +24,6 @@ import (
 // query that fails: it is a query that succeeds and then ignores what it read.
 
 const (
-	tronSweepFixtureProject   = "00000000-0000-0000-0000-000000000001"
 	tronSweepFixtureReference = "0x2b6653dc"
 	tronSweepFixtureOwner     = "tron-sweep-settlement-test"
 )

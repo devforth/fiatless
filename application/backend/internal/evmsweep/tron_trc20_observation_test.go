@@ -68,7 +68,7 @@ func TestTronTRC20ObservationPersistsTheStoredBlockSpelling(t *testing.T) {
 	}
 	ctx := context.Background()
 	session, err := store.QueueSession(ctx, QueueSessionRequest{
-		ProjectID: core.projectID, BlockchainID: blockchainID, ChainAssetID: tokenAsset,
+		BlockchainID: blockchainID, ChainAssetID: tokenAsset,
 		RequestToken: uuid.New(), CreatedBy: tronSweepFixtureOwner,
 	})
 	if err != nil {

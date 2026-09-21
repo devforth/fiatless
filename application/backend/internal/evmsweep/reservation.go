@@ -59,7 +59,6 @@ func (status EVMSweepFeeReservationStatus) valid() bool {
 type EVMSweepFeeReservation struct {
 	ID                    uuid.UUID                    `gorm:"column:id"`
 	EVMSweepItemID        uuid.UUID                    `gorm:"column:evm_sweep_item_id"`
-	ProjectID             uuid.UUID                    `gorm:"column:project_id"`
 	BlockchainID          uuid.UUID                    `gorm:"column:blockchain_id"`
 	NativeChainAssetID    uuid.UUID                    `gorm:"column:native_chain_asset_id"`
 	ProjectAssetAccountID uuid.UUID                    `gorm:"column:project_asset_account_id"`
@@ -80,7 +79,6 @@ type EVMSweepFeeReservation struct {
 
 type reservationSessionRow struct {
 	SessionID         uuid.UUID                    `gorm:"column:session_id"`
-	ProjectID         uuid.UUID                    `gorm:"column:project_id"`
 	BlockchainID      uuid.UUID                    `gorm:"column:blockchain_id"`
 	ChainAssetID      uuid.UUID                    `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64                        `gorm:"column:allowlist_revision"`
@@ -100,7 +98,6 @@ type reservationSessionRow struct {
 func (row reservationSessionRow) planningSession() planningSessionRow {
 	return planningSessionRow{
 		SessionID:         row.SessionID,
-		ProjectID:         row.ProjectID,
 		BlockchainID:      row.BlockchainID,
 		ChainAssetID:      row.ChainAssetID,
 		AllowlistRevision: row.AllowlistRevision,
@@ -589,7 +586,6 @@ type nativeReservationPlanRow struct {
 	PlanID             uuid.UUID `gorm:"column:plan_id"`
 	ItemID             uuid.UUID `gorm:"column:item_id"`
 	ObservationID      uuid.UUID `gorm:"column:observation_id"`
-	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
 	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
@@ -622,7 +618,7 @@ func loadNativeReservation(
 	result := tx.Raw(`
 		SELECT plan.id AS plan_id, plan.evm_sweep_item_id AS item_id,
 		       plan.balance_observation_id AS observation_id,
-		       item.project_id, plan.blockchain_id,
+		       plan.blockchain_id,
 		       plan.chain_asset_id AS native_chain_asset_id,
 		       plan.eip155_chain_id, plan.plan_generation,
 		       plan.maximum_fee_atomic, asset.decimals AS native_asset_decimals
@@ -663,7 +659,6 @@ func validNativeReservationReplay(
 		plan.ObservationID == request.ObservationID &&
 		plan.BlockchainID == blockchainID &&
 		sameReplayFence(plan.EIP155ChainID, replayFence) &&
-		plan.ProjectID == reservation.ProjectID &&
 		plan.BlockchainID == reservation.BlockchainID &&
 		plan.NativeChainAssetID == reservation.NativeChainAssetID &&
 		plan.PlanGeneration == reservation.PlanGeneration &&
@@ -674,7 +669,6 @@ type erc20ReservationPlanRow struct {
 	PlanID             uuid.UUID `gorm:"column:plan_id"`
 	ItemID             uuid.UUID `gorm:"column:item_id"`
 	ObservationID      uuid.UUID `gorm:"column:observation_id"`
-	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
 	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
@@ -707,7 +701,7 @@ func loadERC20Reservation(
 	result := tx.Raw(`
 		SELECT plan.id AS plan_id, plan.evm_sweep_item_id AS item_id,
 		       plan.erc20_balance_observation_id AS observation_id,
-		       item.project_id, plan.blockchain_id, plan.native_chain_asset_id,
+		       plan.blockchain_id, plan.native_chain_asset_id,
 		       plan.eip155_chain_id, plan.plan_generation,
 		       plan.aggregate_maximum_fee_atomic AS maximum_fee_atomic,
 		       asset.decimals AS native_asset_decimals
@@ -748,7 +742,6 @@ func validERC20ReservationReplay(
 		plan.ObservationID == request.ObservationID &&
 		plan.BlockchainID == blockchainID &&
 		sameReplayFence(plan.EIP155ChainID, replayFence) &&
-		plan.ProjectID == reservation.ProjectID &&
 		plan.BlockchainID == reservation.BlockchainID &&
 		plan.NativeChainAssetID == reservation.NativeChainAssetID &&
 		plan.PlanGeneration == reservation.PlanGeneration &&
@@ -760,7 +753,7 @@ func validFeeReservation(
 	request ReservePlanRequest,
 ) bool {
 	if reservation.ID == uuid.Nil || reservation.EVMSweepItemID != request.ItemID ||
-		reservation.ProjectID == uuid.Nil || reservation.BlockchainID == uuid.Nil ||
+		reservation.BlockchainID == uuid.Nil ||
 		reservation.NativeChainAssetID == uuid.Nil ||
 		reservation.ProjectAssetAccountID == uuid.Nil || reservation.PlanGeneration <= 0 ||
 		reservation.ReservationToken != request.ReservationToken ||
@@ -798,7 +791,7 @@ func lockReservationSessionForItem(
 	}
 	var session reservationSessionRow
 	result := tx.Raw(`
-		SELECT session.id AS session_id, session.project_id,
+		SELECT session.id AS session_id,
 		       session.blockchain_id, session.chain_asset_id,
 		       session.allowlist_revision, session.sweep_policy_digest,
 		       session.treasury_address, session.planning_cutoff_at,
@@ -945,13 +938,13 @@ func lockNativeReservationAccount(
 		  JOIN chain_assets AS asset
 		    ON asset.id = account.chain_asset_id
 		   AND asset.blockchain_id = account.blockchain_id
-		 WHERE account.project_id = ? AND account.blockchain_id = ?
+		 WHERE account.blockchain_id = ?
 		   AND account.chain_asset_id = ? AND account.status = 'active'
 		   AND asset.standard = 'native' AND asset.amount_model = 'atomic_integer'
 		   AND asset.decimals BETWEEN 0 AND 255
 		 ORDER BY account.id
 		 FOR UPDATE OF account FOR SHARE OF asset
-	`, session.ProjectID, session.BlockchainID, nativeChainAssetID).Scan(&account)
+	`, session.BlockchainID, nativeChainAssetID).Scan(&account)
 	if result.Error != nil {
 		return reservationAccountRow{},
 			fmt.Errorf("lock EVM sweep native asset account: %w", result.Error)
@@ -1074,16 +1067,16 @@ func insertFeeReservation(
 	result := tx.Exec(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		INSERT INTO evm_sweep_fee_reservations (
-			id, evm_sweep_item_id, project_id, blockchain_id,
+			id, evm_sweep_item_id, blockchain_id,
 			native_chain_asset_id, project_asset_account_id,
 			native_plan_id, erc20_plan_id, plan_generation,
 			amount, raw_amount, reservation_token, reserved_by,
 			status, created_at, updated_at
 		)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?,
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?,
 		       'active', db_time.now, db_time.now
 		  FROM db_time
-	`, reservationID, request.ItemID, session.ProjectID, session.BlockchainID,
+	`, reservationID, request.ItemID, session.BlockchainID,
 		nativeChainAssetID, accountID, nativePlanID, erc20PlanID, planGeneration,
 		amount.String(), amount.String(), request.ReservationToken, request.ReservedBy)
 	return requireOneRow(

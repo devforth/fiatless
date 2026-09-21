@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -20,84 +19,11 @@ func durablePtr[T any](value T) *T {
 	return &value
 }
 
-func seedDurableProject(t *testing.T, db *gorm.DB, label string) models.Project {
-	t.Helper()
-
-	project := models.Project{
-		ID:       uuid.New(),
-		Slug:     strings.ToLower(label) + "-" + uuid.NewString(),
-		Name:     label,
-		Status:   models.ProjectStatusActive,
-		Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&project).Error; err != nil {
-		t.Fatalf("seed durable project: %v", err)
-	}
-	return project
-}
-
-func seedDurableAPIKey(t *testing.T, db *gorm.DB, project models.Project, label string) models.APIKey {
-	t.Helper()
-
-	key := models.APIKey{
-		ID:            uuid.New(),
-		ProjectID:     project.ID,
-		Name:          label,
-		KeyPrefix:     "flt_" + uuid.NewString()[:12],
-		KeyHash:       bytes.Repeat([]byte{0x42}, 32),
-		HashAlgorithm: "sha256",
-		Scopes:        datatypes.JSON([]byte(`["wallets:write","ledger:read"]`)),
-		Metadata:      datatypes.JSON([]byte(`{"origin":"test"}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&key).Error; err != nil {
-		t.Fatalf("seed durable API key: %v", err)
-	}
-	return key
-}
-
-func TestDurableAPIKeysAndIdempotencyConstraints(t *testing.T) {
+func TestIdempotencyClaimConstraints(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	project := seedDurableProject(t, db, "idempotency-primary")
-	apiKey := seedDurableAPIKey(t, db, project, "command client")
-
-	if err := db.Model(&models.APIKey{}).
-		Where("id = ?", apiKey.ID).
-		Update("key_hash", bytes.Repeat([]byte{0x24}, 32)).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("API key digest mutation error = %v, want immutable trigger error", err)
-	}
-
-	invalidHashKey := models.APIKey{
-		ID: uuid.New(), ProjectID: project.ID, Name: "short hash", KeyPrefix: "flt_" + uuid.NewString()[:12],
-		KeyHash: []byte("plaintext-is-not-a-digest"), HashAlgorithm: "sha256",
-		Scopes: datatypes.JSON([]byte(`["ledger:read"]`)), Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&invalidHashKey).Error; err == nil {
-		t.Fatal("API key with a short non-digest value unexpectedly succeeded")
-	}
-
-	invalidScopesKey := models.APIKey{
-		ID: uuid.New(), ProjectID: project.ID, Name: "invalid scopes", KeyPrefix: "flt_" + uuid.NewString()[:12],
-		KeyHash: bytes.Repeat([]byte{0x31}, 32), HashAlgorithm: "sha256",
-		Scopes: datatypes.JSON([]byte(`{"scope":"ledger:read"}`)), Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&invalidScopesKey).Error; err == nil {
-		t.Fatal("API key with non-array scopes unexpectedly succeeded")
-	}
-
-	otherProject := seedDurableProject(t, db, "idempotency-secondary")
 	now := time.Now().UTC()
-	crossProjectClaim := models.IdempotencyKey{
-		ID: uuid.New(), ProjectID: otherProject.ID, APIKeyID: &apiKey.ID,
-		Key: "cross-project", Operation: "POST /api/v1/wallets",
-		RequestHash: bytes.Repeat([]byte{0x11}, 32), RequestHashAlgorithm: "sha256",
-		Status: models.IdempotencyStatusProcessing, ExpiresAt: now.Add(time.Hour),
-	}
-	if err := db.Omit(clause.Associations).Create(&crossProjectClaim).Error; err == nil {
-		t.Fatal("idempotency claim linked to another project's API key unexpectedly succeeded")
-	}
-
 	claim := models.IdempotencyKey{
-		ID: uuid.New(), ProjectID: project.ID, APIKeyID: &apiKey.ID,
+		ID:  uuid.New(),
 		Key: "wallet-create-42", Operation: "POST /api/v1/wallets",
 		RequestHash: bytes.Repeat([]byte{0x12}, 32), RequestHashAlgorithm: "sha256",
 		Status: models.IdempotencyStatusProcessing, ExpiresAt: now.Add(24 * time.Hour),
@@ -112,22 +38,13 @@ func TestDurableAPIKeysAndIdempotencyConstraints(t *testing.T) {
 	duplicate.RequestHash = bytes.Repeat([]byte{0x13}, 32)
 	duplicate.CreatedAt = time.Time{}
 	duplicate.UpdatedAt = time.Time{}
-	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil {
-		t.Fatal("duplicate project/idempotency key unexpectedly succeeded")
-	}
-
-	otherProjectClaim := claim
-	otherProjectClaim.ID = uuid.New()
-	otherProjectClaim.ProjectID = otherProject.ID
-	otherProjectClaim.APIKeyID = nil
-	otherProjectClaim.CreatedAt = time.Time{}
-	otherProjectClaim.UpdatedAt = time.Time{}
-	if err := db.Omit(clause.Associations).Create(&otherProjectClaim).Error; err != nil {
-		t.Fatalf("same idempotency key in another project should be independent: %v", err)
+	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil ||
+		!strings.Contains(err.Error(), "uq_idempotency_keys_key") {
+		t.Fatalf("duplicate idempotency key error = %v, want uq_idempotency_keys_key", err)
 	}
 
 	invalidProcessing := models.IdempotencyKey{
-		ID: uuid.New(), ProjectID: project.ID, Key: "processing-with-response",
+		ID: uuid.New(), Key: "processing-with-response",
 		Operation: "POST /api/v1/wallets", RequestHash: bytes.Repeat([]byte{0x14}, 32),
 		RequestHashAlgorithm: "sha256", Status: models.IdempotencyStatusProcessing,
 		ResponseStatus: durablePtr(202), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
@@ -196,10 +113,10 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	// rejected outright by the deposit-identity trigger.
 	if err := fixture.db.Exec(`
 		INSERT INTO history_backfill_jobs (
-			id, project_id, wallet_id, blockchain_id, provider, stream,
+			id, wallet_id, blockchain_id, provider, stream,
 			generation, opaque_cursor, allowlist_revision
-		) VALUES (?, ?, ?, ?, ?, ?, ?, '{}'::jsonb, ?)
-	`, uuid.New(), fixture.projectID, fixture.walletID, fixture.blockchainID,
+		) VALUES (?, ?, ?, ?, ?, ?, '{}'::jsonb, ?)
+	`, uuid.New(), fixture.walletID, fixture.blockchainID,
 		"etherscan_v2", "legacy-proto0", 1, 1).Error; err == nil ||
 		!strings.Contains(err.Error(), "canonical protocol 1") {
 		t.Fatalf("protocol-0 insert error = %v, want canonical protocol 1 rejection", err)
@@ -331,12 +248,9 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 
 func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	project := seedDurableProject(t, db, "outbox-audit")
-	apiKey := seedDurableAPIKey(t, db, project, "audited client")
-
 	now := time.Now().UTC()
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &project.ID,
+		ID:               uuid.New(),
 		DeduplicationKey: "wallet.created:" + uuid.NewString(), EventType: "wallet.created",
 		AggregateType: "wallet", AggregateID: uuid.NewString(), SchemaVersion: 1,
 		Payload:    datatypes.JSON([]byte(`{"amount":"100000000000000000000.000001","status":"pending"}`)),
@@ -377,8 +291,8 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 
 	requestID := uuid.NewString()
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &project.ID, APIKeyID: &apiKey.ID,
-		ActorType: models.AuditActorTypeAPIKey, ActorID: apiKey.ID.String(),
+		ID:        uuid.New(),
+		ActorType: models.AuditActorTypeAdminUser, ActorID: uuid.NewString(),
 		Action: "wallet.create", TargetType: "wallet", TargetID: event.AggregateID,
 		RequestID: &requestID, SourceIP: durablePtr("192.0.2.10"),
 		BeforeState: datatypes.JSON([]byte(`{}`)), AfterState: datatypes.JSON([]byte(`{"status":"pending"}`)),

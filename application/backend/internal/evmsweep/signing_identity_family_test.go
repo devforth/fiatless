@@ -11,7 +11,6 @@ import (
 func tronSigningIdentityFixture() SourceSignerIdentity {
 	return SourceSignerIdentity{
 		Role:            SignerRoleDepositWallet,
-		ProjectID:       uuid.New(),
 		BlockchainID:    uuid.New(),
 		EVMSweepItemID:  uuid.New(),
 		DepositWalletID: uuid.New(),
@@ -30,7 +29,6 @@ func tronSigningIdentityFixture() SourceSignerIdentity {
 func evmSigningIdentityFixture() SourceSignerIdentity {
 	return SourceSignerIdentity{
 		Role:            SignerRoleDepositWallet,
-		ProjectID:       uuid.New(),
 		BlockchainID:    uuid.New(),
 		EVMSweepItemID:  uuid.New(),
 		DepositWalletID: uuid.New(),

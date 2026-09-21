@@ -59,20 +59,8 @@ BEGIN
            AND c.relname <> 'schema_migrations'
          ORDER BY c.relname
     LOOP
-        IF relation = 'projects' THEN
-            -- The seeded default project is not evidence: version 8 created it,
-            -- and version 8's down removes it. Any OTHER project row is an
-            -- operator's.
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I'
-                '  WHERE id <> %L'
-                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %L)',
-                relation, '00000000-0000-0000-0000-000000000001',
-                'migration:8_functions_triggers_views_constraints_grants') INTO occupied;
-        ELSE
-            EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
-              INTO occupied;
-        END IF;
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
+          INTO occupied;
         IF occupied THEN
             witness := relation;
             EXIT;

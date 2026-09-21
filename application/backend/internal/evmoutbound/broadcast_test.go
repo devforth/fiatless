@@ -69,7 +69,7 @@ func TestAcceptBroadcastOutboxConflictRollsBackEverything(t *testing.T) {
 	fixture := seedBroadcastFixture(t)
 	now := databaseTime(t, fixture.db)
 	conflicting := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &testProjectID,
+		ID:               uuid.New(),
 		DeduplicationKey: withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
 		EventType:        "withdrawal.broadcast", AggregateType: "withdrawal",
 		AggregateID: fixture.prepared.WithdrawalID.String(), SchemaVersion: 1,
@@ -260,7 +260,7 @@ func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	digest := sha256.Sum256(wire)
 	txHash := "0x" + strings.Repeat("a", 64)
 	intent := SignedTransactionIntent{
-		ID: uuid.New(), WithdrawalID: execution.Lease.WithdrawalID, ProjectID: testProjectID,
+		ID: uuid.New(), WithdrawalID: execution.Lease.WithdrawalID,
 		BlockchainID: base.blockchainID, ChainAssetID: base.tokenAssetID,
 		SigningGeneration:      int64(execution.Lease.AttemptCount),
 		WithdrawalFencingToken: execution.Lease.FencingToken,
@@ -321,14 +321,14 @@ func seedBroadcastAccount(
 ) models.ProjectAssetAccount {
 	t.Helper()
 	account := models.ProjectAssetAccount{
-		ID: uuid.New(), ProjectID: testProjectID, BlockchainID: blockchainID,
+		ID: uuid.New(), BlockchainID: blockchainID,
 		ChainAssetID: assetID, Status: models.ProjectAssetAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, db, &account)
 	now := databaseTime(t, db)
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &testProjectID,
+		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "broadcast-test-operator",
 		Action: "broadcast.fixture.credit", TargetType: "project_asset_account",
 		TargetID: account.ID.String(), Metadata: datatypes.JSON([]byte(`{"safe":true}`)),
@@ -337,7 +337,7 @@ func seedBroadcastAccount(
 	createModel(t, db, &audit)
 	amount := testutil.MustParseExactAmount(credit)
 	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID, ProjectID: testProjectID,
+		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		BlockchainID: blockchainID, ChainAssetID: assetID,
 		Direction: models.ProjectAssetPostingDirectionCredit,
 		Amount:    amount, RawAmount: amount.String(), Role: models.ProjectAssetPostingRoleAdjustment,
@@ -360,7 +360,7 @@ func seedBroadcastReservation(
 	amount := testutil.MustParseExactAmount(value)
 	reservation := WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectAssetAccountID: account.ID,
-		ProjectID: testProjectID, BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
+		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount, RawAmount: amount.String(),
 		Status: models.WithdrawalReservationStatusActive, WithdrawalFencingToken: lease.FencingToken,
 		ReservationToken: uuid.New(), ReservedBy: lease.Owner,

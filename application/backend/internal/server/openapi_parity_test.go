@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
@@ -81,57 +80,21 @@ func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 
 // TestOpenAPIKeepsMerchantSweepControlOutOfV1.
 //
-// ADR 0003 defers merchant-facing sweep control deliberately: sweeping is an
-// internal treasury operation with operator tooling, not a customer API. The
+// Merchant-facing sweep control is deferred from v1 deliberately: sweeping is
+// an internal treasury operation with operator tooling, not a customer API. The
 // parity test above would happily "fix" a mismatch in either direction, so this
 // states which direction is correct — neither side may add a sweep route and
 // call the contract consistent again.
 func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 	for key := range openAPIOperations(t) {
 		if strings.Contains(strings.ToLower(key), "sweep") {
-			t.Errorf("%s exposes merchant sweep control at %s; ADR 0003 defers it from v1",
+			t.Errorf("%s exposes merchant sweep control at %s; it is deferred from v1",
 				openAPIPath, key)
 		}
 	}
 	for key := range mainnetRuntimeOperations(t) {
 		if strings.Contains(strings.ToLower(key), "sweep") {
-			t.Errorf("the mainnet router mounts merchant sweep control at %s; ADR 0003 defers it from v1", key)
-		}
-	}
-}
-
-// TestOpenAPIDocumentsTheRateLimitContractEverywhere.
-//
-// The limiter runs in authorizeAPI, which is middleware: it can refuse ANY
-// mounted operation, not the handful someone remembered to annotate. A client
-// generated from a document where only some operations admit a 429 treats the
-// rest as an unexpected error, which is exactly the failure the header contract
-// exists to prevent.
-//
-// The headers are asserted by name, not merely counted, because a client acts
-// on Retry-After specifically: a 429 that documents no wait interval tells a
-// caller to back off without saying how far.
-func TestOpenAPIDocumentsTheRateLimitContractEverywhere(t *testing.T) {
-	document := openAPIDocumentFor(t)
-
-	for path, methods := range document.Paths {
-		for method, operation := range methods {
-			if _, ok := operation.Responses["429"]; !ok {
-				t.Errorf("%s %s documents no 429; the limiter can refuse every mounted operation",
-					strings.ToUpper(method), path)
-			}
-		}
-	}
-
-	response, ok := document.Components.Responses["TooManyRequests"]
-	if !ok {
-		t.Fatal("the document defines no TooManyRequests response")
-	}
-	for _, header := range []string{
-		headerRetryAfter, headerRateLimit, headerRateLimitRemaining, headerRateLimitReset,
-	} {
-		if _, ok := response.Headers[header]; !ok {
-			t.Errorf("the documented 429 omits %s, which the runtime sends", header)
+			t.Errorf("the mainnet router mounts merchant sweep control at %s; it is deferred from v1", key)
 		}
 	}
 }
@@ -142,7 +105,7 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 	t.Helper()
 	digest := sha256.Sum256([]byte("openapi-parity-secret"))
 	keysJSON := fmt.Sprintf(
-		`[{"id":"parity","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read"]}]`,
+		`[{"id":"parity","sha256":"%s","scopes":["ledger:read"]}]`,
 		hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
@@ -150,11 +113,7 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 			APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
 		},
 	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, config.WebhookConfig{}))
+	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
 
 	operations := make(map[string]string)
 	for _, pattern := range router.Patterns {

@@ -282,13 +282,13 @@ func insertXRPLIntent(
 	}
 	result := tx.Exec(`
 		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			account_sequence, last_ledger_sequence, signed_at_ledger,
 			source_address, destination_address, destination_tag,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
+		execution.Lease.BlockchainID,
 		sequence, lastLedger, request.Account.ValidatedLedger,
 		execution.SourceAddress, execution.DestinationAddress, tag,
 		drops, currency, issuer, value, request.FeeDrops)

@@ -15,7 +15,6 @@ $guard$;
 DROP TABLE IF EXISTS public.wallets CASCADE;
 DROP TABLE IF EXISTS public.wallet_meta CASCADE;
 DROP TABLE IF EXISTS public.tokens CASCADE;
-DROP TABLE IF EXISTS public.projects CASCADE;
 DROP TABLE IF EXISTS public.deposit_wallets CASCADE;
 DROP TABLE IF EXISTS public.deposit_wallet_requested_assets CASCADE;
 DROP TABLE IF EXISTS public.confirmation_policy_heads CASCADE;

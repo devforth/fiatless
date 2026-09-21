@@ -257,13 +257,13 @@ func insertTronIntent(
 	parameters := signed.Parameters()
 	result := tx.Exec(`
 		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			ref_block_number, ref_block_bytes, ref_block_hash,
 			transaction_timestamp, expiration, fee_limit_sun,
 			source_address, destination_address, contract_address, amount_sun
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
+		execution.Lease.BlockchainID,
 		parameters.RefBlockNumber, parameters.RefBlockBytes, parameters.RefBlockHash,
 		parameters.TransactionTimestamp, parameters.Expiration, parameters.FeeLimitSun,
 		parameters.SourceAddress, parameters.DestinationAddress,

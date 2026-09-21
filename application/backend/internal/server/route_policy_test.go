@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/app"
 	"fiatless/internal/config"
@@ -18,15 +17,11 @@ import (
 
 func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	digest := sha256.Sum256([]byte("route-walk-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"walk","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"walk","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
 	}
-	router := newRouter(a, publicapi.NewHandler(nil, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, config.WebhookConfig{}))
+	router := newRouter(a, publicapi.NewHandler(nil, config.WebhookConfig{}))
 	seen := make(map[routePolicyKey]int)
 
 	for _, pattern := range router.Patterns {
@@ -63,8 +58,9 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	// 34 after the console could set a network's confirmation policy: the one
 	// door that decides when a deposit counts as money, so it carries the same
 	// chain-administration scope as admitting the network itself.
-	if len(apiRoutePolicies) != 34 {
-		t.Fatalf("policy count = %d, want 34", len(apiRoutePolicies))
+	// 35 after read-only Bitcoin node evidence became an operator route.
+	if len(apiRoutePolicies) != 35 {
+		t.Fatalf("policy count = %d, want 35", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -92,7 +88,7 @@ func TestRoutePolicyDefinitionsHaveNoDuplicateOrEmptyEntries(t *testing.T) {
 
 func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 	digest := sha256.Sum256([]byte("mainnet-route-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"mainnet","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read","wallets:write","withdrawals:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"mainnet","sha256":"%s","scopes":["ledger:read","wallets:write","withdrawals:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
 			Mode:    config.ModeMainnet,
@@ -118,8 +114,9 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/tron/start-sweeping"},
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
-		// The sweep control plane is operator tooling; ADR 0003 keeps it off
-		// the merchant contract, so mainnet does not mount it.
+		{http.MethodGet, "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow"},
+		// The sweep control plane is operator tooling and stays off the
+		// merchant contract, so mainnet does not mount it.
 		{http.MethodPost, "/api/v1/sweeps/sessions"},
 		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
 		// Token listing on mainnet is the CLI's: docs/runbooks/listing-a-token.md.
@@ -144,7 +141,7 @@ func TestLegacyTronSweepRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 
 	digest := sha256.Sum256([]byte("tron-containment-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"tron-containment","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["admin:sweep"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"tron-containment","sha256":"%s","scopes":["admin:sweep"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
 			Mode:    config.ModeTestnet,
@@ -196,7 +193,7 @@ func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 	}
 
 	digest := sha256.Sum256([]byte("create-wallet-containment-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"create-wallet-containment","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["wallets:write"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"create-wallet-containment","sha256":"%s","scopes":["wallets:write"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
 			Mode:    config.ModeTestnet,
@@ -254,7 +251,7 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 
 	digest := sha256.Sum256([]byte("tron-balance-containment-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"tron-balance-containment","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
+	keysJSON := fmt.Sprintf(`[{"id":"tron-balance-containment","sha256":"%s","scopes":["ledger:read"]}]`, hex.EncodeToString(digest[:]))
 	a := &app.App{
 		Config: &config.Config{
 			Mode:    config.ModeTestnet,

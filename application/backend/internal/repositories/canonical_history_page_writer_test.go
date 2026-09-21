@@ -31,7 +31,7 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "canonical-history-page")
 	address := "0x" + strings.Repeat("aa", 20)
-	wallet := network.seedWallet(t, defaultExternalProjectID, address, true)
+	wallet := network.seedWallet(t, address, true)
 	var deposit models.DepositWallet
 	if err := db.Where("wallet_id = ?", wallet.walletID).First(&deposit).Error; err != nil {
 		t.Fatalf("load canonical history deposit wallet: %v", err)
@@ -41,7 +41,7 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 	jobID := uuid.New()
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		job := models.HistoryBackfillJob{
-			ID: jobID, ProjectID: wallet.projectID, WalletID: wallet.walletID,
+			ID: jobID, WalletID: wallet.walletID,
 			BlockchainID: network.blockchainID,
 			JobProtocol:  models.HistoryBackfillJobProtocolCanonical, DepositWalletID: &deposit.ID,
 			Provider: "etherscan_v2", Stream: "evm_txlist", Generation: 1,
@@ -190,7 +190,7 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 	if err := fixture.db.Model(&models.ChainEventObservation{}).Where("blockchain_id = ?", fixture.network.blockchainID).Count(&observationCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Model(&models.ProjectChainTransaction{}).Where("project_id = ?", fixture.wallet.projectID).Count(&visibilityCount).Error; err != nil {
+	if err := fixture.db.Model(&models.ProjectChainTransaction{}).Where("blockchain_id = ?", fixture.network.blockchainID).Count(&visibilityCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if eventCount != 1 || effectCount != 2 || observationCount != 1 || visibilityCount != 1 {

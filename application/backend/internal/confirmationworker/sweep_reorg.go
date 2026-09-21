@@ -29,7 +29,6 @@ const (
 
 type sweepCanonicalReorgCandidate struct {
 	ExecutionID               uuid.UUID                    `gorm:"column:execution_id"`
-	ProjectID                 uuid.UUID                    `gorm:"column:project_id"`
 	BlockchainID              uuid.UUID                    `gorm:"column:blockchain_id"`
 	ChainAssetID              uuid.UUID                    `gorm:"column:chain_asset_id"`
 	FeeReservationID          uuid.UUID                    `gorm:"column:fee_reservation_id"`
@@ -91,7 +90,7 @@ func (p *Processor) projectSweepCanonicalReorg(
 	}
 	reorgCase := models.EVMSweepCanonicalReorgCase{
 		ID: caseID, EVMSweepLegExecutionID: candidate.ExecutionID,
-		ProjectID: candidate.ProjectID, BlockchainID: candidate.BlockchainID,
+		BlockchainID:              candidate.BlockchainID,
 		ChainAssetID:              candidate.ChainAssetID,
 		ChainTransactionID:        candidate.ChainTransactionID,
 		SignedTransactionIntentID: candidate.SignedTransactionIntentID,
@@ -131,7 +130,6 @@ func loadSweepCanonicalReorgCandidate(
 	var candidate sweepCanonicalReorgCandidate
 	result := tx.WithContext(ctx).Raw(`
 		SELECT execution.id AS execution_id,
-		       execution.project_id,
 		       execution.blockchain_id,
 		       execution.chain_asset_id,
 		       execution.fee_reservation_id,
@@ -156,7 +154,6 @@ func loadSweepCanonicalReorgCandidate(
 		   AND link.blockchain_id = transaction.blockchain_id
 		  JOIN evm_sweep_leg_executions execution
 		    ON execution.id = link.evm_sweep_leg_execution_id
-		   AND execution.project_id = link.project_id
 		   AND execution.blockchain_id = link.blockchain_id
 		  JOIN LATERAL (
 		       -- A network has exactly one native asset; the ordering makes the
@@ -199,7 +196,7 @@ func loadSweepCanonicalReorgCandidate(
 			"reverted transaction %s matched %d settled sweep executions, expected one",
 			transactionID, result.RowsAffected)
 	}
-	if candidate.ExecutionID == uuid.Nil || candidate.ProjectID == uuid.Nil ||
+	if candidate.ExecutionID == uuid.Nil ||
 		candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil ||
 		candidate.FeeReservationID == uuid.Nil || candidate.ChainTransactionID == uuid.Nil ||
 		candidate.SignedTransactionIntentID == uuid.Nil || candidate.TransactionLinkID == uuid.Nil ||
@@ -254,8 +251,8 @@ func freezeSweepCanonicalReorgAccounts(
 	for _, target := range targets {
 		var account models.ProjectAssetAccount
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("project_id = ? AND blockchain_id = ? AND chain_asset_id = ?",
-				candidate.ProjectID, candidate.BlockchainID, target.assetID).
+			Where("blockchain_id = ? AND chain_asset_id = ?",
+				candidate.BlockchainID, target.assetID).
 			First(&account).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// A settled sweep always posted through its account.
@@ -293,7 +290,7 @@ func freezeSweepCanonicalReorgAccounts(
 
 		fence := models.EVMSweepCanonicalReorgAccountFence{
 			CaseID: reorgCase.ID, ProjectAssetAccountID: account.ID,
-			ProjectID: candidate.ProjectID, BlockchainID: candidate.BlockchainID,
+			BlockchainID: candidate.BlockchainID,
 			ChainAssetID: target.assetID, Purpose: target.purpose, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&fence).Error; err != nil {
@@ -563,7 +560,7 @@ func appendSweepCanonicalReorgAudit(
 		"former_inclusion_position":   candidate.FormerInclusionPosition,
 	})
 	audit := models.AuditEvent{
-		ID: auditID, ProjectID: &candidate.ProjectID, ActorType: models.AuditActorTypeWorker,
+		ID: auditID, ActorType: models.AuditActorTypeWorker,
 		ActorID: workerID, Action: "sweep.canonical_reorg_detected",
 		TargetType: "evm_sweep_leg_execution", TargetID: candidate.ExecutionID.String(),
 		Metadata: datatypes.JSON(metadata), OccurredAt: now, CreatedAt: now,
@@ -595,11 +592,9 @@ func appendSweepCanonicalReorgEvent(
 	if err != nil {
 		return fmt.Errorf("encode EVM sweep canonical reorg event: %w", err)
 	}
-	projectID := reorgCase.ProjectID
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &projectID,
-		DeduplicationKey: fmt.Sprintf("sweep-reorg:%s:%s", reorgCase.ID, eventType),
-		EventType:        eventType, AggregateType: "evm_sweep_leg_execution",
+		ID: uuid.New(), DeduplicationKey: fmt.Sprintf("sweep-reorg:%s:%s", reorgCase.ID, eventType),
+		EventType: eventType, AggregateType: "evm_sweep_leg_execution",
 		AggregateID: reorgCase.EVMSweepLegExecutionID.String(), SchemaVersion: 1,
 		Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}

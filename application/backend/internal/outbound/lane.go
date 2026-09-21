@@ -42,7 +42,6 @@ const (
 // Lease is one worker's exclusive, fenced claim on a withdrawal.
 type Lease struct {
 	WithdrawalID uuid.UUID
-	ProjectID    uuid.UUID
 	BlockchainID uuid.UUID
 	ChainAssetID uuid.UUID
 	Owner        string

@@ -20,10 +20,9 @@ import (
 func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "confirmation-repeated-reorg")
-	projectID := defaultExternalProjectID
 	controlled := "0x" + strings.Repeat("aa", 20)
 	uncontrolled := "0x" + strings.Repeat("bb", 20)
-	network.seedWallet(t, projectID, controlled, true)
+	network.seedWallet(t, controlled, true)
 	checkpointID := seedConfirmationCheckpoint(t, network, 114, 114)
 
 	writer, err := canonical.NewWriter(
@@ -46,20 +45,20 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	}
 	transaction := loadRepeatedReorgTransaction(t, db, network.blockchainID, batch.Transactions[0].TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateConfirmed, 1)
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 1, "2")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 1, "2")
 
 	firstReorgAt := time.Now().UTC().Truncate(time.Microsecond)
 	reverseRepeatedReorgDeposit(t, db, processor, network, transaction.ID, firstReorgAt)
 	transaction = loadRepeatedReorgTransaction(t, db, network.blockchainID, transaction.TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateReverted, 2)
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 2, "0")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 2, "0")
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return processor.ReverseReorgTx(t.Context(), tx, transaction.ID, firstReorgAt.Add(time.Microsecond))
 	}); err != nil {
 		t.Fatalf("replay first deposit reorg: %v", err)
 	}
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 2, "0")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 2, "0")
 
 	reincludeRepeatedReorgDeposit(t, db, network, checkpointID, transaction.ID)
 	if err := processor.ProcessNext(t.Context(), network.blockchainID, confirmationTestStream); err != nil {
@@ -67,27 +66,27 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	}
 	transaction = loadRepeatedReorgTransaction(t, db, network.blockchainID, transaction.TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateConfirmed, 3)
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 3, "2")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 3, "2")
 	if err := processor.ProcessNext(t.Context(), network.blockchainID, confirmationTestStream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("replay same-hash deposit confirmation = %v, want ErrNoTransaction", err)
 	}
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 3, "2")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 3, "2")
 
 	secondReorgAt := time.Now().UTC().Truncate(time.Microsecond)
 	reverseRepeatedReorgDeposit(t, db, processor, network, transaction.ID, secondReorgAt)
 	transaction = loadRepeatedReorgTransaction(t, db, network.blockchainID, transaction.TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateReverted, 4)
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 4, "0")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 4, "0")
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return processor.ReverseReorgTx(t.Context(), tx, transaction.ID, secondReorgAt.Add(time.Microsecond))
 	}); err != nil {
 		t.Fatalf("replay second deposit reorg: %v", err)
 	}
-	assertRepeatedReorgPostingState(t, db, projectID, network.assetID, 4, "0")
+	assertRepeatedReorgPostingState(t, db, network.assetID, 4, "0")
 
 	assertRepeatedReorgPostingAncestry(t, db, transaction.ID)
-	assertRepeatedReorgAudits(t, db, projectID, transaction)
-	assertRepeatedReorgOutbox(t, db, projectID, network.blockHash, transaction.ID)
+	assertRepeatedReorgAudits(t, db, transaction)
+	assertRepeatedReorgOutbox(t, db, network.blockHash, transaction.ID)
 
 	var outboundCases int64
 	if err := db.Model(&models.OutboundCanonicalReorgCase{}).
@@ -220,14 +219,14 @@ func assertRepeatedReorgTransaction(
 func assertRepeatedReorgPostingState(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, assetID uuid.UUID,
+	assetID uuid.UUID,
 	wantPostings int,
 	wantBalance string,
 ) {
 	t.Helper()
 	var postings int64
 	if err := db.Model(&models.ProjectAssetPosting{}).
-		Where("project_id = ? AND chain_asset_id = ?", projectID, assetID).Count(&postings).Error; err != nil {
+		Where("chain_asset_id = ?", assetID).Count(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
 	if postings != int64(wantPostings) {
@@ -237,8 +236,8 @@ func assertRepeatedReorgPostingState(
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
 		  FROM project_asset_postings
-		 WHERE project_id = ? AND chain_asset_id = ?
-	`, projectID, assetID).Scan(&balance).Error; err != nil {
+		 WHERE chain_asset_id = ?
+	`, assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
 	}
 	if balance != wantBalance {
@@ -285,14 +284,13 @@ func assertRepeatedReorgPostingAncestry(t *testing.T, db *gorm.DB, transactionID
 func assertRepeatedReorgAudits(
 	t *testing.T,
 	db *gorm.DB,
-	projectID uuid.UUID,
 	transaction models.ChainTransaction,
 ) {
 	t.Helper()
 	var audits []models.AuditEvent
 	if err := db.Where(
-		"project_id = ? AND target_type = 'chain_transaction' AND target_id = ? AND action IN ?",
-		projectID, transaction.ID.String(),
+		"target_type = 'chain_transaction' AND target_id = ? AND action IN ?",
+		transaction.ID.String(),
 		[]string{"ledger.chain_effects.reversed", "ledger.chain_effects.reapplied"},
 	).Order("occurred_at, id").Find(&audits).Error; err != nil {
 		t.Fatal(err)
@@ -321,7 +319,6 @@ func assertRepeatedReorgAudits(
 func assertRepeatedReorgOutbox(
 	t *testing.T,
 	db *gorm.DB,
-	projectID uuid.UUID,
 	blockHash string,
 	transactionID uuid.UUID,
 ) {
@@ -333,7 +330,7 @@ func assertRepeatedReorgOutbox(
 	}
 	var events []statusEvent
 	if err := db.Table("outbox_events").
-		Where("project_id = ? AND aggregate_id = ? AND event_type IN ?", projectID, transactionID.String(),
+		Where("aggregate_id = ? AND event_type IN ?", transactionID.String(),
 			[]string{"transaction.confirmed", "transaction.reverted"}).
 		Order("occurred_at, id").Scan(&events).Error; err != nil {
 		t.Fatal(err)
@@ -350,8 +347,8 @@ func assertRepeatedReorgOutbox(
 			coordinateKey = "former_inclusion_block_hash"
 		}
 		wantKey := fmt.Sprintf(
-			"chain-transaction:%s:%s:%s:canonicality-generation:%d:%s",
-			transactionID, status, blockHash, generation, projectID,
+			"chain-transaction:%s:%s:%s:canonicality-generation:%d",
+			transactionID, status, blockHash, generation,
 		)
 		// The payload is no longer uniformly stringly-typed: confirmation events
 		// carry an `amounts` array so a merchant can reconcile from the event

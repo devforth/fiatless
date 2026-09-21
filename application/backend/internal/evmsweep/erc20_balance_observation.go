@@ -403,7 +403,6 @@ func lockERC20ObservationItem(
 		  FROM evm_sweep_items AS item
 		  JOIN deposit_wallets AS deposit
 		    ON deposit.id = item.deposit_wallet_id
-		   AND deposit.project_id = item.project_id
 		   AND deposit.blockchain_id = item.blockchain_id
 		  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id
 		  JOIN wallet_meta AS metadata
@@ -419,7 +418,7 @@ func lockERC20ObservationItem(
 		   AND native_asset.standard = 'native'
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = item.blockchain_id
-		 WHERE item.id = ? AND item.session_id = ? AND item.project_id = ?
+		 WHERE item.id = ? AND item.session_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
 		   AND (
 		       item.status = 'queued'
@@ -456,7 +455,7 @@ func lockERC20ObservationItem(
 		   AND native_asset.amount_model = 'atomic_integer'
 		   AND native_asset.decimals BETWEEN 0 AND 255
 		 FOR SHARE OF item, deposit, wallet, metadata, token_asset, native_asset, runtime
-	`, itemID, session.SessionID, session.ProjectID,
+	`, itemID, session.SessionID,
 		session.BlockchainID, session.ChainAssetID,
 		tokenStandardFor(profile)).Scan(&item)
 	if result.Error != nil {

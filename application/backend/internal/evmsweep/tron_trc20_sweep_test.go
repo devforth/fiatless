@@ -298,8 +298,8 @@ func (f *tronTRC20SweepFixture) advanceHead(t *testing.T) {
 
 // confirm writes what canonical ingestion would once a broadcast leg lands in
 // the head block: the confirmed transaction from payer, and the fee it burned
-// as an event, an effect on the payer's wallet and a debit on the project's
-// native account.
+// as an event, an effect on the payer's wallet and a debit on the native
+// asset account.
 func (f *tronTRC20SweepFixture) confirm(
 	t *testing.T, txHash, payer string, payerWallet uuid.UUID, feeSun int64,
 ) {
@@ -356,12 +356,12 @@ func (f *tronTRC20SweepFixture) confirm(
 		feeDisplay, "-"+feeDisplay)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, chain_effect_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
+		) VALUES (?, ?, ?, ?, 'debit', ?::numeric, ?, 'network_fee',
 			'chain_effect', ?, ?, now(), now())`,
-		uuid.New(), f.accountID, f.projectID, f.blockchainID, f.nativeAsset,
+		uuid.New(), f.accountID, f.blockchainID, f.nativeAsset,
 		feeDisplay, feeDisplay, effectID, f.seed.owner)
 }
 

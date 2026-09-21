@@ -11,7 +11,6 @@
 export type SweepSession = {
   id: string;
   network_id: string;
-  project_id: string;
   chain_asset_id: string;
   asset_key: string;
   standard: string;

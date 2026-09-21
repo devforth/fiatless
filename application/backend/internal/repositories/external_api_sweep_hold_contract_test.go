@@ -14,7 +14,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	fixture := seedOutboundAssetFixture(t, db)
 	store := newExternalStore(t, db, fixture.BlockchainID)
 	seedBalanceWallet(
-		t, db, defaultExternalProjectID, fixture.BlockchainID, fixture.NativeAssetID,
+		t, db, fixture.BlockchainID, fixture.NativeAssetID,
 	)
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 	creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
@@ -31,7 +31,6 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 			id UUID PRIMARY KEY,
 			evm_sweep_item_id UUID NOT NULL,
 			project_asset_account_id UUID NOT NULL,
-			project_id UUID NOT NULL,
 			blockchain_id UUID NOT NULL,
 			chain_asset_id UUID NOT NULL,
 			amount NUMERIC NOT NULL,
@@ -41,7 +40,6 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		);
 		CREATE VIEW active_project_asset_holds AS
 		SELECT project_asset_account_id,
-		       project_id,
 		       blockchain_id,
 		       chain_asset_id,
 		       amount,
@@ -66,10 +64,10 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		if err := db.Exec(`
 			INSERT INTO test_sweep_fee_hold_contract (
 				id, evm_sweep_item_id, project_asset_account_id,
-				project_id, blockchain_id, chain_asset_id,
+				blockchain_id, chain_asset_id,
 				amount, raw_amount, status, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
-		`, uuid.New(), uuid.New(), account.ID, defaultExternalProjectID,
+			) VALUES (?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
+		`, uuid.New(), uuid.New(), account.ID,
 			fixture.BlockchainID, fixture.NativeAssetID,
 			hold.amount, hold.amount, hold.status, now).Error; err != nil {
 			t.Fatalf("seed %s sweep hold: %v", hold.status, err)
@@ -93,7 +91,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	}
 
 	records, err := store.GetProjectBalances(
-		t.Context(), defaultExternalProjectID, fixture.BlockchainID,
+		t.Context(), fixture.BlockchainID,
 	)
 	if err != nil {
 		t.Fatalf("read wallet balance with sweep holds: %v", err)

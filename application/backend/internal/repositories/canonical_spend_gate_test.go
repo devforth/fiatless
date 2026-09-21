@@ -38,14 +38,14 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	withdrawalID := uuid.New()
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now()
 		)
-	`, withdrawalID, outboundDefaultProjectID, fixture.BlockchainID,
+	`, withdrawalID, fixture.BlockchainID,
 		fixture.NativeAssetID).Error; err != nil {
 		t.Fatalf("seed withdrawal: %v", err)
 	}
@@ -62,15 +62,15 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 func (f spendGateFixture) reserve() error {
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			project_asset_account_id, purpose, amount, raw_amount, status,
 			reservation_token, withdrawal_fencing_token, reserved_by,
 			created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, ?, ?, 'principal', 1, '1', 'active',
+			?, ?, ?, ?, ?, 'principal', 1, '1', 'active',
 			gen_random_uuid(), 1, 'spend-gate-test', now(), now()
 		)
-	`, uuid.New(), f.withdrawalID, outboundDefaultProjectID, f.blockchainID,
+	`, uuid.New(), f.withdrawalID, f.blockchainID,
 		f.assetID, f.accountID).Error
 }
 
@@ -229,7 +229,7 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
 		},
 		&models.ProjectAssetAccount{
-			ID: accountID, ProjectID: outboundDefaultProjectID, BlockchainID: blockchainID,
+			ID: accountID, BlockchainID: blockchainID,
 			ChainAssetID: assetID, Status: models.ProjectAssetAccountStatusActive,
 			Metadata: datatypes.JSON([]byte(`{"spend_gate_test":true}`)),
 		},
@@ -241,14 +241,14 @@ func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 	}
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 'treasury', 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now()
 		)
-	`, withdrawalID, outboundDefaultProjectID, blockchainID, assetID).Error; err != nil {
+	`, withdrawalID, blockchainID, assetID).Error; err != nil {
 		t.Fatalf("seed withdrawal: %v", err)
 	}
 

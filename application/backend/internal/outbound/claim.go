@@ -52,7 +52,6 @@ func ExecutionSource(assetPredicate string) string {
 		    ON signer.blockchain_id = withdrawal.blockchain_id
 		   AND signer.activated_at <= clock_timestamp()
 		 WHERE withdrawal.id = ?
-		   AND withdrawal.project_id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.lease_owner = ?
@@ -63,7 +62,7 @@ func ExecutionSource(assetPredicate string) string {
 
 // ExecutionArgs binds ExecutionSource's placeholders, in order.
 func ExecutionArgs(lease Lease) []any {
-	return []any{lease.WithdrawalID, lease.ProjectID, lease.BlockchainID,
+	return []any{lease.WithdrawalID, lease.BlockchainID,
 		lease.Owner, lease.FencingToken}
 }
 
@@ -103,7 +102,6 @@ func (s *Store) Claim(
 		}
 		var claimed struct {
 			WithdrawalID uuid.UUID `gorm:"column:id"`
-			ProjectID    uuid.UUID `gorm:"column:project_id"`
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 			Fence        int64     `gorm:"column:lease_fencing_token"`
@@ -167,7 +165,7 @@ func (s *Store) Claim(
 			        FOR UPDATE SKIP LOCKED
 			        LIMIT 1
 			 )
-			RETURNING target.id, target.project_id, target.blockchain_id,
+			RETURNING target.id, target.blockchain_id,
 			          target.chain_asset_id, target.lease_fencing_token,
 			          target.attempt_count, target.lease_expires_at
 		`, owner, leaseDuration.Microseconds(), s.lane.Namespace, networkIDs).Scan(&claimed)
@@ -178,8 +176,7 @@ func (s *Store) Claim(
 			return ErrNoWork
 		}
 		lease = Lease{
-			WithdrawalID: claimed.WithdrawalID, ProjectID: claimed.ProjectID,
-			BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
+			WithdrawalID: claimed.WithdrawalID, BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
 			Owner: owner, FencingToken: claimed.Fence,
 			AttemptCount: claimed.Attempts, ExpiresAt: claimed.ExpiresAt.UTC(),
 		}

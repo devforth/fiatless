@@ -197,18 +197,18 @@ func TestEVMSweepPlanningStoreFreezesCutoffAndEligibility(t *testing.T) {
 	session := newQueuedSweepSession(t, db, fixture)
 	cutoff := session.PlanningCutoffAt.UTC()
 
-	newPlannerDepositWallet(t, db, fixture, outboundDefaultProjectID,
+	newPlannerDepositWallet(t, db, fixture,
 		cutoff.Add(time.Second), cutoff.Add(2*time.Second), durablePtr(cutoff.Add(3*time.Second)),
 		fixture.NativeAssetID)
-	newPlannerDepositWallet(t, db, fixture, outboundDefaultProjectID,
+	newPlannerDepositWallet(t, db, fixture,
 		cutoff.Add(-time.Minute), cutoff.Add(time.Second), durablePtr(cutoff.Add(2*time.Second)),
 		fixture.NativeAssetID)
-	newPlannerDepositWallet(t, db, fixture, outboundDefaultProjectID,
+	newPlannerDepositWallet(t, db, fixture,
 		cutoff.Add(-time.Minute), cutoff.Add(-30*time.Second), nil, fixture.NativeAssetID)
-	newPlannerDepositWallet(t, db, fixture, outboundDefaultProjectID,
+	newPlannerDepositWallet(t, db, fixture,
 		cutoff.Add(-time.Minute), cutoff.Add(-30*time.Second), durablePtr(cutoff.Add(-20*time.Second)),
 		fixture.TokenAssetID)
-	lateAssetEnrollment := newPlannerDepositWallet(t, db, fixture, outboundDefaultProjectID,
+	lateAssetEnrollment := newPlannerDepositWallet(t, db, fixture,
 		cutoff.Add(-time.Minute), cutoff.Add(-30*time.Second), durablePtr(cutoff.Add(-20*time.Second)))
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: lateAssetEnrollment.ID, BlockchainID: fixture.BlockchainID,
@@ -216,11 +216,6 @@ func TestEVMSweepPlanningStoreFreezesCutoffAndEligibility(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("create post-cutoff asset enrollment: %v", err)
 	}
-	otherProject := seedDurableProject(t, db, "sweep-planner-isolation")
-	newPlannerDepositWallet(t, db, fixture, otherProject.ID,
-		cutoff.Add(-time.Minute), cutoff.Add(-30*time.Second), durablePtr(cutoff.Add(-20*time.Second)),
-		fixture.NativeAssetID)
-
 	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
 	lease, err := store.ClaimPlanningForNetworks(
 		context.Background(), "eligibility-planner", time.Minute, []uuid.UUID{fixture.BlockchainID},
@@ -262,7 +257,7 @@ func TestEVMSweepPlanningStoreKeepsEarlierAssetRequestAcrossRevision(t *testing.
 	}
 	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
 	session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "revision-rollout-test",
 	})
 	if err != nil {
@@ -675,39 +670,10 @@ func TestEVMSweepPlanningStoreFinalizesExhaustedSessionAndReleasesLanes(t *testi
 		t.Fatalf("exhausted planning cancelled items = %d, want 1", cancelled)
 	}
 	if _, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "exhaustion-replacement",
 	}); err != nil {
 		t.Fatalf("queue replacement after attempt exhaustion: %v", err)
-	}
-}
-
-func TestEVMSweepPlanningStoreProjectSuspensionFailsOwnedPlanning(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	newSweepDepositWallet(t, db, fixture)
-	session := newQueuedSweepSession(t, db, fixture)
-	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
-	lease, err := store.ClaimPlanningForNetworks(
-		context.Background(), "project-gate-planner", time.Minute, []uuid.UUID{fixture.BlockchainID},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result := db.Model(&models.Project{}).Where("id = ?", outboundDefaultProjectID).
-		Update("status", models.ProjectStatusSuspended); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("suspend project during planning: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
-	if _, err := store.AdvancePlanningPage(context.Background(), *lease, 10); !errors.Is(err, evmsweep.ErrPolicyDrift) {
-		t.Fatalf("suspended-project planning error = %v, want policy drift", err)
-	}
-	var persisted models.EVMSweepSession
-	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if persisted.Status != models.EVMSweepSessionStatusFailed || persisted.FailureCode == nil ||
-		*persisted.FailureCode != "planning_policy_drift" {
-		t.Fatalf("suspended-project planning state = %+v", persisted)
 	}
 }
 
@@ -774,7 +740,6 @@ func newPlannerDepositWallet(
 	t *testing.T,
 	db *gorm.DB,
 	fixture outboundAssetFixture,
-	projectID uuid.UUID,
 	createdAt, allocatedAt time.Time,
 	historyCompletedAt *time.Time,
 	assetIDs ...uuid.UUID,
@@ -803,7 +768,7 @@ func newPlannerDepositWallet(
 		updatedAt = *historyCompletedAt
 	}
 	deposit := models.DepositWallet{
-		ID: uuid.New(), ProjectID: projectID, BlockchainID: fixture.BlockchainID,
+		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		WalletID: &wallet.ID, ExternalID: "planner-" + uuid.NewString(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: historyStatus,

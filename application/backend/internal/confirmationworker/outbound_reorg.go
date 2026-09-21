@@ -26,7 +26,6 @@ const (
 
 type outboundCanonicalReorgCandidate struct {
 	WithdrawalID              uuid.UUID               `gorm:"column:withdrawal_id"`
-	ProjectID                 uuid.UUID               `gorm:"column:project_id"`
 	BlockchainID              uuid.UUID               `gorm:"column:blockchain_id"`
 	ChainAssetID              uuid.UUID               `gorm:"column:chain_asset_id"`
 	WithdrawalStatus          models.WithdrawalStatus `gorm:"column:withdrawal_status"`
@@ -49,7 +48,6 @@ type outboundCanonicalReorgCandidate struct {
 
 type outboundCanonicalReorgReservation struct {
 	ProjectAssetAccountID uuid.UUID                           `gorm:"column:project_asset_account_id"`
-	ProjectID             uuid.UUID                           `gorm:"column:project_id"`
 	BlockchainID          uuid.UUID                           `gorm:"column:blockchain_id"`
 	ChainAssetID          uuid.UUID                           `gorm:"column:chain_asset_id"`
 	Purpose               models.WithdrawalReservationPurpose `gorm:"column:purpose"`
@@ -100,8 +98,7 @@ func (p *Processor) projectOutboundCanonicalReorg(
 		return err
 	}
 	reorgCase := models.OutboundCanonicalReorgCase{
-		ID: caseID, WithdrawalID: candidate.WithdrawalID, ProjectID: candidate.ProjectID,
-		BlockchainID: candidate.BlockchainID, ChainAssetID: candidate.ChainAssetID,
+		ID: caseID, WithdrawalID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID, ChainAssetID: candidate.ChainAssetID,
 		ChainTransactionID:        candidate.ChainTransactionID,
 		SignedTransactionIntentID: candidate.SignedTransactionIntentID,
 		EVMNonceAllocationID:      candidate.EVMNonceAllocationID,
@@ -147,7 +144,6 @@ func loadOutboundCanonicalReorgCandidate(
 	var candidate outboundCanonicalReorgCandidate
 	result := tx.WithContext(ctx).Raw(`
 		SELECT withdrawal.id AS withdrawal_id,
-		       withdrawal.project_id,
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -170,7 +166,6 @@ func loadOutboundCanonicalReorgCandidate(
 		   AND intent.tx_hash = transaction.tx_hash
 		  JOIN withdrawals withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		  JOIN LATERAL (
@@ -200,7 +195,7 @@ func loadOutboundCanonicalReorgCandidate(
 	if result.RowsAffected == 0 {
 		return outboundCanonicalReorgCandidate{}, false, nil
 	}
-	if candidate.WithdrawalID == uuid.Nil || candidate.ProjectID == uuid.Nil ||
+	if candidate.WithdrawalID == uuid.Nil ||
 		candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil ||
 		candidate.ChainTransactionID == uuid.Nil || candidate.SignedTransactionIntentID == uuid.Nil ||
 		!validOutboundReorgNonceEvidence(candidate) || candidate.SigningGeneration <= 0 ||
@@ -227,8 +222,8 @@ func validOutboundReorgNonceEvidence(candidate outboundCanonicalReorgCandidate) 
 
 func ensureOutboundReorgVisibility(tx *gorm.DB, candidate outboundCanonicalReorgCandidate, now time.Time) error {
 	role := models.ProjectChainTransactionRole{
-		ProjectID: candidate.ProjectID, ChainTransactionID: candidate.ChainTransactionID,
-		BlockchainID: candidate.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: candidate.ChainTransactionID,
+		BlockchainID:       candidate.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&role).Error; err != nil {
@@ -270,7 +265,7 @@ func appendOutboundCanonicalReorgAudit(
 		"generation":                  generation,
 	})
 	audit := models.AuditEvent{
-		ID: auditID, ProjectID: &candidate.ProjectID, ActorType: models.AuditActorTypeWorker,
+		ID: auditID, ActorType: models.AuditActorTypeWorker,
 		ActorID: workerID, Action: "withdrawal.canonical_reorg_detected",
 		TargetType: "withdrawal", TargetID: candidate.WithdrawalID.String(),
 		Metadata: datatypes.JSON(metadata), OccurredAt: now, CreatedAt: now,
@@ -288,24 +283,22 @@ func loadOutboundCanonicalReorgReservations(
 	var rows []outboundCanonicalReorgReservation
 	if err := tx.Raw(`
 		SELECT reservation.project_asset_account_id,
-		       reservation.project_id,
 		       reservation.blockchain_id,
 		       reservation.chain_asset_id,
 		       reservation.purpose,
 		       reservation.status
 		  FROM withdrawal_reservations reservation
 		 WHERE reservation.withdrawal_id = ?
-		   AND reservation.project_id = ?
 		   AND reservation.blockchain_id = ?
 		   AND reservation.generation = ?
 		 ORDER BY reservation.project_asset_account_id, reservation.purpose
-	`, candidate.WithdrawalID, candidate.ProjectID, candidate.BlockchainID,
+	`, candidate.WithdrawalID, candidate.BlockchainID,
 		candidate.SigningGeneration).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load outbound canonical reorg reservations: %w", err)
 	}
 	seen := map[models.WithdrawalReservationPurpose]bool{}
 	for _, row := range rows {
-		if row.ProjectAssetAccountID == uuid.Nil || row.ProjectID != candidate.ProjectID ||
+		if row.ProjectAssetAccountID == uuid.Nil ||
 			row.BlockchainID != candidate.BlockchainID || row.ChainAssetID == uuid.Nil ||
 			seen[row.Purpose] {
 			return nil, errors.New("outbound canonical reorg reservation evidence conflicts")
@@ -372,9 +365,8 @@ func freezeOutboundCanonicalReorgAccounts(
 	for _, reservation := range reservations {
 		fence := models.OutboundCanonicalReorgAccountFence{
 			CaseID: reorgCase.ID, ProjectAssetAccountID: reservation.ProjectAssetAccountID,
-			ProjectID: reservation.ProjectID, BlockchainID: reservation.BlockchainID,
-			ChainAssetID: reservation.ChainAssetID,
-			Purpose:      models.OutboundCanonicalReorgAccountPurpose(reservation.Purpose), CreatedAt: now,
+			BlockchainID: reservation.BlockchainID, ChainAssetID: reservation.ChainAssetID,
+			Purpose: models.OutboundCanonicalReorgAccountPurpose(reservation.Purpose), CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&fence).Error; err != nil {
 			return fmt.Errorf("insert outbound canonical reorg account fence: %w", err)
@@ -409,7 +401,7 @@ func reverseOutboundCanonicalSettlementTips(
 		}
 		reversal := models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
-			ProjectID: leaf.ProjectID, BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
+			BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
 			Direction: models.ProjectAssetPostingDirectionCredit,
 			Amount:    leaf.Amount, RawAmount: leaf.Amount.String(),
 			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
@@ -534,8 +526,7 @@ func appendOutboundCanonicalReorgEvent(
 	})
 	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
 	record := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &reorgCase.ProjectID,
-		DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
+		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + reorgCase.FormerInclusionBlockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,
@@ -642,7 +633,7 @@ func appendOutboundCanonicalReappearanceAudit(
 		"inclusion_block_hash": blockHash,
 	})
 	audit := models.AuditEvent{
-		ID: auditID, ProjectID: &reorgCase.ProjectID, ActorType: models.AuditActorTypeWorker,
+		ID: auditID, ActorType: models.AuditActorTypeWorker,
 		ActorID: workerID, Action: "withdrawal.canonical_reorg_resolved",
 		TargetType: "withdrawal", TargetID: reorgCase.WithdrawalID.String(),
 		Metadata: datatypes.JSON(metadata), OccurredAt: now, CreatedAt: now,
@@ -683,10 +674,9 @@ func redebitOutboundCanonicalReorgPostings(
 		}
 		redebit := models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: orphanReversal.ProjectAssetAccountID,
-			ProjectID: orphanReversal.ProjectID, BlockchainID: orphanReversal.BlockchainID,
-			ChainAssetID: orphanReversal.ChainAssetID,
-			Direction:    models.ProjectAssetPostingDirectionDebit,
-			Amount:       orphanReversal.Amount, RawAmount: orphanReversal.Amount.String(),
+			BlockchainID: orphanReversal.BlockchainID, ChainAssetID: orphanReversal.ChainAssetID,
+			Direction: models.ProjectAssetPostingDirectionDebit,
+			Amount:    orphanReversal.Amount, RawAmount: orphanReversal.Amount.String(),
 			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &orphanReversal.ID,
 			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
@@ -776,8 +766,7 @@ func appendOutboundCanonicalResolutionEvent(
 	})
 	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
 	record := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: &reorgCase.ProjectID,
-		DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
+		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + blockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,

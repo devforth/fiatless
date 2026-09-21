@@ -94,7 +94,7 @@ func TestEVMSweepBroadcastRejectsWriterSplitStates(
 			func(writer *gorm.DB) {
 				if err := writer.Transaction(func(tx *gorm.DB) error {
 					return transitionPreparedAttemptToReconciliation(
-						tx, caseID, fixture.item.ProjectID, fixture, prepared,
+						tx, caseID, fixture, prepared,
 					)
 				}); err != nil {
 					t.Fatalf("create reconciliation case: %v", err)
@@ -144,7 +144,7 @@ func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 		func(writer *gorm.DB) {
 			if err := writer.Transaction(func(tx *gorm.DB) error {
 				return transitionPreparedAttemptToReconciliation(
-					tx, caseID, fixture.item.ProjectID, fixture, prepared,
+					tx, caseID, fixture, prepared,
 				)
 			}); err != nil {
 				t.Fatalf("create reconciliation case: %v", err)

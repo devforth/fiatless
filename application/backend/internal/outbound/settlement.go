@@ -28,7 +28,6 @@ const FeeNotCharged = "fee_not_charged"
 
 type settlementCandidate struct {
 	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
-	ProjectID     uuid.UUID `gorm:"column:project_id"`
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
 	TransactionID uuid.UUID `gorm:"column:transaction_id"`
 	TxHash        string    `gorm:"column:tx_hash"`
@@ -48,7 +47,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		var candidate settlementCandidate
 		result := tx.Raw(`
-			SELECT withdrawal.id AS withdrawal_id, withdrawal.project_id,
+			SELECT withdrawal.id AS withdrawal_id,
 			       withdrawal.blockchain_id, transaction.id AS transaction_id,
 			       transaction.tx_hash, transaction.fee::text AS fee,
 			       transaction.succeeded
@@ -99,7 +98,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		}
 		// The project must be able to see the transaction its money went into.
 		if err := LinkWithdrawalProjectRole(tx, s.lane.Name,
-			candidate.ProjectID, candidate.TransactionID, candidate.BlockchainID, now); err != nil {
+			candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
 		if err := s.settleHolds(tx, candidate, owner, now); err != nil {
@@ -111,15 +110,15 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 
 // LinkWithdrawalProjectRole makes the transaction a withdrawal's money went
 // into visible to its project. Idempotent: the primary key
-// (project_id, chain_transaction_id, role) makes a repeat a no-op, and the
+// (chain_transaction_id, role) makes a repeat a no-op, and the
 // composite foreign key pins blockchain_id to the transaction's, so the row
 // that exists once this returns is the one asked for. The Bitcoin and EVM
 // lanes settle on their own and link through here.
 func LinkWithdrawalProjectRole(
-	tx *gorm.DB, lane string, projectID, transactionID, blockchainID uuid.UUID, now time.Time,
+	tx *gorm.DB, lane string, transactionID, blockchainID uuid.UUID, now time.Time,
 ) error {
 	role := models.ProjectChainTransactionRole{
-		ProjectID: projectID, ChainTransactionID: transactionID, BlockchainID: blockchainID,
+		ChainTransactionID: transactionID, BlockchainID: blockchainID,
 		Role: models.ProjectTransactionSourceWithdrawal, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
@@ -240,10 +239,9 @@ func (s *Store) settleHolds(
 		postingID := uuid.New()
 		posting := models.ProjectAssetPosting{
 			ID: postingID, ProjectAssetAccountID: hold.ProjectAssetAccountID,
-			ProjectID: candidate.ProjectID, BlockchainID: candidate.BlockchainID,
-			ChainAssetID: hold.ChainAssetID,
-			Direction:    models.ProjectAssetPostingDirectionDebit,
-			Amount:       amount, RawAmount: amount.String(),
+			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
+			Direction: models.ProjectAssetPostingDirectionDebit,
+			Amount:    amount, RawAmount: amount.String(),
 			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
 			EffectiveAt: now, CreatedAt: now,

@@ -41,16 +41,16 @@ func (f *fixture) signIntentAt(
 		digest := sha256.Sum256(raw)
 		if err := tx.Exec(`
 			INSERT INTO signed_transaction_intents (
-				id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+				id, withdrawal_id, blockchain_id, chain_asset_id,
 				signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes,
 				signed_transaction_sha256, serializer, signer_key_reference,
 				signer_key_version, signed_by, signed_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 'xrpl',
+			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl',
 				jsonb_build_object('kind', 'xrpl_payment', 'account_sequence', ?::int,
 				                   'last_ledger_sequence', ?::int),
 				?, ?, ?, 'xrpl-binary-v1', ?, 'local-signer-v1', ?, clock_timestamp())
-		`, intentID, lease.WithdrawalID, lease.ProjectID, lease.BlockchainID,
+		`, intentID, lease.WithdrawalID, lease.BlockchainID,
 			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
 			sequence, observedLedger+20,
 			NormalizeHash(fmt.Sprintf("%064x", sequence+900)), raw, digest[:],
@@ -226,24 +226,19 @@ func TestTwoWithdrawalsNeverShareOneSequence(t *testing.T) {
 // replicas rather than two withdrawals in sequence. Read-then-insert is not
 // atomic under READ COMMITTED; the advisory lock is what makes it so.
 //
-// # Why the two withdrawals belong to DIFFERENT projects
+// # What this test can no longer prove
 //
-// Signing locks the project's asset account FOR UPDATE to take its holds, and
-// two withdrawals of one project therefore serialize on that row whether or not
-// anything else serializes them. That row lock is not the guard being tested and
-// it is not available in general: one treasury account funds every project on
-// the network, so two projects paying out at once share the sequence and share
-// no row at all. Same-project fixtures would make this test pass against a lane
-// with no serialization whatsoever.
+// It used to put the two withdrawals in DIFFERENT projects, because signing
+// locks the asset account FOR UPDATE and two withdrawals sharing an account
+// serialize on that row whether or not anything else serializes them. With one
+// project there is exactly one account per network and asset, so that row lock
+// now always applies and this test would still pass with lockSequenceLane
+// deleted. What survives is the allocator under concurrency: two signings that
+// run at once must still come away with different sequences, and neither may
+// deadlock. The advisory lock itself is unproven here.
 func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
 	f := newFixture(t)
-	neighbour := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO projects (id, slug, name)
-		VALUES (?, ?, 'XRPL sequence contention project')`,
-		neighbour, "xrpl-sequence-"+neighbour.String())
-	f.seedAccount(t, neighbour)
-	f.seedWithdrawalFor(t, neighbour)
+	f.seedWithdrawal(t)
 
 	leases := []Lease{f.claim(t).Lease, f.claim(t).Lease}
 	prepared := make([]PreparedTransaction, len(leases))

@@ -32,8 +32,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var enrollmentProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 type enrollmentFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -122,7 +120,7 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 	})
 	addressCopy, typeCopy := address, "evm_hex"
 	mustCreate(t, f.db, &models.DepositWallet{
-		ID: walletID, ProjectID: enrollmentProjectID, BlockchainID: f.blockchainID,
+		ID: walletID, BlockchainID: f.blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
 		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/config"
 )
@@ -15,13 +14,8 @@ func TestNewRejectsDynamicEVMProfileCatalogBeforeDatabaseAccess(t *testing.T) {
 	digest := sha256.Sum256([]byte("app-config-test-secret"))
 	cfg := &config.Config{
 		Mode: config.ModeTestnet,
-		APIAuth: config.APIAuthConfig{KeysJSON: `[{"id":"test","project_id":"00000000-0000-0000-0000-000000000001","sha256":"` +
+		APIAuth: config.APIAuthConfig{KeysJSON: `[{"id":"test","sha256":"` +
 			hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`},
-		APICursor: config.APICursorConfig{
-			KeyID:   "test-v1",
-			HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-			TTL:     15 * time.Minute,
-		},
 		DynamicEVM: config.DynamicEVMConfig{SignerProfilesJSON: `{}`},
 		Database: config.DatabaseConfig{
 			DSN: "postgres://fiatless_runtime:secret@127.0.0.1:1/fiatless?sslmode=disable",

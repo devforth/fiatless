@@ -61,7 +61,6 @@ ALTER TABLE public.evm_nonce_allocations OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.withdrawals (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     allowlist_revision bigint NOT NULL,
@@ -135,7 +134,6 @@ CREATE TABLE public.withdrawal_reservations (
     id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
     project_asset_account_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     purpose character varying(16) NOT NULL,
@@ -174,7 +172,6 @@ ALTER TABLE public.withdrawal_reservations OWNER TO fiatless_schema_owner;
 CREATE TABLE public.bitcoin_transaction_intents (
     signed_transaction_intent_id uuid CONSTRAINT bitcoin_transaction_intents_signed_transaction_intent__not_null NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     reservation_id uuid NOT NULL,
     txid text NOT NULL,
@@ -279,7 +276,6 @@ ALTER TABLE public.outbound_broadcast_attempts OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.outbound_reconciliation_cases (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
     signed_transaction_intent_id uuid CONSTRAINT outbound_reconciliation_cas_signed_transaction_intent__not_null NOT NULL,
@@ -338,7 +334,6 @@ ALTER TABLE public.outbound_reconciliation_cases OWNER TO fiatless_schema_owner;
 CREATE TABLE public.signed_transaction_intents (
     id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     signing_generation bigint NOT NULL,
@@ -380,7 +375,6 @@ ALTER TABLE public.signed_transaction_intents OWNER TO fiatless_schema_owner;
 CREATE TABLE public.solana_transaction_intents (
     signed_transaction_intent_id uuid CONSTRAINT solana_transaction_intents_signed_transaction_intent_i_not_null NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     recent_blockhash text NOT NULL,
     last_valid_block_height bigint NOT NULL,
@@ -421,7 +415,6 @@ ALTER TABLE public.solana_transaction_intents OWNER TO fiatless_schema_owner;
 CREATE TABLE public.tron_transaction_intents (
     signed_transaction_intent_id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     ref_block_number bigint NOT NULL,
     ref_block_bytes bytea NOT NULL,
@@ -499,7 +492,6 @@ ALTER TABLE public.xrpl_supported_issuers OWNER TO fiatless_schema_owner;
 CREATE TABLE public.xrpl_transaction_intents (
     signed_transaction_intent_id uuid NOT NULL,
     withdrawal_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     account_sequence bigint NOT NULL,
     last_ledger_sequence bigint NOT NULL,
@@ -646,10 +638,10 @@ CREATE INDEX idx_withdrawals_chain_transaction ON public.withdrawals USING btree
 CREATE INDEX idx_withdrawals_expired_lease ON public.withdrawals USING btree (lease_expires_at, id) WHERE ((status)::text = 'signing'::text);
 
 --
--- Name: idx_withdrawals_project_listing; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
+-- Name: idx_withdrawals_listing; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_withdrawals_project_listing ON public.withdrawals USING btree (project_id, created_at DESC, id DESC);
+CREATE INDEX idx_withdrawals_listing ON public.withdrawals USING btree (created_at DESC, id DESC);
 
 --
 -- Name: idx_withdrawals_ready; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
@@ -697,12 +689,12 @@ CREATE UNIQUE INDEX uq_withdrawal_reservations_active ON public.withdrawal_reser
 -- Name: uq_withdrawals_outbound_identity; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE UNIQUE INDEX uq_withdrawals_outbound_identity ON public.withdrawals USING btree (id, project_id, blockchain_id, chain_asset_id);
+CREATE UNIQUE INDEX uq_withdrawals_outbound_identity ON public.withdrawals USING btree (id, blockchain_id, chain_asset_id);
 
 --
 -- Name: uq_withdrawals_outbound_scope; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE UNIQUE INDEX uq_withdrawals_outbound_scope ON public.withdrawals USING btree (id, project_id, blockchain_id);
+CREATE UNIQUE INDEX uq_withdrawals_outbound_scope ON public.withdrawals USING btree (id, blockchain_id);
 
 COMMIT;

@@ -57,7 +57,6 @@ func (role SignerRole) valid() bool {
 // comparable.
 type SourceSignerIdentity struct {
 	Role            SignerRole
-	ProjectID       uuid.UUID
 	BlockchainID    uuid.UUID
 	EVMSweepItemID  uuid.UUID
 	DepositWalletID uuid.UUID
@@ -145,7 +144,6 @@ func (transfer PersistedERC20Transfer) signingLeg() (
 // SweepExecutionAuthority contains current values read under the execution
 // store's locks. They are compared with immutable plan values before signing.
 type SweepExecutionAuthority struct {
-	ProjectID            uuid.UUID
 	EVMSweepItemID       uuid.UUID
 	ChainAssetID         uuid.UUID
 	TreasuryAddress      string
@@ -237,7 +235,7 @@ func validSourceSignerIdentity(
 	identity SourceSignerIdentity,
 ) bool {
 	if !identity.Role.valid() ||
-		identity.ProjectID == uuid.Nil || identity.BlockchainID == uuid.Nil ||
+		identity.BlockchainID == uuid.Nil ||
 		identity.EVMSweepItemID == uuid.Nil || identity.DepositWalletID == uuid.Nil ||
 		identity.WalletID == uuid.Nil || identity.WalletMetaID == uuid.Nil ||
 		!validReplayFenceForProfile(profile, identity.EIP155ChainID) ||
@@ -378,8 +376,7 @@ func persistedGasTopUpRequest(
 	destination, destinationOK := canonicalLowerSweepAddressValue(plan.SourceAddress)
 	value, valueOK := positiveAtomicAmount(topUp.ValueAtomic)
 
-	if authority.ProjectID != identity.ProjectID ||
-		authority.EVMSweepItemID != identity.EVMSweepItemID ||
+	if authority.EVMSweepItemID != identity.EVMSweepItemID ||
 		authority.ChainAssetID == uuid.Nil ||
 		authority.ChainAssetID != plan.TokenChainAssetID ||
 		authority.TreasuryAddress != plan.TreasuryAddress ||
@@ -508,8 +505,7 @@ func persistedNativeRequest(
 	planChainID, planCarriesFence := plan.ReplayFence()
 	destination, destinationOK := canonicalLowerSweepAddressValue(plan.DestinationAddress)
 	amount, amountOK := positiveAtomicAmount(plan.AmountAtomic)
-	if authority.ProjectID != identity.ProjectID ||
-		authority.EVMSweepItemID != identity.EVMSweepItemID ||
+	if authority.EVMSweepItemID != identity.EVMSweepItemID ||
 		authority.ChainAssetID == uuid.Nil ||
 		authority.ChainAssetID != plan.ChainAssetID ||
 		authority.TreasuryAddress != plan.DestinationAddress ||
@@ -559,8 +555,7 @@ func persistedERC20Request(
 	treasury, treasuryOK := canonicalLowerSweepAddressValue(plan.TreasuryAddress)
 	contract, contractOK := canonicalLowerSweepAddressValue(plan.TokenContractAddress)
 	amount, amountOK := positiveAtomicAmount(plan.TokenAmountAtomic)
-	if authority.ProjectID != identity.ProjectID ||
-		authority.EVMSweepItemID != identity.EVMSweepItemID ||
+	if authority.EVMSweepItemID != identity.EVMSweepItemID ||
 		authority.ChainAssetID == uuid.Nil ||
 		authority.ChainAssetID != plan.TokenChainAssetID ||
 		authority.TreasuryAddress != plan.TreasuryAddress ||

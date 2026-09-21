@@ -67,7 +67,7 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 		{"treasury to own wallet nets to zero", selfTx, "0"},
 	} {
 		t.Run(want.name, func(t *testing.T) {
-			record, err := store.GetTransaction(t.Context(), defaultExternalProjectID, want.transactionID)
+			record, err := store.GetTransaction(t.Context(), want.transactionID)
 			if err != nil {
 				t.Fatalf("get transaction: %v", err)
 			}
@@ -87,7 +87,7 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 
 	// The list projection must agree with the detail projection; they share the
 	// loader, and a merchant paging the ledger must not see a different number.
-	records, err := store.ListTransactions(t.Context(), defaultExternalProjectID,
+	records, err := store.ListTransactions(t.Context(),
 		repositories.TransactionListQuery{Limit: 10})
 	if err != nil {
 		t.Fatalf("list transactions: %v", err)
@@ -101,13 +101,6 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	}
 	if listed[depositTx] != "100.5" || listed[withdrawalTx] != "-25.25" || listed[selfTx] != "0" {
 		t.Fatalf("listed amounts = %#v", listed)
-	}
-
-	// Another project on the same rows sees nothing: the withdrawal arm is
-	// project scoped exactly like the deposit arm.
-	otherProject := seedDurableProject(t, db, "external-amounts-isolation")
-	if _, err := store.GetTransaction(t.Context(), otherProject.ID, withdrawalTx); err == nil {
-		t.Fatal("another project could read this project's withdrawal transaction")
 	}
 }
 
@@ -126,7 +119,7 @@ func TestExternalAPIRevertedWithdrawalMovesNothing(t *testing.T) {
 	seedTransactionRole(t, db, fixture.BlockchainID, transactionID, "withdrawal")
 	seedConfirmedWithdrawal(t, db, fixture, fixture.TokenAssetID, "9", transactionID, "0xreverted")
 
-	before, err := store.GetTransaction(t.Context(), defaultExternalProjectID, transactionID)
+	before, err := store.GetTransaction(t.Context(), transactionID)
 	if err != nil {
 		t.Fatalf("get transaction: %v", err)
 	}
@@ -147,7 +140,7 @@ func TestExternalAPIRevertedWithdrawalMovesNothing(t *testing.T) {
 		t.Fatalf("revert chain transaction: %v", err)
 	}
 
-	after, err := store.GetTransaction(t.Context(), defaultExternalProjectID, transactionID)
+	after, err := store.GetTransaction(t.Context(), transactionID)
 	if err != nil {
 		t.Fatalf("get reverted transaction: %v", err)
 	}
@@ -269,9 +262,9 @@ func seedTransactionRole(t *testing.T, db *gorm.DB, blockchainID, transactionID 
 	t.Helper()
 	if err := db.Exec(`
 		INSERT INTO project_chain_transaction_roles (
-			project_id, chain_transaction_id, blockchain_id, role, created_at
-		) VALUES (?, ?, ?, ?, now())
-	`, defaultExternalProjectID, transactionID, blockchainID, role).Error; err != nil {
+			chain_transaction_id, blockchain_id, role, created_at
+		) VALUES (?, ?, ?, now())
+	`, transactionID, blockchainID, role).Error; err != nil {
 		t.Fatalf("seed transaction role: %v", err)
 	}
 }
@@ -335,7 +328,7 @@ func seedActiveDepositWallet(
 	depositID := uuid.New()
 	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: depositID, ProjectID: defaultExternalProjectID, BlockchainID: blockchainID,
+		ID: depositID, BlockchainID: blockchainID,
 		WalletID: &walletID, ExternalID: "amounts-" + depositID.String(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusCompleted,

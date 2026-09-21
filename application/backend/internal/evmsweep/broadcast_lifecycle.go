@@ -369,7 +369,6 @@ type sweepBroadcastLocator struct {
 	ExecutionID      uuid.UUID
 	ItemID           uuid.UUID
 	SessionID        uuid.UUID
-	ProjectID        uuid.UUID
 	BlockchainID     uuid.UUID
 	ChainAssetID     uuid.UUID
 	NonceStateID     uuid.UUID
@@ -407,7 +406,6 @@ func locateSweepBroadcast(
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
 		       execution.session_id,
-		       execution.project_id,
 		       execution.blockchain_id,
 		       execution.chain_asset_id,
 		       allocation.nonce_state_id,
@@ -455,7 +453,7 @@ func locateSweepBroadcast(
 
 func (locator sweepBroadcastLocator) valid() bool {
 	return locator.ExecutionID != uuid.Nil && locator.ItemID != uuid.Nil &&
-		locator.SessionID != uuid.Nil && locator.ProjectID != uuid.Nil &&
+		locator.SessionID != uuid.Nil &&
 		locator.BlockchainID != uuid.Nil && locator.ChainAssetID != uuid.Nil &&
 		locator.NonceStateID != uuid.Nil && locator.AllocationID != uuid.Nil &&
 		locator.IntentID != uuid.Nil && locator.AttemptID != uuid.Nil &&
@@ -469,7 +467,6 @@ func (locator sweepBroadcastLocator) matchesNonzero(
 		{locator.ExecutionID, expected.ExecutionID},
 		{locator.ItemID, expected.ItemID},
 		{locator.SessionID, expected.SessionID},
-		{locator.ProjectID, expected.ProjectID},
 		{locator.BlockchainID, expected.BlockchainID},
 		{locator.ChainAssetID, expected.ChainAssetID},
 		{locator.NonceStateID, expected.NonceStateID},
@@ -581,7 +578,6 @@ type sweepBroadcastAttemptRow struct {
 
 type sweepBroadcastReconciliationRow struct {
 	ID                   uuid.UUID  `gorm:"column:id"`
-	ProjectID            uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID         uuid.UUID  `gorm:"column:blockchain_id"`
 	ExecutionID          uuid.UUID  `gorm:"column:execution_id"`
 	IntentID             uuid.UUID  `gorm:"column:intent_id"`
@@ -611,7 +607,6 @@ type sweepBroadcastReconciliationRow struct {
 
 type sweepBroadcastAccountRow struct {
 	ID           uuid.UUID `gorm:"column:id"`
-	ProjectID    uuid.UUID `gorm:"column:project_id"`
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 	Status       string    `gorm:"column:status"`
@@ -658,7 +653,6 @@ func lockSweepBroadcastState(
 		return sweepBroadcastState{}, err
 	}
 	if session.SessionID != locator.SessionID ||
-		session.ProjectID != locator.ProjectID ||
 		session.BlockchainID != locator.BlockchainID ||
 		session.ChainAssetID != locator.ChainAssetID ||
 		session.Status != models.EVMSweepSessionStatusPlanned {
@@ -778,7 +772,7 @@ func lockSweepBroadcastReconciliation(
 ) (sweepBroadcastReconciliationRow, error) {
 	var row sweepBroadcastReconciliationRow
 	result := tx.Raw(`
-		SELECT id, project_id, blockchain_id,
+		SELECT id, blockchain_id,
 		       evm_sweep_leg_execution_id AS execution_id,
 		       signed_transaction_intent_id AS intent_id,
 		       broadcast_attempt_id AS attempt_id,
@@ -791,11 +785,11 @@ func lockSweepBroadcastReconciliation(
 		       resolution_code, resolution_actor_id, resolved_at,
 		       created_by, created_at, updated_at
 		  FROM evm_sweep_reconciliation_cases
-		 WHERE id = ? AND project_id = ? AND blockchain_id = ?
+		 WHERE id = ? AND blockchain_id = ?
 		   AND evm_sweep_leg_execution_id = ?
 		   AND signed_transaction_intent_id = ?
 		 FOR UPDATE
-	`, caseID, locator.ProjectID, locator.BlockchainID,
+	`, caseID, locator.BlockchainID,
 		locator.ExecutionID, locator.IntentID).Scan(&row)
 	if result.Error != nil {
 		return sweepBroadcastReconciliationRow{},
@@ -1010,12 +1004,12 @@ func lockSweepBroadcastAccount(
 ) (sweepBroadcastAccountRow, error) {
 	var row sweepBroadcastAccountRow
 	result := tx.Raw(`
-		SELECT id, project_id, blockchain_id, chain_asset_id, status
+		SELECT id, blockchain_id, chain_asset_id, status
 		  FROM project_asset_accounts
-		 WHERE id = ? AND project_id = ? AND blockchain_id = ?
+		 WHERE id = ? AND blockchain_id = ?
 		   AND chain_asset_id = ?
 		 FOR UPDATE
-	`, reservation.ProjectAssetAccountID, reservation.ProjectID,
+	`, reservation.ProjectAssetAccountID,
 		reservation.BlockchainID, reservation.NativeChainAssetID).Scan(&row)
 	if result.Error != nil {
 		return sweepBroadcastAccountRow{},
@@ -1155,7 +1149,6 @@ func (state sweepBroadcastState) structuralIdentityValid() bool {
 		state.Execution.ExecutionID != state.Locator.ExecutionID ||
 		state.Execution.ItemID != state.Item.ItemID ||
 		state.Execution.SessionID != state.Session.SessionID ||
-		state.Execution.ProjectID != state.Session.ProjectID ||
 		state.Execution.BlockchainID != state.Session.BlockchainID ||
 		state.Execution.ChainAssetID != state.Session.ChainAssetID ||
 		state.Allocation.NonceStateID != state.NonceState.ID ||
@@ -1437,16 +1430,16 @@ func persistInitialBroadcastReconciliationWithActor(
 	}
 	result = tx.Exec(`
 		INSERT INTO evm_sweep_reconciliation_cases (
-			id, project_id, blockchain_id, evm_sweep_leg_execution_id,
+			id, blockchain_id, evm_sweep_leg_execution_id,
 			signed_transaction_intent_id, broadcast_attempt_id,
 			generation, reason_code, status, attempt_count, max_attempts,
 			next_attempt_at, lease_fencing_token,
 			safe_context, created_by, created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
+			?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
 			?, 0, ?::jsonb, ?, ?, ?
 		)
-	`, caseID, state.Session.ProjectID, state.Session.BlockchainID,
+	`, caseID, state.Session.BlockchainID,
 		state.Execution.ExecutionID, state.Intent.ID, state.Attempt.ID,
 		reason, now, string(contextJSON), actor, now, now)
 	return requireInitialBroadcastRow(result)
@@ -1468,13 +1461,13 @@ func transitionInitialBroadcastExecution(
 		   SET status = ?, lease_owner = NULL, lease_acquired_at = NULL,
 		       lease_expires_at = NULL, updated_at = ?
 		 WHERE execution.id = ? AND execution.evm_sweep_item_id = ?
-		   AND execution.session_id = ? AND execution.project_id = ?
+		   AND execution.session_id = ?
 		   AND execution.blockchain_id = ?
 		   AND execution.status = 'signing'
 		   AND execution.lease_owner = ?
 		   AND execution.lease_fencing_token = ?
 	`+livePredicate, status, now, state.Execution.ExecutionID,
-		state.Item.ItemID, state.Session.SessionID, state.Session.ProjectID,
+		state.Item.ItemID, state.Session.SessionID,
 		state.Session.BlockchainID, state.Attempt.WorkerID,
 		state.Execution.FencingToken)
 	return requireInitialBroadcastRow(result)
@@ -1521,7 +1514,6 @@ func verifySweepBroadcastTerminalReplay(
 			state.Reconciliation == nil ||
 			state.Reconciliation.ID !=
 				deterministicInitialBroadcastCaseID(state.Intent.ID) ||
-			state.Reconciliation.ProjectID != state.Session.ProjectID ||
 			state.Reconciliation.BlockchainID != state.Session.BlockchainID ||
 			state.Reconciliation.ExecutionID != state.Execution.ExecutionID ||
 			state.Reconciliation.IntentID != state.Intent.ID ||
@@ -1543,7 +1535,7 @@ func findExpiredInitialBroadcast(
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
-		       execution.session_id, execution.project_id,
+		       execution.session_id,
 		       execution.blockchain_id, execution.chain_asset_id,
 		       allocation.nonce_state_id,
 		       allocation.id AS allocation_id,

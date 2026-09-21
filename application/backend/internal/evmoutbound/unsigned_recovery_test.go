@@ -265,8 +265,7 @@ func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing
 	now := databaseTime(t, fixture.db)
 	withdrawalID := fixture.execution.Lease.WithdrawalID
 	event := models.OutboxEvent{
-		ID:        expiredUnsignedClaimEventID(withdrawalID, fixture.execution.Lease.FencingToken, "queued"),
-		ProjectID: &testProjectID,
+		ID: expiredUnsignedClaimEventID(withdrawalID, fixture.execution.Lease.FencingToken, "queued"),
 		DeduplicationKey: "withdrawal:" + withdrawalID.String() + ":" + unsignedClaimRetryEvent +
 			":unsigned_claim:1",
 		EventType: "conflicting.event", AggregateType: "withdrawal", AggregateID: withdrawalID.String(),

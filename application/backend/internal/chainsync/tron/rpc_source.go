@@ -452,6 +452,39 @@ func stakeAmountsOf(
 // the vocabulary at all: a valued leg under a note outside it is a new
 // operation whose balance effect is unknown, and guessing either way corrupts
 // a balance silently, so the caller refuses the block instead.
+// selfStakingNotes are notes this decoder accepts ONLY as a transfer from an
+// account to itself.
+//
+// `withdrawExpireUnfreezeWhileUnfreezing` froze the Nile chain on 2026-09-18
+// (transaction 56469be1…dd49c): a contract withdrawing its own expired
+// unfreeze while a second unfreeze was still running. Three facts from that
+// transaction's info, read off the node rather than assumed:
+//
+//   - caller_address == transferTo_address == contract_address, so the leg
+//     records no movement BETWEEN accounts;
+//   - the info carries no top-level amount field at all, so unlike the direct
+//     `withdrawExpireUnfreeze` there is nothing stakeAmountsOf would credit
+//     and nothing to double count;
+//   - the address was a third party's, not one of ours — the chain was frozen
+//     over a stranger's staking bookkeeping.
+//
+// Kept apart from the vocabulary above, and checked against the addresses at
+// the call site, for the reason the original refusal exists: if this note ever
+// arrives moving value between two DIFFERENT accounts, that is an
+// inter-account movement nobody here has seen and the block is still refused.
+// Adding it to the plain list would have turned the fix into a licence to drop
+// exactly that.
+//
+// RESIDUAL GAP, stated rather than hidden: an internal staking operation that
+// makes TRX spendable inside a contract call has no path to a ledger credit —
+// stakeAmountsOf is keyed on the OUTER contract type, which here is a
+// TriggerSmartContract. That cannot reach our wallets, which are plain
+// accounts derived from a mnemonic and cannot execute contract code, so they
+// stake only through the direct contracts stakeAmountsOf already reads.
+var selfStakingNotes = map[string]bool{
+	"withdrawExpireUnfreezeWhileUnfreezing": true,
+}
+
 func internalNoteMovesSpendableTRX(note string) (moves bool, known bool) {
 	switch note {
 	case "call", "create", "suicide":
@@ -496,16 +529,6 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 		if sun == 0 {
 			continue
 		}
-		note := string(internal.Note)
-		moves, known := internalNoteMovesSpendableTRX(note)
-		if !known {
-			return nil, fmt.Errorf(
-				"internal transaction %d carries %d SUN under a note %q this decoder cannot classify",
-				index, sun, note)
-		}
-		if !moves {
-			continue
-		}
 		from, err := NormalizeAddress(hex.EncodeToString(internal.CallerAddress))
 		if err != nil {
 			return nil, fmt.Errorf("internal transaction %d caller: %w", index, err)
@@ -513,6 +536,21 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 		to, err := NormalizeAddress(hex.EncodeToString(internal.TransferToAddress))
 		if err != nil {
 			return nil, fmt.Errorf("internal transaction %d recipient: %w", index, err)
+		}
+		note := string(internal.Note)
+		moves, known := internalNoteMovesSpendableTRX(note)
+		// Accepted only in the shape it was observed in: an account paying
+		// itself. The same note between two accounts stays unclassified.
+		if !known && selfStakingNotes[note] && from == to {
+			continue
+		}
+		if !known {
+			return nil, fmt.Errorf(
+				"internal transaction %d carries %d SUN under a note %q this decoder cannot classify",
+				index, sun, note)
+		}
+		if !moves {
+			continue
 		}
 		legs = append(legs, InternalTransfer{
 			Index: uint64(index), From: from, To: to, ValueSun: strconv.FormatInt(sun, 10),

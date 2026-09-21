@@ -95,25 +95,25 @@ func (f *issuedFixture) seedIssuedAccount(t *testing.T) {
 	accountID, auditID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, defaultProjectID, f.blockchainID, f.issuedAssetID)
+			id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, 'active', now(), now())`,
+		accountID, f.blockchainID, f.issuedAssetID)
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at
-		) VALUES (?, ?, 'admin_user', 'operator@example.test',
+		) VALUES (?, 'admin_user', 'operator@example.test',
 			'outbound.balance.adjustment', 'project_asset_account', ?,
 			'{"safe":true}'::jsonb, now())`,
-		auditID, defaultProjectID, uuid.NewString())
+		auditID, uuid.NewString())
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, defaultProjectID, f.blockchainID, f.issuedAssetID,
+		uuid.New(), accountID, f.blockchainID, f.issuedAssetID,
 		exactIssuedAmount, exactIssuedAmount, auditID)
 }
 
@@ -122,14 +122,14 @@ func (f *issuedFixture) seedIssuedWithdrawal(t *testing.T, amount string) uuid.U
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'treasury', ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?, 'treasury', ?::numeric, ?, 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '1 hour', now() - interval '1 hour')`,
-		id, defaultProjectID, f.blockchainID, f.issuedAssetID, f.revision,
+		id, f.blockchainID, f.issuedAssetID, f.revision,
 		amount, amount, destinationAddress)
 	return id
 }
@@ -426,13 +426,13 @@ func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 	}
 	err := f.db.Exec(`
 		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			account_sequence, last_ledger_sequence, signed_at_ledger,
 			source_address, destination_address, destination_tag,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, ?, 8, 940, 900, ?, ?, NULL,
+		) VALUES (?, ?, ?, 8, 940, 900, ?, ?, NULL,
 			NULL, 'USD', ?, ?::numeric, 12)`,
-		signedIntentID, f.withdrawalID, defaultProjectID, f.blockchainID,
+		signedIntentID, f.withdrawalID, f.blockchainID,
 		treasuryAddress, destinationAddress, issuerAddress, exactIssuedAmount).Error
 	if err == nil {
 		t.Fatal("the trigger admitted a signature against a closed trust line")
@@ -462,13 +462,13 @@ func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
 	const otherIssuer = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
 	err := f.db.Exec(`
 		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			account_sequence, last_ledger_sequence, signed_at_ledger,
 			source_address, destination_address, destination_tag,
 			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, ?, 8, 940, 900, ?, ?, NULL,
+		) VALUES (?, ?, ?, 8, 940, 900, ?, ?, NULL,
 			NULL, 'USD', ?, ?::numeric, 12)`,
-		signedIntentID, f.withdrawalID, defaultProjectID, f.blockchainID,
+		signedIntentID, f.withdrawalID, f.blockchainID,
 		treasuryAddress, destinationAddress, otherIssuer, exactIssuedAmount).Error
 	if err == nil || !strings.Contains(err.Error(), "but the withdrawal is for") {
 		t.Fatalf("another issuer's USD must be refused by name, got %v", err)

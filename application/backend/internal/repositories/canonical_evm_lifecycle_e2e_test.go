@@ -283,7 +283,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 
 	controlled := controlledAddress
 	external := "0x" + strings.Repeat("b2", 20)
-	wallet := network.seedWallet(t, defaultExternalProjectID, controlled, false)
+	wallet := network.seedWallet(t, controlled, false)
 	seedQueuedLifecycleDeposit(t, db, network, wallet.walletID, controlled)
 
 	writer, err := canonical.NewWriter(
@@ -545,7 +545,6 @@ func seedQueuedLifecycleDeposit(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID:                   walletID,
-		ProjectID:            defaultExternalProjectID,
 		BlockchainID:         network.blockchainID,
 		ExternalID:           "evm-lifecycle-" + walletID.String(),
 		RequestedAddressType: "evm_hex",
@@ -653,7 +652,7 @@ func assertLifecyclePostingAndBalance(
 	if err := db.Order("created_at, id").Find(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(postings) != 1 || postings[0].ProjectID != defaultExternalProjectID ||
+	if len(postings) != 1 ||
 		postings[0].BlockchainID != network.blockchainID || postings[0].ChainAssetID != network.assetID ||
 		postings[0].Direction != models.ProjectAssetPostingDirectionCredit ||
 		postings[0].Amount.String() != "2" || postings[0].RawAmount != "2" ||
@@ -677,8 +676,8 @@ func assertLifecyclePostingAndBalance(
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
 		FROM project_asset_postings
-		WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, defaultExternalProjectID, network.blockchainID, network.assetID).Scan(&balance).Error; err != nil {
+		WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, network.blockchainID, network.assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
 	}
 	if balance != "2" {
@@ -706,11 +705,7 @@ func assertLifecyclePublicReadModel(
 	t.Helper()
 	store := newExternalStore(t, db, network.blockchainID)
 	router := routes.NewRouter()
-	publicapi.NewHandler(store, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, config.WebhookConfig{}).Register(router)
+	publicapi.NewHandler(store, config.WebhookConfig{}).Register(router)
 
 	walletResponse := httptest.NewRecorder()
 	walletRequest := lifecyclePublicAPIRequest(
@@ -801,8 +796,7 @@ func lifecyclePublicAPIRequest(t *testing.T, method, target string) *http.Reques
 	t.Helper()
 	digest := sha256.Sum256([]byte("evm-lifecycle-api-secret"))
 	config := fmt.Sprintf(
-		`[{"id":"evm-lifecycle-key","project_id":%q,"sha256":%q,"scopes":["ledger:read"]}]`,
-		defaultExternalProjectID,
+		`[{"id":"evm-lifecycle-key","sha256":%q,"scopes":["ledger:read"]}]`,
 		hex.EncodeToString(digest[:]),
 	)
 	verifier, err := apiauth.NewVerifier(config)

@@ -19,8 +19,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var outboundDefaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 type outboundAssetFixture struct {
 	BlockchainID  uuid.UUID
 	NativeAssetID uuid.UUID
@@ -154,7 +152,7 @@ func createOutboundAccount(
 ) models.ProjectAssetAccount {
 	t.Helper()
 	account := models.ProjectAssetAccount{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
 		Status:   models.ProjectAssetAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
@@ -169,7 +167,7 @@ func createOutboundAudit(t *testing.T, db *gorm.DB, action string) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC()
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &outboundDefaultProjectID,
+		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "operator@example.test",
 		Action: action, TargetType: "project_asset_account", TargetID: uuid.NewString(),
 		Metadata: datatypes.JSON([]byte(`{"safe":true}`)), OccurredAt: now,
@@ -191,7 +189,7 @@ func creditOutboundAccount(
 	auditID := createOutboundAudit(t, db, "outbound.balance.adjustment")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: account.ProjectID, BlockchainID: account.BlockchainID,
+		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionCredit,
 		Amount:       amount, RawAmount: amount.String(),
@@ -216,7 +214,7 @@ func createOutboundWithdrawal(
 	now := time.Now().UTC()
 	exact := testutil.MustParseExactAmount(amount)
 	withdrawal := models.Withdrawal{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
 		AllowlistRevision: 1, Source: "treasury", Amount: exact, RawAmount: exact.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
@@ -270,8 +268,8 @@ func newOutboundReservation(
 	exact := testutil.MustParseExactAmount(amount)
 	return WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
-		ProjectAssetAccountID: account.ID, ProjectID: account.ProjectID,
-		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
+		ProjectAssetAccountID: account.ID,
+		BlockchainID:          account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: 1, Amount: exact, RawAmount: exact.String(),
 		Status:                 models.WithdrawalReservationStatusActive,
 		WithdrawalFencingToken: fence, ReservationToken: uuid.New(), ReservedBy: owner,
@@ -311,7 +309,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	overPrecisionAuditID := createOutboundAudit(t, db, "outbound.balance.invalid_precision")
 	err := db.Omit(clause.Associations).Create(&models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: tokenAccount.ID,
-		ProjectID: tokenAccount.ProjectID, BlockchainID: tokenAccount.BlockchainID,
+		BlockchainID: tokenAccount.BlockchainID,
 		ChainAssetID: tokenAccount.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionCredit,
 		Amount:       overPrecision, RawAmount: overPrecision.String(),
@@ -539,7 +537,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	txHash := "0x" + strings.Repeat("a", 64)
 	staleIntent := SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 2,
 		WithdrawalFencingToken: withdrawalFence + 1, Protocol: OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON([]byte(fmt.Sprintf(
@@ -604,7 +602,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	}
 
 	reconciliation := OutboundReconciliationCase{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
 		SignedTransactionIntentID: intent.ID, BroadcastAttemptID: &attempt.ID,
 		Generation: 1, ReasonCode: "ambiguous_broadcast",

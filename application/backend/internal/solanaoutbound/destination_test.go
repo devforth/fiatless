@@ -35,14 +35,14 @@ func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 	f := newSPLFixture(t)
 	err := f.db.Exec(`
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (gen_random_uuid(), ?, ?, ?, 2, 'treasury', 2.5, '2.5',
+		) VALUES (gen_random_uuid(), ?, ?, 2, 'treasury', 2.5, '2.5',
 			'token_account', ?, 'normal', 'queued', 10, now(), 'solana-test',
 			now(), now())`,
-		defaultProjectID, f.blockchainID, f.assetID, destinationPubkey).Error
+		f.blockchainID, f.assetID, destinationPubkey).Error
 	assertPostgresRefusal(t, err, "23514", "withdrawals_destination_type_check")
 
 	// The two owner spellings both remain admissible: `address` for native SOL

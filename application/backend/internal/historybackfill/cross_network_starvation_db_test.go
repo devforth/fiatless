@@ -172,7 +172,7 @@ func (f *enrollmentFixture) seedWalletOn(
 	})
 	addressCopy, typeCopy := address, "evm_hex"
 	mustCreate(t, f.db, &models.DepositWallet{
-		ID: walletID, ProjectID: enrollmentProjectID, BlockchainID: network.blockchainID,
+		ID: walletID, BlockchainID: network.blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
 		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,

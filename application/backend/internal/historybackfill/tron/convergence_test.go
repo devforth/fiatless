@@ -20,10 +20,6 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// tronProjectID is the default project migration 8 seeds. Inventing one here
-// would only trip deposit_wallets_project_id_fkey.
-var tronProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 type tronCanonicalCounts struct {
 	transactions int64
 	events       int64
@@ -266,7 +262,7 @@ func seedQueuedTronWallet(
 		DerivationPath: "m/44'/195'/0'/0/1",
 	})
 	mustSeed(t, db, &models.DepositWallet{
-		ID: walletID, ProjectID: tronProjectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "tron-history-" + walletID.String(),
 		RequestedAddressType: "tron_base58",
 		Status:               models.DepositWalletStatusQueued,

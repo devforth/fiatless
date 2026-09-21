@@ -203,7 +203,7 @@ func TestEVMSweepReserveLatestERC20PlanRejectsWithdrawalOwnedTopUpLane(t *testin
 	now := time.Now().UTC()
 	withdrawalAmount := testutil.MustParseExactAmount("1")
 	withdrawal := models.Withdrawal{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:                uuid.New(),
 		BlockchainID:      fixture.asset.BlockchainID,
 		ChainAssetID:      fixture.asset.TokenAssetID,
 		AllowlistRevision: 1, Source: "treasury",
@@ -535,7 +535,7 @@ func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *t
 	}
 
 	blocked, err := fixture.store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.asset.BlockchainID,
+		BlockchainID: fixture.asset.BlockchainID,
 		ChainAssetID: fixture.asset.TokenAssetID, RequestToken: uuid.New(),
 		CreatedBy: "reserved-lane-blocked-session",
 	})

@@ -26,7 +26,6 @@ type testNativeSweepReservation struct {
 	itemID        uuid.UUID
 	planID        uuid.UUID
 	reservationID uuid.UUID
-	projectID     uuid.UUID
 	blockchainID  uuid.UUID
 	nativeAssetID uuid.UUID
 	accountID     uuid.UUID
@@ -35,7 +34,7 @@ type testNativeSweepReservation struct {
 func seedNativeSweepReservationPlan(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, blockchainID, nativeAssetID, accountID uuid.UUID,
+	blockchainID, nativeAssetID, accountID uuid.UUID,
 	sourceAddress string,
 ) testNativeSweepReservation {
 	t.Helper()
@@ -76,7 +75,7 @@ func seedNativeSweepReservationPlan(
 
 	nextAttemptAt := now.Add(-time.Minute)
 	wallet := models.DepositWallet{
-		ID: uuid.New(), ProjectID: projectID, BlockchainID: blockchainID,
+		ID: uuid.New(), BlockchainID: blockchainID,
 		ExternalID: "sweep-lane-" + uuid.NewString(), RequestedAddressType: "evm_hex",
 		Status:            models.DepositWalletStatusQueued,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
@@ -87,7 +86,7 @@ func seedNativeSweepReservationPlan(
 	createModel(t, db, &wallet)
 
 	session := models.EVMSweepSession{
-		ID: uuid.New(), ProjectID: projectID, BlockchainID: blockchainID,
+		ID: uuid.New(), BlockchainID: blockchainID,
 		ChainAssetID: nativeAssetID, RequestToken: uuid.New(), AllowlistRevision: 1,
 		SweepPolicyDigest: "sweep-lane-integration-v1",
 		TreasuryAddress:   testSweepLaneDestination,
@@ -99,7 +98,7 @@ func seedNativeSweepReservationPlan(
 	createModel(t, db, &session)
 
 	item := models.EVMSweepItem{
-		ID: uuid.New(), SessionID: session.ID, ProjectID: projectID,
+		ID: uuid.New(), SessionID: session.ID,
 		BlockchainID: blockchainID, ChainAssetID: nativeAssetID,
 		DepositWalletID: wallet.ID, SourceAddress: sourceAddress,
 		DerivationPath: "m/44'/60'/0'/0/7", Status: models.EVMSweepItemStatusQueued,
@@ -145,7 +144,7 @@ func seedNativeSweepReservationPlan(
 
 	return testNativeSweepReservation{
 		itemID: item.ID, planID: plan.ID, reservationID: uuid.New(),
-		projectID: projectID, blockchainID: blockchainID,
+		blockchainID:  blockchainID,
 		nativeAssetID: nativeAssetID, accountID: accountID,
 	}
 }
@@ -166,12 +165,12 @@ func insertNativeSweepReservation(t *testing.T, db *gorm.DB, seed testNativeSwee
 		}
 		result = tx.Exec(`
 			INSERT INTO evm_sweep_fee_reservations (
-				id, evm_sweep_item_id, project_id, blockchain_id,
+				id, evm_sweep_item_id, blockchain_id,
 				native_chain_asset_id, project_asset_account_id,
 				native_plan_id, erc20_plan_id, plan_generation,
 				amount, raw_amount, reservation_token, reserved_by, status
-			) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, 1::numeric, '1', ?, ?, 'active')
-		`, seed.reservationID, seed.itemID, seed.projectID, seed.blockchainID,
+			) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, 1::numeric, '1', ?, ?, 'active')
+		`, seed.reservationID, seed.itemID, seed.blockchainID,
 			seed.nativeAssetID, seed.accountID, seed.planID, uuid.New(), "sweep-lane-integration")
 		if result.Error != nil {
 			return result.Error
@@ -189,12 +188,12 @@ func insertNativeSweepReservation(t *testing.T, db *gorm.DB, seed testNativeSwee
 func seedNativeSweepReservation(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, blockchainID, nativeAssetID, accountID uuid.UUID,
+	blockchainID, nativeAssetID, accountID uuid.UUID,
 	sourceAddress string,
 ) testNativeSweepReservation {
 	t.Helper()
 	seed := seedNativeSweepReservationPlan(
-		t, db, projectID, blockchainID, nativeAssetID, accountID, sourceAddress,
+		t, db, blockchainID, nativeAssetID, accountID, sourceAddress,
 	)
 	insertNativeSweepReservation(t, db, seed)
 	return seed
@@ -203,17 +202,17 @@ func seedNativeSweepReservation(
 func newSweepHoldAccount(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, blockchainID, nativeAssetID uuid.UUID,
+	blockchainID, nativeAssetID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
 	account := models.ProjectAssetAccount{
-		ID: uuid.New(), ProjectID: projectID, BlockchainID: blockchainID,
+		ID: uuid.New(), BlockchainID: blockchainID,
 		ChainAssetID: nativeAssetID, Status: models.ProjectAssetAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, db, &account)
 	postSweepHoldAdjustment(
-		t, db, account.ID, projectID, blockchainID, nativeAssetID,
+		t, db, account.ID, blockchainID, nativeAssetID,
 		models.ProjectAssetPostingDirectionCredit, "1",
 	)
 	return account.ID
@@ -222,15 +221,14 @@ func newSweepHoldAccount(
 func postSweepHoldAdjustment(
 	t *testing.T,
 	db *gorm.DB,
-	accountID, projectID, blockchainID, assetID uuid.UUID,
+	accountID, blockchainID, assetID uuid.UUID,
 	direction models.ProjectAssetPostingDirection,
 	amount string,
 ) {
 	t.Helper()
 	now := databaseTime(t, db)
-	project := projectID
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &project,
+		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "operator@example.test",
 		Action: "evm.sweep.integration.adjustment", TargetType: "project_asset_account",
 		TargetID: accountID.String(), Metadata: datatypes.JSON([]byte(`{"test":true}`)),
@@ -240,7 +238,7 @@ func postSweepHoldAdjustment(
 	exact := testutil.MustParseExactAmount(amount)
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: accountID,
-		ProjectID: projectID, BlockchainID: blockchainID, ChainAssetID: assetID,
+		BlockchainID: blockchainID, ChainAssetID: assetID,
 		Direction: direction, Amount: exact, RawAmount: exact.String(),
 		Role:         models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
@@ -301,10 +299,10 @@ func TestStoreClaimsRefuseActiveSweepSignerLane(t *testing.T) {
 				withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 			})
 			accountID := newSweepHoldAccount(
-				t, fixture.db, testProjectID, fixture.blockchainID, fixture.nativeAssetID,
+				t, fixture.db, fixture.blockchainID, fixture.nativeAssetID,
 			)
 			seed := seedNativeSweepReservation(
-				t, fixture.db, testProjectID, fixture.blockchainID,
+				t, fixture.db, fixture.blockchainID,
 				fixture.nativeAssetID, accountID, testSignerAddress,
 			)
 			var laneCount int64
@@ -332,10 +330,10 @@ func TestStoreClaimRechecksSweepLaneAfterSharedAdvisoryLock(t *testing.T) {
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
 	})
 	accountID := newSweepHoldAccount(
-		t, fixture.db, testProjectID, fixture.blockchainID, fixture.nativeAssetID,
+		t, fixture.db, fixture.blockchainID, fixture.nativeAssetID,
 	)
 	seed := seedNativeSweepReservationPlan(
-		t, fixture.db, testProjectID, fixture.blockchainID,
+		t, fixture.db, fixture.blockchainID,
 		fixture.nativeAssetID, accountID, testSignerAddress,
 	)
 	laneKey := "evm-outbound-lane:" + fixture.blockchainID.String() + ":" + testSignerAddress
@@ -394,7 +392,7 @@ func TestPrepareSignedAttemptRejectsForeignSweepLaneWithoutSigning(t *testing.T)
 	nativeAccountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
 	seed := seedNativeSweepReservationPlan(
-		t, fixture.db, testProjectID, fixture.blockchainID,
+		t, fixture.db, fixture.blockchainID,
 		fixture.nativeAssetID, nativeAccountID, fixture.signerAddress,
 	)
 	// The approved reservation path cannot take a lane already owned by a
@@ -528,22 +526,22 @@ func TestCanonicalSendAuthorizationDeniesCombinedSweepAndWithdrawalHolds(t *test
 	if err := fixture.db.Raw(`
 		SELECT id
 		  FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, testProjectID, fixture.blockchainID, fixture.nativeAssetID).Scan(&nativeAccount).Error; err != nil {
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, fixture.blockchainID, fixture.nativeAssetID).Scan(&nativeAccount).Error; err != nil {
 		t.Fatalf("load canonical send native account: %v", err)
 	}
 	nativeAccountID := nativeAccount.ID
 	postSweepHoldAdjustment(
-		t, fixture.db, nativeAccountID, testProjectID, fixture.blockchainID,
+		t, fixture.db, nativeAccountID, fixture.blockchainID,
 		fixture.nativeAssetID, models.ProjectAssetPostingDirectionCredit, "1",
 	)
 	seedNativeSweepReservation(
-		t, fixture.db, testProjectID, fixture.blockchainID,
+		t, fixture.db, fixture.blockchainID,
 		fixture.nativeAssetID, nativeAccountID,
 		"0xcccccccccccccccccccccccccccccccccccccccc",
 	)
 	postSweepHoldAdjustment(
-		t, fixture.db, nativeAccountID, testProjectID, fixture.blockchainID,
+		t, fixture.db, nativeAccountID, fixture.blockchainID,
 		fixture.nativeAssetID, models.ProjectAssetPostingDirectionDebit, "1",
 	)
 	var solvency struct {

@@ -121,7 +121,7 @@ func seedActiveHistoryStatusWallet(
 	actualAddressType := "evm_hex"
 	completedAt := createdAt
 	deposit := models.DepositWallet{
-		ID: walletID, ProjectID: fixture.projectID, BlockchainID: fixture.blockchainID,
+		ID: walletID, BlockchainID: fixture.blockchainID,
 		WalletID: &walletID, ExternalID: "existing-status-" + walletID.String(),
 		RequestedAddressType: "evm_hex", ActualAddressType: &actualAddressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: status,

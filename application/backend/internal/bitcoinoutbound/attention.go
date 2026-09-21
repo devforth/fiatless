@@ -38,14 +38,13 @@ func (s *Store) ParkUnresolvableSigning(
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row struct {
 			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
-			ProjectID    uuid.UUID `gorm:"column:project_id"`
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			Status       string    `gorm:"column:status"`
 			IntentID     uuid.UUID `gorm:"column:intent_id"`
 			CoinsGone    bool      `gorm:"column:coins_gone"`
 		}
 		result := tx.Raw(`
-			SELECT withdrawal.id AS withdrawal_id, withdrawal.project_id,
+			SELECT withdrawal.id AS withdrawal_id,
 			       withdrawal.blockchain_id, withdrawal.status,
 			       intent.id AS intent_id,
 			       NOT EXISTS (
@@ -127,11 +126,11 @@ func (s *Store) ParkUnresolvableSigning(
 
 		created := tx.Exec(`
 			INSERT INTO outbound_reconciliation_cases (
-				id, project_id, blockchain_id, withdrawal_id,
+				id, blockchain_id, withdrawal_id,
 				signed_transaction_intent_id, reason_code, status, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+			VALUES (?, ?, ?, ?, ?, 'pending', ?)
 			ON CONFLICT DO NOTHING
-		`, caseID, row.ProjectID, row.BlockchainID, row.WithdrawalID,
+		`, caseID, row.BlockchainID, row.WithdrawalID,
 			row.IntentID, reason, owner)
 		if created.Error != nil {
 			return fmt.Errorf("open the Bitcoin operator case: %w", created.Error)

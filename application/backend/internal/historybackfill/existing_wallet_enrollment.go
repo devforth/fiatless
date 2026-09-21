@@ -28,7 +28,6 @@ type ExistingWalletEnrollmentResult struct {
 
 type existingActiveWallet struct {
 	ID                   uuid.UUID `gorm:"column:id"`
-	ProjectID            uuid.UUID `gorm:"column:project_id"`
 	BlockchainID         uuid.UUID `gorm:"column:blockchain_id"`
 	WalletID             uuid.UUID `gorm:"column:wallet_id"`
 	ExternalID           string    `gorm:"column:external_id"`
@@ -348,7 +347,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var wallet existingActiveWallet
 		found := tx.Raw(`
-			SELECT wallet.id, wallet.project_id, wallet.blockchain_id,
+			SELECT wallet.id, wallet.blockchain_id,
 			       wallet.wallet_id, wallet.external_id,
 			       wallet.requested_address_type, wallet.actual_address_type,
 			       wallet.address, wallet.routing_tag, wallet.attempt_count,
@@ -389,7 +388,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 			return err
 		}
 
-		if wallet.ProjectID == uuid.Nil || wallet.BlockchainID == uuid.Nil ||
+		if wallet.BlockchainID == uuid.Nil ||
 			wallet.WalletID == uuid.Nil || wallet.WalletID != wallet.ID ||
 			strings.TrimSpace(wallet.Address) == "" ||
 			strings.TrimSpace(wallet.ActualAddressType) == "" {
@@ -400,7 +399,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 		// no position below which the chain is provably empty.
 		if err := e.enqueueHistory(ctx, tx, historyTarget{
 			BlockchainID: wallet.BlockchainID, WalletID: wallet.WalletID,
-			Address: wallet.Address, ProjectID: wallet.ProjectID, DepositWalletID: wallet.ID,
+			Address: wallet.Address, DepositWalletID: wallet.ID,
 		}, false); err != nil {
 			return fmt.Errorf("enroll existing deposit wallet %s in history: %w", wallet.ID, err)
 		}

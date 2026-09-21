@@ -129,15 +129,15 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 	depositID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, project_id, blockchain_id, wallet_id, external_id,
+			id, blockchain_id, wallet_id, external_id,
 			requested_address_type, actual_address_type, address, status,
 			history_sync_status, history_sync_completed_at, max_attempts,
 			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?,
+		) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?,
 			'active', 'completed', now() - interval '2 minutes', 10, NULL,
 			'tron-sweep-observation-test', now() - interval '2 minutes',
 			now() - interval '3 minutes', now() - interval '2 minutes')`,
-		depositID, outboundDefaultProjectID, blockchainID, depositWalletRowID,
+		depositID, blockchainID, depositWalletRowID,
 		"tron-obs-"+suffix, deposit.Address())
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallet_requested_assets (
@@ -186,7 +186,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 		t.Fatal(err)
 	}
 	session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: blockchainID,
+		BlockchainID: blockchainID,
 		ChainAssetID: assetID, RequestToken: uuid.New(),
 		CreatedBy: "tron-sweep-observation-test",
 	})

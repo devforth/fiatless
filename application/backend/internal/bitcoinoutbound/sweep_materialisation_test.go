@@ -305,22 +305,6 @@ func assertConsolidationPostings(
 		t.Fatalf("treasury credit = %s sat, want the output's %d", creditAmount, treasurySat)
 	}
 
-	// The ownership link: the credit belongs to the project the run was opened
-	// for, not to whichever project happened to own a spent coin.
-	runProject := fixture.scalar(t, `
-		SELECT project_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
-	`, fixture.blockchainID)
-	creditProject := fixture.scalar(t, `
-		SELECT posting.project_id::text
-		  FROM project_asset_postings posting
-		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
-		  JOIN chain_events event ON event.id = effect.event_id
-		 WHERE event.tx_id = ? AND posting.direction = 'credit'`, txid)
-	if creditProject != runProject {
-		t.Fatalf("the treasury credit belongs to project %s, want the run's %s",
-			creditProject, runProject)
-	}
-
 	// Conservation, which no constraint in this database enforces: what left the
 	// deposits equals what reached the treasury plus what the miner took.
 	debited := fixture.scalar(t, `

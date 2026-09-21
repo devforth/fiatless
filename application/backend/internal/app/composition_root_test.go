@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -90,9 +88,6 @@ func composeEnvironment(t *testing.T, nodeURL string) {
 	// chain composition at all. The digest is of a throwaway secret that exists
 	// only inside this test binary.
 	t.Setenv("API_AUTH_KEYS_JSON", compositionTestAPIKeys())
-	// The cursor key is a separate secret by design — it is never reused as an
-	// API credential — and must be an unpadded base64url 32-byte value.
-	t.Setenv("API_CURSOR_HMAC_KEY", compositionTestCursorKey(t))
 	// Bitcoin is the only chain configured. Every other chain reports
 	// enabled=false without a mnemonic, so this keeps the test about one lane.
 	t.Setenv("BITCOIN_WALLET_MNEMONIC",
@@ -193,20 +188,8 @@ func compositionTestAPIKeys() string {
 	secret := "composition-root-test-secret-" + uuid.NewString()
 	digest := sha256.Sum256([]byte(secret))
 	return fmt.Sprintf(
-		`[{"id":"composition-test","project_id":%q,"sha256":%q,"scopes":["ledger:read"]}]`,
-		uuid.New(), hex.EncodeToString(digest[:]))
-}
-
-// compositionTestCursorKey is a fresh 32-byte secret per run, encoded the way
-// API_CURSOR_HMAC_KEY requires. Generated rather than hardcoded so no fixed
-// secret exists anywhere in the tree.
-func compositionTestCursorKey(t *testing.T) string {
-	t.Helper()
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatalf("generate a cursor key: %v", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(key)
+		`[{"id":"composition-test","sha256":%q,"scopes":["ledger:read"]}]`,
+		hex.EncodeToString(digest[:]))
 }
 
 // compositionNodeTip is the height the stub node reports. It only has to be far

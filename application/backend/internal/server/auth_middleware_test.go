@@ -73,9 +73,6 @@ func TestAuthorizeAPIAttachesPrincipal(t *testing.T) {
 		if !ok || principal.KeyID() != "test-key" || !principal.HasAll(apiauth.ScopeWalletsWrite) {
 			t.Errorf("principal = %#v, %v", principal, ok)
 		}
-		if principal.ProjectID().String() != "00000000-0000-0000-0000-000000000001" {
-			t.Errorf("principal project = %s", principal.ProjectID())
-		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(`{"unknown":true}`))
@@ -198,7 +195,7 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 
 func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing.T) {
 	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
-	router := routes.NewRouter(requestID, authorizeAPI(verifier, nil))
+	router := routes.NewRouter(requestID, authorizeAPI(verifier))
 	router.HandleFunc("GET /static/example.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	public := httptest.NewRecorder()
@@ -215,7 +212,7 @@ func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing
 }
 
 func protectedTestRouter(verifier *apiauth.Verifier, method, path string, handler http.HandlerFunc) *routes.Router {
-	router := routes.NewRouter(requestID, authorizeAPI(verifier, nil))
+	router := routes.NewRouter(requestID, authorizeAPI(verifier))
 	router.HandleFunc(method+" "+path, handler)
 	return router
 }
@@ -227,7 +224,7 @@ func testVerifier(t *testing.T, secret string, scopes ...apiauth.Scope) *apiauth
 	for i, scope := range scopes {
 		quotedScopes[i] = fmt.Sprintf("%q", scope)
 	}
-	raw := fmt.Sprintf(`[{"id":"test-key","project_id":"00000000-0000-0000-0000-000000000001","sha256":"%s","scopes":[%s]}]`, hex.EncodeToString(digest[:]), strings.Join(quotedScopes, ","))
+	raw := fmt.Sprintf(`[{"id":"test-key","sha256":"%s","scopes":[%s]}]`, hex.EncodeToString(digest[:]), strings.Join(quotedScopes, ","))
 	verifier, err := apiauth.NewVerifier(raw)
 	if err != nil {
 		t.Fatalf("NewVerifier(): %v", err)

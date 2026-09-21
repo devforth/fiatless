@@ -18,12 +18,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// storeProjectID is the default project migration 8 seeds. Every public API
-// command is project-scoped, and the store refuses an unknown project before it
-// reaches any capability — which would pass an "it was refused" assertion while
-// proving nothing.
-var storeProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // signetGenesis is Bitcoin signet's real truncated genesis hash, which is what a
 // testnet deployment's CAIP-2 reference is. Provision refuses any other value,
 // so this is what makes the composition below reach the public API at all.
@@ -142,7 +136,7 @@ func createDepositWallet(
 	store *repositories.SQLExternalAPIStore, networkID, assetID uuid.UUID, label string,
 ) (repositories.StoredCommandResponse, error) {
 	return store.CreateQueuedDepositWallet(
-		context.Background(), storeProjectID, storeClaim("deposit-"+label),
+		context.Background(), storeClaim("deposit-"+label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: "public-api-store-" + label,
 			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "public-api-store-test",
@@ -153,7 +147,7 @@ func createWithdrawal(
 	store *repositories.SQLExternalAPIStore, assetID uuid.UUID, label string,
 ) error {
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), storeProjectID, storeClaim("withdrawal-"+label),
+		context.Background(), storeClaim("withdrawal-"+label),
 		repositories.CreateWithdrawalParams{
 			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
 			// A valid signet address, so a wrong one cannot masquerade as a

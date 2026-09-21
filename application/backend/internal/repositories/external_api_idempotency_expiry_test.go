@@ -31,13 +31,13 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	}
 
 	first, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, firstClaim, firstParams,
+		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
 		t.Fatalf("create first wallet: %v", err)
 	}
 	replay, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, firstClaim, firstParams,
+		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID {
 		t.Fatalf("pre-expiry replay = %#v, %v", replay, err)
@@ -49,7 +49,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	secondParams := firstParams
 	secondParams.ExternalID = "after-expiry"
 	if _, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, secondClaim, secondParams,
+		context.Background(), secondClaim, secondParams,
 	); !errors.Is(err, repositories.ErrIdempotencyConflict) {
 		t.Fatalf("pre-expiry conflicting request error = %v", err)
 	}
@@ -61,16 +61,16 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	if err := db.Exec(`
 		UPDATE idempotency_keys
 		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE project_id = ? AND idempotency_key = ?
-	`, defaultExternalProjectID, key).Error; err != nil {
+		 WHERE idempotency_key = ?
+	`, key).Error; err != nil {
 		t.Fatalf("set exact database expiry: %v", err)
 	}
 	var expired bool
 	if err := db.Raw(`
 		SELECT expires_at <= clock_timestamp()
 		  FROM idempotency_keys
-		 WHERE project_id = ? AND idempotency_key = ?
-	`, defaultExternalProjectID, key).Scan(&expired).Error; err != nil {
+		 WHERE idempotency_key = ?
+	`, key).Scan(&expired).Error; err != nil {
 		t.Fatalf("read database expiry boundary: %v", err)
 	}
 	if !expired {
@@ -78,7 +78,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	}
 
 	second, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, secondClaim, secondParams,
+		context.Background(), secondClaim, secondParams,
 	)
 	if err != nil {
 		t.Fatalf("reuse key at database expiry: %v", err)
@@ -100,7 +100,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 
 	var current models.IdempotencyKey
 	if err := db.First(
-		&current, "project_id = ? AND idempotency_key = ?", defaultExternalProjectID, key,
+		&current, "idempotency_key = ?", key,
 	).Error; err != nil {
 		t.Fatalf("load replacement claim: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 	}
 	first, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, firstClaim, firstParams,
+		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
 		t.Fatalf("create first wallet: %v", err)
@@ -143,13 +143,13 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	if err := db.Exec(`
 		UPDATE idempotency_keys
 		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE project_id = ? AND idempotency_key = ?
-	`, defaultExternalProjectID, key).Error; err != nil {
+		 WHERE idempotency_key = ?
+	`, key).Error; err != nil {
 		t.Fatalf("expire first claim: %v", err)
 	}
 	var claimBefore models.IdempotencyKey
 	if err := db.First(
-		&claimBefore, "project_id = ? AND idempotency_key = ?", defaultExternalProjectID, key,
+		&claimBefore, "idempotency_key = ?", key,
 	).Error; err != nil {
 		t.Fatalf("load expired claim: %v", err)
 	}
@@ -161,14 +161,14 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	failedParams.ExternalID = "rollback-invalid"
 	failedParams.AssetIDs = []uuid.UUID{uuid.New()}
 	if _, err := store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, failedClaim, failedParams,
+		context.Background(), failedClaim, failedParams,
 	); err == nil {
 		t.Fatal("invalid replacement unexpectedly succeeded")
 	}
 
 	var claimAfter models.IdempotencyKey
 	if err := db.First(
-		&claimAfter, "project_id = ? AND idempotency_key = ?", defaultExternalProjectID, key,
+		&claimAfter, "idempotency_key = ?", key,
 	).Error; err != nil {
 		t.Fatalf("expired claim was not restored by rollback: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
 	}
 	first, err := ownerStore.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, firstClaim, firstParams,
+		context.Background(), firstClaim, firstParams,
 	)
 	if err != nil {
 		t.Fatalf("create first wallet: %v", err)
@@ -213,8 +213,8 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	if err := db.Exec(`
 		UPDATE idempotency_keys
 		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE project_id = ? AND idempotency_key = ?
-	`, defaultExternalProjectID, key).Error; err != nil {
+		 WHERE idempotency_key = ?
+	`, key).Error; err != nil {
 		t.Fatalf("expire first claim: %v", err)
 	}
 
@@ -253,7 +253,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			response, err := runtimeStore.CreateQueuedDepositWallet(
-				context.Background(), defaultExternalProjectID, secondClaim, secondParams,
+				context.Background(), secondClaim, secondParams,
 			)
 			responses <- response
 			errs <- err

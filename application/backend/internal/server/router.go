@@ -14,6 +14,7 @@ import (
 	coin_routes "fiatless/internal/routes/coins"
 	"fiatless/internal/routes/publicapi"
 	sweep_routes "fiatless/internal/routes/sweeps"
+	transaction_routes "fiatless/internal/routes/transactions"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -27,7 +28,7 @@ func NewRouter(a *app.App) *routes.Router {
 	if err != nil {
 		panic(err)
 	}
-	handler := publicapi.NewHandler(store, a.Config.APICursor, a.Config.Webhooks)
+	handler := publicapi.NewHandler(store, a.Config.Webhooks)
 	router := newRouter(a, handler)
 	registerHealthRoutes(router, newReadinessProbe(a))
 	return router
@@ -57,7 +58,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// Outermost first: requestID before recoverPanic so the panic log carries
 	// the ID; authorizeAPI runs before any decoding and fails closed for an
 	// unclassified API route.
-	router := routes.NewRouter(requestID, recoverPanic, limitBody, authorizeAPI(verifier, appDatabase(a)))
+	router := routes.NewRouter(requestID, recoverPanic, limitBody, authorizeAPI(verifier))
 
 	router.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
 
@@ -74,15 +75,16 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// Operator doors mutate configuration or move treasury money; testnet only.
 	// Mainnet exposes only the durable public API.
 	if a.Config.Mode != config.ModeMainnet {
+		transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 		blockchain_routes.NewHandler(
 			a.Repositories,
 			a.DynamicEVMProfiles,
 			config.DynamicEVMAdmissionTimeout,
 		).Register(router)
 		coin_routes.NewHandler(a.Repositories).Register(router)
-		// The sweep control plane sits with the other operator routes: ADR 0003
-		// keeps sweep control off the merchant contract, and the parity test
-		// refuses any "sweep" path on the mainnet router.
+		// The sweep control plane sits with the other operator routes: sweep
+		// control stays off the merchant contract, and the parity test refuses
+		// any "sweep" path on the mainnet router.
 		openers := make(map[uuid.UUID]sweep_routes.SessionOpener)
 		for networkID, opener := range chains.CollectSweepSessionOpeners(a.Chains) {
 			openers[networkID] = opener

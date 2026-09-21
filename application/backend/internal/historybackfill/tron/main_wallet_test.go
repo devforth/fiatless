@@ -190,7 +190,7 @@ func walkTronHistory(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID, di
 // Its effects must NOT be attributed to a wallet: the confirmation worker
 // posts a sweep's treasury credit only where effect.wallet_id IS NULL, so a
 // treasury effect carrying a wallet_id is a sweep whose principal is silently
-// dropped from the project's ledger.
+// dropped from the ledger.
 func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -203,7 +203,6 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	}
 	var job struct {
 		DepositWalletID *uuid.UUID `gorm:"column:deposit_wallet_id"`
-		ProjectID       *uuid.UUID `gorm:"column:project_id"`
 		Status          string     `gorm:"column:status"`
 		Boundary        int64      `gorm:"column:boundary"`
 		Assets          int64      `gorm:"column:assets"`
@@ -212,7 +211,7 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	readJob := func() {
 		t.Helper()
 		if err := db.Raw(`
-			SELECT job.deposit_wallet_id, job.project_id, job.status,
+			SELECT job.deposit_wallet_id, job.status,
 			       (job.frozen_upper_boundary->>'position')::bigint AS boundary,
 			       (SELECT COUNT(*) FROM history_backfill_job_assets snapshot
 			         WHERE snapshot.history_backfill_job_id = job.id
@@ -227,8 +226,8 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 		}
 	}
 	readJob()
-	if job.Jobs != 1 || job.DepositWalletID != nil || job.ProjectID != nil || job.Status != "pending" {
-		t.Fatalf("main wallet job = %+v, want exactly one pending job with no deposit wallet and no project", job)
+	if job.Jobs != 1 || job.DepositWalletID != nil || job.Status != "pending" {
+		t.Fatalf("main wallet job = %+v, want exactly one pending job with no deposit wallet", job)
 	}
 	// At or above the live checkpoint's last scanned position (1000), and
 	// exactly H: history owns <= H, live owns H+1 on, and nothing in between.

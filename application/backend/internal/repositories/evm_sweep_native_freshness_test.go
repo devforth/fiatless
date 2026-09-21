@@ -351,7 +351,7 @@ func newNativeFreshnessFixture(
 		t.Fatal(err)
 	}
 	session, err := store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
+		BlockchainID: asset.BlockchainID,
 		ChainAssetID: asset.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "native-freshness-test",
 	})
 	if err != nil {

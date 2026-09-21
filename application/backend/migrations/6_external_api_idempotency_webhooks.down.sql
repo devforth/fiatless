@@ -15,7 +15,5 @@ $guard$;
 DROP TABLE IF EXISTS public.webhook_endpoints CASCADE;
 DROP TABLE IF EXISTS public.webhook_deliveries CASCADE;
 DROP TABLE IF EXISTS public.idempotency_keys CASCADE;
-DROP TABLE IF EXISTS public.api_rate_limit_counters CASCADE;
-DROP TABLE IF EXISTS public.api_keys CASCADE;
 
 COMMIT;

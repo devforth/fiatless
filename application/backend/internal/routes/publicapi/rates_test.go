@@ -77,7 +77,7 @@ func TestRatesReadPersistedDataWhenCollectionIsDisabledAndExpireAtReadTime(t *te
 	}}
 	policy := rates.DefaultPolicy()
 	handler := NewRatesHandler(store, policy, false)
-	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=btc,trx", nil), uuid.New())
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=btc,trx", nil))
 	response := execute(t, handler.ListRates, request)
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
@@ -125,11 +125,11 @@ func TestRatesRejectInvalidQueriesBeforeReadingStore(t *testing.T) {
 		"coin_codes=", "coin_codes", "coin_codes=btc&coin_codes=trx", "coin_codes=btc,btc",
 		"coin_codes=btc,", "coin_codes=,btc", "coin_codes=btc,%20trx",
 		"coin_codes=%00", "coin_codes=" + strings.Repeat("x", 129),
-		"limit=1", "cursor=abc", "quote=USD", "project_id=abc", "coin_codes=%zz", "coin_codes=btc;trx",
+		"limit=1", "cursor=abc", "quote=USD", "unknown=abc", "coin_codes=%zz", "coin_codes=btc;trx",
 	} {
 		t.Run(query, func(t *testing.T) {
 			store := &fakeRateStore{}
-			request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+			request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil))
 			request.URL.RawQuery = query
 			response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
 			assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
@@ -141,7 +141,7 @@ func TestRatesRejectInvalidQueriesBeforeReadingStore(t *testing.T) {
 }
 
 func TestRatesDefaultToConfiguredCoinsAndClassifyStoreErrors(t *testing.T) {
-	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil))
 	store := &fakeRateStore{now: time.Now(), catalogue: []string{"btc", "ltc"}}
 	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
 	if response.Code != http.StatusOK || store.codes != nil {
@@ -176,7 +176,7 @@ func TestRatesAcceptCustomCoinCodesAndBoundOnlyExplicitFilters(t *testing.T) {
 	}
 	for _, selection := range [][]string{{"ltc"}, codes[:maximumRateFilterCoins], codes} {
 		store := &fakeRateStore{now: time.Now()}
-		request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes="+strings.Join(selection, ","), nil), uuid.New())
+		request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes="+strings.Join(selection, ","), nil))
 		response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
 		if len(selection) > maximumRateFilterCoins {
 			assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
@@ -203,7 +203,7 @@ func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
 			ChangedAt: &changed, ChangedBy: "collector"},
 		{CoinCode: "btc", Provider: "kraken", Enabled: true},
 	}}
-	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil), uuid.New())
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates", nil))
 	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
@@ -232,7 +232,7 @@ func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
 func postRateSource(t *testing.T, store RateStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := withPublicAPIPrincipal(t,
-		httptest.NewRequest(http.MethodPost, "/api/v1/rates/sources", strings.NewReader(body)), uuid.New())
+		httptest.NewRequest(http.MethodPost, "/api/v1/rates/sources", strings.NewReader(body)))
 	request.Header.Set("Content-Type", "application/json")
 	return execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).SetRateSource, request)
 }

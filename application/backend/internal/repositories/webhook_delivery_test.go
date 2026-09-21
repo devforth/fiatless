@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,7 +72,7 @@ func newWebhookFixture(t *testing.T, status func() int) *webhookFixture {
 	t.Cleanup(fixture.server.Close)
 
 	endpoint := WebhookEndpoint{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:  uuid.New(),
 		URL: fixture.server.URL, SecretVersion: 1,
 		Status: models.WebhookEndpointStatusActive, CreatedBy: "webhook-test",
 	}
@@ -107,11 +106,11 @@ func (f *webhookFixture) emitEvent(t *testing.T, eventType string, payload strin
 	id := uuid.New()
 	if err := f.db.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at,
 			created_at
-		) VALUES (?, ?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, now(), now(), now())
-	`, id, outboundDefaultProjectID, "test:"+id.String(), eventType,
+		) VALUES (?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, now(), now(), now())
+	`, id, "test:"+id.String(), eventType,
 		id.String(), payload).Error; err != nil {
 		t.Fatalf("emit outbox event: %v", err)
 	}
@@ -287,37 +286,5 @@ func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
 		SELECT count(*) FROM webhook_deliveries WHERE outbox_event_id = ?
 	`, eventID); got != 0 {
 		t.Fatal("a disabled endpoint received a durable delivery row")
-	}
-}
-
-// TestWebhookDeliveryIsolatesProjects proves one project's event can never be
-// delivered to another project's endpoint.
-func TestWebhookDeliveryIsolatesProjects(t *testing.T) {
-	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
-	foreignProject := uuid.New()
-	if err := fixture.db.Exec(`
-		INSERT INTO projects (id, name, slug, status, created_at, updated_at)
-		VALUES (?, 'foreign', ?, 'active', now(), now())
-	`, foreignProject, "foreign-"+foreignProject.String()[:8]).Error; err != nil {
-		t.Fatalf("seed foreign project: %v", err)
-	}
-
-	err := fixture.db.Exec(`
-		INSERT INTO webhook_deliveries (
-			id, outbox_event_id, webhook_endpoint_id, project_id,
-			status, attempt_count, next_attempt_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'pending', 0, now(), now(), now())
-	`, uuid.New(), fixture.emitEvent(t, "deposit.confirmed", `{}`),
-		fixture.endpoint.ID, foreignProject).Error
-	if err == nil {
-		t.Fatal("a cross-project webhook delivery was accepted")
-	}
-	// validate_new_webhook_delivery checks the event's own project before it
-	// checks the endpoint's, and the event above belongs to the original
-	// project, not foreignProject -- so this must be the event-project mismatch
-	// specifically, not, say, the composite FK on (endpoint_id, project_id)
-	// (which the trigger never lets the row reach) or the endpoint check below.
-	if !strings.Contains(err.Error(), "webhook delivery must belong to its event project") {
-		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }

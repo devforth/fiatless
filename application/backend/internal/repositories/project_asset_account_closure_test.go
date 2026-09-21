@@ -20,10 +20,10 @@ func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 	err := db.Exec(`
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id,
+			id, blockchain_id, chain_asset_id,
 			status, status_reason_code, metadata
-		) VALUES (?, ?, ?, ?, 'closed', 'invalid-v1-seed', '{}'::jsonb)
-	`, uuid.New(), outboundDefaultProjectID, fixture.BlockchainID, fixture.TokenAssetID).Error
+		) VALUES (?, ?, ?, 'closed', 'invalid-v1-seed', '{}'::jsonb)
+	`, uuid.New(), fixture.BlockchainID, fixture.TokenAssetID).Error
 	if err == nil || !strings.Contains(err.Error(), "project asset account closure is disabled in v1") {
 		t.Fatalf("create closed project asset account under migration 17: %v", err)
 	}
@@ -48,10 +48,9 @@ func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "zero-balance-close-reorg")
-	projectID := defaultExternalProjectID
 	controlled := "0x" + strings.Repeat("ca", 20)
 	uncontrolled := "0x" + strings.Repeat("cb", 20)
-	network.seedWallet(t, projectID, controlled, true)
+	network.seedWallet(t, controlled, true)
 	seedConfirmationCheckpoint(t, network, 114, 114)
 
 	writer, err := canonical.NewWriter(
@@ -74,7 +73,7 @@ func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t
 	transaction := loadRepeatedReorgTransaction(t, db, network.blockchainID, batch.Transactions[0].TxHash)
 
 	var account models.ProjectAssetAccount
-	if err := db.First(&account, "project_id = ? AND chain_asset_id = ?", projectID, network.assetID).Error; err != nil {
+	if err := db.First(&account, "chain_asset_id = ?", network.assetID).Error; err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -82,7 +81,7 @@ func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t
 	spent := testutil.MustParseExactAmount("2")
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: projectID, BlockchainID: network.blockchainID, ChainAssetID: network.assetID,
+		BlockchainID: network.blockchainID, ChainAssetID: network.assetID,
 		Direction: models.ProjectAssetPostingDirectionDebit, Amount: spent, RawAmount: spent.String(),
 		Role: models.ProjectAssetPostingRoleAdjustment, SourceType: models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "zero-balance-close-reorg",

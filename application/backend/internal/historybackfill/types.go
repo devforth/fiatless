@@ -231,12 +231,11 @@ func (b Boundary) validate() error {
 // pages. LeaseOwner plus LeaseAcquiredAt form the fencing token.
 //
 // A job is a deposit wallet's or the network's main wallet's (the treasury,
-// wallet_meta.main_wallet). The main wallet has no deposit_wallets row and
-// belongs to no project, so ProjectID and DepositWalletID are uuid.Nil
-// together; migration 17 admits exactly that shape and nothing else.
+// wallet_meta.main_wallet). The main wallet has no deposit_wallets row, so its
+// DepositWalletID is uuid.Nil; migration 17 admits exactly that shape and
+// nothing else.
 type Job struct {
 	ID              uuid.UUID
-	ProjectID       uuid.UUID
 	DepositWalletID uuid.UUID
 	WalletID        uuid.UUID
 	BlockchainID    uuid.UUID
@@ -273,8 +272,7 @@ func (j Job) hasBoundary() bool { return len(bytes.TrimSpace(j.FrozenUpperBounda
 func (j Job) IsMainWallet() bool { return j.DepositWalletID == uuid.Nil }
 
 func (j Job) validateClaim(owner string) error {
-	if j.ID == uuid.Nil || j.WalletID == uuid.Nil ||
-		(j.DepositWalletID == uuid.Nil) != (j.ProjectID == uuid.Nil) {
+	if j.ID == uuid.Nil || j.WalletID == uuid.Nil {
 		return errors.New("history backfill claimed job identity is incomplete")
 	}
 	if err := j.Key().validate(); err != nil {

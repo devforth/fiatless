@@ -59,7 +59,6 @@ type WithdrawalReservation struct {
 	ID                     uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WithdrawalID           uuid.UUID `gorm:"type:uuid"`
 	ProjectAssetAccountID  uuid.UUID `gorm:"type:uuid"`
-	ProjectID              uuid.UUID `gorm:"type:uuid"`
 	BlockchainID           uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID           uuid.UUID `gorm:"type:uuid"`
 	Purpose                models.WithdrawalReservationPurpose
@@ -121,7 +120,6 @@ func (EVMNonceAllocation) TableName() string { return "evm_nonce_allocations" }
 type SignedTransactionIntent struct {
 	ID                      uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WithdrawalID            uuid.UUID `gorm:"type:uuid"`
-	ProjectID               uuid.UUID `gorm:"type:uuid"`
 	BlockchainID            uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID            uuid.UUID `gorm:"type:uuid"`
 	SigningGeneration       int64
@@ -168,7 +166,6 @@ func (OutboundBroadcastAttempt) TableName() string { return "outbound_broadcast_
 
 type OutboundReconciliationCase struct {
 	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID                 uuid.UUID `gorm:"type:uuid"`
 	BlockchainID              uuid.UUID `gorm:"type:uuid"`
 	WithdrawalID              uuid.UUID `gorm:"type:uuid"`
 	SignedTransactionIntentID uuid.UUID `gorm:"type:uuid"`
@@ -213,10 +210,9 @@ type OutboundWithdrawalLease struct {
 
 func (OutboundWithdrawalLease) TableName() string { return "withdrawals" }
 
-// WebhookEndpoint is one project-owned HTTPS destination.
+// WebhookEndpoint is one HTTPS delivery destination.
 type WebhookEndpoint struct {
 	ID                 uuid.UUID                    `gorm:"type:uuid;primaryKey"`
-	ProjectID          uuid.UUID                    `gorm:"type:uuid;not null"`
 	URL                string                       `gorm:"column:url;not null"`
 	Description        *string                      ``
 	SecretVersion      int                          `gorm:"not null;default:1"`

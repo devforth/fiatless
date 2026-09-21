@@ -44,7 +44,6 @@ type ResolveCaseRequest struct {
 // print the state the operator closed rather than a bare "ok".
 type ResolveCaseResult struct {
 	CaseID          uuid.UUID
-	ProjectID       uuid.UUID
 	BlockchainID    uuid.UUID
 	WithdrawalID    uuid.UUID
 	Status          string
@@ -85,7 +84,6 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {
 			ID                   uuid.UUID  `gorm:"column:id"`
-			ProjectID            uuid.UUID  `gorm:"column:project_id"`
 			BlockchainID         uuid.UUID  `gorm:"column:blockchain_id"`
 			WithdrawalID         uuid.UUID  `gorm:"column:withdrawal_id"`
 			IntentID             uuid.UUID  `gorm:"column:signed_transaction_intent_id"`
@@ -104,7 +102,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		// Locked for the whole transaction so the audit row describes the state
 		// replaced and a worker cannot reclaim the case between read and write.
 		found := tx.Raw(`
-			SELECT id, project_id, blockchain_id, withdrawal_id,
+			SELECT id, blockchain_id, withdrawal_id,
 			       signed_transaction_intent_id, generation, status, reason_code,
 			       attempt_count, last_safe_error_code,
 			       attention_reason_code, attention_requested_at,
@@ -128,8 +126,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 				derefString(current.ResolutionCode) == strings.TrimSpace(request.Code) &&
 				derefString(current.ResolutionActorID) == strings.TrimSpace(request.Operator) {
 				result = ResolveCaseResult{
-					CaseID: current.ID, ProjectID: current.ProjectID,
-					BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
+					CaseID: current.ID, BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
 					Status: current.Status, ResolutionCode: derefString(current.ResolutionCode),
 					AttentionReason: derefString(current.AttentionReasonCode),
 					AlreadyResolved: true,
@@ -154,7 +151,6 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator:   strings.TrimSpace(request.Operator),
 			Action:     "outbound_reconciliation_case." + request.Outcome,
-			ProjectID:  &current.ProjectID,
 			TargetType: "outbound_reconciliation_case",
 			TargetID:   current.ID.String(),
 			Before: map[string]any{
@@ -201,8 +197,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		}
 
 		result = ResolveCaseResult{
-			CaseID: current.ID, ProjectID: current.ProjectID,
-			BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
+			CaseID: current.ID, BlockchainID: current.BlockchainID, WithdrawalID: current.WithdrawalID,
 			Status: request.Outcome, ResolutionCode: strings.TrimSpace(request.Code),
 			AttentionReason: derefString(current.AttentionReasonCode),
 			AuditEventID:    auditID,

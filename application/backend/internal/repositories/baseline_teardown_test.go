@@ -131,7 +131,7 @@ func TestTheBaselineTeardownDoesNotRaceALiveQueueWriter(t *testing.T) {
 				return err
 			}
 			_, err = store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-				ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+				BlockchainID: fixture.BlockchainID,
 				ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 				CreatedBy: "baseline-teardown-race",
 			})

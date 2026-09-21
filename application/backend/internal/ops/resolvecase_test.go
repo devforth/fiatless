@@ -23,7 +23,6 @@ import (
 // allowlisted asset.
 type attentionCaseFixture struct {
 	CaseID       uuid.UUID
-	ProjectID    uuid.UUID
 	BlockchainID uuid.UUID
 	WithdrawalID uuid.UUID
 	IntentID     uuid.UUID
@@ -92,21 +91,16 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 		t.Fatalf("provisioning left no native asset: %q", nativeAsset)
 	}
 
-	projectID := uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO projects (id, slug, name) VALUES (?, ?, 'Resolve case test')`,
-		projectID, "resolve-case-"+suffix)
-
 	owner := "outbound-worker-" + suffix
 	withdrawalID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
+		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
 		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?)`,
-		withdrawalID, projectID, blockchainID, assetID, owner)
+		withdrawalID, blockchainID, assetID, owner)
 	// Claim it exactly the way the outbound worker does: one fence increment,
 	// one attempt, one recorded attempt time.
 	claim := db.Exec(`
@@ -133,25 +127,25 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	intentID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
 			tx_hash, signed_transaction_bytes, signed_transaction_sha256,
 			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
+		) VALUES (?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
 		          ?, ?, ?, 'tron-protobuf-v1', 'kms://test/treasury', '1', ?, clock_timestamp())`,
-		intentID, withdrawalID, projectID, blockchainID, assetID, fence,
+		intentID, withdrawalID, blockchainID, assetID, fence,
 		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
 
 	caseID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO outbound_reconciliation_cases (
-			id, project_id, blockchain_id, withdrawal_id,
+			id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, generation, reason_code, created_by
-		) VALUES (?, ?, ?, ?, ?, 1, 'ambiguous_broadcast', ?)`,
-		caseID, projectID, blockchainID, withdrawalID, intentID, owner)
+		) VALUES (?, ?, ?, ?, 1, 'ambiguous_broadcast', ?)`,
+		caseID, blockchainID, withdrawalID, intentID, owner)
 
 	return attentionCaseFixture{
-		CaseID: caseID, ProjectID: projectID, BlockchainID: blockchainID,
+		CaseID: caseID, BlockchainID: blockchainID,
 		WithdrawalID: withdrawalID, IntentID: intentID,
 	}
 }
@@ -212,29 +206,25 @@ func TestResolveCaseClosesAnEscalatedCaseWithItsAuditEvent(t *testing.T) {
 		t.Fatalf("case audit link = %v, want %s", row.AuditEventID, result.AuditEventID)
 	}
 
-	// The evidence itself: one immutable row that names the human, the action,
-	// the target, and the project the case belongs to.
+	// The evidence itself: one immutable row that names the human, the action
+	// and the target.
 	var event struct {
-		ProjectID  *uuid.UUID `gorm:"column:project_id"`
-		ActorType  string     `gorm:"column:actor_type"`
-		ActorID    string     `gorm:"column:actor_id"`
-		Action     string     `gorm:"column:action"`
-		TargetType string     `gorm:"column:target_type"`
-		TargetID   string     `gorm:"column:target_id"`
-		Before     string     `gorm:"column:before_state"`
-		After      string     `gorm:"column:after_state"`
-		Metadata   string     `gorm:"column:metadata"`
+		ActorType  string `gorm:"column:actor_type"`
+		ActorID    string `gorm:"column:actor_id"`
+		Action     string `gorm:"column:action"`
+		TargetType string `gorm:"column:target_type"`
+		TargetID   string `gorm:"column:target_id"`
+		Before     string `gorm:"column:before_state"`
+		After      string `gorm:"column:after_state"`
+		Metadata   string `gorm:"column:metadata"`
 	}
 	if err := db.Raw(`
-		SELECT project_id, actor_type, actor_id, action, target_type, target_id,
+		SELECT actor_type, actor_id, action, target_type, target_id,
 		       before_state::text AS before_state, after_state::text AS after_state,
 		       metadata::text AS metadata
 		  FROM audit_events WHERE id = ?
 	`, result.AuditEventID).Scan(&event).Error; err != nil {
 		t.Fatalf("read audit event: %v", err)
-	}
-	if event.ProjectID == nil || *event.ProjectID != fixture.ProjectID {
-		t.Fatalf("audit project = %v, want %s", event.ProjectID, fixture.ProjectID)
 	}
 	if event.ActorType != "admin_user" || event.ActorID != "alice@example.com" {
 		t.Fatalf("audit actor = %s/%s", event.ActorType, event.ActorID)

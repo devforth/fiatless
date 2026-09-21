@@ -22,7 +22,6 @@ const (
 
 type EVMSweepSession struct {
 	ID                uuid.UUID             `gorm:"type:uuid;primaryKey"`
-	ProjectID         uuid.UUID             `gorm:"type:uuid;not null"`
 	BlockchainID      uuid.UUID             `gorm:"type:uuid;not null"`
 	ChainAssetID      uuid.UUID             `gorm:"type:uuid;not null"`
 	RequestToken      uuid.UUID             `gorm:"type:uuid;not null"`
@@ -70,7 +69,6 @@ const (
 type EVMSweepItem struct {
 	ID              uuid.UUID          `gorm:"type:uuid;primaryKey"`
 	SessionID       uuid.UUID          `gorm:"type:uuid;not null"`
-	ProjectID       uuid.UUID          `gorm:"type:uuid;not null"`
 	BlockchainID    uuid.UUID          `gorm:"type:uuid;not null"`
 	ChainAssetID    uuid.UUID          `gorm:"type:uuid;not null"`
 	DepositWalletID uuid.UUID          `gorm:"type:uuid;not null"`

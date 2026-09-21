@@ -274,7 +274,6 @@ ALTER TABLE public.deposit_wallet_requested_assets OWNER TO fiatless_schema_owne
 
 CREATE TABLE public.deposit_wallets (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     wallet_id uuid,
     external_id character varying(255) NOT NULL,
@@ -334,30 +333,6 @@ CREATE TABLE public.deposit_wallets (
 
 
 ALTER TABLE public.deposit_wallets OWNER TO fiatless_schema_owner;
-
---
--- Name: projects; Type: TABLE; Schema: public; Owner: fiatless_schema_owner
---
-
-CREATE TABLE public.projects (
-    id uuid NOT NULL,
-    slug character varying(100) NOT NULL,
-    name character varying(255) NOT NULL,
-    status character varying(16) DEFAULT 'active'::character varying NOT NULL,
-    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    rate_limit_per_minute integer DEFAULT 1200 NOT NULL,
-    CONSTRAINT ck_projects_rate_limit CHECK ((rate_limit_per_minute > 0)),
-    CONSTRAINT projects_check CHECK ((updated_at >= created_at)),
-    CONSTRAINT projects_metadata_check CHECK ((jsonb_typeof(metadata) = 'object'::text)),
-    CONSTRAINT projects_name_check CHECK ((btrim((name)::text) <> ''::text)),
-    CONSTRAINT projects_slug_check CHECK ((((slug)::text = lower((slug)::text)) AND (btrim((slug)::text) <> ''::text))),
-    CONSTRAINT projects_status_check CHECK (((status)::text = ANY (ARRAY[('active'::character varying)::text, ('suspended'::character varying)::text])))
-);
-
-
-ALTER TABLE public.projects OWNER TO fiatless_schema_owner;
 
 --
 -- Name: tokens; Type: TABLE; Schema: public; Owner: fiatless_schema_owner
@@ -464,7 +439,7 @@ CREATE INDEX idx_deposit_wallets_history_enrollment ON public.deposit_wallets US
 -- Name: idx_deposit_wallets_listing; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_deposit_wallets_listing ON public.deposit_wallets USING btree (project_id, created_at DESC, id DESC);
+CREATE INDEX idx_deposit_wallets_listing ON public.deposit_wallets USING btree (created_at DESC, id DESC);
 
 --
 -- Name: idx_deposit_wallets_ready; Type: INDEX; Schema: public; Owner: fiatless_schema_owner

@@ -246,7 +246,7 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM project_chain_transaction_roles
-		 WHERE project_id = ? AND role = 'sweep'`, defaultProjectID); got != "1" {
+		 WHERE blockchain_id = ? AND role = 'sweep'`, fixture.blockchainID); got != "1" {
 		t.Fatalf("%s sweep visibility roles, want 1", got)
 	}
 

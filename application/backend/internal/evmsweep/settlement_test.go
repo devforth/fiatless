@@ -150,7 +150,6 @@ func TestSweepSettlementSenderMatchesIsFamilyAware(t *testing.T) {
 func TestObservationSessionTreasuryComparesExactly(t *testing.T) {
 	base := planningSessionRow{
 		SessionID:    uuid.New(),
-		ProjectID:    uuid.New(),
 		BlockchainID: uuid.New(),
 		ChainAssetID: uuid.New(),
 		// A future revision would also break equality, so both fixtures hold the

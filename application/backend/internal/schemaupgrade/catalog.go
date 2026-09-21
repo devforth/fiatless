@@ -159,11 +159,12 @@ SELECT 'COMMENT|' || c.relname || '|' || COALESCE(a.attname, '') || '|' || d.des
  WHERE n.nspname = 'public'`},
 
 	// A seed that differs between the two streams is a data divergence no schema
-	// probe can see; created_at and updated_at are stamped at apply time.
+	// probe can see; created_at and updated_at are stamped at apply time. This
+	// used to read the seeded default project; admin_roles' security_admin row
+	// is what carries seeded content now.
 	{"seeded rows", `
-SELECT 'SEED|projects|' || p.id::text || '|' || p.slug || '|' || p.name || '|' ||
-       p.status || '|' || p.metadata::text
-  FROM public.projects p
+SELECT 'SEED|admin_roles|' || r.name || '|' || r.permissions::text
+  FROM public.admin_roles r
 UNION ALL
 SELECT 'SEEDCOUNT|' || t.table_name || '|' || t.n::text
   FROM (

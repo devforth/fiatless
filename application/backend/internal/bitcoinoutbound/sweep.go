@@ -29,7 +29,6 @@ var (
 // SweepRun is one claimed consolidation.
 type SweepRun struct {
 	ID              uuid.UUID
-	ProjectID       uuid.UUID
 	BlockchainID    uuid.UUID
 	ChainAssetID    uuid.UUID
 	TreasuryAddress string
@@ -83,17 +82,17 @@ func (s *Store) OpenSweep(
 	}
 	runID := uuid.New()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		projectID, err := sweepProject(tx, network)
+		err := requireSweepableCoins(tx, network)
 		if err != nil {
 			return err
 		}
 		result := tx.Exec(`
 			INSERT INTO bitcoin_sweep_runs (
-				id, project_id, blockchain_id, chain_asset_id, status,
+				id, blockchain_id, chain_asset_id, status,
 				treasury_address, next_attempt_at, created_by)
-			VALUES (?, ?, ?, ?, 'queued', ?, clock_timestamp(), ?)
+			VALUES (?, ?, ?, 'queued', ?, clock_timestamp(), ?)
 			ON CONFLICT DO NOTHING
-		`, runID, projectID, network.BlockchainID, network.ChainAssetID,
+		`, runID, network.BlockchainID, network.ChainAssetID,
 			network.TreasuryAddress, owner)
 		if result.Error != nil {
 			return fmt.Errorf("open a Bitcoin consolidation: %w", result.Error)
@@ -109,12 +108,13 @@ func (s *Store) OpenSweep(
 	return runID, nil
 }
 
-// sweepProject reads which project owns the deposit coins waiting to be swept;
-// the treasury is excluded, and no coins is ErrNothingToConsolidate.
-func sweepProject(tx *gorm.DB, network SweepNetwork) (uuid.UUID, error) {
-	var projects []uuid.UUID
+// requireSweepableCoins refuses a run that would have nothing to consolidate;
+// the treasury's own coins are excluded. It used to resolve WHICH project owned
+// them and refuse a run spanning two, which one ledger can no longer produce.
+func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
+	var found []int
 	if err := tx.Raw(`
-		SELECT DISTINCT deposit.project_id
+		SELECT 1
 		  FROM bitcoin_utxos AS coin
 		  JOIN wallets AS wallet
 		    ON wallet.address = coin.address
@@ -125,21 +125,17 @@ func sweepProject(tx *gorm.DB, network SweepNetwork) (uuid.UUID, error) {
 		 WHERE coin.blockchain_id = ?
 		   AND coin.status = 'available'
 		   AND coin.address <> ?
-	`, network.BlockchainID, network.TreasuryAddress).Scan(&projects).Error; err != nil {
-		return uuid.Nil, fmt.Errorf("resolve the Bitcoin sweep project: %w", err)
+		 LIMIT 1
+	`, network.BlockchainID, network.TreasuryAddress).Scan(&found).Error; err != nil {
+		return fmt.Errorf("look for Bitcoin coins to consolidate: %w", err)
 	}
-	switch len(projects) {
-	case 0:
-		return uuid.Nil, bitcoinutxo.ErrNothingToConsolidate
-	case 1:
-		return projects[0], nil
-	default:
-		return uuid.Nil, fmt.Errorf("%w (%d projects)", ErrSweepSpansProjects, len(projects))
+	if len(found) == 0 {
+		return bitcoinutxo.ErrNothingToConsolidate
 	}
+	return nil
 }
 
-// SweepNetwork is the network a consolidation runs on. It carries no project:
-// the project is derived from the swept deposit wallets, never configured.
+// SweepNetwork is the network a consolidation runs on.
 type SweepNetwork struct {
 	BlockchainID    uuid.UUID
 	ChainAssetID    uuid.UUID
@@ -156,11 +152,6 @@ func (n SweepNetwork) validate() error {
 	return nil
 }
 
-// ErrSweepSpansProjects means the available deposit coins belong to more than
-// one project; the treasury output credits exactly one, so the lane stops.
-var ErrSweepSpansProjects = errors.New(
-	"Bitcoin consolidation: the available deposit coins belong to more than one project")
-
 // ClaimSweep takes the next runnable consolidation under a fenced lease.
 func (s *Store) ClaimSweep(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
@@ -173,7 +164,6 @@ func (s *Store) ClaimSweep(
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var claimed struct {
 			ID              uuid.UUID  `gorm:"column:id"`
-			ProjectID       uuid.UUID  `gorm:"column:project_id"`
 			BlockchainID    uuid.UUID  `gorm:"column:blockchain_id"`
 			ChainAssetID    uuid.UUID  `gorm:"column:chain_asset_id"`
 			TreasuryAddress string     `gorm:"column:treasury_address"`
@@ -209,7 +199,7 @@ func (s *Store) ClaimSweep(
 			         FOR UPDATE SKIP LOCKED
 			  ) AS picked
 			 WHERE target.id = picked.id
-			 RETURNING target.id, target.project_id, target.blockchain_id,
+			 RETURNING target.id, target.blockchain_id,
 			           target.chain_asset_id, target.treasury_address,
 			           target.lease_fencing_token, target.reservation_id
 		`, owner, leaseDuration.Seconds(), networkIDs).Scan(&claimed)
@@ -220,8 +210,7 @@ func (s *Store) ClaimSweep(
 			return ErrNoSweepWork
 		}
 		run = &SweepRun{
-			ID: claimed.ID, ProjectID: claimed.ProjectID,
-			BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
+			ID: claimed.ID, BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
 			TreasuryAddress: claimed.TreasuryAddress, Owner: owner,
 			FencingToken: claimed.Fence, ReservationID: claimed.ReservationID,
 		}
@@ -296,12 +285,12 @@ func (s *Store) PrepareSweep(
 		digest := sha256.Sum256(signed.Wire)
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_sweep_intents (
-				id, run_id, project_id, blockchain_id, reservation_id, txid,
+				id, run_id, blockchain_id, reservation_id, txid,
 				input_count, input_total_sat, treasury_sat, fee_sat,
 				treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
 				signed_transaction_bytes, signed_transaction_sha256)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, intentID, run.ID, run.ProjectID, run.BlockchainID, reservation.ID,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, intentID, run.ID, run.BlockchainID, reservation.ID,
 			signed.TxID, len(reservation.Coins), reservation.ReservedSat,
 			reservation.ReservedSat-reservation.FeeSat, reservation.FeeSat,
 			treasuryScript, feeRateSatPerVByte, signed.VSize,
@@ -343,8 +332,7 @@ func (s *Store) sweepReservation(
 	if run.ReservationID == nil {
 		reservation, err := bitcoinutxo.ReserveConsolidationTx(
 			tx, bitcoinutxo.ConsolidationRequest{
-				BlockchainID: run.BlockchainID, ProjectID: run.ProjectID,
-				TreasuryScript: treasuryScript, TreasuryAddress: run.TreasuryAddress,
+				BlockchainID: run.BlockchainID, TreasuryScript: treasuryScript, TreasuryAddress: run.TreasuryAddress,
 				FeeRateSatPerVByte: feeRateSatPerVByte,
 				MinimumSweepSat:    policy.MinimumSweepSat,
 				Owner:              run.Owner, LeaseDuration: policy.CoinLeaseDuration,

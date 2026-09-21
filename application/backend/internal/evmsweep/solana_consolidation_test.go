@@ -34,7 +34,6 @@ import (
 // reach that evidence.
 
 const (
-	solanaSweepFixtureProject = "00000000-0000-0000-0000-000000000001"
 	// The CAIP-2 reference: the first 32 characters of the cluster's base58
 	// genesis hash. It is NOT the chain code, and confusing the two yields a
 	// policy that matches no network and a lane that consolidates nothing.

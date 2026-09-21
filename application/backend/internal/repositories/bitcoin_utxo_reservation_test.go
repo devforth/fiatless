@@ -307,12 +307,12 @@ func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 		reservation := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, project_id, purpose, status, lease_owner,
+				id, blockchain_id, purpose, status, lease_owner,
 				lease_acquired_at, lease_expires_at, reserved_amount_sat,
 				input_count, created_by
-			) VALUES (?, ?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
+			) VALUES (?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
 				clock_timestamp() + interval '1 minute', 999999, 1, 'test')`,
-			reservation, fixture.blockchainID, outboundDefaultProjectID).Error; err != nil {
+			reservation, fixture.blockchainID).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`
@@ -352,12 +352,12 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 		duplicate := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, project_id, withdrawal_id, purpose, status,
+				id, blockchain_id, withdrawal_id, purpose, status,
 				lease_owner, lease_acquired_at, lease_expires_at,
 				reserved_amount_sat, input_count, created_by
-			) VALUES (?, ?, ?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
+			) VALUES (?, ?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
 				clock_timestamp() + interval '1 minute', 70000, 1, 'test')`,
-			duplicate, fixture.blockchainID, outboundDefaultProjectID,
+			duplicate, fixture.blockchainID,
 			withdrawal).Error; err != nil {
 			return err
 		}
@@ -387,12 +387,12 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 
 	err := fixture.db.Exec(`
 		INSERT INTO bitcoin_utxo_reservations (
-			id, blockchain_id, project_id, purpose, status, lease_owner,
+			id, blockchain_id, purpose, status, lease_owner,
 			lease_acquired_at, lease_expires_at, reserved_amount_sat,
 			input_count, created_by
-		) VALUES (?, ?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
+		) VALUES (?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
 			clock_timestamp() + interval '1 minute', 1000, 1, 'test')`,
-		uuid.New(), fixture.blockchainID, outboundDefaultProjectID).Error
+		uuid.New(), fixture.blockchainID).Error
 	if err == nil {
 		t.Fatal("a withdrawal reservation with no withdrawal was accepted")
 	}
@@ -402,12 +402,12 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 
 	err = fixture.db.Exec(`
 		INSERT INTO bitcoin_utxo_reservations (
-			id, blockchain_id, project_id, withdrawal_id, purpose, status,
+			id, blockchain_id, withdrawal_id, purpose, status,
 			lease_owner, lease_acquired_at, lease_expires_at,
 			reserved_amount_sat, input_count, created_by
-		) VALUES (?, ?, ?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
+		) VALUES (?, ?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
 			clock_timestamp() + interval '1 minute', 1000, 1, 'test')`,
-		uuid.New(), fixture.blockchainID, outboundDefaultProjectID, withdrawal).Error
+		uuid.New(), fixture.blockchainID, withdrawal).Error
 	if err == nil {
 		t.Fatal("a consolidation reservation naming a withdrawal was accepted")
 	}
@@ -583,12 +583,12 @@ func (f bitcoinUTXOFixture) reserveCoins(
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, project_id, withdrawal_id, purpose, status,
+				id, blockchain_id, withdrawal_id, purpose, status,
 				lease_owner, lease_acquired_at, lease_expires_at,
 				reserved_amount_sat, input_count, created_by
-			) VALUES (?, ?, ?, ?, ?, 'active', 'utxo-test', clock_timestamp(),
+			) VALUES (?, ?, ?, ?, 'active', 'utxo-test', clock_timestamp(),
 				clock_timestamp() + interval '5 minutes', ?, ?, 'utxo-test')`,
-			id, f.blockchainID, outboundDefaultProjectID, withdrawalID, purpose,
+			id, f.blockchainID, withdrawalID, purpose,
 			total, len(outpoints),
 		).Error; err != nil {
 			return err
@@ -626,12 +626,12 @@ func (f bitcoinUTXOFixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 0.001, '0.001', 'address',
+		) VALUES (?, ?, ?, 1, 'treasury', 0.001, '0.001', 'address',
 			'bc1qdestination', 'normal', 'queued', now(), 'utxo-test', now(), now())`,
-		id, outboundDefaultProjectID, f.blockchainID, assetID)
+		id, f.blockchainID, assetID)
 	return id
 }
 

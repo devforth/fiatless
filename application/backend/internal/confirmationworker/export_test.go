@@ -86,18 +86,13 @@ func AssertCanonicalReappearance(
 	assertCanonicalReappearance(t, db, withdrawalID, compensations)
 }
 
-// DefaultProjectID is the project migration 8 seeds. Every lane's withdrawal
-// belongs to it, so the fences and postings the assertions read are that
-// project's.
-var DefaultProjectID = defaultProjectID
-
 // MustExec runs one fixture statement and fails with the statement that broke.
 func MustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	t.Helper()
 	mustExec(t, db, query, args...)
 }
 
-// SeedProjectAssetAccount opens one funded project account. The credit is an
+// SeedProjectAssetAccount opens one funded asset account. The credit is an
 // audited operator adjustment because that is the only source that can put a
 // balance there without a chain effect behind it.
 func SeedProjectAssetAccount(

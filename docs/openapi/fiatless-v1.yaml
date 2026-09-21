@@ -26,10 +26,6 @@ info:
     there is no restart and no propagation delay, so a client must treat `401`
     as final for that credential rather than as a transient failure.
 
-    Every authenticated response carries `RateLimit-Limit`,
-    `RateLimit-Remaining` and `RateLimit-Reset` for the binding ceiling: the
-    tighter of the credential's own per-minute limit and the shared per-minute
-    limit of its project. Exceeding either returns `429` with `Retry-After`.
     The limit is charged to the authenticated key, so a request presenting an
     unknown credential is refused as `401` and is not counted: this is a
     fair-use limit between projects, not brute-force protection for credential
@@ -90,8 +86,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '500':
@@ -140,8 +134,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '500':
@@ -207,8 +199,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -270,8 +260,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -323,8 +311,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '500':
@@ -393,8 +379,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -434,8 +418,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -507,8 +489,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -604,8 +584,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -639,8 +617,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -714,8 +690,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -756,8 +730,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -820,8 +792,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -872,8 +842,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '500':
@@ -912,8 +880,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -949,8 +915,6 @@ paths:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1011,8 +975,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '500':
@@ -1062,8 +1024,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1112,8 +1072,6 @@ paths:
                 fiatless_withdrawals{status="confirmed"} 128
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
         '403':
           $ref: '#/components/responses/Forbidden'
         '503':
@@ -1165,16 +1123,16 @@ components:
       in: query
       required: false
       description: |
-        Opaque, versioned, integrity-protected cursor returned by the preceding
-        page. It is bound to the authenticated project, this collection, and
-        all filters, and it expires. Replaying it with the same filters is
-        supported; the bounded `limit` may change. Tampered, expired,
-        cross-project, cross-collection, cross-filter, and legacy unsigned
-        cursors all return `400 invalid_request`. Do not parse or modify it.
+        Position cursor returned by the preceding page as `page.next_cursor`.
+        It carries the keyset position of that page's last row and nothing
+        else; it does not expire and is not bound to the filters it was issued
+        under. Replay it with the same filters to continue; the bounded `limit`
+        may change between pages. A malformed cursor returns
+        `400 invalid_request`. Pass it back as received.
       schema:
         type: string
         minLength: 1
-        maxLength: 512
+        maxLength: 128
     Limit:
       name: limit
       in: query
@@ -1207,38 +1165,6 @@ components:
       required: false
       schema:
         type: boolean
-    RateLimitLimit:
-      description: |
-        Requests permitted in the current fixed one-minute window for the
-        binding ceiling — whichever of the credential's own limit and its
-        project's shared limit is closest to being exceeded.
-      required: true
-      schema:
-        type: integer
-        minimum: 1
-    RateLimitRemaining:
-      description: Requests still permitted in the current window; `0` once refused.
-      required: true
-      schema:
-        type: integer
-        minimum: 0
-    RateLimitReset:
-      description: Seconds until the current window rolls and the allowance resets.
-      required: true
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 60
-    RetryAfter:
-      description: |
-        Seconds to wait before retrying. Sent only with `429`. Retrying sooner
-        is counted and refused again.
-      required: true
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 60
-        const: true
     WalletLocation:
       description: Polling URL for the queued wallet allocation.
       required: true
@@ -1351,34 +1277,6 @@ components:
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorEnvelope'
-    TooManyRequests:
-      description: |
-        The credential exceeded its own per-key ceiling, or its project exceeded
-        the ceiling shared by all of that project's credentials. The stable code
-        is `rate_limited`.
-
-        Wait the number of seconds in `Retry-After`, then retry. Retrying sooner
-        is counted against the same window and refused again. `RateLimit-*` are
-        present on every authenticated response, refused or not, so a
-        well-behaved client paces itself and never sees this status.
-
-        Ceilings are durable deployment state, changed by an operator without a
-        restart; they are not derivable from the request.
-      headers:
-        X-Request-ID:
-          $ref: '#/components/headers/XRequestID'
-        RateLimit-Limit:
-          $ref: '#/components/headers/RateLimitLimit'
-        RateLimit-Remaining:
-          $ref: '#/components/headers/RateLimitRemaining'
-        RateLimit-Reset:
-          $ref: '#/components/headers/RateLimitReset'
-        Retry-After:
-          $ref: '#/components/headers/RetryAfter'
       content:
         application/json:
           schema:
@@ -2590,7 +2488,6 @@ components:
         - asset_unavailable
         - invalid_amount_precision
         - permission_denied
-        - rate_limited
         - rates_unavailable
 
     ErrorBody:

@@ -506,7 +506,7 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 	claim := xrplPlanClaim{
 		nativePlanClaim: nativePlanClaim{
 			Session: planningSessionRow{
-				SessionID: uuid.New(), ProjectID: uuid.New(),
+				SessionID:    uuid.New(),
 				BlockchainID: blockchainID, ChainAssetID: uuid.New(),
 				SweepPolicyDigest: "sha256:" + strings.Repeat("cd", 32),
 				TreasuryAddress:   treasury.address,

@@ -74,7 +74,6 @@ ALTER TABLE public.evm_sweep_erc20_plan_legs OWNER TO fiatless_schema_owner;
 CREATE TABLE public.evm_sweep_fee_reservations (
     id uuid NOT NULL,
     evm_sweep_item_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     native_chain_asset_id uuid NOT NULL,
     project_asset_account_id uuid NOT NULL,
@@ -114,7 +113,6 @@ CREATE TABLE public.evm_sweep_leg_executions (
     id uuid NOT NULL,
     evm_sweep_item_id uuid NOT NULL,
     session_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     fee_reservation_id uuid NOT NULL,
@@ -310,7 +308,6 @@ ALTER TABLE public.bitcoin_sweep_broadcast_attempts OWNER TO fiatless_schema_own
 CREATE TABLE public.bitcoin_sweep_intents (
     id uuid NOT NULL,
     run_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     reservation_id uuid NOT NULL,
     txid text NOT NULL,
@@ -346,7 +343,6 @@ ALTER TABLE public.bitcoin_sweep_intents OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.bitcoin_sweep_runs (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     status character varying(16) DEFAULT 'queued'::character varying NOT NULL,
@@ -389,7 +385,6 @@ CREATE TABLE public.bitcoin_sweep_transaction_links (
     run_id uuid NOT NULL,
     sweep_intent_id uuid NOT NULL,
     chain_transaction_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     tx_hash text NOT NULL,
     address text NOT NULL,
@@ -434,7 +429,6 @@ ALTER TABLE public.bitcoin_utxo_ingestion_cursors OWNER TO fiatless_schema_owner
 CREATE TABLE public.bitcoin_utxo_reservations (
     id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     withdrawal_id uuid,
     purpose character varying(16) NOT NULL,
     status character varying(16) DEFAULT 'active'::character varying NOT NULL,
@@ -583,7 +577,6 @@ ALTER TABLE public.evm_sweep_broadcast_attempts OWNER TO fiatless_schema_owner;
 CREATE TABLE public.evm_sweep_canonical_reorg_account_fences (
     case_id uuid NOT NULL,
     project_asset_account_id uuid CONSTRAINT evm_sweep_canonical_reorg_acc_project_asset_account_id_not_null NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid CONSTRAINT evm_sweep_canonical_reorg_account_fence_chain_asset_id_not_null NOT NULL,
     purpose character varying(16) NOT NULL,
@@ -601,7 +594,6 @@ ALTER TABLE public.evm_sweep_canonical_reorg_account_fences OWNER TO fiatless_sc
 CREATE TABLE public.evm_sweep_canonical_reorg_cases (
     id uuid NOT NULL,
     evm_sweep_leg_execution_id uuid CONSTRAINT evm_sweep_canonical_reorg_c_evm_sweep_leg_execution_id_not_null NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     chain_transaction_id uuid NOT NULL,
@@ -756,7 +748,6 @@ CREATE TABLE public.evm_sweep_fee_settlements (
     fee_reservation_id uuid NOT NULL,
     evm_sweep_leg_execution_id uuid NOT NULL,
     project_asset_posting_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     amount numeric NOT NULL,
     settled_by character varying(255) NOT NULL,
@@ -777,7 +768,6 @@ ALTER TABLE public.evm_sweep_fee_settlements OWNER TO fiatless_schema_owner;
 CREATE TABLE public.evm_sweep_items (
     id uuid NOT NULL,
     session_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     deposit_wallet_id uuid NOT NULL,
@@ -813,7 +803,6 @@ ALTER TABLE public.evm_sweep_items OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.evm_sweep_reconciliation_cases (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     evm_sweep_leg_execution_id uuid CONSTRAINT evm_sweep_reconciliation_ca_evm_sweep_leg_execution_id_not_null NOT NULL,
     signed_transaction_intent_id uuid CONSTRAINT evm_sweep_reconciliation_ca_signed_transaction_intent__not_null NOT NULL,
@@ -870,7 +859,6 @@ ALTER TABLE public.evm_sweep_reconciliation_cases OWNER TO fiatless_schema_owner
 
 CREATE TABLE public.evm_sweep_sessions (
     id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     chain_asset_id uuid NOT NULL,
     request_token uuid NOT NULL,
@@ -966,7 +954,6 @@ CREATE TABLE public.evm_sweep_transaction_links (
     evm_sweep_leg_execution_id uuid NOT NULL,
     signed_transaction_intent_id uuid CONSTRAINT evm_sweep_transaction_links_signed_transaction_intent__not_null NOT NULL,
     chain_transaction_id uuid NOT NULL,
-    project_id uuid NOT NULL,
     blockchain_id uuid NOT NULL,
     tx_hash text NOT NULL,
     source_address text NOT NULL,
@@ -1302,10 +1289,10 @@ CREATE INDEX idx_evm_sweep_reconciliation_ready ON public.evm_sweep_reconciliati
 CREATE INDEX idx_evm_sweep_sessions_claim ON public.evm_sweep_sessions USING btree (blockchain_id, status, lease_expires_at, created_at, id) WHERE ((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('planning'::character varying)::text]));
 
 --
--- Name: idx_evm_sweep_sessions_project; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
+-- Name: idx_evm_sweep_sessions_status; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_evm_sweep_sessions_project ON public.evm_sweep_sessions USING btree (project_id, status, blockchain_id, chain_asset_id);
+CREATE INDEX idx_evm_sweep_sessions_status ON public.evm_sweep_sessions USING btree (status, blockchain_id, chain_asset_id);
 
 --
 -- Name: idx_solana_sweep_transaction_intents_horizon; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
@@ -1395,6 +1382,6 @@ CREATE UNIQUE INDEX uq_evm_sweep_nonce_allocations_one_nonterminal ON public.evm
 -- Name: uq_evm_sweep_sessions_active_asset; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE UNIQUE INDEX uq_evm_sweep_sessions_active_asset ON public.evm_sweep_sessions USING btree (project_id, blockchain_id, chain_asset_id) WHERE (((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('planning'::character varying)::text, ('planned'::character varying)::text])) AND (completed_at IS NULL));
+CREATE UNIQUE INDEX uq_evm_sweep_sessions_active_asset ON public.evm_sweep_sessions USING btree (blockchain_id, chain_asset_id) WHERE (((status)::text = ANY (ARRAY[('queued'::character varying)::text, ('planning'::character varying)::text, ('planned'::character varying)::text])) AND (completed_at IS NULL));
 
 COMMIT;

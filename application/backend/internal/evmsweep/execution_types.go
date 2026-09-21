@@ -156,7 +156,6 @@ type PreparationLease struct {
 	ExecutionID  uuid.UUID
 	SessionID    uuid.UUID
 	ItemID       uuid.UUID
-	ProjectID    uuid.UUID
 	BlockchainID uuid.UUID
 	ChainAssetID uuid.UUID
 
@@ -378,8 +377,8 @@ func validPreparationLease(lease PreparationLease) bool {
 		return false
 	}
 	if lease.ExecutionID == uuid.Nil || lease.SessionID == uuid.Nil ||
-		lease.ItemID == uuid.Nil || lease.ProjectID == uuid.Nil ||
-		lease.BlockchainID == uuid.Nil || lease.ChainAssetID == uuid.Nil ||
+		lease.ItemID == uuid.Nil || lease.BlockchainID == uuid.Nil ||
+		lease.ChainAssetID == uuid.Nil ||
 		lease.PlanID == uuid.Nil || lease.PlanGeneration <= 0 ||
 		!profile.canonicalStoredAddress(lease.SourceAddress) ||
 		!validExecutionKind(lease.Kind) ||

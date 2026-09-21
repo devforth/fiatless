@@ -251,7 +251,6 @@ type ExternalAssetRecord struct {
 
 type DepositWalletRecord struct {
 	ID                          uuid.UUID
-	ProjectID                   uuid.UUID
 	NetworkID                   uuid.UUID
 	WalletID                    *uuid.UUID
 	ExternalID                  string
@@ -348,7 +347,6 @@ type ExternalTransactionRecord struct {
 
 type WithdrawalRecord struct {
 	ID                 uuid.UUID
-	ProjectID          uuid.UUID
 	NetworkID          uuid.UUID
 	AssetID            uuid.UUID
 	Amount             ledger.ExactAmount
@@ -389,7 +387,6 @@ type IdempotencyClaim struct {
 	Key         string
 	Operation   string
 	RequestHash [32]byte
-	APIKeyID    *uuid.UUID
 	// ExpiresAt is unread: a caller's clock never decides when a key expires
 	// (see idempotencyTTL). It remains only because tests still set it.
 	ExpiresAt time.Time
@@ -422,11 +419,8 @@ type CreateWithdrawalParams struct {
 	RequestedBy        string
 }
 
-func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, projectID uuid.UUID, query NetworkListQuery) ([]ExternalNetworkRecord, error) {
+func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkListQuery) ([]ExternalNetworkRecord, error) {
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
-		return nil, err
-	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
 		return nil, err
 	}
 
@@ -467,15 +461,12 @@ func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, projectID uuid.U
 	return records, nil
 }
 
-func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, projectID uuid.UUID, query AssetListQuery) ([]ExternalAssetRecord, error) {
+func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQuery) ([]ExternalAssetRecord, error) {
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
 	if query.State != nil && !query.State.Valid() {
 		return nil, fmt.Errorf("%w: invalid asset state", ErrExternalAPIInvalid)
-	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
 	}
 
 	dbQuery := s.db.WithContext(ctx).Table("chain_assets AS asset").
@@ -550,21 +541,17 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, projectID uuid.UUI
 	return records, nil
 }
 
-func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, projectID uuid.UUID, query DepositWalletListQuery) ([]DepositWalletRecord, error) {
+func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, query DepositWalletListQuery) ([]DepositWalletRecord, error) {
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
 	if query.Status != nil && !query.Status.Valid() {
 		return nil, fmt.Errorf("%w: invalid deposit wallet status", ErrExternalAPIInvalid)
 	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
 
 	dbQuery := s.db.WithContext(ctx).Table("deposit_wallets AS wallet").
 		Select(`
 			wallet.id,
-			wallet.project_id,
 			wallet.blockchain_id AS network_id,
 			wallet.wallet_id,
 			wallet.external_id,
@@ -583,7 +570,7 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, projectID 
 			wallet.failure_retryable,
 			wallet.created_at,
 			wallet.updated_at
-		`).Where("wallet.project_id = ?", projectID)
+		`)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("wallet.blockchain_id = ?", *query.NetworkID)
 	}
@@ -605,14 +592,14 @@ func (s *SQLExternalAPIStore) ListDepositWallets(ctx context.Context, projectID 
 		return nil, fmt.Errorf("list deposit wallets: %w", err)
 	}
 	hydrateDepositFailures(records)
-	if err := s.loadDepositAssetIDs(ctx, projectID, records); err != nil {
+	if err := s.loadDepositAssetIDs(ctx, records); err != nil {
 		return nil, err
 	}
 	return records, nil
 }
 
-func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, projectID, id uuid.UUID) (*DepositWalletRecord, error) {
-	records, err := s.listDepositWalletsUnpaginated(ctx, projectID, id)
+func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, id uuid.UUID) (*DepositWalletRecord, error) {
+	records, err := s.listDepositWalletsUnpaginated(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -629,11 +616,8 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, projectID, i
 // ever requested is listed, so a merchant sees a zero rather than a missing row.
 func (s *SQLExternalAPIStore) GetProjectBalances(
 	ctx context.Context,
-	projectID, networkID uuid.UUID,
+	networkID uuid.UUID,
 ) ([]ExternalProjectBalanceRecord, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
 	if networkID == uuid.Nil {
 		return nil, fmt.Errorf("%w: network_id is required", ErrExternalAPIInvalid)
 	}
@@ -685,13 +669,11 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 			  FROM deposit_wallet_requested_assets requested
 			  JOIN deposit_wallets wallet
 			    ON wallet.id = requested.deposit_wallet_id
-			 WHERE wallet.project_id = ?
-			   AND requested.blockchain_id = ?
+			 WHERE requested.blockchain_id = ?
 			UNION
 			SELECT account.chain_asset_id
 			  FROM project_asset_accounts account
-			 WHERE account.project_id = ?
-			   AND account.blockchain_id = ?
+			 WHERE account.blockchain_id = ?
 		),
 		posting_totals AS (
 			SELECT posting.project_asset_account_id,
@@ -700,16 +682,14 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 			             ELSE -posting.amount
 			           END) AS confirmed
 			  FROM project_asset_postings posting
-			 WHERE posting.project_id = ?
-			   AND posting.blockchain_id = ?
+			 WHERE posting.blockchain_id = ?
 			 GROUP BY posting.project_asset_account_id
 		),
 		active_hold_totals AS (
 			SELECT hold.project_asset_account_id,
 			       SUM(hold.amount) AS held
 			  FROM active_project_asset_holds hold
-			 WHERE hold.project_id = ?
-			   AND hold.blockchain_id = ?
+			 WHERE hold.blockchain_id = ?
 			 GROUP BY hold.project_asset_account_id
 		),
 		unresolved_reorg_fences AS (
@@ -717,8 +697,7 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 			  FROM outbound_canonical_reorg_account_fences fence
 			  JOIN outbound_canonical_reorg_cases reorg_case
 			    ON reorg_case.id = fence.case_id
-			 WHERE fence.project_id = ?
-			   AND fence.blockchain_id = ?
+			 WHERE fence.blockchain_id = ?
 			   AND reorg_case.status <> 'resolved'
 		)
 		SELECT ?::uuid AS network_id,
@@ -745,8 +724,7 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 		  FROM balance_assets
 		 CROSS JOIN canonical_network_health
 		  LEFT JOIN project_asset_accounts account
-		    ON account.project_id = ?
-		   AND account.blockchain_id = ?
+		    ON account.blockchain_id = ?
 		   AND account.chain_asset_id = balance_assets.chain_asset_id
 		  LEFT JOIN posting_totals
 		    ON posting_totals.project_asset_account_id = account.id
@@ -756,14 +734,8 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 		    ON unresolved_reorg_fences.project_asset_account_id = account.id
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
-		networkID,
-		projectID, networkID,
-		projectID, networkID,
-		projectID, networkID,
-		projectID, networkID,
-		projectID, networkID,
-		networkID,
-		projectID, networkID,
+		networkID, networkID, networkID, networkID,
+		networkID, networkID, networkID, networkID,
 	).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get project balances: %w", err)
 	}
@@ -773,7 +745,7 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 	return records, nil
 }
 
-func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uuid.UUID, query TransactionListQuery) ([]ExternalTransactionRecord, error) {
+func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query TransactionListQuery) ([]ExternalTransactionRecord, error) {
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
@@ -790,16 +762,13 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 	if query.CreatedFrom != nil && query.CreatedTo != nil && query.CreatedFrom.After(*query.CreatedTo) {
 		return nil, fmt.Errorf("%w: created_from is after created_to", ErrExternalAPIInvalid)
 	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
 	if query.WalletID != nil {
 		var owned bool
 		if err := s.db.WithContext(ctx).Raw(`
 			SELECT EXISTS (
 				SELECT 1 FROM deposit_wallets
-				WHERE id = ? AND project_id = ?
-			)`, *query.WalletID, projectID).Scan(&owned).Error; err != nil {
+				WHERE id = ?
+			)`, *query.WalletID).Scan(&owned).Error; err != nil {
 			return nil, fmt.Errorf("validate transaction wallet filter: %w", err)
 		}
 		if !owned {
@@ -807,14 +776,13 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 		}
 	}
 
-	dbQuery := externalTransactionQuery(s.db.WithContext(ctx), projectID).
+	dbQuery := externalTransactionQuery(s.db.WithContext(ctx)).
 		Where(`EXISTS (
 			SELECT 1
 			FROM project_chain_transaction_roles AS project_visibility
-			WHERE project_visibility.project_id = ?
-			  AND project_visibility.chain_transaction_id = chain_tx.id
+			WHERE project_visibility.chain_transaction_id = chain_tx.id
 			  AND project_visibility.blockchain_id = chain_tx.blockchain_id
-		)`, projectID)
+		)`)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("chain_tx.blockchain_id = ?", *query.NetworkID)
 	}
@@ -829,9 +797,8 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 			  ON filtered_effect.event_id = filtered_event.id
 			 AND filtered_effect.blockchain_id = filtered_event.blockchain_id
 			WHERE filtered_wallet.id = ?
-			  AND filtered_wallet.project_id = ?
 			  AND filtered_effect.wallet_id = filtered_wallet.wallet_id
-		)`, *query.WalletID, projectID)
+		)`, *query.WalletID)
 	}
 	if query.AssetID != nil {
 		dbQuery = dbQuery.Where(`EXISTS (
@@ -861,11 +828,10 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 		dbQuery = dbQuery.Where(`EXISTS (
 			SELECT 1
 			FROM project_chain_transaction_roles AS source_visibility
-			WHERE source_visibility.project_id = ?
-			  AND source_visibility.chain_transaction_id = chain_tx.id
+			WHERE source_visibility.chain_transaction_id = chain_tx.id
 			  AND source_visibility.blockchain_id = chain_tx.blockchain_id
 			  AND source_visibility.role = ?
-		)`, projectID, query.Source)
+		)`, query.Source)
 	}
 	if query.CreatedFrom != nil {
 		dbQuery = dbQuery.Where("chain_tx.created_at >= ?", *query.CreatedFrom)
@@ -891,7 +857,7 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 		}
 		pointers = append(pointers, &records[index])
 	}
-	if err := s.loadTransactionAmounts(ctx, projectID, pointers); err != nil {
+	if err := s.loadTransactionAmounts(ctx, pointers); err != nil {
 		return nil, fmt.Errorf("list external transactions: %w", err)
 	}
 	return records, nil
@@ -909,7 +875,6 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, projectID uu
 // ledger does. `failed` withdrawals and reverted transactions are excluded.
 func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	ctx context.Context,
-	projectID uuid.UUID,
 	records []*ExternalTransactionRecord,
 ) error {
 	if len(records) == 0 {
@@ -933,7 +898,6 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			    ON wallet.wallet_id = effect.wallet_id
 			   AND wallet.blockchain_id = effect.blockchain_id
 			 WHERE event.chain_transaction_id IN ?
-			   AND wallet.project_id = ?
 			   AND wallet.status = 'active'
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
@@ -949,7 +913,6 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			    ON link.chain_transaction_id = event.chain_transaction_id
 			   AND link.blockchain_id = event.blockchain_id
 			 WHERE event.chain_transaction_id IN ?
-			   AND link.project_id = ?
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
 			   -- The swept wallet's own leg is already the first arm's; taking
@@ -977,7 +940,6 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			   -- and are the first arm's already.
 			   AND bitcoin_link.is_treasury
 			 WHERE event.chain_transaction_id IN ?
-			   AND bitcoin_link.project_id = ?
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
 			   AND effect.wallet_id IS NULL
@@ -991,7 +953,6 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			    ON chain_tx.id = withdrawal.chain_transaction_id
 			   AND chain_tx.blockchain_id = withdrawal.blockchain_id
 			 WHERE withdrawal.chain_transaction_id IN ?
-			   AND withdrawal.project_id = ?
 			   AND withdrawal.status <> 'failed'
 			   AND chain_tx.state <> 'reverted'
 		)
@@ -1001,8 +962,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		  FROM project_movement
 		 GROUP BY chain_transaction_id, chain_asset_id
 		 ORDER BY chain_transaction_id, chain_asset_id
-	`, transactionIDs, projectID, transactionIDs, projectID,
-		transactionIDs, projectID, transactionIDs, projectID).Scan(&rows).Error; err != nil {
+	`, transactionIDs, transactionIDs,
+		transactionIDs, transactionIDs).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
 	}
 	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))
@@ -1019,19 +980,15 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	return nil
 }
 
-func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, projectID, id uuid.UUID) (*ExternalTransactionRecord, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
+func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) (*ExternalTransactionRecord, error) {
 	var record ExternalTransactionRecord
-	result := externalTransactionQuery(s.db.WithContext(ctx), projectID).
+	result := externalTransactionQuery(s.db.WithContext(ctx)).
 		Where(`chain_tx.id = ? AND EXISTS (
 			SELECT 1
 			FROM project_chain_transaction_roles AS project_visibility
-			WHERE project_visibility.project_id = ?
-			  AND project_visibility.chain_transaction_id = chain_tx.id
+			WHERE project_visibility.chain_transaction_id = chain_tx.id
 			  AND project_visibility.blockchain_id = chain_tx.blockchain_id
-		)`, id, projectID).
+		)`, id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get external transaction: %w", result.Error)
@@ -1042,21 +999,17 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, projectID, id 
 	if err := record.hydrateSources(); err != nil {
 		return nil, fmt.Errorf("get external transaction: %w", err)
 	}
-	if err := s.loadTransactionAmounts(ctx, projectID, []*ExternalTransactionRecord{&record}); err != nil {
+	if err := s.loadTransactionAmounts(ctx, []*ExternalTransactionRecord{&record}); err != nil {
 		return nil, fmt.Errorf("get external transaction: %w", err)
 	}
 	return &record, nil
 }
 
-func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id uuid.UUID) (*WithdrawalRecord, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
+func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (*WithdrawalRecord, error) {
 	var record WithdrawalRecord
 	result := s.db.WithContext(ctx).Table("withdrawals AS withdrawal").
 		Select(`
 			withdrawal.id,
-			withdrawal.project_id,
 			withdrawal.blockchain_id AS network_id,
 			withdrawal.chain_asset_id AS asset_id,
 			withdrawal.amount,
@@ -1077,7 +1030,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 				END
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.project_id = withdrawal.project_id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				   AND reorg_case.status <> 'resolved'
@@ -1090,7 +1042,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 				SELECT reorg_case.chain_transaction_id
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.project_id = withdrawal.project_id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				 ORDER BY reorg_case.generation DESC,
@@ -1102,7 +1053,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 				SELECT reorg_case.tx_hash
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.project_id = withdrawal.project_id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				 ORDER BY reorg_case.generation DESC,
@@ -1116,7 +1066,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`).Where("withdrawal.project_id = ? AND withdrawal.id = ?", projectID, id).
+		`).Where("withdrawal.id = ?", id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get withdrawal: %w", result.Error)
@@ -1132,7 +1082,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 	}
 	hydrateWithdrawalFailure(&record)
 	if record.ChainTransactionID != nil {
-		transaction, err := s.GetTransaction(ctx, projectID, *record.ChainTransactionID)
+		transaction, err := s.GetTransaction(ctx, *record.ChainTransactionID)
 		if err != nil {
 			return nil, fmt.Errorf("load withdrawal transaction: %w", err)
 		}
@@ -1141,10 +1091,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, projectID, id u
 	return &record, nil
 }
 
-func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Context, projectID, assetID uuid.UUID) (WithdrawalDestinationDescriptor, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return WithdrawalDestinationDescriptor{}, err
-	}
+func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Context, assetID uuid.UUID) (WithdrawalDestinationDescriptor, error) {
 	if assetID == uuid.Nil {
 		return WithdrawalDestinationDescriptor{}, fmt.Errorf("%w: asset id is required", ErrExternalAPIInvalid)
 	}
@@ -1164,7 +1111,7 @@ func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Con
 	return descriptor, nil
 }
 
-func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, projectID uuid.UUID, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	if err := validateIdempotencyClaim(claim); err != nil {
 		return StoredCommandResponse{}, err
 	}
@@ -1183,20 +1130,17 @@ func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, pro
 	}
 	params.AssetIDs = assetIDs
 
-	response, err := s.createQueuedDepositWallet(ctx, projectID, claim, params)
-	if isConstraint(err, "uq_idempotency_keys_project_key") {
-		return s.replayIdempotency(ctx, projectID, claim)
+	response, err := s.createQueuedDepositWallet(ctx, claim, params)
+	if isConstraint(err, "uq_idempotency_keys_key") {
+		return s.replayIdempotency(ctx, claim)
 	}
 	return response, classifyExternalWriteError(err)
 }
 
-func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, projectID uuid.UUID, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
-		if replay, found, err := loadIdempotency(tx, projectID, claim, true); err != nil {
+		if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
 			return err
 		} else if found {
 			response = replay
@@ -1215,7 +1159,7 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, pro
 		if err != nil {
 			return err
 		}
-		if err := createProcessingClaim(tx, projectID, claim); err != nil {
+		if err := createProcessingClaim(tx, claim); err != nil {
 			return err
 		}
 
@@ -1223,7 +1167,6 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, pro
 		resourceID := uuid.New()
 		wallet := models.DepositWallet{
 			ID:                   resourceID,
-			ProjectID:            projectID,
 			BlockchainID:         params.NetworkID,
 			ExternalID:           params.ExternalID,
 			RequestedAddressType: params.AddressType,
@@ -1253,7 +1196,6 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, pro
 
 		body, err := marshalDepositWalletRecord(DepositWalletRecord{
 			ID:                   resourceID,
-			ProjectID:            projectID,
 			NetworkID:            params.NetworkID,
 			ExternalID:           params.ExternalID,
 			RequestedAddressType: params.AddressType,
@@ -1275,15 +1217,15 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, pro
 		if err != nil {
 			return err
 		}
-		if err := createOutboxEvent(tx, projectID, "wallet.allocation.requested", "deposit_wallet", resourceID, payload, now); err != nil {
+		if err := createOutboxEvent(tx, "wallet.allocation.requested", "deposit_wallet", resourceID, payload, now); err != nil {
 			return err
 		}
-		return completeClaim(tx, projectID, claim.Key, "deposit_wallet", response)
+		return completeClaim(tx, claim.Key, "deposit_wallet", response)
 	})
 	return response, err
 }
 
-func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, projectID uuid.UUID, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
 	if err := validateIdempotencyClaim(claim); err != nil {
 		return StoredCommandResponse{}, err
 	}
@@ -1316,20 +1258,17 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, projec
 		params.DestinationMemo = &memo
 	}
 
-	response, err := s.createQueuedWithdrawal(ctx, projectID, claim, params)
-	if isConstraint(err, "uq_idempotency_keys_project_key") {
-		return s.replayIdempotency(ctx, projectID, claim)
+	response, err := s.createQueuedWithdrawal(ctx, claim, params)
+	if isConstraint(err, "uq_idempotency_keys_key") {
+		return s.replayIdempotency(ctx, claim)
 	}
 	return response, classifyExternalWriteError(err)
 }
 
-func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projectID uuid.UUID, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
-		if replay, found, err := loadIdempotency(tx, projectID, claim, true); err != nil {
+		if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
 			return err
 		} else if found {
 			response = replay
@@ -1349,7 +1288,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 		params.DestinationAddress = validatedDestination.CanonicalAddress
 		params.DestinationTag = validatedDestination.Tag
 		params.DestinationMemo = validatedDestination.Memo
-		if err := createProcessingClaim(tx, projectID, claim); err != nil {
+		if err := createProcessingClaim(tx, claim); err != nil {
 			return err
 		}
 
@@ -1358,7 +1297,6 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 		canonicalAmount := params.Amount.String()
 		withdrawal := models.Withdrawal{
 			ID:                 resourceID,
-			ProjectID:          projectID,
 			BlockchainID:       asset.NetworkID,
 			ChainAssetID:       params.AssetID,
 			AllowlistRevision:  asset.AllowlistRevision,
@@ -1383,7 +1321,6 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 
 		body, err := marshalWithdrawalRecord(WithdrawalRecord{
 			ID:                 resourceID,
-			ProjectID:          projectID,
 			NetworkID:          asset.NetworkID,
 			AssetID:            params.AssetID,
 			Amount:             params.Amount,
@@ -1406,18 +1343,15 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, projec
 		// `withdrawal.queued` is written by the withdrawals lifecycle outbox
 		// trigger in this same transaction, which also covers every later
 		// transition; emitting it here too would give it a different payload shape.
-		return completeClaim(tx, projectID, claim.Key, "withdrawal", response)
+		return completeClaim(tx, claim.Key, "withdrawal", response)
 	})
 	return response, err
 }
 
-func (s *SQLExternalAPIStore) replayIdempotency(ctx context.Context, projectID uuid.UUID, claim IdempotencyClaim) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) replayIdempotency(ctx context.Context, claim IdempotencyClaim) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
-		loaded, found, err := loadIdempotency(tx, projectID, claim, true)
+		loaded, found, err := loadIdempotency(tx, claim, true)
 		if err != nil {
 			return err
 		}
@@ -1428,25 +1362,6 @@ func (s *SQLExternalAPIStore) replayIdempotency(ctx context.Context, projectID u
 		return nil
 	})
 	return response, err
-}
-
-func (s *SQLExternalAPIStore) ensureActiveProject(ctx context.Context, db *gorm.DB, projectID uuid.UUID) error {
-	if s == nil || s.db == nil || db == nil {
-		return errors.New("external API store is not initialized")
-	}
-	if projectID == uuid.Nil {
-		return fmt.Errorf("%w: project id is required", ErrExternalAPIInvalid)
-	}
-	var exists bool
-	if err := db.WithContext(ctx).Raw(
-		"SELECT EXISTS (SELECT 1 FROM projects WHERE id = ? AND status = 'active')", projectID,
-	).Scan(&exists).Error; err != nil {
-		return fmt.Errorf("check active project: %w", err)
-	}
-	if !exists {
-		return fmt.Errorf("%w: active project", ErrExternalAPINotFound)
-	}
-	return nil
 }
 
 func validatePageQuery(cursor *PageCursor, limit int) error {
@@ -1704,11 +1619,9 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 
 // createProcessingClaim leaves every timestamp to the database clock so the
 // row's CHECKs and the reap in loadIdempotency compare like with like.
-func createProcessingClaim(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim) error {
+func createProcessingClaim(tx *gorm.DB, claim IdempotencyClaim) error {
 	return tx.Model(&models.IdempotencyKey{}).Create(map[string]any{
 		"id":                     uuid.New(),
-		"project_id":             projectID,
-		"api_key_id":             claim.APIKeyID,
 		"idempotency_key":        claim.Key,
 		"operation":              claim.Operation,
 		"request_hash":           claim.RequestHash[:],
@@ -1718,8 +1631,8 @@ func createProcessingClaim(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyCl
 	}).Error
 }
 
-func loadIdempotency(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim, lock bool) (StoredCommandResponse, bool, error) {
-	query := tx.Where("project_id = ? AND idempotency_key = ?", projectID, claim.Key)
+func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredCommandResponse, bool, error) {
+	query := tx.Where("idempotency_key = ?", claim.Key)
 	if lock {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -1763,14 +1676,14 @@ func loadIdempotency(tx *gorm.DB, projectID uuid.UUID, claim IdempotencyClaim, l
 	}, true, nil
 }
 
-func completeClaim(tx *gorm.DB, projectID uuid.UUID, key, resourceType string, response StoredCommandResponse) error {
+func completeClaim(tx *gorm.DB, key, resourceType string, response StoredCommandResponse) error {
 	headers, err := json.Marshal(response.Headers)
 	if err != nil {
 		return err
 	}
 	status := response.StatusCode
 	result := tx.Model(&models.IdempotencyKey{}).
-		Where("project_id = ? AND idempotency_key = ? AND status = ?", projectID, key, models.IdempotencyStatusProcessing).
+		Where("idempotency_key = ? AND status = ?", key, models.IdempotencyStatusProcessing).
 		Updates(map[string]any{
 			"status":           models.IdempotencyStatusCompleted,
 			"resource_type":    resourceType,
@@ -1918,11 +1831,10 @@ func externalFailure(code, message *string, retryable *bool) *ExternalFailure {
 	return &ExternalFailure{Code: *code, Message: *message, Retryable: *retryable}
 }
 
-func createOutboxEvent(tx *gorm.DB, projectID uuid.UUID, eventType, aggregateType string, aggregateID uuid.UUID, payload []byte, occurredAt time.Time) error {
+func createOutboxEvent(tx *gorm.DB, eventType, aggregateType string, aggregateID uuid.UUID, payload []byte, occurredAt time.Time) error {
 	deduplicationKey := aggregateType + ":" + aggregateID.String() + ":" + eventType
 	row := models.OutboxEvent{
 		ID:               uuid.New(),
-		ProjectID:        &projectID,
 		DeduplicationKey: deduplicationKey,
 		EventType:        eventType,
 		AggregateType:    aggregateType,
@@ -1936,7 +1848,7 @@ func createOutboxEvent(tx *gorm.DB, projectID uuid.UUID, eventType, aggregateTyp
 	return tx.Omit(clause.Associations).Create(&row).Error
 }
 
-func externalTransactionQuery(db *gorm.DB, projectID uuid.UUID) *gorm.DB {
+func externalTransactionQuery(db *gorm.DB) *gorm.DB {
 	return db.Table("chain_transactions AS chain_tx").Select(`
 		chain_tx.id,
 		chain_tx.blockchain_id AS network_id,
@@ -1953,7 +1865,6 @@ func externalTransactionQuery(db *gorm.DB, projectID uuid.UUID) *gorm.DB {
 			FROM project_chain_transaction_roles AS role_visibility
 			WHERE role_visibility.chain_transaction_id = chain_tx.id
 			  AND role_visibility.blockchain_id = chain_tx.blockchain_id
-			  AND role_visibility.project_id = ?
 		), '') AS sources_csv,
 		chain_tx.inclusion_position,
 		chain_tx.inclusion_block_hash,
@@ -1980,7 +1891,7 @@ func externalTransactionQuery(db *gorm.DB, projectID uuid.UUID) *gorm.DB {
 		chain_tx.reverted_at,
 		chain_tx.created_at,
 		chain_tx.updated_at
-	`, projectID)
+	`)
 }
 
 func (record *ExternalTransactionRecord) hydrateSources() error {
@@ -1999,14 +1910,11 @@ func (record *ExternalTransactionRecord) hydrateSources() error {
 	return nil
 }
 
-func (s *SQLExternalAPIStore) listDepositWalletsUnpaginated(ctx context.Context, projectID, id uuid.UUID) ([]DepositWalletRecord, error) {
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
+func (s *SQLExternalAPIStore) listDepositWalletsUnpaginated(ctx context.Context, id uuid.UUID) ([]DepositWalletRecord, error) {
 	var records []DepositWalletRecord
 	if err := s.db.WithContext(ctx).Table("deposit_wallets AS wallet").
 		Select(`
-			wallet.id, wallet.project_id, wallet.blockchain_id AS network_id,
+			wallet.id, wallet.blockchain_id AS network_id,
 			wallet.wallet_id, wallet.external_id, wallet.requested_address_type,
 			wallet.address, wallet.actual_address_type,
 			wallet.routing_tag::text AS routing_tag, wallet.status,
@@ -2015,18 +1923,18 @@ func (s *SQLExternalAPIStore) listDepositWalletsUnpaginated(ctx context.Context,
 			wallet.history_sync_completed_at, wallet.failure_code,
 			wallet.failure_message, wallet.failure_retryable,
 			wallet.created_at, wallet.updated_at
-		`).Where("wallet.project_id = ? AND wallet.id = ?", projectID, id).
+		`).Where("wallet.id = ?", id).
 		Limit(1).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get deposit wallet: %w", err)
 	}
-	if err := s.loadDepositAssetIDs(ctx, projectID, records); err != nil {
+	if err := s.loadDepositAssetIDs(ctx, records); err != nil {
 		return nil, err
 	}
 	hydrateDepositFailures(records)
 	return records, nil
 }
 
-func (s *SQLExternalAPIStore) loadDepositAssetIDs(ctx context.Context, projectID uuid.UUID, records []DepositWalletRecord) error {
+func (s *SQLExternalAPIStore) loadDepositAssetIDs(ctx context.Context, records []DepositWalletRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
@@ -2045,7 +1953,7 @@ func (s *SQLExternalAPIStore) loadDepositAssetIDs(ctx context.Context, projectID
 	if err := s.db.WithContext(ctx).Table("deposit_wallet_requested_assets AS requested").
 		Select("requested.deposit_wallet_id, requested.chain_asset_id").
 		Joins("JOIN deposit_wallets AS wallet ON wallet.id = requested.deposit_wallet_id").
-		Where("wallet.project_id = ? AND requested.deposit_wallet_id IN ?", projectID, ids).
+		Where("requested.deposit_wallet_id IN ?", ids).
 		Order("requested.deposit_wallet_id, requested.chain_asset_id").Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load deposit wallet requested assets: %w", err)
 	}

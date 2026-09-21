@@ -41,18 +41,8 @@ BEGIN
            AND c.relname <> 'schema_migrations'
          ORDER BY c.relname
     LOOP
-        IF relation = 'projects' THEN
-            -- The seeded default project is not evidence: this migration created
-            -- it, and SEED_DOWN removes it. Any OTHER project row is an operator's.
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I'
-                '  WHERE id <> %L'
-                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %L)',
-                relation, '00000000-0000-0000-0000-000000000001', 'migration:8_functions_triggers_views_constraints_grants') INTO occupied;
-        ELSE
-            EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
-              INTO occupied;
-        END IF;
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
+          INTO occupied;
         IF occupied THEN
             witness := relation;
             EXIT;
@@ -74,7 +64,6 @@ $evidence$;
 
 -- Rollback of baseline version 8.
 
-DROP TRIGGER IF EXISTS api_keys_identity_immutable ON public.api_keys;
 DROP TRIGGER IF EXISTS asset_allowlist_revisions_immutable ON public.asset_allowlist_revisions;
 DROP TRIGGER IF EXISTS audit_events_append_only ON public.audit_events;
 DROP TRIGGER IF EXISTS audit_events_console_namespace ON public.audit_events;
@@ -176,7 +165,6 @@ DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.evm_swe
 DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.evm_sweep_erc20_plans;
 DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.evm_sweep_native_plans;
 DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.project_asset_accounts;
-DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.projects;
 DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.wallet_meta;
 DROP TRIGGER IF EXISTS fiatless_sweep_writer_lock_ticket_guard ON public.wallets;
 DROP TRIGGER IF EXISTS history_backfill_job_assets_immutable ON public.history_backfill_job_assets;
@@ -230,7 +218,7 @@ DROP TRIGGER IF EXISTS withdrawal_reservations_canonical_checkpoint_guard ON pub
 DROP TRIGGER IF EXISTS withdrawal_reservations_identity_guard ON public.withdrawal_reservations;
 DROP TRIGGER IF EXISTS withdrawal_reservations_insert_guard ON public.withdrawal_reservations;
 DROP TRIGGER IF EXISTS withdrawals_asset_amount_guard ON public.withdrawals;
-DROP TRIGGER IF EXISTS withdrawals_confirmation_project_guard ON public.withdrawals;
+DROP TRIGGER IF EXISTS withdrawals_confirmation_guard ON public.withdrawals;
 DROP TRIGGER IF EXISTS withdrawals_identity_lifecycle_guard ON public.withdrawals;
 DROP TRIGGER IF EXISTS withdrawals_lease_fence_guard ON public.withdrawals;
 DROP TRIGGER IF EXISTS withdrawals_lifecycle_outbox ON public.withdrawals;
@@ -248,29 +236,22 @@ DROP VIEW IF EXISTS public.active_evm_address_lanes CASCADE;
 DROP VIEW IF EXISTS public.active_evm_nonce_lanes CASCADE;
 DROP VIEW IF EXISTS public.active_project_asset_holds CASCADE;
 
-ALTER TABLE IF EXISTS public.api_keys DROP CONSTRAINT IF EXISTS api_keys_project_id_fkey;
 ALTER TABLE IF EXISTS public.asset_allowlist_revisions DROP CONSTRAINT IF EXISTS asset_allowlist_revisions_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.audit_events DROP CONSTRAINT IF EXISTS audit_events_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_broadcast_attempts DROP CONSTRAINT IF EXISTS bitcoin_sweep_broadcast_attempts_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_broadcast_attempts DROP CONSTRAINT IF EXISTS bitcoin_sweep_broadcast_attempts_run_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_broadcast_attempts DROP CONSTRAINT IF EXISTS bitcoin_sweep_broadcast_attempts_sweep_intent_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_intents DROP CONSTRAINT IF EXISTS bitcoin_sweep_intents_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.bitcoin_sweep_intents DROP CONSTRAINT IF EXISTS bitcoin_sweep_intents_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_intents DROP CONSTRAINT IF EXISTS bitcoin_sweep_intents_reservation_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_intents DROP CONSTRAINT IF EXISTS bitcoin_sweep_intents_run_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_runs DROP CONSTRAINT IF EXISTS bitcoin_sweep_runs_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.bitcoin_sweep_runs DROP CONSTRAINT IF EXISTS bitcoin_sweep_runs_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_runs DROP CONSTRAINT IF EXISTS bitcoin_sweep_runs_reservation_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS bitcoin_sweep_transaction_links_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS bitcoin_sweep_transaction_links_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS bitcoin_sweep_transaction_links_run_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS bitcoin_sweep_transaction_links_sweep_intent_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_transaction_intents DROP CONSTRAINT IF EXISTS bitcoin_transaction_intents_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.bitcoin_transaction_intents DROP CONSTRAINT IF EXISTS bitcoin_transaction_intents_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_transaction_intents DROP CONSTRAINT IF EXISTS bitcoin_transaction_intents_reservation_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_utxo_ingestion_cursors DROP CONSTRAINT IF EXISTS bitcoin_utxo_ingestion_cursors_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_utxo_reservations DROP CONSTRAINT IF EXISTS bitcoin_utxo_reservations_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.bitcoin_utxo_reservations DROP CONSTRAINT IF EXISTS bitcoin_utxo_reservations_project_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_utxo_reservations DROP CONSTRAINT IF EXISTS bitcoin_utxo_reservations_withdrawal_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_utxos DROP CONSTRAINT IF EXISTS bitcoin_utxos_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.bitcoin_utxos DROP CONSTRAINT IF EXISTS bitcoin_utxos_chain_transaction_id_fkey;
@@ -294,14 +275,10 @@ ALTER TABLE IF EXISTS public.chains DROP CONSTRAINT IF EXISTS chains_native_coin
 ALTER TABLE IF EXISTS public.confirmation_policies DROP CONSTRAINT IF EXISTS confirmation_policies_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.confirmation_policy_heads DROP CONSTRAINT IF EXISTS confirmation_policy_heads_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS deposit_wallets_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS deposit_wallets_project_id_fkey;
 ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS deposit_wallets_wallet_id_fkey;
 ALTER TABLE IF EXISTS public.evm_account_nonce_states DROP CONSTRAINT IF EXISTS evm_account_nonce_states_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.evm_sweep_canonical_reorg_cases DROP CONSTRAINT IF EXISTS evm_sweep_canonical_reorg_cases_audit_event_id_fkey;
 ALTER TABLE IF EXISTS public.evm_sweep_canonical_reorg_cases DROP CONSTRAINT IF EXISTS evm_sweep_canonical_reorg_cases_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.evm_sweep_canonical_reorg_cases DROP CONSTRAINT IF EXISTS evm_sweep_canonical_reorg_cases_project_id_fkey;
-ALTER TABLE IF EXISTS public.evm_sweep_reconciliation_cases DROP CONSTRAINT IF EXISTS evm_sweep_reconciliation_cases_project_id_fkey;
-ALTER TABLE IF EXISTS public.audit_events DROP CONSTRAINT IF EXISTS fk_audit_events_api_key_project;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_runs DROP CONSTRAINT IF EXISTS fk_bitcoin_sweep_runs_asset;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS fk_bitcoin_sweep_transaction_links_transaction;
 ALTER TABLE IF EXISTS public.bitcoin_transaction_intents DROP CONSTRAINT IF EXISTS fk_bitcoin_transaction_intents_intent;
@@ -385,7 +362,6 @@ ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS fk_
 ALTER TABLE IF EXISTS public.history_backfill_job_assets DROP CONSTRAINT IF EXISTS fk_history_job_assets_asset;
 ALTER TABLE IF EXISTS public.history_backfill_job_assets DROP CONSTRAINT IF EXISTS fk_history_job_assets_job;
 ALTER TABLE IF EXISTS public.history_backfill_job_assets DROP CONSTRAINT IF EXISTS fk_history_job_assets_requested_snapshot;
-ALTER TABLE IF EXISTS public.idempotency_keys DROP CONSTRAINT IF EXISTS fk_idempotency_keys_api_key_project;
 ALTER TABLE IF EXISTS public.outbound_broadcast_attempts DROP CONSTRAINT IF EXISTS fk_outbound_broadcast_attempts_intent;
 ALTER TABLE IF EXISTS public.outbound_broadcast_attempts DROP CONSTRAINT IF EXISTS fk_outbound_broadcast_attempts_reconciliation;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_account_fences DROP CONSTRAINT IF EXISTS fk_outbound_canonical_reorg_account_fence_account;
@@ -420,27 +396,18 @@ ALTER TABLE IF EXISTS public.xrpl_sweep_transaction_intents DROP CONSTRAINT IF E
 ALTER TABLE IF EXISTS public.xrpl_transaction_intents DROP CONSTRAINT IF EXISTS fk_xrpl_transaction_intents_intent;
 ALTER TABLE IF EXISTS public.xrpl_trust_lines DROP CONSTRAINT IF EXISTS fk_xrpl_trust_lines_asset;
 ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS history_backfill_jobs_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS history_backfill_jobs_project_id_fkey;
 ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS history_backfill_jobs_wallet_id_fkey;
-ALTER TABLE IF EXISTS public.idempotency_keys DROP CONSTRAINT IF EXISTS idempotency_keys_project_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_cases DROP CONSTRAINT IF EXISTS outbound_canonical_reorg_cases_audit_event_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_cases DROP CONSTRAINT IF EXISTS outbound_canonical_reorg_cases_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.outbound_canonical_reorg_cases DROP CONSTRAINT IF EXISTS outbound_canonical_reorg_cases_project_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_posting_links DROP CONSTRAINT IF EXISTS outbound_canonical_reorg_posting_links_case_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_posting_links DROP CONSTRAINT IF EXISTS outbound_canonical_reorg_posting_links_posting_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_reconciliation_cases DROP CONSTRAINT IF EXISTS outbound_reconciliation_cases_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.outbound_reconciliation_cases DROP CONSTRAINT IF EXISTS outbound_reconciliation_cases_project_id_fkey;
 ALTER TABLE IF EXISTS public.outbound_reconciliation_cases DROP CONSTRAINT IF EXISTS outbound_reconciliation_cases_resolution_audit_event_id_fkey;
-ALTER TABLE IF EXISTS public.outbox_events DROP CONSTRAINT IF EXISTS outbox_events_project_id_fkey;
 ALTER TABLE IF EXISTS public.project_asset_accounts DROP CONSTRAINT IF EXISTS project_asset_accounts_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.project_asset_accounts DROP CONSTRAINT IF EXISTS project_asset_accounts_project_id_fkey;
 ALTER TABLE IF EXISTS public.project_asset_postings DROP CONSTRAINT IF EXISTS project_asset_postings_audit_event_id_fkey;
 ALTER TABLE IF EXISTS public.project_asset_postings DROP CONSTRAINT IF EXISTS project_asset_postings_reverses_posting_id_fkey;
-ALTER TABLE IF EXISTS public.project_chain_transaction_roles DROP CONSTRAINT IF EXISTS project_chain_transaction_roles_project_id_fkey;
-ALTER TABLE IF EXISTS public.project_chain_transactions DROP CONSTRAINT IF EXISTS project_chain_transactions_project_id_fkey;
 ALTER TABLE IF EXISTS public.solana_sweep_transaction_intents DROP CONSTRAINT IF EXISTS solana_sweep_transaction_intents_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.solana_transaction_intents DROP CONSTRAINT IF EXISTS solana_transaction_intents_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.solana_transaction_intents DROP CONSTRAINT IF EXISTS solana_transaction_intents_project_id_fkey;
 ALTER TABLE IF EXISTS public.sweeping_sessions DROP CONSTRAINT IF EXISTS sweeping_sessions_token_id_fkey;
 ALTER TABLE IF EXISTS public.sweeping_sessions DROP CONSTRAINT IF EXISTS sweeping_sessions_wallet_meta_id_fkey;
 ALTER TABLE IF EXISTS public.sweeps DROP CONSTRAINT IF EXISTS sweeps_sweeping_session_id_fkey;
@@ -450,7 +417,6 @@ ALTER TABLE IF EXISTS public.tokens DROP CONSTRAINT IF EXISTS tokens_coin_id_fke
 ALTER TABLE IF EXISTS public.transactions DROP CONSTRAINT IF EXISTS transactions_token_id_fkey;
 ALTER TABLE IF EXISTS public.tron_sweep_transaction_intents DROP CONSTRAINT IF EXISTS tron_sweep_transaction_intents_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.tron_transaction_intents DROP CONSTRAINT IF EXISTS tron_transaction_intents_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.tron_transaction_intents DROP CONSTRAINT IF EXISTS tron_transaction_intents_project_id_fkey;
 ALTER TABLE IF EXISTS public.utxos DROP CONSTRAINT IF EXISTS utxos_transaction_id_fkey;
 ALTER TABLE IF EXISTS public.wallet_meta DROP CONSTRAINT IF EXISTS wallet_meta_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.wallet_sync_cursors DROP CONSTRAINT IF EXISTS wallet_sync_cursors_blockchain_id_fkey;
@@ -459,23 +425,17 @@ ALTER TABLE IF EXISTS public.wallet_sync_cursors DROP CONSTRAINT IF EXISTS walle
 ALTER TABLE IF EXISTS public.wallets DROP CONSTRAINT IF EXISTS wallets_meta_id_fkey;
 ALTER TABLE IF EXISTS public.webhook_deliveries DROP CONSTRAINT IF EXISTS webhook_deliveries_outbox_event_id_fkey;
 ALTER TABLE IF EXISTS public.webhook_deliveries DROP CONSTRAINT IF EXISTS webhook_deliveries_replayed_from_delivery_id_fkey;
-ALTER TABLE IF EXISTS public.webhook_endpoints DROP CONSTRAINT IF EXISTS webhook_endpoints_project_id_fkey;
 ALTER TABLE IF EXISTS public.withdrawal_reservations DROP CONSTRAINT IF EXISTS withdrawal_reservations_settlement_posting_id_fkey;
 ALTER TABLE IF EXISTS public.withdrawals DROP CONSTRAINT IF EXISTS withdrawals_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.withdrawals DROP CONSTRAINT IF EXISTS withdrawals_project_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_account_reserves DROP CONSTRAINT IF EXISTS xrpl_account_reserves_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_supported_issuers DROP CONSTRAINT IF EXISTS xrpl_supported_issuers_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_sweep_account_reserves DROP CONSTRAINT IF EXISTS xrpl_sweep_account_reserves_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_sweep_transaction_intents DROP CONSTRAINT IF EXISTS xrpl_sweep_transaction_intents_blockchain_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_transaction_intents DROP CONSTRAINT IF EXISTS xrpl_transaction_intents_blockchain_id_fkey;
-ALTER TABLE IF EXISTS public.xrpl_transaction_intents DROP CONSTRAINT IF EXISTS xrpl_transaction_intents_project_id_fkey;
 ALTER TABLE IF EXISTS public.xrpl_trust_lines DROP CONSTRAINT IF EXISTS xrpl_trust_lines_blockchain_id_fkey;
 
 ALTER TABLE IF EXISTS public.admin_users DROP CONSTRAINT IF EXISTS admin_users_email_key;
 ALTER TABLE IF EXISTS public.admin_users DROP CONSTRAINT IF EXISTS admin_users_pkey;
-ALTER TABLE IF EXISTS public.api_keys DROP CONSTRAINT IF EXISTS api_keys_key_prefix_key;
-ALTER TABLE IF EXISTS public.api_keys DROP CONSTRAINT IF EXISTS api_keys_pkey;
-ALTER TABLE IF EXISTS public.api_rate_limit_counters DROP CONSTRAINT IF EXISTS api_rate_limit_counters_pkey;
 ALTER TABLE IF EXISTS public.asset_allowlist_revisions DROP CONSTRAINT IF EXISTS asset_allowlist_revisions_blockchain_id_content_hash_key;
 ALTER TABLE IF EXISTS public.asset_allowlist_revisions DROP CONSTRAINT IF EXISTS asset_allowlist_revisions_pkey;
 ALTER TABLE IF EXISTS public.audit_events DROP CONSTRAINT IF EXISTS audit_events_pkey;
@@ -551,8 +511,6 @@ ALTER TABLE IF EXISTS public.project_asset_accounts DROP CONSTRAINT IF EXISTS pr
 ALTER TABLE IF EXISTS public.project_asset_postings DROP CONSTRAINT IF EXISTS project_asset_postings_pkey;
 ALTER TABLE IF EXISTS public.project_chain_transaction_roles DROP CONSTRAINT IF EXISTS project_chain_transaction_roles_pkey;
 ALTER TABLE IF EXISTS public.project_chain_transactions DROP CONSTRAINT IF EXISTS project_chain_transactions_pkey;
-ALTER TABLE IF EXISTS public.projects DROP CONSTRAINT IF EXISTS projects_pkey;
-ALTER TABLE IF EXISTS public.projects DROP CONSTRAINT IF EXISTS projects_slug_key;
 ALTER TABLE IF EXISTS public.signed_transaction_intents DROP CONSTRAINT IF EXISTS signed_transaction_intents_pkey;
 ALTER TABLE IF EXISTS public.solana_sweep_transaction_intents DROP CONSTRAINT IF EXISTS solana_sweep_transaction_intents_pkey;
 ALTER TABLE IF EXISTS public.solana_transaction_intents DROP CONSTRAINT IF EXISTS solana_transaction_intents_pkey;
@@ -563,8 +521,6 @@ ALTER TABLE IF EXISTS public.tokens DROP CONSTRAINT IF EXISTS tokens_pkey;
 ALTER TABLE IF EXISTS public.transactions DROP CONSTRAINT IF EXISTS transactions_pkey;
 ALTER TABLE IF EXISTS public.tron_sweep_transaction_intents DROP CONSTRAINT IF EXISTS tron_sweep_transaction_intents_pkey;
 ALTER TABLE IF EXISTS public.tron_transaction_intents DROP CONSTRAINT IF EXISTS tron_transaction_intents_pkey;
-ALTER TABLE IF EXISTS public.api_keys DROP CONSTRAINT IF EXISTS uq_api_keys_id_project;
-ALTER TABLE IF EXISTS public.api_keys DROP CONSTRAINT IF EXISTS uq_api_keys_project_name;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_broadcast_attempts DROP CONSTRAINT IF EXISTS uq_bitcoin_sweep_broadcast_attempts_intent;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_intents DROP CONSTRAINT IF EXISTS uq_bitcoin_sweep_intents_run_txid;
 ALTER TABLE IF EXISTS public.bitcoin_sweep_transaction_links DROP CONSTRAINT IF EXISTS uq_bitcoin_sweep_transaction_links_address;
@@ -585,8 +541,7 @@ ALTER TABLE IF EXISTS public.chain_transactions DROP CONSTRAINT IF EXISTS uq_cha
 ALTER TABLE IF EXISTS public.confirmation_policies DROP CONSTRAINT IF EXISTS uq_confirmation_policies_chain_version;
 ALTER TABLE IF EXISTS public.deposit_wallet_requested_assets DROP CONSTRAINT IF EXISTS uq_deposit_requested_assets_snapshot;
 ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS uq_deposit_wallets_id_blockchain;
-ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS uq_deposit_wallets_id_project_blockchain;
-ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS uq_deposit_wallets_project_network_external;
+ALTER TABLE IF EXISTS public.deposit_wallets DROP CONSTRAINT IF EXISTS uq_deposit_wallets_network_external;
 ALTER TABLE IF EXISTS public.evm_account_nonce_states DROP CONSTRAINT IF EXISTS uq_evm_account_nonce_states_account;
 ALTER TABLE IF EXISTS public.evm_account_nonce_states DROP CONSTRAINT IF EXISTS uq_evm_account_nonce_states_identity;
 ALTER TABLE IF EXISTS public.evm_nonce_allocations DROP CONSTRAINT IF EXISTS uq_evm_nonce_allocations_fence;
@@ -619,13 +574,11 @@ ALTER TABLE IF EXISTS public.evm_sweep_fee_settlements DROP CONSTRAINT IF EXISTS
 ALTER TABLE IF EXISTS public.evm_sweep_items DROP CONSTRAINT IF EXISTS uq_evm_sweep_items_execution_identity;
 ALTER TABLE IF EXISTS public.evm_sweep_items DROP CONSTRAINT IF EXISTS uq_evm_sweep_items_id_blockchain;
 ALTER TABLE IF EXISTS public.evm_sweep_items DROP CONSTRAINT IF EXISTS uq_evm_sweep_items_id_network_asset;
-ALTER TABLE IF EXISTS public.evm_sweep_items DROP CONSTRAINT IF EXISTS uq_evm_sweep_items_id_project_network;
 ALTER TABLE IF EXISTS public.evm_sweep_items DROP CONSTRAINT IF EXISTS uq_evm_sweep_items_session_wallet;
 ALTER TABLE IF EXISTS public.evm_sweep_leg_executions DROP CONSTRAINT IF EXISTS uq_evm_sweep_leg_executions_fee_leg;
 ALTER TABLE IF EXISTS public.evm_sweep_leg_executions DROP CONSTRAINT IF EXISTS uq_evm_sweep_leg_executions_item_identity;
 ALTER TABLE IF EXISTS public.evm_sweep_leg_executions DROP CONSTRAINT IF EXISTS uq_evm_sweep_leg_executions_network_identity;
 ALTER TABLE IF EXISTS public.evm_sweep_leg_executions DROP CONSTRAINT IF EXISTS uq_evm_sweep_leg_executions_plan_leg;
-ALTER TABLE IF EXISTS public.evm_sweep_leg_executions DROP CONSTRAINT IF EXISTS uq_evm_sweep_leg_executions_project_identity;
 ALTER TABLE IF EXISTS public.evm_sweep_native_plans DROP CONSTRAINT IF EXISTS uq_evm_sweep_native_execution_plan;
 ALTER TABLE IF EXISTS public.evm_sweep_native_plans DROP CONSTRAINT IF EXISTS uq_evm_sweep_native_plans_generation;
 ALTER TABLE IF EXISTS public.evm_sweep_native_plans DROP CONSTRAINT IF EXISTS uq_evm_sweep_native_plans_observation;
@@ -648,7 +601,7 @@ ALTER TABLE IF EXISTS public.evm_sweep_transaction_links DROP CONSTRAINT IF EXIS
 ALTER TABLE IF EXISTS public.evm_sweep_transaction_links DROP CONSTRAINT IF EXISTS uq_evm_sweep_transaction_links_transaction;
 ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS uq_history_backfill_job_generation;
 ALTER TABLE IF EXISTS public.history_backfill_jobs DROP CONSTRAINT IF EXISTS uq_history_backfill_jobs_id_deposit_blockchain;
-ALTER TABLE IF EXISTS public.idempotency_keys DROP CONSTRAINT IF EXISTS uq_idempotency_keys_project_key;
+ALTER TABLE IF EXISTS public.idempotency_keys DROP CONSTRAINT IF EXISTS uq_idempotency_keys_key;
 ALTER TABLE IF EXISTS public.outbound_broadcast_attempts DROP CONSTRAINT IF EXISTS uq_outbound_broadcast_attempt_number;
 ALTER TABLE IF EXISTS public.outbound_broadcast_attempts DROP CONSTRAINT IF EXISTS uq_outbound_broadcast_attempts_identity;
 ALTER TABLE IF EXISTS public.outbound_canonical_reorg_account_fences DROP CONSTRAINT IF EXISTS uq_outbound_canonical_reorg_account_fence_purpose;
@@ -669,10 +622,8 @@ ALTER TABLE IF EXISTS public.solana_transaction_intents DROP CONSTRAINT IF EXIST
 ALTER TABLE IF EXISTS public.tron_sweep_transaction_intents DROP CONSTRAINT IF EXISTS uq_tron_sweep_transaction_intents_identity;
 ALTER TABLE IF EXISTS public.tron_transaction_intents DROP CONSTRAINT IF EXISTS uq_tron_transaction_intents_identity;
 ALTER TABLE IF EXISTS public.webhook_deliveries DROP CONSTRAINT IF EXISTS uq_webhook_deliveries_event_endpoint_generation;
-ALTER TABLE IF EXISTS public.webhook_endpoints DROP CONSTRAINT IF EXISTS uq_webhook_endpoints_identity;
-ALTER TABLE IF EXISTS public.webhook_endpoints DROP CONSTRAINT IF EXISTS uq_webhook_endpoints_project_url;
+ALTER TABLE IF EXISTS public.webhook_endpoints DROP CONSTRAINT IF EXISTS uq_webhook_endpoints_url;
 ALTER TABLE IF EXISTS public.withdrawal_reservations DROP CONSTRAINT IF EXISTS uq_withdrawal_reservations_generation;
-ALTER TABLE IF EXISTS public.withdrawals DROP CONSTRAINT IF EXISTS uq_withdrawals_id_blockchain;
 ALTER TABLE IF EXISTS public.xrpl_sweep_transaction_intents DROP CONSTRAINT IF EXISTS uq_xrpl_sweep_transaction_intents_identity;
 ALTER TABLE IF EXISTS public.xrpl_transaction_intents DROP CONSTRAINT IF EXISTS uq_xrpl_transaction_intents_identity;
 ALTER TABLE IF EXISTS public.utxos DROP CONSTRAINT IF EXISTS utxos_pkey;
@@ -714,7 +665,6 @@ DROP FUNCTION IF EXISTS public.guard_evm_outbound_nonce_family();
 DROP FUNCTION IF EXISTS public.lock_project_asset_posting_account();
 DROP FUNCTION IF EXISTS public.mirror_project_chain_transaction_compatibility();
 DROP FUNCTION IF EXISTS public.mirror_project_chain_transaction_role();
-DROP FUNCTION IF EXISTS public.protect_api_key_identity();
 DROP FUNCTION IF EXISTS public.protect_bitcoin_reservation_lifecycle();
 DROP FUNCTION IF EXISTS public.protect_bitcoin_sweep_broadcast_attempt();
 DROP FUNCTION IF EXISTS public.protect_bitcoin_utxo_cursor();
@@ -829,16 +779,5 @@ DROP FUNCTION IF EXISTS public.xrpl_account_can_fund_trust_line(uuid, text);
 DROP FUNCTION IF EXISTS public.xrpl_account_spendable_drops(uuid, text);
 DROP FUNCTION IF EXISTS public.xrpl_signed_send_is_provably_absent(uuid, uuid);
 DROP FUNCTION IF EXISTS public.xrpl_trust_line_refusal(uuid, text, uuid, numeric, text);
-
--- Remove only the row this migration created, and only while nothing references
--- it. A rollback that deleted a project an operator had started using would be
--- destroying data to undo a schema change.
-DELETE FROM projects
- WHERE id = '00000000-0000-0000-0000-000000000001'
-   AND metadata->>'provisioned_by' =
-       'migration:8_functions_triggers_views_constraints_grants'
-   AND NOT EXISTS (SELECT 1 FROM deposit_wallets WHERE project_id = projects.id)
-   AND NOT EXISTS (SELECT 1 FROM api_keys WHERE project_id = projects.id);
-
 
 COMMIT;

@@ -135,11 +135,10 @@ func (resolver *registryEVMSweepSourceSignerResolver) ResolveSourceSigner(
 		label = evmSweepTreasuryKeyReferenceLabel
 	}
 	reference := fmt.Sprintf(
-		"local://%s/%s/%d/%s/%s/%s/%s/%d/%d",
+		"local://%s/%s/%d/%s/%s/%s/%d/%d",
 		label,
 		identity.BlockchainID,
 		identity.EIP155ChainID,
-		identity.ProjectID,
 		identity.DepositWalletID,
 		identity.WalletMetaID,
 		identity.WalletID,
@@ -165,7 +164,6 @@ func (resolver *registryEVMSweepSourceSignerResolver) validIdentity(
 		nilEVMSweepResolverDependency(resolver.manager) ||
 		nilEVMSweepResolverDependency(resolver.keyGenerator) ||
 		resolver.manager.GetBlockchainID() != resolver.blockchainID ||
-		identity.ProjectID == uuid.Nil ||
 		identity.BlockchainID == uuid.Nil ||
 		identity.BlockchainID != resolver.blockchainID ||
 		identity.EVMSweepItemID == uuid.Nil ||

@@ -167,8 +167,8 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	}
 	attached := walletID
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: uuid.MustParse("00000000-0000-0000-0000-000000000001"),
-		BlockchainID: blockchainID, ExternalID: "tron-history-" + walletID.String(),
+		ID: walletID, BlockchainID: blockchainID,
+		ExternalID:           "tron-history-" + walletID.String(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType,
 		Address: &address, WalletID: &attached,
 		Status:            models.DepositWalletStatusActive,

@@ -17,7 +17,6 @@ import (
 // amounts, because a projection that reports only the first would satisfy a
 // single-asset fixture.
 func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
-	projectID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	transactionID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	tokenAssetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
@@ -43,7 +42,7 @@ func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 	}}
 
 	request := pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)
-	response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, request, projectID))
+	response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -65,7 +64,6 @@ func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 // An empty projection is a JSON array, never null: a merchant iterating the
 // field must not have to branch on the absence of movement.
 func TestPublicAPITransactionWithoutOwnedEffectsCarriesEmptyAmounts(t *testing.T) {
-	projectID := uuid.New()
 	transactionID := uuid.New()
 	now := time.Date(2026, time.July, 25, 10, 0, 0, 0, time.UTC)
 
@@ -78,7 +76,7 @@ func TestPublicAPITransactionWithoutOwnedEffectsCarriesEmptyAmounts(t *testing.T
 	}}
 
 	request := pathRequest(http.MethodGet, "/api/v1/transactions/"+transactionID.String(), transactionID)
-	response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, request, projectID))
+	response := execute(t, newTestHandler(store).GetTransaction, withPublicAPIPrincipal(t, request))
 	document := decodeJSONDocument(t, response)
 	amounts, ok := document["amounts"].([]any)
 	if !ok || len(amounts) != 0 {

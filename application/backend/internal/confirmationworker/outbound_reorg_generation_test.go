@@ -699,13 +699,13 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 	fixture.withdrawalID = uuid.New()
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, ?, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now())`,
-		fixture.withdrawalID, defaultProjectID, blockchainID, fixture.assetID,
+		fixture.withdrawalID, blockchainID, fixture.assetID,
 		revision, solanaDestinationPubkey)
 
 	store, err := solanaoutbound.NewStore(db)
@@ -1006,13 +1006,13 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	withdrawalID := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now())`,
-		withdrawalID, defaultProjectID, blockchainID, assetID, xrplDestinationAddress)
+		withdrawalID, blockchainID, assetID, xrplDestinationAddress)
 
 	store, err := xrploutbound.NewStore(db)
 	if err != nil {
@@ -1071,7 +1071,7 @@ func observeXRPLInclusion(
 
 // ── shared seeding ─────────────────────────────────────────────────────────
 
-// seedProjectAssetAccount opens one funded project account. The credit is an
+// seedProjectAssetAccount opens one funded asset account. The credit is an
 // audited operator adjustment because that is the only source that can put a
 // balance there without a chain effect behind it.
 func seedProjectAssetAccount(
@@ -1081,24 +1081,24 @@ func seedProjectAssetAccount(
 	accountID, auditID := uuid.New(), uuid.New()
 	mustExec(t, db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, defaultProjectID, blockchainID, assetID)
+			id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, 'active', now(), now())`,
+		accountID, blockchainID, assetID)
 	mustExec(t, db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', ?, 'outbound.balance.adjustment',
+		) VALUES (?, 'system', ?, 'outbound.balance.adjustment',
 			'project_asset_account', ?, '{}'::jsonb, now(), now())`,
-		auditID, defaultProjectID, actor, accountID.String())
+		auditID, actor, accountID.String())
 	mustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
 			'operator_adjustment', ?, ?, now(), now())`,
-		uuid.New(), accountID, defaultProjectID, blockchainID, assetID, auditID, actor)
+		uuid.New(), accountID, blockchainID, assetID, auditID, actor)
 }
 
 func confirmationPolicyHead(
@@ -1196,12 +1196,12 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	// differ so a reversal posted to the wrong role cannot pass unnoticed.
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-reorg-test', now(), now())`,
-		withdrawalID, defaultProjectID, blockchainID, assetID, destination.String())
+		withdrawalID, blockchainID, assetID, destination.String())
 
 	blockID := uuid.New()
 	mustExec(t, db, `
@@ -1420,13 +1420,12 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 	// money this transaction never spent.
 	var fence struct {
 		CaseID    uuid.UUID `gorm:"column:case_id"`
-		ProjectID uuid.UUID `gorm:"column:project_id"`
 		ChainID   uuid.UUID `gorm:"column:blockchain_id"`
 		AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
 		AccountID uuid.UUID `gorm:"column:project_asset_account_id"`
 	}
 	if err := orphan.db.Raw(`
-		SELECT reorg.id AS case_id, hold.project_id, hold.blockchain_id,
+		SELECT reorg.id AS case_id, hold.blockchain_id,
 		       hold.chain_asset_id, hold.project_asset_account_id
 		  FROM outbound_canonical_reorg_cases reorg
 		  JOIN withdrawal_reservations hold
@@ -1440,10 +1439,10 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 	}
 	err := orphan.db.Exec(`
 		INSERT INTO outbound_canonical_reorg_account_fences (
-			case_id, project_asset_account_id, project_id, blockchain_id,
+			case_id, project_asset_account_id, blockchain_id,
 			chain_asset_id, purpose, created_at
-		) VALUES (?, ?, ?, ?, ?, 'account_rent', clock_timestamp())`,
-		fence.CaseID, fence.AccountID, fence.ProjectID, fence.ChainID,
+		) VALUES (?, ?, ?, ?, 'account_rent', clock_timestamp())`,
+		fence.CaseID, fence.AccountID, fence.ChainID,
 		fence.AssetID).Error
 	assertPostgresRefusal(t, err, "23514",
 		"canonical reorg account fence must own a withdrawal reservation")

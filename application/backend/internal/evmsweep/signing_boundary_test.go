@@ -351,13 +351,6 @@ func TestSignPersistedTransferRejectsPoisonedAuthorityAndPlanBindings(t *testing
 		wantError error
 	}{
 		{
-			name: "project authority",
-			mutate: func(identity *SourceSignerIdentity, _ *PersistedTransferInput) {
-				identity.ProjectID = uuid.New()
-			},
-			wantError: ErrInvalidPersistedSweepTransfer,
-		},
-		{
 			name: "item authority",
 			mutate: func(identity *SourceSignerIdentity, _ *PersistedTransferInput) {
 				identity.EVMSweepItemID = uuid.New()
@@ -588,7 +581,6 @@ func boundaryTestWallet(t *testing.T, privateKeyHex string) *wallet.BaseEthereum
 func boundaryTestIdentity(signer *wallet.BaseEthereumWallet) SourceSignerIdentity {
 	return SourceSignerIdentity{
 		Role:            SignerRoleDepositWallet,
-		ProjectID:       uuid.New(),
 		BlockchainID:    uuid.New(),
 		EVMSweepItemID:  uuid.New(),
 		DepositWalletID: uuid.New(),
@@ -646,7 +638,6 @@ func boundaryNativeInput(
 	}
 	return PersistedTransferInput{
 		Authority: SweepExecutionAuthority{
-			ProjectID:       identity.ProjectID,
 			EVMSweepItemID:  identity.EVMSweepItemID,
 			ChainAssetID:    plan.ChainAssetID,
 			TreasuryAddress: plan.DestinationAddress,
@@ -702,7 +693,6 @@ func boundaryERC20Input(
 	plan.AggregateMaximumFeeAtomic = leg.MaximumFeeAtomic
 	return PersistedTransferInput{
 		Authority: SweepExecutionAuthority{
-			ProjectID:            identity.ProjectID,
 			EVMSweepItemID:       identity.EVMSweepItemID,
 			ChainAssetID:         plan.TokenChainAssetID,
 			TreasuryAddress:      plan.TreasuryAddress,

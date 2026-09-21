@@ -48,10 +48,6 @@ import (
 // each family is driven through the states a replica can actually be in, and the
 // ADMITTED direction is asserted first and for every family.
 
-// admissionProjectID is the default project migration 8 seeds. Every public API
-// command is project-scoped.
-var admissionProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // admissionRevision is the allowlist revision seedAdmissionNetwork writes on
 // both the revision row and the asset state. The capability must name the same
 // one: a process pinned to any other revision cannot decode the asset, and the
@@ -822,7 +818,7 @@ func requirePublishedSweepMatchesPolicy(
 		t.Fatalf("the composed module publishes no native capability for %s", networkID)
 	}
 	records, err := store.ListAssets(
-		context.Background(), admissionProjectID, repositories.AssetListQuery{Limit: 200})
+		context.Background(), repositories.AssetListQuery{Limit: 200})
 	if err != nil {
 		t.Fatalf("list the published assets: %v", err)
 	}
@@ -931,7 +927,7 @@ func admitDepositWallet(
 	t.Helper()
 	label := chain.name + "-deposit-" + state
 	_, err := store.CreateQueuedDepositWallet(
-		context.Background(), admissionProjectID, admissionClaim(label),
+		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
 			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "public-asset-admission-test",
@@ -946,7 +942,7 @@ func admitWithdrawal(
 	t.Helper()
 	label := chain.name + "-withdrawal-" + state
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), admissionProjectID, admissionClaim(label),
+		context.Background(), admissionClaim(label),
 		repositories.CreateWithdrawalParams{
 			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: destination,

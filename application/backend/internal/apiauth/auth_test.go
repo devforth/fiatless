@@ -8,11 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/google/uuid"
 )
-
-const testProjectID = "00000000-0000-0000-0000-000000000001"
 
 func TestNewVerifierValidation(t *testing.T) {
 	digest := digestHex("correct horse battery staple")
@@ -29,10 +25,7 @@ func TestNewVerifierValidation(t *testing.T) {
 		{name: "empty id", raw: validConfig("", digest, ScopeLedgerRead), want: "id is required"},
 		{name: "spaced id", raw: validConfig(" one ", digest, ScopeLedgerRead), want: "whitespace"},
 		{name: "bad digest", raw: validConfig("one", "xyz", ScopeLedgerRead), want: "64 hexadecimal"},
-		{name: "missing project", raw: fmt.Sprintf(`[{"id":"one","sha256":%q,"scopes":["ledger:read"]}]`, digest), want: "project_id"},
-		{name: "invalid project", raw: fmt.Sprintf(`[{"id":"one","project_id":"not-a-uuid","sha256":%q,"scopes":["ledger:read"]}]`, digest), want: "project_id"},
-		{name: "nil project", raw: fmt.Sprintf(`[{"id":"one","project_id":"00000000-0000-0000-0000-000000000000","sha256":%q,"scopes":["ledger:read"]}]`, digest), want: "project_id"},
-		{name: "no scopes", raw: fmt.Sprintf(`[{"id":"one","project_id":%q,"sha256":%q,"scopes":[]}]`, testProjectID, digest), want: "at least one scope"},
+		{name: "no scopes", raw: fmt.Sprintf(`[{"id":"one","sha256":%q,"scopes":[]}]`, digest), want: "at least one scope"},
 		{name: "unknown scope", raw: validConfig("one", digest, Scope("root:*")), want: "unknown scope"},
 		{name: "duplicate scope", raw: validConfig("one", digest, ScopeLedgerRead, ScopeLedgerRead), want: "duplicate scope"},
 		{name: "duplicate id", raw: `[` + strings.Trim(validConfig("one", digest, ScopeLedgerRead), "[]") + `,` + strings.Trim(validConfig("one", digestHex("two"), ScopeLedgerRead), "[]") + `]`, want: "duplicate id"},
@@ -73,9 +66,6 @@ func TestVerifierAuthenticatesAndKeepsScopesIsolated(t *testing.T) {
 	if principal.KeyID() != "operator" {
 		t.Fatalf("KeyID() = %q", principal.KeyID())
 	}
-	if principal.ProjectID() != uuid.MustParse(testProjectID) {
-		t.Fatalf("ProjectID() = %s, want %s", principal.ProjectID(), testProjectID)
-	}
 	if !principal.HasAll(ScopeWalletsWrite, ScopeAdminSweep) {
 		t.Fatalf("principal scopes = %v", principal.Scopes())
 	}
@@ -94,10 +84,10 @@ func TestVerifierAuthenticatesAndKeepsScopesIsolated(t *testing.T) {
 }
 
 func TestPrincipalContextRoundTrip(t *testing.T) {
-	principal := Principal{keyID: "client", projectID: uuid.MustParse(testProjectID), scopes: map[Scope]struct{}{ScopeLedgerRead: {}}}
+	principal := Principal{keyID: "client", scopes: map[Scope]struct{}{ScopeLedgerRead: {}}}
 	ctx := WithPrincipal(context.Background(), principal)
 	got, ok := PrincipalFromContext(ctx)
-	if !ok || got.KeyID() != "client" || got.ProjectID() != uuid.MustParse(testProjectID) || !got.HasAll(ScopeLedgerRead) {
+	if !ok || got.KeyID() != "client" || !got.HasAll(ScopeLedgerRead) {
 		t.Fatalf("PrincipalFromContext() = %#v, %v", got, ok)
 	}
 	if _, ok := PrincipalFromContext(context.Background()); ok {
@@ -110,7 +100,7 @@ func validConfig(id, digest string, scopes ...Scope) string {
 	for i, scope := range scopes {
 		quotedScopes[i] = fmt.Sprintf("%q", scope)
 	}
-	return fmt.Sprintf(`[{"id":%q,"project_id":%q,"sha256":%q,"scopes":[%s]}]`, id, testProjectID, digest, strings.Join(quotedScopes, ","))
+	return fmt.Sprintf(`[{"id":%q,"sha256":%q,"scopes":[%s]}]`, id, digest, strings.Join(quotedScopes, ","))
 }
 
 func digestHex(secret string) string {

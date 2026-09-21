@@ -67,7 +67,6 @@ const (
 // confirmed and spendable balances are derived from postings and active holds.
 type ProjectAssetAccount struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID        uuid.UUID `gorm:"type:uuid"`
 	BlockchainID     uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID     uuid.UUID `gorm:"type:uuid"`
 	Status           ProjectAssetAccountStatus
@@ -85,7 +84,6 @@ func (ProjectAssetAccount) TableName() string { return "project_asset_accounts" 
 type ProjectAssetPosting struct {
 	ID                    uuid.UUID `gorm:"type:uuid;primaryKey"`
 	ProjectAssetAccountID uuid.UUID `gorm:"type:uuid"`
-	ProjectID             uuid.UUID `gorm:"type:uuid"`
 	BlockchainID          uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID          uuid.UUID `gorm:"type:uuid"`
 	Direction             ProjectAssetPostingDirection

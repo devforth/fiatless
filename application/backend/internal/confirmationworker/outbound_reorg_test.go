@@ -30,9 +30,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// defaultProjectID is the project migration 8 seeds.
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // tronReorgFixture is a settled native Tron withdrawal: the smallest complete
 // non-EVM outbound history a reorg can be projected onto.
 type tronReorgFixture struct {
@@ -65,7 +62,7 @@ func (s *tronReorgSigner) Sign(digest []byte) ([]byte, error) {
 //
 // The candidate query carried `intent.protocol = 'evm'`, so when a CONFIRMED
 // withdrawal was orphaned on Tron nothing opened a case: the settlement debits
-// stayed on the project's ledger for a payment that was no longer on the chain,
+// stayed on the ledger for a payment that was no longer on the chain,
 // the accounts that funded it stayed spendable, and no operator was told. The
 // money was gone from the books and present on the network.
 //

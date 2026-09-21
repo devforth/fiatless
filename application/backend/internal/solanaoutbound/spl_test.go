@@ -332,19 +332,19 @@ func TestTheDatabaseRefusesARentPostingNoIntentFunded(t *testing.T) {
 	var nativeAccountID uuid.UUID
 	if err := f.db.Raw(`
 		SELECT id FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, defaultProjectID, f.blockchainID, f.nativeAssetID).Row().
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, f.blockchainID, f.nativeAssetID).Row().
 		Scan(&nativeAccountID); err != nil {
-		t.Fatalf("load the native project account: %v", err)
+		t.Fatalf("load the native asset account: %v", err)
 	}
 	err = f.db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, withdrawal_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, ?, 'debit', 0.00203928::numeric, '0.00203928',
+		) VALUES (?, ?, ?, ?, 'debit', 0.00203928::numeric, '0.00203928',
 			'rent', 'withdrawal_settlement', ?, 'settler-1', clock_timestamp())`,
-		uuid.New(), nativeAccountID, defaultProjectID, f.blockchainID,
+		uuid.New(), nativeAccountID, f.blockchainID,
 		f.nativeAssetID, f.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "rent settlement requires the landed intent")
 }

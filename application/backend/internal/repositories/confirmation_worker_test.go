@@ -56,10 +56,9 @@ func advanceConfirmationCheckpoint(t *testing.T, db *gorm.DB, id uuid.UUID, next
 func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "confirmation-count")
-	projectID := defaultExternalProjectID
 	controlled := "0x" + strings.Repeat("aa", 20)
 	uncontrolled := "0x" + strings.Repeat("bb", 20)
-	network.seedWallet(t, projectID, controlled, true)
+	network.seedWallet(t, controlled, true)
 	checkpointID := seedConfirmationCheckpoint(t, network, 105, 110)
 
 	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive))
@@ -162,15 +161,15 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	var balance string
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
-		FROM project_asset_postings WHERE project_id = ? AND chain_asset_id = ?
-	`, projectID, network.assetID).Scan(&balance).Error; err != nil {
+		FROM project_asset_postings WHERE chain_asset_id = ?
+	`, network.assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
 	}
 	if balance != "0" {
 		t.Fatalf("balance after reorg = %s, want 0", balance)
 	}
 	var audits int64
-	if err := db.Model(&models.AuditEvent{}).Where("project_id = ? AND action = ?", projectID, "ledger.chain_effects.reversed").Count(&audits).Error; err != nil {
+	if err := db.Model(&models.AuditEvent{}).Where("action = ?", "ledger.chain_effects.reversed").Count(&audits).Error; err != nil {
 		t.Fatal(err)
 	}
 	if audits != 1 {

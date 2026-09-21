@@ -66,7 +66,6 @@ func NewSQLStore(db *gorm.DB, writer PageWriter) (*SQLStore, error) {
 
 type claimedJobRow struct {
 	ID                   uuid.UUID       `gorm:"column:id"`
-	ProjectID            uuid.UUID       `gorm:"column:project_id"`
 	DepositWalletID      uuid.UUID       `gorm:"column:deposit_wallet_id"`
 	WalletID             uuid.UUID       `gorm:"column:wallet_id"`
 	BlockchainID         uuid.UUID       `gorm:"column:blockchain_id"`
@@ -90,7 +89,7 @@ type claimedJobRow struct {
 
 func (r claimedJobRow) job() Job {
 	return Job{
-		ID: r.ID, ProjectID: r.ProjectID, DepositWalletID: r.DepositWalletID, WalletID: r.WalletID,
+		ID: r.ID, DepositWalletID: r.DepositWalletID, WalletID: r.WalletID,
 		BlockchainID: r.BlockchainID, Address: r.Address, RoutingTag: r.RoutingTag,
 		HistoryFloorPosition: r.HistoryFloorPosition,
 		Provider:             r.Provider, Stream: r.Stream, Generation: r.Generation,
@@ -227,7 +226,7 @@ func (s *SQLStore) Claim(
 			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
 			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
 			WHERE job.id = candidate.id
-			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
+			RETURNING job.id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
 				COALESCE(deposit.address, wallet.address) AS address,
 				deposit.routing_tag, deposit.history_floor_position,
 				job.provider, job.stream,
@@ -588,7 +587,7 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
 			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
 			WHERE job.id = candidate.id
-			RETURNING job.id, job.project_id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
+			RETURNING job.id, job.deposit_wallet_id, job.wallet_id, job.blockchain_id,
 				COALESCE(deposit.address, wallet.address) AS address,
 				deposit.routing_tag, deposit.history_floor_position,
 				job.provider, job.stream,
@@ -646,7 +645,6 @@ func exactKeyPredicate(keys []AdapterKey) (string, []any, error) {
 
 func validateHistoryLease(job Job) error {
 	if job.ID == uuid.Nil || job.WalletID == uuid.Nil ||
-		(job.DepositWalletID == uuid.Nil) != (job.ProjectID == uuid.Nil) ||
 		job.BlockchainID == uuid.Nil || strings.TrimSpace(job.LeaseOwner) == "" ||
 		job.LeaseAcquiredAt.IsZero() || job.LeaseExpiresAt.IsZero() ||
 		!job.LeaseExpiresAt.After(job.LeaseAcquiredAt) || job.MaxAttempts <= 0 {
@@ -717,12 +715,8 @@ func appendHistoryEvent(
 	// the webhook fan-out (which is per project) delivers them nowhere: the
 	// treasury is not a merchant's aggregate.
 	aggregateType, aggregateID := "deposit_wallet", job.DepositWalletID
-	var projectID *uuid.UUID
 	if job.IsMainWallet() {
 		aggregateType, aggregateID = "main_wallet", job.WalletID
-	} else {
-		owner := job.ProjectID
-		projectID = &owner
 	}
 	payload := map[string]any{
 		"wallet_id": aggregateID, "network_id": job.BlockchainID,
@@ -737,9 +731,8 @@ func appendHistoryEvent(
 		return fmt.Errorf("marshal history outbox event: %w", err)
 	}
 	event := models.OutboxEvent{
-		ID: uuid.New(), ProjectID: projectID,
-		DeduplicationKey: "history_job:" + job.ID.String() + ":" + eventType + ":" + suffix,
-		EventType:        eventType, AggregateType: aggregateType, AggregateID: aggregateID.String(),
+		ID: uuid.New(), DeduplicationKey: "history_job:" + job.ID.String() + ":" + eventType + ":" + suffix,
+		EventType: eventType, AggregateType: aggregateType, AggregateID: aggregateID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(encoded), OccurredAt: occurredAt,
 		AvailableAt: occurredAt, CreatedAt: occurredAt,
 	}

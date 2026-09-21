@@ -29,8 +29,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // Real-shaped XRPL classic addresses. They are base58 and CASE SIGNIFICANT,
 // which is why nothing in this lane folds them.
 const (
@@ -107,7 +105,7 @@ func newFixture(t *testing.T) *fixture {
 		signer: &fakeSigner{address: treasuryAddress},
 	}
 	f.seedCheckpoint(t)
-	f.seedAccount(t, defaultProjectID)
+	f.seedAccount(t)
 	f.withdrawalID = f.seedWithdrawal(t)
 	store, err := NewStore(db)
 	if err != nil {
@@ -140,50 +138,45 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 		uuid.New(), f.blockchainID, blockID, hash, hash)
 }
 
-func (f *fixture) seedAccount(t *testing.T, projectID uuid.UUID) {
+func (f *fixture) seedAccount(t *testing.T) {
 	t.Helper()
 	accountID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, projectID, f.blockchainID, f.assetID)
+			id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, 'active', now(), now())`,
+		accountID, f.blockchainID, f.assetID)
 	auditID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at
-		) VALUES (?, ?, 'admin_user', 'operator@example.test',
+		) VALUES (?, 'admin_user', 'operator@example.test',
 			'outbound.balance.adjustment', 'project_asset_account', ?,
 			'{"safe":true}'::jsonb, now())`,
-		auditID, projectID, uuid.NewString())
+		auditID, uuid.NewString())
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, projectID, f.blockchainID, f.assetID, auditID)
+		uuid.New(), accountID, f.blockchainID, f.assetID, auditID)
 }
 
 func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	t.Helper()
-	return f.seedWithdrawalFor(t, defaultProjectID)
-}
-
-func (f *fixture) seedWithdrawalFor(t *testing.T, projectID uuid.UUID) uuid.UUID {
-	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-test', now(), now())`,
-		id, projectID, f.blockchainID, f.assetID, destinationAddress)
+		id, f.blockchainID, f.assetID, destinationAddress)
 	return id
 }
 

@@ -27,7 +27,6 @@ var (
 // settlementCandidate is one withdrawal whose coins have been observed spent.
 type settlementCandidate struct {
 	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
-	ProjectID     uuid.UUID `gorm:"column:project_id"`
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
 	ReservationID uuid.UUID `gorm:"column:reservation_id"`
 	SpentByTxID   string    `gorm:"column:spent_by_txid"`
@@ -68,7 +67,7 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		}
 		// The project must be able to see the transaction its money went into.
 		if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
-			candidate.ProjectID, candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
+			candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
 		// Link before posting: validate_project_asset_posting_reference reads the
@@ -114,7 +113,6 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	result := tx.Raw(`
 		SELECT reservation.id AS reservation_id,
 		       reservation.withdrawal_id,
-		       reservation.project_id,
 		       reservation.blockchain_id,
 		       min(coin.spent_by_txid) AS spent_by_txid,
 		       count(DISTINCT coin.spent_by_txid) AS distinct_txids,
@@ -150,7 +148,7 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		          AND hold.status = 'active'
 		   )
 		 GROUP BY reservation.id, reservation.withdrawal_id,
-		          reservation.project_id, reservation.blockchain_id
+		          reservation.blockchain_id
 		 ORDER BY reservation.terminal_at
 		 LIMIT 1
 	`).Scan(&candidate)
@@ -234,10 +232,9 @@ func settleHolds(
 		postingID := uuid.New()
 		posting := models.ProjectAssetPosting{
 			ID: postingID, ProjectAssetAccountID: hold.ProjectAssetAccountID,
-			ProjectID: candidate.ProjectID, BlockchainID: candidate.BlockchainID,
-			ChainAssetID: hold.ChainAssetID,
-			Direction:    models.ProjectAssetPostingDirectionDebit,
-			Amount:       amount, RawAmount: amount.String(),
+			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
+			Direction: models.ProjectAssetPostingDirectionDebit,
+			Amount:    amount, RawAmount: amount.String(),
 			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
 			EffectiveAt: now, CreatedAt: now,

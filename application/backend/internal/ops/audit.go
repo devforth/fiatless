@@ -12,11 +12,8 @@ import (
 // auditEntry is one operator action, as recorded in audit_events; every
 // action in this package writes one.
 type auditEntry struct {
-	Operator string
-	Action   string
-	// ProjectID scopes the row to one tenant; nil for deployment-wide actions.
-	// A reconciliation case resolution is refused unless it matches.
-	ProjectID  *uuid.UUID
+	Operator   string
+	Action     string
 	TargetType string
 	TargetID   string
 	Before     map[string]any
@@ -52,10 +49,10 @@ func recordAuditTx(tx *gorm.DB, entry auditEntry) (uuid.UUID, error) {
 	// would reorder the audit trail.
 	result := tx.Exec(`
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			before_state, after_state, metadata, occurred_at
-		) VALUES (?, ?, 'admin_user', ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, clock_timestamp())
-	`, id, entry.ProjectID, entry.Operator, entry.Action, entry.TargetType, entry.TargetID,
+		) VALUES (?, 'admin_user', ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, clock_timestamp())
+	`, id, entry.Operator, entry.Action, entry.TargetType, entry.TargetID,
 		before, after, string(encodedMetadata))
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("record audit event: %w", result.Error)

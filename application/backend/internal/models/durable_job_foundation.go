@@ -55,7 +55,6 @@ const (
 type AuditActorType string
 
 const (
-	AuditActorTypeAPIKey    AuditActorType = "api_key"
 	AuditActorTypeAdminUser AuditActorType = "admin_user"
 	AuditActorTypeSystem    AuditActorType = "system"
 	AuditActorTypeWorker    AuditActorType = "worker"
@@ -71,36 +70,14 @@ type Project struct {
 	UpdatedAt time.Time
 }
 
-// APIKey contains only a non-secret prefix and one-way digest. KeyHash and its
-// identity fields are immutable in PostgreSQL; rotation creates a new row.
-type APIKey struct {
-	ID               uuid.UUID      `gorm:"type:uuid;primaryKey"`
-	ProjectID        uuid.UUID      `gorm:"type:uuid"`
-	Name             string         `gorm:"type:varchar(255)"`
-	KeyPrefix        string         `gorm:"type:varchar(32)"`
-	KeyHash          []byte         `gorm:"type:bytea;not null"`
-	HashAlgorithm    string         `gorm:"type:varchar(32)"`
-	Scopes           datatypes.JSON `gorm:"type:jsonb;not null"`
-	Metadata         datatypes.JSON `gorm:"type:jsonb;not null"`
-	ExpiresAt        *time.Time
-	RevokedAt        *time.Time
-	RevokedBy        *string
-	RevocationReason *string
-	LastUsedAt       *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-}
-
 // IdempotencyKey is both the in-flight command claim and its terminal replay
 // snapshot. Response JSON remains string-safe for exact monetary values.
 type IdempotencyKey struct {
 	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID            uuid.UUID `gorm:"type:uuid"`
-	APIKeyID             *uuid.UUID
-	Key                  string `gorm:"column:idempotency_key;type:varchar(255)"`
-	Operation            string `gorm:"type:varchar(255)"`
-	RequestHash          []byte `gorm:"type:bytea;not null"`
-	RequestHashAlgorithm string `gorm:"type:varchar(32);default:sha256"`
+	Key                  string    `gorm:"column:idempotency_key;type:varchar(255)"`
+	Operation            string    `gorm:"type:varchar(255)"`
+	RequestHash          []byte    `gorm:"type:bytea;not null"`
+	RequestHashAlgorithm string    `gorm:"type:varchar(32);default:sha256"`
 	Status               IdempotencyStatus
 	ResourceType         *string
 	ResourceID           *uuid.UUID `gorm:"type:uuid"`
@@ -118,7 +95,6 @@ type IdempotencyKey struct {
 // shared-schema interpretation.
 type HistoryBackfillJob struct {
 	ID                  uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID           uuid.UUID `gorm:"type:uuid"`
 	WalletID            uuid.UUID `gorm:"type:uuid"`
 	BlockchainID        uuid.UUID `gorm:"type:uuid"`
 	JobProtocol         int16
@@ -150,7 +126,6 @@ type HistoryBackfillJob struct {
 // globally unique DeduplicationKey makes repeated transactional emission safe.
 type OutboxEvent struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID        *uuid.UUID
 	DeduplicationKey string
 	EventType        string
 	AggregateType    string
@@ -173,9 +148,7 @@ type OutboxEvent struct {
 // AuditEvent is append-only. State and metadata fields must contain redacted,
 // non-secret objects safe for operators to inspect.
 type AuditEvent struct {
-	ID          uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectID   *uuid.UUID
-	APIKeyID    *uuid.UUID
+	ID          uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	ActorType   AuditActorType `gorm:"type:varchar(32)"`
 	ActorID     string
 	Action      string

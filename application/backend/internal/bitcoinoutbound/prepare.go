@@ -93,7 +93,6 @@ func (s *Store) PrepareSignedTransaction(
 		} else {
 			reservation, err = bitcoinutxo.ReserveTx(tx, bitcoinutxo.ReserveRequest{
 				BlockchainID:    lease.BlockchainID,
-				ProjectID:       lease.ProjectID,
 				Purpose:         bitcoinutxo.PurposeWithdrawal,
 				WithdrawalID:    &withdrawalID,
 				TargetSat:       execution.AmountSat,
@@ -180,13 +179,13 @@ func insertBitcoinIntent(
 	}
 	result := tx.Exec(`
 		INSERT INTO bitcoin_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			reservation_id, txid, input_count, input_total_sat, recipient_sat,
 			change_sat, fee_sat, recipient_script, change_script,
 			fee_rate_sat_per_vbyte, estimated_vsize
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
+		execution.Lease.BlockchainID,
 		reservation.ID, signed.TxID, len(reservation.Coins), reservation.ReservedSat,
 		execution.AmountSat, reservation.ChangeSat, reservation.FeeSat,
 		recipientScript, change, feeRate, signed.VSize)

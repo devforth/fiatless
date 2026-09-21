@@ -126,7 +126,7 @@ func createPreparationWithdrawal(
 	readyAt := databaseTime(t, fixture.db).Add(-time.Minute)
 	exact := testutil.MustParseExactAmount(amount)
 	row := models.Withdrawal{
-		ID: uuid.New(), ProjectID: testProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
 		AllowlistRevision: 1, Source: "treasury", Amount: exact, RawAmount: exact.String(),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: storeDestination,
@@ -145,7 +145,7 @@ func fundPreparationAccount(
 ) uuid.UUID {
 	t.Helper()
 	account := models.ProjectAssetAccount{
-		ID: uuid.New(), ProjectID: testProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
 		Status:   models.ProjectAssetAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
@@ -153,7 +153,7 @@ func fundPreparationAccount(
 	createModel(t, fixture.db, &account)
 	now := databaseTime(t, fixture.db)
 	audit := models.AuditEvent{
-		ID: uuid.New(), ProjectID: &testProjectID,
+		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "operator@example.test",
 		Action: "evm.prepare.balance.adjustment", TargetType: "project_asset_account",
 		TargetID: account.ID.String(), Metadata: datatypes.JSON([]byte(`{"safe":true}`)),
@@ -163,7 +163,7 @@ func fundPreparationAccount(
 	exact := testutil.MustParseExactAmount(amount)
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: testProjectID, BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
+		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
 		Direction: models.ProjectAssetPostingDirectionCredit,
 		Amount:    exact, RawAmount: exact.String(), Role: models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,

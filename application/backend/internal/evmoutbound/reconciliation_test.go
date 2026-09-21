@@ -107,7 +107,7 @@ func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *te
 	}
 	if claimed.CaseID != fixture.caseID || noWork != 1 || claimed.FencingToken != 1 ||
 		claimed.AttemptCount != 1 || claimed.MaxAttempts != 20 ||
-		claimed.ProjectID != testProjectID || claimed.BlockchainID != fixture.blockchainID ||
+		claimed.BlockchainID != fixture.blockchainID ||
 		claimed.WithdrawalID != fixture.prepared.WithdrawalID ||
 		claimed.SignedTransactionIntentID != fixture.prepared.SignedTransactionIntentID ||
 		claimed.OriginalBroadcastAttemptID != fixture.prepared.BroadcastAttemptID ||
@@ -324,7 +324,7 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 	originalWire := prepared.SignedTransactionBytes()
 	now := databaseTime(t, fixture.db)
 	row := OutboundReconciliationCase{
-		ID: uuid.New(), ProjectID: testProjectID, BlockchainID: fixture.blockchainID,
+		ID: uuid.New(), BlockchainID: fixture.blockchainID,
 		WithdrawalID:              prepared.WithdrawalID,
 		SignedTransactionIntentID: prepared.SignedTransactionIntentID,
 		Generation:                1, ReasonCode: "malformed_test_fixture",

@@ -288,7 +288,7 @@ func TestLedgersAboveTheBoundaryAreNeverRead(t *testing.T) {
 
 // TestOnlyThisWalletsTransactionsAreImported. An XRPL ledger carries everyone's
 // transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the project's ledger.
+// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{900}}}}
 	ledgers := &stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{

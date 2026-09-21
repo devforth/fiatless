@@ -23,8 +23,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var workerTestProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 func TestMain(m *testing.M) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -158,7 +156,7 @@ func (f workerFixture) seedJob(t *testing.T, addressType string, maxAttempts int
 	id := uuid.New()
 	readyAt = databaseTime(readyAt)
 	job := models.DepositWallet{
-		ID: id, ProjectID: workerTestProjectID, BlockchainID: f.networkID,
+		ID: id, BlockchainID: f.networkID,
 		ExternalID: "worker-command-" + id.String(), RequestedAddressType: addressType,
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: maxAttempts, NextAttemptAt: &readyAt, RequestedBy: "worker-test",
@@ -586,7 +584,7 @@ func TestWorkerLeavesDisabledNetworkJobQueued(t *testing.T) {
 	jobID := uuid.New()
 	readyAt := now
 	job := models.DepositWallet{
-		ID: jobID, ProjectID: workerTestProjectID, BlockchainID: disabledNetworkID,
+		ID: jobID, BlockchainID: disabledNetworkID,
 		ExternalID: "disabled-command-" + jobID.String(), RequestedAddressType: "test_address",
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: 3, NextAttemptAt: &readyAt, RequestedBy: "worker-test",

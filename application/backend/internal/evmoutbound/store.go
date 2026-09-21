@@ -51,9 +51,6 @@ type Lease struct {
 type Execution struct {
 	Lease Lease
 
-	ProjectID   uuid.UUID
-	ProjectSlug string
-
 	BlockchainID       uuid.UUID
 	ChainCode          string
 	Network            string
@@ -165,9 +162,6 @@ func (s *Store) claim(
 				       withdrawal.blockchain_id,
 				       lower(signer.main_address) AS signer_address
 				  FROM withdrawals AS withdrawal
-				  JOIN projects AS project
-				    ON project.id = withdrawal.project_id
-				   AND project.status = 'active'
 				  JOIN blockchains AS blockchain
 				    ON blockchain.id = withdrawal.blockchain_id
 				  JOIN chains AS chain
@@ -354,8 +348,6 @@ func (s *Store) claim(
 }
 
 type executionRow struct {
-	ProjectID          uuid.UUID `gorm:"column:project_id"`
-	ProjectSlug        string    `gorm:"column:project_slug"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	ChainCode          string    `gorm:"column:chain_code"`
 	Network            string    `gorm:"column:network"`
@@ -394,9 +386,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		WITH db_time AS MATERIALIZED (
 			SELECT clock_timestamp() AS now
 		)
-		SELECT withdrawal.project_id,
-		       project.slug AS project_slug,
-		       withdrawal.blockchain_id,
+		SELECT withdrawal.blockchain_id,
 		       chain.code AS chain_code,
 		       blockchain.network,
 		       blockchain.name AS network_name,
@@ -430,7 +420,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       signer.main_derivation_path,
 		       signer.activated_at AS signer_activated_at
 		  FROM withdrawals AS withdrawal
-		  JOIN projects AS project ON project.id = withdrawal.project_id
 		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
 		  JOIN chains AS chain ON chain.id = blockchain.chain_id
 		  JOIN chain_assets AS asset
@@ -462,7 +451,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	if result.Error != nil {
 		return Execution{}, fmt.Errorf("load EVM withdrawal execution input: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || row.ProjectID == uuid.Nil {
+	if result.RowsAffected != 1 {
 		return Execution{}, ErrLeaseLost
 	}
 	return row.execution(lease)
@@ -505,8 +494,7 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 	}
 
 	return Execution{
-		Lease:     lease,
-		ProjectID: row.ProjectID, ProjectSlug: row.ProjectSlug,
+		Lease:        lease,
 		BlockchainID: row.BlockchainID, ChainCode: row.ChainCode,
 		Network: row.Network, NetworkName: row.NetworkName,
 		RuntimeNamespace: row.RuntimeNamespace, RuntimeReference: row.RuntimeReference,

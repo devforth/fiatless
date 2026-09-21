@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/config"
@@ -29,11 +28,6 @@ func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *routes.R
 	router := routes.NewRouter()
 	publicapi.NewHandler(
 		newExternalStore(t, db),
-		config.APICursorConfig{
-			KeyID:   "test-v1",
-			HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-			TTL:     15 * time.Minute,
-		},
 		config.WebhookConfig{SigningKey: signingKey},
 	).Register(router)
 	return router
@@ -47,8 +41,8 @@ func webhookAPICall(
 	t.Helper()
 	digest := sha256.Sum256([]byte("webhook-api-secret"))
 	keys := fmt.Sprintf(
-		`[{"id":"webhook-key","project_id":%q,"sha256":%q,"scopes":["webhooks:manage"]}]`,
-		defaultExternalProjectID, hex.EncodeToString(digest[:]))
+		`[{"id":"webhook-key","sha256":%q,"scopes":["webhooks:manage"]}]`,
+		hex.EncodeToString(digest[:]))
 	verifier, err := apiauth.NewVerifier(keys)
 	if err != nil {
 		t.Fatalf("construct webhook API verifier: %v", err)

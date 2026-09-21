@@ -11,8 +11,8 @@ docker run --rm python:3-alpine sh -c "pip install mnemonic && python -c 'from m
 ```
 
 Then you need to set seed phrase in environment variable. The API also refuses
-to start without `API_AUTH_KEYS_JSON` and `API_CURSOR_HMAC_KEY`; generate both
-as described under [API authentication](#api-authentication).
+to start without `API_AUTH_KEYS_JSON`; generate it as described under
+[API authentication](#api-authentication).
 
 ```
 docker run -d --name fiatless \
@@ -20,8 +20,7 @@ docker run -d --name fiatless \
   --restart always \
   -e MODE=testnet \
   -e TRON_WALLET_MNEMONIC="your-seed-phrase-here" \
-  -e API_AUTH_KEYS_JSON='[{"id":"backend","project_id":"00000000-0000-0000-0000-000000000001","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]' \
-  -e API_CURSOR_HMAC_KEY="<32 random bytes, unpadded base64url>" \
+  -e API_AUTH_KEYS_JSON='[{"id":"backend","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]' \
   devforth/fiatless:latest
 ```
 
@@ -38,8 +37,7 @@ services:
     environment:
       MODE: testnet
       TRON_WALLET_MNEMONIC: "your-seed-phrase-here"
-      API_AUTH_KEYS_JSON: '[{"id":"backend","project_id":"00000000-0000-0000-0000-000000000001","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]'
-      API_CURSOR_HMAC_KEY: "<32 random bytes, unpadded base64url>"
+      API_AUTH_KEYS_JSON: '[{"id":"backend","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write"]}]'
     ports:
       - "8080:8080"
 ```
@@ -69,8 +67,8 @@ URLs.
 
 The API key bundled in that compose file carries `ledger:read`, `wallets:write`,
 `admin:sweep` and `admin:chains` only: it has no `withdrawals:write` and no
-`webhooks:manage`, by design (`docs/adr/0001-bootstrap-api-auth.md` forbids a
-locally generated credential from moving money). Submitting withdrawals or
+`webhooks:manage`, by design: a locally generated credential must not be able
+to move money. Submitting withdrawals or
 managing webhooks needs a dedicated key configured with those scopes.
 
 The local Compose stack is deliberately testnet only; the former all-in-one
@@ -95,30 +93,32 @@ printf %s "$FIATLESS_API_KEY" | sha256sum
 Configure the digest and explicit scopes in the backend:
 
 ```sh
-API_AUTH_KEYS_JSON='[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
+API_AUTH_KEYS_JSON='[{"id":"adminforth","sha256":"<64-hex-digest>","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains"]}]'
 ```
 
 Keep the plaintext `FIATLESS_API_KEY` only in the calling backend's secret
 store. AdminForth uses it server-side and never sends it to the browser. A
 payment backend that submits withdrawals needs a separate key with
 `withdrawals:write` and sends it as `Authorization: Bearer <key>`.
-The `project_id` is part of the authenticated principal; clients cannot select
-or override a project with a request header or payload field.
 
 Key rotation is overlap-based in v1: configure old and new digests, restart,
-move clients to the new key, then remove the old digest. The rationale and
-mainnet gate are recorded in `docs/adr/0001-bootstrap-api-auth.md`.
+move clients to the new key, then remove the old digest.
 
-Public list cursors use a separate required HMAC key. Generate 32 random bytes
-as unpadded base64url and supply the same value to every API replica:
+### Paging a list
+
+`limit` is 1–100 (default 50). When more rows remain, the response carries
+`page.has_more: true` and a `page.next_cursor` — pass it back as `?cursor=` with
+the same filters to continue:
 
 ```sh
-API_CURSOR_HMAC_KEY="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+curl -H "Authorization: Bearer $KEY" \
+  "http://localhost:8080/api/v1/transactions?limit=100&cursor=$NEXT"
 ```
 
-`API_CURSOR_KEY_ID` defaults to `v1`, and `API_CURSOR_TTL` defaults to `15m`.
-Never reuse an API credential, database password, wallet key, or AdminForth
-secret for cursor signing.
+The cursor is the position of the previous page's last row (`created_at` and
+id, base64url). It needs no configuration: there is no signing key, no key id
+and no expiry, because a position is not a credential — every list query filters
+on the project from your API key in SQL regardless of what the cursor says.
 
 ## Supported env variables
 
@@ -126,9 +126,6 @@ secret for cursor signing.
 | Environment Variable                | Blockchain  | Acceptable Values                       | Example                               | Default Value           |
 |-------------------------------------|------------|------------------------------------------|---------------------------------------|-------------------------|
 | `MODE`                              | All        | `mainnet`, `testnet`                     | `mainnet`                            | `testnet`               |
-| `API_CURSOR_HMAC_KEY`               | API        | unpadded base64url for exactly 32 bytes  | `a2...s`                             | _(None, must be set)_    |
-| `API_CURSOR_KEY_ID`                 | API        | 1–32 safe ASCII label characters         | `2026-07`                            | `v1`                    |
-| `API_CURSOR_TTL`                    | API        | duration from `1m` through `24h`          | `15m`                               | `15m`                   |
 | `BITCOIN_WALLET_MNEMONIC`           | Bitcoin    | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `BSC_WALLET_MNEMONIC`               | BSC        | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `SOLANA_WALLET_MNEMONIC`            | Solana     | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
@@ -188,8 +185,7 @@ The testnet Back Office stages only the three profile IDs and returns
 `202 pending_restart`. Dynamic networks are activated only by a controlled
 restart; hot activation/removal is not implemented. The operator steps, from
 catalog to a verified live chain, are in
-[`docs/runbooks/adding-an-evm-chain-from-the-console.md`](docs/runbooks/adding-an-evm-chain-from-the-console.md). See
-[`docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md`](docs/adr/0005-canonical-evm-runtime-admission-and-handoff.md)
+[`docs/runbooks/adding-an-evm-chain-from-the-console.md`](docs/runbooks/adding-an-evm-chain-from-the-console.md)
 and the
 [`canonical EVM provisioning runbook`](docs/runbooks/canonical-evm-runtime-provisioning.md).
 

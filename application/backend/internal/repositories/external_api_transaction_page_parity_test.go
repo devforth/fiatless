@@ -52,13 +52,12 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	db := fixture.db
 	networkID := fixture.asset.BlockchainID
 	assetID := fixture.asset.NativeAssetID
-	projectID := outboundDefaultProjectID
 	store := newExternalStore(t, db, networkID)
 
 	// The account is funded by the fixture with an operator adjustment that
 	// belongs to no transaction, so the reconciliation is against the CHANGE in
 	// the balance, not its absolute value.
-	before := parityConfirmedBalance(t, store, projectID, networkID, assetID)
+	before := parityConfirmedBalance(t, store, networkID, assetID)
 
 	// 1. An ordinary treasury withdrawal. The intent is raised and its principal
 	//    held first, because both are gated on the network's newest allowlist
@@ -105,7 +104,7 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 
 	// The page, exactly as a merchant reads it.
 	page, err := store.ListTransactions(
-		t.Context(), projectID, repositories.TransactionListQuery{Limit: 50},
+		t.Context(), repositories.TransactionListQuery{Limit: 50},
 	)
 	if err != nil {
 		t.Fatalf("list the reconciliation page: %v", err)
@@ -128,9 +127,9 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	}
 
 	// The headline claim, asserted first: the page reconciles.
-	after := parityConfirmedBalance(t, store, projectID, networkID, assetID)
+	after := parityConfirmedBalance(t, store, networkID, assetID)
 	movement := new(big.Rat).Sub(after, before)
-	want := new(big.Rat).Add(movement, parityNetworkFeePostings(t, db, projectID, assetID))
+	want := new(big.Rat).Add(movement, parityNetworkFeePostings(t, db, assetID))
 	if pageTotal.Cmp(want) != 0 {
 		t.Fatalf(
 			"page total = %s, but the balance moved %s and the ledger posted "+
@@ -181,7 +180,7 @@ func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 	seedAmountsEffectOfKind(t, db, fixture.BlockchainID, transactionID, walletID,
 		fixture.TokenAssetID, "fee-charge", "-3", models.ChainEffectKindFee)
 
-	record, err := store.GetTransaction(t.Context(), defaultExternalProjectID, transactionID)
+	record, err := store.GetTransaction(t.Context(), transactionID)
 	if err != nil {
 		t.Fatalf("get transaction: %v", err)
 	}
@@ -317,10 +316,10 @@ func settleParityWithdrawal(
 func parityConfirmedBalance(
 	t *testing.T,
 	store *repositories.SQLExternalAPIStore,
-	projectID, networkID, assetID uuid.UUID,
+	networkID, assetID uuid.UUID,
 ) *big.Rat {
 	t.Helper()
-	balances, err := store.GetProjectBalances(t.Context(), projectID, networkID)
+	balances, err := store.GetProjectBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatalf("read project balances: %v", err)
 	}
@@ -336,7 +335,7 @@ func parityConfirmedBalance(
 func parityNetworkFeePostings(
 	t *testing.T,
 	db *gorm.DB,
-	projectID, assetID uuid.UUID,
+	assetID uuid.UUID,
 ) *big.Rat {
 	t.Helper()
 	var total string
@@ -345,8 +344,8 @@ func parityNetworkFeePostings(
 			CASE WHEN direction = 'credit' THEN amount ELSE -amount END
 		), 0)::text
 		  FROM project_asset_postings
-		 WHERE project_id = ? AND chain_asset_id = ? AND role = 'network_fee'
-	`, projectID, assetID).Scan(&total).Error; err != nil {
+		 WHERE chain_asset_id = ? AND role = 'network_fee'
+	`, assetID).Scan(&total).Error; err != nil {
 		t.Fatalf("sum the ledger's network fee postings: %v", err)
 	}
 	// Fees debit, so the sum is negative; the column excludes them, so adding

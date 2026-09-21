@@ -170,7 +170,7 @@ func seedQueuedDepositWalletFor(
 		t.Fatalf("read the network's native asset: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: admissionProjectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "new-wallet-" + walletID.String(),
 		RequestedAddressType: requestedAddressType,
 		Status:               models.DepositWalletStatusQueued,

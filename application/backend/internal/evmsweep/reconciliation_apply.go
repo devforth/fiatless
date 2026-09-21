@@ -540,10 +540,10 @@ func resolveSweepReconciliationCase(
 		UPDATE evm_sweep_leg_executions
 		   SET status = 'broadcast', updated_at = ?
 		 WHERE id = ? AND evm_sweep_item_id = ? AND session_id = ?
-		   AND project_id = ? AND blockchain_id = ?
+		   AND blockchain_id = ?
 		   AND status = 'reconciliation_required'
 	`, now, state.Execution.ExecutionID, state.Item.ItemID,
-		state.Session.SessionID, state.Session.ProjectID,
+		state.Session.SessionID,
 		state.Session.BlockchainID)
 	if err := requireSweepReconciliationRow(result); err != nil {
 		return err
@@ -608,11 +608,10 @@ func sweepRebroadcastLocator(
 		       reconciliation.evm_sweep_leg_execution_id
 		   AND root_attempt.blockchain_id = reconciliation.blockchain_id
 		 WHERE reconciliation.id = ?
-		   AND reconciliation.project_id = ?
 		   AND reconciliation.blockchain_id = ?
 		   AND reconciliation.evm_sweep_leg_execution_id = ?
 		   AND reconciliation.signed_transaction_intent_id = ?
-	`, authorization.CaseID, authorization.ProjectID,
+	`, authorization.CaseID,
 		authorization.BlockchainID, authorization.ExecutionID,
 		authorization.SignedTransactionIntentID).Scan(&root)
 	if result.Error != nil {
@@ -627,7 +626,6 @@ func sweepRebroadcastLocator(
 		ExecutionID:      authorization.ExecutionID,
 		ItemID:           authorization.ItemID,
 		SessionID:        authorization.SessionID,
-		ProjectID:        authorization.ProjectID,
 		BlockchainID:     authorization.BlockchainID,
 		ChainAssetID:     authorization.ChainAssetID,
 		NonceStateID:     authorization.NonceStateID,
@@ -648,7 +646,6 @@ func sweepRebroadcastMatchesState(
 		state.Session.SessionID != authorization.SessionID ||
 		state.Item.ItemID != authorization.ItemID ||
 		state.Execution.ExecutionID != authorization.ExecutionID ||
-		state.Session.ProjectID != authorization.ProjectID ||
 		state.Session.BlockchainID != authorization.BlockchainID ||
 		state.Session.ChainAssetID != authorization.ChainAssetID ||
 		state.NonceState.ID != authorization.NonceStateID ||
@@ -675,7 +672,6 @@ func sweepRebroadcastAuthorizationFrom(
 		SessionID:                 state.Session.SessionID,
 		ItemID:                    state.Item.ItemID,
 		ExecutionID:               state.Execution.ExecutionID,
-		ProjectID:                 state.Session.ProjectID,
 		BlockchainID:              state.Session.BlockchainID,
 		ChainAssetID:              state.Session.ChainAssetID,
 		NonceStateID:              state.NonceState.ID,

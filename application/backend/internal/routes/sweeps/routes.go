@@ -3,8 +3,10 @@
 // gate, and read the sessions back. It adds no second way to open a session:
 // "now" is the lane's own session tick, run for the operator, with every gate
 // the tick applies. Testnet only, like the other console control-plane routes
-// (server/router.go): ADR 0003 keeps sweep control off the merchant contract,
-// and the parity test refuses any "sweep" path on the mainnet router.
+// (server/router.go): sweep control stays off the merchant contract because
+// sweeping is an internal treasury operation with operator tooling, not a
+// customer API, and the parity test refuses any "sweep" path on the mainnet
+// router.
 package sweeps
 
 import (
@@ -58,7 +60,6 @@ func (h *Handler) Register(router *routes.Router) {
 type Session struct {
 	ID            uuid.UUID  `gorm:"column:id" json:"id"`
 	NetworkID     uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
-	ProjectID     uuid.UUID  `gorm:"column:project_id" json:"project_id"`
 	ChainAssetID  uuid.UUID  `gorm:"column:chain_asset_id" json:"chain_asset_id"`
 	AssetKey      string     `gorm:"column:asset_key" json:"asset_key"`
 	Standard      string     `gorm:"column:standard" json:"standard"`
@@ -287,7 +288,7 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bool) ([]Session, error) {
 	sessions := make([]Session, 0)
 	result := h.db.WithContext(ctx).Raw(`
-		SELECT session.id, session.blockchain_id, session.project_id, session.chain_asset_id,
+		SELECT session.id, session.blockchain_id, session.chain_asset_id,
 		       asset.asset_key, asset.standard, session.status, session.failure_code,
 		       session.created_by, session.created_at, session.completed_at,
 		       count(item.id) AS items_total,
@@ -332,14 +333,10 @@ func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, st
 		       ) AS sweepable_assets,
 		       EXISTS (
 		           SELECT 1 FROM deposit_wallets AS deposit
-		             JOIN projects AS project
-		               ON project.id = deposit.project_id AND project.status = 'active'
 		            WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
 		       ) AS active_wallets,
 		       EXISTS (
 		           SELECT 1 FROM deposit_wallets AS deposit
-		             JOIN projects AS project
-		               ON project.id = deposit.project_id AND project.status = 'active'
 		            WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
 		              AND deposit.history_sync_status = 'completed'
 		       ) AS synced_wallets
@@ -353,7 +350,7 @@ func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, st
 			"no active asset on this network has its sweep gate enabled; enable one first", nil
 	case !found.ActiveWallets:
 		return reasonNoDepositWallets,
-			"no active deposit wallet of an active project exists on this network; nothing to sweep", nil
+			"no active deposit wallet exists on this network; nothing to sweep", nil
 	case !found.SyncedWallets:
 		return reasonHistoryIncomplete,
 			"no active deposit wallet on this network has completed history sync; " +

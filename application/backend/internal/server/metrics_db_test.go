@@ -53,20 +53,20 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	// Every grouped query must execute; an empty table simply contributes no
 	// series, but a broken query fails the render above.
 	if err := collector.db.Exec(`
-		INSERT INTO webhook_endpoints (id, project_id, url, created_by)
-		VALUES (gen_random_uuid(), ?, 'https://merchant.example.com/hook', 'metrics-test')
-	`, defaultMetricsProjectID).Error; err != nil {
+		INSERT INTO webhook_endpoints (id, url, created_by)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook', 'metrics-test')
+	`).Error; err != nil {
 		t.Fatalf("seed endpoint: %v", err)
 	}
 	if err := collector.db.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at
 		) VALUES (
-			gen_random_uuid(), ?, 'metrics-test', 'deposit.confirmed', 'wallet',
+			gen_random_uuid(), 'metrics-test', 'deposit.confirmed', 'wallet',
 			'w1', 1, '{}'::jsonb, now(), now()
 		)
-	`, defaultMetricsProjectID).Error; err != nil {
+	`).Error; err != nil {
 		t.Fatalf("seed event: %v", err)
 	}
 
@@ -82,8 +82,6 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 		t.Fatalf("oldest-unpublished age stayed at zero with a backlog:\n%s", rendered)
 	}
 }
-
-const defaultMetricsProjectID = "00000000-0000-0000-0000-000000000001"
 
 // metricsLaneTaskName is the lane whose heartbeat the scrape must carry.
 const metricsLaneTaskName = "MetricsMoneyLane"

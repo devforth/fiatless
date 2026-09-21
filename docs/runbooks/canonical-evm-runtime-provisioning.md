@@ -1,11 +1,10 @@
 # Canonical EVM runtime provisioning runbook
 
-This runbook operationalizes [ADR 0005](../adr/0005-canonical-evm-runtime-admission-and-handoff.md).
-It also depends on [ADR 0002](../adr/0002-confirmation-policy-and-progress.md),
-[ADR 0003](../adr/0003-chain-neutral-external-api.md), and
-[ADR 0004](../adr/0004-durable-deposit-wallet-allocation.md). Outbound
-activation additionally depends on
-[ADR 0006](../adr/0006-evm-outbound-execution-and-reconciliation.md).
+This runbook is the whole procedure for admitting a canonical EVM runtime: the
+confirmation policy, the chain-neutral API surface, deposit-wallet allocation
+and, for outbound activation, the withdrawal lane. It has no companion design
+document — every value it asks you to record is named in the steps below, and
+the sign-off record is yours to keep, not a form this repository ships.
 
 Use it first on a disposable database and testnet. It is not authorization to
 enable a mainnet network.
@@ -68,8 +67,8 @@ Prepare these non-secret values in the approved change ticket:
 - every admitted asset's lifecycle state and deposit/withdraw/sweep flags;
 - confirmation policy UUID, version, mode, and count/target;
 - actor and reason strings;
-- every runtime/schedule value required by ADR 0005;
-- every `EVM_OUTBOUND_*` value required by ADR 0006, the exact policy JSON and
+- every runtime/schedule value this runbook sets;
+- every `EVM_OUTBOUND_*` value, the exact policy JSON and
   digest, and one reviewed gas/fee ceiling row for every admitted chain ID;
 - native and ERC-20 estimation fixtures, legacy/EIP-1559 fee-mode evidence,
   ambiguous-send recovery evidence, and the exact outbound task plan;
@@ -104,8 +103,8 @@ mode requires SQL `NULL`:
 
 ## Runtime admission configuration
 
-Record a redacted environment manifest and resolve every shared setting in the
-ADR 0005 configuration table and ADR 0006 outbound annex. At minimum:
+Record a redacted environment manifest and resolve every shared setting listed
+below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` and `EVM_CANONICAL_ENABLED=true` for a mainnet activation;
 - set `EVM_OUTBOUND_ENABLED=true` for mainnet and provide strict
@@ -149,7 +148,7 @@ enabled task provider may intentionally be API-only; an enabled provider cannot
 silently return no tasks.
 
 Do not accept `3*N+4` evidence from an intermediate build that exposes only
-broadcast, settlement, and recovery. ADR 0006 keeps mainnet blocked until the
+broadcast, settlement, and recovery. Mainnet stays blocked until the
 reconciliation executor and fourth global task are complete.
 
 ## Dynamic EVM metadata schema v1
@@ -617,7 +616,7 @@ JOIN confirmation_policies AS policy
 WHERE head.blockchain_id = :'blockchain_id'::uuid;
 ```
 
-Record the exact policy UUID/version in the ADR 0005 mainnet annex. A count
+Record the exact policy UUID/version in your mainnet sign-off record. A count
 such as TRON's test fixture `19` is not inherited by EVM and is never a universal
 mainnet default.
 
@@ -710,7 +709,7 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   approved revision, non-stale health, and no halt;
 - only after readiness are tasks, activation, and existing-wallet enrollment
   exposed;
-- the task names are exactly the canonical names in ADR 0005 and ADR 0006 and
+- the task names are exactly the canonical names this runbook lists and
   contain no `EVMBlocks`, `WalletSync`, or `legacy` name;
 - outbound disabled proves the ingestion base `3*N+1`; outbound enabled proves
   `3*N+5` and includes exactly one global
@@ -783,7 +782,7 @@ ORDER BY history_backfill_job_id, chain_asset_id;
 
 ## 8. Mainnet activation checklist
 
-Do not proceed until every ADR 0005 and ADR 0006 sign-off field is filled and
+Do not proceed until every field this runbook asks you to record is filled and
 approved.
 During the controlled window:
 
@@ -888,7 +887,7 @@ approval, not a larger value applied live to hide the incident.
 
 ## Evidence to retain
 
-Retain the approved, redacted artifacts referenced by ADR 0005 and ADR 0006:
+Retain the approved, redacted artifacts this runbook asks for:
 
 - migration checksums and migration-1 identity/binding zero-seed checks;
 - exact UUID/CAIP-2 binding and audit row;
@@ -907,7 +906,7 @@ Retain the approved, redacted artifacts referenced by ADR 0005 and ADR 0006:
 - for testnet staging, the `202 pending_restart` response/config digest and
   idempotency/conflict/rollback/concurrency evidence;
 - provisioned `H/H+1` checkpoint snapshots for every network;
-- the exact ADR 0006 outbound environment manifest and policy JSON digest,
+- the exact outbound environment manifest and policy JSON digest,
   per-network gas/fee approvals, native/ERC-20 estimation and fee-mode fixtures,
   and ambiguous reconciliation evidence;
 - exact ingestion base `3*N+1` task evidence, four global outbound task

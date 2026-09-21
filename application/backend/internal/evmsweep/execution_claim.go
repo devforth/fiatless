@@ -24,7 +24,6 @@ type preparationCandidateLocator struct {
 type lockedExecutionItem struct {
 	ItemID          uuid.UUID `gorm:"column:item_id"`
 	SessionID       uuid.UUID `gorm:"column:session_id"`
-	ProjectID       uuid.UUID `gorm:"column:project_id"`
 	BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
 	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
@@ -145,7 +144,6 @@ type preparationExecutionRow struct {
 	ExecutionID        uuid.UUID  `gorm:"column:execution_id"`
 	ItemID             uuid.UUID  `gorm:"column:item_id"`
 	SessionID          uuid.UUID  `gorm:"column:session_id"`
-	ProjectID          uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID       uuid.UUID  `gorm:"column:chain_asset_id"`
 	FeeReservationID   uuid.UUID  `gorm:"column:fee_reservation_id"`
@@ -382,14 +380,14 @@ func lockPreparationItem(
 ) (lockedExecutionItem, error) {
 	var item lockedExecutionItem
 	result := tx.Raw(`
-		SELECT item.id AS item_id, item.session_id, item.project_id,
+		SELECT item.id AS item_id, item.session_id,
 		       item.blockchain_id, item.chain_asset_id, item.deposit_wallet_id,
 		       item.source_address, item.derivation_path, item.status
 		  FROM evm_sweep_items AS item
-		 WHERE item.id = ? AND item.session_id = ? AND item.project_id = ?
+		 WHERE item.id = ? AND item.session_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
 		 FOR UPDATE
-	`, itemID, session.SessionID, session.ProjectID,
+	`, itemID, session.SessionID,
 		session.BlockchainID, session.ChainAssetID).Scan(&item)
 	if result.Error != nil {
 		return lockedExecutionItem{}, fmt.Errorf("lock EVM sweep preparation item: %w", result.Error)
@@ -421,7 +419,7 @@ func lockPreparationExecutions(
 	var rows []preparationExecutionRow
 	result := tx.Raw(`
 		SELECT id AS execution_id, evm_sweep_item_id AS item_id, session_id,
-		       project_id, blockchain_id, chain_asset_id, fee_reservation_id,
+		       blockchain_id, chain_asset_id, fee_reservation_id,
 		       native_plan_id, erc20_plan_id, erc20_plan_leg_id,
 		       plan_generation, leg_ordinal, kind, source_address,
 		       destination_address, status, lease_owner, lease_acquired_at,
@@ -487,7 +485,6 @@ func lockPreparationPlan(
 	}
 	if result.RowsAffected != 1 ||
 		reservation.Status != EVMSweepFeeReservationStatusActive ||
-		reservation.ProjectID != item.ProjectID ||
 		reservation.BlockchainID != item.BlockchainID ||
 		reservation.EVMSweepItemID != item.ItemID ||
 		reservation.PlanGeneration <= 0 || reservation.TerminalAt != nil ||
@@ -757,17 +754,17 @@ func materializePreparationExecution(
 	}
 	result := tx.Exec(`
 		INSERT INTO evm_sweep_leg_executions (
-			id, evm_sweep_item_id, session_id, project_id, blockchain_id,
+			id, evm_sweep_item_id, session_id, blockchain_id,
 			chain_asset_id, fee_reservation_id, native_plan_id, erc20_plan_id,
 			erc20_plan_leg_id, plan_generation, leg_ordinal, kind,
 			source_address, destination_address, status, lease_fencing_token,
 			attempt_count, max_attempts, created_by, metadata
 		) VALUES (
-			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?,
 			'{"materializer":"evm_sweep_execution_store_v1"}'::jsonb
 		)
 		ON CONFLICT (id) DO NOTHING
-	`, executionID, item.ItemID, session.SessionID, item.ProjectID,
+	`, executionID, item.ItemID, session.SessionID,
 		item.BlockchainID, item.ChainAssetID, evidence.feeReservation.ID,
 		evidence.feeReservation.NativePlanID, evidence.feeReservation.ERC20PlanID,
 		evidence.legID(), evidence.planGeneration(), evidence.legOrdinal(),
@@ -780,7 +777,7 @@ func materializePreparationExecution(
 	var execution preparationExecutionRow
 	query := `
 		SELECT id AS execution_id, evm_sweep_item_id AS item_id, session_id,
-		       project_id, blockchain_id, chain_asset_id, fee_reservation_id,
+		       blockchain_id, chain_asset_id, fee_reservation_id,
 		       native_plan_id, erc20_plan_id, erc20_plan_leg_id,
 		       plan_generation, leg_ordinal, kind, source_address,
 		       destination_address, status, lease_owner, lease_acquired_at,
@@ -810,7 +807,6 @@ func samePreparationExecution(
 	return execution.ExecutionID != uuid.Nil &&
 		execution.ItemID == item.ItemID &&
 		execution.SessionID == session.SessionID &&
-		execution.ProjectID == item.ProjectID &&
 		execution.BlockchainID == item.BlockchainID &&
 		execution.ChainAssetID == item.ChainAssetID &&
 		execution.FeeReservationID == evidence.feeReservation.ID &&
@@ -920,7 +916,7 @@ func claimPreparationExecution(
 		   )
 		 RETURNING execution.id AS execution_id,
 		           execution.evm_sweep_item_id AS item_id,
-		           execution.session_id, execution.project_id,
+		           execution.session_id,
 		           execution.blockchain_id, execution.chain_asset_id,
 		           execution.fee_reservation_id, execution.native_plan_id,
 		           execution.erc20_plan_id, execution.erc20_plan_leg_id,
@@ -943,7 +939,6 @@ func claimPreparationExecution(
 		ExecutionID:    claimed.ExecutionID,
 		SessionID:      claimed.SessionID,
 		ItemID:         claimed.ItemID,
-		ProjectID:      claimed.ProjectID,
 		BlockchainID:   claimed.BlockchainID,
 		ChainAssetID:   claimed.ChainAssetID,
 		PlanGeneration: claimed.PlanGeneration,

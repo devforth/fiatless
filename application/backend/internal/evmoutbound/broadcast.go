@@ -177,7 +177,6 @@ func verifyDeferredInitialBroadcastReplay(
 			SELECT 1
 			  FROM outbound_reconciliation_cases
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND blockchain_id = ?
 			   AND withdrawal_id = ?
 			   AND signed_transaction_intent_id = ?
@@ -195,7 +194,7 @@ func verifyDeferredInitialBroadcastReplay(
 			   AND created_at = ? AND updated_at = ?
 		)
 	`, deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID),
-		state.IntentProjectID, state.IntentBlockchainID, prepared.WithdrawalID,
+		state.IntentBlockchainID, prepared.WithdrawalID,
 		prepared.SignedTransactionIntentID, prepared.BroadcastAttemptID,
 		*state.AttemptCompletedAt, delay.Microseconds(), canonicalSendDeferredCode,
 		*state.AttemptCompletedAt, broadcastAttemptDeferredSafeContext,
@@ -228,7 +227,6 @@ type broadcastTransitionState struct {
 	AttemptStartedAt        time.Time  `gorm:"column:attempt_started_at"`
 
 	IntentID           uuid.UUID `gorm:"column:intent_id"`
-	IntentProjectID    uuid.UUID `gorm:"column:intent_project_id"`
 	IntentBlockchainID uuid.UUID `gorm:"column:intent_blockchain_id"`
 	IntentAssetID      uuid.UUID `gorm:"column:intent_asset_id"`
 	IntentProtocol     string    `gorm:"column:intent_protocol"`
@@ -248,7 +246,6 @@ type broadcastTransitionState struct {
 	AllocationWorkerFence int64      `gorm:"column:allocation_worker_fence"`
 
 	WithdrawalID          uuid.UUID  `gorm:"column:withdrawal_id"`
-	WithdrawalProjectID   uuid.UUID  `gorm:"column:withdrawal_project_id"`
 	WithdrawalBlockchain  uuid.UUID  `gorm:"column:withdrawal_blockchain_id"`
 	WithdrawalAssetID     uuid.UUID  `gorm:"column:withdrawal_asset_id"`
 	WithdrawalStatus      string     `gorm:"column:withdrawal_status"`
@@ -292,7 +289,6 @@ func lockBroadcastTransition(
 		       attempt.reconciliation_case_id AS attempt_reconciliation_id,
 		       attempt.started_at AS attempt_started_at,
 		       intent.id AS intent_id,
-		       intent.project_id AS intent_project_id,
 		       intent.blockchain_id AS intent_blockchain_id,
 		       intent.chain_asset_id AS intent_asset_id,
 		       intent.protocol AS intent_protocol,
@@ -310,7 +306,6 @@ func lockBroadcastTransition(
 		       allocation.allocated_by AS allocation_owner,
 		       allocation.withdrawal_fencing_token AS allocation_worker_fence,
 		       withdrawal.id AS withdrawal_id,
-		       withdrawal.project_id AS withdrawal_project_id,
 		       withdrawal.blockchain_id AS withdrawal_blockchain_id,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -343,19 +338,16 @@ func lockBroadcastTransition(
 		   AND nonce_state.address = allocation.address
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		  JOIN withdrawal_reservations AS principal
 		    ON principal.withdrawal_id = withdrawal.id
-		   AND principal.project_id = withdrawal.project_id
 		   AND principal.blockchain_id = withdrawal.blockchain_id
 		   AND principal.purpose = 'principal'
 		   AND principal.id = ?
 		   AND principal.reservation_token = ?
 		  JOIN withdrawal_reservations AS fee
 		    ON fee.withdrawal_id = withdrawal.id
-		   AND fee.project_id = withdrawal.project_id
 		   AND fee.blockchain_id = withdrawal.blockchain_id
 		   AND fee.purpose = 'network_fee'
 		   AND fee.id = ?
@@ -410,7 +402,6 @@ func (state broadcastTransitionState) matchesPrepared(prepared PreparedSignedAtt
 		state.AttemptFence == state.PrincipalReservationFence &&
 		state.AttemptFence == state.FeeReservationFence &&
 		state.AllocationOwner == state.AttemptWorker &&
-		state.WithdrawalProjectID == state.IntentProjectID &&
 		state.WithdrawalBlockchain == state.IntentBlockchainID &&
 		state.WithdrawalAssetID == state.IntentAssetID
 }
@@ -492,12 +483,11 @@ func markWithdrawalBroadcast(
 		       lease_expires_at = NULL,
 		       updated_at = ?
 		 WHERE id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND status = 'signing'
 		   AND lease_fencing_token = ?
 	`, state.IntentTxHash, now, now, prepared.WithdrawalID,
-		state.IntentProjectID, state.IntentBlockchainID, state.AttemptFence)
+		state.IntentBlockchainID, state.AttemptFence)
 	return requireBroadcastTransitionRow(result, "mark EVM withdrawal broadcast")
 }
 
@@ -574,16 +564,16 @@ func appendDeferredBroadcastReconciliationCase(
 	caseID := deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID)
 	result := tx.Exec(`
 		INSERT INTO outbound_reconciliation_cases (
-			id, project_id, blockchain_id, withdrawal_id,
+			id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, broadcast_attempt_id,
 			generation, reason_code, status, attempt_count, max_attempts,
 			next_attempt_at, lease_fencing_token,
 			last_safe_error_code, last_error_at, safe_context,
 			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, 'canonical_admission_deferred',
+		) VALUES (?, ?, ?, ?, ?, 1, 'canonical_admission_deferred',
 		          'pending', 0, 20, CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'), 0,
 		          ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, state.IntentProjectID, state.IntentBlockchainID,
+	`, caseID, state.IntentBlockchainID,
 		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
 		prepared.BroadcastAttemptID, now, delay.Microseconds(), canonicalSendDeferredCode,
 		now, broadcastAttemptDeferredSafeContext, state.AttemptWorker, now, now)
@@ -619,12 +609,12 @@ func appendWithdrawalBroadcastEvent(
 	key := withdrawalBroadcastEventKey(prepared.WithdrawalID)
 	result := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
+		) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
 		          ?::jsonb, ?, ?, ?)
 	`, deterministicBroadcastUUID("event", prepared.BroadcastAttemptID),
-		state.IntentProjectID, key, prepared.WithdrawalID.String(),
+		key, prepared.WithdrawalID.String(),
 		string(payload), now, now, now)
 	if result.Error != nil {
 		return fmt.Errorf("append EVM withdrawal broadcast event: %w", result.Error)
@@ -649,15 +639,15 @@ func appendBroadcastReconciliationCase(
 	}
 	result := tx.Exec(`
 		INSERT INTO outbound_reconciliation_cases (
-			id, project_id, blockchain_id, withdrawal_id,
+			id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, broadcast_attempt_id,
 			generation, reason_code, status, attempt_count, max_attempts,
 			next_attempt_at, lease_fencing_token,
 			last_safe_error_code, last_error_at, safe_context,
 			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, 'ambiguous_broadcast', 'pending', 0, 20,
+		) VALUES (?, ?, ?, ?, ?, 1, 'ambiguous_broadcast', 'pending', 0, 20,
 		          ?, 0, ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, state.IntentProjectID, state.IntentBlockchainID,
+	`, caseID, state.IntentBlockchainID,
 		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
 		prepared.BroadcastAttemptID, now, safeErrorCode, now,
 		string(context), state.AttemptWorker, now, now)
@@ -698,7 +688,6 @@ func acceptedBroadcastReplay(
 			SELECT 1
 			  FROM outbox_events
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND deduplication_key = ?
 			   AND event_type = 'withdrawal.broadcast'
 			   AND aggregate_type = 'withdrawal'
@@ -710,7 +699,7 @@ func acceptedBroadcastReplay(
 			   AND created_at = ?
 		)
 	`, deterministicBroadcastUUID("event", prepared.BroadcastAttemptID),
-		state.IntentProjectID, withdrawalBroadcastEventKey(prepared.WithdrawalID),
+		withdrawalBroadcastEventKey(prepared.WithdrawalID),
 		prepared.WithdrawalID.String(), string(payload), *state.WithdrawalBroadcastAt,
 		*state.WithdrawalBroadcastAt, *state.WithdrawalBroadcastAt).Scan(&exact)
 	if query.Error != nil {
@@ -750,7 +739,6 @@ func ambiguousBroadcastReplay(
 			SELECT 1
 			  FROM outbound_reconciliation_cases
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND blockchain_id = ?
 			   AND withdrawal_id = ?
 			   AND signed_transaction_intent_id = ?
@@ -767,7 +755,7 @@ func ambiguousBroadcastReplay(
 			   AND created_by = ?
 			   AND created_at = ?
 		)
-	`, caseID, state.IntentProjectID, state.IntentBlockchainID,
+	`, caseID, state.IntentBlockchainID,
 		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
 		prepared.BroadcastAttemptID, safeErrorCode, *state.AttemptCompletedAt,
 		*state.AttemptCompletedAt, string(context), state.AttemptWorker,

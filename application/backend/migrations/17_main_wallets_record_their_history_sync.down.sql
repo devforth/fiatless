@@ -64,17 +64,8 @@ BEGIN
            AND c.relname <> 'schema_migrations'
          ORDER BY c.relname
     LOOP
-        IF relation = 'projects' THEN
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I'
-                '  WHERE id <> %L'
-                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %L)',
-                relation, '00000000-0000-0000-0000-000000000001',
-                'migration:8_functions_triggers_views_constraints_grants') INTO occupied;
-        ELSE
-            EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
-              INTO occupied;
-        END IF;
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
+          INTO occupied;
         IF occupied THEN
             witness := relation;
             EXIT;
@@ -177,7 +168,6 @@ BEGIN
         SELECT 1
         FROM deposit_wallets deposit
         WHERE deposit.id = NEW.deposit_wallet_id
-          AND deposit.project_id = NEW.project_id
           AND deposit.blockchain_id = NEW.blockchain_id
           AND deposit.wallet_id = NEW.wallet_id
           AND deposit.status = 'active'
@@ -199,7 +189,6 @@ ALTER TABLE public.history_backfill_jobs
     DROP CONSTRAINT ck_history_backfill_jobs_protocol,
     ADD CONSTRAINT ck_history_backfill_jobs_protocol CHECK ((((job_protocol = 0) AND (deposit_wallet_id IS NULL)) OR ((job_protocol = 1) AND (deposit_wallet_id IS NOT NULL) AND (frozen_upper_boundary IS NOT NULL) AND (boundary_captured_at IS NOT NULL))));
 
-ALTER TABLE public.history_backfill_jobs ALTER COLUMN project_id SET NOT NULL;
 
 -- WHAT THIS ROLLBACK CANNOT PUT BACK. A dropped column takes its values with
 -- it: which main wallets were walked, when each completed, and why any failed

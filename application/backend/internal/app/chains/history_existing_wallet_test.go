@@ -790,7 +790,7 @@ func seedActiveDepositWallet(
 	}
 	attachedWalletID, actualType, actualAddress := walletID, addressType, address
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: admissionProjectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID: "history-" + walletID.String(), RequestedAddressType: addressType,
 		ActualAddressType: &actualType, Address: &actualAddress, WalletID: &attachedWalletID,
 		Status:            models.DepositWalletStatusActive,

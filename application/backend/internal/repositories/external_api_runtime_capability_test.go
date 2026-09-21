@@ -42,7 +42,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 
 	listed, err := store.ListAssets(
 		context.Background(),
-		defaultExternalProjectID,
 		repositories.AssetListQuery{Limit: 100},
 	)
 	if err != nil {
@@ -73,7 +72,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		before := commandArtifactCounts(t, db)
 		_, err := store.CreateQueuedDepositWallet(
 			context.Background(),
-			defaultExternalProjectID,
 			externalClaim("runtime-rejected-wallet-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateDepositWalletParams{
 				NetworkID: fixture.NetworkID, ExternalID: "runtime-rejected-" + string(standard),
@@ -88,7 +86,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		before = commandArtifactCounts(t, db)
 		_, err = store.CreateQueuedWithdrawal(
 			context.Background(),
-			defaultExternalProjectID,
 			externalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
@@ -106,7 +103,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 	before := commandArtifactCounts(t, db)
 	_, err = store.CreateQueuedDepositWallet(
 		context.Background(),
-		defaultExternalProjectID,
 		externalClaim("runtime-empty-assets-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "empty-assets",
@@ -142,7 +138,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "runtime-capability-test",
 	}
 	wallet, err := enabled.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, walletClaim, walletParams,
+		context.Background(), walletClaim, walletParams,
 	)
 	if err != nil {
 		t.Fatalf("create wallet before runtime disable: %v", err)
@@ -156,7 +152,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		RequestedBy: "runtime-capability-test",
 	}
 	withdrawal, err := enabled.CreateQueuedWithdrawal(
-		context.Background(), defaultExternalProjectID, withdrawalClaim, withdrawalParams,
+		context.Background(), withdrawalClaim, withdrawalParams,
 	)
 	if err != nil {
 		t.Fatalf("create withdrawal before runtime disable: %v", err)
@@ -173,13 +169,13 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		t.Fatal(err)
 	}
 	walletReplay, err := disabled.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID, walletClaim, walletParams,
+		context.Background(), walletClaim, walletParams,
 	)
 	if err != nil || !walletReplay.Replayed || walletReplay.ResourceID != wallet.ResourceID {
 		t.Fatalf("wallet replay after runtime disable = %#v, %v", walletReplay, err)
 	}
 	withdrawalReplay, err := disabled.CreateQueuedWithdrawal(
-		context.Background(), defaultExternalProjectID, withdrawalClaim, withdrawalParams,
+		context.Background(), withdrawalClaim, withdrawalParams,
 	)
 	if err != nil || !withdrawalReplay.Replayed || withdrawalReplay.ResourceID != withdrawal.ResourceID {
 		t.Fatalf("withdrawal replay after runtime disable = %#v, %v", withdrawalReplay, err)
@@ -237,7 +233,7 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 
 	before := commandArtifactCounts(t, db)
 	_, err = store.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("stale-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "stale-revision",
@@ -247,7 +243,7 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 		t.Fatalf("deposit at a superseded revision = %v, want ErrAssetUnavailable", err)
 	}
 	_, err = store.CreateQueuedWithdrawal(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("stale-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			AssetID: fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -276,7 +272,7 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 		t.Fatalf("construct the restarted external API store: %v", err)
 	}
 	if _, err := pinned.CreateQueuedDepositWallet(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		externalClaim("current-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "current-revision",
@@ -475,7 +471,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	}
 
 	listed, err := store.ListAssets(
-		context.Background(), defaultExternalProjectID,
+		context.Background(),
 		repositories.AssetListQuery{Limit: 100},
 	)
 	if err != nil {

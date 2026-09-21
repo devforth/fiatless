@@ -23,7 +23,6 @@ var (
 // chain policy, the allowlist revision, treasury, and cutoff are resolved and
 // pinned by PostgreSQL inside Store.QueueSession.
 type QueueSessionRequest struct {
-	ProjectID    uuid.UUID
 	BlockchainID uuid.UUID
 	ChainAssetID uuid.UUID
 	RequestToken uuid.UUID
@@ -33,7 +32,6 @@ type QueueSessionRequest struct {
 // PlanningLease is the database-fenced ownership token for one planning pass.
 type PlanningLease struct {
 	SessionID         uuid.UUID
-	ProjectID         uuid.UUID
 	BlockchainID      uuid.UUID
 	ChainAssetID      uuid.UUID
 	AllowlistRevision int64

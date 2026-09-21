@@ -943,7 +943,7 @@ func (w *Writer) ensureEvent(
 	}
 
 	result := eventWriteResult{}
-	projects := make(map[uuid.UUID]struct{})
+	owned := false
 	if create.RowsAffected == 1 {
 		result.EventsCreated = 1
 		for _, effect := range incoming.Effects {
@@ -954,7 +954,11 @@ func (w *Writer) ensureEvent(
 			var walletID *uuid.UUID
 			if ownership != nil {
 				walletID = &ownership.WalletID
-				projects[ownership.ProjectID] = struct{}{}
+				// An owned effect is what makes the transaction visible in the
+				// ledger. Missing this on the fresh path leaves a first-seen
+				// deposit with no visibility row and its credit unposted --
+				// silently, because nothing downstream asks again.
+				owned = true
 			}
 			effectRecord := models.ChainEffect{
 				ID: uuid.New(), BlockchainID: batch.BlockchainID, EventID: record.ID,
@@ -997,14 +1001,14 @@ func (w *Writer) ensureEvent(
 		if err := w.reconcileEventInclusion(tx, batch, &record, incomingTransaction, incoming, now); err != nil {
 			return eventWriteResult{}, nil, err
 		}
-		walletCount, replayProjects, ownershipErr := w.reconcileWalletOwnership(ctx, tx, batch, &record, incoming)
+		walletCount, replayOwned, ownershipErr := w.reconcileWalletOwnership(ctx, tx, batch, &record, incoming)
 		if ownershipErr != nil {
 			return eventWriteResult{}, nil, ownershipErr
 		}
 		result.WalletEffects = walletCount
-		projects = replayProjects
+		owned = replayOwned
 	}
-	linksCreated, err := ensureProjectVisibility(tx, batch.BlockchainID, chainTransaction.ID, projects, now)
+	linksCreated, err := ensureProjectVisibility(tx, batch.BlockchainID, chainTransaction.ID, owned, now)
 	if err != nil {
 		return eventWriteResult{}, nil, err
 	}
@@ -1064,12 +1068,11 @@ func (w *Writer) reconcileEventInclusion(
 type ownershipRow struct {
 	WalletID        uuid.UUID
 	DepositWalletID uuid.UUID
-	ProjectID       uuid.UUID
 }
 
 func (w *Writer) resolveWallet(ctx context.Context, tx *gorm.DB, batch preparedBatch, effect Effect) (*ownershipRow, error) {
 	query := tx.WithContext(ctx).Table("wallets AS wallet").
-		Select("wallet.id AS wallet_id, deposit.id AS deposit_wallet_id, deposit.project_id").
+		Select("wallet.id AS wallet_id, deposit.id AS deposit_wallet_id").
 		Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
 		Joins("JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id AND deposit.blockchain_id = metadata.blockchain_id").
 		Joins("JOIN deposit_wallet_requested_assets AS requested ON requested.deposit_wallet_id = deposit.id AND requested.blockchain_id = deposit.blockchain_id").
@@ -1090,7 +1093,7 @@ func (w *Writer) resolveWallet(ctx context.Context, tx *gorm.DB, batch preparedB
 	}
 	first := rows[0]
 	for _, row := range rows[1:] {
-		if row.WalletID != first.WalletID || row.ProjectID != first.ProjectID || row.DepositWalletID != first.DepositWalletID {
+		if row.WalletID != first.WalletID || row.DepositWalletID != first.DepositWalletID {
 			return nil, fmt.Errorf("%w: network=%s asset=%s address=%q", ErrAmbiguousOwnership, batch.BlockchainID, effect.ChainAssetID, effect.Address)
 		}
 	}
@@ -1103,74 +1106,71 @@ func (w *Writer) reconcileWalletOwnership(
 	batch preparedBatch,
 	event *models.ChainEvent,
 	incoming *Event,
-) (int, map[uuid.UUID]struct{}, error) {
+) (int, bool, error) {
 	var stored []models.ChainEffect
 	if err := tx.Where("event_id = ?", event.ID).Order("effect_index, effect_key").Find(&stored).Error; err != nil {
-		return 0, nil, fmt.Errorf("load event effects for ownership: %w", err)
+		return 0, false, fmt.Errorf("load event effects for ownership: %w", err)
 	}
 	if len(stored) != len(incoming.Effects) {
-		return 0, nil, errors.New("canonical effect count changed after content comparison")
+		return 0, false, errors.New("canonical effect count changed after content comparison")
 	}
 	walletCount := 0
-	projects := make(map[uuid.UUID]struct{})
+	owned := false
 	for index, effect := range incoming.Effects {
 		ownership, err := w.resolveWallet(ctx, tx, batch, effect)
 		if err != nil {
-			return 0, nil, err
+			return 0, false, err
 		}
 		if ownership == nil {
 			if stored[index].WalletID != nil {
-				return 0, nil, fmt.Errorf("controlled wallet attribution disappeared for event %q effect %q", incoming.EventKey, effect.EffectKey)
+				return 0, false, fmt.Errorf("controlled wallet attribution disappeared for event %q effect %q", incoming.EventKey, effect.EffectKey)
 			}
 			continue
 		}
 		walletID := &ownership.WalletID
-		projects[ownership.ProjectID] = struct{}{}
+		owned = true
 		walletCount++
 		if stored[index].WalletID == nil {
 			if err := tx.Model(&models.ChainEffect{}).Where("id = ? AND wallet_id IS NULL", stored[index].ID).
 				Update("wallet_id", *walletID).Error; err != nil {
-				return 0, nil, fmt.Errorf("attach controlled wallet to event %q effect %q: %w", incoming.EventKey, effect.EffectKey, err)
+				return 0, false, fmt.Errorf("attach controlled wallet to event %q effect %q: %w", incoming.EventKey, effect.EffectKey, err)
 			}
 			continue
 		}
 		if *stored[index].WalletID != *walletID {
-			return 0, nil, fmt.Errorf("controlled wallet attribution changed for event %q effect %q", incoming.EventKey, effect.EffectKey)
+			return 0, false, fmt.Errorf("controlled wallet attribution changed for event %q effect %q", incoming.EventKey, effect.EffectKey)
 		}
 	}
-	return walletCount, projects, nil
+	return walletCount, owned, nil
 }
 
+// ensureProjectVisibility materialises the transaction into the ledger's view
+// when any deposit wallet owned an effect in it. It used to write one row per
+// owning project; with a single ledger it writes at most one, and `owned` is
+// what the set of owners collapsed to.
 func ensureProjectVisibility(
 	tx *gorm.DB,
 	blockchainID, chainTransactionID uuid.UUID,
-	projects map[uuid.UUID]struct{},
+	owned bool,
 	createdAt time.Time,
 ) (int, error) {
-	projectIDs := make([]uuid.UUID, 0, len(projects))
-	for projectID := range projects {
-		projectIDs = append(projectIDs, projectID)
+	if !owned {
+		return 0, nil
 	}
-	sort.Slice(projectIDs, func(left, right int) bool { return projectIDs[left].String() < projectIDs[right].String() })
-	created := 0
-	for _, projectID := range projectIDs {
-		record := models.ProjectChainTransactionRole{
-			ProjectID: projectID, ChainTransactionID: chainTransactionID,
-			BlockchainID: blockchainID, Role: models.ProjectTransactionSourceDeposit,
-			CreatedAt: createdAt,
-		}
-		result := tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{
-				{Name: "project_id"}, {Name: "chain_transaction_id"}, {Name: "role"},
-			},
-			DoNothing: true,
-		}).Omit(clause.Associations).Create(&record)
-		if result.Error != nil {
-			return 0, fmt.Errorf("attach project %s transaction visibility: %w", projectID, result.Error)
-		}
-		created += int(result.RowsAffected)
+	record := models.ProjectChainTransactionRole{
+		ChainTransactionID: chainTransactionID,
+		BlockchainID:       blockchainID,
+		Role:               models.ProjectTransactionSourceDeposit,
+		CreatedAt:          createdAt,
 	}
-	return created, nil
+	result := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "chain_transaction_id"}, {Name: "role"}},
+		DoNothing: true,
+	}).Omit(clause.Associations).Create(&record)
+	if result.Error != nil {
+		return 0, fmt.Errorf("attach transaction visibility: %w", result.Error)
+	}
+	return int(result.RowsAffected), nil
 }
 
 func insertObservation(

@@ -22,7 +22,7 @@ services:
       TRON_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"10","retain_amount":"0"},{"asset_key":"tron:trc20:TDzBZRCi3zVho5wsEmYVRBu5GDijUtYS4U","minimum_sweep_amount":"1","retain_amount":"0"}]'
       # withdrawals:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
-      API_AUTH_KEYS_JSON: '[{"id":"adminforth","project_id":"00000000-0000-0000-0000-000000000001","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
+      API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
       # Ethereum Sepolia acceptance (2026-09-15): same mnemonic as Tron, the
       # public Sepolia RPC, Etherscan V2 for the history lane (the EVM runtime
       # refuses to compose without a key: history must never silently no-op),
@@ -50,6 +50,86 @@ services:
       XRPL_SWEEP_ENABLED: "true"
       XRPL_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"5","retain_amount":"0"}]'
       XRPL_HISTORY_FLOOR_LEDGER: "20780000"
+      # Solana devnet acceptance (resumed 2026-09-17): same mnemonic as Tron by
+      # reference. The devnet blockchain row and its treasury already exist from
+      # the 2026-09-15 run — treasury (index 0)
+      # DkLnxtzx2PFM5Jw6h1L76N8ZxMgtgNNojMFxctRRM7NC, which still held
+      # 0.498995 SOL on 09-17 — and its checkpoint has never advanced: the chain
+      # froze at its first slot on the transaction-version defect, since fixed.
+      #
+      # OFF BY DEFAULT, and the switch is deliberately separate from the URL.
+      # An EMPTY SOLANA_NODE_URL does not disable anything: chains/solana.go:457
+      # falls back to a hardcoded public endpoint, so the lane composes on the
+      # mnemonic alone and then fails forever against a node that cannot serve
+      # it. Measured on 09-17 with the URL unset: every head read answered 429
+      # ("Too many requests for a specific RPC call") about once a second, and
+      # the live task never advanced past its first slot. Gating the three
+      # enable flags on one explicit switch is what keeps that from being the
+      # default state of the stack.
+      #
+      # To run it, put SOLANA_NODE_URL in application/deploy/local/.env.
+      #
+      # CHECK THE NODE FIRST — the requirements are executable:
+      #   scripts/nodes/verify-solana-node.sh <url> devnet
+      # It names which requirement a node fails instead of letting the backend
+      # discover it as a restart loop, and it tells a node that LACKS a
+      # capability apart from one that was merely busy.
+      #
+      # WHY A KEY ON DEVNET. Measured 2026-09-17: devnet produces 6.1 blocks/s
+      # while the public api.devnet.solana.com allows 40 calls per 10 s PER
+      # METHOD per IP, so the scanner cannot keep up with the head on it at all
+      # and the lag grows without bound. No keyless devnet alternative exists —
+      # drpc, ankr and onfinality all require a key for devnet and publicnode
+      # has no devnet. Mainnet produces ~2.5 slots/s, so this is a devnet
+      # problem specifically; devnet is the faster network.
+      #
+      # NOTHING HERE IS TUNED TO A PROVIDER. SOLANA_RPS is the client's own
+      # ceiling, not a provider's quota, and no requirement in
+      # scripts/nodes/verify-solana-node.sh is expressed in one vendor's
+      # credits, compute units or plan names.
+      #
+      # A keyed URL carries its key in the query or the path, and that is safe
+      # here: pkg/blockchains/solana/client redacts every URL in every error down
+      # to scheme+host before it reaches a log or task_health.last_error, tested
+      # against a path key, an api-key query and a basic-auth password. That
+      # redaction did not exist on 2026-09-15 and was the reason a key could not
+      # be accepted then.
+      # THE ENDPOINT IS THE SWITCH. Set SOLANA_NODE_URL and Solana runs; leave
+      # it out of .env and Solana is absent. One variable, and the coupling is
+      # the true one — a chain with no endpoint has nothing to scan.
+      #
+      # Two failed attempts are worth recording, because both took the WHOLE
+      # backend down rather than just Solana:
+      #
+      #   - gating SOLANA_CANONICAL_ENABLED: a chain composes on its mnemonic,
+      #     and a composed Solana with canonical ingestion off is refused
+      #     outright ("canonical ingestion is the only ingestion path, so
+      #     without it this chain records nothing while appearing healthy").
+      #     The "off" switch was itself fatal.
+      #   - a separate SOLANA_ENABLED=false: compose's `${VAR:+…}` tests
+      #     SET-AND-NON-EMPTY, not truthiness, so the string "false" turned the
+      #     chain ON.
+      SOLANA_WALLET_MNEMONIC: ${SOLANA_NODE_URL:+${SOLANA_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}}
+      SOLANA_NODE_URL: ${SOLANA_NODE_URL:-}
+      SOLANA_CANONICAL_ENABLED: "true"
+      SOLANA_OUTBOUND_ENABLED: "true"
+      SOLANA_SWEEP_ENABLED: "true"
+      # Measured, not guessed. 8 was chosen for a stingy free tier and was too
+      # LOW: the limiter has burst 1, so every call waits 1/RPS, and a scan
+      # cycle makes many (head read, the getBlocks proof, then a getBlock per
+      # slot). At 8/s the cycle ran out of its own deadline before it ran out of
+      # allowance — "rate: Wait(n=1) would exceed context deadline", which is
+      # our limiter refusing, not the provider.
+      #
+      # devnet produces 6.1 blocks/s, so anything at or under ~10 cannot even
+      # keep up with the head, let alone catch up after a gap.
+      SOLANA_RPS: ${SOLANA_RPS:-40}
+      SOLANA_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"0.01","retain_amount":"0"}]'
+      # The range the node must prove it searched. getFirstAvailableBlock read
+      # 116,113,408 on both 2026-09-15 and 2026-09-17; the finalized head was
+      # 499,864,327 on the second. The walk is by address signatures, not by
+      # block, so the width of that span costs nothing.
+      SOLANA_HISTORY_FLOOR_SLOT: "116113408"
       # Bitcoin signet acceptance (2026-09-15): the bitcoind service below for
       # blocks, and a public Esplora for the address index Core does not keep.
       # Same mnemonic as Tron by reference.
@@ -69,7 +149,7 @@ services:
       # the script types require. Note p2wpkh is the config spelling; `bech32`
       # is only the public API's outward name for it and fails at startup here.
       BITCOIN_WALLET_MNEMONIC: ${BITCOIN_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
-      BITCOIN_WALLET_ADDRESS_TYPE: "p2tr"
+      BITCOIN_WALLET_ADDRESS_TYPE: "p2pkh"
       BITCOIN_NODE_URL: "http://bitcoind:38332"
       BITCOIN_NODE_USER: ${BITCOIN_NODE_USER:-fiatless}
       BITCOIN_NODE_PASSWORD: ${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local}

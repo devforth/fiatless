@@ -76,7 +76,6 @@ func validWebhookDeliveryStatus(value string) bool {
 // "never dispatched" versus "dispatched and refused twelve times".
 func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 	ctx context.Context,
-	projectID uuid.UUID,
 	query WebhookDeliveryListQuery,
 ) ([]WebhookDeliveryRecord, error) {
 	if s == nil || s.db == nil {
@@ -88,14 +87,10 @@ func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 	if query.Status != "" && !validWebhookDeliveryStatus(query.Status) {
 		return nil, fmt.Errorf("%w: invalid delivery status", ErrExternalAPIInvalid)
 	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
 	statement := s.db.WithContext(ctx).
 		Table("webhook_deliveries AS delivery").
 		Select(webhookDeliveryColumns).
 		Joins("JOIN outbox_events AS event ON event.id = delivery.outbox_event_id").
-		Where("delivery.project_id = ?", projectID).
 		Order("delivery.created_at DESC, delivery.id DESC").
 		Limit(query.Limit)
 	if query.EndpointID != nil {
@@ -122,7 +117,6 @@ func (s *SQLExternalAPIStore) ListWebhookDeliveries(
 // call created it. A delivery, or a chain, that already succeeded is refused.
 func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 	ctx context.Context,
-	projectID uuid.UUID,
 	deliveryID uuid.UUID,
 	requestedBy string,
 ) (WebhookDeliveryRecord, bool, error) {
@@ -144,9 +138,6 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 		created bool
 	)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
 		var source struct {
 			ID               uuid.UUID `gorm:"column:id"`
 			EventID          uuid.UUID `gorm:"column:event_id"`
@@ -164,9 +155,9 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 			  FROM webhook_deliveries AS delivery
 			  JOIN webhook_endpoints AS endpoint
 			    ON endpoint.id = delivery.webhook_endpoint_id
-			 WHERE delivery.id = ? AND delivery.project_id = ?
+			 WHERE delivery.id = ?
 			 FOR UPDATE OF delivery
-		`, deliveryID, projectID).Scan(&source)
+		`, deliveryID).Scan(&source)
 		if loaded.Error != nil {
 			return fmt.Errorf("load webhook delivery to replay: %w", loaded.Error)
 		}
@@ -189,18 +180,18 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 
 		inserted := tx.Exec(`
 			INSERT INTO webhook_deliveries (
-				id, outbox_event_id, webhook_endpoint_id, project_id,
+				id, outbox_event_id, webhook_endpoint_id,
 				status, attempt_count, max_attempts, next_attempt_at,
 				replay_generation, replayed_from_delivery_id, replay_requested_by,
 				created_at, updated_at
 			)
-			SELECT gen_random_uuid(), ?, ?, ?, 'pending', 0, ?, db_time.now,
+			SELECT gen_random_uuid(), ?, ?, 'pending', 0, ?, db_time.now,
 			       ?, ?, ?, db_time.now, db_time.now
 			  FROM (SELECT clock_timestamp() AS now) AS db_time
 			ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
 			DO NOTHING
 		`,
-			source.EventID, source.EndpointID, projectID, source.MaxAttempts,
+			source.EventID, source.EndpointID, source.MaxAttempts,
 			source.ReplayGeneration+1, source.ID, requestedBy,
 		)
 		if inserted.Error != nil {

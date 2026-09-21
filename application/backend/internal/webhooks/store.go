@@ -39,6 +39,9 @@ func NewStore(db *gorm.DB) (*Store, error) {
 // marks each event published in the same transaction; published means "every
 // active endpoint has a delivery row", never "the network was reached". An
 // event for a project with no active endpoint is still published.
+// mainWalletAggregate names the treasury's own history events.
+const mainWalletAggregate = "main_wallet"
+
 func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 	if s == nil || s.db == nil || ctx == nil || limit <= 0 || limit > 1000 {
 		return 0, ErrInvalidDelivery
@@ -46,11 +49,11 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 	published := 0
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var events []struct {
-			ID        uuid.UUID  `gorm:"column:id"`
-			ProjectID *uuid.UUID `gorm:"column:project_id"`
+			ID            uuid.UUID `gorm:"column:id"`
+			AggregateType string    `gorm:"column:aggregate_type"`
 		}
 		if err := tx.Raw(`
-			SELECT id, project_id
+			SELECT id, aggregate_type
 			  FROM outbox_events
 			 WHERE published_at IS NULL
 			   AND available_at <= clock_timestamp()
@@ -61,25 +64,29 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			return fmt.Errorf("load unpublished outbox events: %w", err)
 		}
 		for _, event := range events {
-			if event.ProjectID != nil {
+			// The treasury's own events are not a merchant's to receive. This
+			// used to fall out of the project column -- a main-wallet event
+			// carried none, and the fan-out below joined on it -- so with that
+			// column gone the aggregate type has to say so explicitly, or
+			// every integrator starts getting the treasury's movements.
+			if event.AggregateType != mainWalletAggregate {
 				if err := tx.Exec(`
 					INSERT INTO webhook_deliveries (
-						id, outbox_event_id, webhook_endpoint_id, project_id,
+						id, outbox_event_id, webhook_endpoint_id,
 						status, attempt_count, next_attempt_at,
 						replay_generation, created_at, updated_at
 					)
-					SELECT gen_random_uuid(), ?, endpoint.id, endpoint.project_id,
+					SELECT gen_random_uuid(), ?, endpoint.id,
 					       'pending', 0, db_time.now, 0, db_time.now, db_time.now
 					  FROM webhook_endpoints AS endpoint
 					 CROSS JOIN (SELECT clock_timestamp() AS now) AS db_time
-					 WHERE endpoint.project_id = ?
-					   AND endpoint.status = 'active'
+					 WHERE endpoint.status = 'active'
 					-- Fan-out always writes generation 0, so this stays the same
 					-- deduplication it was before manual replay existed
 					-- (migration 78 widened the identity).
 					ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
 					DO NOTHING
-				`, event.ID, *event.ProjectID).Error; err != nil {
+				`, event.ID).Error; err != nil {
 					return fmt.Errorf("fan out webhook deliveries: %w", err)
 				}
 			}
@@ -106,7 +113,6 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 type Claim struct {
 	DeliveryID    uuid.UUID
 	EndpointID    uuid.UUID
-	ProjectID     uuid.UUID
 	URL           string
 	SecretVersion int
 	FencingToken  int64
@@ -197,7 +203,7 @@ func (s *Store) ClaimNext(
 
 		loaded := tx.Raw(`
 			SELECT delivery.id AS delivery_id, delivery.webhook_endpoint_id AS endpoint_id,
-			       delivery.project_id, endpoint.url, endpoint.secret_version,
+			       endpoint.url, endpoint.secret_version,
 			       delivery.lease_fencing_token AS fencing_token,
 			       delivery.attempt_count, delivery.max_attempts,
 			       event.id AS event_id, event.event_type, event.aggregate_type,

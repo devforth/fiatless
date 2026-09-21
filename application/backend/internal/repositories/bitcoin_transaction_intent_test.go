@@ -40,14 +40,14 @@ func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error
 	digest[0] = intent.seed
 	if err := f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, serializer, signer_key_reference,
 			signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'bitcoin', '{}'::jsonb, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, 'bitcoin', '{}'::jsonb, ?, ?, ?,
 			'bitcoin-raw-v1', ?, 'local-signer-v1', ?, now())
-	`, intentID, intent.withdrawalID, outboundDefaultProjectID, f.blockchainID,
+	`, intentID, intent.withdrawalID, f.blockchainID,
 		assetID, intent.generation, intent.fence, intent.txid,
 		[]byte{intent.seed, 0x01, 0x02}, digest,
 		"local-chain-signer-binding-v1:"+f.blockchainID.String(),
@@ -61,12 +61,12 @@ func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error
 	}
 	return f.db.Exec(`
 		INSERT INTO bitcoin_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			reservation_id, txid, input_count, input_total_sat, recipient_sat,
 			change_sat, fee_sat, recipient_script, change_script,
 			fee_rate_sat_per_vbyte, estimated_vsize
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, ?, 10, ?)
-	`, intentID, intent.withdrawalID, outboundDefaultProjectID, f.blockchainID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, ?, 10, ?)
+	`, intentID, intent.withdrawalID, f.blockchainID,
 		intent.reservationID, intent.txid, intent.inputCount, intent.inputTotalSat,
 		intent.recipientSat, intent.changeSat, intent.feeSat, changeScript,
 		intent.vsize).Error

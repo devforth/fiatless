@@ -354,7 +354,7 @@ func newOutboundLeaseGuardSignedIntent(
 	digest := sha256.Sum256(signedBytes)
 	return SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
-		ProjectID: withdrawal.ProjectID, BlockchainID: withdrawal.BlockchainID,
+		BlockchainID: withdrawal.BlockchainID,
 		ChainAssetID: withdrawal.ChainAssetID, SigningGeneration: 1,
 		WithdrawalFencingToken: fence, Protocol: OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON([]byte(fmt.Sprintf(

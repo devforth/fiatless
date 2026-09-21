@@ -335,13 +335,12 @@ func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uu
 	result := tx.Raw(`
 		SELECT id, chain_asset_id
 		  FROM project_asset_accounts
-		 WHERE project_id = ?
-		   AND blockchain_id = ?
+		 WHERE blockchain_id = ?
 		   AND chain_asset_id IN (?, ?)
 		   AND status = 'active'
 		 ORDER BY chain_asset_id, id
 		 FOR UPDATE
-	`, execution.ProjectID, execution.BlockchainID,
+	`, execution.BlockchainID,
 		execution.ChainAssetID, execution.NativeChainAssetID).Scan(&rows)
 	if result.Error != nil {
 		return nil, fmt.Errorf("lock EVM preparation asset accounts: %w", result.Error)
@@ -364,9 +363,6 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 	result := tx.Raw(`
 		SELECT withdrawal.id AS withdrawal_id
 		  FROM withdrawals AS withdrawal
-		  JOIN projects AS project
-		    ON project.id = withdrawal.project_id
-		   AND project.status = 'active'
 		  JOIN blockchains AS blockchain
 		    ON blockchain.id = withdrawal.blockchain_id
 		  JOIN chains AS configured_chain
@@ -392,7 +388,6 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND native_state.withdraw_enabled
 		   AND native_state.allowlist_revision = withdrawal.allowlist_revision
 		 WHERE withdrawal.id = ?
-		   AND withdrawal.project_id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.chain_asset_id = ?
 		   AND withdrawal.status = 'signing'
@@ -400,8 +395,8 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > clock_timestamp()
 		   AND withdrawal.allowlist_revision = ?
-		 FOR SHARE OF project, configured_chain, asset_state, native_state
-	`, execution.Lease.WithdrawalID, execution.ProjectID, execution.BlockchainID,
+		 FOR SHARE OF configured_chain, asset_state, native_state
+	`, execution.Lease.WithdrawalID, execution.BlockchainID,
 		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken,
 		checkpoint.Revision).Scan(&row)
 	if result.Error != nil {
@@ -439,12 +434,12 @@ func insertPreparationReservation(
 ) error {
 	result := tx.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, project_id,
+			id, withdrawal_id, project_asset_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
 			amount, raw_amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, accountID, execution.ProjectID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
+	`, id, execution.Lease.WithdrawalID, accountID,
 		execution.BlockchainID, mapReservationAsset(execution, purpose), purpose,
 		execution.Lease.AttemptCount, amount.String(), amount.String(),
 		execution.Lease.FencingToken, token, execution.Lease.Owner)
@@ -591,14 +586,14 @@ func insertPreparationSignedIntent(
 	digest := signed.SHA256()
 	result := tx.Exec(`
 		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, project_id, blockchain_id, chain_asset_id,
+			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, evm_nonce_allocation_id, tx_hash,
 			signed_transaction_bytes, signed_transaction_sha256,
 			serializer, signer_key_reference, signer_key_version,
 			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'evm', ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, execution.ProjectID,
+		) VALUES (?, ?, ?, ?, ?, ?, 'evm', ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, id, execution.Lease.WithdrawalID,
 		execution.BlockchainID, execution.ChainAssetID, execution.Lease.AttemptCount,
 		execution.Lease.FencingToken, string(identity), allocationID,
 		signed.TxHash(), signed.WireBytes(), digest[:], evmV1Serializer,

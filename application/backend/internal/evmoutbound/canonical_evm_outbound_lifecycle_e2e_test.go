@@ -107,11 +107,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		t.Fatalf("construct outbound lifecycle API store: %v", err)
 	}
 	router := routes.NewRouter()
-	publicapi.NewHandler(externalStore, config.APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     15 * time.Minute,
-	}, config.WebhookConfig{}).Register(router)
+	publicapi.NewHandler(externalStore, config.WebhookConfig{}).Register(router)
 	principal := outboundLifecyclePrincipal(t)
 	body := fmt.Sprintf(
 		`{"source":"treasury","asset_id":%q,"amount":"1","destination":{"address":%q},"fee_policy":"normal"}`,
@@ -343,7 +339,7 @@ func seedOutboundLifecycleBalanceWallet(t *testing.T, fixture preparationFixture
 	now := databaseTime(t, fixture.db)
 	walletID := uuid.New()
 	createModel(t, fixture.db, &models.DepositWallet{
-		ID: walletID, ProjectID: testProjectID, BlockchainID: fixture.blockchainID,
+		ID: walletID, BlockchainID: fixture.blockchainID,
 		ExternalID: "outbound-lifecycle-balance", RequestedAddressType: "evm_hex",
 		Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		MaxAttempts: 10, NextAttemptAt: &now, RequestedBy: "outbound-lifecycle-test",
@@ -360,8 +356,8 @@ func outboundLifecyclePrincipal(t *testing.T) apiauth.Principal {
 	t.Helper()
 	digest := sha256.Sum256([]byte("outbound-lifecycle-secret"))
 	config := fmt.Sprintf(
-		`[{"id":"outbound-lifecycle-key","project_id":%q,"sha256":%q,"scopes":["ledger:read","withdrawals:write"]}]`,
-		testProjectID, hex.EncodeToString(digest[:]),
+		`[{"id":"outbound-lifecycle-key","sha256":%q,"scopes":["ledger:read","withdrawals:write"]}]`,
+		hex.EncodeToString(digest[:]),
 	)
 	verifier, err := apiauth.NewVerifier(config)
 	if err != nil {
@@ -455,7 +451,7 @@ func assertOutboundLifecycleCommandCount(t *testing.T, fixture preparationFixtur
 	if got := count(t, fixture, &models.Withdrawal{}, "id = ?", withdrawalID); got != 1 {
 		t.Fatalf("durable withdrawal commands = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.IdempotencyKey{}, "project_id = ? AND idempotency_key = ?", testProjectID, "outbound-lifecycle-1"); got != 1 {
+	if got := count(t, fixture, &models.IdempotencyKey{}, "idempotency_key = ?", "outbound-lifecycle-1"); got != 1 {
 		t.Fatalf("durable idempotency claims = %d, want 1", got)
 	}
 	if got := count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'withdrawal.queued'", withdrawalID.String()); got != 1 {

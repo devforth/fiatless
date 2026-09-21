@@ -143,7 +143,6 @@ func lockCaughtUpCanonicalCheckpoint(
 }
 
 type canonicalSendAdmission struct {
-	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	PrincipalAccountID uuid.UUID `gorm:"column:principal_account_id"`
 	PrincipalAssetID   uuid.UUID `gorm:"column:principal_asset_id"`
@@ -160,8 +159,7 @@ func lockCanonicalSendAdmission(
 	isInitial := request.ReconciliationCaseID == uuid.Nil
 	var admission canonicalSendAdmission
 	result := tx.Raw(`
-		SELECT withdrawal.project_id,
-		       withdrawal.blockchain_id,
+		SELECT withdrawal.blockchain_id,
 		       principal.project_asset_account_id AS principal_account_id,
 		       principal.chain_asset_id AS principal_asset_id,
 		       fee.project_asset_account_id AS fee_account_id,
@@ -174,7 +172,6 @@ func lockCanonicalSendAdmission(
 		   AND intent.blockchain_id = attempt.blockchain_id
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		  JOIN evm_nonce_allocations AS allocation
@@ -185,9 +182,6 @@ func lockCanonicalSendAdmission(
 		    ON nonce_state.id = allocation.nonce_state_id
 		   AND nonce_state.blockchain_id = allocation.blockchain_id
 		   AND nonce_state.address = allocation.address
-		  JOIN projects AS project
-		    ON project.id = withdrawal.project_id
-		   AND project.status = 'active'
 		  JOIN blockchains AS blockchain
 		    ON blockchain.id = withdrawal.blockchain_id
 		  JOIN chains AS configured_chain
@@ -229,7 +223,6 @@ func lockCanonicalSendAdmission(
 		    ON principal.id = ?
 		   AND principal.reservation_token = ?
 		   AND principal.withdrawal_id = withdrawal.id
-		   AND principal.project_id = withdrawal.project_id
 		   AND principal.blockchain_id = withdrawal.blockchain_id
 		   AND principal.chain_asset_id = withdrawal.chain_asset_id
 		   AND principal.purpose = 'principal'
@@ -240,7 +233,6 @@ func lockCanonicalSendAdmission(
 		    ON fee.id = ?
 		   AND fee.reservation_token = ?
 		   AND fee.withdrawal_id = withdrawal.id
-		   AND fee.project_id = withdrawal.project_id
 		   AND fee.blockchain_id = withdrawal.blockchain_id
 		   AND fee.chain_asset_id = native_asset.id
 		   AND fee.purpose = 'network_fee'
@@ -313,7 +305,7 @@ func lockCanonicalSendAdmission(
 		        WHERE active_hold.withdrawal_id = withdrawal.id
 		          AND active_hold.status = 'active'
 		   ) = 2
-		 FOR SHARE OF project, configured_chain, runtime, signer, asset, asset_state,
+		 FOR SHARE OF configured_chain, runtime, signer, asset, asset_state,
 		              native_asset, native_state, withdrawal, intent, allocation, nonce_state,
 		              attempt, principal, fee
 	`, request.PrincipalReservationID, request.PrincipalReservationToken,
@@ -327,7 +319,7 @@ func lockCanonicalSendAdmission(
 	if result.Error != nil {
 		return canonicalSendAdmission{}, fmt.Errorf("lock canonical EVM send admission: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || admission.ProjectID == uuid.Nil ||
+	if result.RowsAffected != 1 ||
 		admission.BlockchainID != request.BlockchainID || admission.PrincipalAccountID == uuid.Nil ||
 		admission.FeeAccountID == uuid.Nil || admission.PrincipalAssetID == uuid.Nil ||
 		admission.FeeAssetID == uuid.Nil || admission.AttemptWorker == "" {
@@ -341,7 +333,6 @@ func lockCanonicalSendAdmission(
 			SELECT id
 			  FROM outbound_reconciliation_cases
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND blockchain_id = ?
 			   AND withdrawal_id = ?
 			   AND signed_transaction_intent_id = ?
@@ -350,7 +341,7 @@ func lockCanonicalSendAdmission(
 			   AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
 			 FOR SHARE
-		`, request.ReconciliationCaseID, admission.ProjectID, request.BlockchainID,
+		`, request.ReconciliationCaseID, request.BlockchainID,
 			request.WithdrawalID, request.SignedTransactionIntentID,
 			admission.AttemptWorker, request.ReconciliationFencingToken).Scan(&lockedCase)
 		if caseResult.Error != nil {
@@ -380,11 +371,10 @@ func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) er
 		SELECT id, chain_asset_id, status, status_reason_code
 		  FROM project_asset_accounts
 		 WHERE id IN ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		 ORDER BY id
 		 FOR UPDATE
-	`, accountIDs, admission.ProjectID, admission.BlockchainID).Scan(&accounts)
+	`, accountIDs, admission.BlockchainID).Scan(&accounts)
 	if result.Error != nil {
 		return fmt.Errorf("lock canonical EVM send accounts: %w", result.Error)
 	}

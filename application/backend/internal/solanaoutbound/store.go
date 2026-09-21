@@ -404,14 +404,14 @@ func insertSolanaIntent(
 	}
 	result := tx.Exec(`
 		INSERT INTO solana_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, project_id, blockchain_id,
+			signed_transaction_intent_id, withdrawal_id, blockchain_id,
 			recent_blockhash, last_valid_block_height, signed_at_block_height,
 			source_address, destination_address, amount_lamports, fee_lamports,
 			token_mint, token_amount, source_token_account,
 			destination_token_account, rent_lamports
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::bigint, ?, ?, ?::numeric, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::bigint, ?, ?, ?::numeric, ?, ?, ?)
 	`, intentID, execution.Lease.WithdrawalID,
-		execution.Lease.ProjectID, execution.Lease.BlockchainID,
+		execution.Lease.BlockchainID,
 		window.Blockhash, window.LastValidBlockHeight, window.CurrentHeight,
 		execution.SourceAddress, execution.DestinationAddress,
 		lamports, feeLamports,

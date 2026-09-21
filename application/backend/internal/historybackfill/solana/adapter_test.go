@@ -384,7 +384,7 @@ func TestAStalledDescentIsRefused(t *testing.T) {
 
 // TestOnlyThisWalletsTransactionsAreImported. A Solana slot carries everyone's
 // transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the project's ledger.
+// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{900}, Next: signature(0x61), Exhausted: true}},

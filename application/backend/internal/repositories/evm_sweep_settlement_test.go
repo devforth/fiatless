@@ -423,13 +423,13 @@ func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
 	err := fixture.db.Exec(`
 		INSERT INTO evm_sweep_transaction_links (
 			id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
-			chain_transaction_id, project_id, blockchain_id, tx_hash,
+			chain_transaction_id, blockchain_id, tx_hash,
 			source_address, destination_address, linked_by, linked_at, created_at
-		) SELECT gen_random_uuid(), ?, ?, gen_random_uuid(), ?, ?, ?,
+		) SELECT gen_random_uuid(), ?, ?, gen_random_uuid(), ?, ?,
 		         ?, ?, 'settlement-test', db_time.now, db_time.now
 		    FROM (SELECT clock_timestamp() AS now) AS db_time
 	`, prepared.ExecutionID, prepared.SignedIntentID,
-		outboundDefaultProjectID, fixture.asset.BlockchainID, prepared.TxHash,
+		fixture.asset.BlockchainID, prepared.TxHash,
 		strings.ToLower(*fixture.wallet.Address), sweepTreasuryAddress).Error
 	if err == nil {
 		t.Fatal("link insert must be refused for a non-broadcast execution")

@@ -582,7 +582,7 @@ func runShallowReorg(t *testing.T, fixture scannerFixture) {
 	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	projectID, _, balanceStore := seedProjectionFailureBalance(t, fixture)
+	balanceStore := seedProjectionFailureBalance(t, fixture)
 	position := int64(2)
 	history := models.ChainEvent{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, BlockPosition: &position, BlockHash: &oldHash2,
@@ -609,7 +609,7 @@ func runShallowReorg(t *testing.T, fixture scannerFixture) {
 	if checkpoint.ScannerStale || checkpoint.ScannerLag == nil || *checkpoint.ScannerLag != 2 {
 		t.Fatalf("post-rewind catch-up checkpoint = %#v", checkpoint)
 	}
-	balances, balanceErr := balanceStore.GetProjectBalances(t.Context(), projectID, fixture.blockchainID)
+	balances, balanceErr := balanceStore.GetProjectBalances(t.Context(), fixture.blockchainID)
 	if balanceErr != nil || len(balances) != 1 || balances[0].Available.String() != "0" || balances[0].Spendable {
 		t.Fatalf("post-rewind lagging balance = %#v err=%v", balances, balanceErr)
 	}
@@ -637,7 +637,7 @@ func runShallowReorg(t *testing.T, fixture scannerFixture) {
 	if checkpoint.ScannerLag == nil || *checkpoint.ScannerLag != 1 {
 		t.Fatalf("replacement catch-up checkpoint = %#v", checkpoint)
 	}
-	balances, balanceErr = balanceStore.GetProjectBalances(t.Context(), projectID, fixture.blockchainID)
+	balances, balanceErr = balanceStore.GetProjectBalances(t.Context(), fixture.blockchainID)
 	if balanceErr != nil || len(balances) != 1 || balances[0].Available.String() != "0" || balances[0].Spendable {
 		t.Fatalf("partially caught-up balance = %#v err=%v", balances, balanceErr)
 	}
@@ -661,7 +661,7 @@ func runShallowReorg(t *testing.T, fixture scannerFixture) {
 	if checkpoint.ScannerLag == nil || *checkpoint.ScannerLag != 0 {
 		t.Fatalf("caught-up replacement checkpoint = %#v", checkpoint)
 	}
-	balances, balanceErr = balanceStore.GetProjectBalances(t.Context(), projectID, fixture.blockchainID)
+	balances, balanceErr = balanceStore.GetProjectBalances(t.Context(), fixture.blockchainID)
 	if balanceErr != nil || len(balances) != 1 || balances[0].Available.String() != "1" || !balances[0].Spendable {
 		t.Fatalf("caught-up replacement balance = %#v err=%v", balances, balanceErr)
 	}

@@ -26,8 +26,6 @@ const (
 	storeContract     = "0x1111111111111111111111111111111111111111"
 )
 
-var testProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 func TestMain(m *testing.M) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -197,7 +195,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 	t.Helper()
 	readyAt := databaseTime(t, db).Add(-time.Minute)
 	withdrawal := models.Withdrawal{
-		ID: uuid.New(), ProjectID: testProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		AllowlistRevision: 1, Source: "treasury",
 		Amount: testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
@@ -254,7 +252,7 @@ func TestStoreClaimConcurrentSingleOwnerAndImmutableInputs(t *testing.T) {
 		claimed.Lease.AttemptCount != 1 || claimed.Lease.Owner == "" {
 		t.Fatalf("unexpected lease: %+v", claimed.Lease)
 	}
-	if claimed.ProjectID != testProjectID || claimed.BlockchainID != fixture.blockchainID ||
+	if claimed.BlockchainID != fixture.blockchainID ||
 		claimed.ChainCode != "evm-8453" || claimed.RuntimeNamespace != "eip155" ||
 		claimed.RuntimeReference != "8453" || claimed.ChainAssetID != fixture.tokenAssetID ||
 		claimed.NativeChainAssetID != fixture.nativeAssetID {
@@ -710,7 +708,7 @@ func addSignedIntent(t *testing.T, fixture storeFixture, lease Lease, allocation
 	wire := []byte{0x01, 0x02, 0x03}
 	digest := sha256.Sum256(wire)
 	intent := SignedTransactionIntent{
-		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectID: testProjectID,
+		ID: uuid.New(), WithdrawalID: lease.WithdrawalID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		SigningGeneration: 1, WithdrawalFencingToken: lease.FencingToken,
 		Protocol:               OutboundProtocolEVM,

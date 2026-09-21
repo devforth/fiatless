@@ -58,8 +58,8 @@ func sweepSessionsForAsset(
 	t.Helper()
 	return sweepScalar(t, db, `
 		SELECT count(*) FROM evm_sweep_sessions
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, outboundDefaultProjectID, fixture.BlockchainID, fixture.NativeAssetID)
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, fixture.BlockchainID, fixture.NativeAssetID)
 }
 
 // planSweepSession takes every queued session through planning to 'planned',
@@ -149,7 +149,7 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	// QueueSession reports as a conflict.
 	if _, err := store.QueueSession(
 		context.Background(), evmsweep.QueueSessionRequest{
-			ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+			BlockchainID: fixture.BlockchainID,
 			ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 			CreatedBy: "repeat-test",
 		}); !errors.Is(err, evmsweep.ErrSessionConflict) {
@@ -228,8 +228,8 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	}
 	var secondSession models.EVMSweepSession
 	if err := db.Where(
-		"project_id = ? AND blockchain_id = ? AND chain_asset_id = ? AND id <> ?",
-		outboundDefaultProjectID, fixture.BlockchainID, fixture.NativeAssetID,
+		"blockchain_id = ? AND chain_asset_id = ? AND id <> ?",
+		fixture.BlockchainID, fixture.NativeAssetID,
 		firstSession.ID,
 	).Take(&secondSession).Error; err != nil {
 		t.Fatalf("the lane opened no second session for a finished asset: %v", err)

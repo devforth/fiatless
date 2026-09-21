@@ -364,7 +364,7 @@ func newNativeObservationFixture(t *testing.T, confirmedAmount string) nativeObs
 		t.Fatal(err)
 	}
 	session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
+		BlockchainID: asset.BlockchainID,
 		ChainAssetID: asset.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "native-observation-test",
 	})
 	if err != nil {

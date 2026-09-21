@@ -35,8 +35,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var adoptionProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 type adoptionFixture struct {
 	db           *gorm.DB
 	store        *Store
@@ -116,26 +114,26 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 
 	mustExec(t, db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, ?, 'active', '{"tron_adoption_test":true}'::jsonb)`,
-		accountID, adoptionProjectID, blockchainID, assetID)
+			id, blockchain_id, chain_asset_id, status, metadata
+		) VALUES (?, ?, ?, 'active', '{"tron_adoption_test":true}'::jsonb)`,
+		accountID, blockchainID, assetID)
 
 	auditID := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
-		) VALUES (?, ?, 'system', 'tron-adoption-test', 'tron.balance.seed',
+		) VALUES (?, 'system', 'tron-adoption-test', 'tron.balance.seed',
 			'project_asset_account', ?, '{}'::jsonb, now(), now())`,
-		auditID, adoptionProjectID, accountID.String())
+		auditID, accountID.String())
 	mustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 100::numeric, '100', 'adjustment',
 			'operator_adjustment', ?, 'tron-adoption-test', now(), now())`,
-		uuid.New(), accountID, adoptionProjectID, blockchainID, assetID, auditID)
+		uuid.New(), accountID, blockchainID, assetID, auditID)
 
 	if destinationAddress == "" {
 		destination := make([]byte, 21)
@@ -148,12 +146,12 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 	}
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-adoption-test', now(), now())`,
-		withdrawalID, adoptionProjectID, blockchainID, assetID, destinationAddress)
+		withdrawalID, blockchainID, assetID, destinationAddress)
 
 	// Migration 31's spend gate refuses a reservation without a healthy canonical
 	// checkpoint, so signing is unreachable until one exists.

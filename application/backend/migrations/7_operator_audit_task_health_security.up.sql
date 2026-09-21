@@ -39,8 +39,6 @@ ALTER TABLE public.admin_users OWNER TO fiatless_schema_owner;
 
 CREATE TABLE public.audit_events (
     id uuid NOT NULL,
-    project_id uuid,
-    api_key_id uuid,
     actor_type character varying(32) NOT NULL,
     actor_id character varying(255) NOT NULL,
     action character varying(255) NOT NULL,
@@ -56,11 +54,10 @@ CREATE TABLE public.audit_events (
     created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT audit_events_action_check CHECK ((btrim((action)::text) <> ''::text)),
     CONSTRAINT audit_events_actor_id_check CHECK ((btrim((actor_id)::text) <> ''::text)),
-    CONSTRAINT audit_events_actor_type_check CHECK (((actor_type)::text = ANY (ARRAY[('api_key'::character varying)::text, ('admin_user'::character varying)::text, ('system'::character varying)::text, ('worker'::character varying)::text]))),
+    CONSTRAINT audit_events_actor_type_check CHECK (((actor_type)::text = ANY (ARRAY[('admin_user'::character varying)::text, ('system'::character varying)::text, ('worker'::character varying)::text]))),
     CONSTRAINT audit_events_metadata_check CHECK ((jsonb_typeof(metadata) = 'object'::text)),
     CONSTRAINT audit_events_target_id_check CHECK ((btrim((target_id)::text) <> ''::text)),
     CONSTRAINT audit_events_target_type_check CHECK ((btrim((target_type)::text) <> ''::text)),
-    CONSTRAINT ck_audit_events_actor_key CHECK (((((actor_type)::text = 'api_key'::text) AND (api_key_id IS NOT NULL) AND (project_id IS NOT NULL)) OR (((actor_type)::text <> 'api_key'::text) AND (api_key_id IS NULL)))),
     CONSTRAINT ck_audit_events_after CHECK (((after_state IS NULL) OR (jsonb_typeof(after_state) = 'object'::text))),
     CONSTRAINT ck_audit_events_before CHECK (((before_state IS NULL) OR (jsonb_typeof(before_state) = 'object'::text))),
     CONSTRAINT ck_audit_events_request_id CHECK (((request_id IS NULL) OR (btrim((request_id)::text) <> ''::text)))
@@ -109,10 +106,10 @@ CREATE TABLE public.task_health (
 ALTER TABLE public.task_health OWNER TO fiatless_schema_owner;
 
 --
--- Name: idx_audit_events_project_time; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
+-- Name: idx_audit_events_time; Type: INDEX; Schema: public; Owner: fiatless_schema_owner
 --
 
-CREATE INDEX idx_audit_events_project_time ON public.audit_events USING btree (project_id, occurred_at DESC, id);
+CREATE INDEX idx_audit_events_time ON public.audit_events USING btree (occurred_at DESC, id);
 
 --
 -- Name: idx_audit_events_request; Type: INDEX; Schema: public; Owner: fiatless_schema_owner

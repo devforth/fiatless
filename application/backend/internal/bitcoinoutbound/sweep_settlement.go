@@ -32,7 +32,6 @@ func (s *Store) LinkSweepTransaction(
 		var candidate struct {
 			RunID           uuid.UUID `gorm:"column:run_id"`
 			IntentID        uuid.UUID `gorm:"column:intent_id"`
-			ProjectID       uuid.UUID `gorm:"column:project_id"`
 			BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
 			ReservationID   uuid.UUID `gorm:"column:reservation_id"`
 			TransactionID   uuid.UUID `gorm:"column:transaction_id"`
@@ -41,7 +40,7 @@ func (s *Store) LinkSweepTransaction(
 		}
 		// 'detected' is the case that matters: by 'confirmed' the effects are final.
 		result := tx.Raw(`
-			SELECT run.id AS run_id, intent.id AS intent_id, run.project_id,
+			SELECT run.id AS run_id, intent.id AS intent_id,
 			       run.blockchain_id, run.reservation_id, run.treasury_address,
 			       transaction.id AS transaction_id, transaction.tx_hash
 			  FROM bitcoin_sweep_runs AS run
@@ -74,10 +73,10 @@ func (s *Store) LinkSweepTransaction(
 		// project_chain_transactions, mirrored from this row.
 		if err := tx.Exec(`
 			INSERT INTO project_chain_transaction_roles (
-				project_id, chain_transaction_id, blockchain_id, role, created_at)
-			VALUES (?, ?, ?, 'sweep', clock_timestamp())
+				chain_transaction_id, blockchain_id, role, created_at)
+			VALUES (?, ?, 'sweep', clock_timestamp())
 			ON CONFLICT DO NOTHING
-		`, candidate.ProjectID, candidate.TransactionID,
+		`, candidate.TransactionID,
 			candidate.BlockchainID).Error; err != nil {
 			return fmt.Errorf("grant Bitcoin sweep transaction visibility: %w", err)
 		}
@@ -110,11 +109,11 @@ func (s *Store) LinkSweepTransaction(
 					ErrSweepConflict, address)
 			}
 			rows = append(rows, sweepLinkRow(candidate.RunID, candidate.IntentID,
-				candidate.TransactionID, candidate.ProjectID, candidate.BlockchainID,
+				candidate.TransactionID, candidate.BlockchainID,
 				candidate.TxHash, address, false, owner))
 		}
 		rows = append(rows, sweepLinkRow(candidate.RunID, candidate.IntentID,
-			candidate.TransactionID, candidate.ProjectID, candidate.BlockchainID,
+			candidate.TransactionID, candidate.BlockchainID,
 			candidate.TxHash, candidate.TreasuryAddress, true, owner))
 
 		if err := tx.Table("bitcoin_sweep_transaction_links").
@@ -126,13 +125,13 @@ func (s *Store) LinkSweepTransaction(
 }
 
 func sweepLinkRow(
-	runID, intentID, transactionID, projectID, blockchainID uuid.UUID,
+	runID, intentID, transactionID, blockchainID uuid.UUID,
 	txHash, address string, isTreasury bool, owner string,
 ) map[string]any {
 	return map[string]any{
 		"id": uuid.New(), "run_id": runID, "sweep_intent_id": intentID,
-		"chain_transaction_id": transactionID, "project_id": projectID,
-		"blockchain_id": blockchainID, "tx_hash": txHash, "address": address,
+		"chain_transaction_id": transactionID,
+		"blockchain_id":        blockchainID, "tx_hash": txHash, "address": address,
 		"is_treasury": isTreasury, "linked_by": owner,
 		"linked_at": gorm.Expr("clock_timestamp()"),
 	}

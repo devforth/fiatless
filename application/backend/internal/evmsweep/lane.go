@@ -27,7 +27,6 @@ import (
 const sweepReservationCandidateWindow = 50
 
 type sweepSessionCandidate struct {
-	ProjectID    uuid.UUID `gorm:"column:project_id"`
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 }
@@ -53,8 +52,7 @@ func sweepSessionCandidates(
 ) ([]sweepSessionCandidate, error) {
 	var candidates []sweepSessionCandidate
 	result := db.WithContext(ctx).Raw(`
-		SELECT DISTINCT deposit.project_id,
-		       deposit.blockchain_id,
+		SELECT DISTINCT deposit.blockchain_id,
 		       asset.id AS chain_asset_id
 		  FROM deposit_wallets AS deposit
 		  JOIN chain_assets AS asset
@@ -69,29 +67,23 @@ func sweepSessionCandidates(
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
 		   AND asset_state.sweep_enabled
-		  JOIN projects AS project
-		    ON project.id = deposit.project_id AND project.status = 'active'
 		 WHERE deposit.blockchain_id IN ?
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		   AND NOT EXISTS (
 		       SELECT 1
 		         FROM evm_sweep_sessions AS session
-		        WHERE session.project_id = deposit.project_id
-		          AND session.blockchain_id = deposit.blockchain_id
+		        WHERE session.blockchain_id = deposit.blockchain_id
 		          AND session.chain_asset_id = asset.id
 		          AND session.status IN ('queued','planning','planned')
 		          AND session.completed_at IS NULL
 		   )
-		 ORDER BY deposit.project_id, deposit.blockchain_id, asset.id
+		 ORDER BY deposit.blockchain_id, asset.id
 	`, standards, blockchainIDs).Scan(&candidates)
 	if result.Error != nil {
 		return nil, fmt.Errorf("select sweep session candidates: %w", result.Error)
 	}
 	sort.Slice(candidates, func(left, right int) bool {
-		if candidates[left].ProjectID != candidates[right].ProjectID {
-			return candidates[left].ProjectID.String() < candidates[right].ProjectID.String()
-		}
 		if candidates[left].BlockchainID != candidates[right].BlockchainID {
 			return candidates[left].BlockchainID.String() <
 				candidates[right].BlockchainID.String()
@@ -160,7 +152,6 @@ func openSweepSessions(
 ) error {
 	for _, candidate := range candidates {
 		_, err := store.QueueSession(ctx, QueueSessionRequest{
-			ProjectID:    candidate.ProjectID,
 			BlockchainID: candidate.BlockchainID,
 			ChainAssetID: candidate.ChainAssetID,
 			RequestToken: uuid.New(),

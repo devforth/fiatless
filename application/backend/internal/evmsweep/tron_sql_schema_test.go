@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 // statement was refused just not for the reason the test named.
 //
 // These two queries have no unit-testable surface: one selects work, the other
-// finds projects to sweep, and both are pure SQL. Running them against a live
+// finds the candidates to sweep, and both are pure SQL. Running them against a live
 // schema with a nonexistent blockchain id proves every identifier resolves,
 // while returning no rows and writing nothing.
 func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {

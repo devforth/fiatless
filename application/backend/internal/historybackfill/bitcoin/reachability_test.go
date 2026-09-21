@@ -22,9 +22,6 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// defaultProjectID is seeded by migration 8.
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // TestAPreCutoverWalletReachesItsExactOutpoints is this lane's whole claim, end
 // to end, through the real allocation hook, the real registry, the real SQL
 // store and the real UTXO ingester.
@@ -508,7 +505,7 @@ func seedQueuedDepositWallet(
 		t.Fatalf("seed wallet: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID: walletID, ProjectID: defaultProjectID, BlockchainID: networkID,
+		ID: walletID, BlockchainID: networkID,
 		ExternalID:           "bitcoin-history-" + walletID.String(),
 		RequestedAddressType: "bech32",
 		Status:               models.DepositWalletStatusQueued,

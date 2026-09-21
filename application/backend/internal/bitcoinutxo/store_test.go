@@ -15,9 +15,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// defaultProjectID is the project seeded by the base migrations.
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 type fixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -114,19 +111,19 @@ func (f fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 0.001, '0.001', 'address',
+		) VALUES (?, ?, ?, 1, 'treasury', 0.001, '0.001', 'address',
 			'bc1qdestination', 'normal', 'queued', now(), 'reservation-test', now(), now())`,
-		id, defaultProjectID, f.blockchainID, assetID)
+		id, f.blockchainID, assetID)
 	return id
 }
 
 func (f fixture) consolidationRequest(targetSat int64, owner string) ReserveRequest {
 	return ReserveRequest{
-		BlockchainID: f.blockchainID, ProjectID: defaultProjectID,
-		Purpose: PurposeConsolidation, TargetSat: targetSat,
+		BlockchainID: f.blockchainID,
+		Purpose:      PurposeConsolidation, TargetSat: targetSat,
 		RecipientScript: p2wpkhScript(0x22), ChangeScript: p2wpkhScript(0x33),
 		FeeRateSatPerVByte: 10, Owner: owner, LeaseDuration: 5 * time.Minute,
 	}

@@ -33,7 +33,6 @@ var (
 // authorizes a caller to send; idempotent replays return false.
 type PreparedReconciliationRebroadcast struct {
 	CaseID                    uuid.UUID
-	ProjectID                 uuid.UUID
 	BlockchainID              uuid.UUID
 	WithdrawalID              uuid.UUID
 	SignedTransactionIntentID uuid.UUID
@@ -80,7 +79,6 @@ func (prepared PreparedReconciliationRebroadcast) GoString() string { return pre
 
 type reconciliationRebroadcastCaseRow struct {
 	CaseID                    uuid.UUID  `gorm:"column:case_id"`
-	ProjectID                 uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID              uuid.UUID  `gorm:"column:blockchain_id"`
 	WithdrawalID              uuid.UUID  `gorm:"column:withdrawal_id"`
 	SignedTransactionIntentID uuid.UUID  `gorm:"column:signed_transaction_intent_id"`
@@ -131,7 +129,6 @@ type reconciliationRebroadcastLifecycleRow struct {
 	NonceBroadcastAt  *time.Time `gorm:"column:nonce_broadcast_at"`
 	NonceFence        int64      `gorm:"column:nonce_withdrawal_fence"`
 
-	WithdrawalProjectID  uuid.UUID  `gorm:"column:withdrawal_project_id"`
 	WithdrawalBlockchain uuid.UUID  `gorm:"column:withdrawal_blockchain_id"`
 	WithdrawalAssetID    uuid.UUID  `gorm:"column:withdrawal_asset_id"`
 	WithdrawalStatus     string     `gorm:"column:withdrawal_status"`
@@ -152,7 +149,6 @@ type reconciliationRebroadcastHoldRow struct {
 	Amount           string    `gorm:"column:amount"`
 	Status           string    `gorm:"column:status"`
 	Fence            int64     `gorm:"column:withdrawal_fencing_token"`
-	ProjectID        uuid.UUID `gorm:"column:project_id"`
 	Blockchain       uuid.UUID `gorm:"column:blockchain_id"`
 }
 
@@ -510,7 +506,7 @@ func lockReconciliationRebroadcastCase(
 ) (reconciliationRebroadcastCaseRow, bool, error) {
 	var row reconciliationRebroadcastCaseRow
 	result := tx.Raw(`
-		SELECT id AS case_id, project_id, blockchain_id, withdrawal_id,
+		SELECT id AS case_id, blockchain_id, withdrawal_id,
 		       signed_transaction_intent_id, status, attempt_count, max_attempts,
 		       lease_owner, lease_fencing_token,
 		       COALESCE(lease_expires_at > clock_timestamp(), false) AS lease_live,
@@ -600,7 +596,6 @@ func lockReconciliationRebroadcastLifecycle(
 		       allocation.status AS nonce_status,
 		       allocation.broadcast_at AS nonce_broadcast_at,
 		       allocation.withdrawal_fencing_token AS nonce_withdrawal_fence,
-		       withdrawal.project_id AS withdrawal_project_id,
 		       withdrawal.blockchain_id AS withdrawal_blockchain_id,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -617,7 +612,6 @@ func lockReconciliationRebroadcastLifecycle(
 		   AND allocation.blockchain_id = intent.blockchain_id
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = intent.withdrawal_id
-		   AND withdrawal.project_id = intent.project_id
 		   AND withdrawal.blockchain_id = intent.blockchain_id
 		   AND withdrawal.chain_asset_id = intent.chain_asset_id
 		 WHERE intent.id = ?
@@ -642,7 +636,7 @@ func lockReconciliationRebroadcastHolds(
 	result := tx.Raw(`
 		SELECT id, reservation_token, project_asset_account_id, chain_asset_id,
 		       purpose, amount::text AS amount, status, withdrawal_fencing_token,
-		       project_id, blockchain_id
+		       blockchain_id
 		  FROM withdrawal_reservations
 		 WHERE withdrawal_id = ?
 		   AND withdrawal_fencing_token = ?
@@ -774,7 +768,6 @@ func broadcastReconciliationWithdrawal(
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = ?
 		 WHERE id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND chain_asset_id = ?
 		   AND status = 'signing'
@@ -782,7 +775,7 @@ func broadcastReconciliationWithdrawal(
 		   AND tx_hash IS NULL
 		   AND broadcast_at IS NULL
 	`, state.evidence.TxHash, now, now, prepared.WithdrawalID,
-		prepared.ProjectID, prepared.BlockchainID, state.lifecycle.ChainAssetID,
+		prepared.BlockchainID, state.lifecycle.ChainAssetID,
 		prepared.WithdrawalFencingToken)
 	return requireReconciliationRebroadcastRow(result, "mark reconciled EVM withdrawal broadcast", false)
 }
@@ -891,12 +884,12 @@ func appendReconciliationWithdrawalBroadcastEvent(
 	}
 	result := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
+		) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
 		          ?::jsonb, ?, ?, ?)
 	`, deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-		prepared.ReconciliationFencingToken), prepared.ProjectID,
+		prepared.ReconciliationFencingToken),
 		withdrawalBroadcastEventKey(prepared.WithdrawalID), prepared.WithdrawalID.String(),
 		string(payload), now, now, now)
 	if result.Error != nil {
@@ -937,7 +930,6 @@ func verifyAcceptedReconciliationRebroadcastReplay(
 		SELECT EXISTS (
 			SELECT 1 FROM outbox_events
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND deduplication_key = ?
 			   AND event_type = 'withdrawal.broadcast'
 			   AND aggregate_type = 'withdrawal'
@@ -949,7 +941,7 @@ func verifyAcceptedReconciliationRebroadcastReplay(
 			   AND created_at = ?
 		)
 	`, deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-		prepared.ReconciliationFencingToken), prepared.ProjectID,
+		prepared.ReconciliationFencingToken),
 		withdrawalBroadcastEventKey(prepared.WithdrawalID), prepared.WithdrawalID.String(),
 		string(payload), *attempt.CompletedAt, *attempt.CompletedAt, *attempt.CompletedAt).Scan(&exact)
 	if query.Error != nil {
@@ -1026,7 +1018,7 @@ func reconciliationRebroadcastCaseMatchesEvidence(
 	caseRow reconciliationRebroadcastCaseRow,
 	evidence reconciliationEvidenceRow,
 ) bool {
-	return caseRow.CaseID == evidence.CaseID && caseRow.ProjectID == evidence.ProjectID &&
+	return caseRow.CaseID == evidence.CaseID &&
 		caseRow.BlockchainID == evidence.BlockchainID &&
 		caseRow.WithdrawalID == evidence.WithdrawalID &&
 		caseRow.SignedTransactionIntentID == evidence.SignedTransactionIntentID
@@ -1065,7 +1057,7 @@ func reconciliationRebroadcastAttemptMatchesPrepared(
 		*attempt.ReconciliationFencingToken == prepared.ReconciliationFencingToken &&
 		attempt.ProviderID == prepared.ProviderID && attempt.WorkerID == prepared.Owner &&
 		attempt.StartedAt.Equal(prepared.StartedAt) && caseRow.CaseID == prepared.CaseID &&
-		caseRow.ProjectID == prepared.ProjectID && caseRow.BlockchainID == prepared.BlockchainID &&
+		caseRow.BlockchainID == prepared.BlockchainID &&
 		caseRow.WithdrawalID == prepared.WithdrawalID &&
 		caseRow.SignedTransactionIntentID == prepared.SignedTransactionIntentID &&
 		caseRow.Fence == prepared.ReconciliationFencingToken &&
@@ -1079,7 +1071,6 @@ func validReconciliationRebroadcastLifecycle(
 ) bool {
 	return lifecycle.ChainAssetID != uuid.Nil && lifecycle.NonceAllocationID != uuid.Nil &&
 		lifecycle.NonceFence == evidence.WithdrawalFencingToken &&
-		lifecycle.WithdrawalProjectID == caseRow.ProjectID &&
 		lifecycle.WithdrawalBlockchain == caseRow.BlockchainID &&
 		lifecycle.WithdrawalAssetID == lifecycle.ChainAssetID &&
 		lifecycle.WithdrawalFence == evidence.WithdrawalFencingToken
@@ -1100,7 +1091,7 @@ func validReconciliationRebroadcastHolds(
 			hold.ChainAssetID == uuid.Nil || amountErr != nil || amount.IsZero() ||
 			hold.Amount != amount.String() || hold.Status != "active" ||
 			hold.Fence != evidence.WithdrawalFencingToken ||
-			hold.ProjectID != caseRow.ProjectID || hold.Blockchain != caseRow.BlockchainID ||
+			hold.Blockchain != caseRow.BlockchainID ||
 			(hold.Purpose != "principal" && hold.Purpose != "network_fee") || purposes[hold.Purpose] {
 			return false
 		}
@@ -1151,8 +1142,7 @@ func preparedReconciliationRebroadcast(
 		}
 	}
 	return PreparedReconciliationRebroadcast{
-		CaseID: caseRow.CaseID, ProjectID: caseRow.ProjectID,
-		BlockchainID: caseRow.BlockchainID, WithdrawalID: caseRow.WithdrawalID,
+		CaseID: caseRow.CaseID, BlockchainID: caseRow.BlockchainID, WithdrawalID: caseRow.WithdrawalID,
 		SignedTransactionIntentID: caseRow.SignedTransactionIntentID,
 		NonceAllocationID:         lifecycle.NonceAllocationID,
 		BroadcastAttemptID:        attempt.AttemptID, BroadcastAttemptToken: attempt.AttemptToken,
@@ -1176,7 +1166,7 @@ func preparedReconciliationRebroadcast(
 }
 
 func validPreparedReconciliationRebroadcast(prepared PreparedReconciliationRebroadcast) bool {
-	return prepared.CaseID != uuid.Nil && prepared.ProjectID != uuid.Nil &&
+	return prepared.CaseID != uuid.Nil &&
 		prepared.BlockchainID != uuid.Nil && prepared.WithdrawalID != uuid.Nil &&
 		prepared.SignedTransactionIntentID != uuid.Nil && prepared.NonceAllocationID != uuid.Nil &&
 		prepared.BroadcastAttemptID != uuid.Nil &&

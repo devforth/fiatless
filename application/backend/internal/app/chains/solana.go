@@ -673,10 +673,9 @@ func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSign
 	// throughout, so every component is a UUID or a number. No chain-id component:
 	// Solana has none, and a zero would read as "chain zero".
 	reference := fmt.Sprintf(
-		"local://%s/%s/%s/%s/%s/%s/%d/%d",
+		"local://%s/%s/%s/%s/%s/%d/%d",
 		label,
 		identity.BlockchainID,
-		identity.ProjectID,
 		identity.DepositWalletID,
 		identity.WalletMetaID,
 		identity.WalletID,
@@ -703,7 +702,6 @@ func (resolver *registrySolanaSweepSourceSignerResolver) validIdentity(
 		validEVMSweepSignerRole(identity.Role) &&
 		// The treasury is the main wallet, which is index 0 by construction.
 		(identity.Role != evmsweep.SignerRoleTreasury || identity.WalletIndex == 0) &&
-		identity.ProjectID != uuid.Nil &&
 		identity.BlockchainID != uuid.Nil &&
 		identity.BlockchainID == resolver.blockchainID &&
 		identity.EVMSweepItemID != uuid.Nil &&

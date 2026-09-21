@@ -1,8 +1,6 @@
 package publicapi
 
 import (
-	"bytes"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -11,14 +9,12 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"fiatless/internal/apiauth"
-	"fiatless/internal/config"
 	"fiatless/internal/repositories"
 	"fiatless/pkg/utils"
 
@@ -29,27 +25,10 @@ const (
 	maximumRequestBodyBytes = 1 << 20
 	defaultPageLimit        = 50
 	maximumPageLimit        = 100
-	cursorVersion           = 1
-	maximumCursorBytes      = 512
+	// A position is an RFC 3339 Nano timestamp, a separator and a UUID: 66 bytes
+	// raw, 88 encoded. The bound rejects a long value before it is decoded.
+	maximumCursorBytes = 128
 )
-
-type cursorDocument struct {
-	Version   int    `json:"v"`
-	KeyID     string `json:"kid"`
-	CreatedAt string `json:"created_at"`
-	ID        string `json:"id"`
-	ExpiresAt string `json:"exp"`
-	Scope     string `json:"scope"`
-}
-
-type cursorCodec struct {
-	keyID string
-	key   [sha256.Size]byte
-	ttl   time.Duration
-}
-
-func (cursorCodec) String() string   { return "publicapi.cursorCodec{redacted}" }
-func (cursorCodec) GoString() string { return "publicapi.cursorCodec{redacted}" }
 
 type pageRequest struct {
 	Cursor *repositories.PageCursor
@@ -57,30 +36,56 @@ type pageRequest struct {
 }
 
 type pageEnvelope[T any] struct {
-	Data []T                `json:"data"`
-	Page cursorPageResponse `json:"page"`
+	Data []T          `json:"data"`
+	Page pageResponse `json:"page"`
 }
 
-type cursorPageResponse struct {
+type pageResponse struct {
 	NextCursor *string `json:"next_cursor"`
 	HasMore    bool    `json:"has_more"`
 }
 
 var errInvalidCursor = errors.New("invalid cursor")
 
-func newCursorCodec(configuration config.APICursorConfig) (cursorCodec, error) {
-	if err := configuration.Validate(); err != nil {
-		return cursorCodec{}, err
+// A cursor is the keyset position of the last row on the page — the created_at
+// and id the next query compares against — and nothing else. Both values were
+// just handed to the caller in that page, and one install serves one
+// integrator, so a forged position can only move a caller around data it is
+// already entitled to read. There is nothing here to sign, expire, or key.
+func encodePageCursor(position repositories.PageCursor) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(
+		position.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + position.ID.String()))
+}
+
+func decodePageCursor(encoded string) (repositories.PageCursor, error) {
+	if encoded == "" || len(encoded) > maximumCursorBytes {
+		return repositories.PageCursor{}, errInvalidCursor
 	}
-	decoded, _ := base64.RawURLEncoding.Strict().DecodeString(configuration.HMACKey)
-	codec := cursorCodec{keyID: configuration.KeyID, ttl: configuration.TTL}
-	copy(codec.key[:], decoded)
-	return codec, nil
+	// Strict() additionally rejects a non-canonical encoding. Nothing here
+	// depends on a position having one spelling -- both decode to the same row --
+	// so it is the stricter default rather than a guard worth a test.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	if err != nil {
+		return repositories.PageCursor{}, errInvalidCursor
+	}
+	timestamp, identifier, ok := strings.Cut(string(raw), "|")
+	if !ok {
+		return repositories.PageCursor{}, errInvalidCursor
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil {
+		return repositories.PageCursor{}, errInvalidCursor
+	}
+	id, err := uuid.Parse(identifier)
+	if err != nil || id == uuid.Nil {
+		return repositories.PageCursor{}, errInvalidCursor
+	}
+	return repositories.PageCursor{CreatedAt: createdAt.UTC(), ID: id}, nil
 }
 
 func principalFromRequest(r *http.Request) (apiauth.Principal, error) {
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
-	if !ok || principal.ProjectID() == uuid.Nil || principal.KeyID() == "" {
+	if !ok || principal.KeyID() == "" {
 		return apiauth.Principal{}, apiError(
 			http.StatusUnauthorized,
 			errorCodeUnauthorized,
@@ -118,12 +123,7 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, destination any) e
 	return nil
 }
 
-func parsePage(
-	values map[string][]string,
-	codec cursorCodec,
-	scope [sha256.Size]byte,
-	now time.Time,
-) (pageRequest, error) {
+func parsePage(values map[string][]string) (pageRequest, error) {
 	page := pageRequest{Limit: defaultPageLimit}
 	if raw, ok := singleQueryValue(values, "limit"); ok {
 		limit, err := strconv.Atoi(raw)
@@ -138,9 +138,10 @@ func parsePage(
 		page.Limit = limit
 	}
 	if raw, ok := singleQueryValue(values, "cursor"); ok {
-		cursor, err := decodePageCursor(codec, raw, scope, now)
+		cursor, err := decodePageCursor(raw)
 		if err != nil {
-			return pageRequest{}, apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid cursor", err)
+			return pageRequest{}, apiError(
+				http.StatusBadRequest, errorCodeInvalidRequest, "invalid cursor", err)
 		}
 		page.Cursor = &cursor
 	}
@@ -171,138 +172,6 @@ func singleQueryValue(values map[string][]string, key string) (string, bool) {
 		return "", false
 	}
 	return entries[0], true
-}
-
-func cursorRequestScope(
-	projectID uuid.UUID,
-	endpoint string,
-	values map[string][]string,
-) [sha256.Size]byte {
-	filters := make(url.Values, len(values))
-	for key, entries := range values {
-		if key == "cursor" || key == "limit" {
-			continue
-		}
-		filters[key] = append([]string(nil), entries...)
-	}
-
-	hasher := sha256.New()
-	_, _ = hasher.Write(projectID[:])
-	_, _ = hasher.Write([]byte{0})
-	_, _ = hasher.Write([]byte(endpoint))
-	_, _ = hasher.Write([]byte{0})
-	_, _ = hasher.Write([]byte(filters.Encode()))
-	var scope [sha256.Size]byte
-	copy(scope[:], hasher.Sum(nil))
-	return scope
-}
-
-func encodePageCursor(
-	codec cursorCodec,
-	cursor repositories.PageCursor,
-	scope [sha256.Size]byte,
-	now time.Time,
-) (string, error) {
-	if cursor.ID == uuid.Nil || cursor.CreatedAt.IsZero() || now.IsZero() {
-		return "", errors.New("cannot encode empty cursor")
-	}
-	document, err := json.Marshal(cursorDocument{
-		Version:   cursorVersion,
-		KeyID:     codec.keyID,
-		CreatedAt: cursor.CreatedAt.UTC().Format(time.RFC3339Nano),
-		ID:        cursor.ID.String(),
-		ExpiresAt: now.UTC().Add(codec.ttl).Format(time.RFC3339Nano),
-		Scope:     base64.RawURLEncoding.EncodeToString(scope[:]),
-	})
-	if err != nil {
-		return "", fmt.Errorf("encode cursor: %w", err)
-	}
-	mac := hmac.New(sha256.New, codec.key[:])
-	_, _ = mac.Write(document)
-	encoded := base64.RawURLEncoding.EncodeToString(document) + "." +
-		base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	if len(encoded) > maximumCursorBytes {
-		return "", errors.New("encoded cursor is too long")
-	}
-	return encoded, nil
-}
-
-func decodePageCursor(
-	codec cursorCodec,
-	encoded string,
-	scope [sha256.Size]byte,
-	now time.Time,
-) (repositories.PageCursor, error) {
-	if encoded == "" || len(encoded) > maximumCursorBytes {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	documentPart, signaturePart, ok := strings.Cut(encoded, ".")
-	if !ok || documentPart == "" || signaturePart == "" || strings.Contains(signaturePart, ".") {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	documentBytes, err := base64.RawURLEncoding.Strict().DecodeString(documentPart)
-	if err != nil {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	signature, err := base64.RawURLEncoding.Strict().DecodeString(signaturePart)
-	if err != nil || len(signature) != sha256.Size {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	mac := hmac.New(sha256.New, codec.key[:])
-	_, _ = mac.Write(documentBytes)
-	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(documentBytes))
-	decoder.DisallowUnknownFields()
-	var document cursorDocument
-	if err := decoder.Decode(&document); err != nil {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	if document.Version != cursorVersion || document.KeyID != codec.keyID {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	encodedScope, err := base64.RawURLEncoding.Strict().DecodeString(document.Scope)
-	if err != nil || len(encodedScope) != sha256.Size || !hmac.Equal(encodedScope, scope[:]) {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	expiresAt, err := time.Parse(time.RFC3339Nano, document.ExpiresAt)
-	if err != nil || !now.UTC().Before(expiresAt.UTC()) {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	createdAt, err := time.Parse(time.RFC3339Nano, document.CreatedAt)
-	if err != nil {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	id, err := uuid.Parse(document.ID)
-	if err != nil || id == uuid.Nil {
-		return repositories.PageCursor{}, errInvalidCursor
-	}
-	return repositories.PageCursor{CreatedAt: createdAt.UTC(), ID: id}, nil
-}
-
-func nextPageCursor(
-	codec cursorCodec,
-	createdAt time.Time,
-	id uuid.UUID,
-	scope [sha256.Size]byte,
-	now time.Time,
-) (*string, error) {
-	encoded, err := encodePageCursor(
-		codec,
-		repositories.PageCursor{CreatedAt: createdAt, ID: id},
-		scope,
-		now,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return &encoded, nil
 }
 
 func canonicalRequestHash(request any) ([sha256.Size]byte, error) {

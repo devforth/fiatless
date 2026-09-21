@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sethvargo/go-envconfig"
 )
@@ -22,7 +21,7 @@ func TestDatabaseConfigConnectionStringDefaults(t *testing.T) {
 
 func TestAPIAuthConfigValidation(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
-	valid := `[{"id":"test","project_id":"00000000-0000-0000-0000-000000000001","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`
+	valid := `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`
 
 	tests := []struct {
 		name    string
@@ -30,7 +29,7 @@ func TestAPIAuthConfigValidation(t *testing.T) {
 		wantErr string
 	}{
 		{name: "missing", wantErr: "required"},
-		{name: "invalid", raw: `[{"id":"test","project_id":"00000000-0000-0000-0000-000000000001"}]`, wantErr: "sha256"},
+		{name: "invalid", raw: `[{"id":"test"}]`, wantErr: "sha256"},
 		{name: "valid", raw: valid},
 	}
 
@@ -77,7 +76,7 @@ func TestDatabaseConfigConnectionStringUsesGranularEnv(t *testing.T) {
 
 func TestConfigValidateMode(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
-	auth := APIAuthConfig{KeysJSON: `[{"id":"test","project_id":"00000000-0000-0000-0000-000000000001","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`}
+	auth := APIAuthConfig{KeysJSON: `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`}
 
 	for _, mode := range []Mode{ModeTestnet, ModeMainnet} {
 		database := DatabaseConfig{
@@ -88,7 +87,7 @@ func TestConfigValidateMode(t *testing.T) {
 		}
 		if err := (Config{
 			Mode: mode, Database: database, APIAuth: auth,
-			APICursor: validAPICursorConfig(), Webhooks: validWebhookConfig(),
+			Webhooks:   validWebhookConfig(),
 			DynamicEVM: validDynamicEVMConfig(),
 		}).Validate(); err != nil {
 			t.Fatalf("Validate(%q): %v", mode, err)
@@ -100,36 +99,6 @@ func TestConfigValidateMode(t *testing.T) {
 	}).Validate()
 	if err == nil || !strings.Contains(err.Error(), "MODE") {
 		t.Fatalf("Validate(invalid mode) = %v, want MODE error", err)
-	}
-}
-
-func TestAPICursorConfigValidation(t *testing.T) {
-	valid := validAPICursorConfig()
-	tests := []struct {
-		name    string
-		mutate  func(*APICursorConfig)
-		wantErr string
-	}{
-		{name: "valid", mutate: func(*APICursorConfig) {}},
-		{name: "missing key", mutate: func(c *APICursorConfig) { c.HMACKey = "" }, wantErr: "HMAC_KEY"},
-		{name: "padded key", mutate: func(c *APICursorConfig) { c.HMACKey += "=" }, wantErr: "HMAC_KEY"},
-		{name: "short key", mutate: func(c *APICursorConfig) { c.HMACKey = "a2V5" }, wantErr: "HMAC_KEY"},
-		{name: "unsafe key ID", mutate: func(c *APICursorConfig) { c.KeyID = "bad key" }, wantErr: "KEY_ID"},
-		{name: "short TTL", mutate: func(c *APICursorConfig) { c.TTL = minimumAPICursorTTL - time.Nanosecond }, wantErr: "TTL"},
-		{name: "long TTL", mutate: func(c *APICursorConfig) { c.TTL = maximumAPICursorTTL + time.Nanosecond }, wantErr: "TTL"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			configuration := valid
-			test.mutate(&configuration)
-			err := configuration.Validate()
-			if test.wantErr == "" && err != nil {
-				t.Fatalf("Validate() error = %v", err)
-			}
-			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
-				t.Fatalf("Validate() error = %v, want containing %q", err, test.wantErr)
-			}
-		})
 	}
 }
 
@@ -215,18 +184,10 @@ func validWebhookConfig() WebhookConfig { return WebhookConfig{} }
 
 func validDynamicEVMConfig() DynamicEVMConfig { return DynamicEVMConfig{} }
 
-func validAPICursorConfig() APICursorConfig {
-	return APICursorConfig{
-		KeyID:   "test-v1",
-		HMACKey: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s",
-		TTL:     defaultAPICursorTTL,
-	}
-}
-
 func TestLoadConfigRejectsUnknownMode(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
 	t.Setenv("MODE", "production")
-	t.Setenv("API_AUTH_KEYS_JSON", `[{"id":"test","project_id":"00000000-0000-0000-0000-000000000001","sha256":"`+hex.EncodeToString(digest[:])+`","scopes":["ledger:read"]}]`)
+	t.Setenv("API_AUTH_KEYS_JSON", `[{"id":"test","sha256":"`+hex.EncodeToString(digest[:])+`","scopes":["ledger:read"]}]`)
 
 	_, err := LoadConfig()
 	if err == nil || !strings.Contains(err.Error(), "MODE") {

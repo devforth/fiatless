@@ -33,13 +33,12 @@ $guard$;
 --    row starts at 'pending', which is what makes an upgraded deployment walk
 --    its treasury on the next history cycle.
 --
--- 2. history_backfill_jobs may belong to the main wallet: deposit_wallet_id and
---    project_id are NULL together (the treasury belongs to no project), and
---    the identity trigger admits exactly the index-0 wallet wallet_meta names.
+-- 2. history_backfill_jobs may belong to the main wallet: deposit_wallet_id is
+--    NULL, and the identity trigger admits exactly the index-0 wallet
+--    wallet_meta names.
 --    history_backfill_job_assets.deposit_wallet_id follows; its foreign keys are
 --    MATCH SIMPLE and are simply not checked for a NULL. The generation race
---    guard uq_history_backfill_job_generation keys on project_id, so a partial
---    unique index restores it for the rows that have none.
+--    guard uq_history_backfill_job_generation covers every row on its own.
 --
 -- 3. wallet_asset_balances reports history_sync_status and history_complete:
 --    a deposit wallet's own status, the main wallet's from wallet_meta, and
@@ -83,20 +82,15 @@ ALTER TABLE public.wallet_meta
         OR (history_enrollment_error IS NOT NULL AND btrim(history_enrollment_error) <> ''
             AND history_enrollment_error_at IS NOT NULL));
 
-ALTER TABLE public.history_backfill_jobs ALTER COLUMN project_id DROP NOT NULL;
-
 -- Protocol 0 rows are the pre-canonical stream's and are never inserted again
--- (the trigger refuses them); they keep the project the column's NOT NULL used
--- to guarantee. A protocol 1 row is a deposit wallet's, with a project, or the
--- main wallet's, with neither.
+-- (the trigger refuses them). A protocol 1 row is a deposit wallet's or the
+-- main wallet's, which has no deposit_wallets row.
 ALTER TABLE public.history_backfill_jobs
     DROP CONSTRAINT ck_history_backfill_jobs_protocol,
     ADD CONSTRAINT ck_history_backfill_jobs_protocol CHECK (
-        (job_protocol = 0 AND deposit_wallet_id IS NULL AND project_id IS NOT NULL)
+        (job_protocol = 0 AND deposit_wallet_id IS NULL)
         OR (job_protocol = 1
-            AND frozen_upper_boundary IS NOT NULL AND boundary_captured_at IS NOT NULL
-            AND ((deposit_wallet_id IS NOT NULL AND project_id IS NOT NULL)
-                 OR (deposit_wallet_id IS NULL AND project_id IS NULL))));
+            AND frozen_upper_boundary IS NOT NULL AND boundary_captured_at IS NOT NULL));
 
 ALTER TABLE public.history_backfill_job_assets ALTER COLUMN deposit_wallet_id DROP NOT NULL;
 
@@ -145,7 +139,6 @@ BEGIN
         SELECT 1
         FROM deposit_wallets deposit
         WHERE deposit.id = NEW.deposit_wallet_id
-          AND deposit.project_id = NEW.project_id
           AND deposit.blockchain_id = NEW.blockchain_id
           AND deposit.wallet_id = NEW.wallet_id
           AND deposit.status = 'active'

@@ -59,7 +59,7 @@ func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *test
 	if senders != 1 {
 		t.Fatalf("rebroadcast send authorizations = %d, want exactly 1", senders)
 	}
-	if first.CaseID != fixture.caseID || first.ProjectID != testProjectID ||
+	if first.CaseID != fixture.caseID ||
 		first.BlockchainID != fixture.blockchainID || first.WithdrawalID != fixture.prepared.WithdrawalID ||
 		first.SignedTransactionIntentID != fixture.prepared.SignedTransactionIntentID ||
 		first.ReconciliationFencingToken != lease.FencingToken ||
@@ -431,7 +431,7 @@ func samePreparedReconciliationRebroadcast(
 	left PreparedReconciliationRebroadcast,
 	right PreparedReconciliationRebroadcast,
 ) bool {
-	return left.CaseID == right.CaseID && left.ProjectID == right.ProjectID &&
+	return left.CaseID == right.CaseID &&
 		left.BlockchainID == right.BlockchainID && left.WithdrawalID == right.WithdrawalID &&
 		left.SignedTransactionIntentID == right.SignedTransactionIntentID &&
 		left.BroadcastAttemptID == right.BroadcastAttemptID &&

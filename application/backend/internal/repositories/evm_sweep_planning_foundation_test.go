@@ -69,7 +69,7 @@ func TestEVMSweepQueueSessionPinsPolicyAndReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 		CreatedBy: "sweep-queue-test",
 	}
@@ -129,7 +129,7 @@ func TestEVMSweepQueueSessionRejectsStaleOrFutureAllowlistRevision(t *testing.T)
 
 			store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
 			_, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-				ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+				BlockchainID: fixture.BlockchainID,
 				ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "revision-test",
 			})
 			if !errors.Is(err, evmsweep.ErrPolicyDrift) {
@@ -147,7 +147,7 @@ func TestEVMSweepQueueSessionRejectsZeroTreasury(t *testing.T) {
 	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
 
 	_, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(), CreatedBy: "zero-treasury-test",
 	})
 	if !errors.Is(err, evmsweep.ErrPolicyDrift) {
@@ -172,7 +172,7 @@ func TestEVMSweepQueueSessionConcurrentActiveAssetHasOneWinner(t *testing.T) {
 		go func() {
 			<-start
 			session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-				ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+				BlockchainID: fixture.BlockchainID,
 				ChainAssetID: fixture.NativeAssetID, RequestToken: token,
 				CreatedBy: "sweep-queue-race",
 			})
@@ -209,7 +209,7 @@ func TestEVMSweepQueueSessionRejectsUnavailablePolicy(t *testing.T) {
 	}
 	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
 	_, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 		CreatedBy: "sweep-policy-test",
 	})
@@ -228,7 +228,7 @@ func TestEVMSweepQueueSessionFailsClosedWithoutDeploymentPolicy(t *testing.T) {
 	}
 	store, _ := evmsweep.NewStore(db, empty)
 	_, err = store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.NativeAssetID, RequestToken: uuid.New(),
 		CreatedBy: "sweep-empty-policy-test",
 	})
@@ -401,7 +401,7 @@ func newQueuedSweepSessionForAsset(
 		t.Fatal(err)
 	}
 	session, err := store.QueueSession(context.Background(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: assetID, RequestToken: uuid.New(), CreatedBy: "sweep-foundation-test",
 	})
 	if err != nil {
@@ -433,7 +433,7 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 	}
 	addressType := "evm_hex"
 	wallet := models.DepositWallet{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		WalletID: &walletID, ExternalID: "sweep-" + uuid.NewString(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusCompleted,
@@ -504,7 +504,7 @@ func newSweepItem(session models.EVMSweepSession, wallet models.DepositWallet) m
 	// creates a single deposit wallet.
 	path := fmt.Sprintf("m/44'/60'/0'/0/%d", sweepWalletIndex(wallet))
 	return models.EVMSweepItem{
-		ID: uuid.New(), SessionID: session.ID, ProjectID: session.ProjectID,
+		ID: uuid.New(), SessionID: session.ID,
 		BlockchainID: session.BlockchainID, ChainAssetID: session.ChainAssetID,
 		DepositWalletID: wallet.ID, SourceAddress: *wallet.Address,
 		DerivationPath: path, Status: models.EVMSweepItemStatusQueued,

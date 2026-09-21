@@ -76,7 +76,7 @@ func (s *Store) processNextCanonicalWithdrawal(
 			return err
 		}
 		if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM",
-			candidate.ProjectID, candidate.TransactionID, candidate.BlockchainID, now); err != nil {
+			candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
 		if candidate.WithdrawalStatus == string(models.WithdrawalStatusBroadcast) {
@@ -149,7 +149,6 @@ func (s *Store) processNextCanonicalWithdrawal(
 
 type canonicalSettlementCandidate struct {
 	WithdrawalID           uuid.UUID  `gorm:"column:withdrawal_id"`
-	ProjectID              uuid.UUID  `gorm:"column:project_id"`
 	BlockchainID           uuid.UUID  `gorm:"column:blockchain_id"`
 	ChainAssetID           uuid.UUID  `gorm:"column:chain_asset_id"`
 	WithdrawalStatus       string     `gorm:"column:withdrawal_status"`
@@ -174,7 +173,6 @@ func lockNextCanonicalWithdrawal(
 	var candidate canonicalSettlementCandidate
 	result := tx.Raw(`
 		SELECT withdrawal.id AS withdrawal_id,
-		       withdrawal.project_id,
 		       withdrawal.blockchain_id,
 		       withdrawal.chain_asset_id,
 		       withdrawal.status AS withdrawal_status,
@@ -227,7 +225,7 @@ func lockNextCanonicalWithdrawal(
 		return canonicalSettlementCandidate{}, ErrNoCanonicalWithdrawal
 	}
 	if candidate.WithdrawalID == uuid.Nil || candidate.TransactionID == uuid.Nil ||
-		candidate.ProjectID == uuid.Nil || candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil {
+		candidate.BlockchainID == uuid.Nil || candidate.ChainAssetID == uuid.Nil {
 		return canonicalSettlementCandidate{}, ErrCanonicalSettlementConflict
 	}
 	return candidate, nil
@@ -238,12 +236,11 @@ func linkCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandidate
 		UPDATE withdrawals
 		   SET status = 'confirming', chain_transaction_id = ?, updated_at = ?
 		 WHERE id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND status = 'broadcast'
 		   AND tx_hash = ?
 		   AND chain_transaction_id IS NULL
-	`, candidate.TransactionID, now, candidate.WithdrawalID, candidate.ProjectID,
+	`, candidate.TransactionID, now, candidate.WithdrawalID,
 		candidate.BlockchainID, candidate.WithdrawalTxHash)
 	if result.Error != nil {
 		return fmt.Errorf("link canonical EVM withdrawal transaction: %w", result.Error)
@@ -292,12 +289,11 @@ func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandida
 		SELECT id, project_asset_account_id, chain_asset_id, purpose, amount::text AS amount
 		  FROM withdrawal_reservations
 		 WHERE withdrawal_id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND status = 'active'
 		 ORDER BY purpose
 		 FOR UPDATE
-	`, candidate.WithdrawalID, candidate.ProjectID, candidate.BlockchainID).Scan(&rows)
+	`, candidate.WithdrawalID, candidate.BlockchainID).Scan(&rows)
 	if result.Error != nil {
 		return canonicalReservations{}, fmt.Errorf("lock canonical EVM withdrawal reservations: %w", result.Error)
 	}
@@ -344,8 +340,8 @@ func finishCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandida
 	}
 	updates["status"] = status
 	result := tx.Table("withdrawals").Where(
-		"id = ? AND project_id = ? AND blockchain_id = ? AND chain_transaction_id = ? AND status = 'confirming'",
-		candidate.WithdrawalID, candidate.ProjectID, candidate.BlockchainID, candidate.TransactionID,
+		"id = ? AND blockchain_id = ? AND chain_transaction_id = ? AND status = 'confirming'",
+		candidate.WithdrawalID, candidate.BlockchainID, candidate.TransactionID,
 	).Updates(updates)
 	if result.Error != nil {
 		return fmt.Errorf("finish canonical EVM withdrawal: %w", result.Error)
@@ -372,9 +368,8 @@ func consumeCanonicalReservation(
 	postingID := canonicalSettlementUUID(string(role), candidate.WithdrawalID)
 	posting := models.ProjectAssetPosting{
 		ID: postingID, ProjectAssetAccountID: reservation.ProjectAssetAccountID,
-		ProjectID: candidate.ProjectID, BlockchainID: candidate.BlockchainID,
-		ChainAssetID: reservation.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionDebit, Amount: amount, RawAmount: amount.String(),
+		BlockchainID: candidate.BlockchainID, ChainAssetID: reservation.ChainAssetID,
+		Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount, RawAmount: amount.String(),
 		Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 		WithdrawalID: &candidate.WithdrawalID, CreatedBy: workerID,
 		EffectiveAt: now, CreatedAt: now,
@@ -387,11 +382,10 @@ func consumeCanonicalReservation(
 		   SET status = 'consumed', settlement_posting_id = ?, terminal_at = ?, updated_at = ?
 		 WHERE id = ?
 		   AND withdrawal_id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND status = 'active'
 	`, postingID, now, now, reservation.ID, candidate.WithdrawalID,
-		candidate.ProjectID, candidate.BlockchainID)
+		candidate.BlockchainID)
 	if result.Error != nil {
 		return fmt.Errorf("consume canonical EVM withdrawal %s reservation: %w", role, result.Error)
 	}
@@ -423,14 +417,13 @@ func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementC
 		   SET status = 'confirmed', terminal_at = ?, updated_at = ?
 		  FROM signed_transaction_intents AS intent
 		 WHERE intent.withdrawal_id = ?
-		   AND intent.project_id = ?
 		   AND intent.blockchain_id = ?
 		   AND intent.tx_hash = ?
 		   AND intent.evm_nonce_allocation_id = allocation.id
 		   AND allocation.withdrawal_id = intent.withdrawal_id
 		   AND allocation.blockchain_id = intent.blockchain_id
 		   AND allocation.status = 'broadcast'
-	`, now, now, candidate.WithdrawalID, candidate.ProjectID,
+	`, now, now, candidate.WithdrawalID,
 		candidate.BlockchainID, candidate.WithdrawalTxHash)
 	if result.Error != nil {
 		return fmt.Errorf("confirm canonical EVM nonce allocation: %w", result.Error)

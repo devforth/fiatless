@@ -29,7 +29,6 @@ const (
 type EVMSweepCanonicalReorgCase struct {
 	ID                        uuid.UUID                    `gorm:"type:uuid;primaryKey"`
 	EVMSweepLegExecutionID    uuid.UUID                    `gorm:"column:evm_sweep_leg_execution_id;type:uuid"`
-	ProjectID                 uuid.UUID                    `gorm:"type:uuid"`
 	BlockchainID              uuid.UUID                    `gorm:"type:uuid"`
 	ChainAssetID              uuid.UUID                    `gorm:"type:uuid"`
 	ChainTransactionID        uuid.UUID                    `gorm:"type:uuid"`
@@ -65,7 +64,6 @@ func (EVMSweepCanonicalReorgCase) TableName() string {
 type EVMSweepCanonicalReorgAccountFence struct {
 	CaseID                uuid.UUID                            `gorm:"type:uuid;primaryKey"`
 	ProjectAssetAccountID uuid.UUID                            `gorm:"type:uuid;primaryKey"`
-	ProjectID             uuid.UUID                            `gorm:"type:uuid"`
 	BlockchainID          uuid.UUID                            `gorm:"type:uuid"`
 	ChainAssetID          uuid.UUID                            `gorm:"type:uuid"`
 	Purpose               EVMSweepCanonicalReorgAccountPurpose `gorm:"type:varchar(16);primaryKey"`

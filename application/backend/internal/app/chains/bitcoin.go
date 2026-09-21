@@ -74,6 +74,7 @@ type bitcoinChain struct {
 	// Provision. ingester fills the UTXO set the withdrawal lane spends from.
 	bundle   *bitcoinruntime.Bundle
 	ingester *bitcoinutxo.Ingester
+	readNode *bitcoinsync.NodeClient
 	// withdrawalWorker and sweepWorker share a signer, node and fee source; the
 	// sweep's signer is the same value with deposit keys.
 	withdrawalWorker *bitcoinoutbound.Worker
@@ -351,6 +352,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.assetRevision = pinned
+	c.readNode = node
 	return nil
 }
 

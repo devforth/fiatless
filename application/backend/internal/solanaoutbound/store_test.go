@@ -32,8 +32,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var defaultProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")
-
 // Real-shaped base58 pubkeys, CASE SIGNIFICANT.
 const (
 	sourcePubkey      = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
@@ -181,23 +179,23 @@ func (f *fixture) seedAccount(t *testing.T, assetID uuid.UUID) {
 	accountID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (
-			id, project_id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'active', now(), now())`,
-		accountID, defaultProjectID, f.blockchainID, assetID)
+			id, blockchain_id, chain_asset_id, status, created_at, updated_at
+		) VALUES (?, ?, ?, 'active', now(), now())`,
+		accountID, f.blockchainID, assetID)
 	f.creditAccount(t, accountID, assetID, "100")
 }
 
 // credit tops one asset account up. A reservation is refused unless the
-// project's CONFIRMED balance covers it, so a test about a large amount has to
+// account's CONFIRMED balance covers it, so a test about a large amount has to
 // fund a large amount — hardcoding the balance would be testing the fixture.
 func (f *fixture) credit(t *testing.T, assetID uuid.UUID, amount string) {
 	t.Helper()
 	var accountID uuid.UUID
 	if err := f.db.Raw(`
 		SELECT id FROM project_asset_accounts
-		 WHERE project_id = ? AND blockchain_id = ? AND chain_asset_id = ?
-	`, defaultProjectID, f.blockchainID, assetID).Row().Scan(&accountID); err != nil {
-		t.Fatalf("load the project asset account: %v", err)
+		 WHERE blockchain_id = ? AND chain_asset_id = ?
+	`, f.blockchainID, assetID).Row().Scan(&accountID); err != nil {
+		t.Fatalf("load the asset account: %v", err)
 	}
 	f.creditAccount(t, accountID, assetID, amount)
 }
@@ -209,20 +207,20 @@ func (f *fixture) creditAccount(
 	auditID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (
-			id, project_id, actor_type, actor_id, action, target_type, target_id,
+			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at
-		) VALUES (?, ?, 'admin_user', 'operator@example.test',
+		) VALUES (?, 'admin_user', 'operator@example.test',
 			'outbound.balance.adjustment', 'project_asset_account', ?,
 			'{"safe":true}'::jsonb, now())`,
-		auditID, defaultProjectID, uuid.NewString())
+		auditID, uuid.NewString())
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, project_id, blockchain_id, chain_asset_id,
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
 			direction, amount, raw_amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
-		uuid.New(), accountID, defaultProjectID, f.blockchainID, assetID,
+		uuid.New(), accountID, f.blockchainID, assetID,
 		amount, amount, auditID)
 }
 
@@ -252,13 +250,13 @@ func (f *fixture) seedWithdrawalOf(
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 'treasury', ?::numeric, ?, ?, ?,
+		) VALUES (?, ?, ?, ?, 'treasury', ?::numeric, ?, ?, ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now())`,
-		id, defaultProjectID, f.blockchainID, assetID, revision,
+		id, f.blockchainID, assetID, revision,
 		amount, amount, destinationType, destination)
 	return id
 }

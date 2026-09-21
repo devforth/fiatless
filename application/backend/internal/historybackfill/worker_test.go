@@ -168,7 +168,7 @@ func newTestWorker(t *testing.T, store Store, config Config, adapters ...Adapter
 func claimedJob(owner string, key AdapterKey) Job {
 	now := time.Now().UTC()
 	return Job{
-		ID: uuid.New(), ProjectID: uuid.New(), DepositWalletID: uuid.New(), WalletID: uuid.New(), BlockchainID: key.BlockchainID,
+		ID: uuid.New(), DepositWalletID: uuid.New(), WalletID: uuid.New(), BlockchainID: key.BlockchainID,
 		Address: "0x1111111111111111111111111111111111111111", Provider: key.Provider, Stream: key.Stream,
 		Generation: 1, FrozenUpperBoundary: Boundary(`{"block":100}`), OpaqueCursor: json.RawMessage(`{"page":0}`),
 		AllowlistRevision: 1, MaxAttempts: 5, LeaseOwner: owner,

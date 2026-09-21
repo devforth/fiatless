@@ -29,14 +29,13 @@ import (
 type lifecycleEvent struct {
 	EventType string `gorm:"column:event_type"`
 	Payload   []byte `gorm:"column:payload"`
-	ProjectID string `gorm:"column:project_id"`
 }
 
 func lifecycleEvents(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) []lifecycleEvent {
 	t.Helper()
 	var rows []lifecycleEvent
 	if err := db.Raw(`
-		SELECT event_type, payload::text AS payload, project_id::text AS project_id
+		SELECT event_type, payload::text AS payload
 		  FROM outbox_events
 		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?
 		 ORDER BY created_at, event_type

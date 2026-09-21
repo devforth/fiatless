@@ -53,7 +53,6 @@ type SweepReconciliationLease struct {
 	SessionID                     uuid.UUID
 	ItemID                        uuid.UUID
 	ExecutionID                   uuid.UUID
-	ProjectID                     uuid.UUID
 	BlockchainID                  uuid.UUID
 	ChainAssetID                  uuid.UUID
 	NonceStateID                  uuid.UUID
@@ -192,7 +191,6 @@ type SweepRebroadcastAuthorization struct {
 	SessionID                 uuid.UUID
 	ItemID                    uuid.UUID
 	ExecutionID               uuid.UUID
-	ProjectID                 uuid.UUID
 	BlockchainID              uuid.UUID
 	ChainAssetID              uuid.UUID
 	NonceStateID              uuid.UUID
@@ -391,7 +389,7 @@ func findSweepReconciliationCandidate(
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
-		       execution.session_id, execution.project_id,
+		       execution.session_id,
 		       execution.blockchain_id, execution.chain_asset_id,
 		       allocation.nonce_state_id,
 		       allocation.id AS allocation_id,
@@ -403,7 +401,6 @@ func findSweepReconciliationCandidate(
 		  FROM evm_sweep_reconciliation_cases AS reconciliation
 		  JOIN evm_sweep_leg_executions AS execution
 		    ON execution.id = reconciliation.evm_sweep_leg_execution_id
-		   AND execution.project_id = reconciliation.project_id
 		   AND execution.blockchain_id = reconciliation.blockchain_id
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.id = reconciliation.signed_transaction_intent_id
@@ -500,7 +497,6 @@ func validSweepReconciliationRootState(state sweepBroadcastState) bool {
 	if state.Reconciliation == nil ||
 		!state.structuralIdentityValid() ||
 		state.Locator.ReconciliationID != state.Reconciliation.ID ||
-		state.Reconciliation.ProjectID != state.Session.ProjectID ||
 		state.Reconciliation.BlockchainID != state.Session.BlockchainID ||
 		state.Reconciliation.ExecutionID != state.Execution.ExecutionID ||
 		state.Reconciliation.IntentID != state.Intent.ID ||
@@ -673,7 +669,6 @@ func sweepReconciliationLeaseFromState(
 		SessionID:                     state.Session.SessionID,
 		ItemID:                        state.Item.ItemID,
 		ExecutionID:                   state.Execution.ExecutionID,
-		ProjectID:                     state.Session.ProjectID,
 		BlockchainID:                  state.Session.BlockchainID,
 		ChainAssetID:                  state.Session.ChainAssetID,
 		NonceStateID:                  state.NonceState.ID,
@@ -774,7 +769,6 @@ func sweepReconciliationLocatorFromLease(
 		ExecutionID:      lease.ExecutionID,
 		ItemID:           lease.ItemID,
 		SessionID:        lease.SessionID,
-		ProjectID:        lease.ProjectID,
 		BlockchainID:     lease.BlockchainID,
 		ChainAssetID:     lease.ChainAssetID,
 		NonceStateID:     lease.NonceStateID,
@@ -804,7 +798,6 @@ func sweepReconciliationIdentityMatchesLease(
 		state.Session.SessionID != lease.SessionID ||
 		state.Item.ItemID != lease.ItemID ||
 		state.Execution.ExecutionID != lease.ExecutionID ||
-		state.Session.ProjectID != lease.ProjectID ||
 		state.Session.BlockchainID != lease.BlockchainID ||
 		state.Session.ChainAssetID != lease.ChainAssetID ||
 		state.NonceState.ID != lease.NonceStateID ||
@@ -815,7 +808,6 @@ func sweepReconciliationIdentityMatchesLease(
 		state.Execution.SourceAddress != lease.SourceAddress ||
 		state.Intent.TxHash != lease.TxHash ||
 		state.Attempt.Provider != lease.ProviderID ||
-		state.Reconciliation.ProjectID != state.Session.ProjectID ||
 		state.Reconciliation.BlockchainID != state.Session.BlockchainID ||
 		state.Reconciliation.ExecutionID != state.Execution.ExecutionID ||
 		state.Reconciliation.IntentID != state.Intent.ID ||
@@ -1073,7 +1065,6 @@ func validSweepReconciliationLease(lease SweepReconciliationLease) bool {
 		lease.SessionID != uuid.Nil &&
 		lease.ItemID != uuid.Nil &&
 		lease.ExecutionID != uuid.Nil &&
-		lease.ProjectID != uuid.Nil &&
 		lease.BlockchainID != uuid.Nil &&
 		lease.ChainAssetID != uuid.Nil &&
 		lease.NonceStateID != uuid.Nil &&
@@ -1119,7 +1110,6 @@ func validSweepRebroadcastAuthorization(
 		authorization.SessionID != uuid.Nil &&
 		authorization.ItemID != uuid.Nil &&
 		authorization.ExecutionID != uuid.Nil &&
-		authorization.ProjectID != uuid.Nil &&
 		authorization.BlockchainID != uuid.Nil &&
 		authorization.ChainAssetID != uuid.Nil &&
 		authorization.NonceStateID != uuid.Nil &&

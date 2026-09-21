@@ -438,13 +438,13 @@ func seedBitcoinWithdrawal(
 	withdrawalID := uuid.New()
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, project_id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id, allowlist_revision,
 			source, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, 'treasury', 0.005::numeric, '0.005', 'address', ?,
+		) VALUES (?, ?, ?, 1, 'treasury', 0.005::numeric, '0.005', 'address', ?,
 			'normal', 'queued', 10, now(), 'bitcoin-reorg-test', now(), now())`,
-		withdrawalID, confirmationworker.DefaultProjectID, blockchainID, assetID,
+		withdrawalID, blockchainID, assetID,
 		destination)
 	return withdrawalID
 }

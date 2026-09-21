@@ -161,11 +161,11 @@ func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
 		now := databaseTime(t, fixture.db)
 		result := fixture.db.Exec(`
 			INSERT INTO outbox_events (
-				id, project_id, deduplication_key, event_type, aggregate_type,
+				id, deduplication_key, event_type, aggregate_type,
 				aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-			) VALUES (?, ?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
+			) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
 			          '{"conflicting":true}'::jsonb, ?, ?, ?)
-		`, uuid.New(), testProjectID, withdrawalBroadcastEventKey(lease.WithdrawalID),
+		`, uuid.New(), withdrawalBroadcastEventKey(lease.WithdrawalID),
 			lease.WithdrawalID.String(), now, now, now)
 		if result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("seed conflicting observed outbox rows=%d err=%v", result.RowsAffected, result.Error)

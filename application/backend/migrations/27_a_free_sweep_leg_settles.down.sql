@@ -47,8 +47,7 @@ LOCK TABLE public.market_rate_provider_polls, public.market_rate_observations,
 -- table always holds the seeded security_admin row, and it sorts first) and
 -- version 20 would be irreversible by construction rather than by policy.
 --
--- WHY admin_roles NEEDED AN EXEMPTION, and why it is the same shape as the one
--- `projects` already had. The up migration SEEDS a row -- `security_admin`,
+-- WHY admin_roles NEEDED AN EXEMPTION. The up migration SEEDS a row -- `security_admin`,
 -- because the foreign key cannot be added while the live account names a role
 -- with no row. admin_roles sorts first alphabetically, so without an exemption
 -- this loop would find it occupied on EVERY database the moment version 19
@@ -77,13 +76,6 @@ BEGIN
                 'SELECT EXISTS (SELECT 1 FROM public.%I'
                 '  WHERE name <> %L OR permissions <> %L::jsonb)',
                 relation, 'security_admin', '["*"]') INTO occupied;
-        ELSIF relation = 'projects' THEN
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I'
-                '  WHERE id <> %L'
-                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %L)',
-                relation, '00000000-0000-0000-0000-000000000001',
-                'migration:8_functions_triggers_views_constraints_grants') INTO occupied;
         ELSE
             EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
               INTO occupied;
@@ -137,7 +129,6 @@ BEGIN
       INTO hold_account, hold_asset, hold_amount, hold_status
       FROM public.evm_sweep_fee_reservations AS reservation
      WHERE reservation.id = NEW.fee_reservation_id
-       AND reservation.project_id = NEW.project_id
        AND reservation.blockchain_id = NEW.blockchain_id
      FOR UPDATE;
     IF NOT FOUND THEN
@@ -213,7 +204,6 @@ BEGIN
     END IF;
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.evm_sweep_item_id IS DISTINCT FROM OLD.evm_sweep_item_id OR
-       NEW.project_id IS DISTINCT FROM OLD.project_id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.native_chain_asset_id IS DISTINCT FROM OLD.native_chain_asset_id OR
        NEW.project_asset_account_id IS DISTINCT FROM OLD.project_asset_account_id OR

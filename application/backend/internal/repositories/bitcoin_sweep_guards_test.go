@@ -25,10 +25,10 @@ func (f bitcoinUTXOFixture) sweepRun(
 	}
 	query := `
 		INSERT INTO bitcoin_sweep_runs (
-			id, project_id, blockchain_id, chain_asset_id, status, reservation_id,
+			id, blockchain_id, chain_asset_id, status, reservation_id,
 			treasury_address, lease_owner, lease_acquired_at, lease_expires_at,
 			lease_fencing_token, attempt_count, last_attempt_at, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
+		) VALUES (?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
 			CASE WHEN ? = 'signing' THEN 'sweep-test' ELSE NULL END,
 			` + lease + `,
 			CASE WHEN ? = 'signing' THEN clock_timestamp() + interval '5 minutes' ELSE NULL END,
@@ -36,7 +36,7 @@ func (f bitcoinUTXOFixture) sweepRun(
 			CASE WHEN ? = 'signing' THEN 1 ELSE 0 END,
 			CASE WHEN ? = 'signing' THEN clock_timestamp() ELSE NULL END,
 			'sweep-test')`
-	return id, f.db.Exec(query, id, outboundDefaultProjectID, f.blockchainID,
+	return id, f.db.Exec(query, id, f.blockchainID,
 		assetID, status, reservation, status, status, status, status, status).Error
 }
 
@@ -56,16 +56,16 @@ func (f bitcoinUTXOFixture) signSweep(t *testing.T, intent sweepIntent) (uuid.UU
 	id := uuid.New()
 	return id, f.db.Exec(`
 		INSERT INTO bitcoin_sweep_intents (
-			id, run_id, project_id, blockchain_id, reservation_id, txid,
+			id, run_id, blockchain_id, reservation_id, txid,
 			input_count, input_total_sat, treasury_sat, fee_sat,
 			treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
 			-- Migration 70 requires the exact wire bytes and their digest before
 			-- a consolidation may exist at all, because a send that is not
 			-- recorded first cannot be recovered.
 			signed_transaction_bytes, signed_transaction_sha256
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, 10, ?,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '\x001422'::bytea, 10, ?,
 			'\x0200000001'::bytea, sha256('\x0200000001'::bytea))
-	`, id, intent.runID, outboundDefaultProjectID, f.blockchainID,
+	`, id, intent.runID, f.blockchainID,
 		intent.reservationID, intent.txid, intent.inputCount, intent.inputTotalSat,
 		intent.treasurySat, intent.feeSat, intent.vsize).Error
 }
@@ -408,11 +408,11 @@ func TestASweepLinkIsImmutable(t *testing.T) {
 	linkID := uuid.New()
 	if err := fixture.db.Exec(`
 		INSERT INTO bitcoin_sweep_transaction_links (
-			id, run_id, sweep_intent_id, chain_transaction_id, project_id,
+			id, run_id, sweep_intent_id, chain_transaction_id,
 			blockchain_id, tx_hash, address, is_treasury, linked_by, linked_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
+		) VALUES (?, ?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
 			true, 'sweep-test', clock_timestamp(), clock_timestamp())`,
-		linkID, fixture.runID, intentID, fixture.chainTxID, outboundDefaultProjectID,
+		linkID, fixture.runID, intentID, fixture.chainTxID,
 		fixture.blockchainID, txid).Error; err != nil {
 		t.Fatalf("link the consolidation to its transaction: %v", err)
 	}

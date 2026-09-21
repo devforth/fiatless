@@ -86,20 +86,21 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		t.Fatalf("posted fee %s, want the fee actually burned %s", postedFee, want)
 	}
 
-	// The balance a project may now spend: seeded 100 TRX, charged the fee only.
+	// The balance the treasury may now spend: seeded 100 TRX, charged the fee
+	// only. The account, not the install, is the key the database itself uses.
 	var spendable decimal.Decimal
 	if err := fixture.db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
 		     - COALESCE((
 		         SELECT SUM(hold.amount) FROM withdrawal_reservations AS hold
-		          WHERE hold.project_id = posting.project_id
+		          WHERE hold.project_asset_account_id = posting.project_asset_account_id
 		            AND hold.chain_asset_id = posting.chain_asset_id
 		            AND hold.status = 'active'
 		       ), 0)
 		  FROM project_asset_postings AS posting
-		 WHERE posting.project_id = ? AND posting.chain_asset_id = ?
-		 GROUP BY posting.project_id, posting.chain_asset_id
-	`, adoptionProjectID, fixture.assetID).Row().Scan(&spendable); err != nil {
+		 WHERE posting.chain_asset_id = ?
+		 GROUP BY posting.project_asset_account_id, posting.chain_asset_id
+	`, fixture.assetID).Row().Scan(&spendable); err != nil {
 		t.Fatalf("read the spendable balance: %v", err)
 	}
 	if want := decimal.NewFromInt(100).Sub(decimal.NewFromInt(feeSun).Shift(-6)); !spendable.Equal(want) {

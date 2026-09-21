@@ -14,18 +14,17 @@ import (
 )
 
 func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
-	projectID := uuid.New()
 	withdrawalID := uuid.New()
 	now := time.Date(2026, time.July, 18, 10, 0, 0, 0, time.UTC)
 	store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
-		ID: withdrawalID, ProjectID: projectID, NetworkID: uuid.New(), AssetID: uuid.New(),
+		ID: withdrawalID, NetworkID: uuid.New(), AssetID: uuid.New(),
 		Amount: testutil.MustParseExactAmount("1"), Status: models.WithdrawalStatusConfirmed,
 		EffectiveStatus: "operator_attention", LastSettledStatus: models.WithdrawalStatusConfirmed,
 		CreatedAt: now, UpdatedAt: now,
 	}}
 
 	request := pathRequest(http.MethodGet, "/api/v1/withdrawals/"+withdrawalID.String(), withdrawalID)
-	response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, request, projectID))
+	response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -41,7 +40,6 @@ func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
 }
 
 func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
-	projectID := uuid.New()
 	networkID := uuid.New()
 	assetID := uuid.New()
 	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{{
@@ -53,7 +51,7 @@ func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 	}}}
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
-	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request, projectID))
+	response := execute(t, newTestHandler(store).ListBalances, withPublicAPIPrincipal(t, request))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}

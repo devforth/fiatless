@@ -37,7 +37,6 @@ import (
 // lane can reach that evidence.
 
 const (
-	xrplSweepFixtureProject = "00000000-0000-0000-0000-000000000001"
 	// The CAIP-2 reference for Testnet. XRPL's references are ORDINALS, not
 	// chain ids and not genesis hashes — server_info reports the same number as
 	// network_id, which is what the identity check compares against.

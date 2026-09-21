@@ -205,7 +205,7 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 //
 // TestACrashedConsolidationResendsItsExactBytes stops at run status `broadcast`.
 // A consolidation that resends correctly and then never settles is the worst
-// shape this lane has: the deposits are debited from the projects and the
+// shape this lane has: the deposits are debited from the ledger and the
 // treasury is credited nothing, so the principal leaves the ledger entirely with
 // no error anywhere.
 func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {

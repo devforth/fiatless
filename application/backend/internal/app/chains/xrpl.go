@@ -683,10 +683,9 @@ func (resolver *registryXRPLSweepSourceSignerResolver) ResolveXRPLSourceSigner(
 	// throughout, so every component is a UUID or a number. No chain-id component:
 	// XRPL has none, and a zero would read as "chain zero".
 	reference := fmt.Sprintf(
-		"local://%s/%s/%s/%s/%s/%s/%d/%d",
+		"local://%s/%s/%s/%s/%s/%d/%d",
 		xrplSweepSignerKeyReferenceLabel,
 		identity.BlockchainID,
-		identity.ProjectID,
 		identity.DepositWalletID,
 		identity.WalletMetaID,
 		identity.WalletID,
@@ -712,7 +711,6 @@ func (resolver *registryXRPLSweepSourceSignerResolver) validIdentity(
 	return resolver != nil &&
 		!nilEVMSweepResolverDependency(resolver.keyGenerator) &&
 		identity.Role == evmsweep.SignerRoleDepositWallet &&
-		identity.ProjectID != uuid.Nil &&
 		identity.BlockchainID != uuid.Nil &&
 		identity.BlockchainID == resolver.blockchainID &&
 		identity.EVMSweepItemID != uuid.Nil &&

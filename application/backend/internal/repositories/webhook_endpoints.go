@@ -18,12 +18,12 @@ import (
 
 // Endpoint management is not idempotency-keyed: the registration response
 // carries the derived signing secret, and a stored idempotency response would
-// put it at rest. (project_id, url) is unique instead.
+// put it at rest. The url is unique instead.
 
-// maxWebhookEndpointsPerProject is only the wording of the error; the quota
-// trigger owns the count under a per-project advisory lock, so counting here
-// would be a raceable duplicate.
-const maxWebhookEndpointsPerProject = 20
+// maxWebhookEndpoints is only the wording of the error; the quota trigger owns
+// the count under an advisory lock, so counting here would be a raceable
+// duplicate.
+const maxWebhookEndpoints = 20
 
 // pgProgramLimitExceeded is the SQLSTATE the quota trigger raises.
 const pgProgramLimitExceeded = "54000"
@@ -37,7 +37,6 @@ var webhookReasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
 // the caller from the deployment key and this record's version.
 type WebhookEndpointRecord struct {
 	ID                 uuid.UUID `gorm:"column:id"`
-	ProjectID          uuid.UUID `gorm:"column:project_id"`
 	URL                string    `gorm:"column:url"`
 	Description        *string   `gorm:"column:description"`
 	SecretVersion      int       `gorm:"column:secret_version"`
@@ -63,7 +62,6 @@ type WebhookEndpointListQuery struct {
 // registration recovers its secret.
 func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	ctx context.Context,
-	projectID uuid.UUID,
 	params RegisterWebhookEndpointParams,
 ) (WebhookEndpointRecord, bool, error) {
 	if s == nil || s.db == nil {
@@ -89,10 +87,7 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		created bool
 	)
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
-		existing, err := loadWebhookEndpointByURL(tx, projectID, endpointURL)
+		existing, err := loadWebhookEndpointByURL(tx, endpointURL)
 		if err != nil {
 			return err
 		}
@@ -108,18 +103,18 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		endpointID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO webhook_endpoints (
-				id, project_id, url, description, secret_version, status,
+				id, url, description, secret_version, status,
 				created_by, created_at, updated_at
-			) VALUES (?, ?, ?, ?, 1, 'active', ?, now(), now())
-		`, endpointID, projectID, endpointURL, descriptionValue, registeredBy).Error; err != nil {
+			) VALUES (?, ?, ?, 1, 'active', ?, now(), now())
+		`, endpointID, endpointURL, descriptionValue, registeredBy).Error; err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded {
 				return fmt.Errorf("%w: a project may register at most %d active webhook endpoints: %s",
-					ErrExternalAPIConflict, maxWebhookEndpointsPerProject, pgErr.Message)
+					ErrExternalAPIConflict, maxWebhookEndpoints, pgErr.Message)
 			}
 			return fmt.Errorf("register webhook endpoint: %w", err)
 		}
-		stored, err := loadWebhookEndpoint(tx, projectID, endpointID)
+		stored, err := loadWebhookEndpoint(tx, endpointID)
 		if err != nil {
 			return err
 		}
@@ -134,7 +129,6 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 
 func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 	ctx context.Context,
-	projectID uuid.UUID,
 	query WebhookEndpointListQuery,
 ) ([]WebhookEndpointRecord, error) {
 	if s == nil || s.db == nil {
@@ -143,13 +137,9 @@ func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 	if err := validatePageQuery(query.Cursor, query.Limit); err != nil {
 		return nil, err
 	}
-	if err := s.ensureActiveProject(ctx, s.db, projectID); err != nil {
-		return nil, err
-	}
 	statement := s.db.WithContext(ctx).
 		Table("webhook_endpoints").
 		Select(webhookEndpointColumns).
-		Where("project_id = ?", projectID).
 		Order("created_at DESC, id DESC").
 		Limit(query.Limit)
 	if query.Cursor != nil {
@@ -168,7 +158,6 @@ func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 // to it survives.
 func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 	ctx context.Context,
-	projectID uuid.UUID,
 	endpointID uuid.UUID,
 	reasonCode string,
 ) (WebhookEndpointRecord, error) {
@@ -180,7 +169,7 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 		return WebhookEndpointRecord{}, fmt.Errorf(
 			"%w: reason code must be lowercase snake_case", ErrExternalAPIInvalid)
 	}
-	return s.updateWebhookEndpoint(ctx, projectID, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
+	return s.updateWebhookEndpoint(ctx, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status == string(models.WebhookEndpointStatusDisabled) {
 			return nil
 		}
@@ -188,8 +177,8 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 			UPDATE webhook_endpoints
 			   SET status = 'disabled', disabled_reason_code = ?,
 			       updated_at = clock_timestamp()
-			 WHERE id = ? AND project_id = ? AND status = 'active'
-		`, reasonCode, endpointID, projectID).Error
+			 WHERE id = ? AND status = 'active'
+		`, reasonCode, endpointID).Error
 	})
 }
 
@@ -198,10 +187,9 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 // secret from this response.
 func (s *SQLExternalAPIStore) RotateWebhookEndpointSecret(
 	ctx context.Context,
-	projectID uuid.UUID,
 	endpointID uuid.UUID,
 ) (WebhookEndpointRecord, error) {
-	return s.updateWebhookEndpoint(ctx, projectID, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
+	return s.updateWebhookEndpoint(ctx, endpointID, func(tx *gorm.DB, current WebhookEndpointRecord) error {
 		if current.Status != string(models.WebhookEndpointStatusActive) {
 			return fmt.Errorf("%w: only an active endpoint can rotate its secret",
 				ErrExternalAPIConflict)
@@ -209,14 +197,13 @@ func (s *SQLExternalAPIStore) RotateWebhookEndpointSecret(
 		return tx.Exec(`
 			UPDATE webhook_endpoints
 			   SET secret_version = secret_version + 1, updated_at = clock_timestamp()
-			 WHERE id = ? AND project_id = ? AND status = 'active'
-		`, endpointID, projectID).Error
+			 WHERE id = ? AND status = 'active'
+		`, endpointID).Error
 	})
 }
 
 func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	ctx context.Context,
-	projectID uuid.UUID,
 	endpointID uuid.UUID,
 	mutate func(*gorm.DB, WebhookEndpointRecord) error,
 ) (WebhookEndpointRecord, error) {
@@ -229,24 +216,21 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	}
 	var record WebhookEndpointRecord
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureActiveProject(ctx, tx, projectID); err != nil {
-			return err
-		}
 		var locked int64
 		if err := tx.Raw(`
 			SELECT 1 FROM webhook_endpoints
-			 WHERE id = ? AND project_id = ? FOR UPDATE
-		`, endpointID, projectID).Scan(&locked).Error; err != nil {
+			 WHERE id = ? FOR UPDATE
+		`, endpointID).Scan(&locked).Error; err != nil {
 			return fmt.Errorf("lock webhook endpoint: %w", err)
 		}
-		current, err := loadWebhookEndpoint(tx, projectID, endpointID)
+		current, err := loadWebhookEndpoint(tx, endpointID)
 		if err != nil {
 			return err
 		}
 		if err := mutate(tx, *current); err != nil {
 			return err
 		}
-		updated, err := loadWebhookEndpoint(tx, projectID, endpointID)
+		updated, err := loadWebhookEndpoint(tx, endpointID)
 		if err != nil {
 			return err
 		}
@@ -259,14 +243,14 @@ func (s *SQLExternalAPIStore) updateWebhookEndpoint(
 	return record, nil
 }
 
-const webhookEndpointColumns = `id, project_id, url, description, secret_version,
+const webhookEndpointColumns = `id, url, description, secret_version,
 	status, disabled_reason_code, created_at, updated_at`
 
-func loadWebhookEndpoint(tx *gorm.DB, projectID, endpointID uuid.UUID) (*WebhookEndpointRecord, error) {
+func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
 	if err := tx.Table("webhook_endpoints").
 		Select(webhookEndpointColumns).
-		Where("id = ? AND project_id = ?", endpointID, projectID).
+		Where("id = ?", endpointID).
 		Limit(1).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("load webhook endpoint: %w", err)
 	}
@@ -276,11 +260,11 @@ func loadWebhookEndpoint(tx *gorm.DB, projectID, endpointID uuid.UUID) (*Webhook
 	return &records[0], nil
 }
 
-func loadWebhookEndpointByURL(tx *gorm.DB, projectID uuid.UUID, endpointURL string) (*WebhookEndpointRecord, error) {
+func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
 	if err := tx.Table("webhook_endpoints").
 		Select(webhookEndpointColumns).
-		Where("project_id = ? AND url = ?", projectID, endpointURL).
+		Where("url = ?", endpointURL).
 		Limit(1).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("load webhook endpoint by url: %w", err)
 	}

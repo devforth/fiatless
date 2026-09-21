@@ -14,8 +14,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // Scope is one explicitly granted API capability. There is no wildcard or
@@ -45,17 +43,15 @@ var knownScopes = map[Scope]struct{}{
 // KeyConfig is one configured bootstrap key. SHA256 must be the lowercase or
 // uppercase hexadecimal SHA-256 digest of the plaintext Bearer credential.
 type KeyConfig struct {
-	ID        string  `json:"id"`
-	ProjectID string  `json:"project_id"`
-	SHA256    string  `json:"sha256"`
-	Scopes    []Scope `json:"scopes"`
+	ID     string  `json:"id"`
+	SHA256 string  `json:"sha256"`
+	Scopes []Scope `json:"scopes"`
 }
 
 type verifiedKey struct {
-	id        string
-	projectID uuid.UUID
-	digest    [sha256.Size]byte
-	scopes    map[Scope]struct{}
+	id     string
+	digest [sha256.Size]byte
+	scopes map[Scope]struct{}
 }
 
 // Verifier authenticates a presented plaintext credential against configured
@@ -67,27 +63,12 @@ type Verifier struct {
 // Principal is the non-secret identity placed in request context after a key
 // has authenticated successfully.
 type Principal struct {
-	keyID     string
-	projectID uuid.UUID
-	scopes    map[Scope]struct{}
-	// Inbound ceilings carried with the identity so the limiter has one code
-	// path; zero means "unlimited" and only the zero Principal produces it.
-	keyLimit     int
-	projectLimit int
-}
-
-// RateLimits returns the per-key and per-project inbound request ceilings that
-// apply to this credential, in requests per minute.
-func (p Principal) RateLimits() (perKey, perProject int) {
-	return p.keyLimit, p.projectLimit
+	keyID  string
+	scopes map[Scope]struct{}
 }
 
 // KeyID returns the configured, non-secret identifier for the credential.
 func (p Principal) KeyID() string { return p.keyID }
-
-// ProjectID returns the tenant bound to the credential; every query and
-// mutation must be scoped with it, never with a request-supplied project id.
-func (p Principal) ProjectID() uuid.UUID { return p.projectID }
 
 // HasAll reports whether the principal has every required scope.
 func (p Principal) HasAll(required ...Scope) bool {
@@ -173,11 +154,6 @@ func validateKeyConfig(cfg KeyConfig) (verifiedKey, error) {
 	if len(id) > 128 {
 		return verifiedKey{}, errors.New("id must be at most 128 bytes")
 	}
-	projectID, err := uuid.Parse(cfg.ProjectID)
-	if err != nil || projectID == uuid.Nil {
-		return verifiedKey{}, errors.New("project_id must be a non-zero UUID")
-	}
-
 	digestBytes, err := hex.DecodeString(cfg.SHA256)
 	if err != nil || len(digestBytes) != sha256.Size {
 		return verifiedKey{}, errors.New("sha256 must be exactly 64 hexadecimal characters")
@@ -199,7 +175,7 @@ func validateKeyConfig(cfg KeyConfig) (verifiedKey, error) {
 		scopes[scope] = struct{}{}
 	}
 
-	return verifiedKey{id: id, projectID: projectID, digest: digest, scopes: scopes}, nil
+	return verifiedKey{id: id, digest: digest, scopes: scopes}, nil
 }
 
 // Authenticate hashes secret once, compares it to every configured digest in
@@ -225,7 +201,7 @@ func (v *Verifier) Authenticate(secret string) (Principal, bool) {
 	for scope := range matched.scopes {
 		scopes[scope] = struct{}{}
 	}
-	return Principal{keyID: matched.id, projectID: matched.projectID, scopes: scopes}, true
+	return Principal{keyID: matched.id, scopes: scopes}, true
 }
 
 type principalContextKey struct{}

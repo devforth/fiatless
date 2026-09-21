@@ -216,7 +216,7 @@ func newERC20FreshnessFixture(
 		t.Fatal(err)
 	}
 	session, err := store.QueueSession(t.Context(), evmsweep.QueueSessionRequest{
-		ProjectID: outboundDefaultProjectID, BlockchainID: asset.BlockchainID,
+		BlockchainID: asset.BlockchainID,
 		ChainAssetID: asset.TokenAssetID, RequestToken: uuid.New(), CreatedBy: "erc20-freshness-test",
 	})
 	if err != nil {

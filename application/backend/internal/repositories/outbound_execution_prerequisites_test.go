@@ -61,8 +61,8 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 		t.Fatalf("create chain transaction: %v", err)
 	}
 	compatibility := models.ProjectChainTransaction{
-		ProjectID: outboundDefaultProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.BlockchainID, Source: models.ProjectTransactionSourceDeposit,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceDeposit,
 	}
 	if err := db.Omit(clause.Associations).Create(&compatibility).Error; err != nil {
 		t.Fatalf("create compatibility visibility: %v", err)
@@ -70,22 +70,22 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 
 	var backfilled models.ProjectChainTransactionRole
 	if err := db.First(&backfilled,
-		"project_id = ? AND chain_transaction_id = ? AND role = ?",
-		outboundDefaultProjectID, transaction.ID, models.ProjectTransactionSourceDeposit,
+		"chain_transaction_id = ? AND role = ?",
+		transaction.ID, models.ProjectTransactionSourceDeposit,
 	).Error; err != nil {
 		t.Fatalf("the role mirror did not produce a deposit role: %v", err)
 	}
 
 	withdrawalRole := models.ProjectChainTransactionRole{
-		ProjectID: outboundDefaultProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
 	}
 	if err := db.Omit(clause.Associations).Create(&withdrawalRole).Error; err != nil {
 		t.Fatalf("append second role: %v", err)
 	}
 	var roleCount int64
 	if err := db.Model(&models.ProjectChainTransactionRole{}).
-		Where("project_id = ? AND chain_transaction_id = ?", outboundDefaultProjectID, transaction.ID).
+		Where("chain_transaction_id = ?", transaction.ID).
 		Count(&roleCount).Error; err != nil {
 		t.Fatalf("count coexisting transaction roles: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	}
 	var retainedCompatibility models.ProjectChainTransaction
 	if err := db.First(&retainedCompatibility,
-		"project_id = ? AND chain_transaction_id = ?", outboundDefaultProjectID, transaction.ID,
+		"chain_transaction_id = ?", transaction.ID,
 	).Error; err != nil {
 		t.Fatalf("load retained compatibility visibility: %v", err)
 	}
@@ -102,8 +102,8 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 		t.Fatalf("compatibility source = %q, want original deposit", retainedCompatibility.Source)
 	}
 	if err := db.Model(&models.ProjectChainTransactionRole{}).
-		Where("project_id = ? AND chain_transaction_id = ? AND role = ?",
-			outboundDefaultProjectID, transaction.ID, models.ProjectTransactionSourceWithdrawal).
+		Where("chain_transaction_id = ? AND role = ?",
+			transaction.ID, models.ProjectTransactionSourceWithdrawal).
 		Update("role", models.ProjectTransactionSourceManual).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("role mutation error = %v, want append-only rejection", err)
 	}
@@ -113,14 +113,14 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 		t.Fatalf("create compatibility-mirror transaction: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransaction{
-		ProjectID: outboundDefaultProjectID, ChainTransactionID: compatMirrored.ID,
-		BlockchainID: fixture.BlockchainID, Source: models.ProjectTransactionSourceSweep,
+		ChainTransactionID: compatMirrored.ID,
+		BlockchainID:       fixture.BlockchainID, Source: models.ProjectTransactionSourceSweep,
 	}).Error; err != nil {
 		t.Fatalf("insert compatibility row after v11: %v", err)
 	}
 	if err := db.First(&models.ProjectChainTransactionRole{},
-		"project_id = ? AND chain_transaction_id = ? AND role = ?",
-		outboundDefaultProjectID, compatMirrored.ID, models.ProjectTransactionSourceSweep,
+		"chain_transaction_id = ? AND role = ?",
+		compatMirrored.ID, models.ProjectTransactionSourceSweep,
 	).Error; err != nil {
 		t.Fatalf("load compatibility-mirrored role: %v", err)
 	}
@@ -130,14 +130,14 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 		t.Fatalf("create role-mirror transaction: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ProjectID: outboundDefaultProjectID, ChainTransactionID: roleMirrored.ID,
-		BlockchainID: fixture.BlockchainID, Role: models.ProjectTransactionSourceManual,
+		ChainTransactionID: roleMirrored.ID,
+		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceManual,
 	}).Error; err != nil {
 		t.Fatalf("insert role-first visibility: %v", err)
 	}
 	if err := db.First(&models.ProjectChainTransaction{},
-		"project_id = ? AND chain_transaction_id = ? AND source = ?",
-		outboundDefaultProjectID, roleMirrored.ID, models.ProjectTransactionSourceManual,
+		"chain_transaction_id = ? AND source = ?",
+		roleMirrored.ID, models.ProjectTransactionSourceManual,
 	).Error; err != nil {
 		t.Fatalf("load role-mirrored compatibility row: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 	}
 }
 
-func TestEVMFeeSettlementRejectsWrongAssetAccountProjectAndNetwork(t *testing.T) {
+func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
@@ -341,7 +341,6 @@ func TestEVMFeeSettlementRejectsWrongAssetAccountProjectAndNetwork(t *testing.T)
 		fn   func(*models.ProjectAssetPosting)
 	}{
 		{name: "account", fn: func(p *models.ProjectAssetPosting) { p.ProjectAssetAccountID = scenario.principalAccount.ID }},
-		{name: "project", fn: func(p *models.ProjectAssetPosting) { p.ProjectID = uuid.New() }},
 		{name: "network", fn: func(p *models.ProjectAssetPosting) { p.BlockchainID = uuid.New() }},
 	} {
 		t.Run(mutate.name, func(t *testing.T) {
@@ -366,7 +365,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	nextAttemptAt := createdAt.Add(time.Minute)
 	amount := testutil.MustParseExactAmount("1")
 	withdrawal := models.Withdrawal{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
 		AllowlistRevision: 1, Source: "treasury", Amount: amount, RawAmount: amount.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
@@ -416,7 +415,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	digest := sha256.Sum256(signedBytes)
 	intent := SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
-		ProjectID: outboundDefaultProjectID, BlockchainID: fixture.BlockchainID,
+		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 1,
 		WithdrawalFencingToken: 1, Protocol: OutboundProtocolEVM,
 		ProtocolIdentity:       datatypes.JSON([]byte(`{"nonce":"7","from_address":"` + outboundSettlementSigner + `"}`)),
@@ -446,7 +445,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	}
 
 	reconciliation := OutboundReconciliationCase{
-		ID: uuid.New(), ProjectID: outboundDefaultProjectID,
+		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
 		SignedTransactionIntentID: intent.ID, Generation: 1,
 		ReasonCode: "expired_lease_test", Status: OutboundReconciliationStatusPending,
@@ -526,8 +525,8 @@ func seedOutboundSettlementScenario(
 		t, db, fixture.BlockchainID, feeAmount, feeRawAtomic, succeeded,
 	)
 	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
-		ProjectID: outboundDefaultProjectID, ChainTransactionID: transaction.ID,
-		BlockchainID: fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		ChainTransactionID: transaction.ID,
+		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
 	}).Error; err != nil {
 		t.Fatalf("create withdrawal transaction role: %v", err)
 	}
@@ -753,7 +752,7 @@ func newOutboundSettlementPosting(
 ) models.ProjectAssetPosting {
 	return models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		ProjectID: account.ProjectID, BlockchainID: account.BlockchainID,
+		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionDebit,
 		Amount:       amount, RawAmount: amount.String(), Role: role,

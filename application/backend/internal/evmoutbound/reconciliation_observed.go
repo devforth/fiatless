@@ -149,7 +149,6 @@ func markObservedReconciliationWithdrawal(
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = ?
 		 WHERE id = ?
-		   AND project_id = ?
 		   AND blockchain_id = ?
 		   AND chain_asset_id = ?
 		   AND status = 'signing'
@@ -157,7 +156,7 @@ func markObservedReconciliationWithdrawal(
 		   AND tx_hash IS NULL
 		   AND broadcast_at IS NULL
 	`, state.evidence.TxHash, now, now, state.evidence.WithdrawalID,
-		state.evidence.ProjectID, state.evidence.BlockchainID, state.lifecycle.ChainAssetID,
+		state.evidence.BlockchainID, state.lifecycle.ChainAssetID,
 		state.evidence.WithdrawalFencingToken)
 	return requireObservedReconciliationRow(result, "mark observed EVM withdrawal broadcast", false)
 }
@@ -193,12 +192,12 @@ func appendObservedReconciliationEvent(
 	}
 	result := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, project_id, deduplication_key, event_type, aggregate_type,
+			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
+		) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
 		          ?::jsonb, ?, ?, ?)
 	`, deterministicObservedReconciliationUUID("event", state.caseRow.CaseID, state.caseRow.Fence),
-		state.evidence.ProjectID, withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
+		withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
 		state.evidence.WithdrawalID.String(), string(payload), now, now, now)
 	if result.Error != nil {
 		return fmt.Errorf("append observed EVM withdrawal broadcast event: %w", result.Error)
@@ -236,7 +235,6 @@ func verifyObservedReconciliationReplay(
 		SELECT EXISTS (
 			SELECT 1 FROM outbox_events
 			 WHERE id = ?
-			   AND project_id = ?
 			   AND deduplication_key = ?
 			   AND event_type = 'withdrawal.broadcast'
 			   AND aggregate_type = 'withdrawal'
@@ -248,7 +246,7 @@ func verifyObservedReconciliationReplay(
 			   AND created_at = ?
 		)
 	`, deterministicObservedReconciliationUUID("event", caseRow.CaseID, caseRow.Fence),
-		state.evidence.ProjectID, withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
+		withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
 		state.evidence.WithdrawalID.String(), string(payload), *caseRow.ResolvedAt,
 		*caseRow.ResolvedAt, *caseRow.ResolvedAt).Scan(&exact)
 	if query.Error != nil {

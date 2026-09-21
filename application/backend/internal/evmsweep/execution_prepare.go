@@ -611,7 +611,7 @@ func lockLiveSigningExecution(
 	var execution preparationExecutionRow
 	result := tx.Raw(`
 		SELECT id AS execution_id, evm_sweep_item_id AS item_id, session_id,
-		       project_id, blockchain_id, chain_asset_id, fee_reservation_id,
+		       blockchain_id, chain_asset_id, fee_reservation_id,
 		       native_plan_id, erc20_plan_id, erc20_plan_leg_id,
 		       plan_generation, leg_ordinal, kind, source_address,
 		       destination_address, status, lease_owner, lease_acquired_at,
@@ -688,7 +688,7 @@ func (s *ExecutionStore) loadCustodyIdentity(
 ) (SourceSignerIdentity, error) {
 	custody, err := readExecutionCustody(
 		s.db.WithContext(ctx), lease.ItemID, lease.SessionID,
-		lease.ProjectID, lease.BlockchainID, lease.ChainAssetID, false,
+		lease.BlockchainID, lease.ChainAssetID, false,
 	)
 	if err != nil {
 		return SourceSignerIdentity{}, err
@@ -706,7 +706,7 @@ func (s *ExecutionStore) loadCustodyIdentity(
 	if expectedSource != lease.SourceAddress {
 		return SourceSignerIdentity{}, ErrCustodyIdentity
 	}
-	return custody.identity(lease.ProjectID, lease.BlockchainID, role)
+	return custody.identity(lease.BlockchainID, role)
 }
 
 // lockExecutionCustody re-reads the wallet chain that owns the frozen source
@@ -718,7 +718,7 @@ func lockExecutionCustody(
 	item lockedExecutionItem,
 ) (executionCustodyRow, error) {
 	custody, err := readExecutionCustody(
-		tx, item.ItemID, session.SessionID, session.ProjectID,
+		tx, item.ItemID, session.SessionID,
 		session.BlockchainID, session.ChainAssetID, true,
 	)
 	if err != nil {
@@ -752,7 +752,7 @@ func lockExecutionCustody(
 
 func readExecutionCustody(
 	db *gorm.DB,
-	itemID, sessionID, projectID, blockchainID, chainAssetID uuid.UUID,
+	itemID, sessionID, blockchainID, chainAssetID uuid.UUID,
 	lock bool,
 ) (executionCustodyRow, error) {
 	clause := ""
@@ -781,7 +781,6 @@ func readExecutionCustody(
 		  FROM evm_sweep_items AS item
 		  JOIN deposit_wallets AS deposit
 		    ON deposit.id = item.deposit_wallet_id
-		   AND deposit.project_id = item.project_id
 		   AND deposit.blockchain_id = item.blockchain_id
 		  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id
 		  JOIN wallet_meta AS metadata
@@ -796,12 +795,12 @@ func readExecutionCustody(
 		   AND asset.blockchain_id = item.blockchain_id
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = item.blockchain_id
-		 WHERE item.id = ? AND item.session_id = ? AND item.project_id = ?
+		 WHERE item.id = ? AND item.session_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		   AND deposit.history_sync_completed_at IS NOT NULL
-	`+clause, itemID, sessionID, projectID, blockchainID, chainAssetID).
+	`+clause, itemID, sessionID, blockchainID, chainAssetID).
 		Scan(&custody)
 	if result.Error != nil {
 		return executionCustodyRow{},
@@ -828,7 +827,7 @@ func (custody executionCustodyRow) sourceSignerIdentity(
 	session reservationSessionRow,
 	role SignerRole,
 ) (SourceSignerIdentity, error) {
-	return custody.identity(session.ProjectID, session.BlockchainID, role)
+	return custody.identity(session.BlockchainID, role)
 }
 
 // signerRoleForKind maps an execution's leg kind to the key that must sign it.
@@ -850,7 +849,6 @@ func signerRoleForKind(kind string) (SignerRole, error) {
 // place a role is bound to an address: the resolver only proves "the key at
 // this index derives to this address", true of treasury and deposit alike.
 func (custody executionCustodyRow) identity(
-	projectID uuid.UUID,
 	blockchainID uuid.UUID,
 	role SignerRole,
 ) (SourceSignerIdentity, error) {
@@ -876,7 +874,6 @@ func (custody executionCustodyRow) identity(
 	}
 	identity := SourceSignerIdentity{
 		Role:            role,
-		ProjectID:       projectID,
 		BlockchainID:    blockchainID,
 		EVMSweepItemID:  custody.ItemID,
 		DepositWalletID: custody.DepositWalletID,
@@ -938,7 +935,6 @@ func executionTransferInput(
 	evidence executionPlanEvidence,
 ) (PersistedTransferInput, bool) {
 	authority := SweepExecutionAuthority{
-		ProjectID:       item.ProjectID,
 		EVMSweepItemID:  item.ItemID,
 		ChainAssetID:    item.ChainAssetID,
 		TreasuryAddress: session.TreasuryAddress,

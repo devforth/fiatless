@@ -57,8 +57,8 @@ func (h *consoleSweepHarness) newRequest(t *testing.T, method, path, body string
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	digest := sha256.Sum256([]byte("console-sweep-secret"))
 	verifier, err := apiauth.NewVerifier(fmt.Sprintf(
-		`[{"id":"console","project_id":%q,"sha256":%q,"scopes":["admin:sweep"]}]`,
-		h.ProjectID, hex.EncodeToString(digest[:])))
+		`[{"id":"console","sha256":%q,"scopes":["admin:sweep"]}]`,
+		hex.EncodeToString(digest[:])))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,10 @@ func sessionIDs(t *testing.T, body map[string]any) []string {
 }
 
 // sessionShape is every column of a session that does not vary between two
-// openings of the same (project, network, asset): identity, pinned policy and
+// openings of the same (network, asset): identity, pinned policy and
 // treasury, bounds, ownership. Timestamps, ids and the request token differ by
 // construction; the cancellation columns differ because the test cancels one.
 type sessionShape struct {
-	ProjectID         uuid.UUID `gorm:"column:project_id"`
 	BlockchainID      uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID      uuid.UUID `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64     `gorm:"column:allowlist_revision"`
@@ -150,7 +149,7 @@ func (h *consoleSweepHarness) shape(t *testing.T, sessionID string) sessionShape
 	t.Helper()
 	var found sessionShape
 	result := h.DB.Raw(`
-		SELECT project_id, blockchain_id, chain_asset_id, allowlist_revision,
+		SELECT blockchain_id, chain_asset_id, allowlist_revision,
 		       sweep_policy_digest, treasury_address, planning_cursor::text,
 		       lease_owner, attempt_count, max_attempts, failure_code, created_by,
 		       metadata::text AS metadata
@@ -265,11 +264,11 @@ func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
 	}
 	if err := held.Exec(`
 		INSERT INTO evm_sweep_sessions (
-			id, project_id, blockchain_id, chain_asset_id, request_token,
+			id, blockchain_id, chain_asset_id, request_token,
 			allowlist_revision, sweep_policy_digest, treasury_address,
 			planning_cutoff_at, status, created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 1, 'held-by-the-tick', ?, now(), 'queued', ?, now(), now())`,
-		heldID, h.ProjectID, h.NetworkID, h.NativeAsset, uuid.New(), h.Treasury, h.Owner,
+		) VALUES (?, ?, ?, ?, 1, 'held-by-the-tick', ?, now(), 'queued', ?, now(), now())`,
+		heldID, h.NetworkID, h.NativeAsset, uuid.New(), h.Treasury, h.Owner,
 	).Error; err != nil {
 		t.Fatalf("hold the tick's session uncommitted: %v", err)
 	}
@@ -348,12 +347,12 @@ func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 					UPDATE chain_asset_states SET sweep_enabled = false
 					 WHERE blockchain_id = ?`, h.NetworkID)
 			}},
-		{name: "no deposit wallets", reason: "no_deposit_wallets", laneEnabled: true,
-			arrange: func(t *testing.T, h *consoleSweepHarness) {
-				// A suspended project's wallets are nobody's to sweep.
-				testutil.MustExec(t, h.DB, `
-					UPDATE projects SET status = 'suspended' WHERE id = ?`, h.ProjectID)
-			}},
+		// no_deposit_wallets has no case here. It used to be arranged by suspending
+		// the project; with one project that switch is gone, and the schema refuses
+		// every other arrangement on purpose -- an allocated deposit wallet's
+		// identity is immutable and its requested assets cannot be deleted. The
+		// reason is still live and still reachable on a network that never had a
+		// wallet, which needs a fixture this harness does not build.
 		{name: "history incomplete", reason: "history_incomplete", laneEnabled: true,
 			arrange: func(t *testing.T, h *consoleSweepHarness) {
 				testutil.MustExec(t, h.DB, `

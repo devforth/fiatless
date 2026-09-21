@@ -277,8 +277,7 @@ func seedHistoryOpsWallet(
 	}
 	attached := walletID
 	deposit := models.DepositWallet{
-		ID: walletID, ProjectID: uuid.MustParse("00000000-0000-0000-0000-000000000001"),
-		BlockchainID: networkID, ExternalID: "hist-" + walletID.String(),
+		ID: walletID, BlockchainID: networkID, ExternalID: "hist-" + walletID.String(),
 		RequestedAddressType: addressType, ActualAddressType: &addressType,
 		Address: &address, WalletID: &attached,
 		Status:      models.DepositWalletStatusActive,
@@ -334,12 +333,12 @@ func seedHistoryOpsStreamJob(
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
-				id, project_id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
+				id, wallet_id, blockchain_id, job_protocol, deposit_wallet_id,
 				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
 				opaque_cursor, allowlist_revision, status, attempt_count, max_attempts,
 				next_attempt_at, last_error, last_error_at, completed_at
 			)
-			SELECT ?, deposit.project_id, deposit.wallet_id, deposit.blockchain_id,
+			SELECT ?, deposit.wallet_id, deposit.blockchain_id,
 			       1, deposit.id, 'test_provider', ?, ?,
 			       '{"position":1}'::jsonb, clock_timestamp(), '{}'::jsonb, 1, ?, 0, 10,
 			       CASE WHEN ? IN ('pending','retry') THEN clock_timestamp() END,

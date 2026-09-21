@@ -58,11 +58,10 @@ func TestRegistryEVMSweepSourceSignerResolver(t *testing.T) {
 		)
 	}
 	wantReference := fmt.Sprintf(
-		"local://%s/%s/%d/%s/%s/%s/%s/60/17",
+		"local://%s/%s/%d/%s/%s/%s/60/17",
 		evmSweepSignerKeyReferenceLabel,
 		identity.BlockchainID,
 		identity.EIP155ChainID,
-		identity.ProjectID,
 		identity.DepositWalletID,
 		identity.WalletMetaID,
 		identity.WalletID,
@@ -100,9 +99,6 @@ func TestRegistryEVMSweepSourceSignerResolverRejectsIdentityDrift(t *testing.T) 
 		name   string
 		mutate func(*evmsweep.SourceSignerIdentity)
 	}{
-		{name: "project ID", mutate: func(value *evmsweep.SourceSignerIdentity) {
-			value.ProjectID = uuid.Nil
-		}},
 		{name: "blockchain ID", mutate: func(value *evmsweep.SourceSignerIdentity) {
 			value.BlockchainID = uuid.New()
 		}},
@@ -388,7 +384,6 @@ func TestRegistryEVMSweepSourceSignerResolverWithRealManagerAndDatabase(t *testi
 	}
 	for _, component := range []string{
 		identity.BlockchainID.String(),
-		identity.ProjectID.String(),
 		identity.DepositWalletID.String(),
 		identity.WalletMetaID.String(),
 		identity.WalletID.String(),
@@ -595,7 +590,6 @@ func evmSweepResolverIdentity(
 ) evmsweep.SourceSignerIdentity {
 	return evmsweep.SourceSignerIdentity{
 		Role:            evmsweep.SignerRoleDepositWallet,
-		ProjectID:       uuid.New(),
 		BlockchainID:    blockchainID,
 		EVMSweepItemID:  uuid.New(),
 		DepositWalletID: uuid.New(),

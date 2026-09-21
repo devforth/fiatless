@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
-	"strings"
 	"time"
 
 	"fiatless/internal/apiauth"
@@ -26,7 +25,6 @@ type Config struct {
 	Database   DatabaseConfig   `env:", prefix=DATABASE_"`
 	Mode       Mode             `env:"MODE, default=testnet"`
 	APIAuth    APIAuthConfig    `env:", prefix=API_AUTH_"`
-	APICursor  APICursorConfig  `env:", prefix=API_CURSOR_"`
 	Webhooks   WebhookConfig    `env:", prefix=WEBHOOK_"`
 	DynamicEVM DynamicEVMConfig `env:", prefix=EVM_DYNAMIC_"`
 	Rates      RatesConfig      `env:", prefix=RATES_"`
@@ -39,10 +37,6 @@ const (
 	// DynamicEVMMaxNetworks bounds the active dynamic rows admitted as one
 	// startup set.
 	DynamicEVMMaxNetworks = 32
-
-	defaultAPICursorTTL = 15 * time.Minute
-	minimumAPICursorTTL = time.Minute
-	maximumAPICursorTTL = 24 * time.Hour
 )
 
 // DynamicEVMConfig is the deployment-owned dynamic-network control plane.
@@ -64,37 +58,6 @@ type APIAuthConfig struct {
 func (c APIAuthConfig) Validate() error {
 	_, err := apiauth.NewVerifier(c.KeysJSON)
 	return err
-}
-
-// APICursorConfig owns the dedicated key used only to authenticate opaque
-// public pagination cursors. The key is never reused as an API credential.
-type APICursorConfig struct {
-	KeyID   string        `env:"KEY_ID, default=v1"`
-	HMACKey string        `env:"HMAC_KEY"`
-	TTL     time.Duration `env:"TTL, default=15m"`
-}
-
-// Validate fails startup when cursor integrity would be unavailable or when a
-// deployment could issue unreasonably short- or long-lived bearer state.
-func (c APICursorConfig) Validate() error {
-	if len(c.KeyID) < 1 || len(c.KeyID) > 32 {
-		return fmt.Errorf("API_CURSOR_KEY_ID must contain 1 to 32 safe ASCII characters")
-	}
-	if strings.Trim(c.KeyID, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != "" {
-		return fmt.Errorf("API_CURSOR_KEY_ID must contain only ASCII letters, digits, dot, underscore, or hyphen")
-	}
-	key, err := base64.RawURLEncoding.Strict().DecodeString(c.HMACKey)
-	if err != nil || len(key) != 32 {
-		return fmt.Errorf("API_CURSOR_HMAC_KEY must be an unpadded base64url-encoded 32-byte secret")
-	}
-	if c.TTL < minimumAPICursorTTL || c.TTL > maximumAPICursorTTL {
-		return fmt.Errorf(
-			"API_CURSOR_TTL must be between %s and %s",
-			minimumAPICursorTTL,
-			maximumAPICursorTTL,
-		)
-	}
-	return nil
 }
 
 const (
@@ -222,9 +185,6 @@ func (c Config) Validate() error {
 	}
 	if err := c.APIAuth.Validate(); err != nil {
 		return fmt.Errorf("validate API auth config: %w", err)
-	}
-	if err := c.APICursor.Validate(); err != nil {
-		return fmt.Errorf("validate API cursor config: %w", err)
 	}
 	if err := c.Webhooks.Validate(c.Mode); err != nil {
 		return fmt.Errorf("validate webhook config: %w", err)

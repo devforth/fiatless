@@ -56,8 +56,7 @@ LOCK TABLE public.admin_roles, public.admin_users IN ACCESS EXCLUSIVE MODE;
 
 -- Version 17's guard, with ONE arm added.
 --
--- WHY admin_roles NEEDED AN EXEMPTION, and why it is the same shape as the one
--- `projects` already had. The up migration SEEDS a row -- `security_admin`,
+-- WHY admin_roles NEEDED AN EXEMPTION. The up migration SEEDS a row -- `security_admin`,
 -- because the foreign key cannot be added while the live account names a role
 -- with no row. admin_roles sorts first alphabetically, so without an exemption
 -- this loop would find it occupied on EVERY database the moment version 19
@@ -86,13 +85,6 @@ BEGIN
                 'SELECT EXISTS (SELECT 1 FROM public.%I'
                 '  WHERE name <> %L OR permissions <> %L::jsonb)',
                 relation, 'security_admin', '["*"]') INTO occupied;
-        ELSIF relation = 'projects' THEN
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I'
-                '  WHERE id <> %L'
-                '     OR metadata->>''provisioned_by'' IS DISTINCT FROM %L)',
-                relation, '00000000-0000-0000-0000-000000000001',
-                'migration:8_functions_triggers_views_constraints_grants') INTO occupied;
         ELSE
             EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', relation)
               INTO occupied;
