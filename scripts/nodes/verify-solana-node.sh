@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+#
+# verify-solana-node.sh — check that a Solana RPC endpoint can serve the lane
+# BEFORE the backend is pointed at it.
+#
+# WHY THIS EXISTS
+#
+# This gateway is self-hosted and provider-neutral: an operator points it at
+# their own validator, a hosted endpoint, or a public node, and nothing in the
+# code is tuned to any one of them. The cost of that freedom is that a node can
+# be perfectly healthy and still be unable to serve this lane, and the failure
+# arrives as `Failed to initialize services` in a restart loop rather than as an
+# answer. On 2026-09-17 a paid provider's free tier lost four hours that way:
+# everything worked except one method's range limit.
+#
+# So the requirements are written down here, as executable checks, and an
+# operator can run this before changing a single line of configuration.
+#
+# WHAT IT CHECKS, AND WHY EACH ONE IS HERE
+#
+#   SN1  the endpoint answers getSlot at `finalized`
+#        The scanner reads at finalized and nothing else; SOLANA_CANONICAL_
+#        CONFIRMATIONS=1 is only honest at that commitment.
+#
+#   SN2  its genesis hash is the network you meant
+#        chain_runtime_identities is immutable once written. A node serving a
+#        different cluster is refused at provisioning, not silently ingested.
+#
+#   SN3  getBlocks accepts a 64-slot span
+#        A Solana slot may hold no block, ever. The only way to prove a slot is
+#        empty rather than unreached is to make the node name a block it
+#        produced LATER, and that window must exceed the longest run of
+#        consecutive skips. See skipConfirmLookahead in
+#        internal/chainsync/solana/source.go.
+#
+#   SN4  getBlocks accepts a 256-slot span
+#        The head read walks back to the newest slot that actually holds a
+#        block, because the current slot is frequently empty. See
+#        defaultHeadLookback in the same file. THIS is the check a paid
+#        provider's free tier failed, capped at 5.
+#
+#   SN5  getBlock accepts maxSupportedTransactionVersion 1
+#        A node refuses the WHOLE block, not the offending transaction, when the
+#        caller declares a lower version than any transaction in it. Devnet has
+#        carried v1 since September 2026, so a node or client pinned lower
+#        freezes the chain at its first such slot.
+#
+#   SN6  getSignaturesForAddress answers
+#        The history lane walks an address's signature index rather than blocks.
+#        Note the standing refusal in internal/chainsync/solana/runtime: this
+#        index is NOT accepted as a completeness proof on mainnet.
+#
+# WHAT IT DELIBERATELY DOES NOT CHECK
+#
+#   Whether a busy node is a bad node. A check refused with 429 is reported as
+#   INCONCLUSIVE rather than FAIL and the script exits 3: rate says nothing
+#   about capability, and reporting otherwise would send an operator to change
+#   a node that was merely busy.
+#
+#   Sustained rate. It prints what it saw and calls it an observation, never a
+#   verdict: the public node passes a 50-request burst and still cannot sustain
+#   the lane, because its cap is per method while the scanner spends its budget
+#   across several at once. Only running the lane proves the rate. Pricing
+#   models are likewise out of scope — compute units, credits and requests are
+#   a provider's billing choice and no requirement here is expressed in them.
+#
+# USAGE
+#   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network]
+#     expected-network: devnet (default) | mainnet | testnet
+#
+# The URL's key is never printed: output names the host only.
+set -u
+
+URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet]}"
+WANT="${2:-devnet}"
+HOST=$(printf '%s' "$URL" | sed -E 's#^(https?://[^/]+).*#\1#')
+
+case "$WANT" in
+  devnet)  WANT_GENESIS=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG ;;
+  mainnet) WANT_GENESIS=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d ;;
+  testnet) WANT_GENESIS=4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY ;;
+  *) echo "unknown network '$WANT' (want devnet, mainnet or testnet)"; exit 2 ;;
+esac
+
+call() { curl -s -m 25 "$URL" -X POST -H 'Content-Type: application/json' --data "$1"; }
+pass=0; fail=0; unknown=0
+ok()   { pass=$((pass+1)); printf '  PASS  %s\n' "$1"; }
+bad()  { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; }
+note() { printf '  note  %s\n' "$1"; }
+reason() { printf '%s' "$1" | grep -oE '"message":"[^"]{0,90}' | cut -c12-; }
+
+# A BUSY NODE IS NOT AN INCAPABLE NODE, and conflating the two is the exact
+# mistake this script exists to prevent. Running it three times in a row
+# against a public node made getBlocks answer 429 and the first version of this
+# script reported "3 of 6 requirements unmet" for an endpoint that had passed
+# 6 of 6 a minute earlier. A rate refusal says nothing about capability, so it
+# gets its own outcome and the verdict stays honest by refusing to conclude.
+throttled() { printf '%s' "$1" | grep -qE '"code":-?429|Too many requests|rate limit'; }
+inconclusive() { unknown=$((unknown+1)); printf '  ????  %s\n' "$1"; }
+judge() { # judge <label> <response>
+  if throttled "$2"; then inconclusive "$1: node refused for RATE, capability unknown — retry when idle"
+  elif printf '%s' "$2" | grep -q '"error"'; then bad "$1: $(reason "$2")"
+  else ok "$1"; fi
+}
+
+echo "endpoint: $HOST"
+echo "expected: $WANT"
+
+# SN1. Every later check needs HEAD, so this one exits early — but it makes the
+# same rate-versus-capability distinction as the rest, because the first thing
+# a hammered node does is refuse this call.
+SN1=$(call '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}')
+HEAD=$(printf '%s' "$SN1" | grep -oE '"result":[0-9]{6,}' | grep -oE '[0-9]{6,}' | head -1)
+if [ -n "${HEAD:-}" ]; then
+  ok "SN1 getSlot at finalized -> $HEAD"
+elif throttled "$SN1"; then
+  inconclusive "SN1 getSlot at finalized: node refused for RATE, capability unknown"
+  echo
+  echo "INCONCLUSIVE — the node was refusing for rate before anything could be judged"
+  echo "              run it again when the node is idle"
+  exit 3
+else
+  bad "SN1 getSlot at finalized: ${SN1:-no answer}"
+  echo
+  echo "NOT USABLE — 1 of 6 requirements unmet"
+  exit 1
+fi
+
+# SN2
+GEN=$(call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | grep -oE '"result":"[^"]+' | cut -c11-)
+if [ "$GEN" = "$WANT_GENESIS" ]; then ok "SN2 genesis hash is $WANT"
+elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: no answer"
+else bad "SN2 genesis hash $GEN is not $WANT — the identity row is immutable and would refuse"; fi
+
+# SN3 and SN4: the two spans the scanner requires.
+for span in 64 256; do
+  s=$((HEAD-span-20)); e=$((s+span))
+  r=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}")
+  label=$([ "$span" = 64 ] && echo "SN3 getBlocks over 64 slots (skip proof)" \
+                           || echo "SN4 getBlocks over 256 slots (head lookback)")
+  judge "$label" "$r"
+done
+
+# SN5
+b=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"base64\",\"commitment\":\"finalized\",\"transactionDetails\":\"none\",\"maxSupportedTransactionVersion\":1}]}")
+judge "SN5 getBlock at maxSupportedTransactionVersion 1" "$b"
+
+# SN6
+g=$(call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}')
+judge "SN6 getSignaturesForAddress" "$g"
+
+# Observation, never a verdict. See the header.
+refused=0
+for i in $(seq 0 29); do
+  r=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-300+i)),{\"encoding\":\"base64\",\"commitment\":\"finalized\",\"transactionDetails\":\"none\",\"maxSupportedTransactionVersion\":1}]}")
+  printf '%s' "$r" | grep -q '"code":429' && refused=$((refused+1))
+  sleep 0.1
+done
+note "30 reads at 10/s: $refused refused — an observation, not a verdict; only running the lane proves the rate"
+
+echo
+total=$((pass+fail+unknown))
+if [ "$fail" -gt 0 ]; then
+  echo "NOT USABLE — $fail of $total requirements unmet"
+  exit "$fail"
+elif [ "$unknown" -gt 0 ]; then
+  echo "INCONCLUSIVE — $unknown of $total could not be judged because the node was refusing for rate"
+  echo "              nothing here says the node is unusable; run it again when the node is idle"
+  exit 3
+else
+  echo "USABLE — $pass of $total requirements met"
+  exit 0
+fi
