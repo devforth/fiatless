@@ -28,12 +28,12 @@ $guard$;
 --   check_evm_sweep_reservation_consistency -> assert_evm_sweep_reservation_consistency
 --   validate_new_evm_sweep_fee_reservation  -> acquire_evm_address_lane_lock
 --
--- Both helpers carry EXECUTE for fiatless_sweep_writer and nobody else. That
--- ACL is the schema's own statement of which functions the sweep lane must be
--- able to call directly -- the author marked exactly these two -- and it is
--- mirrored here to the role the lane actually runs as, for the reason version
--- 23 gives: fiatless_sweep_writer is NOLOGIN, its membership is revoked at
--- bootstrap, and no production code calls SET ROLE.
+-- Both helpers carried EXECUTE for a fiatless_sweep_writer role and nobody
+-- else. That ACL was the schema's own statement of which functions the sweep
+-- lane must be able to call directly -- the author marked exactly these two --
+-- and it is mirrored here to the role the lane actually runs as, for the reason
+-- version 23 gives: that role could never be assumed, and it has since been
+-- deleted from the baseline.
 --
 -- SO THIS IS TWO FUNCTIONS, not the seventy-five others the runtime cannot
 -- execute. Those are trigger bodies, reached only by the trigger mechanism,

@@ -31,7 +31,6 @@ const (
 	PostgresSchemaOwner = "fiatless_schema_owner"
 	PostgresRuntimeRole = "fiatless_runtime"
 	PostgresAdminRole   = "fiatless_admin"
-	PostgresSweepWriter = "fiatless_sweep_writer"
 	// adminDBName is the maintenance database used to issue CREATE/DROP DATABASE.
 	adminDBName = "fiatless"
 	// templateDBName holds the migrated schema once; per-test databases are
@@ -104,7 +103,6 @@ func StartSharedPostgres() (func(), error) {
 		"CREATE ROLE " + PostgresSchemaOwner + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
 		"CREATE ROLE " + PostgresRuntimeRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
 		"CREATE ROLE " + PostgresAdminRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + PostgresSweepWriter + " NOLOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
 	} {
 		if err := admin.Exec(statement).Error; err != nil {
 			terminate()
@@ -175,14 +173,14 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 	// CREATE DATABASE does not copy the template's catalog ACL, so the
 	// database-level boundary is mirrored before opening the clone.
 	if err := s.admin.Exec(fmt.Sprintf(
-		"REVOKE ALL PRIVILEGES ON DATABASE %s FROM PUBLIC, %s, %s, %s",
-		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
+		"REVOKE ALL PRIVILEGES ON DATABASE %s FROM PUBLIC, %s, %s",
+		name, PostgresRuntimeRole, PostgresAdminRole,
 	)).Error; err != nil {
 		t.Fatalf("revoke test db %s public/application privileges: %v", name, err)
 	}
 	if err := s.admin.Exec(fmt.Sprintf(
-		"GRANT CONNECT ON DATABASE %s TO %s, %s, %s",
-		name, PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter,
+		"GRANT CONNECT ON DATABASE %s TO %s, %s",
+		name, PostgresRuntimeRole, PostgresAdminRole,
 	)).Error; err != nil {
 		t.Fatalf("grant test db %s application connect: %v", name, err)
 	}
@@ -212,7 +210,7 @@ func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 	t.Helper()
 
 	switch role {
-	case PostgresRuntimeRole, PostgresAdminRole, PostgresSweepWriter:
+	case PostgresRuntimeRole, PostgresAdminRole:
 	default:
 		t.Fatalf("unsupported postgres test role %q", role)
 	}
@@ -242,8 +240,6 @@ func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)
 		quotedRole = `"` + PostgresRuntimeRole + `"`
 	case PostgresAdminRole:
 		quotedRole = `"` + PostgresAdminRole + `"`
-	case PostgresSweepWriter:
-		quotedRole = `"` + PostgresSweepWriter + `"`
 	default:
 		t.Fatalf("unsupported postgres test role %q", role)
 	}

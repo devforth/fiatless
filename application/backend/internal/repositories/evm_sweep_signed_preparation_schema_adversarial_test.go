@@ -20,7 +20,7 @@ func TestEVMSweepSignedIntentBindsOneAllocationGeneration(t *testing.T) {
 	allocationID := uuid.New()
 
 	var allocated crossFamilyAllocatedNonce
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			var err error
 			allocated, err = insertCrossFamilySweepAllocation(
@@ -76,7 +76,7 @@ func TestEVMSweepReconciliationBindsOneIntent(t *testing.T) {
 
 	var duplicateErr error
 	caseID := uuid.New()
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			if err := writer.Transaction(func(tx *gorm.DB) error {
 				return transitionPreparedAttemptToReconciliation(
@@ -187,15 +187,19 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 		}
 	})
 
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			err := writer.Exec(`
 				UPDATE evm_sweep_leg_executions
 				   SET max_attempts = max_attempts + 1
 				 WHERE id = ?
 			`, fixture.lease.ExecutionID).Error
-			if postgresCode(err) != "42501" {
-				t.Fatalf("writer max-attempt mutation error = %v, want 42501", err)
+			// Under the deployment identity the column grant exists, so the fence
+			// that actually refuses is the identity trigger, not the ACL. Pin its
+			// message: 55000 is shared, and "which arm" is the whole assertion.
+			if postgresCode(err) != "55000" ||
+				!strings.Contains(err.Error(), "EVM sweep leg execution identity is immutable") {
+				t.Fatalf("runtime max-attempt mutation error = %v, want the identity-immutable refusal", err)
 			}
 
 			err = writer.Exec(`
@@ -217,7 +221,7 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 		var allowed bool
 		if err := fixture.db.Raw(`
 			SELECT has_function_privilege(?, ?::regprocedure, 'EXECUTE')
-		`, testutil.PostgresSweepWriter, "public."+signature).Scan(&allowed).Error; err != nil {
+		`, testutil.PostgresRuntimeRole, "public."+signature).Scan(&allowed).Error; err != nil {
 			t.Fatalf("probe %s ACL: %v", signature, err)
 		}
 		if allowed {
@@ -273,7 +277,7 @@ func TestEVMSweepSignedPreparationDefinerBoundariesAreClosed(t *testing.T) {
 		for _, role := range []string{
 			testutil.PostgresRuntimeRole,
 			testutil.PostgresAdminRole,
-			testutil.PostgresSweepWriter,
+			testutil.PostgresRuntimeRole,
 		} {
 			var allowed bool
 			if err := db.Raw(`
@@ -371,7 +375,7 @@ func insertSweepReconciliationCase(
 // name before the column's NOT NULL is ever reached.
 func TestEVMSweepSignedIntentRequiresItsNonceAllocation(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			err := writer.Exec(`
 				INSERT INTO evm_sweep_signed_transaction_intents (

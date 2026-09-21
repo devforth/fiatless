@@ -24,20 +24,24 @@ $guard$;
 -- while /readyz reported `money_lanes ok, enabled: Tron` throughout. The lane
 -- had never worked on any deployment.
 --
--- WHY THE GRANTS WERE NEVER THERE. The tables carry SELECT for
--- fiatless_sweep_writer and almost nothing else: that role holds INSERT on
--- exactly one of the seventeen evm_sweep_* tables and UPDATE on none.
--- docs/adr/0007-durable-evm-sweeping.md:480 explains the intent -- "transaction
--- must execute and verify SET ROLE fiatless_sweep_writer" -- but that design
--- was never built:
+-- WHY THE GRANTS WERE NEVER THERE. The tables carried SELECT for a
+-- fiatless_sweep_writer role and almost nothing else: it held INSERT on exactly
+-- one of the seventeen evm_sweep_* tables and UPDATE on none. ADR 0007 intended
+-- "transaction must execute and verify SET ROLE fiatless_sweep_writer", but
+-- that design was never built:
 --
---   * no production code calls SET ROLE (it appears only in internal/testutil),
---   * pg_has_role('fiatless_runtime','fiatless_sweep_writer','MEMBER') is false,
---     because application/deploy/bootstrap-db-roles.sh REVOKEs every membership
---     between the four fiatless roles,
---   * fiatless_sweep_writer is NOLOGIN, so nothing can connect as it either,
---   * and it lacks the writes anyway, so even the intended design would have
+--   * no production code called SET ROLE (it appeared only in internal/testutil),
+--   * pg_has_role('fiatless_runtime','fiatless_sweep_writer','MEMBER') was false,
+--     because application/deploy/bootstrap-db-roles.sh REVOKEd every membership
+--     between the fiatless roles,
+--   * the role was NOLOGIN, so nothing could connect as it either,
+--   * and it lacked the writes anyway, so even the intended design would have
 --     failed on the statement after the first INSERT.
+--
+-- The role has since been deleted from the baseline along with its 404 grants
+-- and the twenty lock-ticket triggers that fenced it: apparatus for a design
+-- that does not exist. The grants below, to the role the lane actually runs as,
+-- are the whole mechanism.
 --
 -- The Bitcoin sweep lane, built earlier and separately, DID get its grants
 -- (bitcoin_sweep_* carry SELECT and INSERT for fiatless_runtime). The

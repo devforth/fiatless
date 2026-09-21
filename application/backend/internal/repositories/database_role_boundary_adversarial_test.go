@@ -42,7 +42,6 @@ func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 	`, []string{
 		testutil.PostgresRuntimeRole,
 		testutil.PostgresAdminRole,
-		testutil.PostgresSweepWriter,
 	}).Scan(&unsafeDefaults).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -60,21 +59,20 @@ func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 		}
 	}
 
-	var leaked bool
-	if err := db.Raw(`
-		SELECT has_table_privilege(?, 'public.database_role_schema_default_table', 'SELECT') OR
-		       has_sequence_privilege(?, 'public.database_role_schema_default_table_id_seq', 'USAGE') OR
-		       has_function_privilege(?, 'public.database_role_schema_default_function()', 'EXECUTE') OR
-		       has_type_privilege(?, 'public.database_role_schema_default_type', 'USAGE')
-	`,
-		testutil.PostgresRuntimeRole,
-		testutil.PostgresAdminRole,
-		testutil.PostgresRuntimeRole,
-		testutil.PostgresSweepWriter,
-	).Scan(&leaked).Error; err != nil {
-		t.Fatal(err)
-	}
-	if leaked {
-		t.Fatal("legacy public-schema default ACL leaked privilege to a future object")
+	// Every object kind against every application role: the four clauses used to
+	// take one role each, which left three of the eight pairs unasked.
+	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
+		var leaked bool
+		if err := db.Raw(`
+			SELECT has_table_privilege(?, 'public.database_role_schema_default_table', 'SELECT') OR
+			       has_sequence_privilege(?, 'public.database_role_schema_default_table_id_seq', 'USAGE') OR
+			       has_function_privilege(?, 'public.database_role_schema_default_function()', 'EXECUTE') OR
+			       has_type_privilege(?, 'public.database_role_schema_default_type', 'USAGE')
+		`, role, role, role, role).Scan(&leaked).Error; err != nil {
+			t.Fatal(err)
+		}
+		if leaked {
+			t.Fatalf("legacy public-schema default ACL leaked privilege to a future object for %s", role)
+		}
 	}
 }

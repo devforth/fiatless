@@ -250,204 +250,6 @@ func TestTwoConcurrentReservationsNeverShareACoin(t *testing.T) {
 	}
 }
 
-// TestConsumeSpendsTheCoinsAndClosesTheReservation.
-func TestConsumeSpendsTheCoinsAndClosesTheReservation(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	coin := f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	spendingTxID := "0x" + strings.Repeat("ee", 32)
-	observedAt := time.Now().Add(-time.Minute).UTC()
-	if err := store.Consume(context.Background(), ConsumeRequest{
-		ReservationID: reservation.ID, Owner: "worker-1",
-		FencingToken: reservation.FencingToken,
-		SpendingTxID: spendingTxID, ObservedAt: observedAt,
-	}); err != nil {
-		t.Fatalf("consume: %v", err)
-	}
-
-	// The pointer must be cleared as the coin becomes spent: migration 41 pins
-	// the pointer to the status in both directions, and the deferred release
-	// trigger refuses a terminal reservation that still holds coins.
-	if status, pointer := f.coinStatus(t, coin); status != "spent" || pointer != nil {
-		t.Fatalf("consumed coin is %s pointing at %v", status, pointer)
-	}
-	loaded, err := store.Load(context.Background(), reservation.ID)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if loaded.Status != "consumed" {
-		t.Fatalf("reservation is %s, want consumed", loaded.Status)
-	}
-	if len(loaded.Coins) != 0 {
-		t.Fatalf("a consumed reservation holds no coins, got %d", len(loaded.Coins))
-	}
-	// Its recorded total survives termination: it is the record of what moved.
-	if loaded.ReservedSat != 900_000 {
-		t.Fatalf("consumed reservation records %d sat, want 900000", loaded.ReservedSat)
-	}
-}
-
-// TestConsumeIsNotReachableTwice. A second consume would look like a second
-// payment; `spent` is terminal by trigger, so the reservation must be the thing
-// that refuses.
-func TestConsumeIsNotReachableTwice(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	consume := ConsumeRequest{
-		ReservationID: reservation.ID, Owner: "worker-1",
-		FencingToken: reservation.FencingToken,
-		SpendingTxID: "0x" + strings.Repeat("ee", 32), ObservedAt: time.Now().UTC(),
-	}
-	if err := store.Consume(context.Background(), consume); err != nil {
-		t.Fatalf("first consume: %v", err)
-	}
-	if err := store.Consume(context.Background(), consume); !errors.Is(err, ErrReservationNotActive) {
-		t.Fatalf("second consume returned %v, want ErrReservationNotActive", err)
-	}
-}
-
-// TestReleaseReturnsTheCoinsToTheSelectableSet.
-func TestReleaseReturnsTheCoinsToTheSelectableSet(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	coin := f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	if err := store.Release(context.Background(), ReleaseRequest{
-		ReservationID: reservation.ID, Owner: "worker-1",
-		FencingToken: reservation.FencingToken,
-		ReasonCode:   "quote_expired", ReleasedBy: "worker-1",
-	}); err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	if status, pointer := f.coinStatus(t, coin); status != "available" || pointer != nil {
-		t.Fatalf("released coin is %s pointing at %v", status, pointer)
-	}
-	// And it is genuinely selectable again, not merely labelled available.
-	second, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-2"))
-	if err != nil {
-		t.Fatalf("reserve after release: %v", err)
-	}
-	if len(second.Coins) != 1 || second.Coins[0].ID != coin {
-		t.Fatalf("the released coin was not reselected")
-	}
-}
-
-// TestAStaleWorkerCannotActOnAReservationItNoLongerHolds.
-//
-// The fencing token is what separates "this worker owns the lease" from "this
-// worker owned it once". Without the check, a partitioned worker that resumed
-// could consume a reservation a newer worker had already taken over.
-func TestAStaleWorkerCannotActOnAReservationItNoLongerHolds(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	for name, request := range map[string]ConsumeRequest{
-		"wrong owner": {
-			ReservationID: reservation.ID, Owner: "worker-2",
-			FencingToken: reservation.FencingToken,
-			SpendingTxID: "0x" + strings.Repeat("ee", 32), ObservedAt: time.Now().UTC(),
-		},
-		"stale fencing token": {
-			ReservationID: reservation.ID, Owner: "worker-1",
-			FencingToken: reservation.FencingToken - 1,
-			SpendingTxID: "0x" + strings.Repeat("ee", 32), ObservedAt: time.Now().UTC(),
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := store.Consume(context.Background(), request); !errors.Is(err, ErrLeaseNotHeld) {
-				t.Fatalf("consume returned %v, want ErrLeaseNotHeld", err)
-			}
-		})
-	}
-}
-
-// TestAnExpiredLeaseIsOnlyReclaimableDeliberately.
-//
-// A crashed worker's reservation must be recoverable or its coins are held
-// forever. But reclaiming is never automatic: an expired lease proves a worker
-// stopped, never that it stopped before broadcasting, so the caller has to ask.
-func TestAnExpiredLeaseIsOnlyReclaimableDeliberately(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	coin := f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "crashed"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	// Age the WHOLE lease, not just its expiry: ck_bitcoin_utxo_reservations_lease
-	// requires lease_expires_at > lease_acquired_at for an active reservation, so
-	// a row with an expiry behind its acquisition is not a state the schema will
-	// hold. This is what a lease taken ten minutes ago with a five minute duration
-	// actually looks like.
-	//
-	// Both timestamps come from the DATABASE's clock, because the reclaim decision
-	// is made against clock_timestamp(); an app-side timestamp would test a
-	// comparison the code never performs.
-	testutil.MustExec(t, f.db, `
-		UPDATE bitcoin_utxo_reservations
-		   SET lease_acquired_at = clock_timestamp() - interval '10 minutes',
-		       lease_expires_at  = clock_timestamp() - interval '5 minutes'
-		 WHERE id = ?`, reservation.ID)
-
-	release := ReleaseRequest{
-		ReservationID: reservation.ID, Owner: "recovery", FencingToken: 999,
-		ReasonCode: "lease_expired", ReleasedBy: "recovery",
-	}
-	if err := store.Release(context.Background(), release); !errors.Is(err, ErrLeaseNotHeld) {
-		t.Fatalf("an expired lease must not be releasable by accident, got %v", err)
-	}
-
-	release.Reclaim = true
-	if err := store.Release(context.Background(), release); err != nil {
-		t.Fatalf("reclaim: %v", err)
-	}
-	if status, _ := f.coinStatus(t, coin); status != "available" {
-		t.Fatalf("reclaimed coin is %s, want available", status)
-	}
-}
-
-// TestALiveLeaseCannotBeReclaimed. Reclaim must key on actual expiry, not on the
-// caller merely asking for it -- otherwise it is a way to steal coins from a
-// worker that is still using them.
-func TestALiveLeaseCannotBeReclaimed(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	err = store.Release(context.Background(), ReleaseRequest{
-		ReservationID: reservation.ID, Owner: "intruder", FencingToken: 1,
-		ReasonCode: "nope", ReleasedBy: "intruder", Reclaim: true,
-	})
-	if !errors.Is(err, ErrLeaseNotHeld) {
-		t.Fatalf("a live lease must not be reclaimable, got %v", err)
-	}
-}
-
 // TestOneWithdrawalGetsOneReservation. A second set of coins committed to a
 // payment that is already funded is money held twice for one obligation.
 func TestOneWithdrawalGetsOneReservation(t *testing.T) {
@@ -467,35 +269,6 @@ func TestOneWithdrawalGetsOneReservation(t *testing.T) {
 	_, err := store.Reserve(context.Background(), request)
 	if !errors.Is(err, ErrWithdrawalAlreadyReserved) {
 		t.Fatalf("second reserve returned %v, want ErrWithdrawalAlreadyReserved", err)
-	}
-}
-
-// TestConsumeRefusesAHashInTheWrongSpelling. Every chain here stores hashes
-// 0x-prefixed and lowercase; admitting a second spelling would let one
-// transaction exist under two identities and defeat the outpoint uniqueness the
-// whole lane depends on.
-func TestConsumeRefusesAHashInTheWrongSpelling(t *testing.T) {
-	f := newFixture(t)
-	store := newStore(t, f.db)
-	f.addCoin(t, "aa", 0, 900_000)
-
-	reservation, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1"))
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	for _, spelling := range []string{
-		strings.Repeat("ee", 32),                         // bare hex, no prefix
-		"0x" + strings.ToUpper(strings.Repeat("ee", 32)), // uppercase
-		"0x" + strings.Repeat("ee", 31),                  // short
-	} {
-		err := store.Consume(context.Background(), ConsumeRequest{
-			ReservationID: reservation.ID, Owner: "worker-1",
-			FencingToken: reservation.FencingToken,
-			SpendingTxID: spelling, ObservedAt: time.Now().UTC(),
-		})
-		if err == nil {
-			t.Fatalf("txid %q must be refused", spelling)
-		}
 	}
 }
 
@@ -542,13 +315,20 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	if err := store.Consume(context.Background(), ConsumeRequest{
-		ReservationID: reservation.ID, Owner: "worker-1",
-		FencingToken: reservation.FencingToken,
-		SpendingTxID: "0x" + strings.Repeat("ee", 32), ObservedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("consume: %v", err)
-	}
+	// The spend is what ingestion writes when it observes the outpoint gone:
+	// the same UPDATE spendCoin issues, carrying the pointer over rather than
+	// clearing it. The subject below is the three fences on that column, so the
+	// setup must be the shape production actually produces.
+	testutil.MustExec(t, f.db, `
+		UPDATE bitcoin_utxos
+		   SET status = 'spent',
+		       spent_by_reservation_id = reserved_by_reservation_id,
+		       reserved_by_reservation_id = NULL,
+		       spent_by_txid = ?,
+		       spent_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status <> 'spent'`,
+		"0x"+strings.Repeat("ee", 32), coin)
 
 	var spentUnder *uuid.UUID
 	if err := f.db.Raw(`

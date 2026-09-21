@@ -25,7 +25,7 @@ func TestEVMSweepBroadcastRejectsWriterSplitStates(
 		prepared := prepareSignedSweepAttempt(t, fixture)
 
 		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
+			t, fixture.db, testutil.PostgresRuntimeRole,
 			func(writer *gorm.DB) {
 				for name, update := range map[string]string{
 					"accepted": `
@@ -90,7 +90,7 @@ func TestEVMSweepBroadcastRejectsWriterSplitStates(
 		prepared := prepareSignedSweepAttempt(t, fixture)
 		caseID := uuid.New()
 		testutil.WithPostgresRole(
-			t, fixture.db, testutil.PostgresSweepWriter,
+			t, fixture.db, testutil.PostgresRuntimeRole,
 			func(writer *gorm.DB) {
 				if err := writer.Transaction(func(tx *gorm.DB) error {
 					return transitionPreparedAttemptToReconciliation(
@@ -123,7 +123,7 @@ func TestEVMSweepBroadcastRejectsWriterSplitStates(
 		var allowed bool
 		if err := testutil.NewPostgresDB(t).Raw(`
 			SELECT has_function_privilege(?, ?::regprocedure, 'EXECUTE')
-		`, testutil.PostgresSweepWriter, signature).Scan(&allowed).Error; err != nil {
+		`, testutil.PostgresRuntimeRole, signature).Scan(&allowed).Error; err != nil {
 			t.Fatalf("probe %s ACL: %v", signature, err)
 		}
 		if allowed {
@@ -140,7 +140,7 @@ func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 	caseID := uuid.New()
 
 	testutil.WithPostgresRole(
-		t, fixture.db, testutil.PostgresSweepWriter,
+		t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			if err := writer.Transaction(func(tx *gorm.DB) error {
 				return transitionPreparedAttemptToReconciliation(

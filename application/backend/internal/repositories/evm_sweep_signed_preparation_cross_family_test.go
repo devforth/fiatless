@@ -73,7 +73,7 @@ func TestEVMSweepSignedPreparationRejectsCrossFamilyNonceLane(t *testing.T) {
 	assertNoCrossFamilySweepEvidence(t, fixture.db)
 
 	testutil.WithPostgresRole(
-		t, fixture.db, testutil.PostgresSweepWriter,
+		t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			_, err = insertCrossFamilySweepAllocation(
 				writer, fixture, state.ID, uuid.New(),
@@ -91,7 +91,7 @@ func TestEVMSweepSignedPreparationBlocksWithdrawalAfterSweepNonceAllocation(t *t
 
 	var sweepAllocation crossFamilyAllocatedNonce
 	testutil.WithPostgresRole(
-		t, fixture.db, testutil.PostgresSweepWriter,
+		t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			var err error
 			sweepAllocation, err = insertCrossFamilySweepAllocation(
@@ -171,7 +171,7 @@ func TestEVMCrossFamilyNonceAllocatorsSerializeAcrossProductionRoles(t *testing.
 		t, fixture.db, testutil.PostgresRuntimeRole,
 		func(runtime *gorm.DB) {
 			testutil.WithPostgresRole(
-				t, fixture.db, testutil.PostgresSweepWriter,
+				t, fixture.db, testutil.PostgresRuntimeRole,
 				func(writer *gorm.DB) {
 					runtimeTx := beginCrossFamilyAllocatorTransaction(t, runtime)
 					writerTx := beginCrossFamilyAllocatorTransaction(t, writer)

@@ -191,10 +191,14 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 		t.Fatalf("claim retry fixture: %v", err)
 	}
 	const safeCode = "provider_still_unavailable"
-	if err := fixture.store.RetryReconciliation(t.Context(), lease, 500*time.Millisecond, safeCode); err != nil {
+	// An hour, not half a second: the assertion below is that an unelapsed delay
+	// is unclaimable, and with a sub-second delay the wall clock between these
+	// two statements decides the outcome. Under -p 4 it lost.
+	const retryDelay = time.Hour
+	if err := fixture.store.RetryReconciliation(t.Context(), lease, retryDelay, safeCode); err != nil {
 		t.Fatalf("schedule reconciliation retry: %v", err)
 	}
-	if err := fixture.store.RetryReconciliation(t.Context(), lease, 500*time.Millisecond, safeCode); err != nil {
+	if err := fixture.store.RetryReconciliation(t.Context(), lease, retryDelay, safeCode); err != nil {
 		t.Fatalf("idempotent reconciliation retry: %v", err)
 	}
 	var retryState struct {
@@ -218,8 +222,16 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "early-reconciler", time.Minute); !errors.Is(err, ErrNoReconciliationWork) {
 		t.Fatalf("early retry claim error = %v, want ErrNoReconciliationWork", err)
 	}
-	if err := fixture.db.Exec("SELECT pg_sleep(0.55)").Error; err != nil {
-		t.Fatalf("wait for database retry delay: %v", err)
+	result := fixture.db.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET next_attempt_at = clock_timestamp() - INTERVAL '1 second'
+		 WHERE id = ? AND next_attempt_at > clock_timestamp()
+	`, fixture.caseID)
+	if result.Error != nil {
+		t.Fatalf("elapse the retry delay: %v", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		t.Fatalf("the retry delay was already elapsed, so the claim below proves nothing")
 	}
 	second, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "second-reconciler", time.Minute)
 	if err != nil {

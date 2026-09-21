@@ -450,10 +450,10 @@ func (i *Ingester) apply(tx *gorm.DB, effects []effectRow) (int, int, error) {
 
 // closeSpentReservation retires a reservation whose coins have all been spent.
 // It belongs to ingestion because observing the spend and retiring the hold are
-// one fact: spendCoin clears reserved_by_reservation_id, so a later Consume
-// finds no `reserved` coins and the reservation would sit `active` holding
-// nothing, over-counting every solvency read. The ledger side of settlement
-// still belongs to the outbound lane, which settles on this terminal state.
+// one fact: spendCoin clears reserved_by_reservation_id, so a hold left open
+// here would sit `active` holding nothing and over-count every solvency read.
+// The ledger side of settlement still belongs to the outbound lane, which
+// settles on this terminal state.
 func closeSpentReservation(tx *gorm.DB, reservationID uuid.UUID) error {
 	// Only when nothing is left; one spent coin of three leaves the hold live.
 	result := tx.Exec(`

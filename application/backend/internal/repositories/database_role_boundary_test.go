@@ -2,7 +2,6 @@ package repositories_test
 
 import (
 	"context"
-	"fmt"
 	"math/big"
 	"sort"
 	"testing"
@@ -18,28 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 )
-
-var databaseRoleLockTickets = map[string]string{
-	"blockchains":                          "id",
-	"chains":                               "id",
-	"chain_assets":                         "id",
-	"chain_asset_states":                   "chain_asset_id",
-	"chain_runtime_identities":             "blockchain_id",
-	"chain_signer_bindings":                "blockchain_id",
-	"chain_sync_checkpoints":               "id",
-	"deposit_wallets":                      "id",
-	"wallets":                              "id",
-	"wallet_meta":                          "id",
-	"deposit_wallet_requested_assets":      "deposit_wallet_id",
-	"confirmation_policy_heads":            "blockchain_id",
-	"confirmation_policies":                "id",
-	"chain_blocks":                         "id",
-	"evm_sweep_balance_observations":       "id",
-	"evm_sweep_native_plans":               "id",
-	"evm_sweep_erc20_balance_observations": "id",
-	"evm_sweep_erc20_plans":                "id",
-	"evm_sweep_erc20_plan_legs":            "id",
-}
 
 var databaseRoleSweepTables = []string{
 	"evm_sweep_sessions",
@@ -196,7 +173,6 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 		testutil.PostgresSchemaOwner,
 		testutil.PostgresRuntimeRole,
 		testutil.PostgresAdminRole,
-		testutil.PostgresSweepWriter,
 	}
 	if err := db.Raw(`
 		SELECT rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb,
@@ -211,9 +187,8 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 		t.Fatalf("loaded %d database roles, want %d", len(roles), len(roleNames))
 	}
 	for _, role := range roles {
-		wantLogin := role.Name != testutil.PostgresSweepWriter
 		if role.Superuser || role.Inherit || role.CreateRole || role.CreateDB || role.Replication ||
-			role.BypassRLS || role.CanLogin != wantLogin {
+			role.BypassRLS || !role.CanLogin {
 			t.Errorf("unsafe attributes for role %s: %+v", role.Name, role)
 		}
 	}
@@ -243,7 +218,6 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	`, testutil.PostgresSchemaOwner, []string{
 		testutil.PostgresRuntimeRole,
 		testutil.PostgresAdminRole,
-		testutil.PostgresSweepWriter,
 	}).Scan(&unsafeDefaults).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +257,6 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	applicationRoles := []string{
 		testutil.PostgresRuntimeRole,
 		testutil.PostgresAdminRole,
-		testutil.PostgresSweepWriter,
 	}
 	for _, role := range applicationRoles {
 		var access struct {
@@ -350,39 +323,7 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	}
 }
 
-func TestDatabaseRoleBoundaryEnforcesExactSweepLockTickets(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	tables := make([]string, 0, len(databaseRoleLockTickets))
-	for table := range databaseRoleLockTickets {
-		tables = append(tables, table)
-	}
-	sort.Strings(tables)
-
-	for _, table := range tables {
-		wantColumn := databaseRoleLockTickets[table]
-		gotColumns := databaseRoleUpdateColumns(t, db, testutil.PostgresSweepWriter, table)
-		if len(gotColumns) != 1 || gotColumns[0] != wantColumn {
-			t.Fatalf("%s writer UPDATE columns = %v, want [%s]", table, gotColumns, wantColumn)
-		}
-	}
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		for _, table := range tables {
-			column := databaseRoleLockTickets[table]
-			if err := writer.Session(&gorm.Session{NewDB: true}).Exec(fmt.Sprintf(
-				"SELECT %s FROM %s WHERE false FOR UPDATE", column, table,
-			)).Error; err != nil {
-				t.Fatalf("writer lock ticket %s.%s: %v", table, column, err)
-			}
-			err := writer.Session(&gorm.Session{NewDB: true}).Exec(fmt.Sprintf(
-				"UPDATE %s SET %s = %s WHERE false", table, column, column,
-			)).Error
-			databaseRoleRequireSQLState(t, err, "42501", "guarded update "+table)
-		}
-	})
-}
-
-// TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter.
+// TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin.
 //
 // THE BOUNDARY MOVED IN VERSION 23, from "the runtime may not touch the sweep
 // tables" to "the runtime may not ERASE them". The original rule assumed every
@@ -400,7 +341,7 @@ func TestDatabaseRoleBoundaryEnforcesExactSweepLockTickets(t *testing.T) {
 // advances state and may never DELETE or TRUNCATE. fiatless_admin -- the
 // console's identity -- stays out entirely, which is the separation that does
 // hold something in.
-func TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter(t *testing.T) {
+func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
 	// The console identity may not touch the sweep lane at all; unchanged.
@@ -431,44 +372,6 @@ func TestDatabaseRoleBoundarySeparatesRuntimeAdminAndSweepWriter(t *testing.T) {
 		})
 	}
 
-	for _, table := range databaseRoleSweepTables {
-		var destructiveAccess bool
-		if err := db.Raw(`
-			SELECT has_table_privilege(?, 'public.' || ?, 'DELETE') OR
-			       has_table_privilege(?, 'public.' || ?, 'TRUNCATE')
-		`, testutil.PostgresSweepWriter, table,
-			testutil.PostgresSweepWriter, table).Scan(&destructiveAccess).Error; err != nil {
-			t.Fatal(err)
-		}
-		if destructiveAccess {
-			t.Errorf("sweep writer has DELETE or TRUNCATE on public.%s", table)
-		}
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		for _, table := range databaseRoleSweepTables {
-			for _, operation := range []string{
-				"DELETE FROM public." + table + " WHERE false",
-				"TRUNCATE public." + table,
-			} {
-				databaseRoleRequireSQLState(t,
-					writer.Session(&gorm.Session{NewDB: true}).Exec(operation).Error,
-					"42501", "writer destructive sweep DML")
-			}
-		}
-	})
-
-	for _, operation := range []string{
-		"INSERT INTO coins (id, code, name, symbol, is_active) VALUES ('00000000-0000-0000-0000-000000000099', 'acl-denied', 'ACL denied', 'ACL', true)",
-		"UPDATE coins SET name = name WHERE false",
-		"DELETE FROM coins WHERE false",
-		"TRUNCATE admin_users",
-	} {
-		testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-			databaseRoleRequireSQLState(t,
-				writer.Session(&gorm.Session{NewDB: true}).Exec(operation).Error,
-				"42501", "writer unrelated DML")
-		})
-	}
 }
 
 func TestDatabaseRoleBoundaryUsesRealRoleLogins(t *testing.T) {
@@ -514,16 +417,6 @@ func TestDatabaseRoleBoundaryUsesRealRoleLogins(t *testing.T) {
 			_, err = connection.Exec(ctx, test.denied)
 			databaseRoleRequireSQLState(t, err, "42501", test.role+" denied query")
 		})
-	}
-
-	connection, err := pgx.Connect(ctx,
-		testutil.PostgresRoleDSN(t, db, testutil.PostgresSweepWriter))
-	if err == nil {
-		connection.Close(context.Background())
-		t.Fatal("fiatless_sweep_writer unexpectedly logged in")
-	}
-	if code := postgresCode(err); code != "28000" {
-		t.Fatalf("sweep writer login SQLSTATE = %q, want 28000: %v", code, err)
 	}
 }
 
@@ -582,7 +475,7 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	})
 }
 
-func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
+func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsTheRuntimeRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	asset := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, asset)
@@ -599,8 +492,8 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 	policyID := seedNativeObservationPolicy(t, db, asset.BlockchainID)
 	confirmedRaw := seedNativeObservationEffect(t, db, asset, wallet, block, policyID, "1")
 
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		store, err := evmsweep.NewStore(writer, sweepPolicySet(t, asset))
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := evmsweep.NewStore(runtime, sweepPolicySet(t, asset))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -610,25 +503,25 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 			CreatedBy: "database-role-boundary-test",
 		})
 		if err != nil {
-			t.Fatalf("writer queue native session: %v", err)
+			t.Fatalf("runtime queue native session: %v", err)
 		}
 		lease, err := store.ClaimPlanningForNetworks(
-			context.Background(), "database-role-writer", time.Minute,
+			context.Background(), "database-role-runtime", time.Minute,
 			[]uuid.UUID{asset.BlockchainID},
 		)
 		if err != nil {
-			t.Fatalf("writer claim native session: %v", err)
+			t.Fatalf("runtime claim native session: %v", err)
 		}
 		page, err := store.AdvancePlanningPage(context.Background(), *lease, 10)
 		if err != nil || !page.Completed || page.Enrolled != 1 || page.Skipped != 0 {
-			t.Fatalf("writer page native session = %+v err=%v", page, err)
+			t.Fatalf("runtime page native session = %+v err=%v", page, err)
 		}
 		var item models.EVMSweepItem
-		if err := writer.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
-			t.Fatalf("writer load native item: %v", err)
+		if err := runtime.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
+			t.Fatalf("runtime load native item: %v", err)
 		}
 		fixture := nativeObservationFixture{
-			db: writer, asset: asset, store: store, item: item, wallet: wallet,
+			db: runtime, asset: asset, store: store, item: item, wallet: wallet,
 			checkpoint: checkpoint, block: block, policyID: policyID, confirmedRaw: confirmedRaw,
 		}
 		balanceNode := &fakeNativeBalanceNode{
@@ -640,14 +533,14 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 			nativeObservationNetwork(t, fixture, "role-boundary-balance", balanceNode),
 		)
 		if err != nil || replayed {
-			t.Fatalf("writer native observation = %+v replayed=%t err=%v", observation, replayed, err)
+			t.Fatalf("runtime native observation = %+v replayed=%t err=%v", observation, replayed, err)
 		}
 		replayedObservation, replayed, err := store.ObserveNativeBalance(
 			context.Background(), item.ID,
 			nativeObservationNetwork(t, fixture, "role-boundary-replay", balanceNode),
 		)
 		if err != nil || !replayed || replayedObservation.ID != observation.ID {
-			t.Fatalf("writer native observation replay = %+v replayed=%t err=%v",
+			t.Fatalf("runtime native observation replay = %+v replayed=%t err=%v",
 				replayedObservation, replayed, err)
 		}
 
@@ -662,7 +555,7 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 			nativePlanningNetwork(t, fixture, "role-boundary-fee", planningNode),
 		)
 		if err != nil || replayed || plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-			t.Fatalf("writer native plan = %+v replayed=%t err=%v", plan, replayed, err)
+			t.Fatalf("runtime native plan = %+v replayed=%t err=%v", plan, replayed, err)
 		}
 		replayedPlan, replayed, err := store.PlanNativeLeg(
 			context.Background(), item.ID, observation.ID,
@@ -670,12 +563,12 @@ func TestDatabaseRoleBoundaryRunsNativeSweepPlanningAsWriter(t *testing.T) {
 				&fakeNativePlanningNode{chainID: big.NewInt(8453)}),
 		)
 		if err != nil || !replayed || replayedPlan.ID != plan.ID {
-			t.Fatalf("writer native plan replay = %+v replayed=%t err=%v", replayedPlan, replayed, err)
+			t.Fatalf("runtime native plan replay = %+v replayed=%t err=%v", replayedPlan, replayed, err)
 		}
 	})
 }
 
-func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
+func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsTheRuntimeRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	asset := seedOutboundAssetFixture(t, db)
 	wallet := newSweepDepositWallet(t, db, asset)
@@ -701,8 +594,8 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 		t, fixture, asset.NativeAssetID, 18, "0.0000000000002", models.ChainEffectKindBalanceDelta,
 	)
 
-	testutil.WithPostgresRole(t, db, testutil.PostgresSweepWriter, func(writer *gorm.DB) {
-		store, err := evmsweep.NewStore(writer, sweepPolicySet(t, asset))
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := evmsweep.NewStore(runtime, sweepPolicySet(t, asset))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -712,24 +605,24 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 			CreatedBy: "database-role-erc20-boundary-test",
 		})
 		if err != nil {
-			t.Fatalf("writer queue ERC-20 session: %v", err)
+			t.Fatalf("runtime queue ERC-20 session: %v", err)
 		}
 		lease, err := store.ClaimPlanningForNetworks(
-			t.Context(), "database-role-erc20-writer", time.Minute,
+			t.Context(), "database-role-erc20-runtime", time.Minute,
 			[]uuid.UUID{asset.BlockchainID},
 		)
 		if err != nil {
-			t.Fatalf("writer claim ERC-20 session: %v", err)
+			t.Fatalf("runtime claim ERC-20 session: %v", err)
 		}
 		page, err := store.AdvancePlanningPage(t.Context(), *lease, 10)
 		if err != nil || !page.Completed || page.Enrolled != 1 || page.Skipped != 0 {
-			t.Fatalf("writer page ERC-20 session = %+v err=%v", page, err)
+			t.Fatalf("runtime page ERC-20 session = %+v err=%v", page, err)
 		}
 		var item models.EVMSweepItem
-		if err := writer.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
-			t.Fatalf("writer load ERC-20 item: %v", err)
+		if err := runtime.Where("session_id = ?", session.ID).Take(&item).Error; err != nil {
+			t.Fatalf("runtime load ERC-20 item: %v", err)
 		}
-		fixture.db, fixture.store, fixture.item = writer, store, item
+		fixture.db, fixture.store, fixture.item = runtime, store, item
 		balanceNode := &fakeERC20BalanceNode{
 			chainID: big.NewInt(8453), tokenBalance: big.NewInt(1_200_000_000),
 			nativeBalance: big.NewInt(150_000),
@@ -739,7 +632,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 			erc20ObservationNetwork(t, fixture, "role-boundary-erc20-balance", balanceNode),
 		)
 		if err != nil || replayed {
-			t.Fatalf("writer ERC-20 observation = %+v replayed=%t err=%v",
+			t.Fatalf("runtime ERC-20 observation = %+v replayed=%t err=%v",
 				observation, replayed, err)
 		}
 		replayedObservation, replayed, err := store.ObserveERC20Balances(
@@ -747,7 +640,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 			erc20ObservationNetwork(t, fixture, "role-boundary-erc20-replay", balanceNode),
 		)
 		if err != nil || !replayed || replayedObservation.ID != observation.ID {
-			t.Fatalf("writer ERC-20 observation replay = %+v replayed=%t err=%v",
+			t.Fatalf("runtime ERC-20 observation replay = %+v replayed=%t err=%v",
 				replayedObservation, replayed, err)
 		}
 
@@ -762,7 +655,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 		)
 		if err != nil || replayed || plan.Outcome != models.EVMSweepERC20PlanOutcomeTransfer ||
 			len(legs) != 1 {
-			t.Fatalf("writer ERC-20 plan = %+v legs=%d replayed=%t err=%v",
+			t.Fatalf("runtime ERC-20 plan = %+v legs=%d replayed=%t err=%v",
 				plan, len(legs), replayed, err)
 		}
 		replayedPlan, replayedLegs, replayed, err := store.PlanERC20Legs(
@@ -772,7 +665,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsWriter(t *testing.T) {
 		)
 		if err != nil || !replayed || replayedPlan.ID != plan.ID ||
 			len(replayedLegs) != 1 || replayedLegs[0].ID != legs[0].ID {
-			t.Fatalf("writer ERC-20 plan replay = %+v legs=%d replayed=%t err=%v",
+			t.Fatalf("runtime ERC-20 plan replay = %+v legs=%d replayed=%t err=%v",
 				replayedPlan, len(replayedLegs), replayed, err)
 		}
 	})

@@ -36,7 +36,7 @@ func TestEVMSweepDatabaseRejectsParentCancellationAfterSigning(t *testing.T) {
 	}
 
 	var cancellationErr error
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresSweepWriter,
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			cancellationErr = writer.Transaction(func(tx *gorm.DB) error {
 				if err := tx.Exec(`

@@ -979,11 +979,14 @@ func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptRunsAsSweepWriter proves the production
-// least-privilege identity can execute the whole path. Migration 24/26 grant the
-// sweep writer only specific columns, so a statement naming an ungranted column
-// would fail here with SQLSTATE 42501 while passing as the schema owner.
-func TestEVMSweepPrepareSignedAttemptRunsAsSweepWriter(t *testing.T) {
+// TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole proves the deployment
+// identity can execute the whole path. The runtime holds column grants, not
+// table-wide ones, so a statement naming an ungranted column fails here with
+// SQLSTATE 42501 while passing as the schema owner. It ran as a separate
+// fiatless_sweep_writer role until that role was deleted: nothing could connect
+// as it and nothing could assume it, so it proved a privilege boundary that did
+// not exist on any deployment.
+func TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole(t *testing.T) {
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
 		fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
@@ -995,7 +998,7 @@ func TestEVMSweepPrepareSignedAttemptRunsAsSweepWriter(t *testing.T) {
 	}
 
 	testutil.WithPostgresRole(
-		t, fixture.db, testutil.PostgresSweepWriter,
+		t, fixture.db, testutil.PostgresRuntimeRole,
 		func(writer *gorm.DB) {
 			store, err := evmsweep.NewExecutionStore(
 				writer, sweepPolicySet(t, fixture.asset), resolver,

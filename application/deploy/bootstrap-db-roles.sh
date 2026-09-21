@@ -14,7 +14,7 @@ fi
 DB_NAME=${POSTGRES_DB:-fiatless}
 BOOTSTRAP_DB_ROLE=${PGUSER:-${POSTGRES_USER:-}}
 case "$BOOTSTRAP_DB_ROLE" in
-  fiatless_schema_owner|fiatless_runtime|fiatless_admin|fiatless_sweep_writer)
+  fiatless_schema_owner|fiatless_runtime|fiatless_admin)
     echo "PostgreSQL bootstrap role must be separate from Fiatless application roles" >&2
     exit 1
     ;;
@@ -71,21 +71,18 @@ SELECT format(
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fiatless_admin')
 \gexec
 
-SELECT 'CREATE ROLE fiatless_sweep_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS'
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fiatless_sweep_writer')
 \gexec
 
 ALTER ROLE fiatless_schema_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'schema_owner_password' VALID UNTIL 'infinity';
 ALTER ROLE fiatless_runtime WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password' VALID UNTIL 'infinity';
 ALTER ROLE fiatless_admin WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'admin_password' VALID UNTIL 'infinity';
-ALTER ROLE fiatless_sweep_writer WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
 
 SELECT format('REVOKE %I FROM %I', granted.rolname, member.rolname)
 FROM pg_auth_members AS membership
 JOIN pg_roles AS granted ON granted.oid = membership.roleid
 JOIN pg_roles AS member ON member.oid = membership.member
-WHERE granted.rolname IN ('fiatless_schema_owner', 'fiatless_runtime', 'fiatless_admin', 'fiatless_sweep_writer')
-   OR member.rolname IN ('fiatless_schema_owner', 'fiatless_runtime', 'fiatless_admin', 'fiatless_sweep_writer')
+WHERE granted.rolname IN ('fiatless_schema_owner', 'fiatless_runtime', 'fiatless_admin')
+   OR member.rolname IN ('fiatless_schema_owner', 'fiatless_runtime', 'fiatless_admin')
 \gexec
 
 SELECT format('CREATE DATABASE %I OWNER fiatless_schema_owner', :'db_name')
