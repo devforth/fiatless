@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 
 	"github.com/google/uuid"
@@ -117,7 +118,7 @@ func claimExhaustedPreparationCandidate(
 	if result.RowsAffected == 0 || len(candidates) == 0 {
 		return exhaustedPreparationCandidate{}, ErrNoExhaustedPreparation
 	}
-	candidate := candidates[0]
+	candidate := pickExhaustedCandidate(candidates)
 	if candidate.ExecutionID == uuid.Nil {
 		return exhaustedPreparationCandidate{}, ErrNoExhaustedPreparation
 	}
@@ -126,6 +127,12 @@ func claimExhaustedPreparationCandidate(
 		return exhaustedPreparationCandidate{}, ErrExecutionConflict
 	}
 	return candidate, nil
+}
+
+// pickExhaustedCandidate is random within the window, so a row the trigger
+// refuses cannot block the rows behind it.
+func pickExhaustedCandidate(candidates []exhaustedPreparationCandidate) exhaustedPreparationCandidate {
+	return candidates[rand.IntN(len(candidates))]
 }
 
 func exhaustedPreparationCandidateSQL() string {
