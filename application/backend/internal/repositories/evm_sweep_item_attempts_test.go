@@ -18,17 +18,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// errUnobservableSweepNode is what a node that can never answer for this item
-// looks like from the lane's side. It is returned from the very first call the
-// observation makes, which is the shape of every permanent observation failure:
-// a corrupt confirmed projection, a token contract that reverts balanceOf, a
-// provider that refuses one address.
 var errUnobservableSweepNode = errors.New("sweep fixture node refuses every read")
 
-// unobservableSweepNode satisfies every read-only boundary a sweep worker binds
-// and fails all of them. Only ChainID is ever reached in this fixture; the rest
-// exist because the interfaces are what NewSweepWorkerNetwork requires, and a
-// worker that could not be constructed would prove nothing about the lane.
 type unobservableSweepNode struct{ calls int }
 
 func (node *unobservableSweepNode) ChainID(context.Context) (*big.Int, error) {
@@ -104,9 +95,6 @@ func (node *unobservableSweepNode) SendRawTransaction(
 	return common.Hash{}, errUnobservableSweepNode
 }
 
-// sweepFixtureNode is every read-only boundary one composed sweep worker binds.
-// A fixture supplies one object for all of them so a test can decide, per method,
-// which reads succeed.
 type sweepFixtureNode interface {
 	evmsweep.SweepWorkerNode
 	evmsweep.NativeBalanceRPC
@@ -115,9 +103,6 @@ type sweepFixtureNode interface {
 	evmsweep.ERC20PlanningRPC
 }
 
-// newSweepWorkerOverNode builds the real SweepWorker over a real database and
-// one caller-supplied node, so a test drives the production tick rather than an
-// injected stand-in.
 func newSweepWorkerOverNode(
 	t *testing.T,
 	db *gorm.DB,
@@ -182,8 +167,7 @@ func newSweepWorkerOverNode(
 		evmsweep.SweepWorkerConfig{
 			Owner: "attempt-bound-worker", LeaseDuration: time.Minute,
 			ObservationTimeout: 5 * time.Second, BroadcastTimeout: 5 * time.Second,
-			// Zero so the fixture is not a sleep; a zero interval still exercises
-			// the durable backoff predicate.
+			// Zero avoids a sleep and still exercises the durable backoff predicate.
 			RetryDelay: 0, PlanningPageSize: 100,
 		},
 		[]evmsweep.SweepWorkerNetwork{network},
@@ -194,20 +178,7 @@ func newSweepWorkerOverNode(
 	return worker
 }
 
-// TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts is the terminal
-// failure fixture.
-//
-// Nothing durable was ever written for a FAILED observation — the row exists
-// only on success — so an item nothing can observe stayed 'queued' forever. That
-// is not one stuck wallet: migration 61 refuses to close a session that still
-// has a queued item, and uq_evm_sweep_sessions_active_asset admits one open
-// session per asset, so a single unobservable address stopped that asset being
-// swept at all, for every other wallet too, with the lane still ticking and
-// still reporting success.
-//
-// The bound is what ends it. The last attempt takes the item out of the lane
-// with a reason code, the round can then close, and the next round re-enrols the
-// same wallet with a fresh budget — so an outage costs a round, not the lane.
+// A queued item keeps its session open, so an unobservable one must leave after bounded attempts.
 func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
 	node := &unobservableSweepNode{}
@@ -266,8 +237,6 @@ func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T)
 		t.Fatal("the exhausted item did not leave the lane with a reason an operator can read")
 	}
 
-	// The poison item is no longer selectable, so a further tick finds no work at
-	// all rather than burning another node call on it.
 	callsBefore := node.calls
 	if err := worker.ReserveNext(context.Background()); err != nil {
 		t.Fatalf("a tick after exhaustion returned %v, want no work", err)
@@ -276,7 +245,6 @@ func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T)
 		t.Fatal("the exhausted item was picked again")
 	}
 
-	// And the round can now close, which is the property the stall destroyed.
 	store, err := evmsweep.NewStore(fixture.db, sweepPolicySet(t, fixture.asset))
 	if err != nil {
 		t.Fatal(err)
@@ -290,18 +258,6 @@ func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T)
 	}
 }
 
-// TestEVMSweepReorgEscalationIsScheduledAndRuns is the wiring proof for the
-// stale-reorg parking loop.
-//
-// ParkStaleReorgCases had no scheduled caller at all. Every canonical reorg case
-// whose transaction never reappeared sat 'open' forever with the swept accounts
-// frozen behind it, and the only thing that would ever have noticed was somebody
-// running a query by hand — a safety property with no clock is not a safety
-// property.
-//
-// TestEVMSweepReorgParksCaseThatNeverReappears proves the escalation itself.
-// This proves it is reachable from the lane's own task list and that the task
-// actually queries, rather than being a name with a function nothing calls.
 func TestEVMSweepReorgEscalationIsScheduledAndRuns(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "1")
 	worker := newSweepWorkerOverNode(
@@ -322,9 +278,6 @@ func TestEVMSweepReorgEscalationIsScheduledAndRuns(t *testing.T) {
 		t.Fatalf("the lane schedules no reorg escalation loop: %d tasks emitted",
 			len(tasks))
 	}
-	// It runs against the real database and finds nothing to park, which is the
-	// ordinary state. A wiring error — a nil store, the wrong network scope, a
-	// query against a column that does not exist — surfaces here as an error.
 	if err := scheduled(context.Background()); err != nil {
 		t.Fatalf("the scheduled reorg escalation loop failed: %v", err)
 	}

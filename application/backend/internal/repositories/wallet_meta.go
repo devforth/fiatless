@@ -27,10 +27,7 @@ func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainIDAndWalletAddress(ct
 	return &walletMeta, nil
 }
 
-// GetWalletMetaByBlockchainID returns the chain's custody root whatever its
-// main wallet is. Looking up by chain AND address cannot see a row written
-// under a different seed, which is exactly the row a rotation must not walk
-// past.
+// By chain only: a rotation must see a row written under another seed.
 func (r *SQLWalletMetaRepository) GetWalletMetaByBlockchainID(ctx context.Context, blockchainID uuid.UUID) (*models.WalletMeta, error) {
 	var walletMeta models.WalletMeta
 	if err := r.db.WithContext(ctx).Where("blockchain_id = ?", blockchainID).First(&walletMeta).Error; err != nil {
@@ -43,10 +40,7 @@ func (r *SQLWalletMetaRepository) CreateWalletMeta(ctx context.Context, walletMe
 	return wrap("create wallet meta", r.db.WithContext(ctx).Create(walletMeta).Error)
 }
 
-// IncrementLastIndex atomically increments last_index for the matching wallet
-// meta row and returns the new value. It is safe under concurrent callers: the
-// increment happens in a single UPDATE ... RETURNING, so two simultaneous
-// requests can never receive the same index.
+// A single UPDATE ... RETURNING, so concurrent callers never get the same index.
 func (r *SQLWalletMetaRepository) IncrementLastIndex(ctx context.Context, blockchainID uuid.UUID, walletAddress string) (uint32, error) {
 	var walletMeta models.WalletMeta
 	result := r.db.WithContext(ctx).

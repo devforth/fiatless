@@ -32,17 +32,6 @@ func TestProjectAssetAccountClosureIsDisabledInV1(t *testing.T) {
 	transitionProjectAssetAccount(t, db, account.ID, "active", "frozen")
 	assertProjectAssetAccountClosureRejected(t, db, account.ID, "frozen")
 	transitionProjectAssetAccount(t, db, account.ID, "frozen", "active")
-
-	// A fourth assertion used to sit here: that a PRE-EXISTING closed account is
-	// immutable. It could only be written by seeding a closed row on the pre-17
-	// schema, where closure was still allowed, and then re-applying 17.
-	//
-	// On the v1 baseline there is no such moment. Every arm above proves a closed
-	// account cannot come into existence at all — not by insert, not from active,
-	// not from frozen — so there is nothing for the immutability guard to guard, and
-	// any test of it would have to manufacture a state the schema refuses. The guard
-	// itself is left in place: it costs nothing and it is the right behaviour if a
-	// later version ever admits closure.
 }
 
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {

@@ -12,9 +12,6 @@ import (
 	"fiatless/internal/withdrawalreaper"
 )
 
-// seedExhaustibleWithdrawal creates a queued withdrawal whose attempts are
-// already spent. Every outbound Claim requires attempt_count < max_attempts, so
-// this row is invisible to its own lane from the moment it is written.
 func seedExhaustibleWithdrawal(
 	t *testing.T, db *gorm.DB, fixture outboundAssetFixture, attempts, maxAttempts int,
 ) uuid.UUID {
@@ -48,12 +45,6 @@ func withdrawalStatus(t *testing.T, db *gorm.DB, id uuid.UUID) string {
 	return status
 }
 
-// TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent.
-//
-// It could not pay anyone — no transaction was ever signed — and it could not
-// be retried, because Claim requires attempt_count < max_attempts. Before this
-// lane it stayed `queued` forever: a customer's withdrawal that nothing in the
-// system was working on and nothing reported.
 func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -89,27 +80,18 @@ func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
 		t.Fatalf("a withdrawal with attempts left is %s, want queued", got)
 	}
 
-	// Running again finds nothing: the lane is idempotent, not a loop that
-	// keeps rewriting terminal rows.
 	if reaped, err := store.FailExhausted(
 		context.Background(), []uuid.UUID{fixture.BlockchainID}, 50); err != nil || reaped != 0 {
 		t.Fatalf("second pass reaped %d (err %v), want 0", reaped, err)
 	}
 }
 
-// TestASignedWithdrawalIsNeverReaped is the safety half, and the reason this
-// lane is narrow. A signed Bitcoin transaction never expires: it can confirm at
-// any time, and settlement only claims broadcast and confirming. Closing such a
-// row would orphan a payment that is still on its way, so the chains' own
-// recovery lanes — which can actually prove unincludability — own that case.
+// A signed tx can still confirm, so reaping it would orphan a payment on its way.
 func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	signed := seedExhaustibleWithdrawal(t, db, fixture, 9, 10)
 
-	// An intent may only be written by a worker holding a live signing lease
-	// (migration 8), so the fixture walks the real states rather than inserting
-	// past the fence.
 	if err := db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'signing', lease_owner = 'reaper-test',
@@ -139,8 +121,7 @@ func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 		fixture.NativeAssetID, "0x"+strings.Repeat("ab", 32)).Error; err != nil {
 		t.Fatalf("seed a signed intent: %v", err)
 	}
-	// Back to queued with its attempts spent: the state a rejected send leaves
-	// behind, with the signed bytes still able to confirm.
+	// Queued and exhausted, as a rejected send leaves it: only the signed intent keeps it from the reaper.
 	if err := db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued', lease_owner = NULL, lease_acquired_at = NULL,

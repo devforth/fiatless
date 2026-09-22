@@ -22,22 +22,7 @@ import (
 
 const preparationProviderID = "preparation-test-provider"
 
-// sweepFixtureWalletSigner derives the deterministic key that controls a
-// fixture deposit wallet. Fixture wallet addresses are generated from this key
-// so a signing test can produce a real signature for the frozen source
-// address; production keys never come from this path.
-// sweepFixtureWalletSigner derives the deterministic key behind one fixture
-// wallet.
-//
-// INDEX 0 IS THE TREASURY and is deliberately derived from a seed that does NOT
-// include the wallet meta. Every fixture blockchain shares one treasury address,
-// exactly as the old hardcoded sweepTreasuryAddress constant did -- the
-// difference is that this one has a private key, so a gas top-up leg (which the
-// treasury signs) can actually be signed in a test. Without that, the entire
-// two-leg ERC-20 and TRC-20 accounting paths were unprovable end to end.
-//
-// Indexes 1 and up are deposit wallets and stay meta-scoped, so two fixtures on
-// different blockchains cannot collide on an address.
+// Index 0 is the shared treasury key, not meta-scoped; deposit wallets from index 1 are meta-scoped.
 func sweepFixtureWalletSigner(
 	t *testing.T,
 	metaID uuid.UUID,
@@ -52,7 +37,6 @@ func sweepFixtureWalletSigner(
 	))
 }
 
-// sweepFixtureTreasurySigner is the one key every fixture treasury uses.
 func sweepFixtureTreasurySigner(t *testing.T) *ethwallet.EthereumWallet {
 	t.Helper()
 	return sweepFixtureKey(t, "fiatless-sweep-fixture-treasury:v1")
@@ -68,8 +52,6 @@ func sweepFixtureKey(t *testing.T, label string) *ethwallet.EthereumWallet {
 	return ethwallet.NewEthereumWallet(privateKey, nil)
 }
 
-// sweepFixtureSignerForWallet re-derives the signer for an already persisted
-// fixture wallet row.
 func sweepFixtureSignerForWallet(
 	t *testing.T,
 	db *gorm.DB,
@@ -117,9 +99,6 @@ type preparedFixture struct {
 	owner    string
 }
 
-// newPreparedNativeFixture drives the real path up to a leased preparation: a
-// planned session with a reserved item, an active fee hold, one immutable
-// native transfer plan, and a fenced signing lease.
 func newPreparedNativeFixture(t *testing.T) preparedFixture {
 	t.Helper()
 	fixture := newSweepReservationNativeFixture(t, "1")
@@ -224,15 +203,11 @@ func nativeNonceObservation(
 		ReferenceBlockHash:     row.ReferenceBlockHash,
 		ObservedAt:             row.ObservedAt.UTC(),
 		ProviderID:             preparationProviderID,
-		// A chain whose base fee is zero admits every ceiling; the ceiling
-		// tests set their own.
+		// Zero admits every ceiling; the ceiling tests set their own.
 		HeadBaseFeeAtomic: big.NewInt(0),
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending proves
-// the money-safety invariant: nonce ownership, exact signed bytes, and a
-// started attempt all commit before any send could occur.
 func TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
@@ -257,17 +232,12 @@ func TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending(t *tes
 	}
 	if fixture.resolver.lastIdentity.SourceAddress != fixture.lease.SourceAddress ||
 		fixture.resolver.lastIdentity.DerivationPath != fixture.item.DerivationPath ||
-		// The plan must carry a fence and the identity handed to the signer must
-		// equal it. A nil plan fence is a Tron plan that reached the EVM signing
-		// path, which persistedNativeRequest refuses.
 		fixture.plan.EIP155ChainID == nil ||
 		fixture.resolver.lastIdentity.EIP155ChainID != *fixture.plan.EIP155ChainID ||
 		fixture.resolver.lastIdentity.CoinType != 60 {
 		t.Fatalf("resolver identity = %+v", fixture.resolver.lastIdentity)
 	}
 
-	// The persisted bytes must be the exact transaction the immutable plan
-	// describes, signed with the database-allocated nonce.
 	var signed types.Transaction
 	if err := signed.UnmarshalBinary(attempt.SignedTransactionBytes()); err != nil {
 		t.Fatalf("decode persisted signed transaction: %v", err)
@@ -278,9 +248,7 @@ func TestEVMSweepPrepareSignedAttemptPersistsSignedEvidenceWithoutSending(t *tes
 		strings.ToLower(signed.To().Hex()) != fixture.plan.DestinationAddress ||
 		signed.Value().Cmp(wantAmount) != 0 ||
 		signed.Gas() != uint64(fixture.plan.GasLimit) ||
-		// Safe to dereference: the assertion block at the top of this test
-		// t.Fatalf()s on a nil plan fence, which ends the test before this
-		// line is reached.
+		// Non-nil: the check above fails the test on a nil plan fence.
 		signed.ChainId().Cmp(big.NewInt(*fixture.plan.EIP155ChainID)) != 0 ||
 		len(signed.Data()) != 0 {
 		t.Fatalf("unexpected signed transaction: nonce=%d to=%v value=%s gas=%d chain=%s",
@@ -506,7 +474,6 @@ func assertPreparedDurableEvidence(
 		t.Fatalf("unexpected persisted broadcast attempt: %+v", attemptRow)
 	}
 
-	// This release must not send, settle, or consume the hold.
 	var executionStatus string
 	if err := fixture.db.Raw(
 		`SELECT status FROM evm_sweep_leg_executions WHERE id = ?`,
@@ -538,8 +505,6 @@ func assertPreparedDurableEvidence(
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence proves a retry after
-// a lost response never signs a second transaction for the same nonce.
 func TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
@@ -584,7 +549,6 @@ func TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence(t *testing.T) {
 			t.Fatalf("%s rows = %d, want %d", table, count, want)
 		}
 	}
-	// The nonce cursor advanced exactly once across both calls.
 	var nextNonce string
 	if err := fixture.db.Raw(
 		`SELECT next_nonce::text FROM evm_account_nonce_states WHERE id = ?`,
@@ -597,8 +561,6 @@ func TestEVMSweepPrepareSignedAttemptReplaysPersistedEvidence(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptRejectsStaleFenceAndOwner proves a replica
-// that lost its lease cannot produce signed evidence.
 func TestEVMSweepPrepareSignedAttemptRejectsStaleFenceAndOwner(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -651,9 +613,6 @@ func TestEVMSweepPrepareSignedAttemptRejectsStaleFenceAndOwner(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptPinsSignedExecution proves signed evidence
-// cannot be discarded: the execution is no longer reclaimable even after its
-// lease expires, so no second nonce can be signed for the same plan.
 func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	if _, err := fixture.store.PrepareSignedAttempt(
@@ -663,11 +622,7 @@ func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
 		t.Fatalf("PrepareSignedAttempt() error = %v", err)
 	}
 
-	// Once bytes are signed the database refuses to hand the leg to another
-	// worker or to terminalize it, so no second nonce can ever be signed for
-	// this plan. (An expires_at rollback is deliberately not asserted here: it
-	// is rejected on any row by ck_evm_sweep_leg_executions_lease, so it could
-	// not distinguish the signed-evidence guard.)
+	// No expires_at rollback case: the lease CHECK refuses it on any row, so it proves nothing here.
 	for name, err := range map[string]error{
 		"reassign owner": fixture.db.Exec(`
 			UPDATE evm_sweep_leg_executions
@@ -707,13 +662,6 @@ func TestEVMSweepPrepareSignedAttemptPinsSignedExecution(t *testing.T) {
 	}
 }
 
-// TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg proves the order
-// a two-leg plan must run in, and that the ordering is not merely a preference.
-//
-// The token transfer spends the gas the top-up delivers. Signing it first sends
-// a transaction the deposit wallet cannot pay for: it reverts, the fee is spent,
-// and nothing is swept. So the first claim must yield the top-up, and the token
-// leg must stay unclaimable until that top-up has actually settled.
 func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) {
 	fixture := newSweepReservationERC20Fixture(t, "1")
 	if err := reserveSweepFee(
@@ -735,14 +683,11 @@ func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ClaimPreparation() error = %v", err)
 	}
-	// The treasury funds the deposit wallet, so this leg runs in the opposite
-	// direction to every other: its signer is the treasury.
 	if lease.Kind != "gas_top_up" || lease.LegOrdinal != 0 ||
 		lease.SourceAddress != sweepTreasuryAddress {
 		t.Fatalf("first claim = %+v, want the gas top-up signed by the treasury", lease)
 	}
 
-	// Only the top-up exists. Nothing has been signed for the token leg.
 	var executions int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM evm_sweep_leg_executions WHERE kind = 'token_transfer'
@@ -753,8 +698,6 @@ func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) 
 		t.Fatalf("token transfer executions = %d, want 0 before the top-up settles", executions)
 	}
 
-	// A second claim cannot skip ahead to the token leg while the top-up is
-	// merely leased. The top-up's own lease is what holds it.
 	if _, err := store.ClaimPreparation(
 		t.Context(), "other-worker", time.Minute,
 		[]uuid.UUID{fixture.asset.BlockchainID},
@@ -772,10 +715,7 @@ func TestEVMSweepClaimPreparationRunsTheGasTopUpBeforeTheTokenLeg(t *testing.T) 
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptSignsTheObservedNonce pins the signed nonce to
-// the pending-nonce observation. With a zero observation every assertion would
-// also hold if the observation were dropped entirely, because a fresh cursor
-// bootstraps to zero.
+// Non-zero on purpose: with zero, dropping the observation would pass too, as a fresh cursor starts at zero.
 func TestEVMSweepPrepareSignedAttemptSignsTheObservedNonce(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
@@ -823,10 +763,7 @@ func TestEVMSweepPrepareSignedAttemptSignsTheObservedNonce(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift proves an out-of-band
-// spend from a custody address is never absorbed by advancing the shared cursor.
-// Doing so would strand the address forever: the schema refuses to lower
-// next_nonce and the signed allocation would keep holding the lane.
+// Absorbing drift would strand the address: next_nonce can never be lowered again.
 func TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	if err := fixture.db.Exec(`
@@ -874,9 +811,6 @@ func TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence proves the
-// sweep upsert never regresses or erases the forensic evidence a withdrawal
-// wrote on the shared cursor row.
 func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	if err := fixture.db.Exec(`
@@ -890,9 +824,6 @@ func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testin
 		t.Fatalf("seed withdrawal-written cursor: %v", err)
 	}
 
-	// The live reference is older than the withdrawal writer's recorded
-	// height. The exact observation remains execution-bound while the shared
-	// cursor preserves its higher forensic height.
 	observation := nativeNonceObservation(t, fixture.db, fixture.lease, 2)
 	attempt, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease, observation,
@@ -925,9 +856,6 @@ func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testin
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim is the positive
-// control for the expired-signing reclaim branch: a worker that dies after
-// claiming but before signing must not wedge its item.
 func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
@@ -979,13 +907,7 @@ func TestEVMSweepPrepareSignedAttemptAllowsPreSigningReclaim(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole proves the deployment
-// identity can execute the whole path. The runtime holds column grants, not
-// table-wide ones, so a statement naming an ungranted column fails here with
-// SQLSTATE 42501 while passing as the schema owner. It ran as a separate
-// fiatless_sweep_writer role until that role was deleted: nothing could connect
-// as it and nothing could assume it, so it proved a privilege boundary that did
-// not exist on any deployment.
+// The runtime has column grants only: an ungranted column fails here with 42501 but passes as schema owner.
 func TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole(t *testing.T) {
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
@@ -1038,8 +960,6 @@ func TestEVMSweepPrepareSignedAttemptRunsAsTheRuntimeRole(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPrepareSignedAttemptRejectsForeignSigner proves a resolver that
-// returns a key for another address can never persist signed evidence.
 func TestEVMSweepPrepareSignedAttemptRejectsForeignSigner(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	foreignKey, err := crypto.HexToECDSA(strings.Repeat("7", 64))

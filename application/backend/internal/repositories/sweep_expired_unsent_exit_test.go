@@ -7,22 +7,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAnEVMLegCanNeverExpireUnsent is the money guard, and it runs against a
-// real prepared EVM execution rather than reading the trigger's text.
-//
-// expired_unsent releases the fee hold and lets the address be re-planned. That
-// is only safe when the signed bytes provably cannot be included, which on Tron
-// is guaranteed by the expiration field inside those bytes. A signed EVM
-// transaction never expires: it stays minable until its nonce is used. Allowing
-// an EVM leg to take this exit would release the hold and re-plan the address
-// while the original transaction is still in some node's mempool -- so the
-// sweep would run twice and the second one would be paid for by a hold that had
-// already been returned to the project.
+// A signed EVM tx never expires, so this exit would free the hold while the tx can still be mined.
 func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
-	// Before any allocation exists there is nothing signed, so the exit is
-	// refused for lack of evidence rather than on the nonce.
 	err := expireUnsent(fixture.db, fixture.lease.ExecutionID)
 	if err == nil {
 		t.Fatal("an execution with no allocation was allowed to expire unsent")
@@ -38,8 +26,6 @@ func TestAnEVMLegCanNeverExpireUnsent(t *testing.T) {
 		t.Fatalf("PrepareSignedAttempt() error = %v", err)
 	}
 
-	// And now, with a real nonce burned and real signed bytes on record, the
-	// refusal must name the nonce.
 	err = expireUnsent(fixture.db, fixture.lease.ExecutionID)
 	if err == nil {
 		t.Fatal("a nonce-bearing EVM execution was allowed to expire unsent")

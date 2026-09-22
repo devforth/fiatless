@@ -17,13 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// roleAwareResolver returns the treasury key for a treasury-role identity and
-// the deposit wallet's key otherwise.
-//
-// The single-signer preparationResolver cannot express a two-leg plan: its gas
-// top-up is signed by the TREASURY and its token transfer by the deposit wallet,
-// and handing one key to both would either fail custody or -- far worse -- prove
-// nothing about which key the lane actually chose.
+// Two keys, to prove which the lane chose: treasury for the top-up, deposit for the token leg.
 type roleAwareResolver struct {
 	deposit  *ethwallet.EthereumWallet
 	treasury *ethwallet.EthereumWallet
@@ -49,14 +43,7 @@ func (r *roleAwareResolver) ResolveSourceSigner(
 	)
 }
 
-// signingNonceObservation is nativeNonceObservation with the source address
-// taken from the LEASE rather than from the balance observation.
-//
-// A pending-nonce reading is of the account that will SIGN. For a gas top-up
-// that is the treasury, while the balance observation is of the deposit address
-// whose balance is being swept. The two are different accounts, and
-// PrepareSignedAttempt compares the observation against the execution's source,
-// so a top-up handed the deposit address here is refused.
+// Source from the lease: a top-up's nonce is the treasury's, not the observed deposit address's.
 func signingNonceObservation(
 	t *testing.T,
 	db *gorm.DB,
@@ -69,8 +56,6 @@ func signingNonceObservation(
 	return observation
 }
 
-// twoLegSigningFixture drives the REAL planner to a genuine two-leg plan: a
-// deposit address holding tokens but no gas, so a treasury top-up is required.
 type twoLegSigningFixture struct {
 	erc20ObservationFixture
 	store    *evmsweep.ExecutionStore
@@ -90,10 +75,7 @@ func newTwoLegSigningFixture(t *testing.T) twoLegSigningFixture {
 	account := createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.NativeAssetID)
 	creditOutboundAccount(t, fixture.db, account, testutil.MustParseExactAmount("1"))
 
-	// A token balance to sweep, and ZERO native gas. That zero is what forces
-	// the planner to add a treasury top-up leg; with any meaningful native
-	// balance this is a one-leg plan and the test would silently prove nothing
-	// about the treasury path.
+	// Zero native gas forces the top-up leg; with any gas this is a one-leg plan and proves nothing.
 	observation := observeERC20PlanningBalances(
 		t, fixture, big.NewInt(2_000_000), big.NewInt(0),
 	)
@@ -112,7 +94,6 @@ func newTwoLegSigningFixture(t *testing.T) twoLegSigningFixture {
 		t.Fatalf("reserve two-leg plan = %+v replayed:%t err:%v", reserved, replayed, err)
 	}
 
-	// Prove it really is two legs before anything else asserts on it.
 	var legs []struct {
 		ID          uuid.UUID          `gorm:"column:id"`
 		Kind        string             `gorm:"column:kind"`
@@ -157,17 +138,7 @@ func newTwoLegSigningFixture(t *testing.T) twoLegSigningFixture {
 	}
 }
 
-// TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey is the proof that was
-// previously impossible to write.
-//
-// The fixture treasury was a hardcoded address with no private key, so no test
-// could sign a treasury-sourced leg -- which meant the single most consequential
-// custody rule in the sweep lane was unverified: that a gas top-up is signed by
-// the TREASURY and a token transfer by the DEPOSIT WALLET. Nothing downstream can
-// check it. The resolver only proves "the key at this index derives to this
-// address", which is true of both wallets alike, so if the role were resolved
-// wrongly the signature would still be valid -- and a treasury spend would be
-// attributed to a customer's wallet forever.
+// Nothing downstream can check the role: a wrong key still yields a valid signature.
 func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 
@@ -178,9 +149,6 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimPreparation() error = %v", err)
 	}
-	// The top-up goes first. The schema refuses to insert the token leg's
-	// execution until this one settles, so any other order is a lane that cannot
-	// progress.
 	if lease.Kind != "gas_top_up" || lease.LegOrdinal != 0 {
 		t.Fatalf("claimed %s at ordinal %d, want gas_top_up at 0", lease.Kind, lease.LegOrdinal)
 	}
@@ -200,7 +168,6 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 	if err := signed.UnmarshalBinary(attempt.SignedTransactionBytes()); err != nil {
 		t.Fatal(err)
 	}
-	// A top-up is a plain native transfer to the deposit address: no calldata.
 	if signed.To() == nil ||
 		strings.ToLower(signed.To().Hex()) != strings.ToLower(*fixture.wallet.Address) {
 		t.Fatalf("top-up destination = %v, want the deposit address %s",
@@ -214,8 +181,6 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 			signed.Value(), fixture.topUp.ValueAtomic)
 	}
 
-	// THE ASSERTION THIS WHOLE FIXTURE EXISTS FOR: the bytes recover to the
-	// TREASURY key, not the deposit key.
 	sender, err := types.Sender(types.LatestSignerForChainID(signed.ChainId()), &signed)
 	if err != nil {
 		t.Fatal(err)
@@ -228,10 +193,7 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 		t.Fatal("the gas top-up was signed by the customer's deposit wallet")
 	}
 
-	// And the role the lane asked for must have been the treasury role. Checking
-	// the recovered address alone is not enough: it would also pass if the lane
-	// asked for a deposit-wallet role and the resolver happened to return the
-	// treasury key.
+	// The recovered address alone would pass if the lane asked for the wrong role and got the treasury key.
 	if fixture.resolver.calls != 1 ||
 		fixture.resolver.sawRoles[0] != evmsweep.SignerRoleTreasury {
 		t.Fatalf("resolver saw roles %v over %d calls, want one treasury role",
@@ -243,23 +205,14 @@ func TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey(t *testing.T) {
 		identity.DerivationPath != "m/44'/60'/0'/0/0" {
 		t.Fatalf("treasury identity = %+v, want index 0 of the treasury path", identity)
 	}
-	// The treasury wallet must be a DIFFERENT wallet row from the deposit
-	// wallet. A fixture that pointed both at one row would sign correctly and
-	// prove nothing.
+	// One wallet row for both would sign correctly and prove nothing.
 	if identity.WalletID == uuid.Nil || identity.WalletID == *fixture.wallet.WalletID {
 		t.Fatalf("treasury wallet id = %s, deposit wallet id = %s",
 			identity.WalletID, *fixture.wallet.WalletID)
 	}
 }
 
-// TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles is the ordering rule
-// that keeps the two legs from becoming one wasted fee.
-//
-// The token transfer spends the gas the top-up delivers. Creating it before the
-// top-up has landed sends a transaction the source cannot pay for: it reverts,
-// the fee is spent, and nothing is swept. migration 33 enforces this at INSERT,
-// and this proves the enforcement is reachable through the real claim path
-// rather than only by a hand-written INSERT.
+// Before the top-up lands the token leg cannot pay for gas: it would revert and waste the fee.
 func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 
@@ -274,8 +227,6 @@ func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
 		t.Fatalf("first claim = %s, want gas_top_up", first.Kind)
 	}
 
-	// While the top-up is leased and unsettled, no second claim may produce the
-	// token leg. It may legitimately produce nothing at all.
 	second, err := fixture.store.ClaimPreparation(
 		t.Context(), "two-leg-worker-2", time.Minute,
 		[]uuid.UUID{fixture.asset.BlockchainID},
@@ -284,7 +235,6 @@ func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
 		t.Fatal("the token leg was claimable before its gas top-up settled")
 	}
 
-	// And exactly one execution row exists: the top-up's.
 	var kinds []string
 	if err := fixture.db.Raw(`
 		SELECT kind FROM evm_sweep_leg_executions
@@ -297,13 +247,7 @@ func TestTwoLegSweepRefusesTheTokenLegUntilItsTopUpSettles(t *testing.T) {
 	}
 }
 
-// TestTheFixtureTreasuryKeyMatchesItsPersistedAddress is a guard on the fixture
-// itself.
-//
-// sweepTreasuryAddress and the wallet row sweepWalletMeta writes at index 0 are
-// derived in two different places. If they ever drift, every test above fails
-// with an opaque ErrCustodyIdentity that names neither -- which is exactly how
-// the original hardcoded constant hid this problem for so long.
+// Address and index-0 wallet row are derived separately; elsewhere drift shows only as ErrCustodyIdentity.
 func TestTheFixtureTreasuryKeyMatchesItsPersistedAddress(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -336,8 +280,4 @@ func TestTheFixtureTreasuryKeyMatchesItsPersistedAddress(t *testing.T) {
 	if metadata.MainWallet != sweepTreasuryAddress {
 		t.Fatalf("wallet_meta.main_wallet = %s, want the treasury", metadata.MainWallet)
 	}
-	// That the key actually SIGNS as this address is proved by
-	// TestTwoLegSweepSignsItsGasTopUpFromTheTreasuryKey, which recovers the
-	// sender from a real signed transaction. Repeating a weaker version of that
-	// here would add coverage in name only.
 }

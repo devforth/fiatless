@@ -509,14 +509,6 @@ func TestEVMSweepReservationRechecksFreshnessAfterBlockingLocks(t *testing.T) {
 	})
 }
 
-// TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex is the
-// cross-asset half of the lane rules.
-//
-// It asserted that a reserved source lane BLOCKS another asset's planning, which
-// was the defect migration 71 removes: the enrolment index carried no asset, so
-// the loser of the race was written off terminally for the whole round. What
-// must still hold is the SIGNING mutex — one account, one live hold — and that
-// lives on active_evm_address_lanes, which releases when the hold does.
 func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *testing.T) {
 	fixture := newNativeObservationFixture(t, "2")
 	fundSweepNativeAccount(t, fixture)
@@ -561,8 +553,6 @@ func TestEVMSweepReservedSourceLaneAdmitsOtherAssetsAndHoldsTheSigningMutex(t *t
 		busy.SkipReasonCode != nil {
 		t.Fatalf("cross-asset item beside a reserved source = %+v err:%v", busy, err)
 	}
-	// The signing mutex is what still separates them, and it names the address
-	// for exactly as long as the native hold is active.
 	source := strings.ToLower(*fixture.wallet.Address)
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM active_evm_address_lanes
@@ -660,11 +650,7 @@ func waitForSweepReservationLockWait(t *testing.T, db *gorm.DB, queryFragment st
 	t.Fatalf("sweep reservation query containing %q did not wait on a lock", queryFragment)
 }
 
-// waitUntilSweepQuoteExpires waits for the DATABASE clock to pass the quote
-// window. The reservation under test is blocked on a row lock in another
-// session while this runs, so the plan cannot be aged in place (ALTER TABLE
-// would wait on that session); the wait is real but is measured on the only
-// clock the freshness check consults, never on this process's.
+// Waits on the database clock: aging the plan in place would block on the other session's row lock.
 func waitUntilSweepQuoteExpires(t *testing.T, db *gorm.DB, quoteStartedAt time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

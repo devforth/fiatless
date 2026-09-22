@@ -99,9 +99,6 @@ func TestHistoryCommitPageRunsRecognizedHookOnlyAfterRollback(t *testing.T) {
 		t.Fatalf("durable post-rollback conflict count = %d", conflictCount)
 	}
 
-	// A subsequent successful commit uses the same writer but must not invoke
-	// the rollback hook; legacy PageWriter implementations remain unaffected by
-	// the optional interface assertion.
 	writer.fail = false
 	if err := store.CommitPage(context.Background(), *job, page); err != nil {
 		t.Fatalf("commit after recognized rollback: %v", err)

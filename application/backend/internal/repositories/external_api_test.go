@@ -167,9 +167,6 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 	var assets []struct {
 		NetworkID uuid.UUID
 		Standard  models.AssetStandard
-		// One capability covers a whole (network, standard), but the sweep half of
-		// it is asset-exact, so the keys have to be carried per group rather than
-		// per row.
 		AssetKeys string
 	}
 	if err := db.Table("chain_assets").
@@ -188,21 +185,12 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 			DepositEnabled:    true,
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
-			// The sweep capability is asset-exact, so a fixture that advertises it
-			// must name the asset it advertises it FOR. Naming this asset's own key
-			// keeps these tests studying what they were written to study; the tests
-			// that exercise the exactness itself are in
-			// external_api_runtime_capability_test.go.
-			SweepAssetKeys: strings.Split(asset.AssetKeys, ","),
+			SweepAssetKeys:    strings.Split(asset.AssetKeys, ","),
 		})
 	}
 	return capabilities
 }
 
-// testPinnedAllowlistRevision stands in for the revision a chain module pins at
-// Provision: the one its assets are actually at. A store built with any other
-// number refuses every command on the network, which is the gate working — see
-// TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision.
 func testPinnedAllowlistRevision(t *testing.T, db *gorm.DB, networkID uuid.UUID) int64 {
 	t.Helper()
 	var revision int64
@@ -213,8 +201,7 @@ func testPinnedAllowlistRevision(t *testing.T, db *gorm.DB, networkID uuid.UUID)
 		t.Fatalf("read the pinned allowlist revision: %v", err)
 	}
 	if revision <= 0 {
-		// A fixture with no asset state has no asset to admit either, so any
-		// positive revision serves; 1 is what canonical provisioning seeds.
+		// No asset state to match: any positive revision serves.
 		return 1
 	}
 	return revision
@@ -547,12 +534,6 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	}
 }
 
-// TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds.
-//
-// The resource is selected by network and every number in it is the project's.
-// The wallet-scoped v1 contract was removed rather than reinterpreted: holds
-// name the project account, never a deposit wallet, so a per-wallet confirmed
-// against a project-wide held would misreport in both directions.
 func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -630,8 +611,6 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 			token.Confirmed.String(), token.Held.String(), token.Available.String())
 	}
 
-	// A network the project has never touched answers with zeroes for nothing,
-	// not with another network's numbers.
 	otherNetwork := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	emptyRecords, err := store.GetProjectBalances(
 		context.Background(), otherNetwork.NetworkID,
@@ -640,8 +619,6 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 		t.Fatalf("unused network balances = %#v, err=%v", emptyRecords, err)
 	}
 
-	// An unknown network is a 404, so a typo cannot silently read as "you hold
-	// nothing here".
 	if _, err := store.GetProjectBalances(
 		context.Background(), uuid.New(),
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
@@ -1102,8 +1079,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		t.Fatalf("disabled withdrawal command error = %v", err)
 	}
 
-	// Existing project-owned resources remain readable after a runtime disable;
-	// only catalogs and new command acceptance are gated.
 	if _, err := store.GetDepositWallet(context.Background(), existingDisabled.ResourceID); err != nil {
 		t.Fatalf("read existing wallet after runtime disable: %v", err)
 	}

@@ -9,8 +9,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// A policy requires the sweep capability, and the capability cannot be
-// withdrawn while a policy names the asset.
 func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -37,12 +35,10 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 		return n
 	}
 
-	// An active asset without the capability, as a freshly listed token is.
 	testutil.RequireRefusal(t, insertPolicy(db, fixture.NativeAssetID),
 		"23514", "sweep capability",
 		"policy an asset that carries no sweep capability")
 
-	// Positive control: the same insert with the capability granted succeeds.
 	if err := setCapability(db, fixture.NativeAssetID, true); err != nil {
 		t.Fatalf("grant the sweep capability: %v", err)
 	}
@@ -50,12 +46,10 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 		t.Fatalf("the same policy was refused on a sweepable asset: %v", err)
 	}
 
-	// The capability cannot be withdrawn under a live policy...
 	testutil.RequireRefusal(t, setCapability(db, fixture.NativeAssetID, false),
 		"23514", "cannot be withdrawn while a sweep policy",
 		"withdraw the sweep capability under a live policy")
 
-	// ...and the way through is the one the door takes: both in one transaction.
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`,
 			fixture.NativeAssetID).Error; err != nil {
@@ -70,8 +64,6 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 	}
 }
 
-// TestQuarantineTakesTheSweepPolicyWithIt: quarantine forces the capability off,
-// so the guard must allow it and drop the policy rather than block the quarantine.
 func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -90,8 +82,6 @@ func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
 		t.Fatalf("seed the policy: %v", err)
 	}
 
-	// The emergency action, exactly as an operator issues it: the state moves
-	// and the capabilities go with it, because the CHECK requires that.
 	if err := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = 'quarantined', reason_code = 'contract_reported_malicious',
@@ -113,7 +103,6 @@ func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
 			remaining)
 	}
 
-	// No policy can be written back while the asset stays quarantined.
 	testutil.RequireRefusal(t, db.Exec(`
 		INSERT INTO chain_sweep_policies (
 			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,

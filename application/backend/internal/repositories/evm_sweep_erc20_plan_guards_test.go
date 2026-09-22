@@ -172,17 +172,7 @@ func TestEVMSweepERC20PlanEnforcesLegShapeOrderAndImmutability(t *testing.T) {
 	duplicatePlan := plan
 	duplicatePlan.ID = uuid.New()
 	err = fixture.db.Omit(clause.Associations).Create(&duplicatePlan).Error
-	// This duplicate shares its item AND its observation, so it violates BOTH fences
-	// — uq_evm_sweep_erc20_plans_observation and uq_evm_sweep_erc20_plans_generation.
-	// Which one PostgreSQL reports follows the order the constraints were declared,
-	// and the baseline emits them alphabetically rather than in the order the pre-v1
-	// migrations happened to add them. Pinning one name here was therefore asserting
-	// declaration order, not a money property.
-	//
-	// The property that matters is that a second plan for the same item cannot exist.
-	// Each fence is pinned INDIVIDUALLY, by a duplicate that violates only it, in
-	// TestEVMSweepERC20PlanFreshnessConstraintsAndGenerations — so nothing is lost by
-	// accepting either one here.
+	// Violates both unique fences; Postgres reports whichever was declared first, so accept either.
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23505" ||
 		(postgresError.ConstraintName != "uq_evm_sweep_erc20_plans_observation" &&
@@ -191,12 +181,7 @@ func TestEVMSweepERC20PlanEnforcesLegShapeOrderAndImmutability(t *testing.T) {
 			"two plan identity fences", err, err, postgresConstraint(err))
 	}
 
-	// Legs and plans are separate tables with separate immutability triggers and
-	// separate messages, so the expectation is keyed the same way the operations
-	// are: getting this wrong (e.g. a leg update actually going through, or
-	// landing on the plan's trigger instead of its own) would still leave every
-	// map entry with SOME non-nil, SQLSTATE-55000 error and a class-only
-	// assertion would never notice.
+	// Keyed by message: every entry fails with 55000, so only the text tells the two triggers apart.
 	for operation, want := range map[string]struct {
 		err  error
 		want string

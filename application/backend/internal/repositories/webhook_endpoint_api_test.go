@@ -20,7 +20,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// webhookAPISigningKey is 34 raw bytes; the signer requires at least 32.
+// 34 raw bytes; the signer requires at least 32.
 const webhookAPISigningKey = "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw"
 
 func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *routes.Router {
@@ -79,10 +79,6 @@ func webhookAPICall(
 	return response.Code, document
 }
 
-// TestWebhookEndpointAPILifecycle proves the integrator-facing contract:
-// registration hands back a secret, re-registering the same URL is idempotent
-// rather than duplicating, listing never leaks the secret, rotation issues a
-// new one, and a disabled endpoint stops accepting rotation.
 func TestWebhookEndpointAPILifecycle(t *testing.T) {
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
 
@@ -100,8 +96,6 @@ func TestWebhookEndpointAPILifecycle(t *testing.T) {
 	}
 	endpointID, _ := created["id"].(string)
 
-	// A retried registration must recover the same endpoint and secret rather
-	// than creating a second destination that would double every callback.
 	status, replayed := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://merchant.example.com/hooks/fiatless","description":"primary"}`)
 	if status != http.StatusOK || replayed["id"] != endpointID || replayed["secret"] != secret {
@@ -142,7 +136,6 @@ func TestWebhookEndpointAPILifecycle(t *testing.T) {
 		t.Fatal("disabling an endpoint disclosed its signing secret")
 	}
 
-	// Disabling twice must not rewrite the recorded reason.
 	status, again := webhookAPICall(t, router, http.MethodPost,
 		"/api/v1/webhook-endpoints/"+endpointID+"/disable", `{"reason_code":"something_else"}`)
 	if status != http.StatusOK || again["disabled_reason_code"] != "merchant_offboarded" {
@@ -156,9 +149,6 @@ func TestWebhookEndpointAPILifecycle(t *testing.T) {
 	}
 }
 
-// TestWebhookEndpointAPIRejectsUnusableDestinations proves a destination that
-// could never be delivered to is refused at registration, not at every future
-// event.
 func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
 
@@ -181,8 +171,6 @@ func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 	}
 }
 
-// TestWebhookEndpointAPIRefusesWhenUnconfigured proves a deployment with no
-// signing key does not hand out endpoints it could never sign for.
 func TestWebhookEndpointAPIRefusesWhenUnconfigured(t *testing.T) {
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), "")
 

@@ -12,8 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Real-shaped XRPL classic addresses. They are base58 and CASE SIGNIFICANT, which
-// is why nothing in migration 44 folds them.
 const (
 	xrplSource      = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 	xrplDestination = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
@@ -78,7 +76,6 @@ func seedXRPLIntentFixture(t *testing.T) *xrplIntentFixture {
 	}
 }
 
-// xrplIntent is one signed XRPL transaction.
 type xrplIntent struct {
 	sequence       int64
 	lastLedger     int64
@@ -141,10 +138,7 @@ func (f *xrplIntentFixture) count(t *testing.T) int64 {
 	return total
 }
 
-// TestReSigningAtTheSameSequenceIsAllowed. XRPL consumes a sequence on inclusion
-// and rejects any other transaction bearing it, so two signings at one sequence
-// are mutually exclusive on chain. That makes a fee bump free — exactly as on EVM,
-// and unlike Tron where nothing on chain would stop both.
+// XRPL includes at most one transaction per sequence, so a re-sign at the same one cannot pay twice.
 func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
@@ -152,7 +146,6 @@ func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	// The same sequence, a later window, a higher fee.
 	if err := f.sign(t, xrplIntent{
 		sequence: 42, signedAtLedger: 1010, lastLedger: 1030, seed: 2,
 	}); err != nil {
@@ -163,10 +156,7 @@ func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 	}
 }
 
-// TestADifferentSequenceIsRefusedWhileTheWindowIsOpen is the single-send rule.
-//
-// Two different sequences are two independently includable transactions: XRPL
-// will accept both, in order, and the withdrawal would be paid twice.
+// Two sequences are two includable transactions: XRPL would accept both and pay twice.
 func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
@@ -174,7 +164,6 @@ func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	// Ledger 1010 is still inside the first intent's window, which closes at 1020.
 	err := f.sign(t, xrplIntent{
 		sequence: 43, signedAtLedger: 1010, lastLedger: 1030, seed: 2,
 	})
@@ -189,12 +178,7 @@ func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
 	}
 }
 
-// TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed is XRPL's definitive
-// proof of non-delivery, and the reason this chain needs no reconciliation lane.
-//
-// Once a ledger at or above LastLedgerSequence is validated, the transaction can
-// never be included by anyone. A ledger index is not a timestamp: it cannot drift,
-// so unlike a clock-based window there is nothing to be conservative about.
+// Past LastLedgerSequence the first transaction can never be included, and ledger indexes do not drift.
 func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
@@ -202,13 +186,9 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	// The window closing is not enough on its own: the rule requires that THIS
-	// deployment has read past it, because a node in a load-balanced pool can be
-	// ahead of the one that accepted the first submit. Advance the canonical
-	// checkpoint the way ingestion would.
+	// This deployment must also have read past the window, not just a node.
 	f.ingestThrough(t, 1021)
 
-	// Signing at ledger 1021: the first intent's window closed at 1020.
 	if err := f.sign(t, xrplIntent{
 		sequence: 43, signedAtLedger: 1021, lastLedger: 1040, seed: 2,
 	}); err != nil {
@@ -219,9 +199,6 @@ func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
 	}
 }
 
-// TestTheLedgerWindowMustBeForwardLookingAndBounded. A window that has already
-// closed is dead on arrival; one far ahead leaves a signed transaction includable
-// for hours and makes the no-send proof unreachable in practice.
 func TestTheLedgerWindowMustBeForwardLookingAndBounded(t *testing.T) {
 	for name, intent := range map[string]xrplIntent{
 		"already closed": {sequence: 42, signedAtLedger: 1000, lastLedger: 1000, seed: 1},
@@ -241,10 +218,7 @@ func TestTheLedgerWindowMustBeForwardLookingAndBounded(t *testing.T) {
 	}
 }
 
-// TestXRPLAddressesAreNotCaseFolded. Classic addresses are base58 and case
-// significant. A CHECK that admitted only one case — or any lower() in the
-// predicate — would refuse legitimate addresses, and the mixed case here is what
-// proves it does not.
+// Classic addresses are base58 and case significant.
 func TestXRPLAddressesAreNotCaseFolded(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if !strings.ContainsAny(xrplSource, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
@@ -258,7 +232,6 @@ func TestXRPLAddressesAreNotCaseFolded(t *testing.T) {
 	}
 }
 
-// TestAnXRPLIntentIsImmutable.
 func TestAnXRPLIntentIsImmutable(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
@@ -279,8 +252,7 @@ func TestAnXRPLIntentIsImmutable(t *testing.T) {
 	}
 }
 
-// TestAPaymentToItselfIsRefused. XRPL would accept it, and it would burn the fee
-// while moving nothing — a withdrawal that reports success and delivers nothing.
+// XRPL would accept it and burn the fee while moving nothing.
 func TestAPaymentToItselfIsRefused(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	err := f.sign(t, xrplIntent{
@@ -290,21 +262,12 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("a self-payment was accepted")
 	}
-	// xrplSource is a well-formed r-address, so the destination-format half of
-	// this compound CHECK is satisfied by construction; only the source<>
-	// destination half can be failing, which is what makes naming the
-	// constraint here still identify this specific rule despite the CHECK
-	// covering two conditions at once.
+	// The address half of this compound CHECK holds by construction, so only source <> destination can fail.
 	if got := postgresConstraint(err); got != "xrpl_transaction_intents_check" {
 		t.Fatalf("self-payment was refused by %q, want xrpl_transaction_intents_check: %v", got, err)
 	}
 }
 
-// ingestThrough records that this deployment has read the XRPL ledger through
-// the given index, which is what the single-send rule asks about — not what a
-// node claims the current ledger is. A deployment with no canonical checkpoint
-// has read nothing and can prove nothing absent, which is why the rule refuses
-// a second sequence until this row exists and has passed the window.
 func (f *xrplIntentFixture) ingestThrough(t *testing.T, ledger int64) {
 	t.Helper()
 	if err := f.db.Exec(`
@@ -321,15 +284,7 @@ func (f *xrplIntentFixture) ingestThrough(t *testing.T, ledger int64) {
 	}
 }
 
-// TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar is the other
-// half of the rule, and the reason it is not simply "has the window closed".
-//
-// The window index the worker compares against comes from a NODE. In a
-// load-balanced rippled pool the node answering now can be ahead of the one
-// that accepted the first submit, so a worker can believe the window closed
-// while this deployment has not read those ledgers — and therefore has not seen
-// the transaction that may be sitting in them. Signing a second sequence then
-// pays twice.
+// A load-balanced node can be ahead of what this deployment has read; signing on its word could pay twice.
 func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing.T) {
 	f := seedXRPLIntentFixture(t)
 	if err := f.sign(t, xrplIntent{
@@ -337,8 +292,6 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	// The node says 1021 — past the first window — while ingestion has only
-	// reached 1005.
 	f.ingestThrough(t, 1005)
 
 	err := f.sign(t, xrplIntent{
@@ -355,11 +308,6 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing
 	}
 }
 
-// TestAnXRPLAccountReserveObservationOnlyMovesForward pins
-// xrpl_account_reserves_move_forward (migration 8). The reserve is what the
-// ledger will enforce on the next Payment; a row that could be deleted or wound
-// back to an older ledger would let a plan spend the reserve the account no
-// longer has.
 func TestAnXRPLAccountReserveObservationOnlyMovesForward(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedConfirmationBlockchain(t, db, "xrplreserve", "testnet")
@@ -382,8 +330,6 @@ func TestAnXRPLAccountReserveObservationOnlyMovesForward(t *testing.T) {
 	if postgresCode(err) != "55000" || !strings.Contains(err.Error(), "not deleted") {
 		t.Fatalf("reserve observation delete error = %v, want 55000", err)
 	}
-	// The positive half: a newer ledger is accepted, so the guard is not "refuse
-	// every update".
 	testutil.MustExec(t, db, `
 		UPDATE xrpl_account_reserves SET observed_ledger = 4200001, owner_count = 3
 		 WHERE blockchain_id = ? AND account_address = ?`, blockchainID, account)

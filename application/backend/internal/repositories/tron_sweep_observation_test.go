@@ -17,13 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronObservationFixture is a canonical Tron network carried to a QUEUED sweep
-// item whose deposit address has a REAL confirmed balance in chain_effects.
-//
-// The confirmed balance being real is the whole point. Every other Tron sweep
-// test either asserts a constraint's shape or hands the observation row a
-// hardcoded number -- and a hardcoded number cannot catch a query that sums the
-// wrong rows.
+// A real confirmed chain effect: a hardcoded balance cannot catch a query summing the wrong rows.
 type tronObservationFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -56,10 +50,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
-		// One confirmation, because this fixture's chain is two blocks deep. The
-		// observation's reference position is next_position - required_count, and
-		// a policy demanding more depth than the chain has returns
-		// ErrConfirmationPolicy long before any address predicate runs.
+		// One confirmation: the chain is two blocks deep, and more depth fails before any address predicate runs.
 		NativeDecimals: 6, RequiredConfirmations: 1,
 		ProvisioningReason: "tron sweep observation test", VerificationSource: "test",
 	}}, "tron-sweep-observation-test"); err != nil {
@@ -77,8 +68,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			'tron-sweep-observation-test', 'test binding', now())`,
 		blockchainID, treasury.Address(), "m/44'/195'/0'/0/0")
 
-	// Bare lowercase hex: the spelling the Tron scanner stores (pkg/chainhash,
-	// migration 18), not the EVM one this fixture used to borrow.
+	// Bare lowercase hex: how the Tron scanner stores block hashes.
 	blockHash := strings.Repeat("ab", 32)
 	blockID, policyID, checkpointID := uuid.New(), uuid.Nil, uuid.New()
 	testutil.MustExec(t, db, `
@@ -87,9 +77,6 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, blockchainID, blockHash, strings.Repeat("cd", 32))
-	// provisioning.Seed writes the confirmation policy; the observation binds to
-	// its id and version, so the fixture reads rather than invents it. The head
-	// row is the authority for which policy version is in force.
 	var policyHead struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
 	}
@@ -145,11 +132,7 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 		) VALUES (?, ?, ?, 1, now() - interval '3 minutes')`,
 		depositID, blockchainID, assetID)
 
-	// THE CONFIRMED DEPOSIT. This is what the observation must find.
-	//
-	// The address is written in Tron's exact base58check form, because that is
-	// what canonical ingestion writes: the Tron runtime composes its writer with
-	// canonical.AddressExact, so nothing lowercases it on the way in.
+	// Exact base58check, as canonical ingestion writes Tron addresses (AddressExact).
 	credited := big.NewInt(10_000_000)
 	txID, eventID := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `
@@ -179,8 +162,6 @@ func seedTronObservationFixture(t *testing.T) tronObservationFixture {
 		uuid.New(), blockchainID, eventID, "tron-obs-effect-"+suffix, assetID,
 		depositWalletRowID, deposit.Address(), "10", "10")
 
-	// The session and item, through the real planning APIs so the fixture cannot
-	// disagree with what production would have written.
 	store, err := evmsweep.NewStore(db, tronObservationPolicySet(t))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +212,6 @@ func tronObservationPolicySet(t *testing.T) evmsweep.PolicySet {
 	return set
 }
 
-// tronObservationNode answers the two calls ObserveTronNativeBalance makes.
 type tronObservationNode struct{ head *big.Int }
 
 func (n tronObservationNode) NetworkReference(context.Context) (string, error) {
@@ -263,23 +243,7 @@ func (n tronObservationNode) ReferenceBlockAtHead(
 	return tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}, nil
 }
 
-// TestTronObservationSumsTheConfirmedBalanceItActuallyHas is the regression test
-// for a critical defect that produced no error anywhere.
-//
-// loadConfirmedNativeAtomic summed chain_effects with
-// `lower(effect.address) = ?` while binding the Tron source address UNFOLDED.
-// Tron ingestion stores addresses exactly (canonical.AddressExact), and every
-// Tron address begins with an uppercase 'T', so lower(column) could never equal
-// the parameter: the sum matched zero rows and returned 0.
-//
-// Zero is the worst possible wrong answer. The confirmed balance is the
-// AUTHORITATIVE figure a plan is built from, so the ceiling became 0, the plan
-// outcome became zero_balance, the item was durably marked 'skipped', and the
-// worker counted that as ordinary progress. A deposit wallet holding real TRX
-// would have been permanently skipped with nothing logged.
-//
-// A fixture that hardcodes confirmed_effects_balance_atomic cannot catch this.
-// This one credits a real chain_effect and requires the observation to find it.
+// Tron addresses are stored exactly and start with 'T', so a lower() on either side sums nothing.
 func TestTronObservationSumsTheConfirmedBalanceItActuallyHas(t *testing.T) {
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
@@ -319,21 +283,13 @@ func TestTronObservationSumsTheConfirmedBalanceItActuallyHas(t *testing.T) {
 		t.Fatalf("observation source = %q, want the exact base58check %q",
 			observation.SourceAddress, fixture.deposit)
 	}
-	// The observation must carry NO EIP-155 fence: Tron has no chain id, and the
-	// schema's chain-identity pairing refuses a value here.
 	if observation.EIP155ChainID != nil {
 		t.Fatalf("the Tron observation carries an EIP-155 fence of %d",
 			*observation.EIP155ChainID)
 	}
 }
 
-// TestTronObservationRefusesAHeadBalanceBelowTheLedger covers the one-sided
-// cross-check, and doubles as proof that the confirmed sum above is load
-// bearing rather than decorative.
-//
-// If the confirmed balance were still summing to zero, this refusal could never
-// fire: head >= 0 holds for every head. So a passing test here means the
-// confirmed side really is non-zero.
+// Only fires if the confirmed sum is non-zero, so it also proves that sum is load bearing.
 func TestTronObservationRefusesAHeadBalanceBelowTheLedger(t *testing.T) {
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))
@@ -358,13 +314,7 @@ func TestTronObservationRefusesAHeadBalanceBelowTheLedger(t *testing.T) {
 	}
 }
 
-// TestTronPlanningEnrolsBase58AddressCandidates proves the planner's candidate
-// query accepts Tron addresses.
-//
-// AdvancePlanningPage filters candidates on profile.AddressPattern through
-// profile.addressExpression. A fold there would match no deposit wallet at all,
-// and a session with no items completes successfully having swept nothing --
-// which is indistinguishable from a network with no deposits.
+// A case fold here enrols nothing, and an empty session completes looking like a network with no deposits.
 func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
 	fixture := seedTronObservationFixture(t)
 
@@ -383,8 +333,6 @@ func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
 		t.Fatalf("enrolled source = %q, want the exact base58check %q",
 			row.SourceAddress, fixture.deposit)
 	}
-	// Not folded on the way in. A lowercased base58check address is not an
-	// address, and every later comparison against it would match nothing.
 	if row.SourceAddress == strings.ToLower(row.SourceAddress) {
 		t.Fatalf("the enrolled address was case-folded: %q", row.SourceAddress)
 	}
@@ -396,10 +344,6 @@ func TestTronPlanningEnrolsBase58AddressCandidates(t *testing.T) {
 	}
 }
 
-// TestTronObservationRowsRefuseAnEVMSpelledBlockHash pins migration 25's Tron
-// arm from both sides: the observation the lane writes carries the block hash
-// as the scanner stores it (bare lowercase hex), and a copy of that row spelled
-// EVM-style is refused by the CHECK's own name, not by a neighbour.
 func TestTronObservationRowsRefuseAnEVMSpelledBlockHash(t *testing.T) {
 	fixture := seedTronObservationFixture(t)
 	store, err := evmsweep.NewStore(fixture.db, tronObservationPolicySet(t))

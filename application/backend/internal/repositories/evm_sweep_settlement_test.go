@@ -18,8 +18,6 @@ import (
 
 const sweepSettlementWorker = "sweep-settlement-worker"
 
-// seedBroadcastSweep drives one native sweep leg to an accepted initial
-// broadcast, leaving the execution and its nonce allocation in 'broadcast'.
 func seedBroadcastSweep(
 	t *testing.T,
 ) (preparedFixture, evmsweep.PreparedSweepAttempt) {
@@ -37,9 +35,6 @@ func seedBroadcastSweep(
 	return fixture, prepared
 }
 
-// seedSweepCanonicalTransaction inserts the canonical transaction carrying the
-// exact signed hash, plus its canonical confirmed event, the way ingestion
-// would.
 func seedSweepCanonicalTransaction(
 	t *testing.T,
 	fixture preparedFixture,
@@ -48,8 +43,7 @@ func seedSweepCanonicalTransaction(
 ) uuid.UUID {
 	t.Helper()
 	transactionID := uuid.New()
-	// required_confirmation_count must equal the fixture's active policy, which
-	// requires exactly one confirmation.
+	// Must equal the fixture policy's required confirmations.
 	const required = int64(1)
 	if err := fixture.db.Exec(`
 		INSERT INTO chain_transactions (
@@ -130,9 +124,6 @@ func sweepScalar(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 	return count
 }
 
-// TestEVMSweepSettlementLinksBeforeConfirmation proves settlement grants
-// project visibility and writes durable link provenance while the transaction
-// is still confirming, without touching any money.
 func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
@@ -162,7 +153,6 @@ func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
 		t.Fatalf("sweep transaction roles = %d, want 1", got)
 	}
 
-	// No money moved: the hold is untouched and the leg is still broadcast.
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_fee_reservations
 		 WHERE id = ? AND status = 'active' AND settlement_posting_id IS NULL
@@ -176,7 +166,6 @@ func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
 		t.Fatal("linking must not settle the execution")
 	}
 
-	// Replay is idempotent: the same link, never a second one.
 	if _, err := settleSweepOnce(t, fixture); err != nil {
 		t.Fatalf("replay settlement link: %v", err)
 	}
@@ -188,10 +177,6 @@ func TestEVMSweepSettlementLinksBeforeConfirmation(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementWaitsForCanonicalFeePosting proves the money-safety
-// property: a confirmed transaction alone never consumes the hold. Settlement
-// waits for canonical ingestion to write the exact native-fee posting, so the
-// hold can only ever be consumed against real posted evidence.
 func TestEVMSweepSettlementWaitsForCanonicalFeePosting(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
@@ -225,8 +210,6 @@ func TestEVMSweepSettlementWaitsForCanonicalFeePosting(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementRejectsForeignSender proves a confirmed transaction
-// whose sender is not the exact signed source never settles.
 func TestEVMSweepSettlementRejectsForeignSender(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	transactionID := seedSweepCanonicalTransaction(
@@ -252,8 +235,6 @@ func TestEVMSweepSettlementRejectsForeignSender(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementIgnoresUnwiredNetworks proves a worker only settles the
-// runtime networks composed into it.
 func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
@@ -271,27 +252,13 @@ func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits is the fence for a
-// guard that was added on a premise that is no longer true.
-//
-// findSweepSettlementCandidate orders CONFIRMED candidates first and settles one
-// leg per tick, so any lane with more than a handful of broadcast legs links most
-// of them after their transactions confirmed. That is the ordinary path, not an
-// incident: a guard that parked it for an operator attention would fire on the
-// FIRST settlement attempt of a perfectly healthy sweep.
-//
-// The link is late, and nothing is lost. The confirmation worker re-claims a
-// 'confirmed' transaction that owns an effect with no posting, so the treasury
-// credit this link makes visible posts on the next drain — which is what the
-// second half of this test proves, because "it did not error" would still pass
-// against a lane that silently dropped the credit.
+// Linking after confirmation is the ordinary path; the credit must still post on the next drain.
 func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	const principalAtomic = "500000000000000000"
 	const feeAtomic = "21000000000000"
 	writeSweepCanonicalTransfer(t, fixture, prepared.TxHash, principalAtomic, feeAtomic)
 
-	// Confirm through the real runtime BEFORE the sweep lane has linked anything.
 	advanceConfirmationCheckpoint(
 		t, fixture.db, fixture.checkpoint.ID,
 		fixture.block.Position+2, fixture.block.Position+2,
@@ -317,8 +284,6 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 			transaction.State)
 	}
 
-	// THE ORDINARY PATH: the first settlement attempt this leg ever makes lands
-	// on an already-confirmed transaction.
 	result, err := settleSweepOnce(t, fixture)
 	if err != nil {
 		t.Fatalf("the first settlement of a healthy confirmed sweep failed: %v", err)
@@ -334,8 +299,6 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 		t.Fatal("a late-linked leg did not reach settled")
 	}
 
-	// The link is what lets ingestion admit the treasury side; the next drain
-	// posts it.
 	if err := processor.ProcessNext(
 		context.Background(), fixture.asset.BlockchainID, confirmationTestStream,
 	); err != nil && !errors.Is(err, confirmationworker.ErrNoTransaction) {
@@ -355,7 +318,6 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 			credits)
 	}
 
-	// Nothing is left to settle, and nothing was consumed twice.
 	if _, err := settleSweepOnce(t, fixture); !errors.Is(err, evmsweep.ErrNoSweepSettlement) {
 		t.Fatalf("replayed settlement error = %v, want no work", err)
 	}
@@ -369,19 +331,10 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementRefusesAFeeAboveTheHold drives a confirmed fee one wei
-// over the reserved maximum through the real settlement path and requires the
-// refusal to surface as ErrSweepFeeExceedsHold.
-//
-// The guard raises plain 23514, which every other CHECK also raises, so the Go
-// side classifies it by message text. The two disagreed once: two migrations
-// reworded the guard and a real fee overrun degraded into a generic conflict,
-// indistinguishable from a transient fault. Asserting the sentinel here is what
-// keeps the classifier and the SQL agreeing.
+// The guard raises plain 23514, so Go classifies it by message; this keeps the two agreeing.
 func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 
-	// The hold is exactly the plan's maximum fee; one wei more than it covers.
 	overrun := new(big.Int).Add(fixture.plan.MaximumFeeAtomic.Coefficient(), big.NewInt(1))
 	writeSweepCanonicalTransfer(
 		t, fixture, prepared.TxHash, "500000000000000000", overrun.String(),
@@ -413,13 +366,9 @@ func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
 	}
 }
 
-// TestEVMSweepSettlementLinkRejectsForeignEvidence proves the link
-// guard refuses a transaction hash that is not the immutable signed intent's.
 func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 
-	// A link for an execution that is not in 'broadcast' must be refused. The
-	// fixture leaves the execution in reconciliation_required.
 	err := fixture.db.Exec(`
 		INSERT INTO evm_sweep_transaction_links (
 			id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
@@ -434,21 +383,12 @@ func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {
 	if err == nil {
 		t.Fatal("link insert must be refused for a non-broadcast execution")
 	}
-	// validate_new_evm_sweep_transaction_link checks the signed intent hash and
-	// the execution's addresses before it ever reaches execution_status, and both
-	// of those pass here (the fixture's own real execution and intent are cited),
-	// so the only way this insert can fail is the status guard itself -- proving
-	// the refusal is the non-broadcast rule and not, say, the random
-	// chain_transaction_id never being reached or an FK on it firing first.
+	// The intent hash and addresses are the fixture's own, so only the non-broadcast status can refuse this.
 	if !strings.Contains(err.Error(), "only a broadcast EVM sweep execution can be linked") {
 		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }
 
-// TestEVMSweepTransactionLinksAreImmutable pins evm_sweep_transaction_links_immutable
-// (migration 8): a settlement link is evidence the chain wrote, so once linked it
-// can be neither re-pointed nor removed. Reservation and reorg fences read the link
-// to decide what money moved; a mutable link is a mutable balance.
 func TestEVMSweepTransactionLinksAreImmutable(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")

@@ -1,9 +1,5 @@
 package repositories_test
 
-// GORM row types for the outbound and webhook-endpoint tables these tests seed
-// and read back. Production code reaches these tables only through SQL in the
-// stores, so the row models are test-only.
-
 import (
 	"time"
 
@@ -197,7 +193,6 @@ type OutboundReconciliationCase struct {
 
 func (OutboundReconciliationCase) TableName() string { return "outbound_reconciliation_cases" }
 
-// OutboundWithdrawalLease maps only the lease/fence columns of withdrawals.
 type OutboundWithdrawalLease struct {
 	ID                uuid.UUID `gorm:"type:uuid;primaryKey"`
 	Status            models.WithdrawalStatus
@@ -210,7 +205,6 @@ type OutboundWithdrawalLease struct {
 
 func (OutboundWithdrawalLease) TableName() string { return "withdrawals" }
 
-// WebhookEndpoint is one HTTPS delivery destination.
 type WebhookEndpoint struct {
 	ID                 uuid.UUID                    `gorm:"type:uuid;primaryKey"`
 	URL                string                       `gorm:"column:url;not null"`

@@ -12,12 +12,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestCanonicalWriterStampsObservationTimesFromTheDatabaseClock pins the
-// clock discipline for first_observed_at/last_observed_at and detected_at. The
-// sibling columns default to the database clock, and a Go-stamped time
-// compared to it is the two-clock bug. The writer's own clock is skewed by an
-// hour so an app-stamped value cannot pass by coincidence on a host whose
-// clocks agree.
+// The writer's clock is skewed an hour so an app-stamped time cannot pass by coincidence.
 func TestCanonicalWriterStampsObservationTimesFromTheDatabaseClock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "writer-db-clock")
@@ -30,7 +25,7 @@ func TestCanonicalWriterStampsObservationTimesFromTheDatabaseClock(t *testing.T)
 	from := "0x" + strings.Repeat("31", 20)
 	to := "0x" + strings.Repeat("32", 20)
 	batch := network.transferBatch(t, "73", 3, from, to, "1000000000000000000")
-	batch.ObservedAt = time.Time{} // unset: the writer must stamp it
+	batch.ObservedAt = time.Time{}
 	if _, err := writer.Write(context.Background(), batch); err != nil {
 		t.Fatalf("write: %v", err)
 	}

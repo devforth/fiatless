@@ -19,8 +19,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// admissionFixture is one provisioned network carrying revision 1 and its
-// native asset — the state every deployment starts in.
 type admissionFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -60,8 +58,6 @@ func newAdmissionFixture(t *testing.T) admissionFixture {
 	return admissionFixture{db: db, blockchainID: blockchainID, coinID: coinID}
 }
 
-// admissionERC20Binding mirrors the binding the EVM runtime supplies, so the
-// admission path is validated against the same loader production uses.
 func admissionERC20Binding() runtimeassets.TokenBinding {
 	return runtimeassets.TokenBinding{
 		Standard: models.AssetStandardEVMERC20,
@@ -104,10 +100,7 @@ func (f admissionFixture) admitContract(
 	return result
 }
 
-// TestAdmitAssetPublishesASupersedingSnapshot is the core contract. A manifest
-// is a complete snapshot, not a delta, so the new revision must carry the
-// native asset forward as well as the newly admitted one. Dropping the native
-// asset would make the runtime stop recognising it the moment N+1 activates.
+// A manifest is a full snapshot, not a delta: the new revision must carry the native asset forward.
 func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 
@@ -116,9 +109,6 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 		t.Fatalf("admission = %+v, want revision 2 carrying 2 assets", admitted)
 	}
 
-	// The runtime loader is the real consumer, so prove it against that rather
-	// than against the row: it re-validates every entry field-by-field with
-	// DisallowUnknownFields and requires exactly one native asset.
 	snapshot, err := runtimeassets.Load(
 		context.Background(), fixture.db, fixture.blockchainID,
 		admissionERC20Binding(),
@@ -130,7 +120,6 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 		t.Fatalf("runtime revision = %d, want 2", snapshot.Revision)
 	}
 
-	// Both the pre-existing native asset and the new token must be present.
 	var count int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM chain_assets WHERE blockchain_id = ?
@@ -141,8 +130,6 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 		t.Fatalf("chain assets = %d, want the native plus the admitted token", count)
 	}
 
-	// Revision 1 must still exist untouched: it is the audit record of what was
-	// enforced before, and the trigger forbids editing it.
 	if err := fixture.db.Exec(`
 		UPDATE asset_allowlist_revisions SET asset_count = 99
 		 WHERE blockchain_id = ? AND revision = 1
@@ -153,10 +140,6 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 	}
 }
 
-// TestAdmittedAssetIsInertUntilEnabled proves publishing a revision teaches the
-// runtime to DECODE an asset and nothing more. If admission also enabled
-// deposits, adding a token would silently start crediting balances for an asset
-// nobody had verified on-chain.
 func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	admitted := fixture.admitContract(t, "0x2222222222222222222222222222222222222222")
@@ -175,9 +158,6 @@ func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 	}
 }
 
-// TestAdmitAssetIsIdempotent proves a repeated admission publishes nothing.
-// Revisions are immutable and undeletable, so an admission that blindly
-// appended would grow the manifest forever and duplicate the asset in it.
 func TestAdmitAssetIsIdempotent(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	const contract = "0x3333333333333333333333333333333333333333"
@@ -203,9 +183,6 @@ func TestAdmitAssetIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestSuccessiveAdmissionsAccumulate proves each revision carries every earlier
-// asset forward. This is the failure that a delta-shaped manifest would cause
-// and that no constraint would catch.
 func TestSuccessiveAdmissionsAccumulate(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	fixture.admitContract(t, "0x4444444444444444444444444444444444444444")
@@ -226,13 +203,6 @@ func TestSuccessiveAdmissionsAccumulate(t *testing.T) {
 	}
 }
 
-// TestAdmissionRefusesWhatCannotBeCorrected pins the validations that run
-// before anything is written. A published revision can never be edited or
-// deleted, so every one of these would otherwise be permanent.
-//
-// Note what is absent: there is no case for "key disagrees with identity" or
-// "identity is malformed". Those are unconstructable — assets.NewEVMERC20
-// derives the key from the address, so the three cannot disagree.
 func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	erc20, err := assets.NewEVMERC20("0x6666666666666666666666666666666666666666")
@@ -279,8 +249,7 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 		})
 	}
 
-	// A manifest the runtime cannot load must roll back rather than publish.
-	// Admitting with no binding for the asset's standard is exactly that case.
+	// No binding for the standard: the runtime cannot load this manifest, so admission must roll back.
 	if _, err := provisioning.AdmitCanonicalAsset(
 		context.Background(), fixture.db, valid,
 	); err == nil {
@@ -289,7 +258,6 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 		t.Fatalf("unloadable manifest error = %v, want ErrInvalidAdmission", err)
 	}
 
-	// Nothing above may have written a revision.
 	var revisions int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?
@@ -310,15 +278,9 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 	}
 }
 
-// TestStagedRevisionBlocksAdmission proves a revision activating in the future
-// is not silently overwritten. It already occupies its number, so building on
-// the live head would collide with it — and the collision must be a clean
-// refusal, not a primary-key error after partial work.
 func TestStagedRevisionBlocksAdmission(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 
-	// Stage revision 2 for an hour from now, exactly as an operator scheduling
-	// a change would.
 	staged := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	if err := fixture.db.Exec(`
 		INSERT INTO asset_allowlist_revisions (
@@ -347,8 +309,6 @@ func TestStagedRevisionBlocksAdmission(t *testing.T) {
 	}
 }
 
-// seedAdmissionCheckpoint creates a live canonical checkpoint at revision 1,
-// which is what a running deployment actually looks like.
 func (f admissionFixture) seedCheckpoint(t *testing.T, stream string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -387,15 +347,7 @@ func (f admissionFixture) checkpointRevision(t *testing.T, id uuid.UUID) int64 {
 	return revision
 }
 
-// TestAdmissionAdoptsTheRevisionAtomically is the property that makes admission
-// safe to run on a live deployment.
-//
-// Two families of gate read the revision: one wants an object's revision to
-// equal the checkpoint's, the other wants it to equal the newest activated one.
-// Publishing without adopting breaks the second family for EVERY asset on the
-// chain, and a restart cannot repair it because the runtime pins to the newest
-// revision and then refuses to start against a checkpoint still on the old one.
-// So publish and adopt must be one transaction.
+// Publishing without adopting is a chain-wide outage a restart cannot fix, so both are one transaction.
 func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
@@ -414,8 +366,6 @@ func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
 		t.Fatalf("adoption = %+v, want one checkpoint moved", admitted.Adoption)
 	}
 
-	// The pre-existing native asset must move too. Left at revision 1 it would
-	// silently stop being selectable for withdrawal and sweep.
 	var stale int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM chain_asset_states
@@ -428,9 +378,6 @@ func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
 	}
 }
 
-// TestAdmissionRefusesWhileAScannerHoldsTheLease proves adoption is fenced. A
-// scanner mid-cycle would otherwise commit a block tagged with the old revision
-// under a checkpoint row that already reads the new one.
 func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
@@ -458,7 +405,6 @@ func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 		t.Fatalf("error = %v, want ErrScannerBusy", err)
 	}
 
-	// Nothing may have been published: the whole transaction rolls back.
 	var revisions int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?
@@ -473,8 +419,6 @@ func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	}
 }
 
-// TestAdmissionRefusesAHaltedCheckpoint proves a checkpoint parked for operator
-// attention is not quietly re-pointed underneath the person investigating it.
 func TestAdmissionRefusesAHaltedCheckpoint(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")

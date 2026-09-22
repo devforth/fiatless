@@ -25,28 +25,7 @@ const (
 	parityWithdrawalAmount  = "0.25"
 )
 
-// TestExternalAPITransactionPageAmountsReconcileWithProjectBalances is the
-// reconciliation the whole `amounts` column exists for: a merchant adds up a
-// page of /transactions and expects the answer /balances gives.
-//
-// The page is the realistic one — a deposit, a SWEEP of that deposit, and an
-// ordinary treasury withdrawal — because the sweep is what used to break it. A
-// sweep moves the project's money from its own deposit wallet into its own
-// treasury: the deposit arm sees the debit, and the treasury owns no deposit
-// wallet, so nothing saw the credit. The column reported a sweep as a total
-// loss of its own principal while /balances (correctly) did not, and the two
-// endpoints disagreed by the whole swept amount.
-//
-// Network fees are the one and only difference between the two numbers, by
-// design: `amounts` excludes them and reports them per transaction as `fee`,
-// while the ledger posts them. So they are added back explicitly, from the
-// ledger's own fee postings rather than from a constant — if the column ever
-// starts counting a fee effect as movement, this adds it a second time and the
-// equality breaks.
-//
-// Everything on the chain side is real: canonical evidence through the
-// production writer, the sweep's own settlement link, and the shared
-// confirmation worker materialising the postings /balances reads.
+// Fees are added back from the ledger's own postings: if amounts ever counted one, it would count twice.
 func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	db := fixture.db
@@ -54,26 +33,16 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	assetID := fixture.asset.NativeAssetID
 	store := newExternalStore(t, db, networkID)
 
-	// The account is funded by the fixture with an operator adjustment that
-	// belongs to no transaction, so the reconciliation is against the CHANGE in
-	// the balance, not its absolute value.
+	// The fixture funds the account outside any transaction, so reconcile the change, not the balance.
 	before := parityConfirmedBalance(t, store, networkID, assetID)
 
-	// 1. An ordinary treasury withdrawal. The intent is raised and its principal
-	//    held first, because both are gated on the network's newest allowlist
-	//    revision and on a healthy canonical checkpoint — and the sweep's
-	//    evidence below publishes the next revision and moves the checkpoint.
+	// Withdrawal first: its gates need the current revision and checkpoint, which the sweep evidence moves.
 	withdrawal := createOutboundWithdrawal(
 		t, db, fixture.asset, assetID, parityWithdrawalAmount)
 	withdrawalHold := holdParityWithdrawalPrincipal(t, db, fixture.account, withdrawal)
 
-	// 2. The sweep. The deposit wallet pays the treasury and pays the gas, so
-	//    this transaction carries a fee effect keyed on a wallet the project
-	//    owns — the exact effect the column must not treat as movement.
 	depositBlock := finishNativeSweepRound(t, fixture, prepared)
 
-	// 3. A deposit into that same wallet. The stranger sending it pays the gas,
-	//    so this transaction's fee belongs to nobody the project owns.
 	depositHash := "0x" + strings.Repeat("d1", 32)
 	writeSweepCanonicalNativeTransfer(t, sweepCanonicalTransfer{
 		db: db, asset: fixture.asset, block: depositBlock, txHash: depositHash,
@@ -82,9 +51,6 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 		principalAtomic: parityDepositAtomic, feeAtomic: parityStrangerFeeAtomic,
 	})
 
-	// The withdrawal's own evidence: the bound signer pays the destination. It
-	// is the shape the settlement guard demands, so the ledger debit below is
-	// admitted for the same reason production's is.
 	withdrawalBlock := advanceNativeFreshnessReference(t, fixture.nativeObservationFixture, 2)
 	withdrawalHash := "0x" + strings.Repeat("d2", 32)
 	writeSweepCanonicalNativeTransfer(t, sweepCanonicalTransfer{
@@ -102,7 +68,6 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	settleParityWithdrawal(
 		t, db, fixture.account, withdrawal, withdrawalHold, withdrawalTx, withdrawalHash)
 
-	// The page, exactly as a merchant reads it.
 	page, err := store.ListTransactions(
 		t.Context(), repositories.TransactionListQuery{Limit: 50},
 	)
@@ -126,7 +91,6 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 		}
 	}
 
-	// The headline claim, asserted first: the page reconciles.
 	after := parityConfirmedBalance(t, store, networkID, assetID)
 	movement := new(big.Rat).Sub(after, before)
 	want := new(big.Rat).Add(movement, parityNetworkFeePostings(t, db, assetID))
@@ -138,10 +102,6 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 		)
 	}
 
-	// And it reconciles for the right reasons, per transaction. The sweep reads
-	// exactly zero, not minus its gas: an internal transfer between the
-	// project's own addresses moved nothing for the project, and the fee effect
-	// on the wallet that paid it is not movement.
 	sweepTx := parityTransactionID(t, db, networkID, prepared.TxHash)
 	depositTx := parityTransactionID(t, db, networkID, depositHash)
 	if got := perTransaction[sweepTx]; got != "0" {
@@ -156,14 +116,7 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	}
 }
 
-// TestExternalAPIFeeEffectOnADepositWalletIsNotMovement isolates the second
-// half of that rule with nothing else in the fixture. `chain_effects.kind`
-// admits 'fee', the decoders key the fee effect on the payer's address, and
-// canonical ingestion attaches wallet_id to it exactly as it does to a
-// transfer — so a deposit wallet that pays gas has a fee effect the deposit arm
-// would happily sum. The filter is `<> 'fee'` rather than `= 'balance_delta'`
-// on purpose: Bitcoin carries kinds beyond balance_delta and an allowlist would
-// drop them silently.
+// The filter is <> 'fee', not = 'balance_delta': Bitcoin has other kinds an allowlist would drop.
 func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -191,11 +144,7 @@ func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 	}
 }
 
-// TestExternalAPIAmountsTablesAreReadableByTheRuntimeRole guards the one way
-// the new sweep arms fail in production and in no test: the migrations run as
-// the schema owner, so every test reads these tables whatever the grants say.
-// The API runs as fiatless_runtime, and a table it cannot SELECT turns the
-// whole amounts query into a 500 on the first page a merchant loads.
+// Tests run as the schema owner, so only this catches a table the runtime role cannot SELECT.
 func TestExternalAPIAmountsTablesAreReadableByTheRuntimeRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	for _, table := range []string{
@@ -234,9 +183,6 @@ func drainConfirmations(t *testing.T, db *gorm.DB, networkID uuid.UUID, worker s
 	t.Fatal("confirmation worker never ran out of work")
 }
 
-// holdParityWithdrawalPrincipal claims the withdrawal and places the durable
-// principal hold, which is what the spend gate admits while the network's
-// canonical checkpoint is healthy and on the newest allowlist revision.
 func holdParityWithdrawalPrincipal(
 	t *testing.T,
 	db *gorm.DB,
@@ -255,18 +201,7 @@ func holdParityWithdrawalPrincipal(
 	return reservation
 }
 
-// settleParityWithdrawal finishes that withdrawal the way production does:
-// broadcast, bind the confirmed canonical transaction, then post the principal
-// debit against the hold it consumes.
-//
-// None of it is free-form. The settlement guard refuses a posting whose amount,
-// direction, project visibility, signer-bound sender or consumed reservation do
-// not match, so this debit carries the same number the amounts column derives
-// independently from the durable intent.
-//
-// ponytail: the alternative is driving evmoutbound's signing lane from a
-// repositories test for one posting. Upgrade path if this fixture ever needs the
-// network-fee reservation too.
+// Hand-written settlement with no network-fee reservation; drive evmoutbound's lane if one is needed.
 func settleParityWithdrawal(
 	t *testing.T,
 	db *gorm.DB,
@@ -348,8 +283,7 @@ func parityNetworkFeePostings(
 	`, assetID).Scan(&total).Error; err != nil {
 		t.Fatalf("sum the ledger's network fee postings: %v", err)
 	}
-	// Fees debit, so the sum is negative; the column excludes them, so adding
-	// them back means SUBTRACTING that negative from the movement.
+	// Fee postings are debits (negative); negate so they can be added back.
 	return new(big.Rat).Neg(parityRat(t, total))
 }
 

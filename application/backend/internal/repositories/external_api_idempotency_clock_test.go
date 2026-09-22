@@ -12,11 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// The process clock must not decide when an idempotency key expires: the
-// database stamps expires_at from its own clock and reaps by it
-// (loadIdempotency: expires_at <= clock_timestamp()). A caller whose clock is
-// three days slow or fast gets the same 24-hour key as everyone else, measured
-// by clock_timestamp(): never reaped early, never accepted late.
 func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
@@ -29,7 +24,6 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			key := "clock-" + uuid.NewString()
 			claim := externalClaim(key)
-			// What a caller stamping "now + 24h" on a skewed clock would send.
 			claim.ExpiresAt = time.Now().UTC().Add(24*time.Hour + skew)
 			params := repositories.CreateDepositWalletParams{
 				NetworkID: fixture.NetworkID, ExternalID: "skew-" + key,

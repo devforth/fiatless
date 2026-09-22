@@ -10,9 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// seedLaneRuntimeIdentity gives a bare fixture blockchain the one runtime
-// identity acquire_evm_address_lane_lock keys its family on. The row is
-// immutable, so each family needs its own network.
+// The identity row is immutable, so each family needs its own network.
 func seedLaneRuntimeIdentity(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, namespace, reference string,
 ) {
@@ -26,17 +24,7 @@ func seedLaneRuntimeIdentity(
 	}
 }
 
-// TestTheLaneLockKeyIsTheOneEveryReplicaComputes pins the advisory-lock key by
-// behaviour rather than by reading the function's text.
-//
-// An advisory lock is a mutex only between callers that compute the SAME key.
-// If a migration changed the derivation, then during a rolling deploy a replica
-// on the old code and one on the new code would take different locks on the
-// same address and neither would block the other: two signers on one address,
-// silently. So a second session computes the key the way every deployed replica
-// does -- 'evm-outbound-lane:<blockchain>:<address>', no namespace -- and must
-// find it already held; the namespace-bearing spelling, the tempting edit, must
-// NOT be held.
+// Replicas on old and new code must compute the same key, or a rolling deploy splits the mutex.
 func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -77,12 +65,7 @@ func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
 	}
 }
 
-// TestTheLaneLockRefusesTheAddressesNoLaneMayHold exercises the fail-closed arms
-// against real networks: a lane is granted only for the canonical stored form
-// of a real address, never for a burn address, a checksummed spelling or a
-// shape from another family. An unvalidated address reaching
-// pg_advisory_xact_lock would take A lock -- just not one any other caller
-// computes -- so the call would succeed and the mutex would not mutex.
+// An unvalidated address would still take a lock, just one no other caller computes.
 func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -123,13 +106,9 @@ func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
 	}
 }
 
-// TestTheLaneLockRefusesAnUnknownFamilyAtRuntime exercises the fail-closed arm
-// against a real network rather than reading the function's text.
 func TestTheLaneLockRefusesAnUnknownFamilyAtRuntime(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	// A blockchain with no runtime identity at all: the lock must refuse rather
-	// than lock on an unvalidated string.
 	err := db.Exec(
 		`SELECT acquire_evm_address_lane_lock(?, ?)`,
 		uuid.New(), "0xab5801a7d398351b8be11c439e05c5b3259aec9b",

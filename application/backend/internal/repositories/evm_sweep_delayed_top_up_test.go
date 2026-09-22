@@ -17,39 +17,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// The acceptance fixture for U4's third blocker: a two-leg ERC-20 sweep whose
-// gas top-up takes a real confirmation to land.
-//
-// # What was broken
-//
-// The token leg may only be created once its top-up is SETTLED — confirmed on
-// chain and posted — which is minutes, not seconds. It was then prepared against
-// the plan's ORIGINAL evidence: a fee quote bounded by ProviderQuoteMaxAge (15s
-// by default, one minute at the absolute maximum) and a balance observation
-// bounded by ObservationMaxAge. Both had expired before the leg was claimable at
-// all, so PrepareSignedAttempt refused every two-leg sweep, permanently — with
-// treasury gas already sitting in a customer's deposit wallet, the fee hold
-// pinned active, and the item unable to leave 'reserved'.
-//
-// It reported nothing. An unpreparable leg surfaces as an ordinary execution
-// conflict, which is what a contended lane produces too.
-//
-// # What replaces it
-//
-// Not a re-quote. `max_fee_per_gas` is a CEILING under EIP-1559, the chain
-// charges base fee plus tip, and the top-up delivered exactly this leg's
-// `maximum_fee_atomic` — so a refreshed quote is bounded above by the original
-// and changes nothing that is actually charged. What may have changed is whether
-// the money is still there, so the leg now requires a NEWER observation of the
-// same address proving the source can pay this leg's maximum fee and still holds
-// the tokens the plan will move.
+// The token leg needs a fresh balance observation, not a re-quote: the top-up already paid its fee ceiling.
 
-// settleTwoLegGasTopUp drives the first leg of a real two-leg plan to settled:
-// claimed, signed by the treasury, broadcast, written canonically in the
-// treasury -> deposit direction, confirmed, and settled.
-//
-// It returns the block the canonical reference sits on afterwards, which is one
-// ahead of where the plan was made — the whole point of the fixture.
 func settleTwoLegGasTopUp(
 	t *testing.T,
 	fixture twoLegSigningFixture,
@@ -81,13 +50,9 @@ func settleTwoLegGasTopUp(
 	writeSweepCanonicalNativeTransfer(t, sweepCanonicalTransfer{
 		db: fixture.db, asset: fixture.asset, block: fixture.block,
 		txHash: prepared.TxHash,
-		// The reversed direction: the treasury pays the deposit wallet.
 		sender: sweepTreasuryAddress, recipient: strings.ToLower(*fixture.wallet.Address),
 		principalAtomic: fixture.topUp.ValueAtomic.Coefficient().String(),
-		// The exact fee this leg was quoted, read from the plan. A constant here
-		// would exceed the hold — evm_sweep_fee_settlements refuses a running
-		// total above the reserved maximum, and the refusal arrives as an
-		// ordinary settlement conflict that names nothing.
+		// Read from the plan: a constant could exceed the hold, refused as an unnamed settlement conflict.
 		feeAtomic: twoLegLegMaximumFee(t, fixture, "gas_top_up"),
 	})
 	adoptSweepAllowlistRevision(t, fixture.db, fixture.asset, 2)
@@ -98,9 +63,6 @@ func settleTwoLegGasTopUp(
 		t.Fatalf("link the gas top-up's canonical transfer: %v", err)
 	}
 
-	// THE DELAY. One canonical block passes while the top-up confirms, which is
-	// what ages the plan's quote and observation past every window a sweep policy
-	// may set.
 	next := advanceERC20FreshnessReference(t, fixture.erc20ObservationFixture, 1)
 	processor, err := confirmationworker.NewProcessor(
 		fixture.db, "delayed-top-up-confirmation-worker",
@@ -123,9 +85,6 @@ func settleTwoLegGasTopUp(
 	if !settled.Settled {
 		t.Fatalf("gas top-up settlement = %+v, want the leg settled", settled)
 	}
-	// One of two legs has paid, so the hold stays active and the item stays
-	// reserved. A hold consumed here would release the money the token transfer
-	// still has to spend.
 	if settled.ItemSettled {
 		t.Fatal("the item closed while its token leg had not run")
 	}
@@ -137,7 +96,6 @@ func settleTwoLegGasTopUp(
 	return next
 }
 
-// twoLegLegMaximumFee reads one leg's quoted maximum fee in atomic units.
 func twoLegLegMaximumFee(
 	t *testing.T,
 	fixture twoLegSigningFixture,
@@ -157,8 +115,6 @@ func twoLegLegMaximumFee(
 	return atomic
 }
 
-// TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles is the
-// delayed-top-up acceptance case.
 func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	planned := sweepScalar(t, fixture.db, `
@@ -170,7 +126,6 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 	}
 	settleTwoLegGasTopUp(t, fixture)
 
-	// The token leg is now claimable — migration 33's ordering gate is satisfied.
 	lease, err := fixture.store.ClaimPreparation(
 		t.Context(), "delayed-token-worker", time.Minute,
 		[]uuid.UUID{fixture.asset.BlockchainID},
@@ -183,9 +138,7 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 			lease.Kind, lease.LegOrdinal)
 	}
 
-	// ...but it may not sign against evidence taken before the top-up was sent.
-	// The nonce authority handed in is CURRENT, so the refusal can only come from
-	// the plan-evidence gate.
+	// The nonce reading is current, so only the plan-evidence gate can refuse this.
 	if _, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), *lease, currentReferenceNonceObservation(t, fixture, *lease, 0),
 	); !errors.Is(err, evmsweep.ErrExecutionConflict) {
@@ -198,15 +151,8 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 		t.Fatal("a refused token leg still produced signed bytes")
 	}
 
-	// Age the plan's own evidence past every window a sweep policy may set. This
-	// is the defect exactly as production produces it: a top-up confirmation takes
-	// minutes, ProviderQuoteMaxAge is one minute at the absolute maximum, and the
-	// old code applied that window to this leg — so the token transfer was
-	// refused forever with treasury gas already delivered.
 	ageTwoLegPlanEvidence(t, fixture, 10*time.Minute)
 
-	// A fresh reading of the same address is what unblocks it: the top-up landed,
-	// the tokens are still there.
 	node := &fakeERC20BalanceNode{
 		chainID:       big.NewInt(8453),
 		tokenBalance:  big.NewInt(2_000_000),
@@ -234,7 +180,6 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 	if attempt == nil || attempt.TxHash == "" {
 		t.Fatal("the token leg produced no signed transaction")
 	}
-	// The bytes must move the token from the deposit wallet, not the treasury.
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_leg_executions
 		 WHERE id = ? AND kind = 'token_transfer' AND source_address = ?
@@ -243,17 +188,7 @@ func TestTwoLegSweepTokenLegRequiresFreshEvidenceAfterItsTopUpSettles(t *testing
 	}
 }
 
-// TestTwoLegSweepWorkerTakesTheFreshReadingItself is the reachability half.
-//
-// The rule above is only worth having if the production path actually produces
-// the reading it demands. Nothing else writes it: the planner's observation is
-// the stale one, and a lane that refused forever would look exactly like a lane
-// with a contended item. So this drives the REAL SweepWorker.ProcessNext over
-// the same settled top-up and proves a second observation row appears before any
-// signing is attempted.
-//
-// The node fails the head read, so the tick ends in a node error — which is the
-// point: the re-observation must already be durable by then.
+// The head read fails on purpose: the re-observation must already be durable when the tick errors.
 func TestTwoLegSweepWorkerTakesTheFreshReadingItself(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
@@ -296,8 +231,6 @@ func TestTwoLegSweepWorkerTakesTheFreshReadingItself(t *testing.T) {
 	}
 }
 
-// headlessSweepWorkerNode answers the balance reads and refuses the head read,
-// so a tick reaches the re-observation and stops before signing.
 type headlessSweepWorkerNode struct {
 	unobservableSweepNode
 	chainID       *big.Int
@@ -321,12 +254,7 @@ func (node *headlessSweepWorkerNode) BalanceAtCanonicalHash(
 	return new(big.Int).Set(node.nativeBalance), nil
 }
 
-// currentReferenceNonceObservation builds a pending-nonce reading against the
-// checkpoint's CURRENT confirmed reference block.
-//
-// nativeNonceObservation reads the reference off the PLAN's observation, which
-// after a settled top-up is a block behind — so it would fail the nonce
-// authority check and every refusal in this file would be unattributable.
+// Not nativeNonceObservation: after a settled top-up the plan's reference is a block behind.
 func currentReferenceNonceObservation(
 	t *testing.T,
 	fixture twoLegSigningFixture,
@@ -374,13 +302,7 @@ func currentReferenceNonceObservation(
 	}
 }
 
-// ageTwoLegPlanEvidence backdates the ERC-20 plan's quote and its balance
-// observation, so the leg is prepared against evidence that is genuinely expired
-// rather than merely superseded.
-//
-// The rows are immutable by trigger — they are planning EVIDENCE — so the guard
-// is lifted for the write and restored immediately. Nothing else in the test
-// writes to these tables while it is down.
+// The rows are trigger-immutable, so the guard is lifted for this write only.
 func ageTwoLegPlanEvidence(
 	t *testing.T,
 	fixture twoLegSigningFixture,

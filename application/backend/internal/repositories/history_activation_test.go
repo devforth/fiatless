@@ -277,8 +277,6 @@ func TestWalletActivationCheckpointRaceProducesExactHAndHPlusOneHandoff(t *testi
 			t.Fatalf("history boundary = %d, want scanner-committed H=101", boundary.Position)
 		}
 	}
-	// The next scanner claim starts from checkpoint.next_position=102 and the
-	// just-committed wallet is now active, proving the other half of H/H+1.
 	var checkpoint models.ChainSyncCheckpoint
 	if err := fixture.db.First(&checkpoint, "id = ?", fixture.checkpointID).Error; err != nil {
 		t.Fatal(err)

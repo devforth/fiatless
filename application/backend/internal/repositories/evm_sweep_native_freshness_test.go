@@ -448,14 +448,7 @@ func advanceNativeFreshnessReference(
 	return block
 }
 
-// ageSweepEvidence moves a frozen row's database-stamped times back by `by`.
-//
-// Freshness is judged against clock_timestamp() (rule 3), so a test that wants
-// a quote or an observation to be too old used to sleep until the database
-// clock caught up — the recorded flake. Plans and observations are immutable by
-// trigger, so the row is aged with the table's user triggers off; nothing else
-// about the row changes, and every CHECK still holds because the columns move
-// together.
+// Ages a trigger-frozen row with its user triggers off; the columns move together, so CHECKs hold.
 func ageSweepEvidence(
 	t *testing.T, db *gorm.DB, table string, id uuid.UUID, by time.Duration, columns ...string,
 ) {

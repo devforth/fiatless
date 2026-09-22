@@ -16,25 +16,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// Endpoint management is not idempotency-keyed: the registration response
-// carries the derived signing secret, and a stored idempotency response would
-// put it at rest. The url is unique instead.
+// Not idempotency-keyed: a stored response would put the signing secret at rest; the url is unique.
 
-// maxWebhookEndpoints is only the wording of the error; the quota trigger owns
-// the count under an advisory lock, so counting here would be a raceable
-// duplicate.
+// Error wording only: the quota trigger owns the count under a lock; counting here would race.
 const maxWebhookEndpoints = 20
 
-// pgProgramLimitExceeded is the SQLSTATE the quota trigger raises.
 const pgProgramLimitExceeded = "54000"
 
-// The stored reason code is a bounded operator vocabulary, never free text: it
-// is persisted and shown back, so it must not become a body-carrying field.
+// Bounded vocabulary, never free text: the code is stored and shown back.
 var webhookReasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
 
-// WebhookEndpointRecord is the external projection of one registered
-// destination. It never carries the signing secret; the secret is derived by
-// the caller from the deployment key and this record's version.
+// Never carries the signing secret; callers derive it from the deployment key and Version.
 type WebhookEndpointRecord struct {
 	ID                 uuid.UUID `gorm:"column:id"`
 	URL                string    `gorm:"column:url"`
@@ -57,9 +49,7 @@ type WebhookEndpointListQuery struct {
 	Limit  int
 }
 
-// RegisterWebhookEndpoint returns the endpoint and whether this call created
-// it; re-registering an existing URL returns the stored row, so a retried
-// registration recovers its secret.
+// Re-registering a URL returns the stored row, so a retried registration recovers its secret.
 func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 	ctx context.Context,
 	params RegisterWebhookEndpointParams,
@@ -153,9 +143,7 @@ func (s *SQLExternalAPIStore) ListWebhookEndpoints(
 	return records, nil
 }
 
-// DisableWebhookEndpoint stops future fan-out. Deliveries already queued keep
-// their evidence: an endpoint is never deleted, so the record of what was sent
-// to it survives.
+// Endpoints are never deleted, so the record of what was sent to them survives.
 func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 	ctx context.Context,
 	endpointID uuid.UUID,
@@ -182,9 +170,6 @@ func (s *SQLExternalAPIStore) DisableWebhookEndpoint(
 	})
 }
 
-// RotateWebhookEndpointSecret bumps the version. The previous secret stops
-// being produced immediately, so an integrator rotates by reading the new
-// secret from this response.
 func (s *SQLExternalAPIStore) RotateWebhookEndpointSecret(
 	ctx context.Context,
 	endpointID uuid.UUID,
@@ -274,9 +259,6 @@ func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpoint
 	return &records[0], nil
 }
 
-// normalizeWebhookURL enforces the transport the signature scheme assumes, so
-// an unusable endpoint is refused at registration; delivery is additionally
-// SSRF-restricted.
 func normalizeWebhookURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 {

@@ -22,15 +22,12 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// The two legs' network fees. Both are comfortably under the shared hold the
-// planner froze; the point of this test is the settlement wiring, and a fee at
-// the ceiling would only re-prove ErrSweepFeeExceedsHold.
+// Well under the shared hold: a fee at the ceiling would only re-prove ErrSweepFeeExceedsHold.
 const (
 	erc20SweepTopUpFeeAtomic = "21000"
 	erc20SweepTokenFeeAtomic = "65000"
 )
 
-// erc20SweepLeg is one row of the plan the two-leg fixture committed.
 type erc20SweepLeg struct {
 	ID          uuid.UUID          `gorm:"column:id"`
 	Kind        string             `gorm:"column:kind"`
@@ -56,13 +53,7 @@ func erc20SweepPlanLegs(t *testing.T, fixture twoLegSigningFixture) []erc20Sweep
 	return legs
 }
 
-// erc20SweepTokenAmount is how many tokens the plan decided to sweep.
-//
-// It is NOT the token leg's value_atomic: a token transfer is a contract call
-// whose native value is zero, and the amount lives in its calldata. Reading the
-// leg would have produced a canonical transfer of zero tokens — which decodes to
-// an event with no effects, so the sweep would have looked settled with nothing
-// moved.
+// Not the leg's value_atomic: a token transfer's native value is zero; the amount is in calldata.
 func erc20SweepTokenAmount(t *testing.T, fixture twoLegSigningFixture) *big.Int {
 	t.Helper()
 	var raw string
@@ -78,8 +69,6 @@ func erc20SweepTokenAmount(t *testing.T, fixture twoLegSigningFixture) *big.Int 
 	return amount
 }
 
-// erc20SweepTokenContract reads the contract the fixture's token asset is bound
-// to, so the decoder and the asset row cannot drift apart.
 func erc20SweepTokenContract(t *testing.T, fixture twoLegSigningFixture) string {
 	t.Helper()
 	var contract string
@@ -94,9 +83,6 @@ func erc20SweepTokenContract(t *testing.T, fixture twoLegSigningFixture) string 
 	return contract
 }
 
-// publishSweepERC20AllowlistRevision activates a revision listing BOTH assets a
-// two-leg sweep touches. The canonical writer refuses an effect whose asset the
-// active manifest does not name, and the sweep's own state pins revision 1.
 func publishSweepERC20AllowlistRevision(
 	t *testing.T, fixture twoLegSigningFixture, contract string,
 ) int64 {
@@ -119,11 +105,7 @@ func publishSweepERC20AllowlistRevision(
 		t.Fatalf("publish the two-asset allowlist revision: %v", err)
 	}
 
-	// ADOPT it in the same breath. lockPlanningAuthority requires the asset
-	// state, the session and the checkpoint to all sit on the NEWEST activated
-	// revision, so a revision that is published and not adopted refuses every
-	// execution claim on the chain — the outage this codebase already knows
-	// about, and the reason publish and adopt are one step here too.
+	// Adopt in the same transaction: a published but unadopted revision refuses every claim on the chain.
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			UPDATE chain_asset_states SET allowlist_revision = ?,
@@ -150,9 +132,6 @@ func publishSweepERC20AllowlistRevision(
 	return revision
 }
 
-// writeSweepCanonicalEVMTransaction decodes one observation with the production
-// EVM decoder and writes it with the production canonical writer, so the effects
-// this sweep settles against are the ones ingestion would really have produced.
 func writeSweepCanonicalEVMTransaction(
 	t *testing.T,
 	fixture twoLegSigningFixture,
@@ -203,32 +182,18 @@ func writeSweepCanonicalEVMTransaction(
 	}
 }
 
-// erc20SweepUint256 renders an atomic amount as one ABI word.
 func erc20SweepUint256(value *big.Int) string {
 	return evmConvergenceUint256Word(value.Text(16))
 }
 
-// liveSweepNonceObservation pairs the pending nonce with the checkpoint as it
-// stands NOW.
-//
-// signingNonceObservation copies the checkpoint version the balance observation
-// was taken at, and PrepareSignedAttempt requires the nonce reading to name the
-// CURRENT one — rightly: a pending nonce read against a superseded view of the
-// chain is not evidence about the account that is about to sign. Every
-// confirmation drain bumps that version, so the second leg of a two-leg plan is
-// always signed against a newer checkpoint than the first.
+// The nonce must name the current checkpoint, which every confirmation drain bumps.
 func liveSweepNonceObservation(
 	t *testing.T, fixture twoLegSigningFixture, lease evmsweep.PreparationLease,
 ) evmsweep.PendingNonceObservation {
 	t.Helper()
-	// Built from the checkpoint's CURRENT confirmed reference, not from the
-	// plan's observation. The two are the same block only until the chain moves,
-	// and it must move between a two-leg plan's legs.
 	return currentReferenceNonceObservation(t, fixture, lease, 0)
 }
 
-// broadcastNextSweepLeg claims, signs and broadcasts one leg and returns the
-// signed attempt. It is the whole front half of a leg's life.
 func broadcastNextSweepLeg(
 	t *testing.T, fixture twoLegSigningFixture, wantKind string,
 ) evmsweep.PreparedSweepAttempt {
@@ -258,16 +223,9 @@ func broadcastNextSweepLeg(
 	return *prepared
 }
 
-// confirmSweepChain drains the real confirmation runtime until it has nothing
-// left, so a settlement never depends on how many transactions are pending.
 func confirmSweepChain(t *testing.T, fixture twoLegSigningFixture, position int64) {
 	t.Helper()
-	// The checkpoint has to stay usable for the NEXT leg, not only confirm this
-	// one. Two invariants pin it: scanner_lag must be zero (observed =
-	// next - 1), and the count policy's reference block, next_position minus the
-	// required confirmations, must be a canonical block that exists. Overshoot
-	// either and the following claim or signature fails for a reason that has
-	// nothing to do with what this test proves.
+	// Keep the checkpoint usable for the next leg: observed = next - 1, and the reference block must exist.
 	advanceConfirmationCheckpoint(
 		t, fixture.db, fixture.checkpoint.ID, position+1, position)
 	processor, err := confirmationworker.NewProcessor(
@@ -284,15 +242,7 @@ func confirmSweepChain(t *testing.T, fixture twoLegSigningFixture, position int6
 	}
 }
 
-// settleSweepLeg runs the settlement and confirmation loops against each other
-// until the claimed leg is settled, which is what the lane's independent
-// schedules do in production.
-//
-// Two passes are the NORMAL case, not a retry: canonical ingestion only posts
-// effects for a project that already owns the transaction, and it is settlement
-// that grants that ownership. So the first pass links, the next confirmation
-// drain posts the treasury side and the fee, and the pass after that consumes
-// the hold against that exact posting.
+// Two passes are normal: ingestion posts only once settlement grants ownership, then the hold is consumed.
 func settleSweepLeg(
 	t *testing.T, fixture twoLegSigningFixture, leg string, position int64,
 ) evmsweep.SweepSettlementResult {
@@ -318,19 +268,6 @@ func settleSweepLeg(
 	return result
 }
 
-// TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp takes one ERC-20 sweep
-// from claim to settlement.
-//
-// A token sweep is TWO transactions from two different accounts: the treasury
-// tops the deposit address up with gas, then the deposit address transfers the
-// tokens. Nothing else in the suite settles that pair, and each half posts
-// differently — the top-up's fee is charged to the treasury and its principal is
-// an internal native movement, while the token leg's fee is charged to the
-// deposit address and its principal moves a different asset entirely.
-//
-// The shared fee hold is the invariant that ties them together: it is consumed
-// exactly once, only after BOTH legs have charged their fee against a real
-// canonical posting.
 func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	contract := erc20SweepTokenContract(t, fixture)
@@ -338,11 +275,8 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 	legs := erc20SweepPlanLegs(t, fixture)
 	source := strings.ToLower(*fixture.wallet.Address)
 	treasury := sweepTreasuryAddress
-	// The token side needs a project account of its own; the fixture opens only
-	// the native one, which pays the fees.
 	createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.TokenAssetID)
 
-	// ── Leg 0: the treasury pays the deposit address's gas ──────────────────
 	topUp := broadcastNextSweepLeg(t, fixture, "gas_top_up")
 	topUpTo := source
 	writeSweepCanonicalEVMTransaction(t, fixture, fixture.block, revision, contract, chainevm.Observation{
@@ -356,7 +290,6 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 	if !settled.Linked {
 		t.Fatalf("gas top-up settlement = %+v, want linked", settled)
 	}
-	// One leg of two: the hold still has the token transfer's fee to cover.
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_fee_reservations
 		 WHERE evm_sweep_item_id = ? AND status = 'active'
@@ -364,15 +297,6 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		t.Fatal("the shared fee hold was closed before the token leg ran")
 	}
 
-	// ── The gap between the legs ────────────────────────────────────────────
-	//
-	// The chain moves on while the top-up confirms — it must, because a
-	// transaction cannot be included in a block that was already the confirmed
-	// reference when it was signed. That gap is what ages the plan's fee quote
-	// and balance observation past every window a sweep policy may set, so the
-	// token leg is prepared against a FRESH reading of the same address instead:
-	// see validateDependentTokenLegEvidence. Without it this leg is unsignable
-	// forever with treasury gas already delivered.
 	tokenBlock := advanceERC20FreshnessReference(t, fixture.erc20ObservationFixture, 1)
 	if _, _, err := fixture.erc20ObservationFixture.store.ObserveERC20Balances(
 		t.Context(), fixture.item.ID,
@@ -388,7 +312,6 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		t.Fatalf("re-observe the source after its top-up settled: %v", err)
 	}
 
-	// ── Leg 1: the deposit address transfers the tokens to the treasury ─────
 	transfer := broadcastNextSweepLeg(t, fixture, "token_transfer")
 	tokenAmount := erc20SweepTokenAmount(t, fixture)
 	transferTo := contract
@@ -408,15 +331,9 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		}},
 	})
 	settleSweepLeg(t, fixture, "token transfer", tokenBlock.Position)
-	// One more drain. The treasury owns no deposit wallet, so ingestion can only
-	// post the credit side of a sweep once the link exists — and the link is
-	// written by the settlement that just ran. In the lane these are two
-	// independent loops and the next confirmation tick picks it up; here it has
-	// to be asked for, or the accounting below would assert against a ledger
-	// that is missing the whole point of the transfer.
+	// One more drain: the treasury credit posts only after the settlement link that just landed.
 	confirmSweepChain(t, fixture, tokenBlock.Position)
 
-	// ── What the pair must leave behind ─────────────────────────────────────
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_leg_executions
 		 WHERE evm_sweep_item_id = ? AND status = 'settled'
@@ -439,14 +356,9 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		t.Fatalf("fee settlements = %d, want one per leg", got)
 	}
 
-	// The token principal nets to zero across the project: the deposit address
-	// and the treasury are both its own. Only the two network fees leave.
 	assertSweepPostingsNet(t, fixture, topUp.TxHash, transfer.TxHash, tokenAmount)
 }
 
-// assertSweepPostingsNet is the accounting half of the proof: a sweep moves
-// value between two addresses one project controls, so its principal must cancel
-// on both assets and only the fees may reduce the project's balance.
 func assertSweepPostingsNet(
 	t *testing.T,
 	fixture twoLegSigningFixture,
@@ -474,8 +386,7 @@ func assertSweepPostingsNet(
 		t.Fatal(err)
 	}
 
-	// The expected token movement, as the ledger stores it: atomic units scaled
-	// by the asset's six decimals.
+	// Atomic units scaled by the token's six decimals.
 	wantToken := new(big.Rat).SetFrac(
 		tokenAmount, new(big.Int).Exp(big.NewInt(10), big.NewInt(6), nil))
 
@@ -512,9 +423,7 @@ func assertSweepPostingsNet(
 	if fees != 2 {
 		t.Fatalf("network fee postings = %d, want one per leg", fees)
 	}
-	// Counted, not just netted. Zero token postings also net to zero, so a lane
-	// that dropped BOTH sides of the transfer would pass a net-only assertion —
-	// and dropping the credit alone is the exact failure this guards.
+	// Counted, not just netted: zero postings also net to zero.
 	if tokenDebits != 1 || tokenCredits != 1 {
 		t.Fatalf("token postings = %d debit / %d credit, want 1 and 1 (the "+
 			"treasury credit is the side that silently vanishes)",
@@ -524,8 +433,6 @@ func assertSweepPostingsNet(
 		t.Fatalf("token principal netted %s, want 0", token.RatString())
 	}
 
-	// Native movement is exactly minus the two fees: the top-up's principal is
-	// an internal transfer between two addresses the project owns.
 	want := new(big.Rat)
 	for _, atomic := range []string{erc20SweepTopUpFeeAtomic, erc20SweepTokenFeeAtomic} {
 		fee, ok := new(big.Rat).SetString(atomic)

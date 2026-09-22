@@ -385,11 +385,7 @@ func TestEVMSweepERC20BalanceObservationRejectsNegativeProjectionsBeforeRPC(t *t
 				t.Context(), fixture.item.ID,
 				erc20ObservationNetwork(t, fixture, "primary-rpc", node),
 			)
-			// loadConfirmedSweepAtomic's negative-amount branch is the only one of
-			// several sentinels prepareERC20Observation can return that this
-			// specifically identifies -- e.g. ErrNoERC20ObservationItem, which a
-			// fixture/session-lookup bug could also produce as a false-positive
-			// "it refused".
+			// Only this sentinel proves the negative-amount branch; the others can come from a fixture bug.
 			if !errors.Is(err, evmsweep.ErrERC20BalanceProjection) {
 				t.Fatalf("%s projection error = %v, want ErrERC20BalanceProjection", testCase.name, err)
 			}

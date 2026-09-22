@@ -15,10 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// The outbound fixture already provisions one healthy canonical checkpoint on
-// the EVM stream, which is what makes it a working money path. These tests
-// mutate that checkpoint rather than adding another, so each one isolates a
-// single property of the gate.
+// Tests mutate the fixture's one healthy checkpoint: adding a second would make the lanes ambiguous.
 const spendGateCheckpointError = "canonical checkpoint is unavailable"
 
 type spendGateFixture struct {
@@ -55,10 +52,7 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	}
 }
 
-// reserve attempts the insert the gate guards. A reservation must also satisfy
-// the signing-lease guard from migration 8, which this fixture deliberately
-// does not satisfy — so a gate that admits still yields that later, unrelated
-// refusal. Every assertion below is therefore about which refusal occurs.
+// Never succeeds: an admitted spend still fails the signing-lease guard, so tests assert which refusal.
 func (f spendGateFixture) reserve() error {
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
@@ -81,9 +75,6 @@ func (f spendGateFixture) exec(t *testing.T, query string, args ...any) {
 	}
 }
 
-// TestSpendGateAdmitsAHealthyNonEVMCheckpoint proves the gate recognises a
-// canonical lane that is not EVM's. Before this migration the same checkpoint
-// was invisible to it.
 func TestSpendGateAdmitsAHealthyNonEVMCheckpoint(t *testing.T) {
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
@@ -97,9 +88,6 @@ func TestSpendGateAdmitsAHealthyNonEVMCheckpoint(t *testing.T) {
 	}
 }
 
-// TestSpendGateRefusesAStaleNonEVMCheckpoint proves the health conditions apply
-// to every chain, not only to EVM. A stale scanner means the ledger may not yet
-// know about a reorg, so no new money may be committed against it.
 func TestSpendGateRefusesAStaleNonEVMCheckpoint(t *testing.T) {
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
@@ -114,8 +102,6 @@ func TestSpendGateRefusesAStaleNonEVMCheckpoint(t *testing.T) {
 	}
 }
 
-// TestSpendGateRefusesAHaltedNonEVMCheckpoint proves a halted scanner closes
-// spending on its chain too.
 func TestSpendGateRefusesAHaltedNonEVMCheckpoint(t *testing.T) {
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
@@ -131,13 +117,8 @@ func TestSpendGateRefusesAHaltedNonEVMCheckpoint(t *testing.T) {
 	}
 }
 
-// TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint is the hole this
-// migration closes: a provisioned canonical network whose lane has not
-// established a cursor must not admit money.
 func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 	fixture := seedSpendGateFixture(t)
-	// The network stays canonical through its immutable runtime identity even
-	// with no cursor, which is precisely the state that must refuse.
 	fixture.exec(t, `
 		INSERT INTO chain_runtime_identities (
 			blockchain_id, namespace, reference, activated_at,
@@ -154,9 +135,6 @@ func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 	}
 }
 
-// TestSpendGateRefusesAmbiguousCanonicalLanes proves two lanes on one network
-// cannot admit a spend: they disagree about the same chain, so neither is
-// authoritative.
 func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
 	fixture := seedSpendGateFixture(t)
 	fixture.exec(t, `
@@ -181,13 +159,9 @@ func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
 	}
 }
 
-// TestSpendGateLeavesNonCanonicalChainsAlone proves the migration does not take
-// working money paths offline. Bitcoin, Solana and XRPL have no canonical
-// runtime yet; refusing their withdrawals would guard a risk they do not carry.
 func TestSpendGateLeavesNonCanonicalChainsAlone(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	// A chain code is immutable, so this network is built non-canonical from
-	// the start: no EVM-shaped code, no runtime identity, no checkpoint.
+	// Built by hand: a chain code is immutable, so the network must be non-canonical from the start.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	assetID, accountID, withdrawalID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]

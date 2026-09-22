@@ -145,8 +145,7 @@ func TestEVMSweepBalanceObservationRejectsBrokenForeignKeys(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			candidate := observed
 			candidate.ID = uuid.New()
-			// Keep the evidence uniqueness key distinct unless the policy itself
-			// is the foreign key under test.
+			// A fresh policy keeps the evidence uniqueness key distinct, unless the policy FK is under test.
 			if testCase.name != "policy" {
 				candidate.ConfirmationPolicyID = seedObservationConstraintPolicy(
 					t, fixture.db, fixture.asset.BlockchainID,

@@ -37,9 +37,6 @@ func (r *SQLCoinRepository) GetCoins(ctx context.Context, filter *models.Coin) (
 	return coins, nil
 }
 
-// GetTokenDeployment resolves the concrete token deployment of a coin on a
-// given blockchain network — the cross-chain "coin_id + blockchain_id ->
-// token" lookup external integrations need.
 func (r *SQLCoinRepository) GetTokenDeployment(ctx context.Context, coinID, blockchainID uuid.UUID) (*models.Token, error) {
 	var token models.Token
 	result := r.db.WithContext(ctx).

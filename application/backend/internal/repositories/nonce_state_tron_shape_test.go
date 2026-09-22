@@ -10,27 +10,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestNonceStateAcceptsTronAddresses is the regression test for the most
-// fundamental blocker found in the Tron sweep lane.
-//
-// evm_account_nonce_states is the PARENT of evm_sweep_nonce_allocations, and
-// upsertPreparationNonceState writes it first on the signing path. Migration 35
-// widened the CHILD's address shape for base58check and left this one on
-// migration 4's `^0x[0-9a-f]{40}$`, so every Tron sweep signature was refused
-// with 23514 on its very first insert -- inside the transaction that had
-// already resolved a signing key.
-//
-// Both arms are asserted, because a fix that merely loosened the CHECK to
-// something permissive would let one account hold two nonce states under two
-// spellings, which is the split the UNIQUE (blockchain_id, address) exists to
-// prevent.
+// Refusals matter too: a loose CHECK would let one account hold two nonce states under two spellings.
 func TestNonceStateAcceptsTronAddresses(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	// The chain CODE matters: migration 35 added a trigger requiring the network
-	// to be a supported EVM or Tron chain, and seedConfirmationBlockchain builds
-	// the code as "<prefix>-chain-<uuid>". A "tron" prefix therefore matches
-	// ^tron-[a-z0-9-]+$ and gets past that guard, so what this test exercises is
-	// the ADDRESS shape rather than the network one.
+	// The "tron" prefix gets past the network-family trigger, so only the address shape is under test.
 	blockchainID := seedConfirmationBlockchain(t, db, "tron", "testnet")
 
 	accepted := map[string]string{
@@ -45,8 +28,7 @@ func TestNonceStateAcceptsTronAddresses(t *testing.T) {
 	}
 
 	refused := map[string]string{
-		// The burn addresses. A nonce cursor for an unspendable address is
-		// evidence something derived a destination it should never sign for.
+		// A nonce cursor for a burn address means something derived a destination it must never sign for.
 		"the EVM burn address":  "0x0000000000000000000000000000000000000000",
 		"the Tron burn address": "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
 		// Case folding is not an alternative spelling on base58check.
@@ -60,8 +42,6 @@ func TestNonceStateAcceptsTronAddresses(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s was accepted by the nonce-state cursor", name)
 		}
-		// It must be refused by the ADDRESS check, not by something incidental.
-		// A negative test that passes on an unrelated constraint proves nothing.
 		if !strings.Contains(err.Error(), "ck_evm_account_nonce_states_address") {
 			t.Fatalf("%s was refused for an unrelated reason: %v", name, err)
 		}

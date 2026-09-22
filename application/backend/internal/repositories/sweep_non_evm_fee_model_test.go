@@ -9,21 +9,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestChainIdentityPairingFailsClosedBothWays is the guard that replaces
-// NOT NULL. CHECK (eip155_chain_id > 0) is SATISFIED by NULL, so dropping
-// NOT NULL alone would let an EVM plan silently lose the cross-chain replay
-// fence the signing boundary hands to the signer.
+// CHECK (eip155_chain_id > 0) passes on NULL, so this pairing trigger is what keeps an EVM replay fence.
 func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 
-	// The fixture's blockchain has NO runtime identity, which two earlier drafts
-	// of this test assumed it did. One gave it a namespace here so the pairing
-	// rule is actually reachable — and the trigger's own "no runtime identity"
-	// arm is exercised separately, in migration 37's lane-lock test.
-	//
-	// Each direction needs its OWN network: chain_runtime_identities rows are
-	// immutable, so one blockchain cannot be re-pointed from eip155 to tron.
+	// Each direction needs its own network: runtime identity rows are immutable.
 	insertObservation := func(blockchainID uuid.UUID, namespace, reference string, fence any) error {
 		if err := db.Exec(`
 			INSERT INTO chain_runtime_identities (
@@ -33,10 +24,7 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 		`, blockchainID, namespace, reference).Error; err != nil {
 			t.Fatalf("seed a %s runtime identity: %v", namespace, err)
 		}
-		// The foreign keys are deliberately bogus. assert_sweep_chain_identity_pairing
-		// is a BEFORE ROW trigger, and those fire ahead of foreign key validation,
-		// so the trigger is reached without building an item, checkpoint, policy
-		// and block first.
+		// Bogus FKs on purpose: the BEFORE ROW trigger fires ahead of FK validation.
 		return db.Exec(`
 			INSERT INTO evm_sweep_balance_observations (
 				id, evm_sweep_item_id, blockchain_id, checkpoint_id,
@@ -50,7 +38,6 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 			"0x"+strings.Repeat("b", 40), fence).Error
 	}
 
-	// Direction one: an eip155 network MUST carry a fence.
 	err := insertObservation(fixture.BlockchainID, "eip155", "8453", nil)
 	if err == nil {
 		t.Fatal("an eip155 sweep observation was accepted with no EIP-155 chain id")
@@ -59,13 +46,6 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 		t.Fatalf("refused for the wrong reason, so the pairing rule was never reached: %v", err)
 	}
 
-	// Direction two — the half the test's name promised and no earlier draft
-	// tested. A non-eip155 network must NOT carry a fence. Without this arm,
-	// dropping NOT NULL would look safe while still letting a Tron row claim an
-	// EIP-155 replay commitment it cannot honour.
-	// A bare blockchain is enough: the pairing trigger reads only the runtime
-	// identity, and seedOutboundAssetFixture cannot run twice because its chain
-	// code is fixed.
 	tronBlockchainID := seedConfirmationBlockchain(t, db, "tronpair", "testnet")
 	err = insertObservation(tronBlockchainID, "tron", "0x2b6653dc", 8453)
 	if err == nil {
@@ -76,15 +56,11 @@ func TestChainIdentityPairingFailsClosedBothWays(t *testing.T) {
 	}
 }
 
-// TestZeroIsNotAValidReplayFence pins the eip155_chain_id CHECKs by insertion:
-// zero is the value an unset int64 serialises to, and a zero fence would pair
-// an observation with every EVM network at once. NULL stays legal because the
-// non-EIP-155 families carry no fence at all (the pairing test above).
+// Zero is what an unset int64 serialises to; as a fence it would pair with every EVM network.
 func TestZeroIsNotAValidReplayFence(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
-	// The pairing trigger runs first and needs the network's identity; with it
-	// in place the only refusal left is the CHECK itself.
+	// With the identity in place the pairing trigger passes, leaving the CHECK as the only refusal.
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_runtime_identities (
 			blockchain_id, namespace, reference, activated_at, created_by, change_reason

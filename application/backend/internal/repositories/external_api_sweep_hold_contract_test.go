@@ -19,10 +19,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 	creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
 
-	// Migration tests prove the real union view and reservation lifecycle. This
-	// isolated replacement keeps this package-boundary test about the Go query
-	// contract: all active hold kinds are consumed, while terminal provenance is
-	// absent from the active projection.
+	// Replaces the real view so this test pins only the Go query contract.
 	if err := db.Exec("DROP VIEW active_project_asset_holds").Error; err != nil {
 		t.Fatalf("replace active hold projection: %v", err)
 	}

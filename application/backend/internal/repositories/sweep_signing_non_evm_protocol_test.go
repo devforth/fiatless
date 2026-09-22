@@ -7,15 +7,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestNonceRequiredExactlyWhenTheProtocolHasOne asks the database to evaluate
-// ck_evm_sweep_nonce_allocations_nonce_by_shape for the four combinations that
-// matter: an EVM address must carry a nonce, which is its replay fence, and a
-// non-EVM address must not. `nonce NUMERIC` merely being nullable would let an
-// EVM allocation lose its fence silently.
-//
-// Evaluated rather than inserted because the allocator trigger assigns the
-// nonce itself on the EVM path, so no INSERT can reach the constraint with the
-// value this test needs to see refused.
+// Evaluated, not inserted: on the EVM path the allocator trigger assigns the nonce before the CHECK sees it.
 func TestNonceRequiredExactlyWhenTheProtocolHasOne(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 

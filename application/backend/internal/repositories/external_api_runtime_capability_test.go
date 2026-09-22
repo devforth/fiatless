@@ -183,27 +183,10 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	assertCommandArtifactCounts(t, db, before)
 }
 
-// TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision is the store half
-// of R0's revision-exactness rule.
-//
-// Admitting an asset publishes a superseding allowlist revision and adopts it
-// onto every chain_asset_states row on the network in the same transaction. A
-// process that started before it has all four of its loaders — live, history,
-// withdrawal, consolidation — pinned to the old one, and every downstream
-// selector requires an item's revision to equal the newest activated one. So a
-// deposit wallet handed out here is an address nothing in this process decodes,
-// and a withdrawal created here is one no worker of this process can ever claim:
-// it sits queued holding a reservation forever. Both are silent.
-//
-// The capability therefore carries the pinned revision and the store compares
-// it, per asset, on both money commands.
 func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 
-	// A second revision is published and adopted, exactly as admitting an asset
-	// does: the revision row first (chain_asset_states carries a foreign key
-	// into it), then every asset state on the network moves onto it.
 	if err := db.Exec(`
 		INSERT INTO asset_allowlist_revisions (
 			blockchain_id, revision, manifest, asset_count, content_hash,
@@ -256,9 +239,6 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 	}
 	assertCommandArtifactCounts(t, db, before)
 
-	// The same store, pinned to the revision the asset is actually at, admits
-	// both. Without this half the gate would be indistinguishable from a
-	// capability that can never open.
 	pinned, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
@@ -281,8 +261,6 @@ func TestExternalAPIRefusesAnAssetPastThePinnedAllowlistRevision(t *testing.T) {
 		t.Fatalf("a store pinned to the asset's own revision refused it: %v", err)
 	}
 
-	// And a capability that names no revision is refused where it is built,
-	// rather than silently closing the network at request time.
 	if _, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
@@ -322,14 +300,9 @@ func seedRuntimeCapabilityStandards(
 		if standard == models.AssetStandardXRPLIssued {
 			decimals = nil
 			amountModel = ledger.AmountModelXRPLDecimal
-			// An issued currency is the PAIR: migration 92 refuses a row that
-			// names only a code, because two issuers' USD are different assets.
 			identity = datatypes.JSON([]byte(
 				`{"currency":"USD","issuer":"` + xrplRuntimeCapabilityIssuer + `"}`))
 			approveXRPLIssuerForFixture(t, db, fixture.NetworkID, xrplRuntimeCapabilityIssuer)
-			// The key spells the pair too: migration 92 refuses a key that does
-			// not, so an asset cannot be found under a name that hides its
-			// issuer.
 			assetKey = "xrpl:USD:" + xrplRuntimeCapabilityIssuer
 		}
 		if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
@@ -397,9 +370,6 @@ func assertCommandArtifactCounts(t *testing.T, db *gorm.DB, want externalCommand
 	}
 }
 
-// xrplRuntimeCapabilityIssuer is one fixed issuer for this fixture. Migration 92
-// refuses an issued currency whose issuer this deployment has not approved, so
-// the approval is part of seeding one rather than an extra step.
 const xrplRuntimeCapabilityIssuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 
 func approveXRPLIssuerForFixture(
@@ -417,33 +387,7 @@ func approveXRPLIssuerForFixture(
 	}
 }
 
-// TestThePublishedSweepCapabilityIsAssetExactNotStandardExact closes the window
-// between the console's sweep policy door and the restart that loads the policy.
-//
-// # The window
-//
-// The door writes the gate and the policy together, but the lane loads
-// policies only at composition, so the gate is open before the process can
-// sweep the asset.
-//
-// AllowlistRevision already covers the other way in: admitting an asset moves
-// every row on the network to a new revision, so a process pinned to the old one
-// publishes nothing for any of them until it restarts. But a sweep policy
-// on an ALREADY admitted asset never touches the revision — only admission
-// publishes one — so that fence does not fire, and a capability computed per
-// STANDARD would advertise consolidation for a token this deployment's policy
-// does not name.
-//
-// # Why it is worth a test rather than a comment
-//
-// The lane cannot perform what would be advertised. A sweep claim resolves its
-// policy by {namespace, reference, asset_key} and skips an asset with no entry,
-// silently, on every tick. So deposits for that asset sit in per-wallet addresses
-// and never reach the treasury — and the treasury is what withdrawals spend.
-//
-// Both assets below are active, both carry sweep_enabled in the database, and
-// both are on the pinned revision. The ONLY difference is whether the composed
-// policy names them, which is exactly the difference that must decide it.
+// Both assets are active, sweep-enabled and on the pinned revision; only the composed policy differs.
 func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
@@ -461,8 +405,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
 			AllowlistRevision: 1, DepositEnabled: true, WithdrawalEnabled: true,
-			SweepEnabled: true,
-			// The composed policy names ONE of the two.
+			SweepEnabled:   true,
 			SweepAssetKeys: []string{policedKey},
 		}},
 	)
@@ -494,9 +437,6 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 					"The planner resolves no policy for it and skips it in silence, so " +
 					"its deposits would never reach the treasury withdrawals spend.")
 			}
-			// The rest of the row must be untouched: this narrows SWEEP only, and a
-			// change that also dropped deposits would take a working money path
-			// offline to fix an advertising bug.
 			if !asset.DepositEnabled || !asset.WithdrawEnabled {
 				t.Errorf("narrowing the sweep capability also withdrew deposit/withdrawal "+
 					"on %s: deposit=%t withdraw=%t",
@@ -509,8 +449,6 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	}
 }
 
-// seedSweepEnabledERC20 seeds one active ERC-20 with its sweep gate open on the
-// pinned revision — the state the sweep policy door leaves until a restart.
 func seedSweepEnabledERC20(
 	t *testing.T, db *gorm.DB, fixture externalAssetFixture, assetKey string,
 ) {

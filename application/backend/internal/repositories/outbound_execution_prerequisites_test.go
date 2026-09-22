@@ -32,19 +32,6 @@ type outboundSettlementScenario struct {
 	feeRawAtomic         string
 }
 
-// TestOneChainTransactionCarriesBothProjectRoles was the migration-11 round trip.
-//
-// Its first half seeded a pre-v11 transaction, upgraded, and checked the migration
-// had backfilled a role row. That backfill has no referent on a fresh install. The
-// property underneath it is live and is asserted here instead: a project's view of
-// one chain transaction can hold BOTH a deposit and a withdrawal role at once, and
-// the older single-source compatibility row keeps its original source.
-//
-// The setup no longer crosses a version boundary because it does not need to: the
-// compatibility row and the role row mirror each other through
-// project_chain_transactions_role_mirror and
-// project_chain_transaction_roles_compatibility_mirror, so inserting one produces
-// the other exactly as the backfill did.
 func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 

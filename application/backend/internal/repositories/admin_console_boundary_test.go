@@ -16,10 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// requireConsoleRefusal asserts both halves of a refusal: the SQLSTATE and the
-// reason. A test that accepts "some error happened" passes when the statement
-// was rejected for an unrelated reason — a misspelled column, a missing row —
-// and then keeps passing after the guard it was written for is removed.
+// Checks SQLSTATE and message: a bare error also passes on a typo'd column or a missing row.
 func requireConsoleRefusal(t *testing.T, err error, wantState, wantMessage, operation string) {
 	t.Helper()
 	if err == nil {
@@ -41,13 +38,6 @@ func consoleAuditInsert(admin *gorm.DB, id uuid.UUID, actorType, action string) 
 	`, id, actorType, action).Error
 }
 
-// TestAdminConsoleRecordsWhoMadeAChange.
-//
-// The console's mutations used to be anonymous: chain configuration went to the
-// backend under a static service key, and admin_users writes went straight to
-// the table. Migration 107 gives the console exactly enough privilege to name
-// the human — INSERT on an append-only table, inside one action namespace — and
-// this is the positive half of that: the row it is supposed to be able to write.
 func TestAdminConsoleRecordsWhoMadeAChange(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	id := uuid.New()
@@ -78,17 +68,11 @@ func TestAdminConsoleRecordsWhoMadeAChange(t *testing.T) {
 	if stored.Action != "admin_console.admin_users.create" {
 		t.Fatalf("stored action = %q", stored.Action)
 	}
-	// The console never sent occurred_at; the database stamped it.
 	if stored.OccurredAt.IsZero() || stored.Drift > 60 {
 		t.Fatalf("occurred_at = %s (%.0fs from the database clock)", stored.OccurredAt, stored.Drift)
 	}
 }
 
-// TestAdminConsoleCannotStampItsOwnTime.
-//
-// A console container with a skewed clock must not be able to interleave an
-// incident's evidence wrongly, and an operator must not be able to backdate
-// their own action.
 func TestAdminConsoleCannotStampItsOwnTime(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	id := uuid.New()
@@ -119,13 +103,6 @@ func TestAdminConsoleCannotStampItsOwnTime(t *testing.T) {
 	}
 }
 
-// TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace.
-//
-// INSERT on audit_events is the one write migration 107 adds. Without a
-// namespace guard it would also be the ability to fabricate a worker's evidence
-// or another action's — most dangerously a `chain_sync_checkpoint.clear_halt`
-// row, which is what `fiatless clear-halt` writes when a human returns a halted
-// chain to service.
 func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -154,7 +131,6 @@ func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 				"42501", forgery.wantReason, "console forging "+forgery.name)
 		}
 
-		// And an already-written row cannot be edited or erased.
 		requireConsoleRefusal(t,
 			admin.Session(&gorm.Session{NewDB: true}).
 				Exec("UPDATE audit_events SET actor_id = 'somebody-else' WHERE false").Error,
@@ -165,9 +141,7 @@ func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 			"42501", "permission denied", "console deleting audit_events")
 	})
 
-	// The guard constrains the console and nothing else: the runtime role still
-	// writes the CLI's own evidence. Without this the refusals above would also
-	// pass if migration 107 had simply broken every audit writer.
+	// Control: the runtime role still writes audit events, so the refusals above are the guard's.
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Session(&gorm.Session{NewDB: true}).Exec(`
 			INSERT INTO audit_events (
@@ -180,13 +154,6 @@ func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 	})
 }
 
-// TestAdminConsoleCannotResolveAReconciliationCase.
-//
-// Resolving a case is a transition of the outbound money state machine. The
-// console reads those rows and must never write one — the audited resolution is
-// `fiatless resolve-case`, running as the runtime role. Least privilege here is
-// the database's, not the router's: no console role, and no console bug, can
-// reach this table.
 func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -200,7 +167,6 @@ func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 			"UPDATE outbound_reconciliation_cases SET resolution_code = 'x' WHERE false",
 			"INSERT INTO outbound_reconciliation_cases (id) VALUES (gen_random_uuid())",
 			"DELETE FROM outbound_reconciliation_cases WHERE false",
-			// The money the case is about is equally out of reach.
 			"UPDATE withdrawals SET status = 'failed' WHERE false",
 			"UPDATE chain_sync_checkpoints SET halted_at = NULL WHERE false",
 		} {
@@ -210,9 +176,7 @@ func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 		}
 	})
 
-	// The runtime role, which is what `fiatless resolve-case` runs as, does hold
-	// the privilege. Otherwise the refusals above would prove only that the
-	// statements are unreachable for everybody.
+	// Control: the runtime role, which resolve-case runs as, does hold the privilege.
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Session(&gorm.Session{NewDB: true}).
 			Exec("UPDATE outbound_reconciliation_cases SET status = status WHERE false").Error; err != nil {
@@ -221,23 +185,7 @@ func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 	})
 }
 
-// TestAdminUserRolesReferenceARow.
-//
-// `role` was an unconstrained VARCHAR that the application compared against one
-// magic string; every other value -- including a typo of the privileged one --
-// stored successfully and silently meant "no privileges". A CHECK then made the
-// set the database's, at three literals. Migration 19 replaces that CHECK with
-// a foreign key to admin_roles, because a fourth role is now something an
-// administrator creates from the console rather than something a migration
-// adds. The property is unchanged and the enforcement moved: a role name that
-// has no row cannot be stored, and the refusal is 23503 rather than 23514.
-//
-// A FRESHLY MIGRATED DATABASE HOLDS ONE ROLE. Migration 19 seeds
-// `security_admin` alone -- the foreign key cannot go on while the live account
-// names a role with no row -- and `observer` and `operator` are created by the
-// console at boot from admin-app/seedRoles.ts. So this test writes the roles it
-// needs, and asserts that the two seeded-by-the-console names are NOT yet
-// storable, which is the difference between the two seeding paths made visible.
+// Migrations seed only security_admin; observer and operator are created by the console at boot.
 func TestAdminUserRolesReferenceARow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -249,19 +197,15 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 		`, id, "role-set-"+id.String()+"@example.test", role).Error
 	}
 
-	// The one role the migration seeds.
 	if err := insert("security_admin"); err != nil {
 		t.Fatalf("security_admin was refused: %v", err)
 	}
 
-	// A role the console creates at boot is not in the database yet.
 	for _, role := range []string{"observer", "operator"} {
 		requireConsoleRefusal(t, insert(role),
 			"23503", "fk_admin_users_role", "console-seeded role "+role+" before boot")
 	}
 
-	// A role an administrator invents is storable the moment its row exists --
-	// the whole point of the version.
 	if err := db.Exec(`
 		INSERT INTO admin_roles (name, label, permissions)
 		VALUES ('finance', 'Finance', '["withdrawals:list"]'::jsonb)
@@ -273,8 +217,8 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 	}
 
 	for _, role := range []string{
-		"superadmin", // the role this console shipped with
-		"user",       // the other value the old enum offered
+		"superadmin",
+		"user",
 		"SECURITY_ADMIN",
 		"security-admin",
 		"opreator",
@@ -285,7 +229,6 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 			"23503", "fk_admin_users_role", "admin_users role "+role)
 	}
 
-	// And a stored row cannot be moved out of the set either.
 	id := uuid.New()
 	if err := db.Exec(`
 		INSERT INTO admin_users (id, email, password_hash, role)
@@ -297,31 +240,18 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 		db.Exec("UPDATE admin_users SET role = 'superadmin' WHERE id = ?", id).Error,
 		"23503", "fk_admin_users_role", "escalate a stored role")
 
-	// A role with holders cannot be deleted out from under them: ON DELETE
-	// RESTRICT, because an account naming a role that no longer exists holds no
-	// permissions at all and the console would present that as a blank screen.
-	//
-	// 23001 (restrict_violation), NOT the 23503 every other arm here expects:
-	// Postgres distinguishes a RESTRICT that fired from a reference that was
-	// never satisfiable, and a test that accepted either would also pass if the
-	// clause were NO ACTION. The console's own delete hook counts the holders
-	// first and refuses by name, so an operator never reaches this.
+	// 23001, not 23503: only RESTRICT reports restrict_violation, so this also pins RESTRICT over NO ACTION.
 	requireConsoleRefusal(t,
 		db.Exec("DELETE FROM admin_roles WHERE name = 'finance'").Error,
 		"23001", "fk_admin_users_role", "delete a role that accounts hold")
 
-	// The role NAME is still a closed shape, just not a closed set: it reaches
-	// the console as a URL segment and as a JSON key.
 	for _, name := range []string{"Finance", "fin ance", "finance!", "1finance", "f"} {
 		requireConsoleRefusal(t, db.Exec(`
 			INSERT INTO admin_roles (name, label) VALUES (?, 'x')
 		`, name).Error, "23514", "ck_admin_roles_name", "role name "+name)
 	}
 
-	// Permissions are opaque to the schema -- the vocabulary is code -- but the
-	// SHAPE is not, because the resolver reads this column on every request.
-	// `[["ok"]]` is the arm that needed `strict` in the jsonpath: lax mode
-	// unwraps a nested array and sees the inner string.
+	// [["ok"]] needs strict jsonpath: lax mode unwraps the nested array and sees a string.
 	for _, permissions := range []string{
 		`{}`, `["ok", 7]`, `["ok", ""]`, `"ok"`, `7`,
 		`[["ok"]]`, `[["ok"], "fine"]`, `[null]`, `[true]`,
@@ -331,9 +261,6 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 		`, permissions).Error, "23514", "ck_admin_roles_permissions", "permissions "+permissions)
 	}
 
-	// Nothing in a freshly migrated database names a role that does not exist.
-	// The foreign key is what guarantees it, so this asks the catalog whether
-	// the constraint is really there rather than re-deriving what it enforces.
 	var constraints int64
 	if err := db.Raw(`
 		SELECT count(*) FROM pg_constraint
@@ -360,35 +287,13 @@ func TestAdminUserRolesReferenceARow(t *testing.T) {
 	}
 }
 
-// TestConsoleRoleAdministrationSurvivesConcurrentDeletes.
-//
-// The console asks "would this leave anybody able to edit roles?" in
-// admin-app/lockout.ts, at four doors, and refuses with a sentence an operator
-// can act on. That is the message, not the enforcement: AdminForth's built-in
-// "Delete checked" runs every selected record's beforeSave hook CONCURRENTLY
-// (`Promise.all(selectedIds.map(...))` in configValidator.js), and each hook
-// counts the administrators that existed BEFORE any of the deletes. Select both
-// administrators, click once, and both hooks see the other's account standing.
-// No application-level count can close that; the invariant has to be evaluated
-// where the writes serialize.
-//
-// So migration 19 adds a statement-level trigger that counts under one advisory
-// lock. This test is the proof, and it is written the only way that proves it:
-// two real concurrent transactions, the second blocked on the lock until the
-// first commits.
+// AdminForth's bulk delete runs beforeSave hooks concurrently, so only a serialized trigger can hold this.
 func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	// Two accounts that administer roles, and one that does not.
-	//
-	// The third account is what makes this a test of the invariant rather than
-	// of the exemption: with ONLY administrators in the table, deleting them all
-	// empties it, and an empty console is deliberately allowed -- there is
-	// nobody left to lock out and the next boot mints a bootstrap account. The
-	// dangerous shape is an operator who survives with nobody able to grant.
+	// The plain account matters: deleting every account empties the console, which the exemption allows.
 	for _, role := range []struct{ name, permissions string }{
-		// Both keys: the trigger counts an administrator as one who can open the
-		// editor AND save it, matching ROLE_ADMINISTRATION_KEYS in lockout.ts.
+		// Both keys, matching ROLE_ADMINISTRATION_KEYS in lockout.ts.
 		{"grantor", `["admin_roles:edit", "admin_roles:show"]`},
 		{"plain", `["wallets:list"]`},
 	} {
@@ -411,15 +316,11 @@ func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 		}
 	}
 
-	// A single statement that removes them both is refused outright.
 	requireConsoleRefusal(t, db.Exec(
 		"DELETE FROM admin_users WHERE id IN (?, ?)", boss, deputy).Error,
 		"23514", "refusing to leave no account holding",
 		"deleting every administrator in one statement")
 
-	// And so is the concurrent version, which is the one the console can
-	// actually produce. Two transactions, one account each: the second blocks on
-	// the advisory lock until the first commits, then counts what it left.
 	first := db.Session(&gorm.Session{NewDB: true}).Begin()
 	if err := first.Exec("DELETE FROM admin_users WHERE id = ?", boss).Error; err != nil {
 		t.Fatalf("first delete: %v", err)
@@ -438,9 +339,7 @@ func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 		second <- outcome{err}
 	}()
 
-	// The second transaction must be waiting on the lock the first holds, not
-	// racing past it. Without this the test would also pass if the trigger did
-	// not exist and the goroutine simply lost the race.
+	// Must be blocked on the lock: otherwise a lost race would pass without the trigger.
 	waitForLockWaiter(t, db)
 
 	if err := first.Commit().Error; err != nil {
@@ -452,7 +351,6 @@ func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 		"23514", "refusing to leave no account holding",
 		"deleting the last administrator concurrently")
 
-	// The first delete stands; exactly one administrator remains.
 	var administrators int64
 	if err := db.Raw(`
 		SELECT count(*) FROM admin_users u JOIN admin_roles r ON r.name = u.role
@@ -465,15 +363,11 @@ func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 		t.Fatalf("administrators after the pair = %d, want 1", administrators)
 	}
 
-	// Emptying the administering role is the same invariant by another door.
 	requireConsoleRefusal(t, db.Exec(
 		"UPDATE admin_roles SET permissions = '[]'::jsonb WHERE name = 'grantor'").Error,
 		"23514", "refusing to leave no account holding",
 		"emptying the last administering role")
 
-	// The empty-console exemption: with no accounts there is nobody to lock out,
-	// and the console re-mints a bootstrap account. Without this arm the seed
-	// path itself would be refused on a fresh database.
 	if err := db.Exec("DELETE FROM admin_users WHERE id = ?", deputy).Error; err == nil {
 		t.Fatal("deleting the last administrator while it is the last account was allowed by the count, not the exemption")
 	}
@@ -486,8 +380,6 @@ func TestConsoleRoleAdministrationSurvivesConcurrentDeletes(t *testing.T) {
 	}
 }
 
-// waitForLockWaiter blocks until some other backend is waiting on a lock, so a
-// concurrency test observes contention rather than assuming it.
 func waitForLockWaiter(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -507,21 +399,7 @@ func waitForLockWaiter(t *testing.T, db *gorm.DB) {
 	t.Fatal("no backend ever waited on a lock: the second transaction did not contend")
 }
 
-// TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys.
-//
-// The trigger above is the only place this schema knows a permission KEY, and
-// the vocabulary those keys come from is TypeScript. That is a deliberate
-// single coupling -- an invariant enforced in the application is not an
-// invariant at all, as the concurrent bulk delete shows -- but a coupling
-// nobody checks is a coupling that drifts, and the drift is silent: rename the
-// key in lockout.ts and the trigger starts counting holders of a permission
-// that no longer exists, which is nobody, which refuses every change.
-//
-// This lives in Go rather than beside the TypeScript because the admin image
-// copies only api/, custom/, resources/ and the root *.ts files, so a test in
-// that suite cannot read the migrations directory: it passes on a developer's
-// machine and fails the image build. Both files exist in the repository, which
-// is where the Go suite runs.
+// Lives in Go: the admin image lacks the migrations directory, so a TypeScript test would fail the build.
 func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 	migration := filepath.Join(testutil.MigrationsDir(t),
 		"19_console_roles_carry_their_own_permissions.up.sql")
@@ -539,7 +417,6 @@ func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 		t.Fatalf("administration_keys is not a JSON array: %v", err)
 	}
 
-	// admin-app/lockout.ts, from this package's directory.
 	lockout, err := os.ReadFile(filepath.Join("..", "..", "..",
 		"frontend", "admin-app", "lockout.ts"))
 	if err != nil {

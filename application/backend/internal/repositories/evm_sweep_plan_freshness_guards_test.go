@@ -13,11 +13,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// The migration-23 backfill test stood here. It built a plan row in the pre-freshness
-// shape, upgraded, and checked plan_generation and fee_quote_started_at were filled
-// in. That repair is unreachable by construction now: the baseline creates both plan
-// tables complete with both columns, so no pre-freshness row can ever exist.
-
 func TestEVMSweepNativePlanFreshnessConstraintsAndGenerations(t *testing.T) {
 	fixture := newNativePlanFixture(t)
 	valid := newValidNativePlan(fixture)

@@ -14,9 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The sweep writer is the trusted money authority. These checks prove it
-// cannot commit a partial outcome; they do not pretend that SQL can distinguish
-// the production owner from arbitrary coordinated SQL under the same role.
 func TestEVMSweepBroadcastRejectsWriterSplitStates(
 	t *testing.T,
 ) {
@@ -188,9 +185,6 @@ func TestEVMSweepBroadcastOneAttemptPerReconciliationFence(
 			if err := insert(uuid.New(), 2); err != nil {
 				t.Fatalf("insert first reconciliation attempt: %v", err)
 			}
-			// The same claim fence admits exactly one attempt number, so a
-			// second attempt must collide on the unique index rather than be
-			// waved through with a fresh number.
 			if err := insert(uuid.New(), 2); postgresCode(err) != "23505" {
 				t.Fatalf("second same-fence attempt error = %v, want 23505", err)
 			}

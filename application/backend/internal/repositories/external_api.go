@@ -34,12 +34,9 @@ var (
 
 const maxExternalAPIPageSize = 1000
 
-// idempotencyTTL is applied by the database clock: expires_at is stamped as
-// clock_timestamp() + idempotencyTTL and reaped when expires_at <= clock_timestamp().
+// Stamped and reaped with the database clock (clock_timestamp()), never the app clock.
 const idempotencyTTL = 24 * time.Hour
 
-// SQLExternalAPIStore owns the v1 project-scoped read models and durable
-// command transactions, separate from the legacy repository aggregate.
 type SQLExternalAPIStore struct {
 	db                        *gorm.DB
 	enabledNetworkIDs         []uuid.UUID
@@ -47,34 +44,21 @@ type SQLExternalAPIStore struct {
 	runtimeAssetCapabilities  map[runtimeAssetCapabilityKey]RuntimeAssetCapability
 }
 
-// RuntimeAssetCapability is a process-local, immutable admission row for one
-// exact network and asset standard. Persisted chain_asset_states remain
-// necessary, but cannot advertise a workflow that this process did not compose.
+// Process-local: persisted chain_asset_states cannot advertise a workflow this process did not compose.
 type RuntimeAssetCapability struct {
 	NetworkID uuid.UUID
 	Standard  models.AssetStandard
-	// AllowlistRevision is the revision the composing process pinned every one
-	// of this network's decoders to. It makes the capability asset-exact: an
-	// asset admitted after this process started carries a newer revision, and
-	// no worker here can decode or move it until the decoders adopt it.
+	// The decoders' pinned revision; an asset admitted later carries a newer one and stays closed here.
 	AllowlistRevision int64
-	// LiveRevision, when set, is the revision the network's scanner decodes
-	// with right now and overrides AllowlistRevision at every read. A runtime
-	// that adopts admissions in-process supplies it; without it the pinned
-	// value stands and an admission closes the network until a restart.
+	// Overrides AllowlistRevision when set; without it an admission closes the network until restart.
 	LiveRevision      func() int64
 	DepositEnabled    bool
 	WithdrawalEnabled bool
 	SweepEnabled      bool
-	// SweepAssetKeys are the asset keys this process composed a sweep policy
-	// for; required whenever SweepEnabled is true. The revision fence above does
-	// not cover sweeping: the console's sweep policy door opens the gate on an
-	// already admitted asset without moving the revision, and the lane loads the
-	// policy only at its next start.
+	// Required when SweepEnabled: the revision does not fence sweeping; a policy loads only at lane start.
 	SweepAssetKeys []string
 }
 
-// currentRevision is the revision this capability holds for at this instant.
 func (c RuntimeAssetCapability) currentRevision() int64 {
 	if c.LiveRevision != nil {
 		if live := c.LiveRevision(); live > 0 {
@@ -84,8 +68,7 @@ func (c RuntimeAssetCapability) currentRevision() int64 {
 	return c.AllowlistRevision
 }
 
-// sweepsAsset reports whether this capability covers one asset by key. An
-// empty set means no asset, never all of them: a lane with no policy yet.
+// An empty set means no asset, never all of them.
 func (c RuntimeAssetCapability) sweepsAsset(assetKey string) bool {
 	for _, key := range c.SweepAssetKeys {
 		if key == assetKey {
@@ -100,8 +83,6 @@ type runtimeAssetCapabilityKey struct {
 	standard  models.AssetStandard
 }
 
-// NewExternalAPIStore reuses the application's SQLBlockchainRepository
-// connection inside the repositories package, where the private field stays encapsulated.
 func NewExternalAPIStore(blockchains *SQLBlockchainRepository, enabledNetworkIDs []uuid.UUID, depositWalletAddressTypes map[uuid.UUID]string, runtimeAssetCapabilities []RuntimeAssetCapability) (*SQLExternalAPIStore, error) {
 	if blockchains == nil || blockchains.db == nil {
 		return nil, errors.New("external API store requires SQL blockchain repository")
@@ -141,8 +122,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		if _, ok := enabledSet[capability.NetworkID]; !ok {
 			return nil, fmt.Errorf("runtime asset capability references disabled network %s", capability.NetworkID)
 		}
-		// No revision, no money: a zero would compare unequal to every asset's
-		// revision and close the network by accident rather than by decision.
+		// A zero revision matches no asset and would silently close the network.
 		if capability.currentRevision() <= 0 {
 			return nil, fmt.Errorf(
 				"runtime asset capability for network %s standard %s names no pinned "+
@@ -265,14 +245,7 @@ type DepositWalletRecord struct {
 	UpdatedAt                   time.Time
 }
 
-// ExternalProjectBalanceRecord is one PROJECT's exact custody balance for one
-// network asset. A per-wallet split cannot be built: no hold names a deposit
-// wallet, so a wallet-scoped `confirmed` beside a project-scoped `held` is
-// wrong in both directions. Per-wallet reconciliation is /transactions?wallet_id=.
-//
-// ponytail: ExternalWalletBalanceRecord below is an alias kept only because
-// internal/evmoutbound and internal/chainsync/scan name the old type in their
-// reorg assertions and are owned elsewhere. Delete it once they are updated.
+// Project-scoped on purpose: no hold names a deposit wallet, so a per-wallet split would be wrong.
 type ExternalProjectBalanceRecord struct {
 	NetworkID    uuid.UUID
 	ChainAssetID uuid.UUID
@@ -282,7 +255,7 @@ type ExternalProjectBalanceRecord struct {
 	Spendable    bool
 }
 
-// ExternalWalletBalanceRecord is the former name; nothing in it is wallet scoped.
+// Alias kept for an evmoutbound test; nothing in it is wallet scoped.
 type ExternalWalletBalanceRecord = ExternalProjectBalanceRecord
 
 type ExternalFailure struct {
@@ -291,11 +264,7 @@ type ExternalFailure struct {
 	Retryable bool   `json:"retryable"`
 }
 
-// ExternalTransactionAmountRecord is one asset's net movement across the
-// custody this project owns, never a raw chain field or a counterparty's leg.
-// Sign convention: positive credits the project, negative debits it; an
-// internal transfer (a sweep into the project's own treasury) nets to zero,
-// because across the project's custody nothing moved.
+// Net across the project's custody: positive credits, negative debits; an internal sweep nets to zero.
 type ExternalTransactionAmountRecord struct {
 	ChainTransactionID uuid.UUID          `gorm:"column:chain_transaction_id"`
 	ChainAssetID       uuid.UUID          `gorm:"column:chain_asset_id"`
@@ -364,10 +333,7 @@ type WithdrawalRecord struct {
 	Transaction        *ExternalTransactionRecord `gorm:"-"`
 }
 
-// WithdrawalDestinationDescriptor is the immutable codec identity needed to
-// canonicalize a withdrawal before its idempotency hash. Capability is
-// rechecked inside CreateQueuedWithdrawal so a replay canonicalizes after a
-// network is disabled.
+// Capability is rechecked in CreateQueuedWithdrawal, so a replay canonicalizes after a network is disabled.
 type WithdrawalDestinationDescriptor struct {
 	ChainCode     string
 	Network       models.BlockchainNetwork
@@ -378,8 +344,7 @@ type IdempotencyClaim struct {
 	Key         string
 	Operation   string
 	RequestHash [32]byte
-	// ExpiresAt is unread: a caller's clock never decides when a key expires
-	// (see idempotencyTTL). It remains only because tests still set it.
+	// Unread: expiry is stamped by the database clock (see idempotencyTTL).
 	ExpiresAt time.Time
 }
 
@@ -513,10 +478,7 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			networkID: records[i].NetworkID,
 			standard:  records[i].Standard,
 		}]
-		// The commands that act on a capability refuse any asset whose state has
-		// moved past the revision this process decodes with, so the listing must
-		// not advertise one. A missing capability leaves the zero value, whose
-		// revision equals no asset's, so an unknown standard fails closed here.
+		// Never advertise an asset past the decoders' revision; a missing capability fails closed.
 		if records[i].AllowlistRevision != capability.currentRevision() {
 			records[i].DepositEnabled = false
 			records[i].WithdrawEnabled = false
@@ -525,7 +487,6 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 		}
 		records[i].DepositEnabled = records[i].DepositEnabled && capability.DepositEnabled
 		records[i].WithdrawEnabled = records[i].WithdrawEnabled && capability.WithdrawalEnabled
-		// AND the asset, not just the standard. See RuntimeAssetCapability.
 		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled &&
 			capability.sweepsAsset(records[i].AssetKey)
 	}
@@ -600,11 +561,7 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, id uuid.UUID
 	return &records[0], nil
 }
 
-// GetProjectBalances returns a statement-consistent exact projection of the
-// project's custody on one network, never contacting a node. Confirmed is the
-// project account's credits minus debits; every active withdrawal or sweep
-// hold contributes to held, and holds have no expiry. Every asset the project
-// ever requested is listed, so a merchant sees a zero rather than a missing row.
+// Lists every asset the project ever requested, so a merchant sees a zero rather than a missing row.
 func (s *SQLExternalAPIStore) GetProjectBalances(
 	ctx context.Context,
 	networkID uuid.UUID,
@@ -854,16 +811,8 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	return records, nil
 }
 
-// loadTransactionAmounts answers "what did this transaction move for this
-// project", signed: credits positive, debits negative. The chain arms are the
-// ownership union confirmationworker.ownedConfirmedEffectsQuery builds the
-// ledger from, so /transactions and /balances agree; this reports from
-// detection onward and drops fee effects (reported as `fee`). Three arms sum:
-// deposit-wallet custody (chain_effects.amount is a signed delta), the sweep
-// counterparty via the settlement links (the treasury owns no deposit wallet),
-// and the treasury as withdrawal payer via the durable intent. An internal
-// transfer nets to zero, on a UTXO chain to minus the miner fee, as the
-// ledger does. `failed` withdrawals and reverted transactions are excluded.
+// Ownership arms must mirror confirmationworker.ownedConfirmedEffectsQuery,
+// or /transactions and /balances disagree.
 func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	ctx context.Context,
 	records []*ExternalTransactionRecord,
@@ -1331,9 +1280,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		response = newStoredResponse(resourceID, "/api/v1/withdrawals/"+resourceID.String(), body)
-		// `withdrawal.queued` is written by the withdrawals lifecycle outbox
-		// trigger in this same transaction, which also covers every later
-		// transition; emitting it here too would give it a different payload shape.
+		// No event here: the withdrawals outbox trigger emits `withdrawal.queued` in this transaction.
 		return completeClaim(tx, claim.Key, "withdrawal", response)
 	})
 	return response, err
@@ -1484,9 +1431,7 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 		if !capability.DepositEnabled {
 			return nil, fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
 		}
-		// Asset-exact, not standard-exact: an asset admitted since this process
-		// composed carries the superseding revision, and no decoder here can see
-		// it, so the address would be handed out and every payment ignored.
+		// Asset-exact: decoders cannot see an asset admitted since startup; its payments would be ignored.
 		if row.AllowlistRevision != capability.AllowlistRevision {
 			return nil, fmt.Errorf(
 				"%w: deposit asset runtime is pinned to allowlist revision %d, asset is at %d",
@@ -1534,9 +1479,7 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	if !capability.WithdrawalEnabled {
 		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrAssetUnavailable)
 	}
-	// The outbound selectors require a withdrawal's revision to equal the newest
-	// activated one; one created at another revision would sit queued, holding
-	// a reservation, indefinitely.
+	// Outbound selectors need this revision; otherwise the withdrawal sits queued holding a reservation.
 	if asset.AllowlistRevision != capability.AllowlistRevision {
 		return withdrawalAsset{}, fmt.Errorf(
 			"%w: withdrawal asset runtime is pinned to allowlist revision %d, asset is at %d",
@@ -1608,8 +1551,7 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 	return result, nil
 }
 
-// createProcessingClaim leaves every timestamp to the database clock so the
-// row's CHECKs and the reap in loadIdempotency compare like with like.
+// Timestamps come from the database clock, which the row's CHECKs and the reap compare against.
 func createProcessingClaim(tx *gorm.DB, claim IdempotencyClaim) error {
 	return tx.Model(&models.IdempotencyKey{}).Create(map[string]any{
 		"id":                     uuid.New(),

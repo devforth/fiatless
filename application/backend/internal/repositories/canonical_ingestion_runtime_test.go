@@ -176,9 +176,7 @@ func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {
 	if err == nil {
 		t.Fatal("safe head ahead of observed head unexpectedly succeeded")
 	}
-	// Every other clause of this compound CHECK was just satisfied by the update
-	// immediately above (observed_hash, safe_hash, node_heads_observed_at, ...),
-	// so only the safe_position <= observed_position clause can be violated here.
+	// The update above satisfies every other clause, so only safe_position <= observed_position can fail.
 	if got := postgresConstraint(err); got != "ck_chain_sync_checkpoints_heads" {
 		t.Fatalf("safe-ahead-of-observed was refused by %q, want ck_chain_sync_checkpoints_heads: %v", got, err)
 	}

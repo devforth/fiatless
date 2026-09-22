@@ -351,16 +351,6 @@ func TestEVMSweepPlanningStoreRejectsInconsistentCustodyIdentity(t *testing.T) {
 	}
 }
 
-// TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress is the concurrency
-// half of the per-asset lane key.
-//
-// It asserted the opposite until migration 71 — one enrolled, one skipped
-// `address_lane_busy` — and that was the defect, not the contract: a wallet
-// holding both ETH and USDC had one of the two swept per round, decided by
-// whichever planner won the race, and the loser was written off terminally with
-// nothing reported. Two assets at one address may not SIGN concurrently, but
-// that exclusion belongs to the fee hold, which releases; an item that never
-// left 'queued' did not.
 func TestEVMSweepPlanningStoreEnrolsNativeAndTokenAtOneAddress(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -791,13 +781,6 @@ func newPlannerDepositWallet(
 	return deposit
 }
 
-// The planner enrolled every eligible wallet on every session, and the lane
-// reopens a session per asset every minute: on Nile (2026-09-14/15) one wallet
-// produced 746 skipped items in two days, and at the hoped-for scale that is
-// the wallet count in rows per minute, per asset. A wallet whose newest item
-// for the asset was a balance skip has nothing new to decide until the ledger
-// carries a newer effect for it; every other outcome (a busy address lane, a
-// failure, a settlement, never planned) is enrolled as before.
 func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -849,7 +832,6 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		return set
 	}
 
-	// Session one plans all four; the observation's verdicts follow.
 	first := plan("first")
 	if got := enrolled(first); len(got) != 4 {
 		t.Fatalf("first session enrolled %d wallets, want 4", len(got))
@@ -862,7 +844,6 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		t.Fatal(err)
 	}
 
-	// The ledger moves for one of them, and a new wallet arrives.
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.Where("blockchain_id = ? AND stream = ?", fixture.BlockchainID, "live:evm:canonical:v1").
 		Take(&checkpoint).Error; err != nil || checkpoint.LastBlockID == nil {
@@ -877,8 +858,6 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 	seedNativeObservationEffect(t, db, fixture, swept, block, policyID, "2")
 	fresh := newSweepDepositWallet(t, db, fixture)
 
-	// Session two: the two wallets whose ledger moved, the busy one (its skip
-	// was not about its balance) and the fresh one. Not the quiet one.
 	second := plan("second")
 	got := enrolled(second)
 	if got[quiet.ID] || !got[funded.ID] || !got[busy.ID] || !got[fresh.ID] || !got[swept.ID] || len(got) != 4 {
@@ -886,9 +865,6 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 			"want everyone but the quiet wallet", got[quiet.ID], got[funded.ID], got[busy.ID],
 			got[fresh.ID], got[swept.ID], len(got))
 	}
-	// The swept wallet's session-two item ends in a verdict that is not about
-	// its balance (a cancellation stands in for any of settled, failed,
-	// cancelled), so it is planned again without any newer effect.
 	verdict(second, swept, "cancelled", "")
 	verdict(second, funded, "skipped", "zero_balance")
 	verdict(second, busy, "skipped", "zero_balance")
@@ -897,7 +873,6 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		t.Fatal(err)
 	}
 
-	// Session three: only the swept wallet has anything to decide.
 	third := plan("third")
 	if got := enrolled(third); len(got) != 1 || !got[swept.ID] {
 		t.Fatalf("third session enrolled %d wallets (swept=%v), want only the swept one", len(got), got[swept.ID])
@@ -907,10 +882,7 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		t.Fatal(err)
 	}
 
-	// A balance skip suppresses only for a quiet period: the zero can be the
-	// node's, and a node has answered wrong before. With the period shrunk to
-	// a millisecond every skip has aged out, and all five are planned again.
-	// (The item's created_at cannot be backdated: its identity is immutable.)
+	// created_at is immutable, so shrink the quiet period instead of backdating the items.
 	store, _ = evmsweep.NewStore(db, sweepPolicySet(t, fixture),
 		evmsweep.WithBalanceSkipQuietPeriod(time.Millisecond))
 	time.Sleep(5 * time.Millisecond)

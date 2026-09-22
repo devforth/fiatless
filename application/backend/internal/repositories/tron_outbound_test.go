@@ -33,8 +33,7 @@ type tronOutboundFixture struct {
 	accountID    uuid.UUID
 }
 
-// tronTestSigner is a real secp256k1 key: the builder verifies that the
-// signature recovers to the expected sender, so a stub would not exercise it.
+// A real key: the builder checks the signature recovers to the sender, which a stub would skip.
 type tronTestSigner struct {
 	key     *ecdsa.PrivateKey
 	address string
@@ -71,8 +70,6 @@ func tronTestAddress(t *testing.T, seed byte) string {
 	return parsed.String()
 }
 
-// seedTronOutboundFixture builds a canonical Tron network with a queued native
-// withdrawal, a funded project account and an activated signer binding.
 func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -103,8 +100,6 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 		t.Fatalf("seed blockchain: %v", err)
 	}
 
-	// The canonical configuration this lane requires: a Tron runtime identity,
-	// an activated allowlist revision and its native asset.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0xcd8690dc",
 		NativeDecimals: decimals, RequiredConfirmations: 20,
@@ -145,8 +140,6 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 		t.Fatalf("seed withdrawal: %v", err)
 	}
 
-	// A healthy canonical checkpoint: the spend gate refuses a reservation
-	// without one, which is exactly what task 19 established for Tron.
 	seedTronCheckpoint(t, db, blockchainID)
 
 	store, err := tronoutbound.NewStore(db)
@@ -247,9 +240,6 @@ func (f tronOutboundFixture) scalar(t *testing.T, query string, args ...any) int
 	return count
 }
 
-// TestTronPreparePersistsExactlyOneSignedTransaction proves the whole signing
-// step is one atomic fact: both holds, the signed bytes, the Tron replay
-// parameters and a started attempt, or none of them.
 func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -259,8 +249,6 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare signed Tron transaction: %v", err)
 	}
-	// Bare lowercase hex: Tron's own spelling, decided by pkg/chainhash and
-	// matched by the CHECK migration 18 installs.
 	if !chainhash.ValidTransaction(chainhash.Tron, prepared.TxHash) {
 		t.Fatalf("transaction hash = %q, not a canonical Tron hash", prepared.TxHash)
 	}
@@ -296,9 +284,7 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 	}
 }
 
-// TestTronRefusesASecondLiveSigning is the single-send guarantee. Tron has no
-// nonce, so nothing on chain would stop two separately signed transactions from
-// both being included. The database is what stops the second one existing.
+// Tron has no nonce: nothing on chain stops two signed transactions from both landing.
 func TestTronRefusesASecondLiveSigning(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -308,10 +294,6 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 
-	// A second signed transaction for the same withdrawal must be refused while
-	// the first can still be included. This inserts it the way a second worker
-	// generation would, so the refusal comes from the database rather than from
-	// any application-side sequencing.
 	secondIntent := uuid.New()
 	if err := fixture.db.Exec(`
 		INSERT INTO signed_transaction_intents (
@@ -355,10 +337,6 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 	}
 }
 
-// TestTronExpiredTransactionBecomesAProvenNonSend is Tron's distinctive
-// capability. An ambiguous send is unknown, not failed — but once the signed
-// expiration passes with no transaction on chain, it is proven never to have
-// happened, so the holds release and the withdrawal can be signed again.
 func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -368,7 +346,6 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatalf("prepare signed Tron transaction: %v", err)
 	}
 
-	// The node never answers: the outcome is unknown.
 	outcome, err := fixture.store.Broadcast(context.Background(), prepared,
 		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
 			return "", "", errors.New("connection reset")
@@ -380,16 +357,12 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatalf("outcome = %s, want ambiguous", outcome)
 	}
 
-	// While the window is open, nothing may be concluded.
 	if _, err := fixture.store.ResolveExpiredTransaction(
 		context.Background(), execution.Lease, time.Second,
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("resolving inside the window = %v, want ErrStillLive", err)
 	}
 
-	// Close the window. The expiration is inside immutable signed evidence, so
-	// this moves the clock rather than the record: the transaction genuinely
-	// cannot be included any more.
 	if err := fixture.db.Exec(`
 		UPDATE tron_transaction_intents
 		   SET expiration = expiration
@@ -400,8 +373,6 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	}
 	expireTronTransaction(t, fixture)
 
-	// Zero delay: the proof is complete, so nothing is gained by waiting before
-	// re-signing. A positive delay simply defers the next claim.
 	dead, err := fixture.store.ResolveExpiredTransaction(
 		context.Background(), execution.Lease, 0)
 	if err != nil {
@@ -411,7 +382,6 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatalf("resolved hash = %s, want %s", dead.TxHash, prepared.TxHash)
 	}
 
-	// The money must be released, because it provably never left.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'released'
@@ -426,7 +396,6 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatal("expired withdrawal was not requeued for a fresh signing")
 	}
 
-	// And a fresh signing is now allowed, because the old transaction is dead.
 	retried := fixture.claim(t)
 	if _, err := fixture.store.PrepareSignedTransaction(
 		context.Background(), retried.Lease, fixture.signer,
@@ -440,9 +409,7 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	}
 }
 
-// TestTronExpiredButLandedTransactionIsNotResolved is the other half of the
-// proof. Expiry alone means nothing: a transaction can be included right up to
-// its expiration. If it reached the chain, the holds must stay put.
+// Expiry alone proves nothing: a transaction can land right up to its expiration.
 func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -459,7 +426,6 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 	}
 	expireTronTransaction(t, fixture)
 
-	// The scanner then finds it on chain after all.
 	seedTronLandedTransaction(t, fixture, prepared.TxHash)
 
 	if _, err := fixture.store.ResolveExpiredTransaction(
@@ -475,8 +441,6 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 	}
 }
 
-// TestTronAcceptedSendLeavesSigning proves an accepted broadcast closes the
-// signing window immediately, so no second signing can be claimed for it.
 func TestTronAcceptedSendLeavesSigning(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -510,12 +474,9 @@ func TestTronAcceptedSendLeavesSigning(t *testing.T) {
 	}
 }
 
-// TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime proves a withdrawal is
-// never signed on a network the ledger is not scanning.
 func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
-	// A runtime identity is immutable evidence, so this asks for a network that
-	// never had one rather than removing the fixture's.
+	// Runtime identities are immutable, so ask for a network that never had one.
 	unscanned := uuid.New()
 	if _, err := fixture.store.Claim(
 		context.Background(), "tron-worker",
@@ -523,8 +484,6 @@ func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 	); !errors.Is(err, tronoutbound.ErrNoWork) {
 		t.Fatalf("claimed a withdrawal on an unscanned network: %v", err)
 	}
-	// The same worker does find the properly provisioned one, so the refusal
-	// above is about the runtime and not about the query being broken.
 	if _, err := fixture.store.Claim(
 		context.Background(), "tron-worker",
 		[]uuid.UUID{fixture.blockchainID}, time.Minute,
@@ -533,14 +492,7 @@ func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 	}
 }
 
-// expireTronTransaction moves the signed expiration behind the chain clock,
-// which is the only clock the guards consult: since migration 31 the proof
-// reads the newest canonical block's block_time, so the checkpoint's block is
-// stamped with the database clock after the expiration is aged behind it. The
-// intent row is immutable by trigger (proved above), so the column is aged with
-// the table's user triggers off. The signed bytes still carry the original
-// expiration; every guard reads the column, and the previous version of this
-// helper waited up to 90 s of real time for the same state.
+// The proof reads the newest canonical block_time, so age the expiration behind it with triggers off.
 func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 	t.Helper()
 	testutil.WithTriggersDisabled(t, fixture.db, "tron_transaction_intents", func(tx *gorm.DB) {
@@ -599,11 +551,7 @@ func tronConfirmationPolicyID(t *testing.T, fixture tronOutboundFixture) uuid.UU
 	return row.ID
 }
 
-// TestTronRecoveryWaitsForTheProof is the safety property of the recovery loop.
-// It runs on a timer with no idea which withdrawals are stuck, so its candidate
-// filter is the only thing standing between a scheduled sweep and a worker that
-// is mid-send. Nothing may be resolved while a send is in flight or while the
-// transaction can still be included.
+// Recovery runs on a timer without the lease, so its filter alone keeps it off a send in flight.
 func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -614,8 +562,6 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	}
 	networks := []uuid.UUID{fixture.blockchainID}
 
-	// A started attempt is a send in flight. The bytes may still be travelling,
-	// so the holds must stay exactly where they are.
 	if _, err := fixture.store.RecoverNext(
 		context.Background(), "recovery", networks, 0,
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
@@ -629,8 +575,6 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 		t.Fatalf("record ambiguous broadcast: %v", err)
 	}
 
-	// The attempt has finished with an unknown outcome, but the transaction can
-	// still be included, so there is still nothing to conclude.
 	if _, err := fixture.store.RecoverNext(
 		context.Background(), "recovery", networks, 0,
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
@@ -639,8 +583,6 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 
 	expireTronTransaction(t, fixture)
 
-	// Recovery does not hold the lease, and does not need to: the proof is what
-	// authorises the release.
 	dead, err := fixture.store.RecoverNext(
 		context.Background(), "recovery", networks, 0)
 	if err != nil {
@@ -664,8 +606,6 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 		t.Fatal("recovered withdrawal was not requeued")
 	}
 
-	// Nothing is left to recover, so a second pass must find no work rather
-	// than release the same money twice.
 	if _, err := fixture.store.RecoverNext(
 		context.Background(), "recovery", networks, 0,
 	); !errors.Is(err, tronoutbound.ErrStillLive) {
@@ -673,9 +613,6 @@ func TestTronRecoveryWaitsForTheProof(t *testing.T) {
 	}
 }
 
-// TestTronRecoveryIgnoresOtherNetworks proves the loop only resolves what its
-// own deployment scans. A withdrawal on a network this replica does not serve
-// must be left for the replica that does.
 func TestTronRecoveryIgnoresOtherNetworks(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -705,14 +642,7 @@ func TestTronRecoveryIgnoresOtherNetworks(t *testing.T) {
 	}
 }
 
-// observeTronInclusion ingests the confirmed transaction the signed intent named,
-// with the fee event Tron actually emits.
-//
-// The fee EFFECT matters: unlike Bitcoin, Tron attributes its fee to the payer,
-// and the settlement validator requires that exact effect. Bitcoin has no such
-// effect and cannot — on a UTXO chain the miner takes inputs minus outputs and no
-// address pays it — which is why migration 45 branches on the family rather than
-// on the chain.
+// Includes the payer's fee effect, which Tron emits and the settlement validator requires.
 func (f tronOutboundFixture) observeTronInclusion(
 	t *testing.T, txHash string, feeSun int64,
 ) uuid.UUID {
@@ -726,9 +656,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
 
-	// The snapshot must match the EFFECTIVE policy, not a convenient constant: a
-	// trigger compares them and refuses a transaction whose recorded requirement
-	// differs from the policy version it names.
+	// Read the effective policy: a trigger refuses a requirement that differs from the version it names.
 	var policyID uuid.UUID
 	var required, version int
 	if err := f.db.Raw(`
@@ -776,14 +704,6 @@ func (f tronOutboundFixture) observeTronInclusion(
 	return txID
 }
 
-// TestTronWithdrawalSettles is the half of the Tron lane that never existed.
-//
-// Before this, the lane broadcast and stopped: the principal and network-fee holds
-// stayed active forever, and an active hold is subtracted from the project's
-// spendable balance — so every completed withdrawal permanently reduced what the
-// project could spend by the amount it had already sent. It could not have worked
-// either, because the settlement validator refused a network-fee posting on any
-// chain that was not EVM until migration 45.
 func TestTronWithdrawalSettles(t *testing.T) {
 	fixture := seedTronOutboundFixture(t)
 	execution := fixture.claim(t)
@@ -799,14 +719,7 @@ func TestTronWithdrawalSettles(t *testing.T) {
 		t.Fatalf("broadcast: %v", err)
 	}
 
-	// The scanner observes it, and the fee it actually cost is well below the
-	// ceiling that was held.
-	//
-	// This number MUST differ from signingRequest's MaximumFeeSun (1_100_000).
-	// The first version of this test used that exact value, so posting the held
-	// ceiling instead of the charged fee produced an identical amount and the
-	// assertion below could not tell the two apart — it passed against
-	// deliberately broken code.
+	// Must differ from MaximumFeeSun (1_100_000), or posting the ceiling would pass as posting the fee.
 	const actualFeeSun = int64(420_000)
 	fixture.observeTronInclusion(t, prepared.TxHash, actualFeeSun)
 
@@ -834,9 +747,6 @@ func TestTronWithdrawalSettles(t *testing.T) {
 	`, fixture.withdrawalID); got != 2 {
 		t.Fatalf("settlement postings = %d, want principal and network fee", got)
 	}
-	// THE FEE IS POSTED AT WHAT IT COST, not at the ceiling that was held. Tron
-	// charges for the bandwidth and energy actually consumed, so the difference
-	// belongs to the project — it was never spent.
 	var postedFee decimal.Decimal
 	if err := fixture.db.Raw(`
 		SELECT amount FROM project_asset_postings

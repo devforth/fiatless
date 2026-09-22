@@ -80,13 +80,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	activateExistingWalletWithoutHistory(t, fixture)
 	addExistingWalletERC20Asset(t, fixture)
 
-	// Enrolling an active pre-cutover wallet materializes real canonical
-	// (protocol 1) history jobs through the production enqueuer: one per
-	// requested EVM stream, each with a frozen boundary and an immutable asset
-	// snapshot. Exercising the durable-job foundation against genuine V1 rows is
-	// stronger than hand-crafting the pre-v1 migration-4 prototype shape
-	// (4_durable_job_foundation at legacy-migration-baseline-v0), which
-	// migration 8 deliberately forbids for every newly inserted row.
 	if _, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
 	); err != nil {
@@ -108,9 +101,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	}
 	early, late := jobs[1], jobs[0] // evm_txlist scheduled first, evm_tokentx next
 
-	// Every newly inserted history job must be canonical protocol 1. A legacy
-	// protocol-0 insert (the unshipped pre-v1 migration-4 prototype shape) is
-	// rejected outright by the deposit-identity trigger.
 	if err := fixture.db.Exec(`
 		INSERT INTO history_backfill_jobs (
 			id, wallet_id, blockchain_id, provider, stream,
@@ -122,8 +112,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("protocol-0 insert error = %v, want canonical protocol 1 rejection", err)
 	}
 
-	// Only worker-mutable scheduling fields change on a live job; a nested
-	// provider continuation must survive as the exact same JSONB value.
 	now := time.Now().UTC()
 	cursor := datatypes.JSON([]byte(`{"continuation":{"provider":"opaque","parts":["A",17,{"marker":null}]}}`))
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("id = ?", early.ID).
@@ -151,8 +139,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatal("nested provider cursor did not round-trip as the same JSONB value")
 	}
 
-	// FOR UPDATE SKIP LOCKED leases the earliest-ready canonical job; a
-	// concurrent worker skips the locked row and takes the next one.
 	const selectReady = `
 		SELECT id
 		FROM history_backfill_jobs
@@ -195,7 +181,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("rollback first leasing transaction: %v", err)
 	}
 
-	// A future-scheduled job is never selected as ready.
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("id = ?", late.ID).
 		Update("next_attempt_at", now.Add(time.Hour)).Error; err != nil {
 		t.Fatalf("defer late job: %v", err)
@@ -210,7 +195,6 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("ready canonical jobs = %d, want only the past-due job", readyCount)
 	}
 
-	// The canonical ready index is selection-shaped and partial to protocol 1.
 	var indexDefinition string
 	if err := fixture.db.Raw(`
 		SELECT indexdef
@@ -225,14 +209,12 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 		t.Fatalf("history ready index is not canonical selection-shaped: %s", indexDefinition)
 	}
 
-	// The frozen upper boundary captured at enrollment is immutable.
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("id = ?", early.ID).
 		Update("frozen_upper_boundary", datatypes.JSON([]byte(`{"position":999,"block_hash":"rewrite"}`))).Error; err == nil ||
 		!strings.Contains(err.Error(), "frozen") {
 		t.Fatalf("boundary mutation error = %v, want frozen trigger error", err)
 	}
 
-	// A completed job is terminal: its cursor can no longer be rewritten.
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("id = ?", early.ID).Updates(map[string]any{
 		"status":       models.HistoryBackfillJobStatusCompleted,
 		"completed_at": time.Now().UTC(),

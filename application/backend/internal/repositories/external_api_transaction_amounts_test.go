@@ -14,20 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// TestExternalAPITransactionAmountsSignCreditsAndDebits.
-//
-// A merchant reconciles from the transaction resource. It used to join
-// `deposit_wallets` alone, which sees deposit custody only — but an ordinary
-// withdrawal spends the TREASURY, a signer address that is never a deposit
-// wallet. Every ordinary withdrawal therefore reported an empty amount list:
-// the transaction that moved the merchant's money said nothing moved.
-//
-// The contract this pins: `amounts` is what the transaction moved for this
-// project, signed. A deposit credits and reads positive, a withdrawal debits
-// and reads negative, and a payout from the project's own treasury into its own
-// deposit wallet nets to exactly zero because across the project's custody
-// nothing moved. The three cases are asserted together because a fixture with
-// only one of them cannot tell a correct sign from a coincidence.
+// All three cases at once: one alone cannot tell a correct sign from a coincidence.
 func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -37,20 +24,15 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	walletID := seedActiveDepositWallet(
 		t, db, fixture.BlockchainID, "0x1111111111111111111111111111111111111111")
 
-	// 1. A deposit into the project's own wallet: a credit.
 	depositTx := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xdeposit")
 	seedAmountsEffect(t, db, fixture.BlockchainID, depositTx, walletID,
 		fixture.TokenAssetID, "deposit", "100.5")
 	seedTransactionRole(t, db, fixture.BlockchainID, depositTx, "deposit")
 
-	// 2. An ordinary treasury withdrawal: a debit, with no deposit-wallet
-	//    effect anywhere on the transaction.
 	withdrawalTx := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xwithdrawal")
 	seedTransactionRole(t, db, fixture.BlockchainID, withdrawalTx, "withdrawal")
 	seedConfirmedWithdrawal(t, db, fixture, fixture.TokenAssetID, "25.25", withdrawalTx, "0xwithdrawal")
 
-	// 3. A payout from the project's treasury into the project's own deposit
-	//    wallet: a debit and a credit of the same size on one transaction.
 	selfTx := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xself")
 	seedTransactionRole(t, db, fixture.BlockchainID, selfTx, "withdrawal")
 	seedConfirmedWithdrawal(t, db, fixture, fixture.TokenAssetID, "7", selfTx, "0xself")
@@ -85,8 +67,6 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 		})
 	}
 
-	// The list projection must agree with the detail projection; they share the
-	// loader, and a merchant paging the ledger must not see a different number.
 	records, err := store.ListTransactions(t.Context(),
 		repositories.TransactionListQuery{Limit: 10})
 	if err != nil {
@@ -104,11 +84,6 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	}
 }
 
-// TestExternalAPIRevertedWithdrawalMovesNothing pins the other half of the
-// rule: the deposit arm already drops orphaned events because a reorg unmakes
-// the movement, and the treasury arm must drop a reverted transaction for the
-// same reason. Without it a merchant would keep reconciling against a payment
-// the chain no longer contains.
 func TestExternalAPIRevertedWithdrawalMovesNothing(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -214,10 +189,6 @@ func seedAmountsEffect(
 		key, amount, models.ChainEffectKindBalanceDelta)
 }
 
-// seedAmountsEffectOfKind is the same seeding at a caller-chosen effect kind. A
-// deposit wallet that pays gas carries a 'fee' effect attributed to it exactly
-// like a transfer, and a helper that could only write balance_delta cannot show
-// what the projection does with it.
 func seedAmountsEffectOfKind(
 	t *testing.T,
 	db *gorm.DB,
@@ -280,8 +251,6 @@ func seedConfirmedWithdrawal(
 ) uuid.UUID {
 	t.Helper()
 	withdrawal := createOutboundWithdrawal(t, db, fixture, assetID, amount)
-	// The durable state machine refuses queued -> confirmed, so the fixture
-	// walks the same transitions production does.
 	claimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-fixture")
 	now := time.Now().UTC()
 	if err := db.Exec(`

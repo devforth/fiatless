@@ -128,9 +128,7 @@ func (network canonicalWriterNetwork) seedWallet(
 ) canonicalWriterWallet {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	// A network has exactly one custody root; wallets differ by index beneath
-	// it. Creating one per wallet would model a rotated seed, which the schema
-	// forbids and which is not what a second deposit address is.
+	// One custody root per network: a root per wallet would model a rotated seed, which the schema forbids.
 	var root struct {
 		MetaID uuid.UUID `gorm:"column:id"`
 		Next   int       `gorm:"column:next_index"`
@@ -249,8 +247,6 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 	to := "0x" + strings.Repeat("Aa", 20)
 	fromWallet := primary.seedWallet(t, from, true)
 	toWallet := primary.seedWallet(t, to, true)
-	// The same normalized address is controlled on another network. It must
-	// never be selected for the primary network's effect.
 	secondary.seedWallet(t, strings.ToUpper(to), true)
 	inactive := primary.seedWallet(t, "0x"+strings.Repeat("cc", 20), false)
 
@@ -269,8 +265,7 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 	}
 
 	replay := primary.transferBatch(t, "12", 7, from, to, "123456789012345678901234567890123456789")
-	// JSON key order and observation time are provenance details, not content
-	// differences; replay must converge on the same canonical rows.
+	// Key order and observation meta are provenance, not content: the replay must converge.
 	replay.Transactions[0].Metadata = []byte(`{"nonce":7,"type":"legacy"}`)
 	replay.ObservationMeta = []byte(`{"attempt":2,"rpc":"eth_getBlockByNumber"}`)
 	replayResult, err := writer.Write(context.Background(), replay)

@@ -137,17 +137,7 @@ func TestEVMSweepNativePlanEnforcesIdentityAndImmutability(t *testing.T) {
 	duplicate := plan
 	duplicate.ID = uuid.New()
 	err := fixture.db.Omit(clause.Associations).Create(&duplicate).Error
-	// This duplicate shares its item AND its observation, so it violates BOTH fences
-	// — uq_evm_sweep_native_plans_observation and uq_evm_sweep_native_plans_generation.
-	// Which one PostgreSQL reports follows the order the constraints were declared,
-	// and the baseline emits them alphabetically rather than in the order the pre-v1
-	// migrations happened to add them. Pinning one name here was therefore asserting
-	// declaration order, not a money property.
-	//
-	// The property that matters is that a second plan for the same item cannot exist.
-	// Each fence is pinned INDIVIDUALLY, by a duplicate that violates only it, in
-	// TestEVMSweepNativePlanFreshnessConstraintsAndGenerations — so nothing is lost by
-	// accepting either one here.
+	// Violates both unique fences; Postgres reports whichever was declared first, so accept either.
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23505" ||
 		(postgresError.ConstraintName != "uq_evm_sweep_native_plans_observation" &&
@@ -234,9 +224,6 @@ func postgresCode(err error) string {
 	return ""
 }
 
-// postgresConstraint names the violated constraint, or "" when the error is not a
-// PostgreSQL error at all. Reporting "" beats panicking inside a t.Fatalf that is
-// already describing a different failure.
 func postgresConstraint(err error) string {
 	var postgresError *pgconn.PgError
 	if errors.As(err, &postgresError) {

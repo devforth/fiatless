@@ -43,19 +43,7 @@ type activeHoldRow struct {
 	OwnerID               uuid.UUID          `gorm:"column:owner_id"`
 }
 
-// TestEVMSweepReservationReservedSourceMutex pins where the
-// source-address mutex actually lives after migration 71.
-//
-// It used to assert that a reserved item locks its address against every OTHER
-// asset through uq_evm_sweep_items_active_lane, and that was the defect: the
-// index carried no asset, so one asset's round wrote every other asset's item
-// off as a terminal address_lane_busy skip, with no fairness rule and no retry.
-//
-// The exclusion that matters — two legs signing from one account at once — was
-// never that index's. It is validate_new_evm_sweep_fee_reservation's, over
-// active_evm_address_lanes, and it releases the moment the hold does. So the
-// contender is now ENROLLED beside the reserved item while the address stays
-// occupied for signing, and the occupation ends with the hold.
+// The signing mutex lives on active_evm_address_lanes via the fee reservation, not on enrolment.
 func TestEVMSweepReservationReservedSourceMutex(t *testing.T) {
 	fixture := newSweepReservationNativeFixture(t, "1")
 	if err := reserveSweepFee(
@@ -158,10 +146,7 @@ func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		// Three different tables, three different immutability triggers, three
-		// different messages -- a class-only check would not notice a mutation
-		// on the wrong table's guard (or no guard at all, if the assertion
-		// silently accepted any 55000 from anywhere in the transaction).
+		// Keyed by message: each table's trigger raises 55000, so only the text shows which one fired.
 		for operation, want := range map[string]struct {
 			err  error
 			want string
@@ -198,10 +183,6 @@ func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {
 		err := reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongAmount,
 		)
-		// This is the immediate validate_new_evm_sweep_fee_reservation trigger,
-		// not the deferred assert_evm_sweep_reservation_consistency check below --
-		// it finds a plan at this exact (valid) generation but the reservation's
-		// amount does not equal that plan's maximum_fee_atomic.
 		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation amount does not match exact plan maximum",
 			"wrong native maximum fee")
@@ -212,9 +193,6 @@ func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {
 		err = reserveSweepFee(
 			fixture.db, fixture.item.SessionID, fixture.item.ID, wrongGeneration,
 		)
-		// A generation that matches no plan row at all makes the trigger's own
-		// provenance SELECT return NOT FOUND before it ever reaches the amount
-		// comparison -- a different message from the amount-mismatch case above.
 		requireSweepRefusalMessage(t, err,
 			"EVM sweep fee reservation native plan provenance is invalid",
 			"wrong native plan generation")
@@ -771,12 +749,7 @@ func requireSweepRefusalCode(t *testing.T, err error, code, operation string) {
 	}
 }
 
-// requireSweepRefusalMessage is requireSweepRefusalCode's sibling for the sites
-// where the refusal comes from a trigger's RAISE EXCEPTION rather than a named
-// CHECK constraint: assert_evm_sweep_reservation_consistency and its callers
-// have only four distinct messages between them, all SQLSTATE 23514, so the
-// class alone cannot tell which of the four fired -- or tell any of them apart
-// from any other 23514 elsewhere in the schema.
+// For trigger refusals: they share SQLSTATE 23514, so only the message tells them apart.
 func requireSweepRefusalMessage(t *testing.T, err error, message, operation string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), message) {
@@ -832,11 +805,7 @@ func TestEVMSweepReservationRejectsReleaseAfterSessionCancellation(t *testing.T)
 		}
 		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
 	})
-	// terminal_at is one second after session_cancelled_at, so this is
-	// specifically the released-hold-vs-session-evidence clause inside
-	// assert_evm_sweep_reservation_consistency, not the sibling "must release
-	// holds and terminalize items atomically" message a minute earlier in the
-	// same function -- both are SQLSTATE 23514, so the class alone conflates them.
+	// terminal_at is a second after session_cancelled_at, so this clause fires, not its atomicity sibling.
 	requireSweepRefusalMessage(t, err,
 		"EVM sweep fee hold lifecycle conflicts with item/session evidence",
 		"release after session cancellation")

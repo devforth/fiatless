@@ -66,8 +66,7 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 		t.Fatal(err)
 	}
 	batch := network.transferBatch(t, "78", 1, uncontrolled, controlled, "2000000000000000000")
-	// Historical settlement must retain real chain time even for transactions
-	// older than ten years.
+	// Settlement must keep real chain time even for a transaction over ten years old.
 	oldEventTime := time.Date(2015, 8, 7, 0, 0, 0, 0, time.UTC)
 	batch.Transactions[0].Events[0].EventTime = &oldEventTime
 	if _, err := writer.Write(context.Background(), batch); err != nil {

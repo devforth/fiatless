@@ -8,9 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// bitcoinIntent is one signed Bitcoin transaction, inserted the way the outbound
-// worker would: the chain-neutral signed_transaction_intents row first, then the
-// Bitcoin sidecar that binds it to the coins it spends.
 type bitcoinIntent struct {
 	withdrawalID  uuid.UUID
 	reservationID uuid.UUID
@@ -72,8 +69,6 @@ func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error
 		intent.vsize).Error
 }
 
-// bitcoinSigningFixture is a claimed Bitcoin withdrawal holding one reservation
-// over one coin, which is the state signing starts from.
 type bitcoinSigningFixture struct {
 	bitcoinUTXOFixture
 	withdrawalID  uuid.UUID
@@ -112,19 +107,12 @@ func (f bitcoinSigningFixture) intent(seed byte, txByte string) bitcoinIntent {
 	}
 }
 
-// TestABitcoinIntentMustSpendExactlyItsReservation is the binding the whole lane
-// rests on.
-//
-// Spending FEWER coins than were reserved leaves the rest held by a reservation
-// whose totals describe a transaction nobody built. Spending MORE spends money
-// this system never held. Neither would raise an error anywhere else — the
-// transaction would simply be signed and sent.
+// Nothing else would catch a mismatch: the transaction would simply be signed and sent.
 func TestABitcoinIntentMustSpendExactlyItsReservation(t *testing.T) {
 	for name, mutate := range map[string]func(*bitcoinIntent){
 		"fewer inputs than reserved": func(i *bitcoinIntent) { i.inputCount = 2 },
 		"a different total": func(i *bitcoinIntent) {
-			// Still internally balanced, so only the reservation comparison
-			// can catch it.
+			// Still internally balanced, so only the reservation comparison can catch it.
 			i.inputTotalSat, i.changeSat = 800_000, 290_000
 		},
 	} {
@@ -143,9 +131,7 @@ func TestABitcoinIntentMustSpendExactlyItsReservation(t *testing.T) {
 	}
 }
 
-// TestTheBitcoinValueIdentityIsEnforced. On a UTXO chain the fee is not a field,
-// it is inputs minus outputs — and that difference is exactly what a miner takes.
-// If these numbers could disagree the surplus would be paid out with no record.
+// On a UTXO chain the fee is inputs minus outputs: any unrecorded surplus goes to the miner.
 func TestTheBitcoinValueIdentityIsEnforced(t *testing.T) {
 	f := seedBitcoinSigningFixture(t)
 	intent := f.intent(1, "b1")
@@ -159,13 +145,7 @@ func TestTheBitcoinValueIdentityIsEnforced(t *testing.T) {
 	}
 }
 
-// TestReSigningTheSameCoinsIsAllowed is where Bitcoin differs from Tron.
-//
-// Tron must refuse a second signing outright, because nothing on chain stops two
-// of its transactions from both landing. Bitcoin's outpoint IS the exclusion: two
-// transactions spending the same coins are mutually exclusive, one confirms and
-// the other is invalid forever. So re-signing the same reservation — a fee bump,
-// a retry after a lost broadcast — is safe and must not be blocked.
+// Safe on Bitcoin: two transactions over the same outpoints exclude each other on chain.
 func TestReSigningTheSameCoinsIsAllowed(t *testing.T) {
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
@@ -183,12 +163,7 @@ func TestReSigningTheSameCoinsIsAllowed(t *testing.T) {
 	}
 }
 
-// TestSigningDifferentCoinsForOneWithdrawalIsRefused.
-//
-// Reached the only way it can be: the first reservation is consumed — the money
-// moved — and a second set of coins is then reserved and signed. That second
-// transaction is a second payment for one obligation, and unlike the fee-bump
-// case above the chain cannot stop it, because the two spend disjoint outpoints.
+// Disjoint outpoints: unlike a fee bump, the chain cannot stop both from paying.
 func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
@@ -214,14 +189,7 @@ func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 	}
 }
 
-// TestSignedCoinsCannotBeReleased is migration 42's distinctive guard, and it has
-// no counterpart on EVM or Tron.
-//
-// A signed Bitcoin transaction has no expiration: its bytes stay valid for as
-// long as its inputs are unspent. Handing those coins back to the selectable set
-// would let a second withdrawal spend them while the first transaction is still
-// broadcastable by anyone holding it. Consuming stays available — that is the
-// path that requires the coins to be observed spent first.
+// Signed bytes never expire, so released coins could be spent twice; only consuming may end it.
 func TestSignedCoinsCannotBeReleased(t *testing.T) {
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
@@ -249,7 +217,6 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 		t.Fatalf("refused for the wrong reason: %v", err)
 	}
 
-	// The coins are still held, so nothing else can select them.
 	if got := f.scalarCount(t, `
 		SELECT count(*) FROM bitcoin_utxos
 		 WHERE reserved_by_reservation_id = ? AND status = 'reserved'
@@ -257,14 +224,9 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 		t.Fatalf("held coins = %d, want the reservation intact", got)
 	}
 
-	// Consuming remains available: that is the safe recovery, and it requires the
-	// spend to have been observed.
 	f.consumeReservation(t, f.reservationID, "0x"+strings.Repeat("b1", 32))
 }
 
-// TestABitcoinIntentIsImmutable. The signed parameters ARE the transaction;
-// editing one would describe a different transaction than the bytes that were
-// signed and possibly sent.
 func TestABitcoinIntentIsImmutable(t *testing.T) {
 	f := seedBitcoinSigningFixture(t)
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
@@ -283,10 +245,7 @@ func TestABitcoinIntentIsImmutable(t *testing.T) {
 	}
 }
 
-// consumeReservation performs the safe termination: the coins are observed spent
-// and the reservation closes. The two writes are one transaction because the
-// release-check trigger is deferred and the coins must be gone before the
-// reservation is terminal.
+// One transaction: the deferred release check needs the coins spent before the reservation is terminal.
 func (f bitcoinUTXOFixture) consumeReservation(
 	t *testing.T, reservationID uuid.UUID, spendingTxID string,
 ) {

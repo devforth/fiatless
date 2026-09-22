@@ -16,8 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// sweepReorgNow reads the database clock, so every timestamp this test writes
-// is comparable with the ones the guards compare against.
+// The database clock, since the guards compare these timestamps against it.
 func sweepReorgNow(t *testing.T, db *gorm.DB) time.Time {
 	t.Helper()
 	var now time.Time
@@ -42,9 +41,6 @@ type sweepReorgFixture struct {
 	checkpointID  uuid.UUID
 }
 
-// settleSweepForReorg drives a sweep all the way to settled through the real
-// settlement and confirmation runtimes, so the reorg tests start from state the
-// production path actually produces rather than a hand-written row.
 func settleSweepForReorg(t *testing.T) sweepReorgFixture {
 	t.Helper()
 	fixture, prepared := seedBroadcastSweep(t)
@@ -60,8 +56,7 @@ func settleSweepForReorg(t *testing.T) sweepReorgFixture {
 	)
 	confirmSweepThroughRuntime(t, fixture.db, fixture.asset.BlockchainID)
 
-	// Settlement only completes once the canonical fee posting exists, which is
-	// why it runs a second time after confirmation.
+	// Settlement completes only once the fee posting exists, hence this second run after confirmation.
 	settled, err := settleSweepOnce(t, fixture)
 	if err != nil {
 		t.Fatalf("settle canonical sweep transfer: %v", err)
@@ -75,8 +70,7 @@ func settleSweepForReorg(t *testing.T) sweepReorgFixture {
 		fixture.asset.BlockchainID, prepared.TxHash).Error; err != nil {
 		t.Fatal(err)
 	}
-	// gorm cannot scan a uuid column into a bare uuid.UUID (it treats [16]byte as
-	// a byte slice), so the destination carries an explicit column tag.
+	// gorm treats a bare uuid.UUID destination as a byte slice, so scan into a tagged struct.
 	var account struct {
 		ID uuid.UUID `gorm:"column:id"`
 	}
@@ -114,9 +108,6 @@ func confirmSweepThroughRuntime(t *testing.T, db *gorm.DB, blockchainID uuid.UUI
 	}
 }
 
-// reorgSweepTransaction performs the scanner's own rewind: the transaction is
-// marked reverted and the reorg is projected inside one transaction, exactly as
-// the live scanner does it.
 func reorgSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 	t.Helper()
 	processor, err := confirmationworker.NewProcessor(fixture.db, "sweep-reorg-worker")
@@ -159,10 +150,6 @@ func reorgSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 	}
 }
 
-// reappearSweepTransaction restores the exact same transaction to the chain and
-// re-runs confirmation, which is what resolves the case. A receipt outcome is
-// immutable once known, so a same-hash reappearance can only carry the same
-// outcome — the divergence classifier is covered by its own unit test.
 func reappearSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 	t.Helper()
 	now := sweepReorgNow(t, fixture.db)
@@ -173,8 +160,6 @@ func reappearSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 	`, now, fixture.transactionID).Error; err != nil {
 		t.Fatalf("restore canonical events: %v", err)
 	}
-	// Inclusion evidence is cleared by the rewind, so the reappearance restores
-	// it from the canonical event exactly as re-ingestion would.
 	if err := fixture.db.Exec(`
 		UPDATE chain_transactions AS transaction
 		   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL,
@@ -241,8 +226,6 @@ func assertSweepAccountFrozen(t *testing.T, db *gorm.DB, accountID uuid.UUID, fr
 	}
 }
 
-// sweepTransactionNet returns the project's net movement from this transaction's
-// postings, following every reversal so the figure is the live balance effect.
 func sweepTransactionNet(t *testing.T, db *gorm.DB, transactionID uuid.UUID) *big.Rat {
 	t.Helper()
 	var postings []models.ProjectAssetPosting
@@ -268,7 +251,6 @@ func sweepTransactionNet(t *testing.T, db *gorm.DB, transactionID uuid.UUID) *bi
 			roots[posting.ID] = true
 		}
 	}
-	// Include reversal chains that descend from this transaction's roots.
 	for changed := true; changed; {
 		changed = false
 		for _, posting := range postings {
@@ -297,14 +279,8 @@ func sweepTransactionNet(t *testing.T, db *gorm.DB, transactionID uuid.UUID) *bi
 	return net
 }
 
-// TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance is the whole
-// arc: a settled sweep is orphaned, its balance is fenced and its postings
-// unwound, and the exact same transaction returning restores both the sweep
-// state machine and the ledger without a human touching anything.
 func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.T) {
 	fixture := settleSweepForReorg(t)
-	// Postings carry decimal amounts, so the expectation is the atomic fee
-	// scaled by the asset's decimals — the same conversion settlement uses.
 	fee := new(big.Rat)
 	if _, ok := fee.SetString(exactAtomic(t, sweepReorgFeeAtomic).String()); !ok {
 		t.Fatal("unparsable expected fee")
@@ -332,12 +308,10 @@ func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.
 	`, fixture.executionID); got != 1 {
 		t.Fatalf("principal fences = %d, want 1", got)
 	}
-	// The orphaned transaction must have no residual balance effect at all.
 	if got := sweepTransactionNet(t, fixture.db, fixture.transactionID); got.Sign() != 0 {
 		t.Fatalf("orphaned net = %s, want 0", got.RatString())
 	}
 
-	// Replaying the same rewind must be a no-op, not a second case.
 	reorgSweepTransaction(t, fixture)
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_canonical_reorg_cases
@@ -362,19 +336,12 @@ func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.
 	}
 }
 
-// TestEVMSweepReorgParksCaseThatNeverReappears proves the fence is not a silent
-// trap: when the orphaned transaction never comes back, the case escalates to a
-// human instead of holding the balance frozen forever with nothing raised.
 func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	fixture := settleSweepForReorg(t)
 	reorgSweepTransaction(t, fixture)
 	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
 
-	// Escalation is scoped to the runtimes the caller operates, and this is
-	// checked while the case is still OPEN — after it is parked a zero would be
-	// returned for any network at all. Tron sweeps share this table, so an
-	// unscoped pass lets an EVM worker park another family's case and signs the
-	// audit trail with a worker that does not run that chain.
+	// Checked while the case is still open: once parked, any network would return zero.
 	foreign, err := evmsweep.ParkStaleReorgCases(
 		context.Background(), fixture.db, "sweep-reorg-escalation",
 		[]uuid.UUID{uuid.New()}, time.Microsecond, 10)
@@ -384,9 +351,7 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	}
 	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
 
-	// The case's detected_at is immutable evidence, so the window is narrowed
-	// instead of the case being aged — the guard that blocks the shortcut is the
-	// same one that stops an operator from backdating a fence.
+	// detected_at is immutable, so narrow the window instead of aging the case.
 	parked, err := evmsweep.ParkStaleReorgCases(
 		context.Background(), fixture.db, "sweep-reorg-escalation",
 		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
@@ -398,7 +363,6 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	}
 
 	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "operator_attention")
-	// The money stays fenced — escalating raises the alarm, it does not release.
 	assertSweepAccountFrozen(t, fixture.db, fixture.accountID, true)
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_canonical_reorg_cases
@@ -415,8 +379,6 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 		t.Fatal("escalation emitted no operator evidence")
 	}
 
-	// Escalation is idempotent and absorbing: a second pass finds nothing, and a
-	// later confirmation cannot quietly un-park it.
 	again, err := evmsweep.ParkStaleReorgCases(
 		context.Background(), fixture.db, "sweep-reorg-escalation",
 		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
@@ -428,8 +390,6 @@ func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
 	assertSweepAccountFrozen(t, fixture.db, fixture.accountID, true)
 }
 
-// TestEVMSweepReorgEmitsIntegratorEvidence proves an orphaned sweep is visible
-// to the operator through the same durable outbox every other event uses.
 func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {
 	fixture := settleSweepForReorg(t)
 	reorgSweepTransaction(t, fixture)
@@ -458,9 +418,6 @@ func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {
 	}
 }
 
-// TestEVMSweepReorgCaseRequiresASettledLeg proves a case cannot be
-// fabricated: it must cite a settled leg, that leg's own settlement link, and a
-// transaction the chain actually reverted.
 func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -485,21 +442,11 @@ func TestEVMSweepReorgCaseRequiresASettledLeg(t *testing.T) {
 	if err == nil {
 		t.Fatal("a canonical reorg case with no settled leg was accepted")
 	}
-	// The BEFORE INSERT trigger validate_new_evm_sweep_canonical_reorg_case runs
-	// before any FK is checked, and its first lookup is exactly this case: no
-	// evm_sweep_leg_executions row matches the (fabricated) leg execution id, so
-	// this must be the "requires a settled leg execution" refusal specifically --
-	// not some other guard in the same trigger, and not an FK violation that
-	// never reached application logic at all.
 	if !strings.Contains(err.Error(), "EVM sweep canonical reorg case requires a settled leg execution") {
 		t.Fatalf("insert was refused for the wrong reason: %v", err)
 	}
 }
 
-// TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount pins
-// evm_sweep_canonical_reorg_account_fences_insert_guard (migration 8). A fence
-// is what stops a reorged balance being spent; one that could cite a case that
-// does not exist, or an account that is not frozen, would fence nothing.
 func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *testing.T) {
 	fixture := settleSweepForReorg(t)
 	reorgSweepTransaction(t, fixture)
@@ -534,11 +481,7 @@ func TestEVMSweepReorgAccountFenceRequiresAnUnresolvedCaseAndAFrozenAccount(t *t
 	}
 }
 
-// TestEVMSweepReorgCaseMustFenceItsPrincipalAccount pins the deferred
-// evm_sweep_canonical_reorg_cases_fence_guard (migration 8): a case may not be
-// committed without the fence that freezes the swept asset's account. The case
-// is inserted by hand here because the runtime always writes both rows in one
-// transaction, so nothing else can reach the refusal.
+// Hand-inserted: the runtime writes case and fence together, so nothing else reaches this refusal.
 func TestEVMSweepReorgCaseMustFenceItsPrincipalAccount(t *testing.T) {
 	fixture := settleSweepForReorg(t)
 	var former struct {
@@ -554,8 +497,6 @@ func TestEVMSweepReorgCaseMustFenceItsPrincipalAccount(t *testing.T) {
 	}
 	now := sweepReorgNow(t, fixture.db)
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		// The same revert the confirmation worker writes, minus the case and
-		// fence it would write alongside.
 		if err := tx.Exec(`
 			UPDATE chain_transactions
 			   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL,

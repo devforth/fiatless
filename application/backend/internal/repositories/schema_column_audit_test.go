@@ -12,27 +12,12 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// insertColumnListPattern captures `INSERT INTO <table> ( <columns> )` from a raw
-// SQL string in a test file.
 var insertColumnListPattern = regexp.MustCompile(
 	`(?is)INSERT\s+INTO\s+(?:public\.)?"?(\w+)"?\s*\(([^)]*?)\)\s*(?:VALUES|SELECT)`)
 
 var bareColumnPattern = regexp.MustCompile(`^\w+$`)
 
-// TestNoTestInsertNamesAMissingColumn is a meta-test, and it exists because two
-// real tests in this package were vacuous for exactly this reason.
-//
-// A negative database test -- one whose assertion is "this INSERT must be
-// refused" -- passes when the INSERT fails for ANY reason. A misspelled column
-// raises 42703 before the statement ever reaches the constraint or trigger under
-// test, so the test reports success having verified nothing.
-// TestChainIdentityPairingFailsClosedBothWays did this twice over
-// (`chain_sync_checkpoint_id` for `checkpoint_id`, then a `created_at` that does
-// not exist) and had never once reached the pairing rule it was named for.
-//
-// Asserting on the error's substance is the per-test fix, and every negative test
-// here should do that. This is the backstop: it cannot be forgotten in a new
-// test, because it scans them all.
+// A negative INSERT test passes on a misspelled column (42703), so every test INSERT's columns must exist.
 func TestNoTestInsertNamesAMissingColumn(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 

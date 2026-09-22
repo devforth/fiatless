@@ -14,16 +14,12 @@ import (
 
 const reconciliationWorker = "reconciliation-worker-1"
 
-// driveSweepToReconciliation prepares one exact native transfer and drives its
-// initial broadcast to an ambiguous provider outcome, leaving exactly one
-// pending reconciliation case over immutable signed evidence.
 func driveSweepToReconciliation(
 	t *testing.T,
 ) (preparedFixture, evmsweep.PreparedSweepAttempt) {
 	t.Helper()
 	fixture := newPreparedNativeFixture(t)
-	// Prepare above nonce zero so a "behind" observation stays a real drift
-	// instead of wrapping around uint64.
+	// Above nonce zero, so a "behind" observation is a real drift rather than a uint64 wrap.
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), fixture.lease,
 		nativeNonceObservation(t, fixture.db, fixture.lease, 1),
@@ -109,9 +105,6 @@ func sweepReconciliationState(
 	return snapshot
 }
 
-// TestSweepReconciliationObservedExactResolvesWithoutSend proves the exact
-// persisted transaction found on chain returns to the broadcast lifecycle with
-// no send and no second attempt.
 func TestSweepReconciliationObservedExactResolvesWithoutSend(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
@@ -146,8 +139,6 @@ func TestSweepReconciliationObservedExactResolvesWithoutSend(t *testing.T) {
 	}
 }
 
-// TestSweepReconciliationObservedMismatchEscalates proves a different observed
-// transaction is terminal operator attention and never sends.
 func TestSweepReconciliationObservedMismatchEscalates(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
@@ -181,8 +172,6 @@ func TestSweepReconciliationObservedMismatchEscalates(t *testing.T) {
 	}
 }
 
-// TestSweepReconciliationNonceDriftRetriesWithoutSend proves only an exact
-// pending nonce may reach a send authorization.
 func TestSweepReconciliationNonceDriftRetriesWithoutSend(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -226,9 +215,6 @@ func TestSweepReconciliationNonceDriftRetriesWithoutSend(t *testing.T) {
 	}
 }
 
-// TestSweepReconciliationExactNonceRebroadcastsExactBytes proves the only send
-// path: an exact pending nonce opens one fenced attempt, the callback receives
-// the exact persisted bytes, and acceptance resolves the case.
 func TestSweepReconciliationExactNonceRebroadcastsExactBytes(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 	lease := claimSweepReconciliationLease(t, fixture)
@@ -300,8 +286,6 @@ func TestSweepReconciliationExactNonceRebroadcastsExactBytes(t *testing.T) {
 	}
 }
 
-// TestSweepRebroadcastFinalNonceDriftProvesNoSend proves the final pre-send
-// gate records a proven no-send rejection rather than false ambiguity.
 func TestSweepRebroadcastFinalNonceDriftProvesNoSend(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 	authorization := authorizeSweepRebroadcastForTest(t, fixture)
@@ -334,8 +318,6 @@ func TestSweepRebroadcastFinalNonceDriftProvesNoSend(t *testing.T) {
 	assertSweepRebroadcastAttempt(t, fixture.db, authorization, "rejected")
 }
 
-// TestSweepRebroadcastSendFailureStaysAmbiguous proves an uncertain send keeps
-// the exact bytes and nonce owned by reconciliation.
 func TestSweepRebroadcastSendFailureStaysAmbiguous(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
 	authorization := authorizeSweepRebroadcastForTest(t, fixture)

@@ -97,8 +97,6 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 		state := models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			// EVM sweep stays disabled in v1 (migration 13 invariant); tests that
-			// need the capability enable it explicitly.
 			WithdrawEnabled: true, SweepEnabled: false, AllowlistRevision: 1,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"test":true}`)),

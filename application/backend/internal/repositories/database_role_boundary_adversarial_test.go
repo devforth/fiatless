@@ -6,13 +6,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestDatabaseRoleBoundaryRejectsNonterminalSweepCutover stood here. It rolled the
-// role boundary back to before version 24 and checked that re-applying it refused
-// while nonterminal sweep work existed. That was an UPGRADE-time guard: it protected
-// the moment an already-running deployment cut over to the least-privilege roles.
-// A fresh install has no such moment, and the boundary it produced is asserted
-// directly by TestNoRoleInheritsPrivilegeOnFutureObjects below.
-
 func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	var retainedPublicDatabaseACLs int64
@@ -59,8 +52,6 @@ func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 		}
 	}
 
-	// Every object kind against every application role: the four clauses used to
-	// take one role each, which left three of the eight pairs unasked.
 	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
 		var leaked bool
 		if err := db.Raw(`

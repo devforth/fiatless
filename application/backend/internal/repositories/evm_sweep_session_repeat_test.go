@@ -16,15 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// completeSweepSessionRow is the raw write the lane's own completion performs,
-// with none of its guards. It exists so the database's refusals can be observed
-// directly: the app-side WHERE clause is only true of the writer that exists
-// today, and the invariants it encodes are about money in flight.
-// One clock read for both stamps, as the lane's own write does: two
-// clock_timestamp() calls in one SET are evaluated in table-column order,
-// updated_at before completed_at, and ck_evm_sweep_sessions_completion
-// requires updated_at >= completed_at, so a microsecond between the two
-// calls refused the row on three runs in five.
+// One clock read: two clock_timestamp() calls can differ and break updated_at >= completed_at.
 func completeSweepSessionRow(db *gorm.DB, sessionID uuid.UUID) error {
 	return db.Exec(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
@@ -35,9 +27,6 @@ func completeSweepSessionRow(db *gorm.DB, sessionID uuid.UUID) error {
 	`, sessionID).Error
 }
 
-// requireSweepDatabaseRefusal asserts WHICH refusal fired. "some error" would
-// pass on a typo'd column, a missing row or an unrelated constraint, all of
-// which mean the guard under test never ran.
 func requireSweepDatabaseRefusal(t *testing.T, err error, sqlState, message string) {
 	t.Helper()
 	var databaseError *pgconn.PgError
@@ -51,7 +40,6 @@ func requireSweepDatabaseRefusal(t *testing.T, err error, sqlState, message stri
 	}
 }
 
-// sweepSessionsForAsset counts every session row ever written for one asset.
 func sweepSessionsForAsset(
 	t *testing.T, db *gorm.DB, fixture outboundAssetFixture,
 ) int64 {
@@ -62,12 +50,7 @@ func sweepSessionsForAsset(
 	`, fixture.BlockchainID, fixture.NativeAssetID)
 }
 
-// planSweepSession takes every queued session through planning to 'planned',
-// which is where enrolment ends and where a session used to stay forever.
-//
-// Every claimable session, not one: the lane opens a session per sweepable
-// ASSET, so a tick over this fixture produces a native and a token session and
-// claiming once would plan whichever the planner happened to pick.
+// Plans every claimable session: a tick opens one per asset, so claiming once would plan an arbitrary one.
 func planSweepSession(
 	t *testing.T,
 	store *evmsweep.Store,
@@ -97,7 +80,6 @@ func planSweepSession(
 	}
 }
 
-// sweepSessionItems lists a session's items as deposit wallet -> status.
 func sweepSessionItems(
 	t *testing.T, db *gorm.DB, sessionID uuid.UUID,
 ) map[uuid.UUID]models.EVMSweepItemStatus {
@@ -118,15 +100,6 @@ func sweepSessionItems(
 	return items
 }
 
-// TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept is the proof that sweeping
-// happens more than once.
-//
-// uq_evm_sweep_sessions_active_asset admits one session per project/asset while
-// it is open, planning_cutoff_at freezes which wallets a session can ever see,
-// and 'planned' had no successor — so the first tick of the lane enrolled the
-// wallets that existed at that instant and every wallet created afterwards was
-// invisible to sweeping forever, while the lane kept running and reporting
-// success. Migration 61's completed_at is what ends a round.
 func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -143,10 +116,6 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 		t.Fatalf("first session items = %v, want the first wallet queued", items)
 	}
 
-	// While that session still has work its asset is taken. This is what the
-	// completion must not break: two live sessions would plan one address twice.
-	// uq_evm_sweep_sessions_active_asset makes the insert a no-op, which
-	// QueueSession reports as a conflict.
 	if _, err := store.QueueSession(
 		context.Background(), evmsweep.QueueSessionRequest{
 			BlockchainID: fixture.BlockchainID,
@@ -158,9 +127,6 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	if sessions := sweepSessionsForAsset(t, db, fixture); sessions != 1 {
 		t.Fatalf("sessions for the asset = %d, want 1", sessions)
 	}
-	// The lane's own tick agrees, and this is the half that is easy to get
-	// silently wrong: its candidate selector, not the unique index, is what
-	// decides whether a second round is ever PROPOSED.
 	if err := store.QueueDueEVMSessions(
 		context.Background(), "repeat-lane", networks); err != nil {
 		t.Fatalf("the session tick failed over an open round: %v", err)
@@ -170,9 +136,7 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 			sessions)
 	}
 
-	// Nor may it be completed: closing the window on a queued item strands that
-	// wallet's balance, because an item is only reservable while its session is
-	// planned. Both the writer and the database refuse.
+	// Completing over a queued item would strand its balance: items are reservable only while planned.
 	if completed, err := store.CompleteFinishedSessions(
 		context.Background(), networks); err != nil || completed != 0 {
 		t.Fatalf("completed %d sessions with a queued item (err=%v), want 0",
@@ -182,7 +146,6 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 		completeSweepSessionRow(db, firstSession.ID),
 		"23514", "queued items may not be completed")
 
-	// The item leaves the lane the way a plan below the sweep threshold takes it.
 	if err := db.Exec(`
 		UPDATE evm_sweep_items
 		   SET status = 'skipped', skip_reason_code = 'below_minimum',
@@ -204,8 +167,6 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 		t.Fatalf("finished session = status %s completed_at %v",
 			closed.Status, closed.CompletedAt)
 	}
-	// Completing is idempotent, and a closed round can never be reopened: a
-	// newer session for the same asset may already exist.
 	if again, err := store.CompleteFinishedSessions(
 		context.Background(), networks); err != nil || again != 0 {
 		t.Fatalf("re-completed %d sessions (err=%v), want 0", again, err)
@@ -216,12 +177,8 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	`, firstSession.ID).Error,
 		"55000", "completed EVM sweep sessions are immutable")
 
-	// A wallet that did not exist when the first session was created. Its
-	// planning cutoff is frozen, so this wallet is invisible to it forever.
 	second := newSweepDepositWallet(t, db, fixture)
 
-	// Opened by the lane's own tick, not by a fixture: the selector that has to
-	// notice the finished round is the one the worker runs.
 	if err := store.QueueDueEVMSessions(
 		context.Background(), "repeat-lane", networks); err != nil {
 		t.Fatalf("the session tick failed after a round finished: %v", err)
@@ -236,18 +193,11 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	}
 	planSweepSession(t, store, fixture, "repeat-planner-b")
 
-	// Enrolled in the ROUND, not in one named session. uq_evm_sweep_items_active
-	// _lane is keyed on (blockchain, address) with no asset in it, so whichever
-	// of the round's sessions plans an address first takes its lane and the
-	// others skip it as address_lane_busy. What sweeping needs is that the
-	// wallet is queued somewhere in the round.
 	queued := sweepQueuedWalletsSince(t, db, firstSession.ID)
 	if !queued[second.ID] {
 		t.Fatalf("the wallet created after the first session is not queued in the "+
 			"second round (queued = %v)", queued)
 	}
-	// The first wallet is enrolled again too: its earlier item left the address
-	// lane, so a deposit that arrived since is swept on this round.
 	if !queued[first.ID] {
 		t.Fatalf("the first wallet is not queued in the second round (queued = %v)",
 			queued)
@@ -258,8 +208,6 @@ func TestEVMSweepSessionsRepeatSoLaterWalletsAreSwept(t *testing.T) {
 	}
 }
 
-// sweepQueuedWalletsSince lists the deposit wallets a later round left queued,
-// i.e. the ones the reservation stage will pick up.
 func sweepQueuedWalletsSince(
 	t *testing.T, db *gorm.DB, excludeSessionID uuid.UUID,
 ) map[uuid.UUID]bool {
@@ -278,12 +226,7 @@ func sweepQueuedWalletsSince(
 	return queued
 }
 
-// TestEVMSweepSessionCompletionRefusesLiveMoney is the other half of the
-// completion rule, and the one that costs money if it is wrong.
-//
-// A session whose item holds an ACTIVE fee reservation has a signed or broadcast
-// leg in flight. Completing it frees the asset for a second session that would
-// plan the same address while the first transaction is still landing.
+// Completing it would let a second session plan the address while the first transaction is still landing.
 func TestEVMSweepSessionCompletionRefusesLiveMoney(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 

@@ -12,42 +12,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling is the acceptance test
-// for docs/V1-SIMPLIFICATION-BRIEF.md section 5 P1 item 10, the two-leg
-// ceiling wedge.
-//
-// # What was broken
-//
-// The dependent token leg is prepared minutes after its plan was quoted, so its
-// evidence is re-proved from a fresh balance observation
-// (validateDependentTokenLegEvidence) -- but nothing compared the leg's
-// ceiling, max_fee_per_gas, against the base fee the chain charges NOW. The
-// comment on that function said a risen base fee was fine: the node would
-// refuse the send and "the expired-unsent reaper" would release the hold. It
-// cannot. An EVM transaction has no expiration, so
-// protect_evm_sweep_leg_execution refuses `expired_unsent` for any
-// nonce-bearing leg, and the exhausted-preparation exit requires that nothing
-// was signed. A base fee that rose through the ceiling between the top-up and
-// the token leg therefore produced signed bytes no node would take, a
-// reconciliation case that re-sent them until its attempts ran out, and an
-// operator_attention row beside an ACTIVE hold: the address unsweepable for
-// every asset, the treasury's gas spent, nothing released.
-//
-// # What replaces it
-//
-// The worker already reads the head header for the pending nonce; its base fee
-// now travels with the observation, and PrepareSignedAttempt refuses to sign a
-// dependent leg the chain has moved past. A refusal burns a preparation
-// attempt, not bytes, so the ordinary exhausted-preparation exit ends the plan
-// and a later session re-plans the address at today's prices.
+// An EVM leg cannot expire unsent, so one signed above the base fee would wedge its hold for good.
 func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
 	ageTwoLegPlanEvidence(t, fixture, 10*time.Minute)
 	networks := []uuid.UUID{fixture.asset.BlockchainID}
 
-	// The fresh reading the dependent leg requires: the top-up landed and the
-	// tokens are still there. Every refusal below is for ONE reason only.
+	// A fresh funded observation, so every refusal below is for the fee ceiling alone.
 	observeFundedTwoLegSource(t, fixture)
 	lease, err := fixture.store.ClaimPreparation(
 		t.Context(), "ceiling-wedge-worker", time.Minute, networks,
@@ -57,8 +29,6 @@ func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
 	}
 	ceiling := twoLegLegFeeCeiling(t, fixture, "token_transfer")
 
-	// The chain moved one wei past the ceiling between the top-up and the token
-	// leg. Not signed, not allocated: the leg burns an attempt, not bytes.
 	observation := currentReferenceNonceObservation(t, fixture, *lease, 0)
 	observation.HeadBaseFeeAtomic = new(big.Int).Add(ceiling, big.NewInt(1))
 	if _, err := fixture.store.PrepareSignedAttempt(
@@ -66,7 +36,6 @@ func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
 	); !errors.Is(err, evmsweep.ErrExecutionConflict) {
 		t.Fatalf("the token leg signed against a base fee above its ceiling: %v", err)
 	}
-	// And a worker that could not read the head has no evidence either way.
 	observation.HeadBaseFeeAtomic = nil
 	if _, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), *lease, observation,
@@ -84,8 +53,7 @@ func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
 		}
 	}
 
-	// Exactly AT the ceiling the node still admits the bytes, so the bound is
-	// inclusive -- and the refusals above were the ceiling, nothing else.
+	// At the ceiling the node still admits the bytes: the bound is inclusive.
 	observation.HeadBaseFeeAtomic = new(big.Int).Set(ceiling)
 	attempt, err := fixture.store.PrepareSignedAttempt(t.Context(), *lease, observation)
 	if err != nil || attempt == nil || attempt.TxHash == "" {
@@ -94,10 +62,6 @@ func TestTwoLegSweepTokenLegIsNotSignedAboveItsFeeCeiling(t *testing.T) {
 	}
 }
 
-// TestATokenLegTheChainMovedPastGivesItsFeeHoldBack is the recovery half: the
-// refusal above is only worth having if it ends somewhere. Driven through the
-// real lane to the attempt ceiling with the base fee held above the leg's
-// ceiling, the exhausted-preparation exit releases the hold and skips the item.
 func TestATokenLegTheChainMovedPastGivesItsFeeHoldBack(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	settleTwoLegGasTopUp(t, fixture)
@@ -147,10 +111,6 @@ func TestATokenLegTheChainMovedPastGivesItsFeeHoldBack(t *testing.T) {
 	}
 }
 
-// TestAnIdleUnpreparableTickIsNotAnError pins the "nothing to release" answer
-// of the EVM unpreparable loop. ErrNoExhaustedPreparation was not among the
-// sentinels normalizeExecutionError preserves, so every idle tick reported
-// ErrExecutionConflict: a healthy lane that failed every poll.
 func TestAnIdleUnpreparableTickIsNotAnError(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	worker := newSweepWorkerOverNode(
@@ -161,8 +121,6 @@ func TestAnIdleUnpreparableTickIsNotAnError(t *testing.T) {
 	}
 }
 
-// observeFundedTwoLegSource writes the fresh observation a dependent token leg
-// needs: top-up delivered, tokens present.
 func observeFundedTwoLegSource(t *testing.T, fixture twoLegSigningFixture) {
 	t.Helper()
 	funded := &fakeERC20BalanceNode{
@@ -180,7 +138,6 @@ func observeFundedTwoLegSource(t *testing.T, fixture twoLegSigningFixture) {
 	}
 }
 
-// twoLegLegFeeCeiling reads the number the node compares against the base fee:
 // max_fee_per_gas for an EIP-1559 leg, gas_price for a legacy one.
 func twoLegLegFeeCeiling(
 	t *testing.T,

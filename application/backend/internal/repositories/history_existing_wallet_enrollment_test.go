@@ -95,9 +95,7 @@ func seedActiveHistoryStatusWallet(
 	walletID := uuid.New()
 	hex := strings.ReplaceAll(walletID.String(), "-", "")
 	address := "0x" + hex + hex[:8]
-	// One custody root per chain, many wallets beneath it. Minting a second
-	// wallet_meta here would model a rotated seed, which the schema forbids and
-	// which is not what an additional deposit wallet is.
+	// One custody root per chain: a second wallet_meta would model a rotated seed, which the schema forbids.
 	var root struct {
 		MetaID uuid.UUID `gorm:"column:id"`
 		Next   int       `gorm:"column:next_index"`
@@ -280,14 +278,7 @@ func TestExistingWalletEnrollmentIsBoundedAndDeterministic(t *testing.T) {
 		t.Fatalf("bounded drain result = %#v", result)
 	}
 
-	// AND NO HISTORY FLOOR. This wallet's address existed before this deployment
-	// saw it, so there is no position below which the chain is provably empty —
-	// recording one would invent the evidence the adapters rely on when they
-	// decide whether a newest-first provider's short page may be believed.
-	//
-	// Asserted positively rather than left implied: enrollment and allocation
-	// share the same enqueue path, and the difference between them is one
-	// argument. A regression there would silently certify these wallets.
+	// No history floor: the address predates this deployment, so a floor would invent evidence of an empty past.
 	var floor *int64
 	if err := fixture.db.Raw(`
 		SELECT history_floor_position FROM deposit_wallets WHERE id = ?
@@ -387,7 +378,7 @@ func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
 }
 
 func TestExistingWalletEnrollmentSkipsInactiveAndTerminalHistory(t *testing.T) {
-	fixture := newHistoryActivationFixture(t) // queued/pending: allocation is inactive
+	fixture := newHistoryActivationFixture(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	runningID := seedActiveHistoryStatusWallet(t, fixture, models.DepositHistorySyncStatusRunning, now.Add(-3*time.Second))
 	completedID := seedActiveHistoryStatusWallet(t, fixture, models.DepositHistorySyncStatusCompleted, now.Add(-2*time.Second))

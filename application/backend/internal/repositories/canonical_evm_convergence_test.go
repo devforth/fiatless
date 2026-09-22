@@ -172,8 +172,6 @@ func canonicalEVMTokenBatches(
 	if err != nil {
 		t.Fatalf("decode node token observation: %v", err)
 	}
-	// History reads the same transaction from the node through the same
-	// decoder; only the observation key and the missing block row differ.
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
 	historyTx, err := scan.CanonicalTransaction(nodeDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
 	if err != nil {
@@ -204,36 +202,7 @@ func evmConvergenceUint256Word(value string) string {
 	return "0x" + strings.Repeat("0", 64-len(value)) + strings.ToLower(value)
 }
 
-// TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce closes item 5's
-// repeated-page cell for EVM. Tron, XRPL and Solana have had one; EVM did not,
-// because its history package holds no database-backed test at all — every EVM
-// history test stubs the node and stops at the adapter.
-//
-// # Why a page repeats, without anything being broken
-//
-// A lease can expire mid-delivery — the worker's whole attempt accounting exists
-// for that — and the page is then re-fetched and re-committed by whichever
-// replica claims next. It needs no lost lease either: Etherscan pages by a ROW
-// window, so a wallet with several transfers in one block has that block named on
-// both sides of a page edge and the same transaction arrives twice in one healthy
-// walk.
-//
-// # What must not happen
-//
-// The second commit presents an event the first already wrote. It has to be
-// RECOGNISED, not re-created. A second effect for one movement doubles the
-// wallet's credited balance, and both rows are individually well formed, so
-// nothing looks wrong from any query an operator would think to run.
-//
-// The amount is SUMMED rather than only counted, because two effects each
-// carrying half the value would keep a count honest and the balance wrong.
-//
-// # Distinct from the convergence test above
-//
-// That one writes two batches from two different SOURCES for one event, and
-// asserts two observations converge. This writes the SAME source twice, where the
-// right answer is one observation and no second effect — a different question
-// that the convergence fixture cannot ask.
+// A repeated page is normal (lease expiry, Etherscan row windows); it must be recognised, not re-written.
 func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-duplicate-page")
@@ -246,14 +215,7 @@ func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Commit once, measure, commit the identical page again, measure again. The
-	// invariant is that NOTHING MOVED — asserted by comparison rather than against
-	// a number I would have to know.
-	//
-	// That matters: an ERC-20 transfer legitimately writes TWO effects, the
-	// sender's debit and the recipient's credit. A test that hardcoded "one effect
-	// per event" would fail on correct behaviour, and a test that hardcoded "two"
-	// would be encoding a fixture detail rather than the property.
+	// Compared with the first commit, not a hardcoded count: an ERC-20 transfer writes two effects.
 	if _, err := writer.Write(context.Background(), historyBatch); err != nil {
 		t.Fatalf("commit the history page: %v", err)
 	}
@@ -272,8 +234,7 @@ func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
 			"doubles the wallet's credited balance and every row still looks "+
 			"individually correct", before.effects, after.effects)
 	}
-	// The SUM, not only the count: two effects each carrying half the value would
-	// keep a count honest and the balance wrong.
+	// The sum too: two half-value effects would keep the count honest and the balance wrong.
 	if after.creditedTotal != before.creditedTotal {
 		t.Fatalf("credited total went %s -> %s on a repeated page",
 			before.creditedTotal, after.creditedTotal)
@@ -297,8 +258,6 @@ func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
 	}
 }
 
-// canonicalEVMLedgerSnapshot counts what a commit produced, so a repeat can be
-// compared against it rather than against a hardcoded shape.
 type canonicalEVMLedger struct {
 	events        int64
 	observations  int64
@@ -328,33 +287,7 @@ func canonicalEVMLedgerSnapshot(
 	return snapshot
 }
 
-// TestHistoryAndLiveArriveConcurrentlyOnOneTransaction is item 5's concurrent
-// cell, and the gap the two tests above leave.
-//
-// Both of those write one batch and then the other. That proves the writer
-// converges in either ORDER, which is a real property — but production has no
-// order. The history worker and the live scanner run in the same process on
-// independent schedules, and when a backfill catches up to the head they reach
-// the same transaction at the same moment, in two transactions racing for the
-// same rows.
-//
-// A sequential test cannot see what that costs. Every convergence path here is an
-// upsert that reads, decides, and writes: whether an event already exists,
-// whether this source has already observed it, whether the effects are already
-// there. Two writers can both read "absent" before either writes.
-//
-// # What must hold regardless of who wins
-//
-// ONE event, TWO observations of it (history and live are genuinely two
-// sightings), and the effects written once with the right total. No content
-// conflict either — the two sources agree about this transaction, and a conflict
-// row would say they did not.
-//
-// # What a failure looks like
-//
-// Not an error. A duplicated effect doubles a customer's credited balance, and
-// both rows are individually well formed. That is why the assertions are on the
-// SUM as well as the count.
+// Production has no order: both writers can read "absent" before either writes.
 func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	network := newCanonicalWriterNetwork(t, db, "evm-concurrent-arrival")
@@ -367,10 +300,7 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Released together so neither path is reliably first. One of the two may lose
-	// its transaction to a serialization failure, which is a legitimate outcome —
-	// the caller retries — so a failed write is retried here rather than failing
-	// the test. What must NOT happen is both succeeding and leaving two credits.
+	// A serialization failure is a legitimate loss the caller retries, so retry rather than fail.
 	start := make(chan struct{})
 	done := make(chan error, 2)
 	for _, batch := range []canonical.Batch{historyBatch, nodeBatch} {
@@ -411,8 +341,6 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 			"two writers both read 'absent' and both inserted", len(tokenEvents))
 	}
 
-	// TWO observations: history and live are two genuine sightings of one event,
-	// and losing one would mean a source's evidence was silently dropped.
 	var observations []models.ChainEventObservation
 	if err := db.Where("chain_event_id = ?", tokenEvents[0].ID).
 		Order("source").Find(&observations).Error; err != nil {
@@ -423,8 +351,7 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 			"saw this event and both must be recorded", len(observations), observations)
 	}
 
-	// The effects, by count AND by total. Two half-value rows would keep a count
-	// honest and the balance wrong.
+	// By count and total: two half-value rows would keep the count honest and the balance wrong.
 	var effects []models.ChainEffect
 	if err := db.Where("event_id = ?", tokenEvents[0].ID).Find(&effects).Error; err != nil {
 		t.Fatal(err)

@@ -13,23 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestWebhookEndpointQuotaIsSerialized.
-//
-// Registration used to count active endpoints and then insert. Both statements
-// ran inside one READ COMMITTED transaction, but neither locked anything the
-// competing insert would conflict with, so two requests arriving together at
-// the limit both read the same count, both passed, and both inserted. The
-// install ended up over quota permanently, with no error anywhere — and the
-// unique url does not help, because the two requests carry different URLs.
-//
-// The proof is deterministic rather than a goroutine race, because a goroutine
-// race here measures connection setup latency: whichever caller already holds a
-// pooled connection commits before the others finish authenticating, and the
-// bug hides. Two explicit transactions state the invariant directly — while one
-// registration is in flight, a second registration must WAIT, and must then
-// observe the committed count. That is exactly what the quota trigger's
-// advisory lock buys, and it holds for every writer, including ones that never
-// call this package.
+// Two explicit transactions, not goroutines: a goroutine race measures connection setup and hides the bug.
 func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	const quota = 20
 	db := testutil.NewPostgresDB(t)
@@ -60,7 +44,6 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	}
 	defer second.Close()
 
-	// The first registration takes the last free slot and stays open.
 	holder, err := first.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -71,9 +54,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 		t.Fatalf("first registration: %v", err)
 	}
 
-	// The second must block on it. lock_timeout turns "blocked" into an
-	// observable error instead of a hang; without serialization this INSERT
-	// would simply succeed and put the project over quota.
+	// lock_timeout turns blocking into an observable error; without serialization this INSERT succeeds.
 	blocked, err := second.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +71,6 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 			"the second insert did not wait for the first", err)
 	}
 
-	// Once the first commits, the second sees the full count and is refused —
-	// through the ordinary Go path, with the public conflict error.
 	if err := holder.Commit(); err != nil {
 		t.Fatalf("commit first registration: %v", err)
 	}
@@ -121,24 +100,12 @@ const insertWebhookEndpointSQL = `
 		created_by, created_at, updated_at
 	) VALUES ($1, $2, NULL, 1, 'active', 'quota-test', now(), now())`
 
-// TestWebhookDeliveryInspectionAndIdempotentReplay.
-//
-// Delivery used to be unobservable and unreplayable: an integrator that missed
-// an event could not tell "never dispatched" from "dispatched twelve times and
-// refused", and a dead letter was final because migration 29 makes terminal
-// rows immutable and (event, endpoint) unique.
-//
-// A replay is therefore a NEW delivery at the next generation, which leaves the
-// failure evidence intact and makes the operation idempotent by identity rather
-// than by convention.
 func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	status := http.StatusInternalServerError
 	fixture := newWebhookFixture(t, func() int { return status })
 	store := newExternalStore(t, fixture.db)
 	fixture.emitEvent(t, "withdrawal.confirmed", `{"amount":"1"}`)
 
-	// One real attempt, then jump the attempt counter to the last one so the
-	// next failure dead-letters instead of costing eleven more HTTP calls.
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("first attempt: %v", err)
 	}
@@ -171,7 +138,6 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("dead-letter evidence = %#v", dead)
 	}
 
-	// The endpoint recovers before the replay is dispatched.
 	status = http.StatusOK
 
 	replay, created, err := store.ReplayWebhookDelivery(
@@ -185,7 +151,6 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("replay delivery = %#v created=%v", replay, created)
 	}
 
-	// Invoking it twice must not queue a second delivery.
 	repeat, repeatCreated, err := store.ReplayWebhookDelivery(
 		t.Context(), dead.ID, "operator-key")
 	if err != nil {
@@ -200,7 +165,6 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("delivery rows = %d, want the dead letter plus exactly one replay", got)
 	}
 
-	// The dead letter itself is untouched evidence.
 	if got := webhookScalar(t, fixture.db, `
 		SELECT count(*) FROM webhook_deliveries
 		 WHERE id = ? AND status = 'failed' AND replay_generation = 0
@@ -208,7 +172,6 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatal("the replay rewrote the failure it came from")
 	}
 
-	// The replay is a real delivery, not a bookkeeping row.
 	before := len(fixture.deliveries())
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("deliver replay: %v", err)
@@ -223,14 +186,11 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatal("the replay did not reach a delivered state")
 	}
 
-	// A delivery that already succeeded must never be sent again...
 	if _, _, err := store.ReplayWebhookDelivery(
 		t.Context(), replay.ID, "operator-key",
 	); !errors.Is(err, repositories.ErrExternalAPIConflict) {
 		t.Fatalf("replaying a delivered delivery error = %v, want a conflict", err)
 	}
-	// ...and neither may the dead letter whose replay succeeded: it resolves to
-	// the delivered generation and dispatches nothing.
 	resolved, resolvedCreated, err := store.ReplayWebhookDelivery(
 		t.Context(), dead.ID, "operator-key")
 	if err != nil {

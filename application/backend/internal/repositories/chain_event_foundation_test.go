@@ -50,9 +50,6 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 
 func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
 	t.Helper()
-	// Migration 92 refuses an issued currency whose issuer this deployment has
-	// not approved: holding a company's paper at all is a decision that precedes
-	// listing any of its currencies.
 	if err := db.Exec(`
 		INSERT INTO xrpl_supported_issuers (
 			blockchain_id, issuer_address, requires_authorization,
@@ -192,8 +189,6 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		t.Fatalf("raw amount = %q, want %q", got.RawAmount, want.String())
 	}
 
-	// A historical provider replay must converge on the node event's canonical
-	// key instead of creating a second source-specific ledger event.
 	if err := db.Omit(clause.Associations).Create(&models.ChainEvent{
 		ID:                uuid.New(),
 		BlockchainID:      blockchainID,
@@ -228,8 +223,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 	}).Error; err == nil {
 		t.Fatal("duplicate canonical effect key unexpectedly succeeded")
 	} else if got := postgresConstraint(err); got != "uq_chain_effects_event_key" {
-		// EffectIndex differs (1 vs 0) so uq_chain_effects_event_index cannot be
-		// what fires; only the (event_id, effect_key) identity can be.
+		// EffectIndex differs, so only the (event_id, effect_key) identity can refuse this.
 		t.Fatalf("duplicate effect key was refused by %q, want uq_chain_effects_event_key: %v", got, err)
 	}
 
@@ -368,19 +362,8 @@ func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 		Update("standard", models.AssetStandardNative).Error)
 	assertImmutable("asset delete", db.Where("id = ?", assetID).Delete(&models.ChainAsset{}).Error)
 
-	// Display and lifecycle metadata remain mutable; identity immutability must
-	// not freeze normal operator-facing labels.
 	if err := db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
 		Update("name", "XRPL renamed display").Error; err != nil {
 		t.Fatalf("update mutable display name: %v", err)
 	}
 }
-
-// TestChainEventFoundationMigrationRoundTripAndLegacyBootstrap stood here. It rolled
-// the schema back before the chain-event foundation, seeded legacy `tokens` rows, then
-// rolled forward and checked the migration had derived chain_assets from them and cut
-// over no legacy checkpoints.
-//
-// That is a one-time upgrade path. The `tokens` table still exists in the baseline, but
-// it is empty on every fresh install and no migration converts it any more, so there is
-// nothing left for the bootstrap to do and no version boundary to observe it at.

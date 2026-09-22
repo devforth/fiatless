@@ -125,12 +125,6 @@ func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
 	}
 }
 
-// TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge proves a two-leg plan
-// takes its turn by age like any other work.
-//
-// It used to be sorted last on purpose, because a plan needing a gas top-up was
-// refused outright and trying it only wasted claim cycles. Now that its top-up
-// is executable it is ordinary work, and the older reservation goes first.
 func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
 	fixture := newSweepReservationERC20Fixture(t, "1")
 	fixture.reservation.CreatedAt = time.Now().UTC().
@@ -227,13 +221,10 @@ func TestEVMSweepClaimPreparationOrdersTwoLegPlansByAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimPreparation() error = %v", err)
 	}
-	// The two-leg item's reservation is two minutes older, so it goes first,
-	// and the leg it yields is its gas top-up.
 	if lease.ItemID != fixture.item.ID || lease.Kind != "gas_top_up" ||
 		lease.LegOrdinal != 0 {
 		t.Fatalf("claimed wrong preparation: %+v", lease)
 	}
-	// The later one-leg item is untouched: one claim materializes one leg.
 	var laterExecutions int64
 	if err := fixture.db.Table("evm_sweep_leg_executions").
 		Where("evm_sweep_item_id = ?", item.ID).

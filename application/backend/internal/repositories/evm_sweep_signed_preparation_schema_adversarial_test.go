@@ -152,8 +152,7 @@ func transitionPreparedAttemptToReconciliation(
 func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 
-	// The console identity still may not read a signed intent: it carries the
-	// raw signed transaction, and AdminForth has no business with it.
+	// The console role may not read a signed intent: it carries the raw signed transaction.
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresAdminRole, func(db *gorm.DB) {
 		var count int64
 		err := db.Raw(`
@@ -165,11 +164,7 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 		}
 	})
 
-	// The RUNTIME must read it -- version 23. It is the role the signing lane
-	// actually runs as (the SET ROLE capability role was never built: nothing
-	// calls SET ROLE, the membership is revoked at bootstrap,
-	// and the role is NOLOGIN), so withholding this is what kept the lane from
-	// working at all. What it still may not do is erase: asserted below.
+	// The signing lane runs as the runtime role, so it must read the intent; erasing stays refused.
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
 		var count int64
 		if err := db.Raw(`
@@ -194,9 +189,7 @@ func TestEVMSweepSignedPreparationProductionACLsRejectRawAuthority(t *testing.T)
 				   SET max_attempts = max_attempts + 1
 				 WHERE id = ?
 			`, fixture.lease.ExecutionID).Error
-			// Under the deployment identity the column grant exists, so the fence
-			// that actually refuses is the identity trigger, not the ACL. Pin its
-			// message: 55000 is shared, and "which arm" is the whole assertion.
+			// 55000 is shared by several fences, so pin the identity trigger's message.
 			if postgresCode(err) != "55000" ||
 				!strings.Contains(err.Error(), "EVM sweep leg execution identity is immutable") {
 				t.Fatalf("runtime max-attempt mutation error = %v, want the identity-immutable refusal", err)
@@ -369,10 +362,6 @@ func insertSweepReconciliationCase(
 		fixture.lease.ExecutionID, intentID, attemptID).Error
 }
 
-// TestEVMSweepSignedIntentRequiresItsNonceAllocation is the behaviour behind the
-// old nullability probe: the signed intent's allocation is the broadcast barrier,
-// and a row without one is refused by validate_new_evm_sweep_signed_intent by
-// name before the column's NOT NULL is ever reached.
 func TestEVMSweepSignedIntentRequiresItsNonceAllocation(t *testing.T) {
 	fixture := newPreparedNativeFixture(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,

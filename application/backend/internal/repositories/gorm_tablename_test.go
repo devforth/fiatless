@@ -11,25 +11,10 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// tableNameMethodPattern captures `func (Receiver) TableName() string { ...
-// return "table_name" ... }` from a model source file, one-line or multi-line
-// body alike. Every TableName() in internal/models is a bare literal return
-// (verified by hand when this test was written); a body that stops matching
-// this shape is itself worth a second look, not just a silent skip.
 var tableNameMethodPattern = regexp.MustCompile(
 	`(?s)func \((\w+)\) TableName\(\) string \{\s*return "([a-z0-9_]+)"\s*\}`)
 
-// TestGormTableNameResolvesToARealTable is the regression guard for the
-// deadcode triage rule "never delete a TableName() method": gorm calls
-// TableName() through reflection, so deadcode always reports these as
-// unreachable, and deleting one silently repoints that model at gorm's
-// pluralised default table name — a schema mismatch with no compile error.
-//
-// Rather than trust a comment to keep that rule alive, this scans
-// internal/models for every TableName() method (so a newly added one is
-// covered automatically) and asserts the table it names actually exists in
-// the live schema. A deleted or mistyped TableName body fails this test
-// immediately instead of failing silently in production.
+// deadcode reports TableName() unreachable (gorm calls it by reflection); deleting one repoints the model.
 func TestGormTableNameResolvesToARealTable(t *testing.T) {
 	modelsDir := filepath.Join("..", "models")
 	entries, err := os.ReadDir(modelsDir)

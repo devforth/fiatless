@@ -12,10 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestEntityReadsPreloadParents verifies that token reads embed their Coin and
-// blockchain reads embed their Chain, and — critically — that the JOIN-based
-// "active" queries do not let the parent's columns (id/name/symbol, shared
-// across both tables) overwrite the child's own identity.
+// Also pins that JOIN-based active reads keep the child's id/name/symbol, not the parent's.
 func TestEntityReadsPreloadParents(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	repos := repositories.NewRepositories(db)
@@ -63,7 +60,6 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	}
 	assertTokens("GetActiveTokens", active)
 
-	// Blockchain single read preloads Chain and keeps its own identity.
 	bc, err := repos.Blockchain.GetBlockchainByID(ctx, ethMainnet)
 	if err != nil {
 		t.Fatalf("GetBlockchainByID: %v", err)
@@ -75,7 +71,6 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 		t.Fatalf("Chain not preloaded correctly: chain.ID=%s chainID=%s", bc.Chain.ID, bc.ChainID)
 	}
 
-	// Active blockchains (JOIN chains) must keep blockchain identity + preload Chain.
 	activeBcs, err := repos.Blockchain.GetActiveBlockchains(ctx, nil)
 	if err != nil {
 		t.Fatalf("GetActiveBlockchains: %v", err)

@@ -28,9 +28,6 @@ var databaseRoleSweepTables = []string{
 	"evm_sweep_erc20_plan_legs",
 }
 
-// databaseRoleAdminBaselineReads is the console's read surface as
-// migration 24 left it. The sticky test rolls back to that migration, so it
-// must compare against what was granted THEN, not what later migrations added.
 var databaseRoleAdminBaselineReads = []string{
 	"admin_users",
 	"blockchains",
@@ -47,60 +44,22 @@ var databaseRoleAdminBaselineReads = []string{
 	"wallets",
 }
 
-// databaseRoleAdminReads is the console role's ACTUAL read surface: it is
-// compared against the grants the migrations installed, so it must list every
-// granted table whether or not a resource still uses it. A resource added
-// without its grant is a console page that throws, so adding a resource means
-// adding a line here.
-//
-// It is NOT the inverse check. Four entries are grants with no AdminForth
-// resource left, all four over tables no Go code writes:
-// `wallet_sync_cursors` (resource removed with the wallet-sync engine),
-// `transactions` (removed with the legacy ingestion generation that was its
-// only writer), and `sweeping_sessions` + `sweeps` (removed with the sweeping
-// flow panel, which drew every money figure it displayed from `transactions`;
-// their Go models were deleted with them). All
-// four stay listed because the GRANT is still installed by a frozen migration
-// and only a new migration can REVOKE it; deleting a line here would fail this
-// test against the live catalog rather than narrow the console. Nothing binds
-// the resource directory to this list —
-// TestDatabaseRoleBoundaryMatchesAdminForthResources compares grants to this
-// static Go slice, not to the TypeScript resources[], so it cannot catch that
-// drift and will keep passing.
+// Must match the installed grants, including ones with no console resource left.
+// Nothing checks it against the console's resources[]: a new resource needs a grant and a line here.
 var databaseRoleAdminReads = append(
 	append([]string(nil), databaseRoleAdminBaselineReads...),
-	// migration 55, operator console
 	"audit_events",
 	"chain_sync_checkpoints",
 	"deposit_wallets",
 	"outbound_canonical_reorg_cases",
 	"outbound_reconciliation_cases",
 	"withdrawals",
-	// migration 89, persistent task health — the console shows an operator which
-	// loops last succeeded, so the grant is deliberate rather than incidental.
 	"task_health",
-	// Migration 19 in THIS directory: the console's roles and the permission
-	// keys each holds. Read on every authorized request to resolve the
-	// session's permissions, and written from the role editor. fiatless_runtime
-	// is granted nothing on it — no backend lane resolves a console permission
-	// — and the up migration proves that before it commits.
 	"admin_roles",
-	// Migration 11 in THIS directory (not the legacy stream): a view, and the
-	// only money object the console may read. It exists so the wallet page can
-	// show per-asset balances without the role holding chain_effects,
-	// chain_events, chain_assets or chain_runtime_identities — the up migration
-	// asserts it still holds none of those before it commits. The console reads
-	// it over its own endpoint rather than as an AdminForth resource, so this
-	// line is the grant's only declaration.
+	// The console's only money read; it has no AdminForth resource, so this line is its only declaration.
 	"wallet_asset_balances",
-	// Migration 12 in THIS directory: the list behind wallet_asset_balances'
-	// transaction_count, one row per wallet, asset and transaction. Same reason
-	// and same boundary as the line above — the console can read the aggregate
-	// and now the rows it decomposes into, and still holds SELECT on none of
-	// chain_effects, chain_events, chain_assets or chain_runtime_identities,
-	// which migration 12's up asserts before it commits.
+	// Also no AdminForth resource; same boundary as wallet_asset_balances.
 	"wallet_transactions",
-	// Migration 13: market observations and polling status, read only to operators.
 	"market_rate_observations",
 	"market_rate_provider_polls",
 )
@@ -323,38 +282,16 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	}
 }
 
-// TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin.
-//
-// THE BOUNDARY MOVED IN VERSION 23, from "the runtime may not touch the sweep
-// tables" to "the runtime may not ERASE them". The original rule assumed every
-// sweep transaction would assume fiatless_sweep_writer via SET ROLE. That was
-// never built -- no
-// production code calls SET ROLE, bootstrap-db-roles.sh REVOKEs the membership
-// that would allow it, the capability role is NOLOGIN, and it held INSERT on
-// one of seventeen tables anyway. So the rule this test pinned was not a
-// boundary the system respected; it was the reason the lane raised
-// `permission denied` every ten seconds and no deployment ever swept, while
-// /readyz reported the money lane healthy.
-//
-// What is still enforced, and is now the real rule, is below: these tables are
-// the evidence of what the lane did with money, so the runtime appends and
-// advances state and may never DELETE or TRUNCATE. fiatless_admin -- the
-// console's identity -- stays out entirely, which is the separation that does
-// hold something in.
+// The runtime may write the sweep tables but never DELETE or TRUNCATE them; the console may not touch them.
 func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	// The console identity may not touch the sweep lane at all; unchanged.
 	for _, table := range databaseRoleSweepTables {
 		if databaseRoleCanMutateTable(t, db, testutil.PostgresAdminRole, table) {
 			t.Errorf("role %s can mutate public.%s", testutil.PostgresAdminRole, table)
 		}
 	}
 
-	// The runtime must be able to write them -- it is the only role that can,
-	// and a sweep that cannot write its own bookkeeping cannot run. Asserted
-	// positively so this test fails again if version 23 is ever reverted
-	// without the lane being given another way in.
 	for _, table := range databaseRoleSweepTables {
 		if !databaseRoleCanMutateTable(t, db, testutil.PostgresRuntimeRole, table) {
 			t.Errorf("role %s cannot write public.%s, so the sweep lane cannot run",
@@ -428,22 +365,12 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	if !databaseRoleEqualStrings(got, want) {
 		t.Fatalf("AdminForth readable relations = %v, want %v", got, want)
 	}
-	// admin_users and admin_roles are the console's CRUD authority — who holds an
-	// account, and what an account may do (migration 19); audit_events is
-	// INSERT-only (migration 107) so a console mutation can name the human who
-	// made it. Nothing else may be written from the console, at all — see
-	// admin_console_boundary_test.go for what each of those actually admits.
-	//
-	// This list is the reviewed statement of the console's write surface, so a
-	// migration that grants it one more table fails here until somebody says so
-	// out loud. Migration 19 is exactly that: it widened the surface by one.
+	// The reviewed console write surface: a new grant must fail here until someone accepts it.
 	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_roles", "admin_users", "audit_events"}) {
 		t.Fatalf("AdminForth mutable relations = %v, want [admin_roles admin_users audit_events]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
-		// `security_admin` is the only role migration 19 seeds; the console
-		// creates the rest itself, which is the write exercised first here.
 		if err := admin.Exec(`
 			INSERT INTO admin_roles (name, label, permissions)
 			VALUES ('boundary_probe', 'Boundary probe', '["wallets:list"]'::jsonb)

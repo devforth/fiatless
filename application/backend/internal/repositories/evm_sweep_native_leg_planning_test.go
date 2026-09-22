@@ -220,14 +220,7 @@ func TestEVMSweepNativeLegPlanningUsesLowerCeilingAndPersistsEvidence(t *testing
 		t.Fatalf("native transfer released source lane: %+v", item)
 	}
 
-	// A DIFFERENT asset at the same address is enrolled, not written off.
-	//
-	// This asserted the opposite until migration 71, and that was the defect:
-	// uq_evm_sweep_items_active_lane carried no asset, so whichever session
-	// enrolled an address first took it and every other asset's session recorded
-	// a TERMINAL `address_lane_busy` skip for the whole round. The two assets
-	// still may not SIGN concurrently — that exclusion is the fee hold's, and it
-	// releases when the hold does — but they are both in the round now.
+	// Another asset at the same address is enrolled too; only signing is exclusive, via the fee hold.
 	tokenSession := newQueuedSweepSessionForAsset(
 		t, fixture.db, fixture.asset, fixture.asset.TokenAssetID,
 	)

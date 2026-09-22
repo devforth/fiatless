@@ -12,19 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The migration-41 round trip that used to stand here is gone with version 41
-// itself. It asserted only that bitcoin_utxos and bitcoin_utxo_reservations exist
-// and disappear on rollback; every test below inserts into both and exercises the
-// constraints on them, which proves presence AND enforcement rather than presence
-// alone. Migration 41's down was unguarded, so no fail-closed property went with it.
-
-// TestOneOutpointIsOneRow is the single most important property in the lane.
-//
-// A UTXO's identity IS its outpoint. The legacy `utxos` table has no such
-// constraint, so one coin can exist as two rows -- and then two withdrawals can
-// each reserve a "different" row for the same money, sign two transactions that
-// spend it, and one of them can never confirm while its funds are already
-// committed. No amount of application locking fixes a duplicated identity.
+// A UTXO's identity is its outpoint: two rows for one coin let two withdrawals reserve the same money.
 func TestOneOutpointIsOneRow(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("a1", 32)
@@ -32,7 +20,6 @@ func TestOneOutpointIsOneRow(t *testing.T) {
 	if err := fixture.insertUTXO(txid, 0, 100_000); err != nil {
 		t.Fatalf("the first coin was refused: %v", err)
 	}
-	// The same outpoint again.
 	err := fixture.insertUTXO(txid, 0, 100_000)
 	if err == nil {
 		t.Fatal("the same outpoint was inserted twice")
@@ -40,19 +27,11 @@ func TestOneOutpointIsOneRow(t *testing.T) {
 	if !strings.Contains(err.Error(), "uq_bitcoin_utxos_outpoint") {
 		t.Fatalf("the duplicate was refused for an unrelated reason: %v", err)
 	}
-	// A different vout of the same transaction is a DIFFERENT coin and must be
-	// accepted -- a constraint that refused it would make change unspendable.
 	if err := fixture.insertUTXO(txid, 1, 50_000); err != nil {
 		t.Fatalf("a second vout of the same transaction was refused: %v", err)
 	}
 }
 
-// TestAnOutpointCanOnlyBeReservedOnce is the double-spend guard.
-//
-// The reservation pointer lives ON the coin, so one outpoint has at most one
-// reservation by construction. Reserving is a single conditional UPDATE, which
-// is what makes concurrent reservers resolve to exactly one winner in the
-// database rather than in hopeful application code.
 func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("b2", 32)
@@ -61,8 +40,6 @@ func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 	}
 	fixture.reserveCoins(t, "consolidation", nil, map[string]int64{txid: 250_000})
 
-	// A SECOND reservation trying to take the same coin. The conditional UPDATE
-	// is what makes this safe: the second reserver sees no available row.
 	second := uuid.New()
 	affected, err := fixture.reserveAffected(txid, 0, second)
 	if err != nil {
@@ -73,11 +50,6 @@ func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 	}
 }
 
-// TestACoinAndItsReservationAgreeOnStatus pins the pairing in both directions.
-//
-// The status and the pointer are two spellings of one fact. A reserved coin with
-// no pointer is unreservable and invisible to release; an available coin WITH a
-// pointer is offered to a second signer while already committed.
 func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	subject := "0x" + strings.Repeat("c3", 32)
@@ -88,15 +60,11 @@ func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 	if err := fixture.insertUTXO(other, 0, 20_000); err != nil {
 		t.Fatal(err)
 	}
-	// A LIVE reservation, holding a different coin. It has to be live: the
-	// network trigger refuses a pointer to a terminal reservation before the
-	// pairing check is ever reached, which would make this test pass for the
-	// wrong reason.
+	// Must be live: a pointer to a terminal reservation is refused before the pairing check runs.
 	live := fixture.reserveCoins(
 		t, "consolidation", nil, map[string]int64{other: 20_000},
 	)
 
-	// 'reserved' with no pointer.
 	err := fixture.db.Exec(`
 		UPDATE bitcoin_utxos SET status = 'reserved', updated_at = clock_timestamp()
 		 WHERE txid = ? AND vout = 0`, subject).Error
@@ -107,7 +75,6 @@ func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 		t.Fatalf("refused for an unrelated reason: %v", err)
 	}
 
-	// A pointer while still 'available'.
 	err = fixture.db.Exec(`
 		UPDATE bitcoin_utxos
 		   SET reserved_by_reservation_id = ?, updated_at = clock_timestamp()
@@ -120,11 +87,6 @@ func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 	}
 }
 
-// TestACoinCannotPointAtATerminalReservation covers the guard that fired above.
-//
-// A coin pointing at a released or consumed reservation is stranded: nothing
-// releases a reservation that is already terminal, so the money is unreservable
-// forever with no error anywhere.
 func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	held := "0x" + strings.Repeat("d1", 32)
@@ -169,13 +131,6 @@ func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 	}
 }
 
-// TestTheOutpointAndItsValueAreImmutable covers the rewrite that changes nothing
-// visible.
-//
-// Moving a reservation onto a different coin, or changing a coin's value, needs
-// no status transition at all -- so a lifecycle guard that only watches `status`
-// would let it through, and the reservation's totals would then describe money
-// that is not there.
 func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("d4", 32)
@@ -201,11 +156,6 @@ func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 	}
 }
 
-// TestASpentCoinCannotComeBack proves the terminal is terminal.
-//
-// A spent coin returning to available would be offered to a signer as fundable
-// money that no longer exists on chain, and the transaction built from it would
-// be rejected by every node.
 func TestASpentCoinCannotComeBack(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("e5", 32)
@@ -228,21 +178,12 @@ func TestASpentCoinCannotComeBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("a spent coin was returned to available")
 	}
-	// protect_bitcoin_utxo_lifecycle's status-transition allowlist (checked
-	// before its later, more specific "cannot be un-spent" guard) already
-	// excludes spent->available, so that generic message is what actually fires
-	// here -- not the identity/value-immutability branch above it, and not some
-	// unrelated failure the bare err != nil check could not tell apart.
+	// The generic transition allowlist fires before the later "cannot be un-spent" guard.
 	if !strings.Contains(err.Error(), "invalid bitcoin UTXO status transition spent -> available") {
 		t.Fatalf("update was refused for the wrong reason: %v", err)
 	}
 }
 
-// TestAReservationCannotOutliveItsCoins covers the release barrier.
-//
-// A terminal reservation that still points at coins leaves them unreservable
-// forever: nothing releases a reservation that is already terminal, so the money
-// is stranded with no error anywhere.
 func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("a7", 32)
@@ -253,7 +194,7 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 		t, "consolidation", nil, map[string]int64{txid: 30_000},
 	)
 
-	// Releasing without freeing the coin must be refused at COMMIT.
+	// Refused at COMMIT: the barrier is deferred.
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		return tx.Exec(`
 			UPDATE bitcoin_utxo_reservations
@@ -270,7 +211,6 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 		t.Fatalf("refused for an unrelated reason: %v", err)
 	}
 
-	// Freeing the coin in the same transaction is accepted.
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			UPDATE bitcoin_utxos
@@ -291,18 +231,12 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 	}
 }
 
-// TestReservationTotalsMustEqualItsCoins covers the denormalised sum.
-//
-// reserved_amount_sat is what a solvency check reads. If it could exceed the real
-// sum a withdrawal would be signed against coins that are not there; if it could
-// fall short, change would be miscomputed and the difference paid to miners.
 func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("b8", 32)
 	if err := fixture.insertUTXO(txid, 0, 40_000); err != nil {
 		t.Fatal(err)
 	}
-	// A reservation claiming more than it holds.
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		reservation := uuid.New()
 		if err := tx.Exec(`
@@ -329,8 +263,6 @@ func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 	}
 }
 
-// TestAWithdrawalGetsAtMostOneActiveReservation stops a payment being funded
-// twice from two different coin sets.
 func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	withdrawal := fixture.seedWithdrawal(t)
@@ -341,9 +273,7 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 	}
 	fixture.reserveCoins(t, "withdrawal", &withdrawal, map[string]int64{first: 60_000})
 
-	// A second active reservation for the SAME withdrawal, funded by a
-	// different coin. Everything about it is individually valid; only the
-	// partial unique index refuses it.
+	// Individually valid in every other way: only the partial unique index refuses it.
 	second := "0x" + strings.Repeat("ca", 32)
 	if err := fixture.insertUTXO(second, 0, 70_000); err != nil {
 		t.Fatal(err)
@@ -375,12 +305,6 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 	}
 }
 
-// TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne pins the pairing
-// that keeps a hold attributable.
-//
-// A withdrawal reservation that lost its link would be an unattributable hold on
-// customer funds; a consolidation carrying one would attribute treasury
-// housekeeping to a customer's payment.
 func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	withdrawal := fixture.seedWithdrawal(t)
@@ -416,13 +340,6 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 	}
 }
 
-// TestTheUTXOSetRequiresProvenance proves a coin cannot enter the set without
-// saying where it was seen.
-//
-// A reservation lane over coins of unknown origin is durable and wrong, which is
-// worse than absent: it would confidently commit to money that may not exist.
-// These NOT NULLs are also what forces canonical Bitcoin ingestion to be built
-// before this lane can be fed.
 func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	err := fixture.db.Exec(`
@@ -441,11 +358,7 @@ func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 	}
 }
 
-// TestTheTxidStaysOnOneSpelling keeps the outpoint's identity single-valued.
-//
-// This deployment stores every chain's hashes 0x-prefixed and lowercase. A bare
-// or uppercase spelling would be a SECOND identity for one coin, which defeats
-// the unique index that the whole lane's safety rests on.
+// Bitcoin txids are stored 0x-prefixed lowercase; another spelling would be a second identity for one coin.
 func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	bare := strings.Repeat("ab", 32)
@@ -459,10 +372,6 @@ func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 		if err == nil {
 			t.Fatalf("a %s txid was accepted", name)
 		}
-		// ck_bitcoin_utxos_txid is the one constraint covering every malformed
-		// spelling in this table (format and the reserved zero hash alike), so
-		// naming it here is what tells this apart from, say, a coincidental
-		// uniqueness collision on a still-fresh, never-inserted txid.
 		if got := postgresConstraint(err); got != "ck_bitcoin_utxos_txid" {
 			t.Fatalf("a %s txid was refused by %q, want ck_bitcoin_utxos_txid: %v", name, got, err)
 		}
@@ -472,8 +381,6 @@ func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 	}
 }
 
-// bitcoinUTXOFixture is a canonical network with a confirmed block and
-// transaction, so a coin can carry the provenance the schema demands.
 type bitcoinUTXOFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
@@ -485,9 +392,7 @@ type bitcoinUTXOFixture struct {
 func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	// Built by hand rather than via seedConfirmationBlockchain, which creates a
-	// chain with no native coin -- and provisioning.Seed refuses that, correctly:
-	// a network whose native asset is unknown cannot have a canonical asset.
+	// Not seedConfirmationBlockchain: its chain has no native coin, which provisioning.Seed refuses.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	testutil.MustExec(t, db, `
@@ -500,10 +405,6 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Bitcoin UTXO test', 'BTC', 'testnet')`, blockchainID, chainID)
 
-	// A confirmation policy, because chain_transactions binds to one and the
-	// UTXO's provenance binds to a chain_transaction. bip122 is Bitcoin's CAIP-2
-	// namespace; provisioning.Seed is chain-neutral and does not gate on the
-	// sweep lane's supported-family list.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "bip122", Reference: "000000000019d6689c085ae1",
 		NativeDecimals: 8, RequiredConfirmations: 1,
@@ -561,13 +462,7 @@ func (f bitcoinUTXOFixture) insertUTXO(txid string, vout int, sats int64) error 
 	).Error
 }
 
-// reserveCoins creates a reservation AND attaches its coins in one transaction.
-//
-// That is not a convenience: assert_bitcoin_reservation_totals is DEFERRABLE
-// INITIALLY DEFERRED precisely because neither ordering satisfies an immediate
-// check -- the reservation must exist before a coin may point at it, and its
-// totals are only correct once every coin does. A helper that inserted the
-// reservation alone would be refused at COMMIT, which is the schema working.
+// One transaction: the deferred totals check needs the reservation and all its coins by COMMIT.
 func (f bitcoinUTXOFixture) reserveCoins(
 	t *testing.T,
 	purpose string,
@@ -614,7 +509,6 @@ func (f bitcoinUTXOFixture) reserveCoins(
 	return id
 }
 
-// seedWithdrawal creates the row a withdrawal-purpose reservation must point at.
 func (f bitcoinUTXOFixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	t.Helper()
 	var assetID uuid.UUID
@@ -635,8 +529,6 @@ func (f bitcoinUTXOFixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	return id
 }
 
-// reserveAffected performs the conditional UPDATE the lane's safety rests on:
-// only a coin that is still available can be taken.
 func (f bitcoinUTXOFixture) reserveAffected(
 	txid string, vout int, reservation uuid.UUID,
 ) (int64, error) {

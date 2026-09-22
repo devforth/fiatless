@@ -12,8 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Real-shaped Solana pubkeys. base58, CASE SIGNIFICANT — which is why nothing in
-// migration 46 folds them.
 const (
 	solanaSource      = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
 	solanaDestination = "3n1mGMhVXfgCLZrLTGDFrPeqZKgNBiRLpvSEVh4ANHrY"
@@ -135,13 +133,7 @@ func (f *solanaIntentFixture) count(t *testing.T) int64 {
 	return total
 }
 
-// TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid is the single-send
-// rule, and it is Tron's rather than EVM's.
-//
-// Solana has no nonce. Two signings commit to different blockhashes and are two
-// independently includable transactions — the cluster accepts both and the
-// withdrawal is paid twice. Nothing on chain prevents that, so this refusal is
-// the only thing that does.
+// Solana has no nonce: two signings with different blockhashes can both land, paying twice.
 func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
@@ -149,7 +141,6 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	// Height 100_050 is still inside the first intent's window.
 	err := f.sign(t, solanaIntent{
 		blockhash: solanaDestination, signedAtHeight: 100_050, lastValid: 100_150, seed: 2,
 	})
@@ -164,10 +155,7 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 	}
 }
 
-// TestASolanaBlockhashThatAgedOutPermitsAReSign is the definitive proof of
-// non-delivery. Once the cluster's height passes last_valid_block_height, no
-// validator will ever accept that transaction — refusing to re-sign after it
-// would strand the withdrawal forever.
+// Past last_valid_block_height the old tx can never land, so re-signing is safe.
 func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{
@@ -185,10 +173,7 @@ func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 	}
 }
 
-// TestTheSolanaWindowCannotExceedTheProtocolsOwn. Solana expires a blockhash
-// after 150 blocks. A stored window beyond that would claim a transaction is
-// still live when the cluster has already rejected it — turning a provable
-// non-send back into a guess, and stranding the withdrawal behind a phantom.
+// Solana expires a blockhash after 150 blocks; a longer stored window would call a dead tx live.
 func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
 	for name, intent := range map[string]solanaIntent{
 		"already closed": {signedAtHeight: 100_000, lastValid: 100_000, seed: 1},
@@ -208,8 +193,7 @@ func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
 	}
 }
 
-// TestSolanaPubkeysAreNotCaseFolded. base58 pubkeys are case significant; a CHECK
-// admitting only one case would refuse legitimate addresses.
+// base58 pubkeys are case significant.
 func TestSolanaPubkeysAreNotCaseFolded(t *testing.T) {
 	f := seedSolanaIntentFixture(t)
 	if !strings.ContainsAny(solanaSource, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
@@ -223,7 +207,6 @@ func TestSolanaPubkeysAreNotCaseFolded(t *testing.T) {
 	}
 }
 
-// TestASolanaIntentIsImmutable.
 func TestASolanaIntentIsImmutable(t *testing.T) {
 	f := seedSolanaIntentFixture(t)
 	if err := f.sign(t, solanaIntent{

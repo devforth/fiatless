@@ -65,10 +65,7 @@ func (r *SQLTokenRepository) GetActiveTokens(ctx context.Context, token *models.
 	return tokens, nil
 }
 
-// GetTokenByBlockchainAndContractAddress resolves a token deployment by its
-// (blockchain, contract) pair. Scoping by blockchain is required because the
-// same contract string can appear on multiple chains (e.g. deterministic EVM
-// deployments), so a contract-only lookup is ambiguous.
+// Scoped by blockchain: the same contract address can exist on several chains.
 func (r *SQLTokenRepository) GetTokenByBlockchainAndContractAddress(ctx context.Context, blockchainID uuid.UUID, contractAddress *string) (*models.Token, error) {
 	return r.GetToken(ctx, &models.Token{BlockchainID: blockchainID, ContractAddress: contractAddress})
 }

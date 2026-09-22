@@ -56,8 +56,6 @@ func (f *webhookFixture) deliveries() []recordedWebhook {
 	return append([]recordedWebhook(nil), f.received...)
 }
 
-// newWebhookFixture registers one endpoint pointing at a live TLS test server
-// whose response status the test controls.
 func newWebhookFixture(t *testing.T, status func() int) *webhookFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -126,9 +124,6 @@ func webhookScalar(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 	return count
 }
 
-// TestWebhookDeliverySignsAndDeliversOnce proves the whole path: an outbox
-// event fans out to the registered endpoint, is POSTed with a signature the
-// integrator can verify, and is recorded delivered exactly once.
 func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	eventID := fixture.emitEvent(t, "deposit.confirmed", `{"amount":"100"}`)
@@ -148,22 +143,16 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 		t.Fatalf("attempt header = %q, want 1", received[0].attempt)
 	}
 
-	// The integrator's verification must accept our signature.
 	secret, err := fixture.signer.EndpointSecret(fixture.endpoint.ID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Verified the way a receiver verifies: against its OWN clock at the moment
-	// the request arrived, with the freshness window read out of the signature.
 	arrived := time.Now().UTC()
 	if err := testutil.VerifyWebhookSignature(
 		secret, received[0].signature, arrived, received[0].body,
 	); err != nil {
 		t.Fatalf("integrator verification rejected our signature: %v", err)
 	}
-	// The same captured request, replayed past the window, is refused — which is
-	// what makes the window enforceable by the receiver rather than asserted by
-	// us. Nothing about the request changes; only the receiver's clock does.
 	if err := testutil.VerifyWebhookSignature(
 		secret, received[0].signature,
 		arrived.Add(webhooks.FreshnessWindow+time.Minute), received[0].body,
@@ -185,7 +174,6 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 		t.Fatal("event was not marked published")
 	}
 
-	// A second pass has nothing to do and must not re-deliver.
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("idle pass: %v", err)
 	}
@@ -194,8 +182,6 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	}
 }
 
-// TestWebhookDeliveryRetriesRejectedEndpoint proves a failing endpoint is
-// rescheduled with backoff rather than dropped or hot-looped.
 func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusInternalServerError })
 	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
@@ -216,7 +202,6 @@ func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 		t.Fatal("a rejected delivery was not rescheduled with backoff")
 	}
 
-	// The backoff must actually hold the next attempt back.
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
@@ -225,11 +210,6 @@ func TestWebhookDeliveryRetriesRejectedEndpoint(t *testing.T) {
 	}
 }
 
-// TestWebhookDeliveryGoneEndpointDeadLettersImmediately proves an HTTP 410
-// dead-letters on the FIRST attempt, with the endpoint's real status code
-// recorded. The prior code passed MaxAttempts where the status code belongs —
-// outside the 100-599 range nothing was stored — while the terminal decision
-// kept reading the attempt count, so the first 410 was silently retried.
 func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusGone })
 	eventID := fixture.emitEvent(t, "withdrawal.confirmed", `{"ok":false}`)
@@ -247,7 +227,6 @@ func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 		t.Fatal("a 410 response was not dead-lettered on the first attempt with its status code recorded")
 	}
 
-	// Dead means dead: no further requests reach the endpoint.
 	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
@@ -256,8 +235,6 @@ func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 	}
 }
 
-// TestWebhookDeliveryPublishesEventsWithNoEndpoints proves the outbox cannot
-// grow without bound when a project has registered nobody.
 func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	if err := fixture.db.Exec(`

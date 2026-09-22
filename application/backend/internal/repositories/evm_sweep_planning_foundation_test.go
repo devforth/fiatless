@@ -21,16 +21,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// sweepTreasuryAddress is the fixture treasury, DERIVED rather than hardcoded.
-//
-// It was a literal address with no known private key, which meant no test could
-// sign a treasury-sourced leg -- and a gas top-up is signed by the treasury. That
-// single gap blocked the end-to-end accounting proof for both the two-leg ERC-20
-// sweep and the TRC-20 sweep: every other row could be built, but the one
-// signature that proves the treasury actually funds the shortfall could not.
-//
-// It is a var computed from the same deterministic key sweepWalletMeta writes at
-// index 0, so the address and the key can never drift apart.
+// Derived, not hardcoded: a gas top-up is signed by the treasury, so its key must be known.
 var sweepTreasuryAddress = deriveSweepTreasuryAddress()
 
 func deriveSweepTreasuryAddress() string {
@@ -42,10 +33,6 @@ func deriveSweepTreasuryAddress() string {
 	return strings.ToLower(crypto.PubkeyToAddress(privateKey.PublicKey).Hex())
 }
 
-// sweepWalletIndexes remembers the BIP-44 index each fixture deposit wallet was
-// created with, so newSweepItem can write the same derivation path the wallet
-// row carries. Production copies the wallet's path; a fixture that disagreed
-// would surface as an opaque ErrCustodyIdentity.
 var sweepWalletIndexes sync.Map
 
 func sweepWalletIndex(wallet models.DepositWallet) uint32 {
@@ -237,22 +224,6 @@ func TestEVMSweepQueueSessionFailsClosedWithoutDeploymentPolicy(t *testing.T) {
 	}
 }
 
-// TestEVMSweepItemActiveLaneIsPerAsset pins the key of
-// uq_evm_sweep_items_active_lane after migration 71.
-//
-// It asserted the opposite until then — that an address already enrolled for ONE
-// asset refuses every other asset — and that was the defect, not the contract. A
-// round opens one session per sweepable asset, so under the old key whichever
-// session planned an address first took it and every other asset's session wrote
-// the address off as a terminal `address_lane_busy` skip for the whole round,
-// with no fairness rule and no retry: a wallet holding both ETH and USDC had one
-// of the two swept per round, decided by planning order.
-//
-// Concurrent SIGNING from one address is still forbidden — see
-// TestEVMSweepMixedWithdrawalAndSweepReservationsSerializeSameAccount and the
-// fee-reservation guard that enforces it — but that exclusion lives on the fee
-// hold, where it releases as soon as the hold does, not on an item row that
-// never released at all.
 func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -264,15 +235,12 @@ func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&first).Error; err != nil {
 		t.Fatalf("create first active item: %v", err)
 	}
-	// A DIFFERENT asset at the same address is admitted. This is the whole change.
 	second := newSweepItem(tokenSession, wallet)
 	if err := db.Omit(clause.Associations).Create(&second).Error; err != nil {
 		t.Fatalf("the token asset was refused the address the native asset holds: %v", err)
 	}
 
-	// The index must have GAINED the asset, not lost its key. Without this half
-	// the test above passes just as well against an index that was dropped, and a
-	// dropped one would let one asset's session enrol an address twice.
+	// Without this, the insert above would also pass against a dropped index.
 	var definition string
 	if err := db.Raw(`
 		SELECT indexdef FROM pg_indexes
@@ -292,11 +260,6 @@ func TestEVMSweepItemActiveLaneIsPerAsset(t *testing.T) {
 			definition)
 	}
 
-	// 'settled' is deliberately NOT in the predicate: that is what lets a swept
-	// address be enrolled again by a later round. It cannot be reached by a raw
-	// fixture write — migration 71's trigger demands a consumed fee hold —
-	// so the behavioural proof lives in
-	// TestEVMSweepSettledItemFreesItsAddressForTheNextRound.
 	if strings.Contains(definition, "settled") {
 		t.Fatalf("active lane index = %q, want settled excluded", definition)
 	}
@@ -420,8 +383,6 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 		Scan(&index).Error; err != nil {
 		t.Fatalf("allocate sweep wallet index: %v", err)
 	}
-	// The address is derived from a deterministic test key so signing tests can
-	// produce a real signature for this wallet; see sweepFixtureWalletSigner.
 	address := strings.ToLower(sweepFixtureWalletSigner(t, metadata.ID, index).GetAddress().Hex())
 	path := fmt.Sprintf("m/44'/60'/0'/0/%d", index)
 	walletID := uuid.New()
@@ -473,23 +434,14 @@ func sweepWalletMeta(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) models.W
 	if err := db.Omit(clause.Associations).Create(&metadata).Error; err != nil {
 		t.Fatalf("create sweep wallet metadata: %v", err)
 	}
-	// The treasury WALLET ROW, at index 0 of this same meta.
-	//
-	// It is not decoration. executionCustodyRow.identity refuses a treasury
-	// signer unless a persisted wallet exists at index 0 with a derivation path,
-	// a distinct wallet id from the deposit wallet's, and an address equal to the
-	// meta's main_wallet. Without this row every gas top-up preparation fails
-	// with ErrCustodyIdentity -- which is exactly why the two-leg accounting
-	// proof could never be written.
+	// Not decoration: custody identity refuses a treasury signer without this index-0 wallet row.
 	treasuryCreatedAt := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID:      uuid.New(),
 		Address: sweepTreasuryAddress,
 		MetaID:  metadata.ID,
 		Index:   0,
-		// Index 0 of coin 60, which is what ChainSignerBinding.MainDerivationPath
-		// also records. The two must agree or the identity's reconstructed path
-		// will not equal the stored one.
+		// Must equal ChainSignerBinding.MainDerivationPath, or the reconstructed identity will not match.
 		DerivationPath: "m/44'/60'/0'/0/0",
 		CreatedAt:      treasuryCreatedAt, UpdatedAt: treasuryCreatedAt,
 	}).Error; err != nil {
@@ -499,9 +451,7 @@ func sweepWalletMeta(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) models.W
 }
 
 func newSweepItem(session models.EVMSweepSession, wallet models.DepositWallet) models.EVMSweepItem {
-	// The path must match the wallet row's own derivation path, exactly as the
-	// production planner copies it; hardcoding index 1 only works while a test
-	// creates a single deposit wallet.
+	// Must match the wallet row's own path, as the production planner copies it.
 	path := fmt.Sprintf("m/44'/60'/0'/0/%d", sweepWalletIndex(wallet))
 	return models.EVMSweepItem{
 		ID: uuid.New(), SessionID: session.ID,

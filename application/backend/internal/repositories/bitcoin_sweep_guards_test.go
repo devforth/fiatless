@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// sweepRun inserts a consolidation run the way the lane would.
 func (f bitcoinUTXOFixture) sweepRun(
 	t *testing.T, reservation *uuid.UUID, status string,
 ) (uuid.UUID, error) {
@@ -70,8 +69,6 @@ func (f bitcoinUTXOFixture) signSweep(t *testing.T, intent sweepIntent) (uuid.UU
 		intent.treasurySat, intent.feeSat, intent.vsize).Error
 }
 
-// consolidationFixture is a run holding one reservation over two deposit coins,
-// which is the state a signing starts from.
 type consolidationFixture struct {
 	bitcoinUTXOFixture
 	runID         uuid.UUID
@@ -103,9 +100,6 @@ func seedConsolidation(t *testing.T) consolidationFixture {
 	}
 }
 
-// TestAConsolidationSignsOverExactlyItsReservedCoins is the positive case, and
-// it comes first on purpose: a suite of refusals proves only that the table
-// rejects things, which a table with a broken NOT NULL also does.
 func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
@@ -118,25 +112,17 @@ func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
 	}
 }
 
-// TestAConsolidationCannotLeaveReservedCoinsBehind covers the guard that makes
-// the reservation the plan. A transaction spending fewer coins than were held
-// would strand the remainder out of the selectable set forever while the run
-// reported that it had swept them.
 func TestAConsolidationCannotLeaveReservedCoinsBehind(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid: "0x" + strings.Repeat("c3", 32),
-		// One of the two coins, and only its value.
+		txid:       "0x" + strings.Repeat("c3", 32),
 		inputCount: 1, inputTotalSat: 400_000,
 		treasurySat: 395_000, feeSat: 5_000, vsize: 200,
 	})
 	assertRefusedBecause(t, err, "reservation", "spends")
 }
 
-// TestAConsolidationCannotInventInputValue is the same guard from the other
-// side: claiming more value than was reserved would let the fee arithmetic
-// balance against satoshis that do not exist.
 func TestAConsolidationCannotInventInputValue(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
@@ -148,10 +134,7 @@ func TestAConsolidationCannotInventInputValue(t *testing.T) {
 	assertRefusedBecause(t, err, "reservation", "spends")
 }
 
-// TestAConsolidationBalancesToTheSatoshi. On a UTXO chain the fee is whatever
-// the outputs do not account for, and a miner takes exactly that — so a row
-// whose numbers do not add up describes a payment to the miner that nobody
-// authorised.
+// The miner takes whatever the outputs do not account for.
 func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
@@ -164,9 +147,6 @@ func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_intents_balance")
 }
 
-// TestAConsolidationCannotCostMoreThanItMoves. A sweep that pays more in fees
-// than it consolidates destroys value; it is refused by the schema rather than
-// left to a policy setting, because no configuration should authorise it.
 func TestAConsolidationCannotCostMoreThanItMoves(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
@@ -178,9 +158,7 @@ func TestAConsolidationCannotCostMoreThanItMoves(t *testing.T) {
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_intents_fee_below_principal")
 }
 
-// TestAConsolidationMeetsTheRelayFloor. Below one satoshi per vbyte a
-// transaction is not slow — every node refuses to forward it — and the send
-// would report success.
+// Below 1 sat/vbyte nodes refuse to relay, yet the send would report success.
 func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
@@ -192,9 +170,6 @@ func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_intents_relay_floor")
 }
 
-// TestASweepRunCannotClaimAWithdrawalsCoins. A withdrawal's reservation reaching
-// this lane would have its coins swept to the treasury while the withdrawal
-// still believed it was funded by them.
 func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := "0x" + strings.Repeat("d4", 32)
@@ -209,21 +184,13 @@ func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
 	assertRefusedBecause(t, err, "not a consolidation")
 }
 
-// TestASweepRunThatHasSentMustNameItsCoins. A broadcast run with no reservation
-// has money in flight that nothing is holding coins for.
-//
-// `signing` is exempt in both directions and that is the point of the test:
-// selection happens inside it, so a run is claimed with no coins and acquires
-// them a statement later. An earlier version of this constraint required a
-// reservation from `signing` onwards and made the claim itself impossible.
+// signing is exempt: a run is claimed with no coins and selects them a statement later.
 func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	if _, err := fixture.sweepRun(t, nil, "signing"); err != nil {
 		t.Fatalf("a claim into signing with no coins yet was refused: %v", err)
 	}
 
-	// A queued run has not selected, so naming coins would claim a commitment
-	// that has not been made.
 	txid := "0x" + strings.Repeat("e5", 32)
 	if err := fixture.insertUTXO(txid, 0, 500_000); err != nil {
 		t.Fatalf("mint a coin: %v", err)
@@ -233,14 +200,10 @@ func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
 	_, err := fixture.sweepRun(t, &reservation, "queued")
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_runs_reservation_by_status")
 
-	// And a broadcast run with no coins is refused: it has sent money that
-	// nothing is holding inputs for.
 	_, err = fixture.sweepRun(t, nil, "broadcast")
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_runs_reservation_by_status")
 }
 
-// TestOnlyOneConsolidationRunsAtATime. Two concurrent runs would race for the
-// same coins, and a consolidation is never urgent enough to be worth that.
 func TestOnlyOneConsolidationRunsAtATime(t *testing.T) {
 	fixture := seedConsolidation(t)
 	second := "0x" + strings.Repeat("f6", 32)
@@ -253,13 +216,7 @@ func TestOnlyOneConsolidationRunsAtATime(t *testing.T) {
 	assertRefusedBecause(t, err, "uq_bitcoin_sweep_runs_in_flight")
 }
 
-// TestSignedSweepCoinsCannotBeHandedBack is migration 42's guard, extended.
-//
-// The hazard is sharper for a sweep than for a withdrawal: these coins are
-// exactly the ones a withdrawal would select next. Release them, let a
-// withdrawal spend and broadcast, and the still-valid consolidation bytes can
-// confirm first — invalidating the withdrawal, which reports broadcast and never
-// confirms.
+// Released coins could go to a withdrawal that the still-valid sweep bytes then invalidate.
 func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
@@ -271,11 +228,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 		t.Fatalf("sign the consolidation: %v", err)
 	}
 
-	// The coins are returned to the selectable set FIRST. That ordering matters:
-	// releasing while they still point at the reservation is refused by a
-	// different constraint entirely ("still holds 2 coins"), so a test that
-	// skipped this step would pass with this guard deleted — it would be
-	// measuring the ordering rule, not the signed-coins rule.
+	// Free the coins first: otherwise another constraint refuses the release and this guard goes untested.
 	if err := fixture.db.Exec(`
 		UPDATE bitcoin_utxos
 		   SET status = 'available', reserved_by_reservation_id = NULL,
@@ -291,9 +244,6 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 		 WHERE id = ?`, fixture.reservationID).Error
 	assertRefusedBecause(t, err, "signed by sweep intent", "cannot be released")
 
-	// Consuming stays open, and is the only safe recovery. It cannot be reached
-	// by fiat either: the schema requires the coins to be spent first, which is
-	// exactly the evidence that makes handing them back a non-question.
 	if err := fixture.db.Exec(`
 		UPDATE bitcoin_utxos
 		   SET status = 'spent', reserved_by_reservation_id = NULL,
@@ -312,9 +262,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	}
 }
 
-// TestTheWithdrawalReleaseGuardStillWorks. Migration 47 REPLACES migration 42's
-// function to check a second table, and a replace restates the whole body — so
-// the half that was already there has to be proved present, not assumed.
+// CREATE OR REPLACE restates the whole guard, so the withdrawal half must be proved, not assumed.
 func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
 	fixture := seedBitcoinSigningFixture(t)
 	if err := fixture.signIntent(t, fixture.intent(1, "07")); err != nil {
@@ -329,8 +277,6 @@ func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
 	assertRefusedBecause(t, err, "was signed by intent", "cannot be released")
 }
 
-// TestASweepIntentIsImmutable. The signed parameters ARE the transaction;
-// editing one describes different bytes than the ones that were signed.
 func TestASweepIntentIsImmutable(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
@@ -351,9 +297,7 @@ func TestASweepIntentIsImmutable(t *testing.T) {
 	assertRefusedBecause(t, err, "immutable")
 }
 
-// TestATxidMustBeThisDeploymentsSpelling. A node answers in bare hex; admitting
-// that spelling too would let one transaction exist under two identities, and
-// every lookup keyed on one of them would miss the other.
+// A node answers in bare hex; accepting both spellings would give one transaction two identities.
 func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
 	fixture := seedConsolidation(t)
 	for name, txid := range map[string]string{
@@ -375,9 +319,7 @@ func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
 	}
 }
 
-// assertRefusedBecause requires the error to be present AND to be the one the
-// test is about. Without the second half, a typo in a column name produces a
-// different refusal and the test passes having proved nothing.
+// Must match the named refusal: a typo'd column also errors, and would pass a bare err != nil.
 func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 	t.Helper()
 	if err == nil {
@@ -390,10 +332,6 @@ func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 	}
 }
 
-// TestASweepLinkIsImmutable pins bitcoin_sweep_transaction_links_immutable
-// (migration 8): the row that ties a consolidation to the transaction the chain
-// confirmed is append-only, because settlement reads it to decide which coins are
-// really gone.
 func TestASweepLinkIsImmutable(t *testing.T) {
 	fixture := seedConsolidation(t)
 	txid := "0x" + strings.Repeat("c3", 32)
