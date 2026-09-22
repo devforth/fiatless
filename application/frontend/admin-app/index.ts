@@ -66,10 +66,12 @@ const CONSOLE_PAGES: {
   {
     path: "/overview",
     component: { file: "@@/Overview.vue", meta: { mode: appMode } },
+    meta: { title: "Home" },
   },
   {
     path: "/rates",
     component: { file: "@@/Rates.vue", meta: { mode: appMode } },
+    meta: { title: "Prices" },
   },
   ...[
     ["blockchains", "Blockchains", "Networks"],

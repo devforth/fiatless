@@ -80,6 +80,8 @@ const hash = computed(() => displayedHash(record.value?.tx_hash, explorer.value)
 const confirmations = computed(() => {
   const row = record.value ?? {};
   if (row.confirmation_mode !== "count") return formatConfirmationProgress(row).headline;
+  // Settled: the count keeps growing forever, and "178148 of 1" reads like an error.
+  if (row.state === "confirmed") return `${row.required_confirmation_count ?? "—"} required · met`;
   return `${row.current_confirmation_count ?? "—"} of ${row.required_confirmation_count ?? "—"}`;
 });
 const walletHref = computed(() => (record.value?.wallet_id && can(core.adminUser, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(record.value.wallet_id)}` : undefined));
