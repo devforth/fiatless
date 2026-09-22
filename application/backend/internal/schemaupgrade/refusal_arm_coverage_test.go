@@ -35,6 +35,24 @@ import (
 // written by every OTHER package's test binary, and those are separate processes
 // in an unspecified order. scripts/ci/refusal-arms.sh runs the suite first and
 // this second.
+//
+// KNOWN BLIND SPOT, and it is not small. The observer is gorm's Logger.Trace,
+// which gorm calls per STATEMENT. A DEFERRABLE INITIALLY DEFERRED trigger fires
+// at COMMIT, and when a test uses db.Transaction(...) the commit error is
+// returned by gorm's wrapper without ever passing through Trace. Those refusals
+// are invisible here.
+//
+// Measured, not suspected: validate_project_asset_posting_reference is one such
+// trigger, this instrument recorded 3 of its arms (110, 317, 352), and
+// internal/repositories/outbound_execution_prerequisites_test.go demonstrably
+// reaches six more by itself. So the figures below are a LOWER bound, and the
+// bound is worst exactly where it matters -- the settlement guards are the
+// deferred ones.
+//
+// Closing it means wrapping the gorm ConnPool so the TxCommitter records the
+// commit error, roughly sixty lines, touching how all 69 packages open a
+// database. Until then, read a low number as "at most this much is unreached",
+// never as "this much is reached".
 func TestRefusalArmCoverage(t *testing.T) {
 	log := os.Getenv("FIATLESS_REFUSAL_RECONCILE")
 	if log == "" {
@@ -92,15 +110,17 @@ func TestRefusalArmCoverage(t *testing.T) {
 	// Grow-only. A refactor that deletes a test is free to lower reach; it just
 	// has to say so by editing this file, in a diff a reviewer sees.
 	//
-	// Measured 2026-09-22 under -p 4: 147 of 546 arms and 121 of 1195
-	// constraints. The floors sit a little under those because the suite has
+	// Measured 2026-09-22 under -p 4: 163 of 546 arms and 124 of 1195
+	// constraints, up from 147/121 when the instrument landed -- the eighteen
+	// arms added that day to the withdrawal asset guard and the ledger posting
+	// guard moved it by sixteen. The floors sit under those because the suite has
 	// timing-dependent paths -- a lease that expires, a contended claim -- whose
 	// refusal is real but not guaranteed on every run. A floor AT the measured
 	// value would go red on scheduling noise and be raised to make it green,
 	// which is how a ratchet becomes a rubber stamp.
 	const (
-		armFloor        = 140
-		constraintFloor = 115
+		armFloor        = 155
+		constraintFloor = 118
 	)
 	if coveredArms < armFloor {
 		t.Errorf("RAISE arms reached fell to %d, below the recorded %d",
