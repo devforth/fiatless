@@ -7,126 +7,157 @@ export type WithdrawalView = {
   tone: ConsoleTone;
   pill: string;
   dot: string;
-  /** Whether its bytes could be on chain: only a broadcast one can double-spend if re-armed. */
+  /** What the record says about the chain where a hash alone does not; empty when the pill already says it. */
   chainProof: string;
+  /** One line under the status of a stuck payout; empty otherwise. */
+  reason: string;
+  /** The longer explanation behind reason, for a tooltip. */
   why: string;
-  shortWhy: string;
 };
 
 // Codes the outbound lanes write (recovery.go, claim.go, settlement.go, family stores); unknown ones render verbatim.
-const FAILURES: Record<string, { why: string; short: string; broadcast: boolean; chainProof?: string }> = {
+const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean; chainProof?: string }> = {
   attempts_exhausted: {
-    short: "All retries used · no chain payment recorded",
-    why:
-      "Every retry was used. The lane recorded that no signed transaction reached the chain "
-      + "and released the payout's holds. This payout will not retry automatically.",
+    reason: "Gave up after all retries",
+    why: "Every retry was used. The lane recorded no chain payment and released the payout's holds. It will not retry automatically.",
     broadcast: false,
     // FailExhausted also closes expired, unincluded broadcasts: it does not mean no bytes were sent.
     chainProof: "No chain payment recorded",
   },
   insufficient_balance: {
-    short: "Confirmed ledger balance was insufficient",
-    why:
-      "The confirmed ledger balance could not cover the reservation when the payout was claimed. "
-      + "Nothing was sent. Review the available balance and the requested amount.",
+    reason: "Not enough confirmed balance",
+    why: "The ledger balance could not cover it. Nothing was sent.",
     broadcast: false,
   },
   signing_failed: {
-    short: "Could not be signed · funds untouched",
+    reason: "Could not be signed · funds untouched",
     why: "The transaction could not be signed. Nothing reached the network.",
     broadcast: false,
   },
   rejected_before_send: {
-    short: "Refused before sending · funds untouched",
-    why: "Refused before any bytes left this process. Nothing reached the network.",
+    reason: "Refused before sending · funds untouched",
+    why: "Refused before sending. Nothing reached the network.",
     broadcast: false,
   },
   node_rejected: {
-    short: "Node refused the transaction",
+    reason: "Node refused the transaction",
     why: "The node refused a broadcast. Check its recorded response and any transaction hash before treating the payout as unpaid.",
     broadcast: true,
     chainProof: "Node rejected broadcast",
   },
   protocol_execution_failed: {
-    short: "Contract call failed on chain · fee spent",
+    reason: "Contract call failed on chain · fee spent",
     why: "The chain accepted the transaction and the contract call failed. The fee was spent.",
     broadcast: true,
   },
   send_outcome_unknown: {
-    short: "Node never answered · MAY be on chain",
-    why:
-      "The send neither succeeded nor failed — the node never answered. The transaction MAY be "
-      + "on the network. Check chain inclusion before submitting another payout.",
-    broadcast: true,
-  },
-  expired: {
-    short: "Expired before confirming",
-    why: "The signed transaction passed its expiry without confirming. Its bytes can no longer be included.",
+    reason: "Node never answered · MAY be on chain",
+    why: "The node never answered, so the transaction MAY be on the network. Check chain inclusion before submitting another payout.",
     broadcast: true,
   },
   unsigned_claim_lease_expired: {
-    short: "Signing lease lapsed · funds untouched",
-    why: "The signing lease lapsed before anything was signed. Nothing reached the network.",
+    reason: "Never signed · funds untouched",
+    why: "Never signed. Nothing reached the network.",
     broadcast: false,
   },
   reconciliation_lease_expired: {
-    short: "Operator case lease lapsed",
-    why: "An operator case was open and its lease lapsed. The case decides what happens next.",
+    reason: "Operator case lapsed",
+    why: "An open operator case decides what happens next.",
     broadcast: true,
   },
 };
 
-const STATUSES: Record<string, { label: string; tone: ConsoleTone; chainProof: string }> = {
-  queued: { label: "Queued", tone: "neutral", chainProof: "Not signed yet" },
-  signing: { label: "Signing", tone: "neutral", chainProof: "Chain outcome not yet known" },
-  broadcast: { label: "Broadcast", tone: "warning", chainProof: "Sent, not yet confirmed" },
-  confirming: { label: "Confirming", tone: "warning", chainProof: "On chain, below the policy" },
-  confirmed: { label: "Paid", tone: "positive", chainProof: "Confirmed on chain" },
-  failed: { label: "Failed", tone: "negative", chainProof: "No chain outcome recorded" },
-  operator_attention: {
-    label: "Needs an operator",
-    tone: "negative",
-    chainProof: "Unresolved — see the case",
-  },
+const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
+  queued: { label: "Queued", tone: "neutral" },
+  signing: { label: "Signing", tone: "neutral" },
+  broadcast: { label: "Sent", tone: "warning" },
+  confirming: { label: "Confirming", tone: "warning" },
+  confirmed: { label: "Confirmed", tone: "positive" },
+  failed: { label: "Failed", tone: "negative" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+  // Only ever from displayStatus: the withdrawals column cannot hold these.
+  reconciliation_required: { label: "Reconciling", tone: "warning" },
+  operator_attention: { label: "Needs an operator", tone: "negative" },
 };
 
-export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
-  const status = typeof record?.status === "string" ? record.status : "";
-  const code = typeof record?.failure_code === "string" ? record.failure_code : "";
-  const known = STATUSES[status];
-  const label = known?.label ?? (status || "—");
-  const tone: ConsoleTone = known?.tone ?? "neutral";
+const IN_FLIGHT = new Set(["queued", "signing", "broadcast", "confirming"]);
 
+// The merchant API's effective_status (repositories/external_api.go GetWithdrawal): an open reorg case overrides the column.
+export function displayStatus(status: unknown, openCaseStatus: unknown): string {
+  const own = typeof status === "string" ? status : "";
+  if (typeof openCaseStatus !== "string" || openCaseStatus === "" || openCaseStatus === "resolved") return own;
+  return openCaseStatus === "operator_attention" ? "operator_attention" : "reconciliation_required";
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
+  const status = text(record?.status);
+  const shown = text(record?._display_status) || status;
+  const code = text(record?.failure_code);
+  const known = STATUSES[shown];
+  const tone: ConsoleTone = known?.tone ?? "neutral";
   const failure = code ? FAILURES[code] : undefined;
   // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
-  const hash = typeof record?.tx_hash === "string" ? record.tx_hash : "";
-  let chainProof = known?.chainProof ?? "No answer";
+  const hash = text(record?.tx_hash);
+
+  let chainProof = status === "failed" ? "No chain outcome recorded" : status === "cancelled" ? "Never broadcast" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {
     chainProof = "Hash recorded — verify on chain";
   } else if (failure) {
-    chainProof = failure.chainProof ?? (failure.broadcast ? "May be on chain — check its outcome" : "Never broadcast");
+    chainProof = failure.chainProof ?? (failure.broadcast ? "May be on chain" : "Never broadcast");
   }
 
+  let reason = failure?.reason ?? "";
   let why = failure?.why ?? "";
-  let shortWhy = failure?.short ?? "";
   if (hash && failure && !failure.broadcast) {
+    reason = "Failure has a hash · verify chain outcome";
     why = "The record includes a transaction hash alongside a failure reported before payment. Check its chain outcome before taking further action.";
-    shortWhy = "Failure has a hash · verify chain outcome";
   }
   if (code && !failure) {
-    why = `Failed with '${code}', which this console does not have a description for. Read failure_message.`;
-    shortWhy = `'${code}' — not described here`;
+    reason = code;
+    why = `No description for '${code}'.`;
+  }
+  if (shown !== status) {
+    reason = "Orphaned by a chain reorg";
+    why = "An open reorg case overrides this payout's status until it is resolved.";
+  } else if (!reason && IN_FLIGHT.has(status) && text(record?.last_error)) {
+    reason = "An attempt recorded an error";
+    why = text(record?.last_error);
   }
 
   return {
-    label,
+    label: known?.label ?? (shown || "—"),
     tone,
     pill: TONES[tone].pill,
     dot: TONES[tone].dot,
     chainProof,
+    reason,
     why,
-    shortWhy,
   };
+}
+
+export type PayoutStep = { label: string; state: "done" | "current" | "todo" | "stopped" };
+
+const STEPS = ["Queued", "Signing", "Sent", "Confirming", "Confirmed"];
+const REACHED: Record<string, number> = { queued: 0, signing: 1, broadcast: 2, confirming: 3, confirmed: 4 };
+
+// Failed, cancelled, reorged or unknown: the steps the record proves, then where it stopped.
+export function payoutSteps(record: Record<string, unknown>): PayoutStep[] {
+  const status = text(record?.status);
+  const shown = text(record?._display_status) || status;
+  const reached = REACHED[status];
+  if (shown === status && reached !== undefined) {
+    return STEPS.map((label, index) => ({
+      label,
+      state: index < reached || status === "confirmed" ? "done" : index === reached ? "current" : "todo",
+    }));
+  }
+  const sent = Boolean(text(record?.broadcast_at) || text(record?.tx_hash));
+  return [
+    ...STEPS.slice(0, sent ? 3 : 1).map((label) => ({ label, state: "done" as const })),
+    { label: withdrawalView(record).label, state: "stopped" },
+  ];
 }
 
 export function attemptsView(

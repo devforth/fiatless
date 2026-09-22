@@ -1,5 +1,5 @@
 // Shared by the route (the trust boundary) and the dialog. Chain rules stay in the backend, whose refusal is shown verbatim.
-import { isPositiveExactDecimal } from "./exactDecimal.js";
+import { addExactDecimals, canonicalExactDecimal, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 
 export const FEE_POLICIES = ["slow", "normal", "fast"] as const;
 export type FeePolicy = (typeof FEE_POLICIES)[number];
@@ -136,22 +136,6 @@ export function toCreateWithdrawalRequest(submission: WithdrawalSubmission): Cre
   };
 }
 
-/** The confirmation sentence: every value the backend will act on, in plain words. */
-export function describeWithdrawal(input: {
-  amount: string;
-  symbol: string;
-  network: string;
-  address: string;
-  tag: number | null;
-  feePolicy: string;
-}): string {
-  const tag = input.tag === null ? "" : ` (destination tag ${input.tag})`;
-  return (
-    `Send ${input.amount} ${input.symbol} on ${input.network} from the treasury ` +
-    `to ${input.address}${tag} with fee policy ${input.feePolicy}.`
-  );
-}
-
 // Backend errors are { error: { code, message } }, console routes' are { error: "…" }; the code is kept for tickets.
 export function errorMessageOf(body: unknown, status: number): string {
   const error = (body as { error?: unknown } | null)?.error;
@@ -168,12 +152,13 @@ export interface AssetOption {
   label: string;
   symbol: string;
   network: string;
+  networkId: string;
   decimals: number | null;
   usesTag: boolean;
   destinationType: DestinationType;
 }
 
-// Symbols repeat across networks (USDT on Tron and Ethereum), so every label names its network.
+// Only what can be paid out. Symbols repeat across networks (USDT on Tron and Ethereum), so every label names its network.
 export function assetOptions(assets: unknown[], networks: unknown[]): AssetOption[] {
   const networkById = new Map<string, { name: string; chain_code: string }>();
   for (const network of networks as Array<Record<string, unknown>>) {
@@ -187,20 +172,39 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
   const options: AssetOption[] = [];
   for (const asset of assets as Array<Record<string, unknown>>) {
     if (typeof asset?.id !== "string") continue;
-    const network = networkById.get(String(asset.network_id)) ?? { name: "unknown network", chain_code: "" };
-    const withdraw = (asset.capabilities as { withdraw?: unknown } | undefined)?.withdraw === true;
+    if ((asset.capabilities as { withdraw?: unknown } | undefined)?.withdraw !== true) continue;
+    const networkId = String(asset.network_id ?? "");
+    const network = networkById.get(networkId) ?? { name: "unknown network", chain_code: "" };
     const symbol = String(asset.symbol ?? asset.asset_key ?? asset.id);
     options.push({
       value: asset.id,
-      label: `${symbol} · ${network.name}${withdraw ? "" : " (withdrawals disabled)"}`,
+      label: `${symbol} · ${network.name}`,
       symbol,
       network: network.name,
+      networkId,
       decimals: typeof asset.decimals === "number" ? asset.decimals : null,
       usesTag: usesDestinationTag(network.chain_code),
       destinationType: destinationTypeFor(asset.standard),
     });
   }
   return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
+}
+
+// Home's "Ready to pay out": the ledger's available amount, capped by what the treasury holds on chain.
+// Null is unknown, never zero: no ledger row, no treasury row, incomplete history or no successful scan.
+export function payableAmount(
+  ledger: { available?: unknown } | null | undefined,
+  treasury: { confirmed_amount?: unknown; history_complete?: unknown } | null | undefined,
+  scanned: boolean,
+): string | null {
+  if (!ledger || !treasury || treasury.history_complete !== true || !scanned) return null;
+  try {
+    const available = canonicalExactDecimal(ledger.available);
+    const onChain = canonicalExactDecimal(treasury.confirmed_amount);
+    return isPositiveExactDecimal(addExactDecimals(available, multiplyExactDecimals(onChain, "-1"))) ? onChain : available;
+  } catch {
+    return null;
+  }
 }
 
 // randomUUID exists only in secure contexts; getRandomValues keeps plain-http LAN consoles working.

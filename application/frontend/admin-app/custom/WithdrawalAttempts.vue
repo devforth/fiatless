@@ -1,28 +1,14 @@
 <template>
-  <span
-    class="console-figure text-[13px]"
-    :class="attempts.exhausted ? 'text-consoleNegative' : 'text-consoleTextDim'"
-    :title="attempts.exhausted ? 'Every retry was used.' : undefined"
-  >{{ attempts.text }}</span>
+  <span class="font-mono" :class="attempts.exhausted ? 'text-consoleNegative' : ''" :title="attempts.exhausted ? 'Every retry was used.' : undefined">{{ attempts.text }}</span>
+  <span v-if="next" class="text-consoleTextDim"> · next {{ next }}</span>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type {
-  AdminForthResourceColumnCommon,
-  AdminForthResourceCommon,
-  AdminUser,
-} from "@/types/Common";
-
+import { formatConsoleDateTime } from "./consoleDate";
 import { attemptsView } from "./withdrawalState";
 
-const props = defineProps<{
-  column: AdminForthResourceColumnCommon;
-  record: Record<string, unknown>;
-  meta?: unknown;
-  resource: AdminForthResourceCommon;
-  adminUser?: AdminUser;
-}>();
-
+const props = defineProps<{ record: Record<string, unknown> }>();
 const attempts = computed(() => attemptsView(props.record));
+const next = computed(() => formatConsoleDateTime(props.record.next_attempt_at));
 </script>

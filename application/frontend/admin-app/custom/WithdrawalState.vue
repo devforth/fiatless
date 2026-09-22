@@ -5,39 +5,22 @@
       :class="view.pill"
     >
       <span class="h-[5px] w-[5px] shrink-0 rounded-full" :class="view.dot" aria-hidden="true"></span>
-      {{ record.status === 'confirmed' ? 'Confirmed' : view.label }}
+      {{ view.label }}
     </span>
-    <p v-if="detailed" class="mt-1 text-xs text-consoleTextDim">{{ view.chainProof }}</p>
     <p
-      v-if="detailed && view.why"
-      class="mt-0.5 max-w-[52ch] text-xs leading-[1.45] text-consoleTextFaint"
-    >{{ view.why }}</p>
-    <p
-      v-else-if="detailed && view.shortWhy"
-      class="mt-0.5 text-xs text-consoleTextFaint"
-      :title="view.why"
-    >{{ view.shortWhy }}</p>
+      v-if="view.reason"
+      class="mt-1 max-w-[260px] truncate text-xs"
+      :class="view.tone === 'negative' ? 'text-consoleNegative' : 'text-consoleTextDim'"
+      :title="view.why || view.reason"
+    >{{ view.reason }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type {
-  AdminForthResourceColumnCommon,
-  AdminForthResourceCommon,
-  AdminUser,
-} from "@/types/Common";
-
 import { withdrawalView } from "./withdrawalState";
 
-const props = defineProps<{
-  column: AdminForthResourceColumnCommon;
-  record: Record<string, unknown>;
-  meta?: unknown;
-  resource: AdminForthResourceCommon;
-  adminUser?: AdminUser;
-}>();
-
+// Also a list cell: AdminForth passes column, resource and meta too, declared so they do not land on the root as attributes.
+const props = defineProps<{ record: Record<string, unknown>; column?: unknown; resource?: unknown; meta?: unknown; adminUser?: unknown }>();
 const view = computed(() => withdrawalView(props.record));
-const detailed = computed(() => (props.meta as { detailed?: boolean } | undefined)?.detailed === true);
 </script>

@@ -3,11 +3,11 @@ import test from "node:test";
 
 import {
   assetOptions,
-  describeWithdrawal,
   destinationTypeFor,
   errorMessageOf,
   FEE_POLICIES,
   mintSubmissionId,
+  payableAmount,
   parseWithdrawalSubmission,
   toCreateWithdrawalRequest,
   usesDestinationTag,
@@ -139,31 +139,6 @@ test("every bad field is refused by name", () => {
   assert.deepEqual([...FEE_POLICIES], ["slow", "normal", "fast"]);
 });
 
-test("the confirmation sentence restates every value the backend will act on", () => {
-  assert.equal(
-    describeWithdrawal({
-      amount: "12.5",
-      symbol: "TRX",
-      network: "TRON Nile",
-      address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA",
-      tag: null,
-      feePolicy: "normal",
-    }),
-    "Send 12.5 TRX on TRON Nile from the treasury to TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA with fee policy normal.",
-  );
-  assert.equal(
-    describeWithdrawal({
-      amount: "20",
-      symbol: "XRP",
-      network: "XRPL Testnet",
-      address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
-      tag: 12345,
-      feePolicy: "fast",
-    }),
-    "Send 20 XRP on XRPL Testnet from the treasury to rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH (destination tag 12345) with fee policy fast.",
-  );
-});
-
 test("a refusal is shown as the backend wrote it", () => {
   assert.equal(
     errorMessageOf(
@@ -182,7 +157,7 @@ test("a refusal is shown as the backend wrote it", () => {
   assert.equal(errorMessageOf({ error: "" }, 500), "The request failed with status 500");
 });
 
-test("the asset select names the network and marks what cannot withdraw", () => {
+test("the asset select lists only what can be paid out, each naming its network", () => {
   const networks = [
     { id: "n-tron", name: "TRON Nile", chain_code: "tron" },
     { id: "n-xrpl", name: "XRPL Testnet", chain_code: "xrpl" },
@@ -191,10 +166,12 @@ test("the asset select names the network and marks what cannot withdraw", () => 
   const assets = [
     { id: "a-usdt-tron", network_id: "n-tron", symbol: "USDT", standard: "tron_trc20", decimals: 6, capabilities: { withdraw: true } },
     { id: "a-trx", network_id: "n-tron", symbol: "TRX", standard: "native", decimals: 6, capabilities: { withdraw: true } },
-    { id: "a-xrp", network_id: "n-xrpl", symbol: "XRP", standard: "native", decimals: null, capabilities: { withdraw: false } },
+    { id: "a-xrp", network_id: "n-xrpl", symbol: "XRP", standard: "native", decimals: null, capabilities: { withdraw: true } },
     { id: "a-usdc-sol", network_id: "n-sol", symbol: "USDC", standard: "solana_spl", decimals: 6, capabilities: { withdraw: true } },
     { id: "a-orphan", network_id: "n-gone", symbol: "ORPHAN", standard: "native", decimals: 18, capabilities: { withdraw: true } },
-    { symbol: "no id" },
+    { id: "a-off", network_id: "n-tron", symbol: "OFF", standard: "native", decimals: 6, capabilities: { withdraw: false } },
+    { id: "a-unknown", network_id: "n-tron", symbol: "UNK", standard: "native", decimals: 6 },
+    { symbol: "no id", capabilities: { withdraw: true } },
   ];
   const options = assetOptions(assets, networks);
   assert.deepEqual(
@@ -204,13 +181,14 @@ test("the asset select names the network and marks what cannot withdraw", () => 
       "TRX · TRON Nile",
       "USDT · TRON Nile",
       "ORPHAN · unknown network",
-      "XRP · XRPL Testnet (withdrawals disabled)",
+      "XRP · XRPL Testnet",
     ],
   );
   const xrp = options.find((option) => option.value === "a-xrp")!;
   assert.equal(xrp.usesTag, true);
   assert.equal(xrp.decimals, null);
   assert.equal(xrp.destinationType, "address");
+  assert.equal(xrp.networkId, "n-xrpl");
   const usdc = options.find((option) => option.value === "a-usdc-sol")!;
   assert.equal(usdc.usesTag, false);
   assert.equal(usdc.destinationType, "wallet_owner");
@@ -218,7 +196,35 @@ test("the asset select names the network and marks what cannot withdraw", () => 
   assert.equal(usdt.usesTag, false);
   assert.equal(usdt.decimals, 6);
   assert.equal(usdt.destinationType, "address");
+  assert.equal(usdt.networkId, "n-tron");
   assert.deepEqual(assetOptions([], []), []);
+});
+
+test("available to pay out is the lower of ledger and treasury, exactly, and unknown is never zero", () => {
+  const treasury = (confirmed_amount: unknown, history_complete: unknown = true) => ({ confirmed_amount, history_complete });
+  // The ledger is lower.
+  assert.equal(payableAmount({ available: "5" }, treasury("12.5"), true), "5");
+  // The treasury is lower: ledger money still on deposit addresses cannot be sent yet.
+  assert.equal(payableAmount({ available: "12.5" }, treasury("5.25"), true), "5.25");
+  assert.equal(payableAmount({ available: "7" }, treasury("7.000"), true), "7");
+  assert.equal(
+    payableAmount({ available: "1.000000000000000001" }, treasury("1.000000000000000002"), true),
+    "1.000000000000000001",
+  );
+  assert.equal(
+    payableAmount({ available: "1.000000000000000002" }, treasury("1.000000000000000001"), true),
+    "1.000000000000000001",
+  );
+  assert.equal(payableAmount({ available: "0" }, treasury("3"), true), "0");
+  // Unknown on either side is unknown, not 0 and not the other side's figure.
+  assert.equal(payableAmount(null, treasury("3"), true), null);
+  assert.equal(payableAmount({ available: "3" }, null, true), null);
+  assert.equal(payableAmount({ available: null }, treasury("3"), true), null);
+  assert.equal(payableAmount({ available: "3" }, treasury(null), true), null);
+  assert.equal(payableAmount({ available: "3" }, treasury("3", false), true), null);
+  assert.equal(payableAmount({ available: "3" }, treasury("3", null), true), null);
+  assert.equal(payableAmount({ available: "3" }, treasury("3"), false), null, "no successful scan");
+  assert.equal(payableAmount({ available: "abc" }, treasury("3"), true), null);
 });
 
 test("a submission id is a fresh v4 uuid, with or without randomUUID", () => {

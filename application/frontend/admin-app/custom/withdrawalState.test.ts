@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { attemptsView, withdrawalView } from "./withdrawalState.js";
+import { attemptsView, displayStatus, payoutSteps, withdrawalView } from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
   const view = withdrawalView({ status: "failed", failure_code: "attempts_exhausted" });
@@ -18,6 +18,7 @@ test("an unknown send outcome is never reported as 'never broadcast'", () => {
   // The node never answered, so the bytes may be on chain; "not sent" would invite a second payout.
   const view = withdrawalView({ status: "failed", failure_code: "send_outcome_unknown" });
   assert.match(view.chainProof, /May be on chain/);
+  assert.match(view.reason, /MAY be on chain/);
   assert.match(view.why, /Check chain inclusion before submitting another payout/);
 });
 
@@ -28,30 +29,76 @@ test("a hash is evidence to inspect, not proof of chain inclusion", () => {
     tx_hash: "0xabc",
   });
   assert.equal(view.chainProof, "Hash recorded — verify on chain");
+  assert.equal(view.reason, "Failure has a hash · verify chain outcome");
   assert.match(view.why, /Check its chain outcome/);
   assert.doesNotMatch(view.why, /nothing was sent|released the payout/);
-  assert.equal(withdrawalView({ status: "confirmed", tx_hash: "0xabc" }).chainProof, "Confirmed on chain");
+  assert.equal(withdrawalView({ status: "broadcast", tx_hash: "0xabc" }).chainProof, "Hash recorded — verify on chain");
+  // Inclusion is proven: the pill says it, so no hedge sits under the hash.
+  assert.equal(withdrawalView({ status: "confirmed", tx_hash: "0xabc" }).chainProof, "");
+  assert.equal(withdrawalView({ status: "confirming", tx_hash: "0xabc" }).chainProof, "");
 });
 
 test("a failure code this console does not know is printed verbatim", () => {
   const view = withdrawalView({ status: "failed", failure_code: "some_new_code" });
+  assert.equal(view.reason, "some_new_code");
   assert.match(view.why, /'some_new_code'/);
-  assert.match(view.why, /does not have a description/);
+  assert.match(view.why, /No description/);
   assert.equal(view.chainProof, "No chain outcome recorded");
 });
 
-test("a paid withdrawal reads as paid, and is the only positive tone", () => {
-  assert.equal(withdrawalView({ status: "confirmed" }).label, "Paid");
+test("a confirmed payout reads as confirmed, and is the only positive tone", () => {
+  assert.equal(withdrawalView({ status: "confirmed" }).label, "Confirmed");
   assert.equal(withdrawalView({ status: "confirmed" }).tone, "positive");
-  for (const status of ["queued", "signing", "broadcast", "confirming", "failed"]) {
+  const others = ["queued", "signing", "broadcast", "confirming", "failed", "cancelled", "reconciliation_required", "operator_attention"];
+  for (const status of others) {
     assert.notEqual(withdrawalView({ status }).tone, "positive", status);
   }
+  assert.equal(withdrawalView({ status: "broadcast" }).label, "Sent");
+  // Cancelled had no entry and showed its raw lowercase spelling.
+  assert.equal(withdrawalView({ status: "cancelled" }).label, "Cancelled");
+  assert.equal(withdrawalView({ status: "cancelled" }).chainProof, "Never broadcast");
 });
 
 test("an unrecognised status keeps its own spelling", () => {
   const view = withdrawalView({ status: "quarantined" });
   assert.equal(view.label, "quarantined");
   assert.notEqual(view.tone, "positive");
+});
+
+test("an open reorg case overrides the status the way the merchant API does", () => {
+  assert.equal(displayStatus("confirmed", null), "confirmed");
+  assert.equal(displayStatus("confirmed", undefined), "confirmed");
+  assert.equal(displayStatus("confirmed", ""), "confirmed");
+  assert.equal(displayStatus("confirmed", "resolved"), "confirmed", "a resolved case is not open");
+  assert.equal(displayStatus("confirmed", "operator_attention"), "operator_attention");
+  assert.equal(displayStatus("confirmed", "open"), "reconciliation_required");
+  assert.equal(displayStatus("confirming", "reappeared"), "reconciliation_required");
+  assert.equal(displayStatus("failed", "open"), "reconciliation_required");
+  assert.equal(displayStatus(null, null), "");
+});
+
+test("a reorged payout never reads as confirmed", () => {
+  const record = { status: "confirmed", tx_hash: "0xabc", _display_status: displayStatus("confirmed", "open") };
+  const view = withdrawalView(record);
+  assert.equal(view.label, "Reconciling");
+  assert.notEqual(view.tone, "positive");
+  assert.equal(view.reason, "Orphaned by a chain reorg");
+  assert.ok(view.why.length > 0);
+  const attention = withdrawalView({ ...record, _display_status: displayStatus("confirmed", "operator_attention") });
+  assert.equal(attention.label, "Needs an operator");
+  assert.equal(attention.tone, "negative");
+  // The overlay outranks a failure reason: the pill and its line must agree.
+  const failed = withdrawalView({ status: "failed", failure_code: "node_rejected", _display_status: "reconciliation_required" });
+  assert.equal(failed.reason, "Orphaned by a chain reorg");
+});
+
+test("an error on a payout still in flight gets one neutral line; the raw answer stays in the tooltip", () => {
+  const view = withdrawalView({ status: "queued", last_error: "rpc: connection reset" });
+  assert.equal(view.reason, "An attempt recorded an error");
+  assert.equal(view.why, "rpc: connection reset");
+  assert.notEqual(view.tone, "negative");
+  assert.equal(withdrawalView({ status: "confirmed", last_error: "old" }).reason, "", "a finished payout is not stuck");
+  assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
 });
 
 test("attempts read as a fraction and flag the exhausted case", () => {
@@ -68,25 +115,55 @@ test("attempts read as a fraction and flag the exhausted case", () => {
   assert.deepEqual(attemptsView({}), { text: "—", exhausted: false });
 });
 
-test("every described failure has a short form, and it fits a list cell", () => {
-  // The list renders shortWhy: a code with only a sentence would leave its list cell blank.
+test("every described failure has a one-line reason that fits under the pill", () => {
   const codes = [
     "attempts_exhausted", "insufficient_balance", "signing_failed",
     "rejected_before_send", "node_rejected", "protocol_execution_failed",
-    "send_outcome_unknown", "expired", "unsigned_claim_lease_expired",
+    "send_outcome_unknown", "unsigned_claim_lease_expired",
     "reconciliation_lease_expired",
   ];
   for (const code of codes) {
     const view = withdrawalView({ status: "failed", failure_code: code });
-    assert.ok(view.shortWhy.length > 0, `${code} has no short form`);
+    assert.ok(view.reason.length > 0, `${code} has no reason`);
     assert.ok(view.why.length > 0, `${code} has no sentence`);
+    assert.ok(!view.reason.includes(code), `${code}: the reason must not be the raw code`);
     // About one line of a list column at 12px.
-    assert.ok(view.shortWhy.length <= 48, `${code}: "${view.shortWhy}" is ${view.shortWhy.length}`);
+    assert.ok(view.reason.length <= 48, `${code}: "${view.reason}" is ${view.reason.length}`);
   }
 });
 
 test("a row with nothing wrong says nothing", () => {
   const view = withdrawalView({ status: "confirmed", tx_hash: "0xabc" });
   assert.equal(view.why, "");
-  assert.equal(view.shortWhy, "");
+  assert.equal(view.reason, "");
+});
+
+const states = (record: Record<string, unknown>) =>
+  payoutSteps(record).map((step) => `${step.label}:${step.state}`);
+
+test("the steps follow the status, and a confirmed payout completes every one", () => {
+  assert.deepEqual(states({ status: "queued" }), [
+    "Queued:current", "Signing:todo", "Sent:todo", "Confirming:todo", "Confirmed:todo",
+  ]);
+  assert.deepEqual(states({ status: "broadcast", tx_hash: "0xabc" }), [
+    "Queued:done", "Signing:done", "Sent:current", "Confirming:todo", "Confirmed:todo",
+  ]);
+  assert.deepEqual(states({ status: "confirmed", tx_hash: "0xabc" }), [
+    "Queued:done", "Signing:done", "Sent:done", "Confirming:done", "Confirmed:done",
+  ]);
+});
+
+test("a stopped payout shows only the steps its record proves, then where it stopped", () => {
+  assert.deepEqual(states({ status: "failed", failure_code: "signing_failed" }), ["Queued:done", "Failed:stopped"]);
+  assert.deepEqual(states({ status: "cancelled" }), ["Queued:done", "Cancelled:stopped"]);
+  assert.deepEqual(
+    states({ status: "failed", failure_code: "send_outcome_unknown", broadcast_at: "2026-09-22T10:00:00Z" }),
+    ["Queued:done", "Signing:done", "Sent:done", "Failed:stopped"],
+  );
+  // A reorg case: never "Confirmed:done" while the case is open.
+  assert.deepEqual(
+    states({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }),
+    ["Queued:done", "Signing:done", "Sent:done", "Reconciling:stopped"],
+  );
+  assert.deepEqual(states({ status: "quarantined" }), ["Queued:done", "quarantined:stopped"]);
 });

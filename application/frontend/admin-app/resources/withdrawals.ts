@@ -1,151 +1,131 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
-import { CHAIN_LOGO_ANNOTATION, EXPLORER_TX_ANNOTATION, foreignKeyOf } from "../custom/addressDisplay.js";
-import { explorerTxUrl } from "../custom/explorerLink.js";
+import { displayStatus } from "../custom/withdrawalState.js";
 import { sensitiveColumn } from "../permissions.js";
+import { annotateNetworks } from "./networkFence.js";
+
+// The open case is picked exactly as repositories/external_api.go GetWithdrawal picks it for effective_status.
+const EVIDENCE_SQL = `
+  SELECT w.id::text AS withdrawal_id,
+         (SELECT reorg_case.status
+            FROM public.outbound_canonical_reorg_cases AS reorg_case
+           WHERE reorg_case.withdrawal_id = w.id
+             AND reorg_case.blockchain_id = w.blockchain_id
+             AND reorg_case.chain_asset_id = w.chain_asset_id
+             AND reorg_case.status <> 'resolved'
+           ORDER BY reorg_case.generation DESC, reorg_case.created_at DESC, reorg_case.id DESC
+           LIMIT 1) AS open_case_status,
+         tx.inclusion_position::text AS block,
+         tx.fee::text AS fee
+    FROM public.withdrawals AS w
+    LEFT JOIN public.chain_transactions AS tx ON tx.id = w.chain_transaction_id
+   WHERE w.id = ANY($1::uuid[])`;
 
 // Symbols come from the balance view: the console role has no grant on chain_assets.
-const linkExplorers: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
+const SYMBOL_SQL = `
+  SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
+   WHERE chain_asset_id = ANY($1::uuid[])`;
+
+const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
+  const client = adminforth.resource("withdrawals").dataConnector.client;
+  // Fails closed: without the case read a reorged payout would read "Confirmed".
+  let evidence: Map<string, Record<string, unknown>>;
   try {
-    const [networks, families, assets] = await Promise.all([
-      adminforth.resource("blockchains").list([], 1000, 0, [], ["id", "chain_id", "name", "network", "explorer_url"]),
-      adminforth.resource("chains").list([], 1000, 0, [], ["id", "code", "logo_url"]),
-      adminforth.resource("withdrawals").dataConnector.client.query(
-        `SELECT DISTINCT chain_asset_id AS id, symbol FROM public.wallet_asset_balances
-         WHERE chain_asset_id = ANY($1::uuid[])`,
-        [[...new Set(rows.map((row) => row.chain_asset_id).filter((id) => typeof id === "string"))]],
-      ),
+    const result = await client.query(EVIDENCE_SQL, [rows.map((row) => String(row.id))]);
+    evidence = new Map(
+      result.rows.filter((row: Record<string, unknown>) => typeof row.withdrawal_id === "string")
+        .map((row: Record<string, unknown>) => [row.withdrawal_id as string, row]),
+    );
+  } catch (error: unknown) {
+    console.error(`payout status overlay failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { ok: false, error: "Payout status is unavailable" };
+  }
+  for (const row of rows) {
+    const found = evidence.get(String(row.id));
+    row._display_status = displayStatus(row.status, found?.open_case_status);
+    row._block = found?.block ?? null;
+    row._fee = found?.fee ?? null;
+  }
+  try {
+    await annotateNetworks(rows, adminforth);
+    const assets = await client.query(SYMBOL_SQL, [
+      [...new Set(rows.map((row) => row.chain_asset_id).filter((id) => typeof id === "string"))],
     ]);
-    const codeByFamily = new Map<string, { code: unknown; logo: unknown }>();
-    for (const family of families) {
-      if (typeof family?.id === "string") codeByFamily.set(family.id, { code: family.code, logo: family.logo_url });
-    }
     const symbolByAsset = new Map<string, string>(assets.rows.map((asset: { id: string; symbol: string }) => [asset.id, asset.symbol]));
-    const byNetwork = new Map<string, { code: unknown; logo: unknown; name: unknown; network: unknown; explorer: unknown }>();
-    for (const network of networks) {
-      if (typeof network?.id !== "string") continue;
-      byNetwork.set(network.id, {
-        code: typeof network.chain_id === "string" ? codeByFamily.get(network.chain_id)?.code : null,
-        logo: typeof network.chain_id === "string" ? codeByFamily.get(network.chain_id)?.logo : null,
-        name: network.name,
-        network: network.network,
-        explorer: network.explorer_url ?? null,
-      });
-    }
-    for (const row of rows) {
-      // AdminForth has already rewritten this foreignResource column to { label, pk } here.
-      const blockchainId = foreignKeyOf(row, "blockchain_id");
-      const chain = blockchainId ? byNetwork.get(blockchainId) : undefined;
-      row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash, chain?.code);
-      row[CHAIN_LOGO_ANNOTATION] = chain?.logo ?? null;
-      row._chain_name = chain?.name ?? null;
-      row._chain_network = chain?.network ?? null;
-      row._asset_symbol = symbolByAsset.get(String(row.chain_asset_id)) ?? null;
-    }
+    for (const row of rows) row._asset_symbol = symbolByAsset.get(String(row.chain_asset_id)) ?? null;
   } catch (error: unknown) {
     // DB errors can name columns and roles: log the cause; the operator just gets plain hashes.
-    console.error(
-      `withdrawal explorer links unavailable: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    console.error(`payout explorer links unavailable: ${error instanceof Error ? error.message : String(error)}`);
   }
   return { ok: true };
 };
+
+const showOnly = { show: true, list: false, filter: false };
 
 // The console's DB role may only SELECT withdrawals; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "withdrawals",
   resourceId: "withdrawals",
-  label: "Withdrawals",
+  label: "Payouts",
   recordLabel: (r) => `${r.id}`,
   options: {
     allowedActions: { edit: false, delete: false, create: false },
-    // Withdrawals are queued through NewWithdrawal.vue's audited route, never a resource create.
-    pageInjections: { list: {
-      beforeActionButtons: "@@/NewWithdrawal.vue",
-      afterBreadcrumbs: "@@/WithdrawalsAttention.vue",
-    } },
+    // Payouts are queued through NewWithdrawal.vue's audited route, never a resource create.
+    pageInjections: { list: { beforeActionButtons: "@@/NewWithdrawal.vue" } },
     defaultSort: { columnName: "created_at", direction: "desc" },
   },
   hooks: {
-    list: { afterDatasourceResponse: linkExplorers },
-    show: { afterDatasourceResponse: linkExplorers },
+    list: { afterDatasourceResponse: annotate },
+    show: { afterDatasourceResponse: annotate },
   },
   columns: [
-    {
-      name: "created_at",
-      label: "Created",
-      type: AdminForthDataTypes.DATETIME,
-    },
+    { name: "created_at", label: "Created", type: AdminForthDataTypes.DATETIME },
     {
       name: "id",
-      label: "Payout",
+      label: "Payout ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalValue.vue" },
-      showIn: { show: true, list: true, filter: true },
-    },
-    {
-      name: "blockchain_id",
-      label: "Chain",
-      type: AdminForthDataTypes.STRING,
-      foreignResource: { resourceId: "blockchains" },
-      components: { list: "@@/LedgerChain.vue" },
-    },
-    {
-      name: "chain_asset_id",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "status",
-      type: AdminForthDataTypes.STRING,
-      components: {
-        list: "@@/WithdrawalState.vue",
-        show: { file: "@@/WithdrawalState.vue", meta: { detailed: true } },
-      },
-      enum: [
-        { value: "queued", label: "Queued" },
-        { value: "signing", label: "Signing" },
-        { value: "broadcast", label: "Broadcast" },
-        { value: "confirming", label: "Confirming" },
-        { value: "confirmed", label: "Confirmed" },
-        { value: "failed", label: "Failed" },
-        { value: "cancelled", label: "Cancelled" },
-      ],
+      showIn: { show: true, list: false, filter: true },
     },
     {
       // STRING, never DECIMAL: AdminForth's ValueRenderer parseFloats decimals, so 1 wei would read 1e-18.
       name: "amount",
+      label: "Amount",
       type: AdminForthDataTypes.STRING,
-      components: {
-        list: "@@/WithdrawalValue.vue",
-        show: "@@/WithdrawalValue.vue",
-      },
+      components: { list: "@@/WithdrawalValue.vue" },
+      showIn: { show: true, list: true, filter: false },
     },
     {
-      name: "raw_amount",
-      label: "Base units (as broadcast)",
+      name: "blockchain_id",
+      label: "Network",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
+      foreignResource: { resourceId: "blockchains" },
+      components: { list: "@@/LedgerChain.vue" },
     },
-    {
-      name: "source",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
-    },
-    ...["destination_type", "fee_policy", "requested_by"].map((name) => ({
-      name, type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    })),
     {
       name: "destination_address",
       label: "Destination",
       type: AdminForthDataTypes.STRING,
       components: { list: "@@/WithdrawalValue.vue" },
       ...sensitiveColumn("withdrawals", "destination_address"),
+    },
+    {
+      name: "status",
+      label: "Status",
+      type: AdminForthDataTypes.STRING,
+      components: { list: "@@/WithdrawalState.vue" },
+      enum: [
+        { value: "queued", label: "Queued" },
+        { value: "signing", label: "Signing" },
+        { value: "broadcast", label: "Sent" },
+        { value: "confirming", label: "Confirming" },
+        { value: "confirmed", label: "Confirmed" },
+        { value: "failed", label: "Failed" },
+        { value: "cancelled", label: "Cancelled" },
+      ],
     },
     {
       name: "destination_tag",
@@ -157,72 +137,14 @@ export default {
       type: AdminForthDataTypes.STRING,
       ...sensitiveColumn("withdrawals", "destination_memo", { list: false, filter: false }),
     },
-    {
-      name: "tx_hash",
-      label: "Chain proof",
-      type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalValue.vue" },
-    },
-    {
-      name: "attempt_count",
-      type: AdminForthDataTypes.STRING,
-      label: "Tries",
-      components: {
-        list: "@@/WithdrawalAttempts.vue",
-        show: "@@/WithdrawalAttempts.vue",
-      },
-    },
-    {
-      name: "max_attempts",
-      type: AdminForthDataTypes.STRING,
-      // Hidden but still fetched: the Tries cell renders "3 / 10" from it.
-      showIn: { show: false, list: false, filter: false },
-    },
-    {
-      name: "failure_code",
-      label: "Why it is stuck",
-      type: AdminForthDataTypes.STRING,
-      components: { list: "@@/WithdrawalValue.vue" },
-      showIn: { show: true, list: true, filter: true },
-    },
-    {
-      name: "failure_message",
-      type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "last_error",
-      type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false, filter: false },
-    },
-    ...["last_attempt_at", "next_attempt_at", "last_error_at"].map((name) => ({
-      name, type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
+    // The detail page and the status cell read these; the list shows none of them.
+    ...[
+      "chain_asset_id", "chain_transaction_id", "tx_hash", "fee_policy", "requested_by",
+      "attempt_count", "max_attempts", "failure_code",
+    ].map((name) => ({ name, type: AdminForthDataTypes.STRING, showIn: showOnly })),
+    ...["failure_message", "last_error"].map((name) => ({ name, type: AdminForthDataTypes.TEXT, showIn: showOnly })),
+    ...["last_attempt_at", "next_attempt_at", "broadcast_at", "completed_at"].map((name) => ({
+      name, type: AdminForthDataTypes.DATETIME, showIn: showOnly,
     })),
-    {
-      name: "lease_owner",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "lease_expires_at",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "broadcast_at",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "completed_at",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: true },
-    },
-    {
-      name: "updated_at",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
-    },
   ],
 } as AdminForthResourceInput;
