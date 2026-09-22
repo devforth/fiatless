@@ -32,7 +32,7 @@ func tronSweepPolicies(reference string) []evmsweep.AssetPolicy {
 // not deliberately turned sweeping on must get a deployment that cannot move a
 // customer's deposit, and must get it without having to configure anything.
 func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
-	_, enabled, err := resolveTronSweepPolicies(evmsweep.TronSweepTaskConfig{}, "", nil)
+	_, enabled, err := resolveTronSweepPolicies(evmsweep.TronSweepTaskConfig{}, nil)
 	if err != nil {
 		t.Fatalf("the zero configuration failed to resolve: %v", err)
 	}
@@ -41,23 +41,11 @@ func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
 	}
 }
 
-// The refusal must name the Tron variable, not another family's.
-func TestTheRetiredTronPolicyVariableIsRefusedByName(t *testing.T) {
-	_, enabled, err := resolveTronSweepPolicies(
-		enabledTronSweepConfig(), `[{"asset_key":"native"}]`, tronSweepPolicies(tronSweepTestReference))
-	if err == nil || enabled {
-		t.Fatalf("TRON_SWEEP_POLICIES_JSON was accepted: enabled=%t err=%v", enabled, err)
-	}
-	if !strings.Contains(err.Error(), "TRON_SWEEP_POLICIES_JSON") {
-		t.Fatalf("the refusal does not name the variable to unset: %v", err)
-	}
-}
-
 // TestValidTronSweepConfigurationResolves is the positive case, and it exists so
 // the refusals around it cannot all be passing for the wrong reason.
 func TestValidTronSweepConfigurationResolves(t *testing.T) {
 	set, enabled, err := resolveTronSweepPolicies(
-		enabledTronSweepConfig(), "", tronSweepPolicies(tronSweepTestReference))
+		enabledTronSweepConfig(), tronSweepPolicies(tronSweepTestReference))
 	if err != nil {
 		t.Fatalf("a valid Tron sweep configuration was refused: %v", err)
 	}
@@ -76,7 +64,7 @@ func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 		config := enabledTronSweepConfig()
 		config.PollInterval = poll
 		_, enabled, err := resolveTronSweepPolicies(
-			config, "", tronSweepPolicies(tronSweepTestReference))
+			config, tronSweepPolicies(tronSweepTestReference))
 		if err == nil || enabled || !strings.Contains(err.Error(), "TRON_SWEEP_POLL_INTERVAL") {
 			t.Fatalf("a %s poll interval: enabled=%t err=%v", name, enabled, err)
 		}
@@ -88,7 +76,7 @@ func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 func TestTronSweepRefusesAReferenceFromAnotherFamily(t *testing.T) {
 	for _, reference := range []string{"", "1", "0x2B6653DC", "0x2b6653d"} {
 		_, enabled, err := resolveTronSweepPolicies(
-			enabledTronSweepConfig(), "", tronSweepPolicies(reference))
+			enabledTronSweepConfig(), tronSweepPolicies(reference))
 		if err == nil {
 			t.Fatalf("reference %q was accepted (enabled=%t)", reference, enabled)
 		}

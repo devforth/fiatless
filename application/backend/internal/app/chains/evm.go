@@ -199,8 +199,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.ApplyProcessMode(d.Mode); err != nil {
 		return false, err
 	}
-	// Refusing the retired policy variable here would end the process;
-	// buildSweepWorker refuses it from Provision instead.
 	sweepEnabled := c.cfg.Sweep.Enabled
 	if sweepEnabled && !c.cfg.CanonicalEnabled {
 		// With canonical off the lane would start, claim nothing and report success.
@@ -500,11 +498,7 @@ func (c *evmChain) buildSweepWorker(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
 ) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
-	enabled, err := c.cfg.Sweep.enabledOrRefuse()
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolve EVM sweep configuration: %w", err)
-	}
-	if !enabled {
+	if !c.cfg.Sweep.Enabled {
 		return nil, nil, nil
 	}
 

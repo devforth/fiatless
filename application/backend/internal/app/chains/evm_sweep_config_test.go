@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 )
 
 func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
-	keys := []string{"EVM_SWEEP_ENABLED", "EVM_SWEEP_POLICIES_JSON", "EVM_SWEEP_POLL_INTERVAL"}
+	keys := []string{"EVM_SWEEP_ENABLED", "EVM_SWEEP_POLL_INTERVAL"}
 	for _, key := range keys {
 		value, present := os.LookupEnv(key)
 		if present {
@@ -32,18 +31,17 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	if err := envconfig.Process(context.Background(), &defaults); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.Enabled || defaults.PoliciesJSON != "" || defaults.PollInterval != 30*time.Second {
+	if defaults.Enabled || defaults.PollInterval != 30*time.Second {
 		t.Fatalf("unexpected EVM sweep defaults: %#v", defaults)
 	}
 
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
-	t.Setenv("EVM_SWEEP_POLICIES_JSON", "[]")
 	t.Setenv("EVM_SWEEP_POLL_INTERVAL", "45s")
 	var configured evmSweepConfig
 	if err := envconfig.Process(context.Background(), &configured); err != nil {
 		t.Fatal(err)
 	}
-	if !configured.Enabled || configured.PoliciesJSON != "[]" || configured.PollInterval != 45*time.Second {
+	if !configured.Enabled || configured.PollInterval != 45*time.Second {
 		t.Fatalf("unexpected EVM sweep overrides: %#v", configured)
 	}
 }
@@ -64,41 +62,6 @@ func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 		t.Fatal("expected EVM sweeping without canonical ingestion to fail closed")
 	} else if !strings.Contains(err.Error(), "requires EVM_CANONICAL_ENABLED=true") {
 		t.Fatalf("unexpected enabled EVM sweeping error: %v", err)
-	}
-}
-
-// The retired variable is refused, whatever the switch says.
-func TestTheRetiredPolicyVariableIsRefusedNotIgnored(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		t.Run(fmt.Sprintf("switch %t", enabled), func(t *testing.T) {
-			config := validEVMSweepConfig()
-			config.Enabled = enabled
-			config.PoliciesJSON = `[{"chain_id":1,"asset_key":"native"}]`
-
-			_, _, err := config.resolve(nil)
-			if err == nil {
-				t.Fatal("EVM_SWEEP_POLICIES_JSON was accepted; it no longer decides anything")
-			}
-			for _, want := range []string{"EVM_SWEEP_POLICIES_JSON", "no longer read",
-				"operator console", "migration 33"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("refusal %q does not say %q, so an operator cannot act on it",
-						err, want)
-				}
-			}
-			// And the same refusal reaches Provision through enabledOrRefuse --
-			// NOT Init, where an error would end the process.
-			if _, err := config.enabledOrRefuse(); err == nil {
-				t.Fatal("enabledOrRefuse accepted the retired variable")
-			}
-		})
-	}
-	// Blank is not "set": a deployment that cleared it by emptying the value
-	// has done exactly what the refusal asked.
-	config := validEVMSweepConfig()
-	config.PoliciesJSON = "   "
-	if _, _, err := config.resolve(nil); err != nil {
-		t.Fatalf("a blank retired variable was refused: %v", err)
 	}
 }
 

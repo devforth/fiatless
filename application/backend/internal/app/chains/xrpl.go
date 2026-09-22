@@ -44,10 +44,6 @@ type xrplConfig struct {
 
 	// Sweep is the XRPL consolidation lane (internal/evmsweep).
 	Sweep evmsweep.XRPLSweepTaskConfig
-	// SweepPoliciesJSON admits only "native": an issued currency is amount_model
-	// 'xrpl_decimal' with NULL decimals, which no sweep selector admits, so a
-	// policy naming one is refused at startup.
-	SweepPoliciesJSON string `env:"XRPL_SWEEP_POLICIES_JSON"`
 
 	// Outbound is composed only alongside the canonical runtime: the spend gate
 	// proves coverage from canonically observed effects, so without that runtime
@@ -256,9 +252,6 @@ func (c *xrplChain) buildSweepWorker(
 ) (*evmsweep.XRPLSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if err := xrplSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
-		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
-	}
 	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
@@ -285,9 +278,7 @@ func (c *xrplChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	policies, _, err := resolveXRPLSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
-	)
+	policies, _, err := resolveXRPLSweepPolicies(c.cfg.Sweep, entered)
 	if err != nil {
 		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
 	}
@@ -587,17 +578,15 @@ const (
 )
 
 // resolveXRPLSweepPolicies validates the consolidation configuration and
-// returns the policy set plus whether consolidation is on; only "native" is
-// admissible (see SweepPoliciesJSON). RetainAmount is what to leave on top of
-// the ledger's reserve; the reserve itself is read from the chain per account,
-// because it moves with owner_count and amendments.
+// returns the policy set plus whether consolidation is on. RetainAmount is what
+// to leave on top of the ledger's reserve, which is read per account because it
+// moves with owner_count and amendments.
 func resolveXRPLSweepPolicies(
 	config evmsweep.XRPLSweepTaskConfig,
-	policiesJSON string,
 	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		xrplSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies,
+		xrplSweepPolicyChain, config.Enabled, config.PollInterval, policies,
 		func() error {
 			// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
 			if config.FeeDrops <= 0 {

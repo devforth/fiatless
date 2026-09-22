@@ -47,10 +47,6 @@ type solanaConfig struct {
 	// Sweep consolidates deposit wallets into the treasury, which is what
 	// refills the balance the withdrawal lane spends from.
 	Sweep evmsweep.SolanaSweepTaskConfig
-	// SweepPoliciesJSON carries no namespace or reference: both follow from this
-	// deployment's mode, and a mistyped cluster reference would produce a policy
-	// that matches nothing, and a lane matching no policy never claims a session.
-	SweepPoliciesJSON string `env:"SOLANA_SWEEP_POLICIES_JSON"`
 }
 
 type solanaChain struct {
@@ -161,9 +157,6 @@ func (c *solanaChain) buildSweepWorker(
 ) (*evmsweep.SolanaSweepWorker, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if err := solanaSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
-		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
-	}
 	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
@@ -184,9 +177,7 @@ func (c *solanaChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	policies, _, err := resolveSolanaSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
-	)
+	policies, _, err := resolveSolanaSweepPolicies(c.cfg.Sweep, entered)
 	if err != nil {
 		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
 	}
@@ -581,11 +572,10 @@ const (
 // returns the policy set plus whether consolidation is on.
 func resolveSolanaSweepPolicies(
 	config evmsweep.SolanaSweepTaskConfig,
-	policiesJSON string,
 	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies,
+		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policies,
 		func() error {
 			// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
 			if config.LamportsPerSignature <= 0 {

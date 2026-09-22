@@ -1,8 +1,6 @@
 package chains
 
 import (
-	"fmt"
-	"strings"
 	"time"
 
 	"fiatless/internal/applog"
@@ -16,8 +14,8 @@ import (
 type sweepPolicyChain struct {
 	// label prefixes every refusal: "Tron sweep policies require ...".
 	label string
-	// env is the shared prefix of the chain's sweep settings: <env>_ENABLED,
-	// <env>_POLICIES_JSON and <env>_POLL_INTERVAL.
+	// env is the shared prefix of the chain's sweep settings: <env>_ENABLED
+	// and <env>_POLL_INTERVAL.
 	env string
 	// namespace is the CAIP-2 namespace a policy binds to through the runtime
 	// reference. Empty on EIP-155, where each entry names its chain_id instead.
@@ -51,13 +49,9 @@ func resolveSweepPolicies(
 	chain sweepPolicyChain,
 	enabled bool,
 	pollInterval time.Duration,
-	legacyPoliciesJSON string,
 	policies []evmsweep.AssetPolicy,
 	feeCheck func() error,
 ) (evmsweep.PolicySet, bool, error) {
-	if err := chain.refuseLegacyPolicyEnvironment(legacyPoliciesJSON); err != nil {
-		return evmsweep.PolicySet{}, false, err
-	}
 	if !enabled {
 		// Another replica may own the sweep worker; policies with this switch off are fine.
 		set, err := evmsweep.NewPolicySet(nil)
@@ -83,20 +77,4 @@ func resolveSweepPolicies(
 		return evmsweep.PolicySet{}, false, err
 	}
 	return set, true, nil
-}
-
-// refuseLegacyPolicyEnvironment refuses <env>_POLICIES_JSON: policies are
-// database rows now, and ignoring the variable would mislead the operator.
-func (chain sweepPolicyChain) refuseLegacyPolicyEnvironment(raw string) error {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	return fmt.Errorf(
-		"%[1]s_POLICIES_JSON is no longer read: a sweep policy decides that other "+
-			"people's money moves, so it is a row in chain_sweep_policies written "+
-			"through the operator console, naming who entered it and why "+
-			"(migration 33). Unset %[1]s_POLICIES_JSON and enter the policies "+
-			"there. Per-asset freshness overrides are not carried: every policy "+
-			"now uses this chain's own defaults",
-		chain.env)
 }

@@ -37,9 +37,6 @@ func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
 	return evmsweep.XRPLSweepTaskConfig{Enabled: true, FeeDrops: 20, PollInterval: 30 * time.Second}
 }
 
-const xrplSweepTestPolicies = `[{"asset_key":"native",` +
-	`"minimum_sweep_amount":"0.000001","retain_amount":"0.5"}]`
-
 // TestXRPLConsolidationIsOffByDefault proves the lane composes nothing until an
 // operator asks for it.
 //
@@ -54,15 +51,6 @@ func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
 	}
 	if worker != nil {
 		t.Fatal("XRPL composed a consolidation worker with XRPL_SWEEP_ENABLED unset")
-	}
-
-	// The retired variable is refused even with the switch off.
-	misconfigured := &xrplChain{cfg: xrplConfig{
-		Mode: config.ModeTestnet, SweepPoliciesJSON: xrplSweepTestPolicies,
-	}}
-	_, err = misconfigured.buildSweepWorker(uuid.New(), nil)
-	if err == nil || !strings.Contains(err.Error(), "XRPL_SWEEP_POLICIES_JSON is no longer read") {
-		t.Fatalf("the retired variable produced %v", err)
 	}
 }
 

@@ -65,8 +65,6 @@ type tronConfig struct {
 	// unlike Outbound, is not required on mainnet: unswept balances are a cost
 	// decision, not stuck customer money.
 	Sweep evmsweep.TronSweepTaskConfig
-	// SweepPoliciesJSON uses the same JSON shape and strict parser as EVM_SWEEP_POLICIES_JSON.
-	SweepPoliciesJSON string `env:"TRON_SWEEP_POLICIES_JSON"`
 }
 
 type tronChain struct {
@@ -222,9 +220,6 @@ func (c *tronChain) buildSweepWorker(
 	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if err := tronSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
-		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
-	}
 	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
@@ -236,9 +231,7 @@ func (c *tronChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	policies, _, err := resolveTronSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
-	)
+	policies, _, err := resolveTronSweepPolicies(c.cfg.Sweep, entered)
 	if err != nil {
 		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
 	}

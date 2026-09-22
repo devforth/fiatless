@@ -14,10 +14,9 @@ const (
 	evmSweepPageSize = 250
 )
 
-// evmSweepConfig is inert by default: the switch, the policy and one cadence.
+// evmSweepConfig is inert by default: the switch and one cadence.
 type evmSweepConfig struct {
 	Enabled      bool          `env:"EVM_SWEEP_ENABLED, default=false"`
-	PoliciesJSON string        `env:"EVM_SWEEP_POLICIES_JSON"`
 	PollInterval time.Duration `env:"EVM_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
@@ -28,15 +27,6 @@ func (config evmSweepConfig) resolve(
 	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		evmSweepPolicyChain, config.Enabled, config.PollInterval,
-		config.PoliciesJSON, policies, nil,
+		evmSweepPolicyChain, config.Enabled, config.PollInterval, policies, nil,
 	)
-}
-
-// enabledOrRefuse reports the switch and refuses the retired policy variable.
-func (config evmSweepConfig) enabledOrRefuse() (bool, error) {
-	if err := evmSweepPolicyChain.refuseLegacyPolicyEnvironment(config.PoliciesJSON); err != nil {
-		return false, err
-	}
-	return config.Enabled, nil
 }

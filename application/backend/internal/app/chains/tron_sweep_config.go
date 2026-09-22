@@ -10,10 +10,9 @@ const tronSweepProviderID = "tron-sweep-grpc"
 // the policy set plus whether sweeping is on.
 func resolveTronSweepPolicies(
 	config evmsweep.TronSweepTaskConfig,
-	policiesJSON string,
 	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		tronSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies, nil,
+		tronSweepPolicyChain, config.Enabled, config.PollInterval, policies, nil,
 	)
 }
