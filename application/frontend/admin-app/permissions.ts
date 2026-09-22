@@ -521,12 +521,14 @@ export function catalogOf(input: CatalogInput): CatalogSection[] {
     })),
   });
 
+  const resourceLabel = (id: string) =>
+    input.resources.find((resource) => resourceIdOf(resource) === id)?.label ?? id;
   sections.push({
     title: "Sensitive fields",
     actions: ACCESS_COLUMN,
     subjects: SENSITIVE_FIELDS.map((field) => ({
       id: `${field.resourceId}.${field.column}`,
-      label: `${field.label} — ${field.resourceId}`,
+      label: `${field.label} — ${resourceLabel(field.resourceId)}`,
       description: "Withheld from a role that does not hold this key; the value never leaves the server.",
       cells: { access: { key: fieldKey(field.resourceId, field.column), risk: field.risk } },
     })),

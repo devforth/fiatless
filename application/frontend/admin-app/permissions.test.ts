@@ -319,7 +319,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 26, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 28, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -546,7 +546,8 @@ test("a change that would leave nobody able to edit roles is refused", async () 
   );
   assert.equal(refused?.ok, false);
   assert.match(refused!.error, /no account able to edit roles/);
-  assert.match(refused!.error, new RegExp(ROLE_ADMINISTRATION_KEY.replace(":", ":")));
+  // Words, not keys: the refusal is read by a person.
+  assert.doesNotMatch(refused!.error, new RegExp(ROLE_ADMINISTRATION_KEY));
 
   assert.equal(
     await refuseIfLastAdministrator(
@@ -864,7 +865,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 27, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 29, "a console route was added or removed without a permission decision");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin

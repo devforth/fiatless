@@ -24,6 +24,7 @@ import path from "path";
 import { CONSOLE_STYLES } from "./theme.js";
 import { initInternalApi } from "./api/fiatless.js";
 import { initSweepsApi } from "./api/sweeps.js";
+import { initNetworksApi } from "./api/networks.js";
 import { initOverviewApi } from "./api/overview.js";
 import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
@@ -251,7 +252,6 @@ export const admin = new AdminForth({
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
     loginPageInjections: {
       panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode } },
-      underInputs: { file: "@@/LoginHelp.vue" },
     },
     brandName: "Fiatless",
     title: "Fiatless",
@@ -311,6 +311,7 @@ async function startAdminApp(): Promise<void> {
 
   initInternalApi(app, admin);
   initSweepsApi(app, admin);
+  initNetworksApi(app, admin);
   initOverviewApi(app, admin);
   initWalletsApi(app, admin);
   initBitcoinFlowApi(app, admin, appMode);

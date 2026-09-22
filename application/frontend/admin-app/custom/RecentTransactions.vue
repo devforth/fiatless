@@ -20,7 +20,7 @@
         <thead class="text-xs uppercase text-consoleTextDim">
           <tr>
             <th scope="col" class="py-2 pr-4">Time</th>
-            <th v-if="payments" scope="col" class="py-2 pr-4">Customer</th>
+            <th v-if="showCustomer" scope="col" class="py-2 pr-4">Customer</th>
             <th scope="col" class="py-2 pr-4 text-right">Amount</th>
             <th v-if="!payments" scope="col" class="py-2 pr-4">Transaction</th>
             <th scope="col" class="py-2">Status</th>
@@ -31,7 +31,7 @@
             <td class="whitespace-nowrap py-2 pr-4 text-consoleTextDim">
               <a :href="showHref(row)" class="hover:text-consoleLink hover:underline">{{ formatConsoleDateTime(row.event_time) }}</a>
             </td>
-            <td v-if="payments" class="py-2 pr-4">{{ row.customer }}</td>
+            <td v-if="showCustomer" class="py-2 pr-4">{{ row.customer }}</td>
             <td class="py-2 pr-4">
               <div class="whitespace-nowrap text-right tabular-nums" :title="amountOf(row).exact">
                 <span class="font-medium" :class="isCredit(row) ? 'text-consolePositive' : 'text-consoleText'">
@@ -85,6 +85,8 @@ const props = defineProps<{
 
 const resourceId = computed(() => props.meta?.resourceId ?? "wallet_transactions");
 const payments = computed(() => resourceId.value === "payments");
+// Filtered to one customer, the column would repeat the same name on every row.
+const showCustomer = computed(() => payments.value && !props.meta?.field);
 const title = computed(() => props.meta?.title ?? (payments.value ? "Recent payments" : "Recent transactions"));
 const limit = computed(() => props.meta?.limit ?? 5);
 const headingId = useId();

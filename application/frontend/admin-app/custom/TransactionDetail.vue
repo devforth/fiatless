@@ -32,7 +32,7 @@
         </dl>
         <a v-if="chainHref" :href="chainHref" class="mt-3 inline-block text-consoleLink hover:underline">Open on-chain record</a>
         <!-- Mounted on first open: it asks the node for inputs and outputs, and hides itself off Bitcoin. -->
-        <BitcoinTransactionFlow v-if="evidenceOpen && canMovements" class="mt-4" :record="record" :resource="{ resourceId: 'wallet_transactions' }" />
+        <BitcoinTransactionFlow v-if="evidenceOpen && mayRead" class="mt-4" :record="record" :resource="{ resourceId }" />
       </Evidence>
     </template>
   </main>
@@ -63,7 +63,6 @@ const resourceId = String(route.meta.resourceId ?? "wallet_transactions");
 const payment = resourceId === "payments";
 const title = payment ? "Payment" : "Movement";
 const mayRead = computed(() => can(core.adminUser, `${resourceId}:show`));
-const canMovements = computed(() => can(core.adminUser, "wallet_transactions:show"));
 
 const record = ref<Record<string, any> | null>(null);
 const loading = ref(false);

@@ -42,8 +42,7 @@ export async function refuseIfAmplifying(
     ok: false,
     error:
       `${what} needs permissions your own role does not hold: ` +
-      `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}. ` +
-      "An account cannot hand out, or take over, more than it holds.",
+      `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}.`,
   };
 }
 
@@ -107,8 +106,6 @@ export async function refuseIfLastAdministrator(
   return {
     ok: false,
     error:
-      `${what} would leave no account able to edit roles ` +
-      `(${ROLE_ADMINISTRATION_KEYS.join(" and ")}), and nobody could grant it back from ` +
-      `the console. Grant them to another account first.`,
+      `${what} would leave no account able to edit roles. Give role editing to another account first.`,
   };
 }
