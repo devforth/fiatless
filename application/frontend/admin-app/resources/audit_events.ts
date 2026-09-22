@@ -20,7 +20,7 @@ export default {
       { groupName: "Event", columns: ["occurred_at", "actor_type", "actor_id", "action"] },
       { groupName: "Record affected", columns: ["target_type", "target_id"] },
       { groupName: "Recorded evidence", columns: ["before_state", "after_state", "metadata"] },
-      { groupName: "Request context", columns: ["api_key_id", "request_id", "source_ip", "user_agent"] },
+      { groupName: "Request context", columns: ["request_id", "source_ip", "user_agent"] },
       { groupName: "Record details", columns: ["id", "created_at"] },
     ],
     // A log that only grows, read backwards from now. It rendered
@@ -92,12 +92,6 @@ export default {
       label: "Additional evidence",
       type: AdminForthDataTypes.JSON,
       ...sensitiveColumn("audit_events", "metadata", { list: false, filter: false }),
-    },
-    {
-      name: "api_key_id",
-      label: "API key ID",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
     },
     {
       name: "request_id",
