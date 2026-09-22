@@ -4,7 +4,7 @@ import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiat
 import { sessionCan } from "../permissions.js";
 
 // Chain and ledger figures are fetched independently and never substitute for each other; overviewReconcile.ts judges.
-// Every route needs wallets:show and is no-store: cached money has the wrong as-of time.
+// Every route needs custom:balances.read and is no-store: cached money has the wrong as-of time.
 
 const TREASURY_SQL = `
   SELECT m.blockchain_id,
@@ -165,7 +165,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/overview/treasury`,
     admin.express.authorize(
-      requireAction("wallets:show", async (req, res) => {
+      requireAction("custom:balances.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         try {
           const client = admin.resource("wallets").dataConnector.client;
@@ -196,7 +196,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/overview/operations`,
     admin.express.authorize(
-      requireAction("wallets:show", async (req, res) => {
+      requireAction("custom:balances.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         const client = admin.resource("wallets").dataConnector.client;
         const read = async (permission: string, label: string, sql: string) => {
@@ -215,7 +215,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
           read("deposit_wallets:list", "Deposit history counts", DEPOSIT_COUNTS_SQL),
           read("withdrawals:list", "Withdrawals", WITHDRAWALS_SQL),
           read("outbound_reconciliation_cases:list", "Reconciliation cases", RECONCILIATION_SQL),
-          read("wallets:show", "Treasury history failures", FAILED_HISTORY_SQL),
+          read("custom:balances.read", "Treasury history failures", FAILED_HISTORY_SQL),
           read("chain_sync_checkpoints:list", "Worker health", LANES_SQL),
         ]);
         res.json({
@@ -244,7 +244,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/overview/ledger`,
     admin.express.authorize(
-      requireAction("wallets:show", async (req, res) => {
+      requireAction("custom:balances.read", async (req, res) => {
         const networkId = request(req).query.network_id;
         if (!isUuid(networkId)) {
           res.status(400).json({ error: "Not a network id" });

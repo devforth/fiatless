@@ -33,12 +33,12 @@ function harness(query: (sql: string) => Promise<{ rows: Row[] }> = async () => 
   return { get, queried };
 }
 
-test("every overview source requires wallet read access before any query", async () => {
+test("every overview source requires balance access before any query", async () => {
   const h = harness();
   for (const route of ["treasury", "ledger", "operations"]) {
     const reply = await h.get(route, ["withdrawals:list", "deposit_wallets:list"]);
     assert.equal(reply.status, 403);
-    assert.match(reply.body.error, /wallets:show/);
+    assert.match(reply.body.error, /custom:balances\.read/);
   }
   assert.deepEqual(h.queried, []);
 });
@@ -50,23 +50,23 @@ test("the treasury preserves exact money and unresolved wallets, but gates the a
     confirmed_amount: amount, pending_amount: "0.000000000000000001",
     treasury_history_sync_status: "failed",
   }] : [] }));
-  const hidden = await h.get("treasury", ["wallets:show"]);
+  const hidden = await h.get("treasury", ["custom:balances.read"]);
   assert.equal(hidden.headers["Cache-Control"], "no-store");
   assert.equal(hidden.body.treasuries[0].address, null);
   assert.equal(hidden.body.treasuries[0].wallet_id, null);
   assert.equal(hidden.body.treasuries[0].confirmed_amount, amount);
   assert.equal(hidden.body.treasuries[0].treasury_history_sync_status, "failed");
   assert.equal(hidden.body.treasuries[0].sweep_enabled, null);
-  const visible = await h.get("treasury", ["wallets:show", "field:wallets.address"]);
+  const visible = await h.get("treasury", ["custom:balances.read", "field:wallets.address"]);
   assert.equal(visible.body.treasuries[0].address, "protected-address");
   assert.match(h.queried[0], /LEFT JOIN public\.wallets/);
   assert.match(h.queried[0], /confirmed_amount::text/);
   assert.match(h.queried[0], /pending_amount::text/);
 });
 
-test("wallet-only sessions cannot read other queues or infer deposit counts", async () => {
+test("balance-only sessions cannot read other queues or infer deposit counts", async () => {
   const h = harness();
-  const reply = await h.get("operations", ["wallets:show"]);
+  const reply = await h.get("operations", ["custom:balances.read"]);
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
   for (const source of ["deposits", "withdrawals", "reconciliation"]) {
@@ -90,7 +90,7 @@ test("list grants independently admit each queue, including wildcard administrat
   ] as const;
   for (const [permission, source, table] of allowed) {
     const h = harness();
-    const reply = await h.get("operations", ["wallets:show", permission]);
+    const reply = await h.get("operations", ["custom:balances.read", permission]);
     assert.equal(reply.body[source].status, "ok");
     assert.ok(h.queried.some((sql) => table.test(sql)));
     for (const [otherPermission, otherSource] of allowed) {
@@ -136,6 +136,6 @@ test("one unavailable queue does not hide the others or turn an unread count int
 });
 
 test("invalid ledger network ids fail before the backend is contacted", async () => {
-  const reply = await harness().get("ledger", ["wallets:show"], { network_id: "not-a-uuid" });
+  const reply = await harness().get("ledger", ["custom:balances.read"], { network_id: "not-a-uuid" });
   assert.equal(reply.status, 400);
 });

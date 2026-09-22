@@ -1,57 +1,13 @@
 import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
-import type {
-  AdminForthResourceInput,
-  AfterDataSourceResponseFunction,
-  BeforeDataSourceRequestFunction,
-} from "adminforth";
+import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
-import {
-  ADDRESSES_UNRESOLVED,
-  ADDRESS_ANNOTATIONS,
-  CHAIN_LOGO_ANNOTATION,
-  EXPLORER_TX_ANNOTATION,
-  foreignKeyOf,
-  shortAddress,
-} from "../custom/addressDisplay.js";
-import { explorerTxUrl } from "../custom/explorerLink.js";
-import {
-  NETWORK_MODE_ENUM,
-  NETWORK_MODE_FIELD,
-  modeBlockchainFilterValue,
-  requestedNetworkMode,
-} from "../custom/networkMode.js";
+import { ADDRESSES_UNRESOLVED, ADDRESS_ANNOTATIONS, shortAddress } from "../custom/addressDisplay.js";
+import { NETWORK_MODE_ENUM, NETWORK_MODE_FIELD } from "../custom/networkMode.js";
 import { sensitiveColumn } from "../permissions.js";
+import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
 
 // public.wallet_transactions is read-only for the console's DB role; the action flags below are only UI.
-
-// network_mode is virtual: it becomes blockchain_id IN (...). Also on show, so another network's row is not reachable by URL.
-// Fails closed: if the catalog cannot be read, refuse rather than show every network.
-function filterByNetworkMode(defaultMode: AdminRuntimeMode): BeforeDataSourceRequestFunction {
-  return async ({ query, filtersTools, adminforth }) => {
-    const mode = requestedNetworkMode(query?.filters, defaultMode);
-    filtersTools.removeTopFilterIfExists(NETWORK_MODE_FIELD);
-    let rows: Array<{ id?: unknown; network?: unknown }>;
-    try {
-      rows = await adminforth.resource("blockchains").list([], 1000, 0, undefined, ["id", "network"]);
-    } catch (error: unknown) {
-      // DB errors can name columns and roles: log the cause, show the operator a state.
-      console.error(
-        `network mode fence could not read blockchains: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return { ok: false, error: "Transactions are unavailable" };
-    }
-    if (!Array.isArray(query.filters)) {
-      query.filters = [];
-    }
-    query.filters.push({
-      field: "blockchain_id",
-      operator: AdminForthFilterOperators.IN,
-      value: modeBlockchainFilterValue(mode, rows),
-    });
-    return { ok: true };
-  };
-}
 
 // Case-folded: EVM addresses appear both EIP-55 and lowercase; base58 checksums make folding safe elsewhere.
 // On failure rows are marked unresolved, not bare: bare would show our own treasury as an external party.
@@ -91,38 +47,7 @@ const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adm
         row[ADDRESS_ANNOTATIONS[column]] = owner ?? null;
       }
     }
-    const [networks, families] = await Promise.all([
-      adminforth.resource("blockchains").list([], 1000, 0, [], ["id", "chain_id", "name", "network", "explorer_url"]),
-      adminforth.resource("chains").list([], 1000, 0, [], ["id", "code", "logo_url"]),
-    ]);
-    const familyById = new Map<string, { code: unknown; logo: unknown }>();
-    for (const family of families) {
-      if (typeof family?.id === "string") {
-        familyById.set(family.id, { code: family.code, logo: family.logo_url });
-      }
-    }
-    const byNetwork = new Map<string, { logo: unknown; code: unknown; name: unknown; network: unknown; explorer: unknown }>();
-    for (const network of networks) {
-      if (typeof network?.id !== "string") continue;
-      const family = typeof network.chain_id === "string" ? familyById.get(network.chain_id) : undefined;
-      byNetwork.set(network.id, {
-        logo: family?.logo ?? null,
-        code: family?.code ?? null,
-        name: network.name,
-        network: network.network,
-        explorer: network.explorer_url ?? null,
-      });
-    }
-    for (const row of rows) {
-      // AdminForth has already rewritten this foreignResource column to { label, pk } here.
-      const blockchainId = foreignKeyOf(row, "blockchain_id");
-      const chain = blockchainId ? byNetwork.get(blockchainId) : undefined;
-      row[CHAIN_LOGO_ANNOTATION] = chain?.logo ?? null;
-      row._chain_code = chain?.code ?? null;
-      row._chain_name = chain?.name ?? null;
-      row._chain_network = chain?.network ?? null;
-      row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash, chain?.code);
-    }
+    await annotateNetworks(rows, adminforth);
   } catch (error: unknown) {
     console.error(
       `address ownership lookup failed: ${error instanceof Error ? error.message : String(error)}`,

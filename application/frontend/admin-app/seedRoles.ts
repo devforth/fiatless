@@ -26,11 +26,25 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 const OPERATOR_DOORS = [
   "reference.read",
+  "balances.read",
   "blockchains.configure",
   "rate_sources.configure",
   "withdrawals.create",
   "sweeps.run",
 ] as const;
+
+// Merchant staff (finance, support): the money screens, paying out included, and nothing technical.
+const MERCHANT_RESOURCES = new Set(["payments", "withdrawals", "deposit_wallets"]);
+const MERCHANT_PAGES = new Set(["/overview"]);
+const MERCHANT_DOORS = ["reference.read", "balances.read", "withdrawals.create"] as const;
+const MERCHANT_FIELDS = new Set([
+  "deposit_wallets.address",
+  "payments.deposit_address",
+  "payments.sender_address",
+  "withdrawals.destination_address",
+  "withdrawals.destination_memo",
+  "withdrawals.destination_tag",
+]);
 
 // Empty on purpose. wallets is the HD derivation table, so field:wallets.address exposes every
 // customer deposit address, not just the treasury; a thin Wallets list is the price.
@@ -43,6 +57,7 @@ export interface SeedRole {
 }
 
 export function seedRoleGrants(input: CatalogInput): SeedRole[] {
+  const merchant: string[] = [];
   const observer: string[] = [];
   const operator: string[] = [];
 
@@ -53,6 +68,7 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
     for (const action of gateable) {
       const key = resourceKey(id, action);
       if (READ_ACTIONS.includes(action)) observer.push(key);
+      if (READ_ACTIONS.includes(action) && MERCHANT_RESOURCES.has(id)) merchant.push(key);
       operator.push(key);
     }
   }
@@ -60,20 +76,28 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
   for (const page of input.pages) {
     observer.push(pageKey(page.path));
     operator.push(pageKey(page.path));
+    if (MERCHANT_PAGES.has(page.path)) merchant.push(pageKey(page.path));
   }
 
-  observer.push(doorKey("reference.read"));
+  observer.push(doorKey("reference.read"), doorKey("balances.read"));
+  for (const door of MERCHANT_DOORS) merchant.push(doorKey(door));
   for (const door of OPERATOR_DOORS) operator.push(doorKey(door));
 
   for (const field of SENSITIVE_FIELDS) {
     const key = fieldKey(field.resourceId, field.column);
     operator.push(key);
+    if (MERCHANT_FIELDS.has(`${field.resourceId}.${field.column}`)) merchant.push(key);
     if (OBSERVER_FIELDS.some((kept) => kept === `${field.resourceId}.${field.column}`)) {
       observer.push(key);
     }
   }
 
   return [
+    {
+      name: "merchant",
+      label: "Merchant — payments, payouts and customers",
+      permissions: [...merchant].sort(),
+    },
     {
       name: "observer",
       label: "Observer — read only",

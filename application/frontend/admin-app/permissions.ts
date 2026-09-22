@@ -31,6 +31,12 @@ export const DOORS: readonly Door[] = [
     risk: "normal",
   },
   {
+    door: "balances.read",
+    label: "Balances",
+    description: "Balances, what can be paid out and what is arriving.",
+    risk: "normal",
+  },
+  {
     door: "blockchains.configure",
     label: "Configure networks and assets",
     description: "Admit a network, list or enable a token.",
@@ -106,6 +112,8 @@ export const SENSITIVE_FIELDS: readonly SensitiveField[] = [
     label: "Recipient address",
     risk: "high",
   },
+  { resourceId: "payments", column: "sender_address", label: "Payment sender", risk: "high" },
+  { resourceId: "payments", column: "deposit_address", label: "Payment deposit address", risk: "high" },
   // Audit payloads repeat withheld values verbatim (e.g. withdrawal destinations), so they need their own keys.
   { resourceId: "audit_events", column: "before_state", label: "Recorded before-state", risk: "high" },
   { resourceId: "audit_events", column: "after_state", label: "Recorded after-state", risk: "high" },
@@ -544,6 +552,8 @@ export interface ConsoleConfigShape {
   readonly resources?: readonly ResourceShape[];
   readonly menu?: readonly MenuItemShape[];
   readonly customization?: { readonly customPages?: readonly { readonly path?: string }[] };
+  /** resourceId -> section title, for resources the menu does not place. */
+  readonly sections?: Readonly<Record<string, string>>;
 }
 
 function sectionTitle(heading: string): string {
@@ -573,6 +583,9 @@ export function catalogInputFromConfig(config: ConsoleConfigShape): CatalogInput
     }
   };
   walk(config.menu ?? [], "Other");
+  for (const [id, title] of Object.entries(config.sections ?? {})) {
+    if (!groups.has(id)) groups.set(id, title);
+  }
 
   const pages = (config.customization?.customPages ?? [])
     .map((page) => page.path)

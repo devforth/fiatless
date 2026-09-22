@@ -11,6 +11,7 @@ import chainTransactionsResource from "./resources/chain_transactions.js";
 import confirmationPolicyHeadsResource from "./resources/confirmation_policy_heads.js";
 import walletsResource from "./resources/wallets.js";
 import walletTransactionsResource from "./resources/wallet_transactions.js";
+import paymentsResource from "./resources/payments.js";
 import withdrawalsResource from "./resources/withdrawals.js";
 import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
@@ -37,6 +38,8 @@ import {
   catalogInputFromConfig,
   catalogOf,
   permissionResolvingHook,
+  resourceKey,
+  sessionCan,
   withMenuVisibility,
   withPermissionGates,
 } from "./permissions.js";
@@ -55,7 +58,7 @@ const appMode = runtimeConfig.mode;
 
 const CONSOLE_PAGES: {
   path: string;
-  component: { file: string; meta: { mode: string; catalog?: CatalogSection[] } };
+  component: { file: string; meta: { mode: string; resourceId?: string; catalog?: CatalogSection[] } };
   meta?: { title: string };
 }[] = [
   // Never path "/": AdminForth adds its own "/" redirect to the homepage, so a root customPage makes two routes.
@@ -68,16 +71,14 @@ const CONSOLE_PAGES: {
     component: { file: "@@/Rates.vue", meta: { mode: appMode } },
   },
   ...[
-    ["chains", "Chains", "Chains"],
-    ["blockchains", "Blockchains", "Blockchains"],
-    ["coins", "Coins", "Coins"],
+    ["blockchains", "Blockchains", "Networks"],
+    ["coins", "Coins", "Assets"],
     ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
     ["wallets", "Wallets", "Wallets"],
-    ["deposit_wallets", "DepositWallets", "Deposit Wallets"],
-    ["chain_sync_checkpoints", "ChainSync", "Chain Sync"],
-    ["outbound_reconciliation_cases", "ReconciliationCases", "Reconciliation Cases"],
-    ["outbound_canonical_reorg_cases", "ReorgCases", "Reorg Cases"],
-    ["audit_events", "AuditEvents", "Audit Events"],
+    ["deposit_wallets", "DepositWallets", "Customers"],
+    ["outbound_reconciliation_cases", "ReconciliationCases", "Reconciliation"],
+    ["outbound_canonical_reorg_cases", "ReorgCases", "Reorgs"],
+    ["audit_events", "AuditEvents", "Audit log"],
     ["admin_users", "Users", "Users"],
   ].map(([resource, component, title]) => ({
     path: `/resource/${resource}`,
@@ -92,7 +93,22 @@ const CONSOLE_PAGES: {
   {
     path: "/resource/withdrawals/show/:id",
     component: { file: "@@/WithdrawalDetail.vue", meta: { mode: appMode } },
-    meta: { title: "Withdrawal" },
+    meta: { title: "Payout" },
+  },
+  {
+    path: "/resource/payments/show/:id",
+    component: { file: "@@/TransactionDetail.vue", meta: { mode: appMode, resourceId: "payments" } },
+    meta: { title: "Payment" },
+  },
+  {
+    path: "/resource/wallet_transactions/show/:id",
+    component: { file: "@@/TransactionDetail.vue", meta: { mode: appMode, resourceId: "wallet_transactions" } },
+    meta: { title: "Movement" },
+  },
+  {
+    path: "/resource/blockchains/show/:id",
+    component: { file: "@@/NetworkDetail.vue", meta: { mode: appMode } },
+    meta: { title: "Network" },
   },
 ];
 
@@ -107,6 +123,7 @@ const consoleResources = withPermissionGates([
   confirmationPolicyHeadsResource,
   walletsResource,
   walletTransactionsResource(appMode),
+  paymentsResource(appMode),
   withdrawalsResource,
   depositWalletsResource,
   chainSyncCheckpointsResource,
@@ -126,38 +143,31 @@ for (const resource of consoleResources) {
   ];
 }
 
+// An open-case count on the sidebar. AdminForth computes badges for entries the viewer cannot see, so check first.
+function openCasesBadge(resourceId: string, sql: string) {
+  return async (adminUser: unknown, adminforth: IAdminForth): Promise<string> => {
+    if (!sessionCan(adminUser, resourceKey(resourceId, "list"))) return "";
+    try {
+      const { rows } = await adminforth.resource(resourceId).dataConnector.client.query(sql);
+      const open = Number(rows[0]?.open ?? 0);
+      return open > 0 ? String(open) : "";
+    } catch (error: unknown) {
+      console.error(`${resourceId} badge failed: ${error instanceof Error ? error.message : String(error)}`);
+      return "";
+    }
+  };
+}
+
 // Every entry must sit under a heading: the permission matrix groups by them, and an unheaded entry lands in "Other".
 const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
-    { type: "heading", label: "OVERVIEW" },
+    { type: "heading", label: "MERCHANT" },
     // path only, never component: a menu component gets its own route and collides with the customPage.
-    {
-      label: "Overview",
-      icon: "hugeicons:dashboard-square-01",
-      path: "/overview",
-      homepage: true,
-    },
-    { type: "heading", label: "LEDGER" },
-    {
-      label: "Chains",
-      icon: "hugeicons:blockchain-04",
-      resourceId: "chains",
-    },
-    // The only way to the "Add EVM Chain" dialog: list-page injections do not render in a Chain's inline table.
-    {
-      label: "Blockchains",
-      icon: "hugeicons:blockchain-06",
-      resourceId: "blockchains",
-    },
-    {
-      label: "Coins",
-      icon: "token:btc",
-      resourceId: "coins",
-    },
-    {
-      label: "Rates",
-      icon: "hugeicons:money-send-square",
-      path: "/rates",
-    },
+    { label: "Home", icon: "hugeicons:home-01", path: "/overview", homepage: true },
+    { label: "Payments", icon: "hugeicons:money-receive-square", resourceId: "payments" },
+    { label: "Payouts", icon: "hugeicons:money-send-square", resourceId: "withdrawals" },
+    { label: "Customers", icon: "hugeicons:user-group", resourceId: "deposit_wallets" },
+    { type: "heading", label: "BLOCKCHAIN" },
+    { label: "Networks", icon: "hugeicons:blockchain-06", resourceId: "blockchains" },
     {
       label: "Transactions",
       icon: "hugeicons:checkmark-badge-01",
@@ -165,59 +175,42 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
       // Pre-filtered to this deployment's network. Base-relative (RouterLink), and the value is JSON because ListView JSON.parses it.
       url: `/resource/wallet_transactions?filter__network_mode__eq=${encodeURIComponent(JSON.stringify(appMode))}`,
     },
+    { label: "Assets", icon: "token:btc", resourceId: "coins" },
     {
-      label: "Confirmation Policies",
-      icon: "hugeicons:settings-02",
-      resourceId: "confirmation_policy_heads",
-    },
-    {
-      label: "Wallets",
-      icon: "flowbite:wallet-solid",
-      resourceId: "wallets",
-    },
-    {
-      label: "Withdrawals",
-      icon: "hugeicons:money-send-square",
-      resourceId: "withdrawals",
-    },
-    {
-      label: "Deposit Wallets",
-      icon: "hugeicons:money-receive-square",
-      resourceId: "deposit_wallets",
-    },
-    { type: "heading", label: "OPERATIONS" },
-    {
-      label: "Chain Sync",
-      icon: "hugeicons:radar-01",
-      resourceId: "chain_sync_checkpoints",
-    },
-    {
-      label: "Reconciliation Cases",
+      label: "Reconciliation",
       icon: "hugeicons:alert-02",
       resourceId: "outbound_reconciliation_cases",
+      badge: openCasesBadge(
+        "outbound_reconciliation_cases",
+        `SELECT count(*)::int AS open FROM public.outbound_reconciliation_cases
+          WHERE status IN ('pending', 'retry', 'running', 'operator_attention')`,
+      ),
     },
     {
-      label: "Reorg Cases",
+      label: "Reorgs",
       icon: "hugeicons:git-branch",
       resourceId: "outbound_canonical_reorg_cases",
-    },
-    {
-      label: "Audit Events",
-      icon: "hugeicons:note-01",
-      resourceId: "audit_events",
+      badge: openCasesBadge(
+        "outbound_canonical_reorg_cases",
+        `SELECT count(*)::int AS open FROM public.outbound_canonical_reorg_cases WHERE status <> 'resolved'`,
+      ),
     },
     { type: "heading", label: "SYSTEM" },
-    {
-      label: "Users",
-      icon: "flowbite:user-solid",
-      resourceId: "admin_users",
-    },
-    {
-      label: "Roles",
-      icon: "hugeicons:shield-key",
-      resourceId: "admin_roles",
-    },
+    { label: "Audit log", icon: "hugeicons:note-01", resourceId: "audit_events" },
+    { label: "Prices", icon: "hugeicons:chart-line-data-01", path: "/rates" },
+    { label: "Users", icon: "flowbite:user-solid", resourceId: "admin_users" },
+    { label: "Roles", icon: "hugeicons:shield-key", resourceId: "admin_roles" },
 ];
+
+// Resources with no sidebar entry still belong to a section of the permission matrix.
+const UNLISTED_SECTIONS = {
+  chains: "Blockchain",
+  tokens: "Blockchain",
+  chain_transactions: "Blockchain",
+  chain_sync_checkpoints: "Blockchain",
+  confirmation_policy_heads: "Blockchain",
+  wallets: "Blockchain",
+};
 
 // Resolve the custom list route when navigating from the sidebar.
 for (const item of CONSOLE_MENU) {
@@ -226,13 +219,13 @@ for (const item of CONSOLE_MENU) {
   }
 }
 
-const permissionCatalog = catalogOf(
-  catalogInputFromConfig({
-    resources: consoleResources,
-    menu: CONSOLE_MENU,
-    customization: { customPages: CONSOLE_PAGES },
-  }),
-);
+export const CONSOLE_CATALOG_INPUT = catalogInputFromConfig({
+  resources: consoleResources,
+  menu: CONSOLE_MENU,
+  customization: { customPages: CONSOLE_PAGES },
+  sections: UNLISTED_SECTIONS,
+});
+const permissionCatalog = catalogOf(CONSOLE_CATALOG_INPUT);
 setPermissionCatalog(permissionCatalog);
 CONSOLE_PAGES.find((page) => page.path === "/resource/admin_users")!.component.meta.catalog = permissionCatalog;
 
@@ -243,8 +236,7 @@ export const admin = new AdminForth({
     usernameField: "email",
     passwordHashField: "password_hash",
     rememberMeDuration: "12h",
-    loginPromptHTML:
-      "There is no self-service password reset. Ask an administrator with account-edit access to set a new password.",
+    loginPromptHTML: "No self-service reset. Ask an administrator to set a new password.",
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [
       permissionResolvingHook((adminforth) => ({
@@ -339,13 +331,7 @@ async function startAdminApp(): Promise<void> {
       fill: (name, permissions) =>
         admin.resource("admin_roles").update(name, { permissions } as never),
     },
-    seedRoleGrants(
-      catalogInputFromConfig({
-        resources: consoleResources,
-        menu: CONSOLE_MENU,
-        customization: { customPages: CONSOLE_PAGES },
-      }),
-    ),
+    seedRoleGrants(CONSOLE_CATALOG_INPUT),
   );
   if (seeded.created.length > 0) {
     console.log(`Created console roles: ${seeded.created.join(", ")}`);

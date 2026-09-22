@@ -136,6 +136,7 @@ const SEEDED_OBSERVER = [
   "chains:filter", "chains:list", "chains:show",
   "coins:filter", "coins:list", "coins:show",
   "confirmation_policy_heads:filter", "confirmation_policy_heads:list", "confirmation_policy_heads:show",
+  "custom:balances.read",
   "custom:reference.read",
   "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
   // No field: key: wallets.address would expose every customer deposit address (see seedRoles.ts).
@@ -143,6 +144,7 @@ const SEEDED_OBSERVER = [
   "outbound_reconciliation_cases:filter", "outbound_reconciliation_cases:list", "outbound_reconciliation_cases:show",
   "page:/overview",
   "page:/rates",
+  "payments:filter", "payments:list", "payments:show",
   "tokens:filter", "tokens:list", "tokens:show",
   "wallet_transactions:filter", "wallet_transactions:list", "wallet_transactions:show",
   "wallets:filter", "wallets:list", "wallets:show",
@@ -162,6 +164,8 @@ const SEEDED_OPERATOR = [
   "field:chain_transactions.recipient_address",
   "field:chain_transactions.sender_address",
   "field:deposit_wallets.address",
+  "field:payments.deposit_address",
+  "field:payments.sender_address",
   "field:wallet_transactions.recipient_address",
   "field:wallet_transactions.sender_address",
   "field:wallets.address",
@@ -170,13 +174,42 @@ const SEEDED_OPERATOR = [
   "field:withdrawals.destination_tag",
 ].sort();
 
+// Merchant staff: money screens only, nothing from Blockchain or System.
+const SEEDED_MERCHANT = [
+  "custom:balances.read", "custom:reference.read", "custom:withdrawals.create",
+  "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
+  "field:deposit_wallets.address", "field:payments.deposit_address", "field:payments.sender_address",
+  "field:withdrawals.destination_address", "field:withdrawals.destination_memo", "field:withdrawals.destination_tag",
+  "page:/overview",
+  "payments:filter", "payments:list", "payments:show",
+  "withdrawals:filter", "withdrawals:list", "withdrawals:show",
+];
+
 test("the seeded roles grant exactly what the matrix says", async () => {
   const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
-  assert.deepEqual(seeds.map((role) => role.name), ["observer", "operator"]);
-  assert.deepEqual(seeds[0].permissions, SEEDED_OBSERVER);
-  assert.deepEqual(seeds[1].permissions, SEEDED_OPERATOR);
-  assert.equal(SEEDED_OBSERVER.length, 45, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 62, "an operator grant was added or removed without a decision");
+  assert.deepEqual(seeds.map((role) => role.name), ["merchant", "observer", "operator"]);
+  assert.deepEqual(seeds[0].permissions, SEEDED_MERCHANT);
+  assert.deepEqual(seeds[1].permissions, SEEDED_OBSERVER);
+  assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
+  assert.equal(SEEDED_MERCHANT.length, 19, "a merchant grant was added or removed without a decision");
+  assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 68, "an operator grant was added or removed without a decision");
+});
+
+test("a merchant sees the Merchant section and nothing else", async () => {
+  const config = (await liveConfig()) as unknown as {
+    menu: { type?: string; label?: string; visible?: (user: unknown) => boolean }[];
+  };
+  const merchant = session(SEEDED_MERCHANT);
+  let heading = "";
+  const seen: string[] = [];
+  for (const item of config.menu) {
+    if (item.type === "heading") heading = String(item.label);
+    if (item.visible?.(merchant)) seen.push(`${heading}/${item.label}`);
+  }
+  assert.deepEqual(seen, [
+    "MERCHANT/MERCHANT", "MERCHANT/Home", "MERCHANT/Payments", "MERCHANT/Payouts", "MERCHANT/Customers",
+  ]);
 });
 
 test("the seeded roles hold no key the console does not check", async () => {
@@ -190,7 +223,7 @@ test("the seeded roles hold no key the console does not check", async () => {
   assert.deepEqual(unknownDoorsIn(["reference.read", "typo.door"]), ["typo.door"]);
 });
 
-test("duties stay separated: neither seeded role administers identity", async () => {
+test("duties stay separated: no seeded role administers identity", async () => {
   const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
   for (const role of seeds) {
     for (const action of RESOURCE_ACTIONS) {
@@ -203,11 +236,18 @@ test("duties stay separated: neither seeded role administers identity", async ()
       }
     }
   }
-  const operator = new Set(seeds[1].permissions);
+  const byName = (name: string) => new Set(seeds.find((role) => role.name === name)?.permissions ?? []);
+  const operator = byName("operator");
   assert.equal(can(operator, doorKey("confirmation_policy.configure")), false);
   assert.equal(can(operator, doorKey("withdrawals.create")), true);
 
-  const observer = new Set(seeds[0].permissions);
+  const merchant = byName("merchant");
+  assert.ok(merchant.size > 0);
+  assert.ok([...merchant].every((key) => operator.has(key)), "the merchant holds a key the operator does not");
+  assert.equal(can(merchant, doorKey("confirmation_policy.configure")), false);
+  assert.equal(can(merchant, doorKey("sweeps.run")), false);
+
+  const observer = byName("observer");
   assert.ok([...observer].every((key) => operator.has(key)));
   assert.ok(observer.size < operator.size);
   for (const key of observer) {
@@ -226,7 +266,7 @@ test("duties stay separated: neither seeded role administers identity", async ()
     );
     assert.equal(can(operator, fieldKey(field.resourceId, field.column)), true, subject);
   }
-  assert.equal(SENSITIVE_FIELDS.length, 12);
+  assert.equal(SENSITIVE_FIELDS.length, 14);
 });
 
 test("every registered resource action is either off or bound to its own key", async () => {
@@ -340,7 +380,7 @@ test("every menu entry in the live console resolves through a real key", async (
     assert.equal(item.visible?.(session(every.filter((other) => other !== key))), false, key);
     entries += 1;
   }
-  assert.ok(entries >= 14, `only ${entries} menu entries were checked`);
+  assert.ok(entries >= 13, `only ${entries} menu entries were checked`);
 });
 
 test("a sensitive column is withheld from a session without its key, values and all", () => {
@@ -386,9 +426,10 @@ test("every declared sensitive field is a real column, and is actually gated", a
 });
 
 test("the catalog covers every registered resource and reads in sidebar order", async () => {
-  const sections = catalogOf(catalogInputFromConfig(await liveConfig()));
+  const { CONSOLE_CATALOG_INPUT } = await import("./index.js");
+  const sections = catalogOf(CONSOLE_CATALOG_INPUT);
   const titles = sections.map((section) => section.title);
-  assert.deepEqual(titles, ["Ledger", "Operations", "System", "Other", "Pages", "Doors", "Sensitive fields"]);
+  assert.deepEqual(titles, ["Merchant", "Blockchain", "System", "Pages", "Doors", "Sensitive fields"]);
 
   const config = (await liveConfig()) as unknown as { resources: { resourceId?: string; table?: string }[] };
   const covered = new Set(
@@ -411,7 +452,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 75,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 81,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -671,7 +712,7 @@ test("every sensitive column's registered gate actually withholds its value", as
     checked += 1;
   }
   assert.equal(checked, SENSITIVE_FIELDS.length);
-  assert.equal(checked, 12, "a sensitive column was added or removed without a decision");
+  assert.equal(checked, 14, "a sensitive column was added or removed without a decision");
 });
 
 test("the identity doors are wired to the lockout and amplification guards", async () => {
@@ -906,7 +947,7 @@ test("a gated column cannot be filtered or sorted on either", async () => {
 
   // The resource's own hook must survive beside the guard: wallet_transactions' network fence is load-bearing.
   const resourcesWithFields = [...new Set(SENSITIVE_FIELDS.map((field) => field.resourceId))];
-  assert.equal(resourcesWithFields.length, 6);
+  assert.equal(resourcesWithFields.length, 7);
   for (const resourceId of resourcesWithFields) {
     assert.ok(guardsOf(resourceId, "list").length >= 1, `${resourceId} list has no query guard`);
     assert.ok(guardsOf(resourceId, "show").length >= 1, `${resourceId} show has no query guard`);
