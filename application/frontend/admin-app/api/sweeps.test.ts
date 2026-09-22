@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { initSweepsApi, sweepGateAudit, sweepSessionAudit } from "./sweeps.js";
+import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
 
@@ -183,7 +183,7 @@ test("only a session holding custom:sweeps.run may sweep; a reader is refused be
   assert.deepEqual(captured.body, { error: `Your role does not hold ${SWEEPS_RUN}` });
 });
 
-test("flipping a gate is audited with the operator's reason, then forwarded to that asset", async () => {
+test("a sweep policy is audited with its thresholds and reason, then forwarded to that asset", async () => {
   const h = harness();
   const { captured, res } = response();
   await withProxy(h.fetchStub as never, () =>
@@ -191,16 +191,18 @@ test("flipping a gate is audited with the operator's reason, then forwarded to t
       {
         adminUser: operator,
         params: { chainAssetId: ASSET },
-        body: { sweep_enabled: false, reason: "pausing during the fee spike" },
+        body: { sweep_enabled: true, minimum_sweep_amount: "10", retain_amount: "0.5", reason: "consolidate above 10" },
       },
       res,
     ),
   );
   assert.deepEqual(h.order, ["audit", "proxy"]);
-  assert.equal(h.rows[0].action, "admin_console.sweeps.gate");
+  assert.equal(h.rows[0].action, "admin_console.sweeps.policy");
   assert.equal(h.rows[0].target_type, "chain_asset");
   assert.equal(h.rows[0].target_id, ASSET);
-  assert.deepEqual(h.rows[0].after_state, { sweep_enabled: false, reason: "pausing during the fee spike" });
+  assert.deepEqual(h.rows[0].after_state, {
+    sweep_enabled: true, minimum_sweep_amount: "10", retain_amount: "0.5", reason: "consolidate above 10",
+  });
   assert.ok(h.fetched[0].url.endsWith(`/api/v1/sweeps/assets/${ASSET}`), h.fetched[0].url);
   assert.equal(captured.status, 200);
 
@@ -248,8 +250,8 @@ test("the audit builders name the target and never the service key", () => {
   const row = buildConsoleAuditRow(session as never);
   assert.equal(row.action, "admin_console.sweeps.run");
 
-  const gate = sweepGateAudit(operator as never, ASSET, { sweep_enabled: true, reason: "fees normal" });
-  assert.equal(gate.targetType, "chain_asset");
-  assert.deepEqual(gate.after, { sweep_enabled: true, reason: "fees normal" });
-  assert.equal(sweepGateAudit(operator as never, ASSET, { sweep_enabled: false }).after.reason, null);
+  const policy = sweepPolicyAudit(operator as never, ASSET, { sweep_enabled: false, reason: "fee spike" });
+  assert.equal(policy.targetType, "chain_asset");
+  assert.deepEqual(policy.after, { sweep_enabled: false, minimum_sweep_amount: null, retain_amount: null, reason: "fee spike" });
+  assert.equal(sweepPolicyAudit(operator as never, ASSET, { sweep_enabled: false }).after.reason, null);
 });

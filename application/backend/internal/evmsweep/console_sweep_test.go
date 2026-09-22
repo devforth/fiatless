@@ -1,6 +1,6 @@
 package evmsweep_test
 
-// The console's "sweep now" and per-asset gate, driven against the real Tron
+// The console's "sweep now" and per-asset policy, driven against the real Tron
 // lane fixture. The property under test is that the console adds no second
 // way to open a session: what it opens is the row the tick would have opened,
 // under every gate the tick applies, and never a second one for an asset.
@@ -439,49 +439,19 @@ func TestConsoleListsSessionsWithItemCounts(t *testing.T) {
 	}
 }
 
-// TestConsoleFlipsTheGateTheTickReads: off means the very next tick finds
-// nothing, on means it opens; no restart in between. The refusal for a
-// non-active asset is named, and the database refuses it too.
-func TestConsoleFlipsTheGateTheTickReads(t *testing.T) {
+// TestConsoleSetsThePolicyTheTickReads: removing the policy stops the very next
+// tick and setting it opens again. The lane's thresholds are its own, loaded at
+// composition, so only the capability moves here. Refusals are named.
+func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 	assetPath := "/api/v1/sweeps/assets/" + h.NativeAsset.String()
+	const setBody = `{"sweep_enabled":true,"minimum_sweep_amount":"10.0","reason":"consolidate TRX above 10"}`
 
-	status, gate := h.do(t, http.MethodPost, assetPath,
-		`{"sweep_enabled":false,"reason":"pause TRX consolidation during the fee spike"}`)
-	if status != http.StatusOK {
-		t.Fatalf("disable status = %d, body=%v", status, gate)
-	}
-	if gate["sweep_enabled"] != false || gate["state"] != "active" ||
-		gate["chain_asset_id"] != h.NativeAsset.String() || gate["audit_event_id"] == nil {
-		t.Fatalf("gate = %v", gate)
-	}
-	var audited struct {
-		Count  int64  `gorm:"column:count"`
-		Reason string `gorm:"column:reason"`
-		Actor  string `gorm:"column:actor"`
-	}
-	if err := h.DB.Raw(`
-		SELECT count(*) AS count, max(metadata->>'reason') AS reason, max(actor_id) AS actor
-		  FROM audit_events
-		 WHERE action = 'chain_asset.sweep_gate' AND target_id = ?
-		   AND before_state->>'sweep_enabled' = 'true' AND after_state->>'sweep_enabled' = 'false'`,
-		h.NativeAsset.String()).Scan(&audited).Error; err != nil {
-		t.Fatal(err)
-	}
-	if audited.Count != 1 || audited.Reason != "pause TRX consolidation during the fee spike" ||
-		audited.Actor != "operator:console" {
-		t.Fatalf("audit evidence = %+v", audited)
-	}
-
-	status, body := h.openNow(t)
-	if status != http.StatusConflict || body["reason"] != "no_sweepable_assets" {
-		t.Fatalf("open with the gate off: status=%d body=%v", status, body)
-	}
-
-	status, gate = h.do(t, http.MethodPost, assetPath,
-		`{"sweep_enabled":true,"reason":"fees are back to normal"}`)
-	if status != http.StatusOK || gate["sweep_enabled"] != true {
-		t.Fatalf("enable status = %d, body=%v", status, gate)
+	status, policy := h.do(t, http.MethodPost, assetPath, setBody)
+	if status != http.StatusOK || policy["sweep_enabled"] != true ||
+		policy["minimum_sweep_amount"] != "10" || policy["retain_amount"] != "0" ||
+		policy["chain_asset_id"] != h.NativeAsset.String() || policy["audit_event_id"] == nil {
+		t.Fatalf("set status = %d, body=%v", status, policy)
 	}
 	status, listed := h.do(t, http.MethodGet,
 		"/api/v1/sweeps/assets?network_id="+h.NetworkID.String(), "")
@@ -493,23 +463,87 @@ func TestConsoleFlipsTheGateTheTickReads(t *testing.T) {
 		t.Fatalf("listed %d assets, want the native one", len(assets))
 	}
 	if asset := assets[0].(map[string]any); asset["id"] != h.NativeAsset.String() ||
-		asset["sweep_enabled"] != true || asset["state"] != "active" || asset["symbol"] != "TRX" {
+		asset["sweep_enabled"] != true || asset["minimum_sweep_amount"] != "10" ||
+		asset["retain_amount"] != "0" || asset["state"] != "active" || asset["symbol"] != "TRX" {
 		t.Fatalf("asset = %v", asset)
+	}
+
+	status, removed := h.do(t, http.MethodPost, assetPath,
+		`{"sweep_enabled":false,"reason":"pause TRX consolidation during the fee spike"}`)
+	if status != http.StatusOK || removed["sweep_enabled"] != false ||
+		removed["minimum_sweep_amount"] != nil || removed["audit_event_id"] == nil {
+		t.Fatalf("remove status = %d, body=%v", status, removed)
+	}
+	var audited struct {
+		Count  int64  `gorm:"column:count"`
+		Reason string `gorm:"column:reason"`
+		Actor  string `gorm:"column:actor"`
+	}
+	if err := h.DB.Raw(`
+		SELECT count(*) AS count, max(metadata->>'reason') AS reason, max(actor_id) AS actor
+		  FROM audit_events
+		 WHERE action = 'chain_asset.sweep_policy_removed' AND target_id = ?
+		   AND before_state->>'minimum_sweep_amount' = '10'
+		   AND after_state->>'sweep_enabled' = 'false'`,
+		h.NativeAsset.String()).Scan(&audited).Error; err != nil {
+		t.Fatal(err)
+	}
+	if audited.Count != 1 || audited.Reason != "pause TRX consolidation during the fee spike" ||
+		audited.Actor != "operator:console" {
+		t.Fatalf("audit evidence = %+v", audited)
+	}
+	status, body := h.do(t, http.MethodPost, assetPath, `{"sweep_enabled":false,"reason":"again"}`)
+	if status != http.StatusConflict || body["reason"] != "no_sweep_policy" {
+		t.Fatalf("second removal: status=%d body=%v", status, body)
+	}
+
+	status, body = h.openNow(t)
+	if status != http.StatusConflict || body["reason"] != "no_sweepable_assets" {
+		t.Fatalf("open with no policy: status=%d body=%v", status, body)
+	}
+	if status, policy = h.do(t, http.MethodPost, assetPath, setBody); status != http.StatusOK {
+		t.Fatalf("set again: status = %d, body=%v", status, policy)
 	}
 	status, body = h.openNow(t)
 	if status != http.StatusOK || len(sessionIDs(t, body)) != 1 {
-		t.Fatalf("open with the gate back on: status=%d body=%v", status, body)
+		t.Fatalf("open with the policy back: status=%d body=%v", status, body)
 	}
 
+	t.Run("refuses what the lane could not honour", func(t *testing.T) {
+		for name, request := range map[string]string{
+			"no threshold":        `{"sweep_enabled":true,"reason":"no threshold"}`,
+			"finer than a sun":    `{"sweep_enabled":true,"minimum_sweep_amount":"0.0000001","reason":"dust"}`,
+			"amounts to remove":   `{"sweep_enabled":false,"minimum_sweep_amount":"1","reason":"which is it"}`,
+			"no verdict":          `{"reason":"no verdict"}`,
+			"an empty reason":     `{"sweep_enabled":true,"minimum_sweep_amount":"1","reason":"  "}`,
+			"a negative retainer": `{"sweep_enabled":true,"minimum_sweep_amount":"1","retain_amount":"-1","reason":"x"}`,
+		} {
+			status, body := h.do(t, http.MethodPost, assetPath, request)
+			if status != http.StatusBadRequest {
+				t.Fatalf("%s: status = %d, body=%v, want 400", name, status, body)
+			}
+		}
+		status, body := h.do(t, http.MethodPost, assetPath,
+			`{"sweep_enabled":true,"minimum_sweep_amount":"0.0000001","reason":"dust"}`)
+		if message, _ := body["error"].(string); status != http.StatusBadRequest ||
+			!strings.Contains(message, "precision") {
+			t.Fatalf("an over-precise threshold: status=%d body=%v, want the precision refusal", status, body)
+		}
+		status, _ = h.do(t, http.MethodPost, "/api/v1/sweeps/assets/"+uuid.New().String(),
+			`{"sweep_enabled":true,"minimum_sweep_amount":"1","reason":"nobody"}`)
+		if status != http.StatusNotFound {
+			t.Fatalf("unknown asset status = %d, want 404", status)
+		}
+	})
+
 	t.Run("refuses a non-active asset", func(t *testing.T) {
-		// A quarantined asset carries no capability; the CHECK insists.
+		// Quarantine forces every capability off and takes the policy with it.
 		testutil.MustExec(t, h.DB, `
 			UPDATE chain_asset_states
 			   SET state = 'quarantined', reason_code = 'operator_hold',
 			       deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false
 			 WHERE chain_asset_id = ?`, h.NativeAsset)
-		status, body := h.do(t, http.MethodPost, assetPath,
-			`{"sweep_enabled":true,"reason":"trying to sweep a held asset"}`)
+		status, body := h.do(t, http.MethodPost, assetPath, setBody)
 		if status != http.StatusConflict || body["reason"] != "asset_not_active" {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
@@ -526,22 +560,6 @@ func TestConsoleFlipsTheGateTheTickReads(t *testing.T) {
 		if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
 			pgErr.ConstraintName != "ck_chain_asset_states_capabilities" {
 			t.Fatalf("direct gate on a quarantined asset: err=%v, want 23514 ck_chain_asset_states_capabilities", err)
-		}
-	})
-
-	t.Run("refuses an unknown asset and an empty reason", func(t *testing.T) {
-		status, _ := h.do(t, http.MethodPost, "/api/v1/sweeps/assets/"+uuid.New().String(),
-			`{"sweep_enabled":true,"reason":"nobody"}`)
-		if status != http.StatusNotFound {
-			t.Fatalf("unknown asset status = %d, want 404", status)
-		}
-		status, _ = h.do(t, http.MethodPost, assetPath, `{"sweep_enabled":true,"reason":"  "}`)
-		if status != http.StatusBadRequest {
-			t.Fatalf("empty reason status = %d, want 400", status)
-		}
-		status, _ = h.do(t, http.MethodPost, assetPath, `{"reason":"no verdict"}`)
-		if status != http.StatusBadRequest {
-			t.Fatalf("missing sweep_enabled status = %d, want 400", status)
 		}
 	})
 }

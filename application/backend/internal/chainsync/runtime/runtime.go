@@ -98,6 +98,8 @@ type Network struct {
 	// SweepEnabled makes the native asset eligible for consolidation; the flag
 	// has no other writer.
 	SweepEnabled bool
+	// OperatorOwnsSweep: see provisioning.Network.
+	OperatorOwnsSweep bool
 }
 
 // Assets is what a chain loads at Provision: the activated allowlist revision,
@@ -209,6 +211,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		// Names no network: which network belongs to the CAIP-2 identity row.
 		VerificationSource: "provisioning:" + b.spec.Name,
 		Signer:             b.network.Signer, SweepEnabled: b.network.SweepEnabled,
+		OperatorOwnsSweep: b.network.OperatorOwnsSweep,
 	}}, b.config.Owner); err != nil {
 		return fmt.Errorf("provision canonical %s configuration: %w", b.spec.Label, err)
 	}

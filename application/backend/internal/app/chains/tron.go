@@ -178,7 +178,6 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		// The sweep lane's claim queries require chain_asset_states.sweep_enabled
 		// and nothing else sets it; deriving it from the operator's switch keeps
 		// the flag and the lane in agreement.
-		SweepEnabled: c.cfg.Sweep.Enabled,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
@@ -222,32 +221,28 @@ func (c *tronChain) buildSweepWorker(
 ) (*evmsweep.TronSweepWorker, error) {
 	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
-	policies, enabled, err := resolveTronSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
-	)
-	if err != nil {
+	// Decide without the database first: a chain whose Init never ran has none.
+	if err := tronSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
 		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
 	}
-	if !enabled {
+	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron sweeping requires an initialized node client")
 	}
-	// Provisioning sets sweep_enabled from TRON_SWEEP_ENABLED, so this normally
-	// passes; it catches an asset quarantined afterwards, which would otherwise
-	// silence the lane rather than stop it.
-	if err := assertSweepableAssets(
-		c.deps.DB, networkID, "Tron", "TRON_SWEEP_ENABLED"); err != nil {
+	entered, err := tronSweepPolicyChain.loadBoundSweepPolicies(
+		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
+	if err != nil {
 		return nil, err
 	}
-	// The converse: every asset carrying the capability must be one this process
-	// can plan, or an operator's `enable-asset -sweep` on a token the policy does
-	// not name is a permanent, silent skip advertised as consolidation.
-	if err := refuseUnpolicedSweepAssets(
-		c.deps.DB, networkID, "Tron", "TRON_SWEEP_POLICIES_JSON",
-		policies.AssetKeys(evmsweep.TronProfile.Namespace, reference),
-	); err != nil {
+	policies, _, err := resolveTronSweepPolicies(
+		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Tron sweep configuration: %w", err)
+	}
+	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Tron"); err != nil {
 		return nil, err
 	}
 	// The same set the guard checked is what may be advertised.

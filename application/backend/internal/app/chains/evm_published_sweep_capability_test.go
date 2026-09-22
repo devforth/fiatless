@@ -218,15 +218,9 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 		}, "evm-capability-test"); err != nil {
 		t.Fatalf("seed canonical EVM config: %v", err)
 	}
-	// The durable half of the intersection is OPEN on the skipped network: an
-	// operator admitted its native asset for consolidation. Without this the
-	// assertion below would pass on the persisted flag alone and prove nothing
-	// about the runtime capability.
-	if err := db.Exec(`
-		UPDATE chain_asset_states SET sweep_enabled = true, updated_at = clock_timestamp()
-		 WHERE blockchain_id = ?`, skipped).Error; err != nil {
-		t.Fatalf("admit the skipped network's asset for consolidation: %v", err)
-	}
+	// Policies on both networks: the skipped one must still not advertise sweeping.
+	enterEVMNativeSweepPolicy(t, db, sweeping)
+	enterEVMNativeSweepPolicy(t, db, skipped)
 
 	chain := evmCapabilityChain(t, db, networks)
 	worker, composed, err := chain.buildSweepWorker(
@@ -312,8 +306,7 @@ func evmCapabilityChain(
 		cfg: evmConfig{
 			Mode:             config.ModeTestnet,
 			CanonicalEnabled: true,
-			Sweep: validEVMSweepConfig(
-				"[" + validEVMSweepPolicyJSON(evmSweepCompositionChainID, "native") + "]"),
+			Sweep:            validEVMSweepConfig(),
 		},
 		deps:           Deps{DB: db},
 		registry:       chainRegistry,

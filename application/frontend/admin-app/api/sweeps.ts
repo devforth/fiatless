@@ -4,11 +4,12 @@ import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
 
 /**
- * The sweep control plane: open a network's consolidation session now, flip
- * one asset's gate, and read both back. Every mutation follows the pattern in
- * fiatless.ts — authorize, then the role matrix, then the console's own audit
- * row naming the human, then the proxy with the service key. The reads carry
- * `console.read`, so an observer can see what the lane is doing.
+ * The sweep control plane: open a network's consolidation session now, set or
+ * remove one asset's sweep policy, and read both back. Every mutation follows
+ * the pattern in fiatless.ts — authorize, then the role matrix, then the
+ * console's own audit row naming the human, then the proxy with the service
+ * key. The reads carry `console.read`, so an observer can see what the lane is
+ * doing.
  */
 
 /**
@@ -31,21 +32,23 @@ export function sweepSessionAudit(
   };
 }
 
-/**
- * Flipping an asset's gate changes what every future tick sweeps; the
- * operator's own words go on the row, the way a rate-source change does.
- */
-export function sweepGateAudit(
+/** A sweep policy decides what every future tick sweeps; its thresholds and the operator's words go on the row. */
+export function sweepPolicyAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   chainAssetId: string,
   body: Record<string, unknown>,
 ) {
   return {
     adminUser: adminUser as never,
-    action: "sweeps.gate",
+    action: "sweeps.policy",
     targetType: "chain_asset",
     targetId: chainAssetId,
-    after: { sweep_enabled: body.sweep_enabled, reason: body.reason ?? null },
+    after: {
+      sweep_enabled: body.sweep_enabled,
+      minimum_sweep_amount: body.minimum_sweep_amount ?? null,
+      retain_amount: body.retain_amount ?? null,
+      reason: body.reason ?? null,
+    },
     metadata: { submitted_fields: Object.keys(body) },
   };
 }
@@ -115,7 +118,7 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
         const body = (request(req).body ?? {}) as Record<string, unknown>;
         const recorded = await guardWithAudit(
           auditEvents(),
-          sweepGateAudit(req.adminUser, chainAssetId, body),
+          sweepPolicyAudit(req.adminUser, chainAssetId, body),
         );
         if (!recorded.ok) {
           res.status(503).json({ error: recorded.error });

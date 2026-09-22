@@ -38,11 +38,6 @@ var runtimeUnwritableTables = map[string]string{
 		"runtime can write is a privilege escalation with extra steps",
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
-	"chain_sweep_policies": "a sweep policy decides that other people's money moves " +
-		"(migration 33); the console door writes it as fiatless_admin, naming an " +
-		"operator and a reason, and the runtime only reads the policy set at " +
-		"composition. A runtime that could write its own thresholds could widen " +
-		"what it sweeps without anyone signing for it",
 }
 
 // TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf.
@@ -113,16 +108,14 @@ var runtimeWithheld = map[string]map[string]string{
 		"admin_users": "console credentials; fiatless_admin owns it",
 	},
 	"INSERT": {
-		"admin_roles":          "console authority; fiatless_admin owns it",
-		"chain_sweep_policies": "a sweep policy is operator configuration with money meaning; the console door writes it as fiatless_admin and the runtime only reads the policy set at composition",
-		"admin_users":          "console credentials; fiatless_admin owns it",
-		"schema_migrations":    "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_roles":       "console authority; fiatless_admin owns it",
+		"admin_users":       "console credentials; fiatless_admin owns it",
+		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
 	},
 	"UPDATE": {
-		"admin_roles":          "console authority; fiatless_admin owns it",
-		"chain_sweep_policies": "a sweep policy is operator configuration with money meaning; the console door writes it as fiatless_admin and the runtime only reads the policy set at composition",
-		"admin_users":          "console credentials; fiatless_admin owns it",
-		"schema_migrations":    "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_roles":       "console authority; fiatless_admin owns it",
+		"admin_users":       "console credentials; fiatless_admin owns it",
+		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
 		"xrpl_supported_issuers": "an admitted issuer is immutable evidence; " +
 			"approve-xrpl-issuer inserts, nothing edits",
 		// The five protocol sidecars: signed bytes and their wire parameters are
@@ -149,10 +142,9 @@ func deleteWithheld() map[string]string {
 	const evidence = "money-path evidence: the lane appends and advances, never erases (migration 23)"
 	const consoleOwned = "console-owned; fiatless_admin owns it"
 	withheld := map[string]string{
-		"chain_sweep_policies": "a sweep policy is operator configuration with money meaning; the console door writes it as fiatless_admin and the runtime only reads the policy set at composition",
-		"admin_roles":          consoleOwned,
-		"admin_users":          consoleOwned,
-		"schema_migrations":    "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_roles":       consoleOwned,
+		"admin_users":       consoleOwned,
+		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",

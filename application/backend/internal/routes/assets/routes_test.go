@@ -651,7 +651,7 @@ func TestEnableActivatesWithTheRequestedCapabilities(t *testing.T) {
 	id := h.admit(t)
 
 	status, body := h.do(t, http.MethodPost, h.enablePath(id),
-		`{"deposit":true,"withdraw":true,"sweep":false,"verified_by":"tronscan+issuer","reason":"merchant requested USDT"}`)
+		`{"deposit":true,"withdraw":true,"verified_by":"tronscan+issuer","reason":"merchant requested USDT"}`)
 	if status != http.StatusOK {
 		t.Fatalf("enable status = %d, body=%v", status, body)
 	}

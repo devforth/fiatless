@@ -56,15 +56,13 @@ func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
 		t.Fatal("XRPL composed a consolidation worker with XRPL_SWEEP_ENABLED unset")
 	}
 
-	// And a policy present with the switch off is named rather than ignored. An
-	// operator who wrote one believes consolidation is configured; silently
-	// dropping it is how a treasury goes unrefilled for a month.
+	// The retired variable is refused even with the switch off.
 	misconfigured := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, SweepPoliciesJSON: xrplSweepTestPolicies,
 	}}
 	_, err = misconfigured.buildSweepWorker(uuid.New(), nil)
-	if err == nil || !strings.Contains(err.Error(), "XRPL_SWEEP_ENABLED=true") {
-		t.Fatalf("a policy without the switch produced %v", err)
+	if err == nil || !strings.Contains(err.Error(), "XRPL_SWEEP_POLICIES_JSON is no longer read") {
+		t.Fatalf("the retired variable produced %v", err)
 	}
 }
 
@@ -83,7 +81,7 @@ func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
 func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	mainnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeMainnet, NodeUrl: "http://127.0.0.1:1",
-		Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+		Sweep: xrplSweepTestConfig(),
 	}}
 	worker, err := mainnet.buildSweepWorker(uuid.New(), nil)
 	if worker != nil {
@@ -104,7 +102,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 
 	testnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1",
-		Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+		Sweep: xrplSweepTestConfig(),
 	}}
 	_, err = testnet.buildSweepWorker(uuid.New(), nil)
 	if err == nil {
@@ -135,9 +133,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
 	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
-	// Provisioning writes this from XRPL_SWEEP_ENABLED; the history fixture does
-	// not, so the flag is set here as provisioning would.
-	markXRPLSweepEnabled(t, db, networkID)
+	enterXRPLNativeSweepPolicy(t, db, networkID)
 
 	chain := &xrplChain{
 		cfg: xrplConfig{
@@ -146,7 +142,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 				HistoryMaximumAttempts: 5,
 				History:                historybackfill.DefaultConfig(),
 			},
-			Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+			Sweep: xrplSweepTestConfig(),
 		},
 		deps: Deps{DB: db},
 	}
@@ -215,73 +211,21 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		}
 	}
 
-	// And the quarantine gate: an asset that stops being sweepable after
-	// provisioning must stop the lane rather than make it silent.
+	// Quarantine removes the policy, so the lane composes with nothing to plan.
 	if err := db.Exec(`
-		UPDATE chain_asset_states SET sweep_enabled = false WHERE blockchain_id = ?
+		UPDATE chain_asset_states
+		   SET state = 'quarantined', reason_code = 'test_quarantine',
+		       deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false,
+		       updated_at = clock_timestamp()
+		 WHERE blockchain_id = ?
 	`, networkID).Error; err != nil {
 		t.Fatalf("quarantine the asset: %v", err)
 	}
-	if _, err := chain.buildSweepWorker(networkID, history); err == nil ||
-		!strings.Contains(err.Error(), "sweep_enabled") {
-		t.Fatalf("a quarantined asset composed a lane anyway: %v", err)
+	if _, err := chain.buildSweepWorker(networkID, history); err != nil {
+		t.Fatalf("a lane with no policy left must still compose: %v", err)
 	}
-}
-
-// TestXRPLSweepPoliciesAreParsedStrictly proves a typo is a startup failure
-// rather than a silent default.
-//
-// A misspelled "retain_amount" that decoded to the zero value would consolidate
-// an account down to its bare reserve on every sweep, and nothing about the
-// resulting plan would look wrong.
-func TestXRPLSweepPoliciesAreParsedStrictly(t *testing.T) {
-	for name, raw := range map[string]string{
-		"an unknown field": `[{"asset_key":"native","minimum_sweep_amount":"0.000001",` +
-			`"retain_amount":"0.5","retian_amount":"0.5"}]`,
-		"a duplicate member": `[{"asset_key":"native","asset_key":"native",` +
-			`"minimum_sweep_amount":"0.000001","retain_amount":"0.5"}]`,
-		"trailing data": `[{"asset_key":"native","minimum_sweep_amount":"0.000001",` +
-			`"retain_amount":"0.5"}] {}`,
-		"an object rather than an array": `{"asset_key":"native"}`,
-		// An issued currency cannot be enrolled as a sweep item at all — it is
-		// amount_model 'xrpl_decimal' with NULL decimals — so a policy naming one
-		// must fail here rather than start a lane that claims nothing.
-		"an issued currency": `[{"asset_key":"xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",` +
-			`"minimum_sweep_amount":"0.000001","retain_amount":"0.5"}]`,
-	} {
-		chain := &xrplChain{cfg: xrplConfig{
-			Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1",
-			Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: raw,
-		}}
-		if _, err := chain.buildSweepWorker(uuid.New(), nil); err == nil {
-			t.Fatalf("%s was accepted", name)
-		}
-	}
-
-	// And the well-formed one gets PAST parsing, so the refusals above are the
-	// parser and not a blanket rejection.
-	chain := &xrplChain{cfg: xrplConfig{
-		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1",
-		Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
-	}}
-	_, err := chain.buildSweepWorker(uuid.New(), nil)
-	if err == nil {
-		t.Fatal("a chain with no database composed a worker")
-	}
-	if strings.Contains(err.Error(), "XRPL_SWEEP_POLICIES_JSON") ||
-		strings.Contains(err.Error(), "asset key") {
-		t.Fatalf("the valid policy was refused by the parser: %v", err)
-	}
-}
-
-// markXRPLSweepEnabled sets the flag provisioning writes from
-// XRPL_SWEEP_ENABLED, which the history fixture does not.
-func markXRPLSweepEnabled(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
-	t.Helper()
-	if err := db.Exec(`
-		UPDATE chain_asset_states SET sweep_enabled = true WHERE blockchain_id = ?
-	`, networkID).Error; err != nil {
-		t.Fatalf("mark the XRPL native asset sweepable: %v", err)
+	if keys := chain.sweepAssetKeys; len(keys) != 0 {
+		t.Fatalf("a quarantined asset is still advertised for sweeping: %v", keys)
 	}
 }
 
@@ -392,11 +336,10 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"XRPL_WALLET_MNEMONIC":     xrplSweepProvisionMnemonic,
-			"XRPL_NODE_URL":            xrplSweepTestNode(t),
-			"XRPL_CANONICAL_ENABLED":   "true",
-			"XRPL_SWEEP_ENABLED":       "true",
-			"XRPL_SWEEP_POLICIES_JSON": xrplSweepTestPolicies,
+			"XRPL_WALLET_MNEMONIC":   xrplSweepProvisionMnemonic,
+			"XRPL_NODE_URL":          xrplSweepTestNode(t),
+			"XRPL_CANONICAL_ENABLED": "true",
+			"XRPL_SWEEP_ENABLED":     "true",
 		}),
 	}); err != nil {
 		t.Fatalf("process XRPL configuration: %v", err)
@@ -421,19 +364,16 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	if chain.bundle.HistoryTask() == nil || chain.ActivationHook() == nil {
 		t.Fatal("Provision composed a consolidation lane with no wallet-history lane")
 	}
-	// The flag the claim query reads, written by provisioning from the same
-	// setting. It defaults to false and has no other writer: a Provision that
-	// passed SweepEnabled through wrongly would compose a perfectly healthy lane
-	// that claims nothing.
+	// The switch alone opens nothing: only an operator's sweep policy does.
 	var sweepable int64
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_asset_states
-		 WHERE blockchain_id = ? AND sweep_enabled AND state = 'active'
+		 WHERE blockchain_id = ? AND sweep_enabled
 	`, networkID).Scan(&sweepable).Error; err != nil {
 		t.Fatalf("read the provisioned asset state: %v", err)
 	}
-	if sweepable != 1 {
-		t.Fatalf("%d provisioned XRPL assets are sweepable, want 1", sweepable)
+	if sweepable != 0 {
+		t.Fatalf("provisioning made %d XRPL assets sweepable from XRPL_SWEEP_ENABLED", sweepable)
 	}
 
 	// The SCHEDULE this process will actually run, taken off the chain rather
@@ -489,11 +429,8 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 // on those chains the disagreement was permanent rather than lasting until the
 // next restart.
 //
-// The state is reached the way an operator reaches it — `fiatless admit-asset`
-// then `fiatless enable-asset -sweep`, both the real ops commands — not by
-// writing sweep_enabled with an UPDATE. An IOU is admitted inert with
-// sweep_enabled = false; only the enable command turns it on, and it consults no
-// policy.
+// No door produces this state any more (the policy door writes both), so it is
+// reached by UPDATE, the way a hand edit would reach it.
 func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
@@ -501,7 +438,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
 	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
-	markXRPLSweepEnabled(t, db, networkID)
+	enterXRPLNativeSweepPolicy(t, db, networkID)
 
 	chain := &xrplChain{
 		cfg: xrplConfig{
@@ -510,7 +447,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 				HistoryMaximumAttempts: 5,
 				History:                historybackfill.DefaultConfig(),
 			},
-			Sweep: xrplSweepTestConfig(), SweepPoliciesJSON: xrplSweepTestPolicies,
+			Sweep: xrplSweepTestConfig(),
 		},
 		deps: Deps{DB: db},
 	}
@@ -533,9 +470,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 
 	_, err = chain.buildSweepWorker(networkID, history)
 	if err == nil {
-		t.Fatal("an IOU with sweep_enabled that XRPL_SWEEP_POLICIES_JSON does not " +
-			"name composed a lane anyway; the merchant API would advertise " +
-			"consolidation the planner can never perform")
+		t.Fatal("an IOU with the sweep capability and no policy composed a lane")
 	}
 	// Naming the asset matters: the operator's remedy is either to add THAT asset
 	// to the policy or to withdraw THAT gate, and an error that says only
@@ -543,8 +478,8 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	if !strings.Contains(err.Error(), assetKey) {
 		t.Fatalf("the refusal does not name the offending asset %q: %v", assetKey, err)
 	}
-	if !strings.Contains(err.Error(), "XRPL_SWEEP_POLICIES_JSON") {
-		t.Fatalf("the refusal does not name the setting to fix: %v", err)
+	if !strings.Contains(err.Error(), "no sweep policy") {
+		t.Fatalf("the refusal does not say what is missing: %v", err)
 	}
 
 	// And the remedy works: withdrawing the gate restores the lane. Without this
@@ -598,11 +533,17 @@ func operatorEnableUnpolicedXRPLIOU(
 	}
 	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
-		Deposit: false, Sweep: true,
-		Operator: "composition-test-operator", Reason: "operator believed it sweeps",
+		Deposit:  true,
+		Operator: "composition-test-operator", Reason: "listed for deposits",
 		VerificationSource: "test",
 	}); err != nil {
-		t.Fatalf("fiatless enable-asset -sweep failed: %v", err)
+		t.Fatalf("fiatless enable-asset failed: %v", err)
+	}
+	// By hand: no operator door grants the capability without a policy.
+	if err := db.Exec(`
+		UPDATE chain_asset_states SET sweep_enabled = true, updated_at = clock_timestamp()
+		 WHERE chain_asset_id = ?`, admitted.ChainAssetID).Error; err != nil {
+		t.Fatalf("grant the capability by hand: %v", err)
 	}
 	var key struct {
 		AssetKey string `gorm:"column:asset_key"`
@@ -640,4 +581,32 @@ func composedXRPLHistoryLane(
 		t.Fatal("the XRPL runtime composed no history lane")
 	}
 	return assets.History.Activation
+}
+
+// enterXRPLNativeSweepPolicy writes what the policy door writes. By SQL because
+// the history fixture has no chain_runtime_identities row for the door to join.
+func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
+	t.Helper()
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			UPDATE chain_asset_states AS state
+			   SET sweep_enabled = true, updated_at = clock_timestamp()
+			  FROM chain_assets AS asset
+			 WHERE asset.id = state.chain_asset_id AND state.blockchain_id = ?
+			   AND asset.standard = 'native'`, networkID).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`
+			INSERT INTO chain_sweep_policies (
+				chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
+				created_by, change_reason)
+			SELECT state.chain_asset_id, state.blockchain_id, 0.000001, 0.5,
+			       'xrpl-sweep-test', 'fixture'
+			  FROM chain_asset_states AS state
+			  JOIN chain_assets AS asset ON asset.id = state.chain_asset_id
+			 WHERE state.blockchain_id = ? AND asset.standard = 'native'`,
+			networkID).Error
+	}); err != nil {
+		t.Fatalf("enter the XRPL native sweep policy: %v", err)
+	}
 }

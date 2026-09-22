@@ -9,7 +9,7 @@
           <template v-if="laneEnabled === null">Reading the lane…</template>
           <template v-else-if="laneEnabled">
             A consolidation lane for this network is running in the backend; it opens a session
-            every poll interval for each enabled asset with something to sweep.
+            every poll interval for each asset with a sweep policy and something to sweep.
           </template>
           <template v-else>
             No consolidation lane for this network is enabled in the backend, so nothing is swept and
@@ -28,17 +28,19 @@
     <div class="space-y-2">
       <h3 class="font-medium">Assets</h3>
       <p class="text-sm text-consoleTextDim">
-        The gate is <code>chain_asset_states.sweep_enabled</code>, read by every sweep tick; a change
-        takes effect on the next one, with no restart. Only an active asset can carry it.
+        A sweep policy moves a deposit wallet's balance to the treasury once it reaches the minimum, leaving the
+        kept amount behind. A token needs the native asset's policy first, because the native asset pays its fee.
+        A new or changed policy takes effect when the backend restarts; removing one stops sweeping at the next tick.
       </p>
       <label v-if="maySweep" class="block max-w-xl text-sm">
         <span class="mb-1 block font-medium">Reason for the next change</span>
-        <Input type="text" fullWidth v-model="reason" placeholder="Pausing USDT consolidation during the fee spike" />
+        <Input type="text" fullWidth v-model="reason" placeholder="Consolidate USDT above 10" />
         <span class="mt-1 block text-consoleTextDim">
-          Required before a gate can be flipped; recorded against your name in the console audit trail and on the backend's.
+          Required before a policy can be set or removed; recorded against your name in the console audit trail and on the backend's.
         </span>
       </label>
-      <p v-if="gateError" class="text-sm text-consoleNegative">{{ gateError }}</p>
+      <p v-if="policyError" class="text-sm text-consoleNegative">{{ policyError }}</p>
+      <p v-if="policyNotice" class="text-sm">{{ policyNotice }}</p>
       <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
           <thead class="text-xs uppercase text-consoleTextDim">
@@ -46,28 +48,61 @@
               <th class="py-2 pr-4">Asset</th>
               <th class="py-2 pr-4">Standard</th>
               <th class="py-2 pr-4">State</th>
-              <th class="py-2 pr-4">Sweep</th>
+              <th class="py-2 pr-4">Sweep policy</th>
               <th class="py-2 pr-4">Changed</th>
+              <th v-if="maySweep" class="py-2"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="asset in assets" :key="asset.id" class="border-t border-consoleLine">
-              <td class="py-2 pr-4">{{ asset.symbol }} <span class="text-consoleTextDim">{{ asset.name }}</span></td>
-              <td class="py-2 pr-4">{{ asset.standard }}</td>
-              <td class="py-2 pr-4">{{ asset.state }}</td>
-              <td class="py-2 pr-4">
-                <Toggle
-                  v-if="maySweep"
-                  :modelValue="asset.sweep_enabled"
-                  :disabled="asset.state !== 'active' || flipping !== null || reason.trim() === ''"
-                  @update:modelValue="(enabled: boolean) => void flip(asset, enabled)"
-                ><span class="text-consoleTextDim">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span></Toggle>
-                <span v-else class="text-consoleTextDim">{{ asset.sweep_enabled ? "enabled" : "disabled" }}</span>
-              </td>
-              <td class="py-2 pr-4">{{ date(asset.updated_at) }}</td>
-            </tr>
+            <template v-for="asset in assets" :key="asset.id">
+              <tr class="border-t border-consoleLine">
+                <td class="py-2 pr-4">{{ asset.symbol }} <span class="text-consoleTextDim">{{ asset.name }}</span></td>
+                <td class="py-2 pr-4">{{ asset.standard }}</td>
+                <td class="py-2 pr-4">{{ asset.state }}</td>
+                <td class="py-2 pr-4 tabular-nums">
+                  <template v-if="asset.minimum_sweep_amount !== null">
+                    from {{ asset.minimum_sweep_amount }}<span class="text-consoleTextDim">, keeps {{ asset.retain_amount }}</span>
+                  </template>
+                  <span v-else class="text-consoleTextDim">{{ asset.sweep_enabled ? "on, set by the backend" : "none" }}</span>
+                </td>
+                <td class="py-2 pr-4">{{ date(asset.updated_at) }}</td>
+                <td v-if="maySweep" class="py-2">
+                  <div class="flex justify-end gap-2">
+                    <Button variant="secondary" :disabled="asset.state !== 'active' || busy" @click="openEditor(asset)">
+                      {{ asset.minimum_sweep_amount === null ? "Set policy" : "Edit" }}
+                    </Button>
+                    <Button
+                      v-if="asset.minimum_sweep_amount !== null"
+                      variant="secondary"
+                      :disabled="busy || reason.trim() === ''"
+                      @click="() => void remove(asset)"
+                    >Remove</Button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="editing === asset.id" class="border-t border-consoleLine">
+                <td colspan="6" class="py-3">
+                  <div class="flex max-w-2xl flex-wrap items-end gap-3">
+                    <label class="text-sm">
+                      <span class="mb-1 block font-medium">Minimum, {{ asset.symbol }}</span>
+                      <Input type="text" v-model="draft.minimum" placeholder="10" />
+                    </label>
+                    <label class="text-sm">
+                      <span class="mb-1 block font-medium">Keep in the wallet</span>
+                      <Input type="text" v-model="draft.retain" placeholder="0" />
+                    </label>
+                    <Button
+                      :disabled="busy || reason.trim() === '' || draft.minimum.trim() === ''"
+                      :loader="busy"
+                      @click="() => void save(asset)"
+                    >Save</Button>
+                    <Button variant="secondary" :disabled="busy" @click="editing = null">Cancel</Button>
+                  </div>
+                </td>
+              </tr>
+            </template>
             <tr v-if="!loading && assets.length === 0">
-              <td colspan="5" class="py-2 text-consoleTextDim">No assets are admitted on this network.</td>
+              <td colspan="6" class="py-2 text-consoleTextDim">No assets are admitted on this network.</td>
             </tr>
           </tbody>
         </table>
@@ -115,14 +150,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { Button, Input, Toggle } from "@/afcl";
+import { Button, Input } from "@/afcl";
 import SweepNow from "./SweepNow.vue";
 import { can } from "./can";
 import { formatConsoleDateTime } from "./consoleDate";
 import {
   loadSweepAssets,
   loadSweepSessions,
-  setSweepGate,
+  removeSweepPolicy,
+  setSweepPolicy,
   shortId,
   SweepRefusedError,
   type SweepAsset,
@@ -145,8 +181,11 @@ const laneEnabled = ref<boolean | null>(null);
 const assets = ref<SweepAsset[]>([]);
 const sessions = ref<SweepSession[]>([]);
 const reason = ref("");
-const flipping = ref<string | null>(null);
-const gateError = ref("");
+const busy = ref(false);
+const editing = ref<string | null>(null);
+const draft = ref({ minimum: "", retain: "0" });
+const policyError = ref("");
+const policyNotice = ref("");
 
 const date = (value: unknown) => formatConsoleDateTime(value);
 const items = (session: SweepSession) =>
@@ -184,32 +223,47 @@ async function reload() {
   }
 }
 
-/**
- * Nothing is applied optimistically: the toggle keeps the state the backend
- * last confirmed until it confirms another, so a refusal reads as a refusal.
- */
-async function flip(asset: SweepAsset, enabled: boolean) {
-  if (flipping.value !== null) return;
-  const why = reason.value.trim();
-  if (why === "") return;
-  flipping.value = asset.id;
-  gateError.value = "";
+function openEditor(asset: SweepAsset) {
+  editing.value = asset.id;
+  draft.value = { minimum: asset.minimum_sweep_amount ?? "", retain: asset.retain_amount ?? "0" };
+  policyError.value = "";
+  policyNotice.value = "";
+}
+
+/** Nothing is applied optimistically: the table shows what the backend last confirmed. */
+async function change(action: () => Promise<unknown>, notice: string) {
+  if (busy.value || reason.value.trim() === "") return;
+  busy.value = true;
+  policyError.value = "";
+  policyNotice.value = "";
   try {
-    await setSweepGate(asset.id, enabled, why);
-    await loadAssets();
+    await action();
+    editing.value = null;
+    policyNotice.value = notice;
   } catch (cause) {
-    gateError.value =
+    policyError.value =
       cause instanceof SweepRefusedError
         ? `Refused: ${cause.reason} — ${cause.message}`
         : cause instanceof Error
           ? cause.message
-          : "Could not change the gate.";
-    // Re-read so the toggle shows what the database holds, not the attempt.
-    await loadAssets().catch(() => undefined);
+          : "The backend did not accept the change.";
   } finally {
-    flipping.value = null;
+    await loadAssets().catch(() => undefined);
+    busy.value = false;
   }
 }
+
+const save = (asset: SweepAsset) =>
+  change(
+    () => setSweepPolicy(asset.id, draft.value.minimum.trim(), draft.value.retain.trim() || "0", reason.value.trim()),
+    `${asset.symbol}: policy saved. The backend applies it at its next restart.`,
+  );
+
+const remove = (asset: SweepAsset) =>
+  change(
+    () => removeSweepPolicy(asset.id, reason.value.trim()),
+    `${asset.symbol}: no longer swept; the lane stops at its next tick.`,
+  );
 
 onMounted(() => {
   if (!networkId()) {

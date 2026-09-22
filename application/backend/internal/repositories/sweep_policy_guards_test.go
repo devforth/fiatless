@@ -9,13 +9,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// A sweep policy decides that other people's money moves. Migration 33 made it
-// a row so it cannot name an asset that does not exist -- that is the foreign
-// key -- and so the invariant that used to live in internal/app/chains/custody.go,
-// checked once at process start against an environment variable, holds at every
-// write instead.
-//
-// Both directions are fenced, and the second one had a trap in it.
+// A policy requires the sweep capability, and the capability cannot be
+// withdrawn while a policy names the asset.
 func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -42,16 +37,12 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 		return n
 	}
 
-	// The fixture's asset is active with sweep_enabled false, which is exactly
-	// the state a freshly admitted token is in -- and exactly the state the
-	// environment variable could name and the database could not check.
+	// An active asset without the capability, as a freshly listed token is.
 	testutil.RequireRefusal(t, insertPolicy(db, fixture.NativeAssetID),
 		"23514", "sweep capability",
 		"policy an asset that carries no sweep capability")
 
-	// The positive control. The SAME insert, with only the capability granted,
-	// has to succeed -- otherwise the refusal above proves nothing about the
-	// capability and could be any other fence on the table.
+	// Positive control: the same insert with the capability granted succeeds.
 	if err := setCapability(db, fixture.NativeAssetID, true); err != nil {
 		t.Fatalf("grant the sweep capability: %v", err)
 	}
@@ -59,9 +50,7 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 		t.Fatalf("the same policy was refused on a sweepable asset: %v", err)
 	}
 
-	// The other direction: the capability cannot be taken from an asset that a
-	// policy still names, or the lane would go on planning against a threshold
-	// nobody can see any more.
+	// The capability cannot be withdrawn under a live policy...
 	testutil.RequireRefusal(t, setCapability(db, fixture.NativeAssetID, false),
 		"23514", "cannot be withdrawn while a sweep policy",
 		"withdraw the sweep capability under a live policy")
@@ -81,19 +70,8 @@ func TestASweepPolicyAndTheSweepCapabilityCannotDisagree(t *testing.T) {
 	}
 }
 
-// TestQuarantineTakesTheSweepPolicyWithIt is the trap the naive fence would
-// have set.
-//
-// ck_chain_asset_states_capabilities forces every capability off when an asset
-// leaves 'active', so a quarantine arrives at the guard above looking exactly
-// like an operator withdrawing the capability by hand. A fence that refused it
-// would stand in front of the one action an operator takes when an asset turns
-// out to be dangerous -- and it would refuse for a reason that reads like
-// paperwork.
-//
-// So quarantine is allowed and takes the policy with it. Re-listing the asset
-// then starts from no policy, rather than silently resuming a threshold nobody
-// re-approved.
+// TestQuarantineTakesTheSweepPolicyWithIt: quarantine forces the capability off,
+// so the guard must allow it and drop the policy rather than block the quarantine.
 func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -135,9 +113,7 @@ func TestQuarantineTakesTheSweepPolicyWithIt(t *testing.T) {
 			remaining)
 	}
 
-	// And a policy cannot be written back while it stays quarantined -- the arm
-	// that names the state rather than the capability, which is the more useful
-	// thing to tell an operator.
+	// No policy can be written back while the asset stays quarantined.
 	testutil.RequireRefusal(t, db.Exec(`
 		INSERT INTO chain_sweep_policies (
 			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,

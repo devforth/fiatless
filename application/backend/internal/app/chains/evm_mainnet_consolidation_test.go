@@ -23,8 +23,7 @@ func TestMainnetEVMConsolidationContainment(t *testing.T) {
 	newChain := func(sweepEnabled bool) *evmChain {
 		sweep := evmSweepConfig{}
 		if sweepEnabled {
-			sweep = validEVMSweepConfig(
-				"[" + validEVMSweepPolicyJSON(1, "native") + "]")
+			sweep = validEVMSweepConfig()
 		}
 		return &evmChain{cfg: evmConfig{
 			EthereumMnemonic: "configured", CanonicalEnabled: true, Sweep: sweep,

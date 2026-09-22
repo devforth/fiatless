@@ -317,3 +317,35 @@ func (set PolicySet) AssetKeys(namespace, reference string) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// ValidateEnteredPolicy applies at entry the rules the lane otherwise checks
+// only at claim time, where a failure silently skips the asset. It returns
+// the amounts in canonical form.
+func ValidateEnteredPolicy(
+	namespace string,
+	standard models.AssetStandard,
+	decimals *int,
+	minimumSweepAmount string,
+	retainAmount string,
+) (string, string, error) {
+	minimum, err := ledger.ParseExactAmount(strings.TrimSpace(minimumSweepAmount))
+	if err != nil || minimum.IsZero() || minimum.Cmp(ledger.ExactAmount{}) < 0 {
+		return "", "", errors.New("minimum sweep amount must be a positive decimal")
+	}
+	retain, err := ledger.ParseExactAmount(strings.TrimSpace(retainAmount))
+	if err != nil || retain.Cmp(ledger.ExactAmount{}) < 0 {
+		return "", "", errors.New("retain amount must be a non-negative decimal")
+	}
+	policy := AssetPolicy{
+		Namespace:          namespace,
+		MinimumSweepAmount: minimum.String(),
+		RetainAmount:       retain.String(),
+	}
+	if _, err := profileFor(policy.namespaceOrDefault()); err != nil {
+		return "", "", fmt.Errorf("sweep policies are not supported on %q: %w", namespace, err)
+	}
+	if err := policy.validateAsset(standard, decimals); err != nil {
+		return "", "", err
+	}
+	return policy.MinimumSweepAmount, policy.RetainAmount, nil
+}

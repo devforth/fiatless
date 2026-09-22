@@ -47,7 +47,7 @@ export type NetworkAsset = {
 
 export type AdmitRequest = { contract: string; coin: string; decimals: number; reason: string };
 export type CoinRequest = { code: string; name: string; symbol: string; is_active: true; rate_sources: Record<string, never> };
-export type EnableRequest = { deposit: boolean; withdraw: boolean; sweep: boolean; verified_by: string; reason: string };
+export type EnableRequest = { deposit: boolean; withdraw: boolean; verified_by: string; reason: string };
 
 type Built<T> = { ok: true; body: T } | { ok: false; error: string };
 
@@ -126,8 +126,8 @@ export function buildCoinRequest(input: { code: string; name: string; symbol: st
 
 /** The body of POST …/assets/:id/enable: at least one capability, and the operator's own words twice. */
 export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
-  if (!input.deposit && !input.withdraw && !input.sweep) {
-    return { ok: false, error: "Enable at least one of deposit, withdraw or sweep." };
+  if (!input.deposit && !input.withdraw) {
+    return { ok: false, error: "Enable at least one of deposit or withdraw." };
   }
   const verifiedBy = input.verified_by.trim();
   if (verifiedBy === "") return { ok: false, error: "Say how you verified the contract." };
@@ -135,7 +135,7 @@ export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   if (why) return { ok: false, error: why };
   return {
     ok: true,
-    body: { deposit: input.deposit, withdraw: input.withdraw, sweep: input.sweep, verified_by: verifiedBy, reason: input.reason.trim() },
+    body: { deposit: input.deposit, withdraw: input.withdraw, verified_by: verifiedBy, reason: input.reason.trim() },
   };
 }
 

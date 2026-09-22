@@ -10,22 +10,9 @@ BEGIN
 END;
 $guard$;
 
--- Rollback of version 33: the sweep policy table goes, and with it every
--- policy an operator entered. Nothing is swept afterwards until they are
--- entered again -- which is the safe direction, and the reason this rollback
--- needs no data migration: an absent policy means "do not sweep this", and a
--- lane with no policy at all plans nothing.
+-- Rollback of version 33: the policy table goes. sweep_enabled stays false,
+-- the safe direction: nothing is swept until policies are entered again.
 --
--- The two triggers go with it. custody.go's boot-time check is NOT restored by
--- this file; a rollback that silently re-enabled an environment variable this
--- schema cannot see would be worse than one that leaves sweeping off.
---
--- This file is now the HEAD, so it carries the v1 emptiness guard: golang-migrate
--- runs downs newest-first and `migrate down 1` runs this file and stops.
---
--- THE LOCK MOVES WITH THE GUARD: the guard reads every table to decide whether
--- anything is at stake, and without the lock already held a writer could commit
--- between that read and the statements it gates. Sessions first, always.
 LOCK TABLE public.evm_sweep_sessions IN ACCESS EXCLUSIVE MODE;
 LOCK TABLE public.evm_sweep_items,
            public.evm_sweep_fee_reservations,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -300,7 +299,6 @@ type EnableAssetRequest struct {
 	ChainAssetID uuid.UUID
 	Deposit      bool
 	Withdraw     bool
-	Sweep        bool
 	Operator     string
 	Reason       string
 	// VerificationSource names how the operator verified the asset is what it
@@ -333,7 +331,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		strings.TrimSpace(request.VerificationSource) == "" {
 		return result, errors.New("enable asset requires an operator, a reason and a verification source")
 	}
-	if !request.Deposit && !request.Withdraw && !request.Sweep {
+	if !request.Deposit && !request.Withdraw {
 		return result, errors.New("enable asset requires at least one capability")
 	}
 
@@ -382,11 +380,11 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		updated := tx.Exec(`
 			UPDATE chain_asset_states
 			   SET state = 'active', reason_code = NULL,
-			       deposit_enabled = ?, withdraw_enabled = ?, sweep_enabled = ?,
+			       deposit_enabled = ?, withdraw_enabled = ?,
 			       verified_position = ?, verified_block_hash = ?,
 			       verification = ?::jsonb, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = ? AND blockchain_id = ? AND state <> 'active'
-		`, request.Deposit, request.Withdraw, request.Sweep,
+		`, request.Deposit, request.Withdraw,
 			position, nullableString(hash), string(verification),
 			request.ChainAssetID, request.BlockchainID)
 		if updated.Error != nil {
@@ -404,8 +402,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 			Before:     map[string]any{"state": current.State, "reason_code": current.ReasonCode},
 			After: map[string]any{
 				"state": "active", "deposit_enabled": request.Deposit,
-				"withdraw_enabled": request.Withdraw, "sweep_enabled": request.Sweep,
-				"verified_position": position,
+				"withdraw_enabled": request.Withdraw, "verified_position": position,
 			},
 			Metadata: map[string]any{
 				"reason": request.Reason, "verification_source": request.VerificationSource,
@@ -430,102 +427,6 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 // ErrAssetNotActive reports an asset whose state is not 'active'. Only an
 // active asset may carry a capability (ck_chain_asset_states_capabilities).
 var ErrAssetNotActive = errors.New("asset is not active")
-
-// SetAssetSweepGateRequest flips one active asset's consolidation gate.
-type SetAssetSweepGateRequest struct {
-	ChainAssetID uuid.UUID
-	Enabled      bool
-	// Operator and Reason are the audit row; both are required.
-	Operator string
-	Reason   string
-}
-
-// AssetSweepGate is the asset's state row after the flip, plus the audit
-// event that committed with it.
-type AssetSweepGate struct {
-	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id" json:"chain_asset_id"`
-	BlockchainID uuid.UUID `gorm:"column:blockchain_id" json:"blockchain_id"`
-	State        string    `gorm:"column:state" json:"state"`
-	SweepEnabled bool      `gorm:"column:sweep_enabled" json:"sweep_enabled"`
-	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
-	AuditEventID uuid.UUID `gorm:"-" json:"audit_event_id"`
-}
-
-// SetAssetSweepGate sets chain_asset_states.sweep_enabled, the switch every
-// sweep selector reads (evmsweep's session candidates and claim queries), so
-// the change takes effect on the lane's next tick with no restart. The state
-// is checked in Go so the operator gets a named refusal, but the invariant is
-// the database's: ck_chain_asset_states_capabilities forbids a non-active
-// asset from carrying the gate whatever this code does. The audit row commits
-// in the same transaction as the flip.
-func SetAssetSweepGate(
-	ctx context.Context, db *gorm.DB, request SetAssetSweepGateRequest,
-) (AssetSweepGate, error) {
-	if db == nil || request.ChainAssetID == uuid.Nil {
-		return AssetSweepGate{}, errors.New("set asset sweep gate requires a database and an asset")
-	}
-	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
-		return AssetSweepGate{}, errors.New("set asset sweep gate requires an operator and a reason")
-	}
-
-	var result AssetSweepGate
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var current struct {
-			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-			State        string    `gorm:"column:state"`
-			SweepEnabled bool      `gorm:"column:sweep_enabled"`
-		}
-		found := tx.Raw(`
-			SELECT blockchain_id, state, sweep_enabled
-			  FROM chain_asset_states
-			 WHERE chain_asset_id = ?
-			   FOR UPDATE
-		`, request.ChainAssetID).Scan(&current)
-		if found.Error != nil {
-			return fmt.Errorf("load asset state: %w", found.Error)
-		}
-		if found.RowsAffected != 1 {
-			return fmt.Errorf("%w: %s", ErrAssetNotAdmitted, request.ChainAssetID)
-		}
-		if current.State != string(models.ChainAssetStateActive) {
-			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, current.State)
-		}
-
-		// The row is locked above, so its state cannot move under this update;
-		// ck_chain_asset_states_capabilities is what refuses a non-active asset
-		// if the check above is ever bypassed.
-		updated := tx.Raw(`
-			UPDATE chain_asset_states
-			   SET sweep_enabled = ?, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ?
-			RETURNING chain_asset_id, blockchain_id, state, sweep_enabled, updated_at
-		`, request.Enabled, request.ChainAssetID).Scan(&result)
-		if updated.Error != nil {
-			return fmt.Errorf("set asset sweep gate: %w", updated.Error)
-		}
-
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   request.Operator,
-			Action:     "chain_asset.sweep_gate",
-			TargetType: "chain_asset",
-			TargetID:   request.ChainAssetID.String(),
-			Before:     map[string]any{"sweep_enabled": current.SweepEnabled},
-			After:      map[string]any{"sweep_enabled": request.Enabled},
-			Metadata: map[string]any{
-				"reason": request.Reason, "blockchain_id": current.BlockchainID.String(),
-			},
-		})
-		if err != nil {
-			return err
-		}
-		result.AuditEventID = auditID
-		return nil
-	})
-	if err != nil {
-		return AssetSweepGate{}, err
-	}
-	return result, nil
-}
 
 // verificationPoint reads the position the network has actually ingested
 // through. An asset cannot be verified against a chain nobody has read.

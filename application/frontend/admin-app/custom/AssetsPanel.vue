@@ -81,7 +81,6 @@
                   <div class="flex flex-wrap gap-6">
                     <Checkbox v-model="form.deposit">Deposit</Checkbox>
                     <Checkbox v-model="form.withdraw">Withdraw</Checkbox>
-                    <Checkbox v-model="form.sweep">Sweep</Checkbox>
                   </div>
                   <label class="block">
                     <span class="mb-1 block font-medium text-consoleText text-consoleTextDim">Verified by</span>
@@ -144,7 +143,7 @@ const enabling = ref<string | null>(null);
 const submitting = ref(false);
 const enableError = ref("");
 const enabled = ref("");
-const form = ref({ deposit: true, withdraw: false, sweep: false, verified_by: "", reason: "" });
+const form = ref({ deposit: true, withdraw: false, verified_by: "", reason: "" });
 
 const logoOf = (asset: NetworkAsset) => can(props.adminUser, "custom:reference.read") ? chainLogoSrc(asset.logo_url) : "";
 const initialOf = (asset: NetworkAsset) => String(asset.symbol || asset.name || "?").charAt(0).toUpperCase();
@@ -179,7 +178,7 @@ function openEnable(asset: NetworkAsset) {
   enabling.value = asset.id;
   enableError.value = "";
   enabled.value = "";
-  form.value = { deposit: true, withdraw: false, sweep: false, verified_by: "", reason: "" };
+  form.value = { deposit: true, withdraw: false, verified_by: "", reason: "" };
 }
 
 async function submitEnable(asset: NetworkAsset) {

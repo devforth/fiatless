@@ -125,7 +125,8 @@ jobs:
       # what a test asserts nothing about, so an unlisted concurrent package is
       # simply unchecked. TestEveryConcurrentPackageIsRaceTested in
       # internal/schemaupgrade fails when a new one appears and is not here.
-      # Measured 2026-09-22: 93s for all eight, app/chains being 56s of it.
+      # Measured 2026-09-22: 93s for the eight here before ops joined, app/chains
+      # being 56s of it.
       - name: Race-test the remaining concurrent packages
         run: >-
           go test -race -count=1 -p=1
@@ -133,6 +134,7 @@ jobs:
           ./internal/chainsync/bitcoin
           ./internal/chainsync/scan
           ./internal/historybackfill
+          ./internal/ops
           ./internal/rates
           ./internal/routes/blockchains
           ./internal/walletallocation

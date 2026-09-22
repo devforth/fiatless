@@ -11,9 +11,9 @@ const tronSweepProviderID = "tron-sweep-grpc"
 func resolveTronSweepPolicies(
 	config evmsweep.TronSweepTaskConfig,
 	policiesJSON string,
-	reference string,
+	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		tronSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, reference, nil,
+		tronSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies, nil,
 	)
 }

@@ -6,8 +6,14 @@ import (
 	"testing"
 
 	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // TestXRPLProvisionAdvertisesExactlyTheComposedLanes.
@@ -118,10 +124,8 @@ func TestXRPLProvisionWithoutAnOutboundLaneAdvertisesNoWithdrawal(t *testing.T) 
 func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), map[string]string{
-		"XRPL_SWEEP_ENABLED":       "true",
-		"XRPL_SWEEP_POLICIES_JSON": xrplSweepTestPolicies,
-	})
+	chain := provisionedXRPLChainWithNativePolicy(t, db, xrplSweepTestNode(t),
+		map[string]string{"XRPL_SWEEP_ENABLED": "true"})
 
 	// The POSITIVE control. If no lane composed, every assertion below passes for
 	// the wrong reason — which is exactly how the existing coverage stops short.
@@ -153,4 +157,27 @@ func TestXRPLIssuedSweepStaysFalseWithAComposedLane(t *testing.T) {
 				"consolidates XRP only", key)
 		}
 	}
+}
+
+// provisionedXRPLChainWithNativePolicy boots, enters the native sweep policy
+// through the operator's door, and boots again: policies are read at startup.
+func provisionedXRPLChainWithNativePolicy(
+	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
+) *xrplChain {
+	t.Helper()
+	provisionedXRPLChain(t, db, nodeURL, overrides)
+	var native struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,
+		constants.GetXRPLBlockchainID(models.XRPLTestnet)).Scan(&native).Error; err != nil {
+		t.Fatalf("find the XRP asset: %v", err)
+	}
+	if _, err := ops.SetSweepPolicy(context.Background(), db, ops.SetSweepPolicyRequest{
+		ChainAssetID: native.ID, MinimumSweepAmount: "0.000001", RetainAmount: "0.5",
+		Operator: "xrpl-test", Reason: "fixture",
+	}, evmsweep.ValidateEnteredPolicy); err != nil {
+		t.Fatalf("enter the XRP sweep policy: %v", err)
+	}
+	return provisionedXRPLChain(t, db, nodeURL, overrides)
 }

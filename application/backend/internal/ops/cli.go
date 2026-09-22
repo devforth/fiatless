@@ -68,7 +68,7 @@ Operator actions (each records an audit_events row):
   enable-asset Activate an admitted token and grant its capabilities.
                -chain <uuid>        blockchain id
                -asset <uuid>        chain asset id (printed by admit-asset)
-               -deposit -withdraw -sweep   capabilities to grant
+               -deposit -withdraw   capabilities to grant
                -verified-by <text>  how the token was verified
                -operator <name>     who is accountable
                -reason <text>       why it is safe to activate
@@ -288,7 +288,6 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	asset := set.String("asset", "", "chain asset id")
 	deposit := set.Bool("deposit", false, "allow deposits of this asset")
 	withdraw := set.Bool("withdraw", false, "allow withdrawals of this asset")
-	sweep := set.Bool("sweep", false, "allow consolidation of this asset")
 	verifiedBy := set.String("verified-by", "", "how the token was verified")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why it is safe to activate")
@@ -306,7 +305,7 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 
 	result, err := EnableAsset(ctx, db, EnableAssetRequest{
 		BlockchainID: blockchainID, ChainAssetID: assetID,
-		Deposit: *deposit, Withdraw: *withdraw, Sweep: *sweep,
+		Deposit: *deposit, Withdraw: *withdraw,
 		Operator: *operator, Reason: *reason, VerificationSource: *verifiedBy,
 	})
 	if err != nil {

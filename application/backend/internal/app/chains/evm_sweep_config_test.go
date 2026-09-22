@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/config"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/tasks"
 )
 
@@ -46,104 +48,6 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
-func TestEVMSweepConfigResolvesFreshnessOverrides(t *testing.T) {
-	base := validEVMSweepPolicyJSON(1, "native")
-	for name, suffix := range map[string]string{
-		"all overrides": `,"observation_max_age":"3m","reference_max_block_gap":24,"provider_quote_max_age":"30s"}`,
-		"nullable gap":  `,"reference_max_block_gap":null}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			raw := strings.TrimSuffix(base, "}") + suffix
-			if _, enabled, err := validEVMSweepConfig("[" + raw + "]").resolve(); err != nil || !enabled {
-				t.Fatalf("resolve freshness override: enabled=%t err=%v", enabled, err)
-			}
-		})
-	}
-}
-
-func TestEVMSweepConfigRejectsUnsafeFreshness(t *testing.T) {
-	policy := validEVMSweepPolicyJSON(1, "native")
-	for name, suffix := range map[string]string{
-		"non-string observation":  `,"observation_max_age":30}`,
-		"null observation":        `,"observation_max_age":null}`,
-		"invalid observation":     `,"observation_max_age":"soon"}`,
-		"zero observation":        `,"observation_max_age":"0s"}`,
-		"short observation":       `,"observation_max_age":"14s"}`,
-		"long observation":        `,"observation_max_age":"10m1s"}`,
-		"zero block gap":          `,"reference_max_block_gap":0}`,
-		"large block gap":         `,"reference_max_block_gap":257}`,
-		"non-integer block gap":   `,"reference_max_block_gap":"12"}`,
-		"non-string quote":        `,"provider_quote_max_age":15}`,
-		"null quote":              `,"provider_quote_max_age":null}`,
-		"invalid quote":           `,"provider_quote_max_age":"soon"}`,
-		"zero quote":              `,"provider_quote_max_age":"0s"}`,
-		"short quote":             `,"provider_quote_max_age":"999ms"}`,
-		"long quote":              `,"provider_quote_max_age":"1m1s"}`,
-		"quote after observation": `,"observation_max_age":"15s","provider_quote_max_age":"16s"}`,
-	} {
-		t.Run("override "+name, func(t *testing.T) {
-			raw := strings.TrimSuffix(policy, "}") + suffix
-			if _, _, err := validEVMSweepConfig("[" + raw + "]").resolve(); err == nil {
-				t.Fatal("expected unsafe freshness override to be rejected")
-			}
-		})
-	}
-}
-
-func TestEVMSweepConfigResolvesStrictPolicies(t *testing.T) {
-	config := validEVMSweepConfig("[" + validEVMSweepPolicyJSON(1, "native") + "," +
-		validEVMSweepPolicyJSON(56, "evm:erc20:0x1111111111111111111111111111111111111111") + "]")
-	if _, enabled, err := config.resolve(); err != nil || !enabled {
-		t.Fatalf("resolve valid EVM sweep policy: enabled=%t err=%v", enabled, err)
-	}
-
-	for _, raw := range []string{"", "[]"} {
-		disabled := validEVMSweepConfig(raw)
-		disabled.Enabled = false
-		if _, enabled, err := disabled.resolve(); err != nil || enabled {
-			t.Fatalf("resolve disabled EVM sweep config: enabled=%t err=%v", enabled, err)
-		}
-	}
-	withPolicy := validEVMSweepConfig("[" + validEVMSweepPolicyJSON(1, "native") + "]")
-	withPolicy.Enabled = false
-	if _, _, err := withPolicy.resolve(); err == nil {
-		t.Fatal("expected policies while disabled to be rejected")
-	}
-}
-
-func TestEVMSweepConfigRejectsUnsafeInput(t *testing.T) {
-	valid := validEVMSweepPolicyJSON(1, "native")
-	for name, raw := range map[string]string{
-		"empty enabled":    "[]",
-		"unknown field":    "[" + strings.Replace(valid, `"retain_amount":"0"`, `"retain_amount":"0","unknown":true`, 1) + "]",
-		"duplicate field":  "[" + strings.Replace(valid, `"chain_id":1`, `"chain_id":1,"chain_id":1`, 1) + "]",
-		"trailing":         "[" + valid + "] {}",
-		"null":             "null",
-		"duplicate policy": "[" + valid + "," + valid + "]",
-		"noncanonical":     strings.Replace("["+valid+"]", `"minimum_sweep_amount":"0.01"`, `"minimum_sweep_amount":"0.010"`, 1),
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := validEVMSweepConfig(raw)
-			if _, _, err := config.resolve(); err == nil {
-				t.Fatal("expected unsafe EVM sweep config to be rejected")
-			}
-		})
-	}
-
-	for name, mutate := range map[string]func(*evmSweepConfig){
-		"zero poll": func(config *evmSweepConfig) { config.PollInterval = 0 },
-		"long poll": func(config *evmSweepConfig) { config.PollInterval = tasks.MaximumPollInterval + time.Second },
-	} {
-		t.Run(name, func(t *testing.T) {
-			config := validEVMSweepConfig("[" + valid + "]")
-			mutate(&config)
-			if _, _, err := config.resolve(); err == nil {
-				t.Fatal("expected unsafe EVM sweep bounds to be rejected")
-			}
-		})
-	}
-}
-
 // TestEVMInitRejectsSweepWithoutCanonicalIngestion pins the one configuration
 // that would produce a lane which starts and consolidates nothing.
 //
@@ -153,7 +57,7 @@ func TestEVMSweepConfigRejectsUnsafeInput(t *testing.T) {
 // indistinguishable from a lane with nothing to sweep.
 func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	chain := &evmChain{cfg: evmConfig{
-		Sweep: validEVMSweepConfig("[" + validEVMSweepPolicyJSON(1, "native") + "]"),
+		Sweep: validEVMSweepConfig(),
 	}}
 
 	if _, err := chain.Init(Deps{Mode: config.ModeTestnet}); err == nil {
@@ -163,34 +67,111 @@ func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	}
 }
 
-func TestEVMInitValidatesDisabledSweepConfigBeforeComposition(t *testing.T) {
-	sweep := validEVMSweepConfig("[" + validEVMSweepPolicyJSON(1, "native") + "]")
-	sweep.Enabled = false
-	chain := &evmChain{cfg: evmConfig{
-		EthereumMnemonic: "configured",
-		Sweep:            sweep,
-	}}
+// The retired variable is refused, whatever the switch says.
+func TestTheRetiredPolicyVariableIsRefusedNotIgnored(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("switch %t", enabled), func(t *testing.T) {
+			config := validEVMSweepConfig()
+			config.Enabled = enabled
+			config.PoliciesJSON = `[{"chain_id":1,"asset_key":"native"}]`
 
-	enabled, err := chain.Init(Deps{Mode: config.ModeMainnet})
+			_, _, err := config.resolve(nil)
+			if err == nil {
+				t.Fatal("EVM_SWEEP_POLICIES_JSON was accepted; it no longer decides anything")
+			}
+			for _, want := range []string{"EVM_SWEEP_POLICIES_JSON", "no longer read",
+				"operator console", "migration 33"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("refusal %q does not say %q, so an operator cannot act on it",
+						err, want)
+				}
+			}
+			// And the same refusal reaches Provision through enabledOrRefuse --
+			// NOT Init, where an error would end the process.
+			if _, err := config.enabledOrRefuse(); err == nil {
+				t.Fatal("enabledOrRefuse accepted the retired variable")
+			}
+		})
+	}
+	// Blank is not "set": a deployment that cleared it by emptying the value
+	// has done exactly what the refusal asked.
+	config := validEVMSweepConfig()
+	config.PoliciesJSON = "   "
+	if _, _, err := config.resolve(nil); err != nil {
+		t.Fatalf("a blank retired variable was refused: %v", err)
+	}
+}
+
+// No policies is the default, not a refusal.
+func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
+	set, enabled, err := validEVMSweepConfig().resolve(nil)
+	if err != nil {
+		t.Fatalf("an enabled lane with no policies was refused: %v", err)
+	}
+	if !enabled {
+		t.Fatal("the lane reported itself off with the switch on")
+	}
+	if keys := set.EIP155AssetKeys(1); len(keys) != 0 {
+		t.Fatalf("an empty policy set names %v", keys)
+	}
+}
+
+// Another replica may run the sweeper, so policies with this switch off are fine.
+func TestPoliciesWithThisReplicasSwitchOffAreNotAMistake(t *testing.T) {
+	config := validEVMSweepConfig()
+	config.Enabled = false
+	set, enabled, err := config.resolve([]evmsweep.AssetPolicy{evmNativeSweepPolicy(1)})
+	if err != nil {
+		t.Fatalf("policies with this replica's switch off were refused: %v", err)
+	}
 	if enabled {
-		t.Fatal("invalid sweep configuration enabled EVM")
+		t.Fatal("a replica with its switch off reported itself sweeping")
 	}
-	if err == nil || !strings.Contains(err.Error(),
-		"resolve EVM sweep configuration: EVM sweep policies require EVM_SWEEP_ENABLED=true") {
-		t.Fatalf("unexpected disabled EVM sweep error: %v", err)
-	}
-	if chain.registry != nil {
-		t.Fatal("invalid sweep configuration reached EVM composition")
+	if keys := set.EIP155AssetKeys(1); len(keys) != 0 {
+		t.Fatalf("a replica that does not sweep still carries policies %v", keys)
 	}
 }
 
-func validEVMSweepConfig(policies string) evmSweepConfig {
-	return evmSweepConfig{Enabled: true, PoliciesJSON: policies, PollInterval: 30 * time.Second}
+func TestEVMSweepPoliciesFromTheDatabaseResolve(t *testing.T) {
+	set, enabled, err := validEVMSweepConfig().resolve([]evmsweep.AssetPolicy{
+		evmNativeSweepPolicy(1), evmNativeSweepPolicy(56),
+	})
+	if err != nil || !enabled {
+		t.Fatalf("resolve: enabled=%t err=%v", enabled, err)
+	}
+	// Bound per network: each chain_id sees only its own policy.
+	for _, chainID := range []int64{1, 56} {
+		if keys := set.EIP155AssetKeys(chainID); len(keys) != 1 || keys[0] != "native" {
+			t.Fatalf("chain %d resolved %v, want exactly its native policy", chainID, keys)
+		}
+	}
 }
 
-func validEVMSweepPolicyJSON(chainID int64, assetKey string) string {
-	return fmt.Sprintf(
-		`{"chain_id":%d,"asset_key":%q,"minimum_sweep_amount":"0.01","retain_amount":"0"}`,
-		chainID, assetKey,
-	)
+func TestEVMSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
+	for name, interval := range map[string]time.Duration{
+		"zero": 0,
+		"long": tasks.MaximumPollInterval + time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := validEVMSweepConfig()
+			config.PollInterval = interval
+			_, _, err := config.resolve(nil)
+			if err == nil || !strings.Contains(err.Error(), "EVM_SWEEP_POLL_INTERVAL") {
+				t.Fatalf("an unusable poll interval returned %v, want a refusal naming the variable", err)
+			}
+		})
+	}
+}
+
+func validEVMSweepConfig() evmSweepConfig {
+	return evmSweepConfig{Enabled: true, PollInterval: 30 * time.Second}
+}
+
+// evmNativeSweepPolicy is a native policy bound the way bindSweepPolicies binds
+// one loaded from chain_sweep_policies.
+func evmNativeSweepPolicy(chainID int64) evmsweep.AssetPolicy {
+	return evmSweepPolicyChain.bindSweepPolicies(
+		[]sweepPolicyRow{{AssetKey: "native", Minimum: "0.01", Retain: "0"}},
+		map[uuid.UUID]sweepNetworkBinding{uuid.Nil: {ChainID: chainID}},
+	)[0]
 }

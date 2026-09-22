@@ -68,9 +68,9 @@ type RuntimeAssetCapability struct {
 	SweepEnabled      bool
 	// SweepAssetKeys are the asset keys this process composed a sweep policy
 	// for; required whenever SweepEnabled is true. The revision fence above does
-	// not cover sweeping: `fiatless enable-asset -sweep` opens the gate on an
-	// already admitted asset without moving the revision, and a sweep claim
-	// skips an asset with no policy entry in silence.
+	// not cover sweeping: the console's sweep policy door opens the gate on an
+	// already admitted asset without moving the revision, and the lane loads the
+	// policy only at its next start.
 	SweepAssetKeys []string
 }
 

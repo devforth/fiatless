@@ -134,7 +134,6 @@ type admitResponse struct {
 type enableRequest struct {
 	Deposit    bool   `json:"deposit"`
 	Withdraw   bool   `json:"withdraw"`
-	Sweep      bool   `json:"sweep"`
 	VerifiedBy string `json:"verified_by"`
 	Reason     string `json:"reason"`
 }
@@ -231,7 +230,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// The API key identity, as the sweep gate records it: the console names
+	// The API key identity, as the sweep policy door records it: the console names
 	// the human in its own audit row before the call reaches here.
 	result, err := h.admit(r.Context(), ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: description.Standard,
@@ -332,8 +331,8 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	if payload == nil {
 		return apperr.E(apperr.Invalid, "a request body is required", nil)
 	}
-	if !payload.Deposit && !payload.Withdraw && !payload.Sweep {
-		return apperr.E(apperr.Invalid, "at least one of deposit, withdraw or sweep is required", nil)
+	if !payload.Deposit && !payload.Withdraw {
+		return apperr.E(apperr.Invalid, "at least one of deposit or withdraw is required", nil)
 	}
 	verifiedBy, err := printable(payload.VerifiedBy, "verified_by")
 	if err != nil {
@@ -352,7 +351,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	}
 	result, err := ops.EnableAsset(r.Context(), h.db, ops.EnableAssetRequest{
 		BlockchainID: blockchainID, ChainAssetID: chainAssetID,
-		Deposit: payload.Deposit, Withdraw: payload.Withdraw, Sweep: payload.Sweep,
+		Deposit: payload.Deposit, Withdraw: payload.Withdraw,
 		Operator: "operator:" + principal.KeyID(), Reason: reason, VerificationSource: verifiedBy,
 	})
 	switch {

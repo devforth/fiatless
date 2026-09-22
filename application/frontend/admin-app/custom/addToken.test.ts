@@ -96,14 +96,14 @@ test("a new coin is the backend's CreateCoinRequestBody with the code normalised
 });
 
 test("enabling needs a capability, how it was verified, and a reason", () => {
-  const input = { deposit: true, withdraw: false, sweep: true, verified_by: " etherscan, matches tether.to ", reason: " go live " };
+  const input = { deposit: true, withdraw: false, verified_by: " etherscan, matches tether.to ", reason: " go live " };
   assert.deepEqual(buildEnableRequest(input), {
     ok: true,
-    body: { deposit: true, withdraw: false, sweep: true, verified_by: "etherscan, matches tether.to", reason: "go live" },
+    body: { deposit: true, withdraw: false, verified_by: "etherscan, matches tether.to", reason: "go live" },
   });
-  assert.deepEqual(buildEnableRequest({ ...input, deposit: false, sweep: false }), {
+  assert.deepEqual(buildEnableRequest({ ...input, deposit: false }), {
     ok: false,
-    error: "Enable at least one of deposit, withdraw or sweep.",
+    error: "Enable at least one of deposit or withdraw.",
   });
   assert.deepEqual(buildEnableRequest({ ...input, verified_by: "  " }), { ok: false, error: "Say how you verified the contract." });
   assert.deepEqual(buildEnableRequest({ ...input, reason: "" }), { ok: false, error: "A reason is required." });

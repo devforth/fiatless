@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"fiatless/internal/evmsweep"
 )
 
@@ -14,7 +16,14 @@ func enabledTronSweepConfig() evmsweep.TronSweepTaskConfig {
 	return evmsweep.TronSweepTaskConfig{Enabled: true, PollInterval: 30 * time.Second}
 }
 
-const validTronSweepPolicies = `[{"asset_key":"trx","minimum_sweep_amount":"10","retain_amount":"0"}]`
+// tronSweepPolicies binds one TRX policy to reference the way the loader binds
+// a row from chain_sweep_policies.
+func tronSweepPolicies(reference string) []evmsweep.AssetPolicy {
+	return tronSweepPolicyChain.bindSweepPolicies(
+		[]sweepPolicyRow{{AssetKey: "native", Minimum: "10", Retain: "0"}},
+		map[uuid.UUID]sweepNetworkBinding{uuid.Nil: {Reference: reference}},
+	)
+}
 
 // TestTronSweepIsOffByDefaultAndInert proves the default configuration composes
 // nothing at all.
@@ -23,9 +32,7 @@ const validTronSweepPolicies = `[{"asset_key":"trx","minimum_sweep_amount":"10",
 // not deliberately turned sweeping on must get a deployment that cannot move a
 // customer's deposit, and must get it without having to configure anything.
 func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
-	_, enabled, err := resolveTronSweepPolicies(
-		evmsweep.TronSweepTaskConfig{}, "", tronSweepTestReference,
-	)
+	_, enabled, err := resolveTronSweepPolicies(evmsweep.TronSweepTaskConfig{}, "", nil)
 	if err != nil {
 		t.Fatalf("the zero configuration failed to resolve: %v", err)
 	}
@@ -34,89 +41,31 @@ func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
 	}
 }
 
-// TestTronSweepPoliciesWithoutTheSwitchAreRefused covers the configuration
-// mistake that would otherwise be silent.
-//
-// An operator who wrote TRON_SWEEP_POLICIES_JSON believes sweeping is on. If the
-// policies were quietly ignored, deposits would accumulate on deposit addresses
-// indefinitely and nothing would say why.
-func TestTronSweepPoliciesWithoutTheSwitchAreRefused(t *testing.T) {
+// The refusal must name the Tron variable, not another family's.
+func TestTheRetiredTronPolicyVariableIsRefusedByName(t *testing.T) {
 	_, enabled, err := resolveTronSweepPolicies(
-		evmsweep.TronSweepTaskConfig{}, validTronSweepPolicies, tronSweepTestReference,
-	)
-	if err == nil {
-		t.Fatal("policies were accepted with the switch off")
-	}
-	if enabled {
-		t.Fatal("a refused configuration reported sweeping as enabled")
-	}
-	if !strings.Contains(err.Error(), "TRON_SWEEP_ENABLED=true") {
-		t.Fatalf("the error does not name the switch: %v", err)
-	}
-}
-
-// TestEnabledTronSweepRequiresAPolicy proves the reverse mistake is caught too.
-//
-// A lane with no policy claims no asset, so ClaimPlanningForNetworks matches
-// nothing and the worker runs forever without doing anything. That is
-// indistinguishable from a healthy idle lane, which is why it must fail at
-// startup instead.
-func TestEnabledTronSweepRequiresAPolicy(t *testing.T) {
-	_, enabled, err := resolveTronSweepPolicies(
-		enabledTronSweepConfig(), "", tronSweepTestReference,
-	)
+		enabledTronSweepConfig(), `[{"asset_key":"native"}]`, tronSweepPolicies(tronSweepTestReference))
 	if err == nil || enabled {
-		t.Fatalf("an enabled sweep with no policy resolved: enabled=%t err=%v", enabled, err)
+		t.Fatalf("TRON_SWEEP_POLICIES_JSON was accepted: enabled=%t err=%v", enabled, err)
 	}
-	if !strings.Contains(err.Error(), "at least one asset policy") {
-		t.Fatalf("the error does not name the missing policy: %v", err)
+	if !strings.Contains(err.Error(), "TRON_SWEEP_POLICIES_JSON") {
+		t.Fatalf("the refusal does not name the variable to unset: %v", err)
 	}
 }
 
 // TestValidTronSweepConfigurationResolves is the positive case, and it exists so
-// the refusals above cannot all be passing for the wrong reason.
+// the refusals around it cannot all be passing for the wrong reason.
 func TestValidTronSweepConfigurationResolves(t *testing.T) {
-	_, enabled, err := resolveTronSweepPolicies(
-		enabledTronSweepConfig(), validTronSweepPolicies, tronSweepTestReference,
-	)
+	set, enabled, err := resolveTronSweepPolicies(
+		enabledTronSweepConfig(), "", tronSweepPolicies(tronSweepTestReference))
 	if err != nil {
 		t.Fatalf("a valid Tron sweep configuration was refused: %v", err)
 	}
 	if !enabled {
 		t.Fatal("a valid enabled configuration reported sweeping as off")
 	}
-}
-
-// TestTronSweepPolicyParsingIsStrict proves a typo is a startup failure rather
-// than a silent default.
-//
-// The dangerous case is the third: a misspelled retain_amount decodes to the
-// zero value, which is a VALID policy meaning "retain nothing". The address
-// would be swept to zero and every row involved would look correct.
-func TestTronSweepPolicyParsingIsStrict(t *testing.T) {
-	for name, policies := range map[string]string{
-		"an unknown field": `[{"asset_key":"trx","minimum_sweep_amount":"10",` +
-			`"retain_amount":"0","retian_amount":"5"}]`,
-		"a duplicate member": `[{"asset_key":"trx","asset_key":"usdt",` +
-			`"minimum_sweep_amount":"10","retain_amount":"0"}]`,
-		"trailing data": validTronSweepPolicies + `{"asset_key":"x"}`,
-		"an object instead of an array": `{"asset_key":"trx",` +
-			`"minimum_sweep_amount":"10","retain_amount":"0"}`,
-		"a non-canonical amount": `[{"asset_key":"trx",` +
-			`"minimum_sweep_amount":"10.","retain_amount":"0"}]`,
-		"an uppercase asset key": `[{"asset_key":"TRX",` +
-			`"minimum_sweep_amount":"10","retain_amount":"0"}]`,
-		"a zero minimum": `[{"asset_key":"trx",` +
-			`"minimum_sweep_amount":"0","retain_amount":"0"}]`,
-		"a zero freshness override": `[{"asset_key":"trx",` +
-			`"minimum_sweep_amount":"10","retain_amount":"0",` +
-			`"observation_max_age":"0s"}]`,
-	} {
-		if _, enabled, err := resolveTronSweepPolicies(
-			enabledTronSweepConfig(), policies, tronSweepTestReference,
-		); err == nil {
-			t.Fatalf("%s was accepted (enabled=%t)", name, enabled)
-		}
+	if keys := set.AssetKeys(evmsweep.TronProfile.Namespace, tronSweepTestReference); len(keys) != 1 {
+		t.Fatalf("the Tron network resolved %v, want its one policy", keys)
 	}
 }
 
@@ -127,25 +76,19 @@ func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 		config := enabledTronSweepConfig()
 		config.PollInterval = poll
 		_, enabled, err := resolveTronSweepPolicies(
-			config, validTronSweepPolicies, tronSweepTestReference,
-		)
+			config, "", tronSweepPolicies(tronSweepTestReference))
 		if err == nil || enabled || !strings.Contains(err.Error(), "TRON_SWEEP_POLL_INTERVAL") {
 			t.Fatalf("a %s poll interval: enabled=%t err=%v", name, enabled, err)
 		}
 	}
 }
 
-// TestTronSweepRefusesAReferenceFromAnotherFamily proves the reference the chain
-// supplies is validated rather than trusted.
-//
-// The reference is what binds every policy to a network. An EIP-155 one reaching
-// here would build a policy no Tron session can ever match, and a lane that
-// matches no policy does not fail — it idles.
+// TestTronSweepRefusesAReferenceFromAnotherFamily: a wrong reference would bind
+// policies no Tron session can match, and the lane would idle.
 func TestTronSweepRefusesAReferenceFromAnotherFamily(t *testing.T) {
 	for _, reference := range []string{"", "1", "0x2B6653DC", "0x2b6653d"} {
 		_, enabled, err := resolveTronSweepPolicies(
-			enabledTronSweepConfig(), validTronSweepPolicies, reference,
-		)
+			enabledTronSweepConfig(), "", tronSweepPolicies(reference))
 		if err == nil {
 			t.Fatalf("reference %q was accepted (enabled=%t)", reference, enabled)
 		}

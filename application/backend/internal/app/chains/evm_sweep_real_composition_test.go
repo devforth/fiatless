@@ -55,15 +55,13 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 			// two built-ins and returns "" for every other chain, so if the
 			// dynamic resolver did not survive, the fallback cannot stand in and
 			// the network is skipped for "no configured signer mnemonic".
+			// No policy: this test is about the signer real composition leaves
+			// behind, and a network composes into the lane whether or not an
+			// operator has entered a policy for it yet (migration 33).
 			"EVM_SWEEP_ENABLED": "true",
-			"EVM_SWEEP_POLICIES_JSON": "[" +
-				validEVMSweepPolicyJSON(dynamicProvisionChainID, "native") + "]",
 			// The sweep planner prices its transfers with the outbound fee model,
 			// so a sweep-enabled chain must also be priced or it is skipped for a
-			// reason that has nothing to do with the signer. The policies refuse to
-			// resolve unless outbound is on, which is also the shape the refusal
-			// describes: mainnet outbound is refused WITHOUT a consolidation lane,
-			// so the two travel together.
+			// reason that has nothing to do with the signer.
 			"EVM_OUTBOUND_ENABLED": "true",
 			"EVM_OUTBOUND_POLICIES_JSON": "[" +
 				validEVMOutboundPolicyJSON(dynamicProvisionChainID) + "]",

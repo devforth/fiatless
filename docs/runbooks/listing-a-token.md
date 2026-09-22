@@ -70,10 +70,10 @@ fiatless enable-asset \
   -reason "<why it is safe to activate>"
 ```
 
-Grant only the capabilities you mean: `-deposit`, `-withdraw`, `-sweep`. The
-command reads the chain's own ingested position and records it as the
-verification point, so the asset always carries the real chain position it was
-approved at.
+Grant only the capabilities you mean: `-deposit`, `-withdraw`. Sweeping is
+not granted here; see [Sweeping](#sweeping). The command reads the chain's own
+ingested position and records it as the verification point, so the asset
+always carries the real chain position it was approved at.
 
 It refuses when the asset was never admitted, when it is already active, when
 it is quarantined or rejected (re-admit instead), and when the chain is halted
@@ -169,7 +169,7 @@ Bitcoin has no tokens.
    `internal/chainsync/runtime`.
 
 4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
-   with `{"deposit","withdraw","sweep","verified_by","reason"}` — at least
+   with `{"deposit","withdraw","verified_by","reason"}` — at least
    one capability, and `verified_by` says how a person verified the token is
    what it claims to be. It records the chain's own ingested position as the
    verification point, so the chain must be scanning: 409
@@ -180,6 +180,21 @@ Bitcoin has no tokens.
    (re-admit instead).
 
 Every refusal carries a stable `reason` and a sentence saying what to do.
+
+## Sweeping
+
+An enabled asset is not swept until it has a sweep policy, set on the network's
+page in the console (Blockchains → the network → Sweeping): the minimum a
+deposit wallet must hold, and the amount left behind. The native asset's
+policy comes first, because it pays the token transfer's fee, and it cannot be
+removed while a token policy on the network remains. Quarantine removes an
+asset's policy.
+
+A new or changed policy takes effect when the backend restarts; removing one
+stops sweeping at the lane's next tick. The network's lane must be on
+(`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`, `SOLANA_SWEEP_ENABLED`,
+`XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
+policy.
 
 ## Turning a token off
 

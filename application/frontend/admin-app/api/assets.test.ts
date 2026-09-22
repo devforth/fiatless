@@ -129,7 +129,7 @@ const ADMIT = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`;
 const ENABLE = `POST ${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`;
 
 const admitBody = { contract: CONTRACT, coin: "usdt", decimals: 6, reason: "USDT on Sepolia for the staging project" };
-const enableBody = { deposit: true, withdraw: false, sweep: true, verified_by: "etherscan verified source, matches tether.to", reason: "go live" };
+const enableBody = { deposit: true, withdraw: false, verified_by: "etherscan verified source, matches tether.to", reason: "go live" };
 const coinBody = { code: "USDx", name: "USD X", symbol: "USDX", is_active: true, rate_sources: {} };
 
 test("the token routes are exactly six, all under the console prefix", () => {

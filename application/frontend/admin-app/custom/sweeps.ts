@@ -1,7 +1,7 @@
 /**
  * The console's view of the sweep control plane, straight from the backend's
  * /api/v1/sweeps routes through the console proxy. Nothing here decides
- * anything: a session is the lane's row, a gate is the database's column, and
+ * anything: a session is the lane's row, a policy is the database's row, and
  * a refusal is shown with the backend's own reason code.
  *
  * Every fetch below spells its absolute path out, so consoleRoutes.test.ts can
@@ -34,7 +34,17 @@ export type SweepAsset = {
   name: string;
   state: string;
   sweep_enabled: boolean;
+  minimum_sweep_amount: string | null;
+  retain_amount: string | null;
   updated_at: string;
+};
+
+export type SweepPolicyAnswer = {
+  chain_asset_id: string;
+  sweep_enabled: boolean;
+  minimum_sweep_amount: string | null;
+  retain_amount: string | null;
+  audit_event_id: string;
 };
 
 /**
@@ -109,15 +119,25 @@ export async function loadSweepAssets(
   );
 }
 
-export async function setSweepGate(
+export async function setSweepPolicy(
   chainAssetId: string,
-  enabled: boolean,
+  minimum: string,
+  retain: string,
   reason: string,
-): Promise<{ chain_asset_id: string; state: string; sweep_enabled: boolean; updated_at: string }> {
+): Promise<SweepPolicyAnswer> {
   return answerOf(
     await fetch(
       `/admin/api/sweeps/assets/${encodeURIComponent(chainAssetId)}`,
-      postJSON({ sweep_enabled: enabled, reason }),
+      postJSON({ sweep_enabled: true, minimum_sweep_amount: minimum, retain_amount: retain, reason }),
+    ),
+  );
+}
+
+export async function removeSweepPolicy(chainAssetId: string, reason: string): Promise<SweepPolicyAnswer> {
+  return answerOf(
+    await fetch(
+      `/admin/api/sweeps/assets/${encodeURIComponent(chainAssetId)}`,
+      postJSON({ sweep_enabled: false, reason }),
     ),
   );
 }

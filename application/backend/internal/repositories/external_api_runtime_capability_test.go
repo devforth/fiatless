@@ -418,17 +418,17 @@ func approveXRPLIssuerForFixture(
 }
 
 // TestThePublishedSweepCapabilityIsAssetExactNotStandardExact closes the window
-// between `fiatless enable-asset -sweep` and the restart that refuses it.
+// between the console's sweep policy door and the restart that loads the policy.
 //
 // # The window
 //
-// Composition refuses a sweep gate no policy covers, on every family
-// (refuseUnpolicedSweepAssets). That makes the disagreement unable to SURVIVE a
-// restart. It does nothing about the time before one.
+// The door writes the gate and the policy together, but the lane loads
+// policies only at composition, so the gate is open before the process can
+// sweep the asset.
 //
 // AllowlistRevision already covers the other way in: admitting an asset moves
 // every row on the network to a new revision, so a process pinned to the old one
-// publishes nothing for any of them until it restarts. But `enable-asset -sweep`
+// publishes nothing for any of them until it restarts. But a sweep policy
 // on an ALREADY admitted asset never touches the revision — only admission
 // publishes one — so that fence does not fire, and a capability computed per
 // STANDARD would advertise consolidation for a token this deployment's policy
@@ -510,7 +510,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 }
 
 // seedSweepEnabledERC20 seeds one active ERC-20 with its sweep gate open on the
-// pinned revision — the state `fiatless enable-asset -sweep` leaves behind.
+// pinned revision — the state the sweep policy door leaves until a restart.
 func seedSweepEnabledERC20(
 	t *testing.T, db *gorm.DB, fixture externalAssetFixture, assetKey string,
 ) {

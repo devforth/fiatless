@@ -19,7 +19,6 @@ services:
       # lane refuses to compose without it. asset_key must equal
       # chain_assets.asset_key EXACTLY ('native'); a key that matches nothing
       # yields a lane that composes, schedules, and never claims a session.
-      TRON_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"10","retain_amount":"0"},{"asset_key":"tron:trc20:TDzBZRCi3zVho5wsEmYVRBu5GDijUtYS4U","minimum_sweep_amount":"1","retain_amount":"0"}]'
       # withdrawals:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","admin:sweep","admin:chains","withdrawals:write"]}]' 
@@ -35,7 +34,6 @@ services:
       EVM_OUTBOUND_ENABLED: "true"
       EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
       EVM_SWEEP_ENABLED: "true"
-      EVM_SWEEP_POLICIES_JSON: '[{"chain_id":11155111,"asset_key":"native","minimum_sweep_amount":"0.001","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0","minimum_sweep_amount":"1","retain_amount":"0"},{"chain_id":11155111,"asset_key":"evm:erc20:0x94a9d9ac8a22534e3faca9f4e7f2e2cf85d5e4c8","minimum_sweep_amount":"1","retain_amount":"0"}]'
       # XRPL testnet acceptance (2026-09-15): same mnemonic as Tron by reference
       # (no secret here; set XRPL_WALLET_MNEMONIC in .env for a different one),
       # the public testnet JSON-RPC node (network_id 1), XRP swept from 5 on
@@ -48,7 +46,6 @@ services:
       XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
       XRPL_OUTBOUND_ENABLED: "true"
       XRPL_SWEEP_ENABLED: "true"
-      XRPL_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"5","retain_amount":"0"}]'
       XRPL_HISTORY_FLOOR_LEDGER: "20780000"
       # Solana devnet acceptance (resumed 2026-09-17): same mnemonic as Tron by
       # reference. The devnet blockchain row and its treasury already exist from
@@ -124,7 +121,6 @@ services:
       # devnet produces 6.1 blocks/s, so anything at or under ~10 cannot even
       # keep up with the head, let alone catch up after a gap.
       SOLANA_RPS: ${SOLANA_RPS:-40}
-      SOLANA_SWEEP_POLICIES_JSON: '[{"asset_key":"native","minimum_sweep_amount":"0.01","retain_amount":"0"}]'
       # The range the node must prove it searched. getFirstAvailableBlock read
       # 116,113,408 on both 2026-09-15 and 2026-09-17; the finalized head was
       # 499,864,327 on the second. The walk is by address signatures, not by

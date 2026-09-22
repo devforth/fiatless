@@ -113,7 +113,6 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 			// The sweep lane's claim queries require chain_asset_states.sweep_enabled
 			// and nothing else writes that column; deriving it from the operator's
 			// switch keeps the flag and the lane in agreement in both directions.
-			SweepEnabled:     c.cfg.Sweep.Enabled,
 			HistoryDiscovery: discovery, HistoryBlocks: blocks,
 		}, config)
 	if err != nil {
@@ -161,13 +160,11 @@ func (c *solanaChain) buildSweepWorker(
 	networkID uuid.UUID, history walletallocation.ActivationHook,
 ) (*evmsweep.SolanaSweepWorker, error) {
 	reference := c.canonicalReference()
-	policies, enabled, err := resolveSolanaSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
-	)
-	if err != nil {
+	// Decide without the database first: a chain whose Init never ran has none.
+	if err := solanaSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
 		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
 	}
-	if !enabled {
+	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -182,20 +179,18 @@ func (c *solanaChain) buildSweepWorker(
 	if c.manager == nil {
 		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
 	}
-	// Provisioning sets sweep_enabled from SOLANA_SWEEP_ENABLED, so this normally
-	// passes; it catches an asset quarantined afterwards, which would otherwise
-	// silence the lane rather than stop it.
-	if err := assertSweepableAssets(
-		c.deps.DB, networkID, "Solana", "SOLANA_SWEEP_ENABLED"); err != nil {
+	entered, err := solanaSweepPolicyChain.loadBoundSweepPolicies(
+		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
+	if err != nil {
 		return nil, err
 	}
-	// The converse: every asset carrying the capability must be one this process
-	// can plan, or an operator's `enable-asset -sweep` on a token the policy does
-	// not name is a permanent, silent skip advertised as consolidation.
-	if err := refuseUnpolicedSweepAssets(
-		c.deps.DB, networkID, "Solana", "SOLANA_SWEEP_POLICIES_JSON",
-		policies.AssetKeys(evmsweep.SolanaProfile.Namespace, reference),
-	); err != nil {
+	policies, _, err := resolveSolanaSweepPolicies(
+		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve Solana consolidation configuration: %w", err)
+	}
+	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Solana"); err != nil {
 		return nil, err
 	}
 	// The same set the guard checked is what may be advertised.
@@ -587,10 +582,10 @@ const (
 func resolveSolanaSweepPolicies(
 	config evmsweep.SolanaSweepTaskConfig,
 	policiesJSON string,
-	reference string,
+	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, reference,
+		solanaSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies,
 		func() error {
 			// Validated here as well as in NewSolanaPlanningNetwork so the failure names the setting.
 			if config.LamportsPerSignature <= 0 {

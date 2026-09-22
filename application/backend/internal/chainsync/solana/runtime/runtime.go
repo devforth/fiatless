@@ -103,8 +103,6 @@ type Network struct {
 	// Signer is the custody identity recorded immutably in
 	// chain_signer_bindings; nil means deposit-only.
 	Signer *provisioning.SignerBinding
-	// SweepEnabled makes the native asset eligible for consolidation.
-	SweepEnabled bool
 
 	// HistoryDiscovery answers "which slots has this address appeared in" and
 	// HistoryBlocks reads those slots, on their own client so the backfill and
@@ -167,7 +165,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		},
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,
-		Signer: network.Signer, SweepEnabled: network.SweepEnabled,
+		Signer: network.Signer, OperatorOwnsSweep: true,
 	}, config.shared())
 }
 

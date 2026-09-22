@@ -199,12 +199,9 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.ApplyProcessMode(d.Mode); err != nil {
 		return false, err
 	}
-	// Parsed here so a malformed policy set fails startup before any wallet
-	// manager exists; Provision composes the lane.
-	_, sweepEnabled, err := c.cfg.Sweep.resolve()
-	if err != nil {
-		return false, fmt.Errorf("resolve EVM sweep configuration: %w", err)
-	}
+	// Refusing the retired policy variable here would end the process;
+	// buildSweepWorker refuses it from Provision instead.
+	sweepEnabled := c.cfg.Sweep.Enabled
 	if sweepEnabled && !c.cfg.CanonicalEnabled {
 		// With canonical off the lane would start, claim nothing and report success.
 		return false, errors.New(
@@ -503,19 +500,39 @@ func (c *evmChain) buildSweepWorker(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
 ) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
-	policies, enabled, err := c.cfg.Sweep.resolve()
+	enabled, err := c.cfg.Sweep.enabledOrRefuse()
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve EVM sweep configuration: %w", err)
 	}
 	if !enabled {
 		return nil, nil, nil
 	}
+
+	managers := c.registry.GetEVMManagers()
+	// EVM is the one family whose policy set spans several networks, so the
+	// binding is per network: each row is matched to the chain_id its signed
+	// bytes will carry, which is the key a sweep claim resolves a policy by.
+	bindings := make(map[uuid.UUID]sweepNetworkBinding, len(managers))
+	policyNetworks := make([]uuid.UUID, 0, len(managers))
+	for chainID, manager := range managers {
+		blockchainID := manager.GetBlockchainID()
+		bindings[blockchainID] = sweepNetworkBinding{ChainID: chainID}
+		policyNetworks = append(policyNetworks, blockchainID)
+	}
+	rows, err := loadSweepPolicyRows(c.deps.DB, policyNetworks)
+	if err != nil {
+		return nil, nil, err
+	}
+	policies, _, err := c.cfg.Sweep.resolve(
+		evmSweepPolicyChain.bindSweepPolicies(rows, bindings))
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve EVM sweep policies: %w", err)
+	}
 	store, err := evmsweep.NewStore(c.deps.DB, policies)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	managers := c.registry.GetEVMManagers()
 	resolvers := make(map[uuid.UUID]evmsweep.SourceSignerResolver, len(managers))
 	networks := make([]evmsweep.SweepWorkerNetwork, 0, len(managers))
 	composed := make(map[uuid.UUID]struct{}, len(managers))
@@ -579,7 +596,7 @@ func (c *evmChain) buildSweepWorker(
 		composed[blockchainID] = struct{}{}
 
 		assetKeys := policies.EIP155AssetKeys(chainID)
-		if err := c.admitOrAssertEVMSweepAssets(ctx, blockchainID, assetKeys); err != nil {
+		if err := refuseUnpolicedSweepAssets(c.deps.DB, blockchainID, "EVM"); err != nil {
 			return nil, nil, err
 		}
 		if c.sweepAssetKeys == nil {
@@ -686,135 +703,14 @@ func evmSweepPlanningViews(
 	}, nil
 }
 
-// errEVMSweepAwaitingOperator is the one composition failure that does not stop
-// the chain; see resolveEVMSweepWorker.
-var errEVMSweepAwaitingOperator = errors.New(
-	"EVM sweeping awaits an operator's asset admission")
-
-// admitOrAssertEVMSweepAssets opens the chain_asset_states.sweep_enabled gate
-// the lane's selectors read, or on mainnet proves an operator already opened it.
-// Nothing else writes that column for this family, so without this the lane
-// composes, reports healthy and consolidates nothing. Mainnet only asserts: an
-// env var must never open a money path without the audited operator action
-// (`fiatless enable-asset -sweep`).
-func (c *evmChain) admitOrAssertEVMSweepAssets(
-	ctx context.Context, blockchainID uuid.UUID, assetKeys []string,
-) error {
-	if c.cfg.Mode != config.ModeMainnet {
-		if err := admitEVMSweepAssets(
-			ctx, c.deps.DB, blockchainID, assetKeys); err != nil {
-			return err
-		}
-		if err := assertEVMPolicyAssetsSweepable(
-			c.deps.DB, blockchainID, assetKeys); err != nil {
-			return err
-		}
-		return refuseUnpolicedSweepAssets(
-			c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_POLICIES_JSON", assetKeys)
-	}
-	if err := assertEVMPolicyAssetsSweepable(
-		c.deps.DB, blockchainID, assetKeys); err != nil {
-		return fmt.Errorf(
-			"%w: %s. On mainnet EVM_SWEEP_ENABLED alone never opens a money path — "+
-				"an operator must admit each asset:\n"+
-				"  fiatless enable-asset -chain %s -asset <chain_asset_id> -sweep \\\n"+
-				"    -operator <name> -verified-by <how> -reason <why>",
-			errEVMSweepAwaitingOperator, err, blockchainID)
-	}
-	// Not wrapped in errEVMSweepAwaitingOperator: that sentinel downgrades to
-	// no lane because a gate is not yet open; this is a gate opened wider than
-	// the policy, and the remedy differs.
-	return refuseUnpolicedSweepAssets(
-		c.deps.DB, blockchainID, "EVM", "EVM_SWEEP_POLICIES_JSON", assetKeys)
-}
-
-// assertEVMPolicyAssetsSweepable requires every asset EVM_SWEEP_POLICIES_JSON
-// names on this network to be active and sweep_enabled. A network-wide count
-// would be satisfied by one unrelated admitted asset while the configured one
-// has no admission the selectors can match.
-func assertEVMPolicyAssetsSweepable(
-	db *gorm.DB, blockchainID uuid.UUID, assetKeys []string,
-) error {
-	if len(assetKeys) == 0 {
-		return fmt.Errorf(
-			"EVM sweeping is enabled but EVM_SWEEP_POLICIES_JSON names no asset on %s, "+
-				"so the lane would plan nothing on that network and report success",
-			blockchainID)
-	}
-	var sweepable []struct {
-		AssetKey string `gorm:"column:asset_key"`
-	}
-	if err := db.Raw(`
-		SELECT asset.asset_key
-		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id = ?
-		   AND asset.asset_key IN ?
-		   AND asset_state.state = 'active'
-		   AND asset_state.sweep_enabled
-	`, blockchainID, assetKeys).Scan(&sweepable).Error; err != nil {
-		return fmt.Errorf("count sweepable EVM assets on %s: %w", blockchainID, err)
-	}
-	admitted := make(map[string]struct{}, len(sweepable))
-	for _, row := range sweepable {
-		admitted[row.AssetKey] = struct{}{}
-	}
-	// assetKeys arrives sorted, so the refusal names the same asset on every replica.
-	for _, assetKey := range assetKeys {
-		if _, ok := admitted[assetKey]; !ok {
-			return fmt.Errorf(
-				"EVM sweep policy asset %q on %s is not an active asset with sweep_enabled, "+
-					"so the lane would never plan it and would report success without "+
-					"consolidating it. Provisioning sets this from EVM_SWEEP_ENABLED; an "+
-					"asset never admitted, or quarantined after provisioning, lands here",
-				assetKey, blockchainID)
-		}
-	}
-	return nil
-}
-
-// resolveEVMSweepWorker decides what a sweep-composition failure costs. A
-// misconfiguration of this process stops the chain. The missing operator
-// admission is downgraded to no lane plus a loud log, because aborting would
-// take deposit ingestion down for a capability one command switches on.
+// resolveEVMSweepWorker wraps a sweep-composition failure; it stops the chain.
 func resolveEVMSweepWorker(
 	worker *evmsweep.SweepWorker, networkIDs map[uuid.UUID]struct{}, err error,
 ) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
-	if errors.Is(err, errEVMSweepAwaitingOperator) {
-		applog.L().Error("EVM sweep lane not composed", "error", err)
-		return nil, nil, nil
-	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose canonical EVM sweep worker: %w", err)
 	}
 	return worker, networkIDs, nil
-}
-
-// admitEVMSweepAssets turns EVM_SWEEP_ENABLED into the database admission the
-// selectors read, restricted to the assets the policy names and to active ones
-// (the capability CHECK refuses the flag on any other state).
-func admitEVMSweepAssets(
-	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, assetKeys []string,
-) error {
-	if len(assetKeys) == 0 {
-		return nil
-	}
-	if err := db.WithContext(ctx).Exec(`
-		UPDATE chain_asset_states AS asset_state
-		   SET sweep_enabled = TRUE, updated_at = clock_timestamp()
-		  FROM chain_assets AS asset
-		 WHERE asset.id = asset_state.chain_asset_id
-		   AND asset.blockchain_id = asset_state.blockchain_id
-		   AND asset_state.blockchain_id = ?
-		   AND asset.asset_key IN ?
-		   AND asset_state.state = 'active'
-		   AND NOT asset_state.sweep_enabled
-	`, blockchainID, assetKeys).Error; err != nil {
-		return fmt.Errorf("admit EVM sweep assets on %s: %w", blockchainID, err)
-	}
-	return nil
 }
 
 // buildWithdrawalWorker binds each initialized EVM manager's node client and

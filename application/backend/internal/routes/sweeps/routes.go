@@ -1,6 +1,6 @@
 // Package sweeps is the operator's hand on the consolidation lanes: open a
-// network's sweep session now instead of at the next poll, flip one asset's
-// gate, and read the sessions back. It adds no second way to open a session:
+// network's sweep session now instead of at the next poll, set or remove one
+// asset's sweep policy, and read the sessions back. It adds no second way to open a session:
 // "now" is the lane's own session tick, run for the operator, with every gate
 // the tick applies. Testnet only, like the other console control-plane routes
 // (server/router.go): sweep control stays off the merchant contract because
@@ -20,6 +20,7 @@ import (
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/ops"
 	"fiatless/internal/reqctx"
 	"fiatless/internal/routes"
@@ -52,7 +53,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/sweeps/sessions", apperr.Wrap(h.OpenSession))
 	router.Handle("GET /api/v1/sweeps/sessions", apperr.Wrap(h.ListSessions))
 	router.Handle("GET /api/v1/sweeps/assets", apperr.Wrap(h.ListAssets))
-	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetGate))
+	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
 }
 
 // Session is one evm_sweep_sessions row as the console reads it; the item
@@ -80,16 +81,18 @@ type sessionsResponse struct {
 	Sessions  []Session `json:"sessions"`
 }
 
-// Asset is one of a network's assets with the gate the lane reads.
+// Asset is one of a network's assets with its sweep capability and policy.
 type Asset struct {
-	ID           uuid.UUID `gorm:"column:id" json:"id"`
-	AssetKey     string    `gorm:"column:asset_key" json:"asset_key"`
-	Standard     string    `gorm:"column:standard" json:"standard"`
-	Symbol       string    `gorm:"column:symbol" json:"symbol"`
-	Name         string    `gorm:"column:name" json:"name"`
-	State        string    `gorm:"column:state" json:"state"`
-	SweepEnabled bool      `gorm:"column:sweep_enabled" json:"sweep_enabled"`
-	UpdatedAt    time.Time `gorm:"column:updated_at" json:"updated_at"`
+	ID                 uuid.UUID `gorm:"column:id" json:"id"`
+	AssetKey           string    `gorm:"column:asset_key" json:"asset_key"`
+	Standard           string    `gorm:"column:standard" json:"standard"`
+	Symbol             string    `gorm:"column:symbol" json:"symbol"`
+	Name               string    `gorm:"column:name" json:"name"`
+	State              string    `gorm:"column:state" json:"state"`
+	SweepEnabled       bool      `gorm:"column:sweep_enabled" json:"sweep_enabled"`
+	MinimumSweepAmount *string   `gorm:"column:minimum_sweep_amount" json:"minimum_sweep_amount"`
+	RetainAmount       *string   `gorm:"column:retain_amount" json:"retain_amount"`
+	UpdatedAt          time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
 type assetsResponse struct {
@@ -102,9 +105,19 @@ type openSessionRequest struct {
 	NetworkID uuid.UUID `json:"network_id"`
 }
 
-type setAssetGateRequest struct {
-	SweepEnabled *bool  `json:"sweep_enabled"`
-	Reason       string `json:"reason"`
+type setAssetPolicyRequest struct {
+	SweepEnabled       *bool  `json:"sweep_enabled"`
+	MinimumSweepAmount string `json:"minimum_sweep_amount"`
+	RetainAmount       string `json:"retain_amount"`
+	Reason             string `json:"reason"`
+}
+
+type assetPolicyResponse struct {
+	ChainAssetID       uuid.UUID `json:"chain_asset_id"`
+	SweepEnabled       bool      `json:"sweep_enabled"`
+	MinimumSweepAmount *string   `json:"minimum_sweep_amount"`
+	RetainAmount       *string   `json:"retain_amount"`
+	AuditEventID       uuid.UUID `json:"audit_event_id"`
 }
 
 // The 409 reasons an operator can act on.
@@ -115,6 +128,9 @@ const (
 	reasonHistoryIncomplete = "history_incomplete"
 	reasonPolicyNotReady    = "policy_not_ready"
 	reasonAssetNotActive    = "asset_not_active"
+	reasonNativePolicyFirst = "native_policy_required"
+	reasonTokenPolicies     = "token_policies_remain"
+	reasonNoSweepPolicy     = "no_sweep_policy"
 )
 
 // OpenSession runs the network's lane tick now and answers with every session
@@ -175,7 +191,7 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// ListAssets answers the network's assets with the gate each carries and
+// ListAssets answers the network's assets with each one's sweep policy and
 // whether this process runs a lane that would read it.
 func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	networkID, err := networkQuery(r)
@@ -188,12 +204,15 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	assets := make([]Asset, 0)
 	result := h.db.WithContext(r.Context()).Raw(`
 		SELECT asset.id, asset.asset_key, asset.standard, coin.symbol, coin.name,
-		       state.state, state.sweep_enabled, state.updated_at
+		       state.state, state.sweep_enabled, state.updated_at,
+		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
+		       policy.retain_amount::text AS retain_amount
 		  FROM chain_assets AS asset
 		  JOIN coins AS coin ON coin.id = asset.coin_id
 		  JOIN chain_asset_states AS state
 		    ON state.chain_asset_id = asset.id
 		   AND state.blockchain_id = asset.blockchain_id
+		  LEFT JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = asset.id
 		 WHERE asset.blockchain_id = ?
 		 ORDER BY (asset.standard <> 'native'), coin.symbol, asset.asset_key
 	`, networkID).Scan(&assets)
@@ -206,19 +225,31 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// SetAssetGate flips chain_asset_states.sweep_enabled for one active asset,
-// with the operator's reason on the audit row that commits with it.
-func (h *Handler) SetAssetGate(w http.ResponseWriter, r *http.Request) error {
+// SetAssetPolicy sets one asset's sweep policy (sweep_enabled true) or removes
+// it (false); the lane applies a new policy at its next start and a removal at
+// its next tick.
+func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	chainAssetID, err := uuid.Parse(r.PathValue("chain_asset_id"))
 	if err != nil {
 		return apperr.E(apperr.Invalid, "invalid chain asset id", err)
 	}
-	var payload *setAssetGateRequest
+	var payload *setAssetPolicyRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
 		return err
 	}
 	if payload == nil || payload.SweepEnabled == nil {
 		return apperr.E(apperr.Invalid, "sweep_enabled is required", nil)
+	}
+	minimum := strings.TrimSpace(payload.MinimumSweepAmount)
+	retain := strings.TrimSpace(payload.RetainAmount)
+	if *payload.SweepEnabled && minimum == "" {
+		return apperr.E(apperr.Invalid, "minimum_sweep_amount is required to sweep", nil)
+	}
+	if !*payload.SweepEnabled && (minimum != "" || retain != "") {
+		return apperr.E(apperr.Invalid, "amounts are accepted only with sweep_enabled true", nil)
+	}
+	if retain == "" {
+		retain = "0"
 	}
 	reason := strings.TrimSpace(payload.Reason)
 	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
@@ -231,21 +262,47 @@ func (h *Handler) SetAssetGate(w http.ResponseWriter, r *http.Request) error {
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
 	}
-	// The API key identity, as the rate-source switch records it: the console
-	// names the human in its own audit row before the call reaches here.
-	gate, err := ops.SetAssetSweepGate(r.Context(), h.db, ops.SetAssetSweepGateRequest{
-		ChainAssetID: chainAssetID, Enabled: *payload.SweepEnabled,
-		Operator: "operator:" + principal.KeyID(), Reason: reason,
-	})
+	// The API key identity: the console names the human in its own audit row.
+	operator := "operator:" + principal.KeyID()
+
+	if !*payload.SweepEnabled {
+		auditID, err := ops.RemoveSweepPolicy(r.Context(), h.db, ops.RemoveSweepPolicyRequest{
+			ChainAssetID: chainAssetID, Operator: operator, Reason: reason,
+		})
+		switch {
+		case errors.Is(err, ops.ErrNoSweepPolicy):
+			return refuse(w, r, reasonNoSweepPolicy, err.Error())
+		case errors.Is(err, ops.ErrNativeSweepHasTokens):
+			return refuse(w, r, reasonTokenPolicies, err.Error())
+		case err != nil:
+			return apperr.E(apperr.Internal, "could not remove the sweep policy", err)
+		}
+		return utils.RespondWithJSON(w, http.StatusOK, assetPolicyResponse{
+			ChainAssetID: chainAssetID, AuditEventID: auditID,
+		})
+	}
+
+	policy, err := ops.SetSweepPolicy(r.Context(), h.db, ops.SetSweepPolicyRequest{
+		ChainAssetID: chainAssetID, MinimumSweepAmount: minimum, RetainAmount: retain,
+		Operator: operator, Reason: reason,
+	}, evmsweep.ValidateEnteredPolicy)
 	switch {
 	case errors.Is(err, ops.ErrAssetNotAdmitted):
 		return apperr.E(apperr.NotFound, "asset not found", err)
 	case errors.Is(err, ops.ErrAssetNotActive):
 		return refuse(w, r, reasonAssetNotActive, err.Error())
+	case errors.Is(err, ops.ErrTokenSweepNeedsNative):
+		return refuse(w, r, reasonNativePolicyFirst, err.Error())
+	case errors.Is(err, ops.ErrInvalidSweepPolicy):
+		return apperr.E(apperr.Invalid, err.Error(), nil)
 	case err != nil:
-		return apperr.E(apperr.Internal, "could not set the asset's sweep gate", err)
+		return apperr.E(apperr.Internal, "could not set the sweep policy", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, gate)
+	return utils.RespondWithJSON(w, http.StatusOK, assetPolicyResponse{
+		ChainAssetID: chainAssetID, SweepEnabled: true,
+		MinimumSweepAmount: &policy.MinimumSweepAmount, RetainAmount: &policy.RetainAmount,
+		AuditEventID: policy.AuditEventID,
+	})
 }
 
 // refuse is the 409 the console shows verbatim: a stable reason code and the
@@ -347,7 +404,7 @@ func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, st
 	switch {
 	case !found.SweepableAssets:
 		return reasonNoSweepableAssets,
-			"no active asset on this network has its sweep gate enabled; enable one first", nil
+			"no active asset on this network has a sweep policy; set one first", nil
 	case !found.ActiveWallets:
 		return reasonNoDepositWallets,
 			"no active deposit wallet exists on this network; nothing to sweep", nil

@@ -121,7 +121,6 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		// The sweep lane's claim queries require chain_asset_states.sweep_enabled,
 		// which defaults to false and has no other writer; a lane switched on
 		// without this would run its schedule and consolidate nothing.
-		SweepEnabled:     c.cfg.Sweep.Enabled,
 		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
 	}, config)
 	if err != nil {
@@ -256,13 +255,11 @@ func (c *xrplChain) buildSweepWorker(
 	networkID uuid.UUID, history walletallocation.ActivationHook,
 ) (*evmsweep.XRPLSweepWorker, error) {
 	reference := c.canonicalReference()
-	policies, enabled, err := resolveXRPLSweepPolicies(
-		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, reference,
-	)
-	if err != nil {
+	// Decide without the database first: a chain whose Init never ran has none.
+	if err := xrplSweepPolicyChain.refuseLegacyPolicyEnvironment(c.cfg.SweepPoliciesJSON); err != nil {
 		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
 	}
-	if !enabled {
+	if !c.cfg.Sweep.Enabled {
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
@@ -283,20 +280,18 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, errors.New(
 			"XRPL consolidation requires an initialized chain: set XRPL_WALLET_MNEMONIC")
 	}
-	// Provisioning sets sweep_enabled from XRPL_SWEEP_ENABLED, so this normally
-	// passes; it catches an asset quarantined afterwards, which would otherwise
-	// silence the lane rather than stop it.
-	if err := assertSweepableAssets(
-		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_ENABLED"); err != nil {
+	entered, err := xrplSweepPolicyChain.loadBoundSweepPolicies(
+		c.deps.DB, networkID, sweepNetworkBinding{Reference: reference})
+	if err != nil {
 		return nil, err
 	}
-	// The converse: every asset carrying the capability must be one this process
-	// can plan, or an operator's `enable-asset -sweep` on a token the policy does
-	// not name is a permanent, silent skip advertised as consolidation.
-	if err := refuseUnpolicedSweepAssets(
-		c.deps.DB, networkID, "XRPL", "XRPL_SWEEP_POLICIES_JSON",
-		policies.AssetKeys(evmsweep.XRPLProfile.Namespace, reference),
-	); err != nil {
+	policies, _, err := resolveXRPLSweepPolicies(
+		c.cfg.Sweep, c.cfg.SweepPoliciesJSON, entered,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve XRPL consolidation configuration: %w", err)
+	}
+	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "XRPL"); err != nil {
 		return nil, err
 	}
 	// The same set the guard checked is what may be advertised.
@@ -599,10 +594,10 @@ const (
 func resolveXRPLSweepPolicies(
 	config evmsweep.XRPLSweepTaskConfig,
 	policiesJSON string,
-	reference string,
+	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {
 	return resolveSweepPolicies(
-		xrplSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, reference,
+		xrplSweepPolicyChain, config.Enabled, config.PollInterval, policiesJSON, policies,
 		func() error {
 			// Validated here as well as in NewXRPLPlanningNetwork so the failure names the setting.
 			if config.FeeDrops <= 0 {

@@ -61,8 +61,18 @@ type Network struct {
 
 	// SweepEnabled makes the native asset eligible for consolidation. Every
 	// sweep claim query requires chain_asset_states.sweep_enabled, which
-	// defaults to false and has no other writer.
+	// defaults to false.
 	SweepEnabled bool
+
+	// OperatorOwnsSweep creates the native sweep capability off and never
+	// reconciles it: an operator grants it with a sweep policy. Bitcoin keeps
+	// the reconcile, so its lane stays driven by BITCOIN_SWEEP_ENABLED.
+	OperatorOwnsSweep bool
+}
+
+// provisionedSweep is the sweep capability provisioning itself may write.
+func (network Network) provisionedSweep() bool {
+	return network.SweepEnabled && !network.OperatorOwnsSweep
 }
 
 // DeriveCanonicalAssetID returns the deterministic id of a network's canonical
@@ -179,7 +189,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 			ChainAssetID: assetID, BlockchainID: network.BlockchainID,
 			State:          models.ChainAssetStateActive,
 			DepositEnabled: true, WithdrawEnabled: true,
-			SweepEnabled:      network.SweepEnabled,
+			SweepEnabled:      network.provisionedSweep(),
 			AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
 			Verification: datatypes.JSON(verificationJSON(verification)),
 			CreatedAt:    now, UpdatedAt: now,
@@ -187,8 +197,11 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		return fmt.Errorf("asset lifecycle state: %w", err)
 	}
 	// An existing row keeps its sweep_enabled otherwise; see reconcileSweepCapability.
-	if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
-		return fmt.Errorf("asset sweep capability: %w", err)
+	// Skipped entirely where the operator owns the capability: see OperatorOwnsSweep.
+	if !network.OperatorOwnsSweep {
+		if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
+			return fmt.Errorf("asset sweep capability: %w", err)
+		}
 	}
 	if err := repairPinnedNativeAsset(tx, assetID, network, verifiedPosition, verification, now); err != nil {
 		return fmt.Errorf("native asset lifecycle repair: %w", err)
@@ -287,7 +300,7 @@ func repairPinnedNativeAsset(
 		        WHERE id = chain_asset_states.chain_asset_id
 		          AND standard = 'native'
 		   )
-	`, network.SweepEnabled, verifiedPosition,
+	`, network.provisionedSweep(), verifiedPosition,
 		string(verificationJSON(verification)), now,
 		assetID, network.BlockchainID)
 	return result.Error
