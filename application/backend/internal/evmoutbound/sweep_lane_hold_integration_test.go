@@ -395,10 +395,7 @@ func TestPrepareSignedAttemptRejectsForeignSweepLaneWithoutSigning(t *testing.T)
 		t, fixture.db, fixture.blockchainID,
 		fixture.nativeAssetID, nativeAccountID, fixture.signerAddress,
 	)
-	// The approved reservation path cannot take a lane already owned by a
-	// signing withdrawal. Bypass only that migration trigger in this isolated
-	// database to model retained/corrupt foreign ownership; preparation must
-	// still fail closed before a key is used.
+	// Disables the trigger only to model corrupt foreign ownership; preparation must still fail closed.
 	if err := fixture.db.Exec(
 		"ALTER TABLE evm_sweep_fee_reservations DISABLE TRIGGER USER",
 	).Error; err != nil {

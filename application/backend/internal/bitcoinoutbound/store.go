@@ -19,33 +19,25 @@ var (
 	ErrSigningFailed = outbound.ErrSigningFailed
 )
 
-// SigningPlan is everything the signer needs: no database handle, no lease.
 type SigningPlan struct {
 	Coins           []bitcoinutxo.Candidate
 	RecipientScript []byte
 	RecipientSat    int64
 	ChangeScript    []byte
-	// ChangeSat is zero when the leftover was dust and went to the miner.
-	ChangeSat int64
+	ChangeSat       int64
 }
 
-// SignedTransaction is what a signer returns.
 type SignedTransaction struct {
-	// Wire is the exact serialized transaction; a rebroadcast resends it unchanged.
-	Wire []byte
-	// TxID is 0x-prefixed and lowercase, like every hash in this deployment.
-	TxID string
-	// SHA256 is the digest of Wire, checked when the bytes are read back.
+	// Exact bytes; a rebroadcast resends them unchanged.
+	Wire   []byte
+	TxID   string
 	SHA256 [32]byte
-	// VSize is the virtual size; with the fee it proves the relay floor is cleared.
-	VSize int
-	// InputSat and FeeSat are measured on the built transaction, not asked for.
+	VSize  int
+	// Measured on the built transaction, not taken from the plan.
 	InputSat int64
 	FeeSat   int64
 }
 
-// Store is the Bitcoin withdrawal lane: outbound.Store holds the shared claim,
-// holds and evidence; the reservation, re-send, adoption and settlement are here.
 type Store struct {
 	db           *gorm.DB
 	reservations *bitcoinutxo.Store
@@ -69,45 +61,34 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db, reservations: reservations, lane: lane}, nil
 }
 
-// Lease is one claimed withdrawal under a fenced lease.
 type Lease = outbound.Lease
 
-// Execution is the admitted withdrawal a signing acts on.
 type Execution struct {
-	Lease Lease
-	// AmountSat is the principal in satoshis: what must reach the recipient.
-	AmountSat int64
-	Amount    string
-	// NativeChainAssetID equals ChainAssetID on Bitcoin; kept for uniformity.
+	Lease              Lease
+	AmountSat          int64
+	Amount             string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
 	DestinationAddress string
 	SourceAddress      string
 }
 
-// PreparedTransaction is the durable evidence one signing produced.
 type PreparedTransaction struct {
 	outbound.Prepared
 	CoinReservationID uuid.UUID
-	// TxID is 0x-prefixed and lowercase, like every hash in this deployment.
-	TxID   string
-	FeeSat int64
+	TxID              string
+	FeeSat            int64
 }
 
-// SignedTransactionBytes returns the exact bytes to broadcast.
 func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
-// SigningRequest carries the caller-chosen values a signing needs.
 type SigningRequest struct {
-	// FeeRateSatPerVByte comes from the node's own estimate, bounded by policy.
 	FeeRateSatPerVByte int64
-	// CoinLeaseDuration is the UTXO hold; not an expiry, nothing expires on Bitcoin.
+	// The UTXO hold, not an expiry: nothing expires on Bitcoin.
 	CoinLeaseDuration time.Duration
 	ProviderID        string
 }
 
-// fencedCandidateFilter keeps a withdrawal unclaimable while an operator case is
-// open against it, and while the treasury cannot possibly fund it.
 const fencedCandidateFilter = `
 			          AND NOT EXISTS (
 			              SELECT 1 FROM outbound_reconciliation_cases AS parked
@@ -188,8 +169,6 @@ const fencedCandidateFilter = `
 			              )
 			          )`
 
-// Claim takes the next ready Bitcoin withdrawal under a fenced lease, on a
-// network the canonical Bitcoin runtime scans; nothing else settles.
 func (s *Store) Claim(
 	ctx context.Context,
 	owner string,
@@ -218,11 +197,8 @@ func (s *Store) Claim(
 	return &execution, nil
 }
 
-// requeueStrandedSigning requeues one withdrawal whose signing lease lapsed
-// before it signed anything; protect_withdrawal_lease_fence refuses a `signing`
-// row to a second owner, so nothing else could. A withdrawal with a `started`
-// attempt is excluded: its bytes may be on the network, and RecoverStrandedSend
-// re-sends those.
+// Only for signings that signed nothing: a `started` attempt's bytes may be out (RecoverStrandedSend).
+// Needed because protect_withdrawal_lease_fence refuses a `signing` row to a second owner.
 func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 	result := tx.Exec(`
 		UPDATE withdrawals AS stranded
@@ -259,8 +235,6 @@ func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 	return nil
 }
 
-// loadExecution re-reads the claimed withdrawal under its lease and proves the
-// asset is still admitted at its allowlist revision; only the native standard.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       string    `gorm:"column:amount_atomic"`

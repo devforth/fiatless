@@ -17,35 +17,18 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// btcText renders satoshis as the canonical decimal the ledger stores. The
-// posting CHECK requires raw_amount to equal the stored NUMERIC's own text, so
-// a value carrying trailing zeros is refused — shopspring trims them, which is
-// the same rendering the production writers use.
+// raw_amount must equal the NUMERIC's own text, so no trailing zeros; shopspring trims them.
 func btcText(sats int64) string {
 	return decimal.NewFromInt(sats).Shift(-8).String()
 }
 
-// consolidationCoin is one coin a consolidation spent, as the decoder sees it:
-// the outpoint, the deposit address it sat at, and what it was worth.
 type consolidationCoin struct {
 	outpoint string
 	address  string
 	sats     int64
 }
 
-// observeConsolidation writes what canonical ingestion writes when a
-// consolidation confirms: one debit per spent coin AT ITS OWN DEPOSIT ADDRESS,
-// and one credit at the treasury. That shape is the whole point — an
-// account-model chain produces a matched pair, and a fixture that wrote one
-// would not exercise the branch this test exists for.
-//
-// The transaction is inserted `detected` and then moved to `confirmed`, which
-// is not a stylistic choice. Migration 16's canonicality-generation trigger
-// forces generation to 0 on INSERT and increments it only on a TRANSITION into
-// confirmed, and materialisation ends by reading that generation for its outbox
-// row. Inserting `confirmed` directly leaves generation 0, the read fails after
-// the postings are written, and the whole transaction rolls back — so the test
-// would see zero postings and blame the branch under test.
+// Insert `detected`, then confirm: the generation only increments on that transition, and materialisation needs it.
 func (f *outboundFixture) observeConsolidation(
 	t *testing.T, txid string, coins []consolidationCoin, treasurySat, feeSat int64,
 ) {
@@ -102,10 +85,7 @@ func (f *outboundFixture) observeConsolidation(
 
 	index := 0
 	for _, coin := range coins {
-		// wallet_id is what makes a debit ATTRIBUTABLE: the deposit branch joins
-		// deposit_wallets on it, and the canonical writer stamps it for every
-		// address this deployment owns. The treasury output below deliberately
-		// leaves it NULL, which is how the treasury branch tells the two apart.
+		// wallet_id makes a debit attributable; the treasury output leaves it NULL on purpose.
 		var walletID uuid.UUID
 		if err := f.db.Raw(`SELECT id FROM wallets WHERE address = ?`,
 			coin.address).Row().Scan(&walletID); err != nil {
@@ -121,9 +101,6 @@ func (f *outboundFixture) observeConsolidation(
 			"-"+strconv.FormatInt(coin.sats, 10))
 		index++
 	}
-	// The one output. Its address is the treasury's, which is what the
-	// materialiser's treasury branch matches on — exactly, with no case folding,
-	// because bech32 and base58check are both case significant.
 	mustExec(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -142,8 +119,6 @@ func (f *outboundFixture) observeConsolidation(
 	}
 }
 
-// reservedCoins reads the coins a run committed to, as the decoder would see
-// them on chain.
 func (f *outboundFixture) reservedCoins(t *testing.T) []consolidationCoin {
 	t.Helper()
 	rows, err := f.db.Raw(`
@@ -175,24 +150,6 @@ func (f *outboundFixture) reservedCoins(t *testing.T) []consolidationCoin {
 	return coins
 }
 
-// TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit is R3's
-// materialisation fixture, and it covers a branch nothing else reaches.
-//
-// A Bitcoin consolidation spends many deposit addresses into ONE treasury
-// address, so its ownership link set is one row per address rather than a
-// source/destination pair. The materialiser has a branch for exactly that, and
-// its own comment states the stake: "without it the deposit legs post their
-// debits and nothing posts the credit, so a sweep silently removes its entire
-// principal from the project's ledger." Every test that touched is_treasury
-// stopped at the link rows; nothing in this repository had ever produced a
-// project_asset_posting from a Bitcoin consolidation at all.
-//
-// Conservation is asserted here because the schema does not assert it. Postings
-// are individually guarded — each must equal its effect's amount, and there is
-// one posting per effect — but nothing relates the sum of the debits to the
-// credit and the fee. A decoder or ownership-query change that stopped the
-// postings conserving would satisfy every constraint in the database and fail
-// no test.
 func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -227,10 +184,6 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	}
 	fixture.observeConsolidation(t, txid, coins, treasurySat, feeSat)
 
-	// Linking follows the chain, not the other way round: LinkSweepTransaction
-	// joins the intent's txid to a real chain_transactions row. Without the
-	// is_treasury link the credit has no project to belong to and the branch
-	// admits nothing.
 	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("link the consolidation: %v", err)
 	}
@@ -246,9 +199,7 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 
 	assertConsolidationPostings(t, fixture, txid, coins, treasurySat, feeSat)
 
-	// Restart, and a second worker. The claim is idempotent by construction —
-	// one posting per effect is a unique index — but the branch must also stop
-	// re-claiming the transaction, or the worker never reaches real work again.
+	// Two passes: the branch must also stop re-claiming the transaction, or the worker starves.
 	for pass := 0; pass < 2; pass++ {
 		if err := processor.ProcessNext(
 			context.Background(), fixture.blockchainID, chainbitcoin.Stream,
@@ -259,15 +210,12 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	assertConsolidationPostings(t, fixture, txid, coins, treasurySat, feeSat)
 }
 
-// assertConsolidationPostings is every property R3 names, read back from the
-// ledger rather than from the lane's own bookkeeping.
 func assertConsolidationPostings(
 	t *testing.T, fixture *outboundFixture, txid string,
 	coins []consolidationCoin, treasurySat, feeSat int64,
 ) {
 	t.Helper()
 
-	// One debit per spent coin, at its own deposit address, for its own amount.
 	for _, coin := range coins {
 		got := fixture.scalar(t, `
 			SELECT count(*)::text
@@ -283,7 +231,6 @@ func assertConsolidationPostings(
 		}
 	}
 
-	// Exactly one credit, at the treasury, for the output's own amount.
 	credits := fixture.scalar(t, `
 		SELECT count(*)::text
 		  FROM project_asset_postings posting
@@ -305,8 +252,7 @@ func assertConsolidationPostings(
 		t.Fatalf("treasury credit = %s sat, want the output's %d", creditAmount, treasurySat)
 	}
 
-	// Conservation, which no constraint in this database enforces: what left the
-	// deposits equals what reached the treasury plus what the miner took.
+	// Conservation, which no constraint enforces: debits = treasury credit + fee.
 	debited := fixture.scalar(t, `
 		SELECT COALESCE(sum((posting.raw_amount::numeric * 100000000)::bigint), 0)::text
 		  FROM project_asset_postings posting

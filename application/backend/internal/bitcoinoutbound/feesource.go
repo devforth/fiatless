@@ -10,9 +10,7 @@ import (
 	"fiatless/internal/bitcoinutxo"
 )
 
-// EstimateSmartFee asks Core for a fee rate in BTC per kilovbyte;
-// bitcoinutxo.FeeRate converts and rounds. No estimate (a resyncing node) is
-// returned as zero, which FeeRate turns into ErrFeeRateUnavailable.
+// No estimate returns zero, which FeeRate turns into ErrFeeRateUnavailable.
 func (n *NodeRPC) EstimateSmartFee(ctx context.Context, target int) (float64, error) {
 	if n == nil || n.client == nil {
 		return 0, fmt.Errorf("bitcoin outbound node is not composed")
@@ -38,7 +36,6 @@ func (n *NodeRPC) EstimateSmartFee(ctx context.Context, target int) (float64, er
 
 var _ bitcoinutxo.FeeEstimator = (*NodeRPC)(nil)
 
-// PolicyFeeSource binds a node estimator to the deployment's fee bounds.
 type PolicyFeeSource struct {
 	estimator bitcoinutxo.FeeEstimator
 	policy    bitcoinutxo.FeeRatePolicy
@@ -67,7 +64,6 @@ func (s *PolicyFeeSource) FeeRate(ctx context.Context) (int64, error) {
 
 var _ FeeSource = (*PolicyFeeSource)(nil)
 
-// staticEstimator validates the policy without a node call.
 type staticEstimator float64
 
 func (e staticEstimator) EstimateSmartFee(context.Context, int) (float64, error) {

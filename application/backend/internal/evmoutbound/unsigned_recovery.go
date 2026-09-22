@@ -45,12 +45,7 @@ func (candidate expiredUnsignedClaimCandidate) hasExecutionEvidence() bool {
 		candidate.HasBroadcastAttempt || candidate.HasReservation
 }
 
-// RecoverExpiredUnsignedClaimForNetworks reclaims one signing lease on the
-// exact runtime EVM networks owned by the caller that expired before any
-// reservation, nonce, signature, or network-attempt evidence was committed.
-// Evidence-bearing rows are never changed here; prepared recovery or an
-// operator must classify them instead. An empty allowlist is invalid and can
-// never widen to all networks.
+// Only leases that expired before any evidence was committed; evidence-bearing rows belong to prepared recovery.
 func (s *Store) RecoverExpiredUnsignedClaimForNetworks(
 	ctx context.Context,
 	actor string,
@@ -91,9 +86,7 @@ func (s *Store) recoverExpiredUnsignedClaim(
 			return err
 		}
 		if status == "failed" {
-			// withdrawals_lifecycle_outbox writes `withdrawal.attempts_exhausted`
-			// in this same transaction; a second `withdrawal.failed` here would
-			// tell the merchant twice that one withdrawal ended.
+			// The lifecycle trigger already emits attempts_exhausted; a withdrawal.failed here would announce it twice.
 			return nil
 		}
 		return appendExpiredUnsignedClaimEvent(

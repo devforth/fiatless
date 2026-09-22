@@ -13,18 +13,10 @@ import (
 	"gorm.io/datatypes"
 )
 
-// unsignedRecoveryTestLease must outlast the fixture's OWN claim, not just the
-// test's patience. Tests that need it expired wait it out through
-// waitForRecoveryLeaseExpiry, which reads the row's real expiry — so the only
-// number that has to be right is this one, and it is sized for a loaded host
-// where test-database work alone can take a second.
+// Must outlast the fixture's own claim on a loaded host; expiry waits read the row.
 const unsignedRecoveryTestLease = 3 * time.Second
 
-// One constant serves both assertions on purpose. Tests here check that a claim
-// is still HELD and then that it recovers once expired, so the lease must
-// outlast the seed AND be cheap to wait out. A separate "long" constant for the
-// liveness half looks reasonable and is a trap: the same test waits the lease
-// out three lines later, so the wait becomes as long as the lease.
+// One constant on purpose: tests assert the claim is held, then wait it out, so a longer one only slows them.
 
 type unsignedRecoveryFixture struct {
 	storeFixture
@@ -168,9 +160,6 @@ func TestRecoverExpiredUnsignedClaimFailsAtMaximumAttempts(t *testing.T) {
 		withdrawal.CompletedAt.After(after) || withdrawal.LeaseOwner != nil {
 		t.Fatalf("exhausted unsigned claim = %+v", withdrawal)
 	}
-	// The terminal event is the transition's, written by the migration-98
-	// trigger in the same transaction — as `attempts_exhausted`, because
-	// nothing will retry this withdrawal, and carrying what was not sent.
 	var terminal struct {
 		EventType string `gorm:"column:event_type"`
 		Payload   string `gorm:"column:payload"`
@@ -233,9 +222,7 @@ func TestRecoverExpiredUnsignedClaimNoWorkIsIdempotent(t *testing.T) {
 		}
 	}
 	assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
-	// Scoped to this lane's own event. The queued withdrawal announced itself
-	// when it was created — that is the migration-98 trigger, not this recovery
-	// pass, and it is asserted where that contract lives.
+	// Excludes withdrawal.queued, which the trigger emits at creation.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
 		Where("aggregate_id = ? AND event_type <> 'withdrawal.queued'",
@@ -330,9 +317,7 @@ func assertUnsignedRecoveryStatus(t *testing.T, fixture unsignedRecoveryFixture,
 	if persistedStatus != status {
 		t.Fatalf("unsigned recovery status = %q, want %q", persistedStatus, status)
 	}
-	// Scoped to the event this lane still writes itself. The status transitions
-	// are announced by the migration-98 trigger and counted where that contract
-	// is tested, not here.
+	// Only the event this lane writes; the trigger's transitions are tested elsewhere.
 	var count int64
 	if err := fixture.db.Model(&models.OutboxEvent{}).
 		Where("aggregate_type = 'withdrawal' AND aggregate_id = ? AND event_type = ?",

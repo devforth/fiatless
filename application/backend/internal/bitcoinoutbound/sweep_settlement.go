@@ -12,16 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Settlement runs in two phases. The confirmation worker materialises effects
-// exactly once, at the transition to confirmed, and admits the treasury credit
-// only if bitcoin_sweep_transaction_links already names its address; a later
-// link leaves the ledger short by the swept amount, silently. So linking runs
-// on detection and SettleSweep waits for confirmation. If this lane is down
-// for that whole window the credit is still dropped (a confirmation-worker fix).
-
-// LinkSweepTransaction records who owns the addresses in a broadcast
-// consolidation, so canonical ingestion can attribute its treasury output.
-// Idempotent: link rows are unique per (transaction, address).
+// Lets the confirmation worker attribute the treasury output. Idempotent per (transaction, address).
 func (s *Store) LinkSweepTransaction(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
 ) error {
@@ -38,7 +29,6 @@ func (s *Store) LinkSweepTransaction(
 			TxHash          string    `gorm:"column:tx_hash"`
 			TreasuryAddress string    `gorm:"column:treasury_address"`
 		}
-		// 'detected' is the case that matters: by 'confirmed' the effects are final.
 		result := tx.Raw(`
 			SELECT run.id AS run_id, intent.id AS intent_id,
 			       run.blockchain_id, run.reservation_id, run.treasury_address,
@@ -69,8 +59,7 @@ func (s *Store) LinkSweepTransaction(
 			return ErrSweepNotSettled
 		}
 
-		// Visibility first: the confirmation worker's ownership query joins
-		// project_chain_transactions, mirrored from this row.
+		// Visibility first: the confirmation worker's ownership query joins project_chain_transactions.
 		if err := tx.Exec(`
 			INSERT INTO project_chain_transaction_roles (
 				chain_transaction_id, blockchain_id, role, created_at)
@@ -81,8 +70,7 @@ func (s *Store) LinkSweepTransaction(
 			return fmt.Errorf("grant Bitcoin sweep transaction visibility: %w", err)
 		}
 
-		// Source addresses come from the reservation's own coins, naming what this
-		// lane committed to spend, not what a parsed input says.
+		// Sources come from the reservation's coins, what this lane committed to spend, not from parsed inputs.
 		var sources []string
 		if err := tx.Raw(`
 			SELECT DISTINCT address FROM bitcoin_utxos
@@ -94,7 +82,6 @@ func (s *Store) LinkSweepTransaction(
 			return fmt.Errorf("load the swept addresses: %w", err)
 		}
 		if len(sources) == 0 {
-			// A consolidation with no source addresses spent nothing.
 			return fmt.Errorf(
 				"%w: sweep run %s has no swept addresses", ErrSweepConflict, candidate.RunID)
 		}
@@ -102,8 +89,7 @@ func (s *Store) LinkSweepTransaction(
 		rows := make([]map[string]any, 0, len(sources)+1)
 		for _, address := range sources {
 			if address == candidate.TreasuryAddress {
-				// The selector excludes the treasury; a row that is both source and
-				// treasury would break the one-treasury-row invariant.
+				// A source that is also the treasury would break the one-treasury-row invariant.
 				return fmt.Errorf(
 					"%w: the treasury %s appears among the swept addresses",
 					ErrSweepConflict, address)
@@ -137,9 +123,7 @@ func sweepLinkRow(
 	}
 }
 
-// SettleSweep retires a consolidation whose coins the chain has taken. The
-// UTXO ingester consumes the reservation when it marks the coins spent; this
-// waits on that rather than on a txid, which is what survives a fee bump.
+// Waits on the consumed reservation, not a txid: that is what survives a fee bump.
 func (s *Store) SettleSweep(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
 ) error {
@@ -196,10 +180,7 @@ func (s *Store) SettleSweep(
 	})
 }
 
-// SendSweep hands the exact signed bytes to a node and records what it said.
-// PrepareSweep opened the attempt with the bytes, so the send is durable before
-// it happens; the network call runs outside a transaction (a hanging node holds
-// no row locks). A crash in between is what RecoverStrandedSweepSend reads.
+// Sends outside a transaction so a hanging node holds no row locks; PrepareSweep already persisted the attempt.
 func (s *Store) SendSweep(
 	ctx context.Context,
 	prepared PreparedSweep,
@@ -221,9 +202,7 @@ func (s *Store) SendSweep(
 		outcome = SendAmbiguous
 	}
 	if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
-		// A node answering "already in the UTXO set" acknowledges without a txid,
-		// and ck_bitcoin_sweep_broadcast_attempts_result requires one for an
-		// accepted attempt. The txid is the identity of the bytes sent.
+		// "Already in the UTXO set" echoes no txid, and ck_bitcoin_sweep_broadcast_attempts_result requires one.
 		providerReference = prepared.TxID
 	}
 
@@ -237,7 +216,6 @@ func (s *Store) SendSweep(
 	return outcome, nil
 }
 
-// recordSweepOutcome closes one attempt and, on acceptance, moves its run.
 func recordSweepOutcome(
 	tx *gorm.DB,
 	attemptID, attemptToken, runID uuid.UUID,
@@ -265,8 +243,7 @@ func recordSweepOutcome(
 		return ErrSweepConflict
 	}
 	if outcome != SendAccepted {
-		// The coins stay held and the run stays in `signing`: the bytes may still
-		// be in a mempool. ClaimSweep retries after the lease; adoption may overtake.
+		// Coins stay held and the run stays `signing`: the bytes may still be in a mempool.
 		return nil
 	}
 	moved := tx.Exec(`
@@ -285,11 +262,7 @@ func recordSweepOutcome(
 	return nil
 }
 
-// RecoverStrandedSweepSend re-sends a consolidation whose worker died before
-// recording the outcome; ErrNoSweepWork when nothing is stranded. It cannot
-// re-sign: once the transaction confirms, validate_new_bitcoin_sweep_intent
-// refuses a new intent. Re-sending identical bytes is safe: a node reports "in
-// mempool" and "already mined" as acceptance.
+// Re-sends, never re-signs: a confirmed tx refuses a new intent, and resent bytes are acknowledged.
 func (s *Store) RecoverStrandedSweepSend(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -340,13 +313,9 @@ func (s *Store) RecoverStrandedSweepSend(
 	}, send)
 }
 
-// ErrNoSweepLanded is the adoption step's ordinary idle outcome.
 var ErrNoSweepLanded = errors.New("no Bitcoin consolidation has a landed transaction to adopt")
 
-// AdoptLandedSweep moves a consolidation onto the link-and-settle path when the
-// chain shows the transaction it signed. A run stuck in `signing` has no other
-// route once the transaction confirms (link and settle require `broadcast`),
-// and without the link the treasury credit is lost permanently.
+// The only route for a run stuck in `signing` once its tx confirms; without the link the credit never posts.
 func (s *Store) AdoptLandedSweep(
 	ctx context.Context, networkIDs []uuid.UUID,
 ) (uuid.UUID, error) {
@@ -398,7 +367,6 @@ func (s *Store) AdoptLandedSweep(
 		if moved.RowsAffected != 1 {
 			return ErrSweepConflict
 		}
-		// The chain has answered the question the open attempt was asking.
 		closed := tx.Exec(`
 			UPDATE bitcoin_sweep_broadcast_attempts
 			   SET status = 'accepted', provider_reference = ?,

@@ -14,9 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// PrepareSignedTransaction reserves coins, signs them, and records the evidence
-// in one transaction, so no state exists where coins are held by nothing. There
-// is no expiration: time never proves a Bitcoin non-send; settlement observes.
+// One transaction, so coins are never held by nothing. No expiry: time never proves a Bitcoin non-send.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -48,7 +46,6 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		// The coins selected must be the coins we hold keys for.
 		if signer.TreasuryAddress() != execution.SourceAddress {
 			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer treasury %q is not the network's bound signer %q",
@@ -83,7 +80,6 @@ func (s *Store) PrepareSignedTransaction(
 			if priceErr != nil {
 				return outbound.Signed{}, priceErr
 			}
-			// A disagreement means the coin set moved under an active reservation.
 			if priced.InputSat != reservation.ReservedSat {
 				return outbound.Signed{}, fmt.Errorf(
 					"%w: reservation %s holds %d sat but its coins sum to %d",
@@ -115,9 +111,7 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
-		// Catches a signer that dropped, added or altered an output. It does not
-		// confirm the rate or the size (both routes share txsize.TransactionVBytes);
-		// ck_bitcoin_transaction_intents_relay_floor does.
+		// Catches a signer that changed an output; the relay-floor CHECK covers rate and size.
 		if signed.FeeSat != reservation.FeeSat {
 			return outbound.Signed{}, fmt.Errorf(
 				"%w: signer computed a %d sat fee but the reservation holds %d",
@@ -162,8 +156,6 @@ func (s *Store) PrepareSignedTransaction(
 	}, nil
 }
 
-// insertBitcoinIntent binds the signed transaction to the exact coins it spends;
-// validate_new_bitcoin_transaction_intent checks it against the reservation.
 func insertBitcoinIntent(
 	tx *gorm.DB,
 	prepared outbound.Prepared,
@@ -198,7 +190,6 @@ func insertBitcoinIntent(
 	return nil
 }
 
-// satoshisFromAtomic refuses anything that does not fit rather than truncating.
 func satoshisFromAtomic(atomic string) (int64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {

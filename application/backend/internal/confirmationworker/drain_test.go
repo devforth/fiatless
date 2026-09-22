@@ -103,9 +103,6 @@ func TestDrainPropagatesOperationalError(t *testing.T) {
 	}
 }
 
-// A transaction whose decision fails is parked for the rest of the cycle: the
-// runner is told not to claim it again, the cycle carries on, and the failure
-// still reaches the scheduler once the cycle ends.
 func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
 	stuck := uuid.New()
 	failure := &TransactionError{TransactionID: stuck, Err: errors.New("project asset account is closed")}
@@ -123,8 +120,7 @@ func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
 		t.Fatalf("skip lists per call = %v, want the stuck id on every call after the failure", runner.skips)
 	}
 
-	// A parked failure spends budget, so a row that fails on every call cannot
-	// spin the cycle.
+	// A parked failure spends budget, so a row failing every call cannot spin the cycle.
 	runner = &scriptedRunner{errors: []error{failure, failure, failure}}
 	result, err = Drain(context.Background(), runner, uuid.New(), "live", 2)
 	if !errors.Is(err, failure) || result.Disposition != DrainLimitReached || runner.calls != 2 {

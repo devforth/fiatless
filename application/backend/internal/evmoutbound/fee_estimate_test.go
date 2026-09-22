@@ -116,8 +116,7 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 				capped, models.WithdrawalFeePolicyNormal, ethereum.CallMsg{},
 				&types.Header{Number: big.NewInt(17)},
 			)
-			// The ceiling that refused must be the one the case lowered; any
-			// other means the estimate never reached it.
+			// The ceiling that refused must be the one the case lowered; any other means the estimate never reached it.
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("legacy %s cap: err = %v, want %q", test.name, err, test.want)
 			}
@@ -168,8 +167,7 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 		{
 			name:   "price",
 			mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_405) },
-			// The base-fee cap plus the tip, not the tip alone: the tip passes
-			// policy.fee here, so a "fee per gas" refusal would be the wrong arm.
+			// Base-fee cap plus tip: the tip alone passes here, so a "fee per gas" refusal is the wrong arm.
 			want: "EVM maximum fee per gas exceeds configured ceiling",
 		},
 		{
@@ -209,8 +207,7 @@ func TestEstimateTransferFeeRejectsInvalidHeaderPolicyAndFeePolicy(t *testing.T)
 		{name: "negative block number", header: &types.Header{Number: big.NewInt(-1)}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
 		{name: "oversized block number", header: &types.Header{Number: tooLargePosition}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
 		{name: "invalid policy", header: validHeader, policy: NetworkPolicy{}, feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
-		// This one passes the request guard and is refused by the multiplier
-		// lookup, which is the only thing that reads the fee policy at all.
+		// Passes the request guard; only the multiplier lookup reads the fee policy.
 		{name: "invalid fee policy", header: validHeader, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicy("turbo"), want: "invalid durable EVM fee policy"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

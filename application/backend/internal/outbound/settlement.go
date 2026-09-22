@@ -13,17 +13,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// ProtocolExecutionFailed is the failure code an included-but-failed
-// withdrawal takes. validate_project_asset_posting_reference admits a fee
-// posting on a `failed` withdrawal only with exactly this code; what the chain
-// said belongs in the message.
+// validate_project_asset_posting_reference admits a fee posting on a failed withdrawal only with this exact code.
 const ProtocolExecutionFailed = "protocol_execution_failed"
 
-// FeeNotCharged releases a network_fee hold when the chain recorded a fee of
-// zero -- ordinary on Tron, where staked or free bandwidth pays for a transfer.
-// A posting of zero is refused by the ledger and there is nothing to post; on
-// Nile a free payout sat in `broadcast` with both holds active while settlement
-// refused the zero eleven cycles in a row.
+// A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
 const FeeNotCharged = "fee_not_charged"
 
 type settlementCandidate struct {
@@ -35,11 +28,8 @@ type settlementCandidate struct {
 	Succeeded     bool      `gorm:"column:succeeded"`
 }
 
-// SettleNext posts the ledger side of one settled withdrawal, keyed on the
-// signed intent's hash (decisive where one signing per withdrawal is live;
-// Bitcoin's retries share coins, so its settlement is its own). `succeeded IS
-// NOT NULL` asks only for a verdict: reading the verdict in the predicate
-// would leave every failed inclusion unsettleable forever.
+// Keyed on the signed intent's hash; Bitcoin's retries share coins, so it settles on its own.
+// `succeeded IS NOT NULL` asks only for a verdict; filtering on it would strand every failed inclusion.
 func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -82,8 +72,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		if err != nil {
 			return err
 		}
-		// Link before posting: validate_project_asset_posting_reference reads
-		// the transaction through withdrawal.chain_transaction_id.
+		// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
 		linked := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
@@ -96,7 +85,6 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		if linked.RowsAffected != 1 {
 			return ErrStateConflict
 		}
-		// The project must be able to see the transaction its money went into.
 		if err := LinkWithdrawalProjectRole(tx, s.lane.Name,
 			candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 			return err
@@ -108,12 +96,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	})
 }
 
-// LinkWithdrawalProjectRole makes the transaction a withdrawal's money went
-// into visible to its project. Idempotent: the primary key
-// (chain_transaction_id, role) makes a repeat a no-op, and the
-// composite foreign key pins blockchain_id to the transaction's, so the row
-// that exists once this returns is the one asked for. The Bitcoin and EVM
-// lanes settle on their own and link through here.
+// Idempotent: (chain_transaction_id, role) is the primary key.
 func LinkWithdrawalProjectRole(
 	tx *gorm.DB, lane string, transactionID, blockchainID uuid.UUID, now time.Time,
 ) error {
@@ -128,11 +111,7 @@ func LinkWithdrawalProjectRole(
 	return nil
 }
 
-// finishWithdrawal takes the withdrawal to the terminal state the result says
-// it reached. succeeded = FALSE is a verdict: included, charged, moved
-// nothing. `failed` is terminal because the failure consumed the sequence,
-// window or fee, so a retry would be a new payment; the principal is released
-// instead.
+// A failed inclusion is terminal: it consumed the sequence, window or fee, so a retry would be a new payment.
 func (s *Store) finishWithdrawal(
 	tx *gorm.DB, candidate settlementCandidate, failureMessage string, now time.Time,
 ) error {
@@ -161,11 +140,7 @@ func (s *Store) finishWithdrawal(
 	return nil
 }
 
-// settleHolds posts the principal at what was held and the fee at what the
-// scanner recorded. When the transaction failed only the fee posts (a failed
-// inclusion still burned it); every other hold is released, since the
-// principal never left and a rolled-back create never funded an account.
-// validate_project_asset_posting_reference refuses either posting anyway.
+// Principal posts at the held amount, fee at the scanned one; a failed tx posts only the fee.
 func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {

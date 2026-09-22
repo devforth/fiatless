@@ -8,29 +8,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestAnAcceptedEVMSendThatIsNeverIncludedWedgesTheSignerLane is the pin for
-// the EVM half of the accepted-then-dropped defect, as it stands.
-//
-// An accepted send moves the withdrawal to `broadcast` and its nonce
-// allocation to `broadcast`, and both stay there until settlement finds the
-// hash on the ingested chain. A transaction the node accepted and then evicted
-// — a pool full at its fee, a restart, a base fee that rose past
-// max_fee_per_gas — never arrives, and every loop steps over it: crash
-// recovery reads `signing`, reconciliation reads cases and the only writers of
-// a case are an ambiguous or deferred send, settlement joins on the hash. The
-// claim then refuses every later withdrawal on the network, because the
-// signer lane admits one non-terminal allocation at a time.
-//
-// There is no proof of absence to release on: the signed bytes are valid for
-// as long as the account nonce stays at theirs, and anyone holding them can
-// broadcast them again. The correct recovery is therefore an exact
-// rebroadcast — the reconciliation lane's own move — opened for an accepted
-// attempt whose hash the node no longer returns after a policy horizon, with
-// the lifecycle validators taught that the withdrawal is already `broadcast`.
-// A nonce that advanced past the transaction's under a different hash is the
-// one absence proof, and it ends the allocation as `replaced`. Neither exists
-// yet; when they do, this test flips and must be rewritten to expect the
-// second withdrawal to be claimable after the first is rebroadcast or replaced.
+// Pins a known gap: an accepted send the node later evicts wedges the signer lane; nothing rebroadcasts it.
+// When exact rebroadcast or a nonce-replacement proof lands, flip this to expect the next claim to succeed.
 func TestAnAcceptedEVMSendThatIsNeverIncludedWedgesTheSignerLane(t *testing.T) {
 	fixture := seedBroadcastFixture(t)
 	if err := fixture.store.AcceptBroadcast(
@@ -48,12 +27,10 @@ func TestAnAcceptedEVMSendThatIsNeverIncludedWedgesTheSignerLane(t *testing.T) {
 		blockchainID: blockchainID, tokenAssetID: assetID,
 	})
 
-	// The wedge: nothing later on this network can be claimed.
 	if _, err := fixture.store.ClaimForNetworks(
 		t.Context(), "evm-worker", 5*time.Minute, networks); !errors.Is(err, ErrNoWithdrawal) {
 		t.Fatalf("claim behind a dropped send = %v, want ErrNoWithdrawal", err)
 	}
-	// And nothing resolves the dropped send itself.
 	if err := fixture.store.RecoverExpiredPreparedAttemptForNetworks(
 		t.Context(), "evm-worker", networks); err != nil {
 		t.Fatalf("prepared-attempt recovery = %v, want nothing to do", err)

@@ -20,11 +20,7 @@ import (
 
 const lateLinkStream = "live:tron:canonical:v1"
 
-// lateLinkFixture is a CONFIRMED transaction carrying two effects: one credit
-// to a deposit wallet, and one debit at an address nobody controls. The
-// visibility link — the last join every ownership branch needs — is
-// deliberately absent, which is the state a linking lane leaves behind when it
-// is down for the window in which the transaction confirms.
+// The visibility link is deliberately absent: a linking lane was down while the tx confirmed.
 type lateLinkFixture struct {
 	db             *gorm.DB
 	blockchainID   uuid.UUID
@@ -34,19 +30,7 @@ type lateLinkFixture struct {
 	depositAddress string
 }
 
-// TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor is the
-// regression for a permanent, silent loss.
-//
-// Effects used to materialize only at the detected→confirmed transition, and
-// nothing ever revisited a confirmed transaction. An ownership link that
-// appeared one second after confirmation therefore attributed nothing: the
-// credit was never posted, no error was raised, and no later pass existed to
-// notice. For a sweep that is the treasury's own principal.
-//
-// The foreign effect in the fixture is load-bearing in the other direction. It
-// can never be posted, so a claim predicate that asks "is anything unposted"
-// rather than "is anything OWNED and unposted" re-claims this transaction on
-// every drain forever, and the worker stops making progress on real work.
+// The foreign effect never posts: a claim on "unposted" rather than "owned and unposted" would loop forever.
 func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-link-test")
@@ -98,8 +82,6 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 		t.Fatalf("posting = %+v, want a 12.5 chain_effect credit", posted[0])
 	}
 
-	// A third pass must find nothing left to do. The foreign effect is still
-	// unposted and must stay that way without keeping the transaction claimable.
 	if err := processor.ProcessNext(
 		t.Context(), fixture.blockchainID, lateLinkStream,
 	); !errors.Is(err, ErrNoTransaction) {
@@ -109,9 +91,7 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 		t.Fatalf("chain-effect postings after a third pass = %d, want 1", count)
 	}
 
-	// Exactly-once is the database's property, not the worker's. A second
-	// posting for the same effect is refused by name even when it is written
-	// directly, so no path — retry, replica or future caller — can invent one.
+	// Exactly-once is the database's property: a direct duplicate insert is refused by name.
 	err = fixture.db.Exec(`
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
@@ -126,14 +106,7 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	}
 }
 
-// TestLateMaterializationPostsOnceUnderConcurrentWorkers races the write
-// itself, not just the claim.
-//
-// Half the goroutines take the production path, where SKIP LOCKED on the
-// transaction row already keeps replicas apart. The other half call
-// materialization directly in their own transactions, with no such lock
-// between them — which is the only arrangement that asks the database rather
-// than the worker whether a second posting is possible.
+// Half the goroutines bypass the worker's SKIP LOCKED, so the database alone must refuse a second posting.
 func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
@@ -195,10 +168,7 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 	}
 }
 
-// linkTransactionToProject writes the row the canonical writer writes, not the
-// compatibility table the ownership query reads: the arm is only reachable in a
-// real deployment if the production writer's own insert satisfies it, and that
-// insert is mirrored into the compatibility table by a trigger.
+// Writes the production writer's row, not the compatibility table; a trigger mirrors it.
 func linkTransactionToProject(t *testing.T, fixture lateLinkFixture) {
 	t.Helper()
 	mustExec(t, fixture.db, `
@@ -226,8 +196,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-	// Tron base58check, because it is case significant: an ownership predicate
-	// that folded case could not match these back.
+	// Tron base58check is case significant: an ownership predicate that folded case could not match these.
 	const (
 		treasuryAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 		depositAddress  = "TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH"
@@ -318,10 +287,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 			NULL, now(), false, 1, 0, now(), now())`,
 		txID, blockchainID, txHash, blockID, blockHash,
 		policyID, version, required, required)
-	// Confirm it the way the worker does, with an UPDATE. canonicality_generation
-	// is database-owned and only advances on a real state TRANSITION, so a row
-	// inserted straight into `confirmed` has generation 0 — a state production
-	// never produces, and one the outbox rightly refuses to describe.
+	// Confirm via UPDATE: canonicality_generation only advances on a real state transition.
 	mustExec(t, db, `
 		UPDATE chain_transactions
 		   SET state = 'confirmed', confirmed_at = now(),
@@ -339,8 +305,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		eventID, blockchainID, blockID, blockHash, txID,
 		"tron:"+txHash+":transfer", txHash)
 
-	// 12.5 in, 3.75 out at an address nobody controls. The two amounts differ so
-	// a posting attributed to the wrong effect cannot pass as the right one.
+	// Distinct amounts, so a posting attributed to the wrong effect cannot pass.
 	mustExec(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -363,12 +328,6 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	}
 }
 
-// TestALateLinkedTransactionIsAlsoNotified. The credit alone is not the whole
-// obligation: the confirmation event is emitted when the transaction confirms,
-// and only for a transaction that is visible THEN, so a transaction whose
-// ownership link arrived afterwards got the money into the ledger and no
-// notification that anything happened. Re-emitting is safe because the outbox
-// deduplicates per transaction, status and scope.
 func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-link-notify-test")
@@ -394,7 +353,6 @@ func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 		t.Fatalf("the late-linked transaction has %d confirmation events, want exactly 1", events)
 	}
 
-	// Running again must not emit a second one.
 	_ = processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream)
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM outbox_events
@@ -407,11 +365,7 @@ func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 	}
 }
 
-// TestTheConfirmationEventCarriesWhatMoved. A merchant that receives
-// transaction.confirmed and still has to call back to learn the amount is
-// making exactly the round trip the event exists to remove. The amounts are
-// scoped to the effects this install owns: the counterparty leg of the same
-// transaction moved money that was never ours, and must not appear.
+// Only owned effects count: the counterparty leg must not appear.
 func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "confirmed-payload-test")

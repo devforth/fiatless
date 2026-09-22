@@ -62,8 +62,7 @@ func TestNetworkPolicyRejectsUnsafeConfiguration(t *testing.T) {
 	}{
 		{name: "headroom below one", mutate: func(p *NetworkPolicy) { p.GasHeadroomBPS = 9_999 }, want: badMultiplier},
 		{name: "multiplier above bound", mutate: func(p *NetworkPolicy) { p.FastFeeMultiplierBPS = 100_001 }, want: badMultiplier},
-		// In range individually; only the slow <= normal <= fast ordering
-		// catches it, so a multiplier refusal here would be the wrong arm.
+		// In range individually; only the slow <= normal <= fast ordering catches it.
 		{name: "fee classes out of order", mutate: func(p *NetworkPolicy) { p.SlowFeeMultiplierBPS = 20_000 }, want: "invalid EVM outbound fee policy ordering"},
 		{name: "zero gas ceiling", mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 0 }, want: badCeiling},
 		{name: "zero fee ceiling", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = new(big.Int) }, want: badCeiling},

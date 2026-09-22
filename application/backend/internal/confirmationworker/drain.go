@@ -7,19 +7,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrInvalidDrainConfiguration reports a missing processor or work bound.
 var ErrInvalidDrainConfiguration = errors.New("invalid confirmation drain configuration")
 
-// Runner is the single-transaction boundary used by Drain; Processor
-// implements it. skip lists transactions this cycle already failed on.
+// skip lists transactions this cycle already failed on.
 type Runner interface {
 	ProcessNext(ctx context.Context, blockchainID uuid.UUID, stream string, skip ...uuid.UUID) error
 }
 
-// TransactionError is the failure of one claimed transaction's decision, as
-// opposed to a failure to reach the database. Drain parks the transaction for
-// the rest of its cycle: the claim serves the oldest row first, so one such
-// row left in place would block everything behind it forever.
+// Parked for the rest of the cycle: the claim serves oldest first, so one bad row would block all behind it.
 type TransactionError struct {
 	TransactionID uuid.UUID
 	Err           error
@@ -34,9 +29,7 @@ func (e *TransactionError) Unwrap() error { return e.Err }
 type DrainDisposition string
 
 const (
-	// DrainCaughtUp means the processor found no eligible transaction.
-	DrainCaughtUp DrainDisposition = "caught_up"
-	// DrainLimitReached means the invocation consumed its work budget.
+	DrainCaughtUp     DrainDisposition = "caught_up"
 	DrainLimitReached DrainDisposition = "limit_reached"
 )
 
@@ -45,10 +38,7 @@ type DrainResult struct {
 	Processed   int
 }
 
-// Drain processes at most maxTransactions independent transactions. A
-// TransactionError parks that transaction for the rest of the cycle and is
-// returned with the others once the cycle ends; any other error returns at
-// once.
+// TransactionErrors are collected and returned at the end; any other error returns at once.
 func Drain(
 	ctx context.Context,
 	runner Runner,

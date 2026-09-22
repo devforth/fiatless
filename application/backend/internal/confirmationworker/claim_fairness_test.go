@@ -16,24 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The scanner and the confirmation worker meet on one row, the chain's
-// checkpoint. The worker holds a share lock on it for the whole decision so a
-// reorg rewind — lockLease, FOR UPDATE — cannot land underneath a confirmation
-// that was computed from the pre-rewind cursor. The scanner's lease claim is
-// SKIP LOCKED, so whatever the worker holds must not conflict with it: when it
-// did (FOR SHARE against a FOR UPDATE claim) every claim during a decision read
-// as "another replica has the lease" and the live lane drained nothing.
-// Measured on Nile on 2026-09-02 with a confirmation backlog: 2 real scanner
-// cycles a minute against a 20 blocks/min chain, 3,214 confirmation drain
-// timeouts in task_health.
-//
-// The construction: the worker's own checkpoint read is held open, uncommitted,
-// and the real scanner runs one cycle against it. Two things must hold at once.
-// The claim must go through (the scanner does not skip the row), and the
-// scanner must then WAIT on its own lockLease until the decision commits, which
-// is the reorg guard the share lock exists for. The wait is proven through
-// pg_stat_activity, so a run in which the worker's lock silently was not held
-// fails rather than passing by accident.
+// The claim must pass, and the scanner must then wait on lockLease until the decision commits.
 func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 
@@ -123,8 +106,6 @@ func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// The claim is its own statement and committed before the wait began, so
-	// the lease is already the scanner's while the decision is still open.
 	var leaseOwner *string
 	if err := fixture.db.Raw(`
 		SELECT lease_owner FROM chain_sync_checkpoints
@@ -146,18 +127,7 @@ func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	}
 }
 
-// The claim used to be one OR of three arms, the third of which re-evaluated
-// the three-way ownership union for every CONFIRMED row of the chain on every
-// cycle — growing with history, forever, and all of it under the checkpoint
-// lock. With nothing to do the worker scanned everything and only then said so.
-//
-// The assertion is exact rather than timed: the union is an Append node in the
-// plan, and it must execute once per claim. Correlated to the row it executed
-// once per confirmed row — 8,001 times here. The wall time is logged for the
-// record. Measured over these 8,000 rows, each with one event and one foreign
-// effect, best of three on postgres:18-alpine in a container: the original
-// OR-of-arms claim took 97 ms, the split claim with the union correlated to
-// the row 88 ms, the split claim with the union scoped to the chain 3 ms.
+// Exact, not timed: the union's Append node must execute once per claim, not once per confirmed row.
 func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) {
 	const rows = 8_000
 
@@ -195,11 +165,6 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 	}
 }
 
-// The claim serves the oldest row first, so a transaction whose decision fails
-// for good — here one that reaches its required count with no canonical event
-// left to promote — used to be claimed first on every cycle, fail, abort the
-// drain, and hold every transaction behind it. The cycle must park it, get to
-// the rest, and still report it.
 func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	linkTransactionToProject(t, fixture)
@@ -223,9 +188,7 @@ func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 		fixture.blockchainID).Scan(&block).Error; err != nil {
 		t.Fatal(err)
 	}
-	// Older than the fixture's transaction, included, never counted, and with
-	// no event at all: it confirms on the first pass and then has nothing to
-	// promote, which advanceTx refuses every time.
+	// Older, included, never counted and eventless: advanceTx refuses it on every pass.
 	stuck := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
@@ -265,7 +228,6 @@ func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 	}
 }
 
-// maxAppendLoops reads how many times the plan's UNION ALL ran.
 func maxAppendLoops(t *testing.T, plan string) int {
 	t.Helper()
 	var explained []struct {
@@ -297,10 +259,6 @@ func maxAppendLoops(t *testing.T, plan string) int {
 	return loops
 }
 
-// seedConfirmedHistory bulk-inserts confirmed transactions that carry an event
-// and one effect at an address nobody controls, so none of them is owned and
-// the worker has nothing to do for any of them — the steady state of a chain
-// with history.
 func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {
 	t.Helper()
 	var block struct {
@@ -365,15 +323,11 @@ func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {
 		   AND NOT EXISTS (
 		       SELECT 1 FROM chain_effects AS existing WHERE existing.event_id = event.id)`,
 		fixture.blockchainID, fixture.assetID, fixture.blockchainID)
-	// Production tables have statistics; a fresh clone does not, and a plan
-	// chosen blind is not the plan the measurement is about.
+	// ANALYZE: a fresh clone has no statistics, and a blind plan is not the one being measured.
 	mustExec(t, fixture.db, `ANALYZE chain_transactions, chain_events, chain_effects,
 		project_chain_transactions, project_asset_postings, deposit_wallets`)
 }
 
-// noWorkSource reports the checkpoint's own anchor as the head, so a scanner
-// cycle is a no-work cycle: claim, read heads, lock the lease, record the
-// observation. Nothing else on the interface is reachable from that path.
 type noWorkSource struct{ head scan.Head }
 
 func (s noWorkSource) Heads(context.Context) (scan.Heads, error) {

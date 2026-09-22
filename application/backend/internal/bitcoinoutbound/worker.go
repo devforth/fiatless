@@ -13,33 +13,24 @@ import (
 	"github.com/google/uuid"
 )
 
-// Node is the network boundary one withdrawal cycle needs.
 type Node interface {
-	// SendRaw sends exact signed bytes. It reports accepted only when a node
-	// acknowledged the transaction (including "already had it"), and never
-	// rejected for an outcome it could not establish.
+	// Never reports rejected for an outcome it could not establish.
 	SendRaw(ctx context.Context, wire []byte) (SendOutcome, string, error)
 }
 
-// FeeSource supplies the rate a signing prices against.
 type FeeSource interface {
 	FeeRate(ctx context.Context) (int64, error)
 }
 
-// WorkerConfig bounds one worker; every value is validated at construction.
 type WorkerConfig struct {
-	Owner      string
-	NetworkIDs []uuid.UUID
-	// LeaseDuration must outlive one signing and send cycle.
-	LeaseDuration time.Duration
-	// CoinLeaseDuration is the UTXO hold; not an expiry, nothing expires on Bitcoin.
+	Owner             string
+	NetworkIDs        []uuid.UUID
+	LeaseDuration     time.Duration
 	CoinLeaseDuration time.Duration
-	// RetryDelay defers the next claim after a rejected or unknown send.
-	RetryDelay time.Duration
-	ProviderID string
+	RetryDelay        time.Duration
+	ProviderID        string
 }
 
-// Worker runs one Bitcoin withdrawal per invocation.
 type Worker struct {
 	store  *Store
 	node   Node
@@ -71,15 +62,12 @@ func NewWorker(
 	return &Worker{store: store, node: node, fees: fees, signer: signer, config: config}, nil
 }
 
-// ProcessNext does one unit of outbound work: adopt a landed transaction,
-// finish a stranded send, fence an unfinishable one, or else claim, sign and
-// send; nil when idle. The first three hold money the claim cannot reach.
+// Adopt, recover and fence first: those rows hold money the claim cannot reach.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	// Adoption before recovery: a landed transaction ends the case. Neither
-	// failure may stop the lane; the log is how an operator learns a row is stuck.
+	// Adoption before recovery: a landed transaction ends the case. Neither failure may stop the lane.
 	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err == nil {
 		return nil
 	} else if !errors.Is(err, ErrNothingLanded) {
@@ -95,8 +83,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			"error", err)
 	}
 
-	// Fencing before the claim stops a dead withdrawal burning an attempt every
-	// cycle; it does not short-circuit, because fencing completes no work.
+	// Fence before the claim so a dead withdrawal stops burning attempts; fencing completes no work, so no early return.
 	if _, err := w.store.ParkUnresolvableSigning(
 		ctx, w.config.NetworkIDs, w.config.Owner,
 	); err != nil && !errors.Is(err, ErrNothingToPark) {
@@ -112,8 +99,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	// A guessed rate can strand held coins. From here on every failure path must
-	// release the claim, or the withdrawal stays in `signing` permanently.
+	// From here on every failure path must release the claim, or the withdrawal stays in `signing` forever.
 	feeRate, err := w.fees.FeeRate(ctx)
 	if err != nil {
 		return errors.Join(
@@ -144,7 +130,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// release returns a claim to the queue, recording why.
 func (w *Worker) release(ctx context.Context, lease Lease, code safeErrorCode) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)

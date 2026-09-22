@@ -7,34 +7,24 @@ import (
 	"math"
 )
 
-// FeeEstimator is the slice of the node this package needs. estimatesmartfee
-// answers in BTC per kilovbyte as a float; it is a rate, not an amount, and
-// FeeRate rounds it to an integer immediately.
 type FeeEstimator interface {
 	EstimateSmartFee(ctx context.Context, confirmationTarget int) (btcPerKvB float64, err error)
 }
 
-// FeeRatePolicy bounds what this deployment will pay. Below the minimum a
-// transaction may never confirm, with no error anywhere; above the maximum we
-// overpay by an amount nobody authorised, on the word of a node that may be
-// misconfigured or compromised.
+// Bounds the node's estimate: too low may never confirm; too high overpays on a possibly compromised node's word.
 type FeeRatePolicy struct {
-	// ConfirmationTarget is the block count within which the estimate should confirm.
 	ConfirmationTarget int
 	MinimumSatPerVByte int64
 	MaximumSatPerVByte int64
 }
 
-// ErrFeeRateUnavailable means the node could not produce an estimate; the
-// correct response is to wait, never to substitute a guess.
+// Wait on this; never substitute a guessed rate.
 var ErrFeeRateUnavailable = errors.New("bitcoin fee estimate is unavailable")
 
-// ErrFeeRateOutOfPolicy means the node's estimate exceeded the ceiling. It is
-// not clamped: an estimate that far out is evidence something is wrong.
+// Not clamped: an estimate above the ceiling is evidence something is wrong.
 var ErrFeeRateOutOfPolicy = errors.New("bitcoin fee estimate is outside the configured policy")
 
-// FeeRate returns a whole-satoshi-per-vbyte rate for the selector, rounded UP:
-// a rate rounded down can fall below the relay floor.
+// Rounds up: a rate rounded down can fall below the relay floor.
 func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) (int64, error) {
 	if estimator == nil {
 		return 0, errors.New("bitcoin fee rate requires a node estimator")
@@ -47,8 +37,7 @@ func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) 
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrFeeRateUnavailable, err)
 	}
-	// Core omits the feerate entirely when it has insufficient data, which decodes
-	// to zero. A zero rate is not a cheap transaction, it is no estimate at all.
+	// Core omits feerate when it lacks data, which decodes to zero: no estimate, not a cheap one.
 	if btcPerKvB <= 0 || math.IsNaN(btcPerKvB) || math.IsInf(btcPerKvB, 0) {
 		return 0, fmt.Errorf("%w (node returned %v BTC/kvB)", ErrFeeRateUnavailable, btcPerKvB)
 	}
@@ -64,8 +53,7 @@ func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) 
 		return 0, fmt.Errorf("%w: node estimated %d sat/vB, ceiling is %d",
 			ErrFeeRateOutOfPolicy, satPerVByte, policy.MaximumSatPerVByte)
 	}
-	// The floor is clamped, unlike the ceiling: a quiet network needs little,
-	// and paying our minimum is a small bounded overpayment for relay certainty.
+	// The floor clamps, unlike the ceiling: paying our minimum is a small, bounded overpayment.
 	if satPerVByte < policy.MinimumSatPerVByte {
 		return policy.MinimumSatPerVByte, nil
 	}

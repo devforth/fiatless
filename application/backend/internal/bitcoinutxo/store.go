@@ -12,8 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Purpose is why a reservation exists; a CHECK pins it to the withdrawal link:
-// a withdrawal reservation must name its withdrawal, a consolidation must not.
 type Purpose string
 
 const (
@@ -21,14 +19,11 @@ const (
 	PurposeConsolidation Purpose = "consolidation"
 )
 
-// candidateWindow bounds how many coins one reservation attempt locks. Coins
-// are ordered largest first, so the window holds the coins a payment would
-// choose; locking the whole set would make every reservation contend on every coin.
+// Largest-first window: locking every coin would make each reservation contend on all of them.
 const candidateWindow = 500
 
 var (
-	ErrReservationNotFound = errors.New("bitcoin reservation: not found")
-	// ErrWithdrawalAlreadyReserved means this withdrawal already holds coins.
+	ErrReservationNotFound       = errors.New("bitcoin reservation: not found")
 	ErrWithdrawalAlreadyReserved = errors.New("bitcoin reservation: withdrawal already has an active reservation")
 )
 
@@ -43,7 +38,6 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// ReserveRequest funds one payment out of a network's available coins.
 type ReserveRequest struct {
 	BlockchainID uuid.UUID
 	Purpose      Purpose
@@ -55,17 +49,14 @@ type ReserveRequest struct {
 	ChangeScript       []byte
 	FeeRateSatPerVByte int64
 
-	// SourceAddresses restricts selection to coins paying these addresses. A
-	// withdrawal spends the treasury only; deposit coins reach it through the
-	// consolidation sweep, which is what debits the depositor in the ledger.
-	// Empty means every coin on the network, which is what a consolidation wants.
+	// A withdrawal spends only treasury coins; deposit coins arrive via the sweep, which debits the depositor.
+	// Empty means every coin on the network (consolidation).
 	SourceAddresses []string
 
 	Owner         string
 	LeaseDuration time.Duration
 }
 
-// Reservation is a durable hold on a specific set of outpoints.
 type Reservation struct {
 	ID             uuid.UUID
 	BlockchainID   uuid.UUID
@@ -82,16 +73,8 @@ type Reservation struct {
 	LeaseExpiresAt time.Time
 }
 
-// Reserve selects coins and holds them in one transaction: a deferred
-// constraint trigger proves the totals against the attached coins at commit,
-// and one transaction keeps the intermediate state out of solvency reads.
-// Candidates are taken FOR UPDATE SKIP LOCKED, so a concurrent reservation can
-// see an empty window and return ErrInsufficientFunds on a funded wallet; that
-// means "not right now", and the caller should retry shortly.
-//
-// ponytail: reservations serialise against each other. If that ever becomes
-// the bottleneck, drop the read lock and make attachCoins' conditional UPDATE
-// the winner-picker, retrying on a short row count.
+// SKIP LOCKED: under contention a funded wallet can get ErrInsufficientFunds, meaning retry shortly.
+// Reservations serialise; if that bottlenecks, let attachCoins' conditional UPDATE pick the winner.
 func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (*Reservation, error) {
 	var reservation *Reservation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -108,8 +91,6 @@ func (s *Store) Reserve(ctx context.Context, request ReserveRequest) (*Reservati
 	return reservation, nil
 }
 
-// ReserveTx is Reserve inside a transaction the caller already owns, so a
-// reservation and the signed intent that spends it land together or not at all.
 func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	if tx == nil {
 		return nil, errors.New("bitcoin reservation requires a transaction")
@@ -163,13 +144,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 	return reservation, nil
 }
 
-// lockAvailableCoins locks the coins a reservation may draw on.
-// depositWalletsOnly restricts the result to coins at an ACTIVE deposit wallet:
-// a consolidation debits the wallet each coin came from, and coins at
-// wallet_meta.main_wallet or chain_signer_bindings.main_address produce no
-// debit when it materialises, so sweeping them in would credit the treasury
-// twice. The withdrawal path passes false: it spends the treasury, which is
-// not a deposit wallet.
+// depositWalletsOnly: a main-wallet coin produces no debit when swept, so the treasury would be credited twice.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
 	depositWalletsOnly bool,
@@ -182,15 +157,8 @@ func lockAvailableCoins(
 		ScriptPubKey []byte    `gorm:"column:script_pubkey"`
 		AmountSat    int64     `gorm:"column:amount_sat"`
 	}
-	// The address predicate compares exactly: base58check and bech32 are
-	// case-significant, so a fold would match nothing.
-	//
-	// A coin whose creating transaction was reverted does not exist on chain,
-	// and nothing retires it: bitcoin_utxos has no reorg-aware writer, and a
-	// second rewind measured from a lowered head can revert a transaction that
-	// had its full confirmations. Selecting one wedges the lane on a spend the
-	// node rejects as bad-txns-inputs-missingorspent. chain_transaction_id is
-	// NOT NULL, so the join drops nothing a coin legitimately has.
+	// Addresses compare exactly (base58check and bech32 are case-significant).
+	// Skips coins whose creating tx was reverted: nothing retires them, and spending one wedges the lane.
 	query := `
 		SELECT coin.id, coin.txid, coin.vout, coin.address,
 		       coin.script_pubkey, coin.amount_sat
@@ -202,8 +170,7 @@ func lockAvailableCoins(
 		 WHERE coin.blockchain_id = ? AND coin.status = 'available'`
 	arguments := []any{blockchainID}
 	if depositWalletsOnly {
-		// EXISTS rather than an IN list: a deployment has as many deposit
-		// wallets as it has ever handed out.
+		// EXISTS, not an IN list: deposit wallets grow with every address ever handed out.
 		query += `
 		   AND EXISTS (
 		       SELECT 1
@@ -241,9 +208,7 @@ func lockAvailableCoins(
 	return candidates, nil
 }
 
-// insertReservation writes the hold with its final totals: the CHECK refuses an
-// active reservation with no inputs, the lifecycle trigger freezes the totals
-// while active, and the deferred trigger proves them against the coins at commit.
+// Writes final totals: the lifecycle trigger freezes them while active and the deferred trigger checks them at commit.
 func insertReservation(
 	tx *gorm.DB, reservationID uuid.UUID, request ReserveRequest, selection Selection,
 ) (time.Time, int64, error) {
@@ -251,8 +216,7 @@ func insertReservation(
 		LeaseExpiresAt time.Time `gorm:"column:lease_expires_at"`
 		FencingToken   int64     `gorm:"column:lease_fencing_token"`
 	}
-	// clock_timestamp(), not a Go timestamp: every reader compares the lease
-	// window against the database clock.
+	// clock_timestamp(), not a Go timestamp: every reader compares the lease window against the database clock.
 	err := tx.Raw(`
 		INSERT INTO bitcoin_utxo_reservations (
 			id, blockchain_id, withdrawal_id, purpose, status,
@@ -277,9 +241,7 @@ func insertReservation(
 	return result.LeaseExpiresAt, result.FencingToken, nil
 }
 
-// attachCoins moves the selected coins under the reservation. The row count is
-// the assertion: a short count means a coin was not in the state it was
-// selected in, and this fails earlier than the deferred trigger would.
+// A short row count means a coin changed state since selection.
 func attachCoins(
 	tx *gorm.DB, reservationID, blockchainID uuid.UUID, coins []Candidate,
 ) error {
@@ -305,8 +267,7 @@ func attachCoins(
 	return nil
 }
 
-// Load reads a reservation and the coins it currently holds. A terminal
-// reservation returns no coins; its recorded totals are what it held.
+// A terminal reservation returns no coins; its recorded totals are what it held.
 func (s *Store) Load(ctx context.Context, reservationID uuid.UUID) (*Reservation, error) {
 	if s == nil || s.db == nil || ctx == nil {
 		return nil, errors.New("bitcoin reservation load requires a store and a context")
@@ -314,8 +275,6 @@ func (s *Store) Load(ctx context.Context, reservationID uuid.UUID) (*Reservation
 	return LoadTx(s.db.WithContext(ctx), reservationID)
 }
 
-// LoadTx is Load inside a caller's transaction, so a read and the write that
-// depends on it commit together.
 func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 	if tx == nil {
 		return nil, errors.New("bitcoin reservation load requires a transaction")
@@ -404,8 +363,7 @@ func validateReserveRequest(request ReserveRequest) error {
 	return nil
 }
 
-// validHash accepts the one spelling this deployment stores, 0x-prefixed
-// lowercase; the CHECK on bitcoin_utxos.spent_by_txid enforces it.
+// The CHECK on bitcoin_utxos.spent_by_txid requires this 0x-prefixed lowercase spelling.
 func validHash(hash string) bool {
 	if len(hash) != 66 || !strings.HasPrefix(hash, "0x") {
 		return false
@@ -429,11 +387,8 @@ func isUniqueViolation(err error, constraint string) bool {
 	return databaseError.Code == "23505" && databaseError.ConstraintName == constraint
 }
 
-// ActiveForWithdrawalTx returns the reservation a withdrawal already holds, or
-// nil. A rejected broadcast does not release the coins: the signed bytes stay
-// valid while the inputs are unspent, so re-signing must reuse the SAME
-// outpoints (the chain guarantees only one spend of them confirms). A second,
-// disjoint reservation could produce two transactions that both confirm.
+// A rejected broadcast keeps its coins: re-signing must reuse the SAME outpoints.
+// A second, disjoint reservation could produce two transactions that both confirm.
 func ActiveForWithdrawalTx(
 	tx *gorm.DB, blockchainID, withdrawalID uuid.UUID,
 ) (*Reservation, error) {
@@ -497,27 +452,20 @@ func loadReservedCoins(tx *gorm.DB, reservationID uuid.UUID) ([]Candidate, error
 	return coins, nil
 }
 
-// ConsolidationRequest gathers deposit-address coins into the treasury.
 type ConsolidationRequest struct {
 	BlockchainID uuid.UUID
 
-	// TreasuryScript pays the output; TreasuryAddress excludes the treasury's
-	// own coins from selection.
 	TreasuryScript  []byte
 	TreasuryAddress string
 
 	FeeRateSatPerVByte int64
-	// MinimumSweepSat is the floor the output must clear to be worth doing.
-	MinimumSweepSat int64
+	MinimumSweepSat    int64
 
 	Owner         string
 	LeaseDuration time.Duration
 }
 
-// ReserveConsolidationTx commits every available deposit coin on a network to
-// a single sweep into the treasury. The treasury's own coins are excluded: a
-// sweep including them would pay a fee to move nothing and would hold the coins
-// a withdrawal is about to spend under a consolidation reservation.
+// Excludes treasury coins: sweeping them pays a fee to move nothing and locks coins a withdrawal needs.
 func ReserveConsolidationTx(
 	tx *gorm.DB, request ConsolidationRequest,
 ) (*Reservation, error) {
@@ -543,8 +491,6 @@ func ReserveConsolidationTx(
 		return nil, err
 	}
 	if len(candidates) == 0 {
-		// No deposit coins is the ordinary quiet state, distinct from "not worth
-		// sweeping" so a caller can tell an idle lane from one deciding against acting.
 		return nil, ErrNothingToConsolidate
 	}
 	selection, err := Consolidate(
@@ -572,11 +518,9 @@ func ReserveConsolidationTx(
 		Purpose: PurposeConsolidation, Status: "active",
 		Coins: selection.Coins, ReservedSat: selection.InputSat,
 		FeeSat: selection.FeeSat, ChangeSat: 0,
-		// The treasury output is the target: the inputs less the fee.
 		TargetSat: selection.InputSat - selection.FeeSat, FencingToken: fencingToken,
 		LeaseOwner: request.Owner, LeaseExpiresAt: leaseExpiresAt,
 	}, nil
 }
 
-// ErrNothingToConsolidate means there are no deposit-address coins to sweep.
 var ErrNothingToConsolidate = errors.New("bitcoin consolidation: no deposit coins are available")

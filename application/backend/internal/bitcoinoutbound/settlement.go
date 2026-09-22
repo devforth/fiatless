@@ -17,29 +17,21 @@ import (
 )
 
 var (
-	// ErrNothingToSettle is the ordinary idle outcome.
-	ErrNothingToSettle = errors.New("no Bitcoin withdrawal is ready to settle")
-	// ErrUnrecognisedSpend means the reserved coins were spent by a transaction
-	// this system did not sign; an operator has to look.
+	ErrNothingToSettle   = errors.New("no Bitcoin withdrawal is ready to settle")
 	ErrUnrecognisedSpend = errors.New("Bitcoin reserved coins were spent by an unrecognised transaction")
 )
 
-// settlementCandidate is one withdrawal whose coins have been observed spent.
 type settlementCandidate struct {
-	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
-	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
-	ReservationID uuid.UUID `gorm:"column:reservation_id"`
-	SpentByTxID   string    `gorm:"column:spent_by_txid"`
-	DistinctTxIDs int       `gorm:"column:distinct_txids"`
-	// SpendingChainTxID is the ingested row for the spend;
-	// ck_withdrawals_confirmation_link requires a confirmed withdrawal to name one.
+	WithdrawalID      uuid.UUID `gorm:"column:withdrawal_id"`
+	BlockchainID      uuid.UUID `gorm:"column:blockchain_id"`
+	ReservationID     uuid.UUID `gorm:"column:reservation_id"`
+	SpentByTxID       string    `gorm:"column:spent_by_txid"`
+	DistinctTxIDs     int       `gorm:"column:distinct_txids"`
 	SpendingChainTxID uuid.UUID `gorm:"column:spending_chain_tx_id"`
 }
 
-// SettleNext posts the ledger side of one settled Bitcoin withdrawal. It keys
-// on the reservation, never on withdrawals.tx_hash: the hash is overwritten on
-// every accepted broadcast and can name an attempt that cannot confirm, while
-// the reservation's coins are spent exactly once, by whichever attempt landed.
+// Keys on the reservation, never withdrawals.tx_hash: the hash names the latest accepted attempt,
+// which may not be the one that landed; the coins are spent exactly once.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -49,7 +41,6 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err != nil {
 			return err
 		}
-		// More than one spender means something outside this lane spent part of the set.
 		if candidate.DistinctTxIDs != 1 {
 			return fmt.Errorf(
 				"%w: reservation %s coins were spent by %d different transactions",
@@ -65,14 +56,12 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 		if err != nil {
 			return err
 		}
-		// The project must be able to see the transaction its money went into.
 		if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
 			candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 			return err
 		}
-		// Link before posting: validate_project_asset_posting_reference reads the
-		// transaction through withdrawal.chain_transaction_id. tx_hash is corrected
-		// too: validate_withdrawal_confirmation_project_link requires it to match.
+		// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
+		// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_project_link requires a match.
 		linked := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
@@ -104,10 +93,7 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	})
 }
 
-// claimSettlement takes one withdrawal whose reservation is `consumed`, which
-// canonical ingestion writes as it spends the coins. An aggregate takes no row
-// lock, so two workers may pick the same reservation; the second loses in
-// settleHolds, which locks the holds FOR UPDATE and finds none active.
+// An aggregate takes no row lock: a second worker loses in settleHolds, which finds no active hold.
 func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	var candidate settlementCandidate
 	result := tx.Raw(`
@@ -161,8 +147,7 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	return candidate, nil
 }
 
-// intentFeeFor is the fee of the intent that landed, looked up by txid: after a
-// fee bump it may be an earlier, cheaper attempt. No match is an unrecognised spend.
+// By txid: after a fee bump the landed intent may be an earlier, cheaper one.
 func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
 	var row struct {
 		FeeSat int64 `gorm:"column:fee_sat"`
@@ -181,8 +166,7 @@ func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
 	return row.FeeSat, nil
 }
 
-// settleHolds converts every active ledger hold into a posting: principal at
-// the held amount, network fee at what was actually paid.
+// Principal posts at the held amount, the network fee at what was actually paid.
 func settleHolds(
 	tx *gorm.DB,
 	candidate settlementCandidate,
@@ -218,7 +202,6 @@ func settleHolds(
 		role := models.ProjectAssetPostingRolePrincipal
 		if hold.Purpose == "network_fee" {
 			role = models.ProjectAssetPostingRoleNetworkFee
-			// The fee that was actually paid, in the asset's own scale.
 			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals))
 			if err != nil {
 				return fmt.Errorf("scale the settled Bitcoin fee: %w", err)

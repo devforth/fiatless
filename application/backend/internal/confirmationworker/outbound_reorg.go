@@ -19,9 +19,7 @@ import (
 const (
 	outboundCanonicalReorgReason        = "canonical_chain_reorg"
 	outboundCanonicalReorgAccountReason = "outbound_canonical_reorg"
-	// outboundEVMProtocol is the one signed_transaction_intents.protocol value
-	// that owns an EVM nonce allocation; nothing else here branches on a family.
-	outboundEVMProtocol = "evm"
+	outboundEVMProtocol                 = "evm"
 )
 
 type outboundCanonicalReorgCandidate struct {
@@ -33,12 +31,9 @@ type outboundCanonicalReorgCandidate struct {
 	TxHash                    string                  `gorm:"column:tx_hash"`
 	SignedTransactionIntentID uuid.UUID               `gorm:"column:signed_transaction_intent_id"`
 	Protocol                  string                  `gorm:"column:protocol"`
-	// EVMNonceAllocationID is uuid.Nil off EIP-155, where the column is NULL;
-	// the database's insert guard is the referee for the pairing.
+	// uuid.Nil for non-EVM intents, where the column is NULL.
 	EVMNonceAllocationID uuid.UUID `gorm:"column:evm_nonce_allocation_id"`
-	// SigningGeneration is the matched intent's attempt number, the only key
-	// that says which holds paid for THIS signed transaction: a re-signed
-	// withdrawal keeps every earlier generation's rows forever.
+	// The only key to which holds paid for this signed tx: earlier generations' rows persist.
 	SigningGeneration        int64                        `gorm:"column:signing_generation"`
 	FormerTransactionState   models.ChainTransactionState `gorm:"column:former_transaction_state"`
 	FormerInclusionBlockID   uuid.UUID                    `gorm:"column:former_inclusion_block_id"`
@@ -54,10 +49,7 @@ type outboundCanonicalReorgReservation struct {
 	Status                models.WithdrawalReservationStatus  `gorm:"column:status"`
 }
 
-// projectOutboundCanonicalReorg creates the fail-closed overlay while the live
-// scanner still owns its reorg transaction. Terminal withdrawal, reservation,
-// nonce and posting rows remain immutable; only accounts and append-only
-// reversal evidence change.
+// Runs inside the scanner's reorg transaction. Terminal rows stay immutable; only accounts and reversal evidence change.
 func (p *Processor) projectOutboundCanonicalReorg(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -111,10 +103,7 @@ func (p *Processor) projectOutboundCanonicalReorg(
 		ReasonCode:               outboundCanonicalReorgReason, AuditEventID: &auditID,
 		DetectedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
-	// The nonce column is left out of the INSERT entirely off EIP-155 rather than
-	// written as the zero UUID: it carries a foreign key, and a zero would be
-	// refused as a reference to an allocation that does not exist. Omitting it
-	// takes the column's NULL default, which is what the pairing rule wants.
+	// Omit the nonce column off EVM: a zero UUID would fail its foreign key; omitted, it defaults to NULL.
 	omitted := []string{clause.Associations}
 	if candidate.EVMNonceAllocationID == uuid.Nil {
 		omitted = append(omitted, "EVMNonceAllocationID")
@@ -207,15 +196,11 @@ func loadOutboundCanonicalReorgCandidate(
 	return candidate, true, nil
 }
 
-// validOutboundReorgNonceEvidence enforces the nonce pairing per family: off
-// EIP-155 the column is NULL, which scans to the zero UUID and is not missing
-// evidence.
 func validOutboundReorgNonceEvidence(candidate outboundCanonicalReorgCandidate) bool {
 	if candidate.Protocol == outboundEVMProtocol {
 		return candidate.EVMNonceAllocationID != uuid.Nil
 	}
-	// A nonce off EIP-155 is not merely unused, it is evidence of another
-	// withdrawal's allocation having been picked up by the join.
+	// A nonce on a non-EVM intent means the join picked up another withdrawal's allocation.
 	return strings.TrimSpace(candidate.Protocol) != "" &&
 		candidate.EVMNonceAllocationID == uuid.Nil
 }
@@ -305,9 +290,7 @@ func loadOutboundCanonicalReorgReservations(
 		}
 		seen[row.Purpose] = true
 	}
-	// Rent is optional because it is spent only when the payment had to open the
-	// destination's token account; the other two are what a transfer always
-	// costs, so their absence means this generation's holds are not all here.
+	// Rent is optional (only when the destination token account was opened); principal and fee are not.
 	if !seen[models.WithdrawalReservationPurposePrincipal] ||
 		!seen[models.WithdrawalReservationPurposeNetworkFee] {
 		return nil, errors.New("outbound canonical reorg reservation purposes are incomplete")
@@ -422,9 +405,6 @@ func reverseOutboundCanonicalSettlementTips(
 	return nil
 }
 
-// validOutboundCanonicalSettlementRootShape states what a settled withdrawal
-// may have debited, by role rather than by a count: an SPL payment that had
-// to open the destination's token account debits a third root for the rent.
 func validOutboundCanonicalSettlementRootShape(
 	status models.WithdrawalStatus,
 	roots []models.ProjectAssetPosting,
@@ -442,8 +422,7 @@ func validOutboundCanonicalSettlementRootShape(
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
 	case models.WithdrawalStatusConfirmed:
-		// Rent is optional; the other two are not. The count then excludes any
-		// other role, because the roles above are already known to be distinct.
+		// Rent is optional; with distinct roles, the count then excludes any other role.
 		wanted := 2
 		if seen[models.ProjectAssetPostingRoleRent] {
 			wanted = 3
@@ -453,8 +432,7 @@ func validOutboundCanonicalSettlementRootShape(
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
 	case models.WithdrawalStatusFailed:
-		// A failed transaction paid its fee and nothing else: the principal was
-		// released, and an account creation in the same transaction failed too.
+		// A failed tx paid only its fee: the principal was released and any account creation failed too.
 		if len(roots) != 1 || !seen[models.ProjectAssetPostingRoleNetworkFee] {
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
@@ -481,11 +459,6 @@ func lockPostingChainLeaf(tx *gorm.DB, root models.ProjectAssetPosting) (models.
 	return models.ProjectAssetPosting{}, errors.New("outbound settlement reversal chain exceeds safety depth")
 }
 
-// withdrawalPrincipalAmounts names what a withdrawal moves, in the same shape
-// the deposit-side `transaction.confirmed` payload and the lifecycle events use.
-// A reorg outcome is a terminal restatement — `reconfirmed` and `refailed` are
-// the final word on whether the customer was paid — so it has to carry the
-// number rather than send the merchant back to the API for it.
 func withdrawalPrincipalAmounts(
 	tx *gorm.DB, withdrawalID, chainAssetID uuid.UUID,
 ) ([]map[string]string, error) {

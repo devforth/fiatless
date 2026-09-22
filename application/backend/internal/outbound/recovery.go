@@ -11,12 +11,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// AttemptsExhaustedCode is the failure code the lifecycle trigger announces as
-// withdrawal.attempts_exhausted rather than withdrawal.failed.
+// The lifecycle trigger announces this code as withdrawal.attempts_exhausted, not withdrawal.failed.
 const AttemptsExhaustedCode = "attempts_exhausted"
 
-// ReleaseHolds releases every active hold of one withdrawal under one reason.
-// Safe only on the caller's proof that nothing the withdrawal signed can pay anyone.
+// Safe only on proof that nothing the withdrawal signed can pay anyone.
 func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string) error {
 	released := tx.Exec(`
 		UPDATE withdrawal_reservations
@@ -30,11 +28,7 @@ func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string) err
 	return nil
 }
 
-// FailExhausted closes a withdrawal with no attempts left and provably nothing
-// on chain. The generic reaper refuses every withdrawal with a signed intent,
-// so the lane with the proof must close it or its holds stay active forever.
-// tx_hash and broadcast_at are cleared: the proof says that transaction never
-// landed.
+// Only with proof nothing landed: the generic reaper skips signed withdrawals, so the lane with the proof closes it.
 func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner string) error {
 	if err := ReleaseHolds(tx, withdrawalID, owner, AttemptsExhaustedCode); err != nil {
 		return err
@@ -60,11 +54,7 @@ func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner strin
 	return nil
 }
 
-// RequeueSigning returns a `signing` or `broadcast` withdrawal to the queue on
-// the chain's proof that nothing it signed can pay anyone, recording the
-// reason. The holds are the caller's: which of them the proof covers is
-// chain-specific. For a `broadcast` row the lifecycle trigger demands the
-// family's own absence proof, so a wrong caller is refused at the schema.
+// Needs the chain's proof that nothing it signed can pay anyone; the caller releases the holds.
 // ck_withdrawals_prebroadcast refuses a queued row that still carries a hash.
 func RequeueSigning(
 	tx *gorm.DB, withdrawalID uuid.UUID, fence int64, retryDelay time.Duration, reason string,
@@ -88,25 +78,17 @@ func RequeueSigning(
 	return nil
 }
 
-// Loops is what one lane schedules. Recover may be nil: Bitcoin requeues
-// inside its broadcast and checks crash-after-send at the top of sign-and-send.
+// Recover may be nil: Bitcoin recovers inside its own sign-and-send.
 type Loops struct {
-	// Chain is the name in the task names: "canonical-<chain>-withdrawal-…".
 	Chain string
-	// BroadcastTimeout must outlive the lease acquisition plus the send, or a
-	// slow node looks like a hung task.
+	// Must outlive lease acquisition plus the send, or a slow node looks like a hung task.
 	BroadcastTimeout time.Duration
-	// PollInterval paces recovery and settlement; sign-and-send runs at a
-	// third of it (tasks.Pace) because a claimed withdrawal holds a signed
-	// transaction against a window.
-	PollInterval time.Duration
-	ProcessNext  func(context.Context) error
-	Recover      func(context.Context) error
-	Settle       func(context.Context) error
+	PollInterval     time.Duration
+	ProcessNext      func(context.Context) error
+	Recover          func(context.Context) error
+	Settle           func(context.Context) error
 }
 
-// Tasks builds the durable loops: sign-and-send, recovery of a send whose
-// outcome was never learned, and settlement.
 func Tasks(loops Loops) []tasks.Task {
 	slow, broadcast := tasks.Pace(loops.PollInterval)
 	recovery, settlement := slow, slow
@@ -126,8 +108,6 @@ func Tasks(loops Loops) []tasks.Task {
 	})
 }
 
-// TaskNames is what a lane actually schedules, derived from its tasks so a
-// hand-maintained list cannot fall behind them.
 func TaskNames(scheduled []tasks.Task) []string {
 	names := make([]string, 0, len(scheduled))
 	for _, task := range scheduled {

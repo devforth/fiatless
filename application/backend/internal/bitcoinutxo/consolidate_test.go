@@ -10,9 +10,6 @@ import (
 	"fiatless/pkg/blockchains/bitcoin/txsize"
 )
 
-// coin is one deposit-address UTXO. It reuses selection_test.go's script helper
-// so the size arithmetic here is measured against the same script
-// classification production runs on.
 func coin(seed byte, sats int64) Candidate {
 	return Candidate{
 		ID: uuid.New(), TxID: "0x" + strings.Repeat("ab", 32),
@@ -21,9 +18,6 @@ func coin(seed byte, sats int64) Candidate {
 	}
 }
 
-// TestAConsolidationTakesItsFeeOutOfTheSweptTotal is the property that separates
-// this from Select: there is no promise to deliver a specific amount, so the fee
-// is subtracted rather than added.
 func TestAConsolidationTakesItsFeeOutOfTheSweptTotal(t *testing.T) {
 	coins := []Candidate{coin(1, 400_000), coin(2, 600_000)}
 	treasury := p2wpkhScript(9)
@@ -39,8 +33,6 @@ func TestAConsolidationTakesItsFeeOutOfTheSweptTotal(t *testing.T) {
 		t.Fatalf("a consolidation produced %d sat of change; it must have none",
 			selection.ChangeSat)
 	}
-	// The output is the total minus the fee, and the fee is the rate times the
-	// size of exactly this transaction — computed here independently.
 	scripts := [][]byte{coins[0].ScriptPubKey, coins[1].ScriptPubKey}
 	wantFee := int64(10 * txsize.TransactionVBytes(scripts, [][]byte{treasury}))
 	if selection.FeeSat != wantFee {
@@ -54,26 +46,18 @@ func TestAConsolidationTakesItsFeeOutOfTheSweptTotal(t *testing.T) {
 	}
 }
 
-// TestASweepThatCannotPayForItselfWaits. Fragmented dust becomes worth sweeping
-// when the fee rate falls or more coins arrive, so this is a wait, not a
-// failure — and it must not be confused with insufficient funds, which a
-// consolidation cannot have.
 func TestASweepThatCannotPayForItselfWaits(t *testing.T) {
 	treasury := p2wpkhScript(9)
-	// One small coin at a punishing rate: the fee exceeds what it holds.
 	if _, err := Consolidate([]Candidate{coin(1, 500)}, treasury, 500, 0); !errors.Is(
 		err, ErrNotWorthSweeping) {
 		t.Fatalf("got %v, want ErrNotWorthSweeping", err)
 	}
 }
 
-// TestASweepBelowTheDustLimitIsRefused. An output below dust is not small, it is
-// unrelayable — every node drops the transaction and the send reports success.
 func TestASweepBelowTheDustLimitIsRefused(t *testing.T) {
 	treasury := p2wpkhScript(9)
 	dust := txsize.DustLimit(treasury)
-	// Sized so the output lands just under the dust limit rather than negative,
-	// which would be caught by the earlier arm and prove nothing about this one.
+	// Just under dust, not negative: a negative output is refused by an earlier arm.
 	scripts := [][]byte{p2wpkhScript(1)}
 	fee := int64(3 * txsize.TransactionVBytes(scripts, [][]byte{treasury}))
 	selection, err := Consolidate([]Candidate{coin(1, fee+dust-1)}, treasury, 3, 0)
@@ -83,14 +67,12 @@ func TestASweepBelowTheDustLimitIsRefused(t *testing.T) {
 	if !strings.Contains(err.Error(), "dust limit") {
 		t.Fatalf("refused with %q, which is not the dust arm", err)
 	}
-	// One satoshi more and it is exactly at the limit, which is allowed. Without
-	// this the test would pass against a Consolidate that refused everything.
+	// Inclusive boundary: without it a Consolidate that refused everything would pass.
 	if _, err := Consolidate([]Candidate{coin(1, fee+dust)}, treasury, 3, 0); err != nil {
 		t.Fatalf("a sweep exactly at the dust limit was refused: %v", err)
 	}
 }
 
-// TestTheMinimumIsAPolicyFloorAboveDust.
 func TestTheMinimumIsAPolicyFloorAboveDust(t *testing.T) {
 	treasury := p2wpkhScript(9)
 	coins := []Candidate{coin(1, 400_000), coin(2, 600_000)}
@@ -150,8 +132,7 @@ func TestConsolidateRefusesUnusableInput(t *testing.T) {
 			want: ErrTooManyInputs.Error(),
 		},
 	} {
-		// None of these may be ErrNotWorthSweeping, which the lane reads as
-		// "wait": no amount of waiting fixes a missing script or a zero rate.
+		// Not ErrNotWorthSweeping: the lane waits on that, and waiting never fixes these.
 		_, err := test.run()
 		if err == nil || !strings.Contains(err.Error(), test.want) ||
 			errors.Is(err, ErrNotWorthSweeping) {
@@ -160,9 +141,6 @@ func TestConsolidateRefusesUnusableInput(t *testing.T) {
 	}
 }
 
-// TestADuplicateOutpointIsRefused. Two rows naming one coin would let the
-// arithmetic count the same satoshis twice, and the signed transaction would
-// then be short by that amount — paid to a miner.
 func TestADuplicateOutpointIsRefused(t *testing.T) {
 	treasury := p2wpkhScript(9)
 	duplicate := coin(1, 400_000)

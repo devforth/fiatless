@@ -21,8 +21,6 @@ import (
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
-// TreasurySigner signs withdrawals from the network's single bound treasury key;
-// deposit coins reach the treasury through consolidation.
 type TreasurySigner struct {
 	key       *btcec.PrivateKey
 	treasury  string
@@ -32,8 +30,6 @@ type TreasurySigner struct {
 	deposits KeyResolver
 }
 
-// KeyResolver produces the signing key for a deposit address this deployment
-// controls, keeping the wallet manager and the mnemonic out of this package.
 type KeyResolver interface {
 	KeyFor(address string) (*btcec.PrivateKey, error)
 }
@@ -58,7 +54,6 @@ func NewTreasurySigner(
 	}, nil
 }
 
-// WithDepositKeys returns a copy that can also spend deposit addresses.
 func (s *TreasurySigner) WithDepositKeys(resolver KeyResolver) (*TreasurySigner, error) {
 	if s == nil {
 		return nil, errors.New("bitcoin signer is not composed")
@@ -73,8 +68,7 @@ func (s *TreasurySigner) WithDepositKeys(resolver KeyResolver) (*TreasurySigner,
 
 func (s *TreasurySigner) TreasuryAddress() string { return s.treasury }
 
-// ScriptFor derives an address's locking script. The network check is not
-// redundant: btcd decodes some mainnet address types under signet parameters.
+// The network check is not redundant: btcd decodes some mainnet addresses under signet params.
 func (s *TreasurySigner) ScriptFor(addr string) ([]byte, error) {
 	decoded, err := btcaddress.DecodeAddress(strings.TrimSpace(addr), s.params)
 	if err != nil {
@@ -90,7 +84,6 @@ func (s *TreasurySigner) ScriptFor(addr string) ([]byte, error) {
 	return script, nil
 }
 
-// SignReserved signs a transaction spending exactly the coins it is given.
 func (s *TreasurySigner) SignReserved(plan SigningPlan) (SignedTransaction, error) {
 	if len(plan.Coins) == 0 {
 		return SignedTransaction{}, errors.New("no reserved coins to sign")
@@ -142,8 +135,7 @@ func (s *TreasurySigner) SignReserved(plan SigningPlan) (SignedTransaction, erro
 	}, nil
 }
 
-// keyFor: without a resolver only the treasury can be spent, because a deposit
-// coin still belongs to its depositor in the ledger.
+// Without a resolver only the treasury is spendable: a deposit coin still belongs to its depositor.
 func (s *TreasurySigner) keyFor(addr string) (*btcec.PrivateKey, error) {
 	if addr == s.treasury {
 		return s.key, nil
@@ -161,8 +153,7 @@ func (s *TreasurySigner) keyFor(addr string) (*btcec.PrivateKey, error) {
 	return key, nil
 }
 
-// outpointOf strips the 0x prefix only: chainhash parses the display form
-// directly, and reversing it again would name a different outpoint.
+// Strip 0x only: chainhash parses the display form, and reversing again names a different outpoint.
 func outpointOf(txID string, vout uint32) (wire.OutPoint, error) {
 	hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(txID, "0x"))
 	if err != nil {
@@ -171,7 +162,6 @@ func outpointOf(txID string, vout uint32) (wire.OutPoint, error) {
 	return wire.OutPoint{Hash: *hash, Index: vout}, nil
 }
 
-// serialize produces the exact bytes that are persisted, broadcast and resent.
 func serialize(tx *wire.MsgTx) ([]byte, error) {
 	var buffer bytes.Buffer
 	if err := tx.Serialize(&buffer); err != nil {
@@ -183,7 +173,6 @@ func serialize(tx *wire.MsgTx) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-// deserialize is the inverse of serialize, used by tests to inspect the bytes.
 func deserialize(wireBytes []byte) (*wire.MsgTx, error) {
 	tx := wire.NewMsgTx(wire.TxVersion)
 	if err := tx.Deserialize(bytes.NewReader(wireBytes)); err != nil {

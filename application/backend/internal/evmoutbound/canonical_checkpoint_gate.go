@@ -18,9 +18,7 @@ var (
 	ErrCanonicalSendAdmissionDenied   = errors.New("canonical EVM send admission is unavailable")
 )
 
-// CanonicalSendRequest identifies the exact persisted attempt and both exact
-// holds that a caller proposes to put on the network. Reconciliation must not
-// substitute newly-derived reservation evidence for these immutable values.
+// Reconciliation must not substitute newly derived reservation evidence for these immutable values.
 type CanonicalSendRequest struct {
 	BlockchainID               uuid.UUID
 	WithdrawalID               uuid.UUID
@@ -75,11 +73,7 @@ func (prepared PreparedReconciliationRebroadcast) canonicalSendRequest() Canonic
 	}
 }
 
-// WithCanonicalSendAuthorization holds a shared lock on a caught-up canonical
-// checkpoint and revalidates the exact signed attempt against current runtime,
-// allowlist, signer, account, hold, and ledger state. Account locks serialize
-// this final aggregate read with reorg reversals and every new posting/hold.
-// The callback is invoked only after every database-owned condition succeeds.
+// Account locks serialize this final read with reorg reversals and new postings; send only from the callback.
 func (s *Store) WithCanonicalSendAuthorization(
 	ctx context.Context,
 	request CanonicalSendRequest,
@@ -104,9 +98,7 @@ func (s *Store) WithCanonicalSendAuthorization(
 		if err := lockCanonicalSendAccounts(tx, admission); err != nil {
 			return err
 		}
-		// PostgreSQL READ COMMITTED takes a fresh snapshot per statement. Keep
-		// this aggregate in the statement after account locking so a reversal
-		// that was already in flight is visible after its lock wait completes.
+		// READ COMMITTED snapshots per statement: keep this after the account locks so an in-flight reversal is seen.
 		if err := requireCanonicalSendSolvency(tx, admission); err != nil {
 			return err
 		}

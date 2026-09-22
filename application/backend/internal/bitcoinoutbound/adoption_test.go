@@ -10,18 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted is audit finding P0.6.
-//
-// The reachable sequence: the node's reply to the first send is lost, so the
-// lane records an unknown outcome and requeues — correctly, because a retry
-// spends the same outpoints and the chain admits at most one of them. Then the
-// FIRST transaction confirms. Canonical ingestion marks its coins spent and
-// consumes the reservation, and from that moment there was no forward path at
-// all: settlement claimed `broadcast` and `confirming`, and a retry could not
-// re-sign because migration 42 refuses a second intent over different coins.
-//
-// The recipient had been paid, the project's holds were still live against that
-// payment, and the withdrawal said queued. Forever.
 func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -43,12 +31,9 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("withdrawal is %s after an unknown send, want queued", got)
 	}
 
-	// The transaction that was actually sent confirms.
 	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
 
-	// There is no other way out, and this is the whole finding. A fresh signing
-	// finds no active reservation and migration 42 refuses coins that are not the
-	// ones already signed over.
+	// A fresh signing must fail: no active reservation, and the schema refuses other coins.
 	stranded := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
 		context.Background(), stranded.Lease, f.signer, f.request()); err == nil {
@@ -59,8 +44,7 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("release the failed retry claim: %v", err)
 	}
 
-	// Through the worker: an adoption nothing calls looks exactly like a lane
-	// with nothing to adopt.
+	// Through the worker: an adoption nothing calls would look like a lane with nothing to adopt.
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {
 		t.Fatalf("adopt the landed transaction: %v", err)
@@ -74,8 +58,6 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("withdrawal carries %s, want the transaction that landed %s", got, sent.TxID)
 	}
 
-	// And it settles, which is the point: the money moved, so the ledger has to
-	// say so and the holds have to become postings.
 	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle the adopted withdrawal: %v", err)
 	}
@@ -95,7 +77,6 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("%s holds are still live after settlement", got)
 	}
 
-	// Exactly ONE payment left the treasury. Adoption must never be a second one.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {
@@ -108,14 +89,6 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 	}
 }
 
-// TestAConflictedRetryStillAdoptsTheOriginal is the same finding with the shape
-// it actually takes in production: the second attempt is not lost, it is REFUSED
-// by the node because the node still holds the first one. The withdrawal's
-// recorded hash is then the transaction that can never confirm.
-//
-// Adoption must follow the transaction that landed rather than the hash the row
-// happens to remember, which is why it considers every intent of the withdrawal
-// and not the newest.
 func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -133,7 +106,6 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 		t.Fatalf("first broadcast: %v", err)
 	}
 
-	// A fee bump over the same coins, refused as a mempool conflict.
 	second := f.claim(t)
 	bumped := f.request()
 	bumped.FeeRateSatPerVByte = 40
@@ -152,7 +124,6 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 		t.Fatalf("second broadcast: %v", err)
 	}
 
-	// The ORIGINAL confirms.
 	f.observeSpend(t, original.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
 
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
@@ -167,8 +138,6 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	// The fee posted must be the ORIGINAL's, not the bump's: no miner took the
-	// higher figure.
 	posted := f.scalar(t, `
 		SELECT amount::text FROM project_asset_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'`, f.withdrawalID)
@@ -181,8 +150,6 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 	}
 }
 
-// TestAdoptionLeavesALiveSigningAlone. A worker inside Broadcast right now owns
-// that transition; stealing it would race two writers onto one row.
 func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -197,8 +164,6 @@ func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// The transaction is already visible on chain, but its worker still holds a
-	// live lease.
 	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
 
 	if _, err := f.store.AdoptLandedTransaction(
@@ -211,9 +176,6 @@ func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 	}
 }
 
-// TestAdoptionRefusesATransactionThisWithdrawalDidNotSign. The evidence has to
-// be the exact hash, or an adoption would attach a withdrawal to a transfer it
-// never made.
 func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -228,8 +190,6 @@ func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 		t.Fatalf("requeue: %v", err)
 	}
 
-	// Some other transaction lands, spending the same coins. It is NOT this
-	// withdrawal's, so nothing here can say the payee was the destination.
 	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
 
 	if _, err := f.store.AdoptLandedTransaction(
@@ -242,14 +202,7 @@ func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 	}
 }
 
-// awaitLapsedSigningLease waits for a signing lease to expire on its own.
-//
-// It cannot be backdated: migration 8 fences a running withdrawal's lease so
-// nobody — including a repair — can shorten one out from under the worker that
-// holds it. That fence is the reason the state is safe, so a fixture that
-// worked around it would be testing a database this deployment does not have.
-// The wait therefore asks the DATABASE whether the lease has lapsed, never the
-// test's own clock, which the comparison does not use.
+// Leases cannot be backdated (the schema fences them), so wait on the database clock.
 func (f *outboundFixture) awaitLapsedSigningLease(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -266,27 +219,11 @@ func (f *outboundFixture) awaitLapsedSigningLease(t *testing.T) {
 	}
 }
 
-// TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce is R3's
-// positive expiry case, and the counterpart to TestAdoptionLeavesALiveSigningAlone.
-//
-// The worker signed, and then died — before broadcasting, or after broadcasting
-// but before it could record the outcome. Either way the row says `signing`
-// with a lease nobody holds, and the exact transaction it signed is on chain
-// spending the coins that withdrawal reserved. Bitcoin makes this permanent
-// rather than transient: a signed transaction never expires, so the coins can
-// never be re-signed over, and migration 42 refuses a second intent across
-// different coins. Without adoption the recipient is paid, the project's holds
-// stay live against that payment, and the withdrawal stays `signing` forever.
-//
-// The refusal that protects a LIVE lease is what makes this the interesting
-// case: the two differ only by whose lease it is, so a guard written slightly
-// too wide strands every payment a crashed worker signed.
 func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 
-	// A short lease, because it has to lapse for real: long enough to sign under,
-	// short enough that the test is not waiting on it.
+	// Short enough to lapse for real, long enough to sign under.
 	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
 		[]uuid.UUID{f.blockchainID}, time.Second)
 	if err != nil {
@@ -297,17 +234,10 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// The worker is gone. Its lease lapses, and the transaction it signed lands
-	// and spends the reserved coin.
 	f.awaitLapsedSigningLease(t)
 	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
 
-	// The STORE call, not the worker loop: the worker also reclaims an expired
-	// lease back to `queued`, and a withdrawal adopted after that reclaim proves
-	// only the queued branch. Adoption's own expired-`signing` predicate is what
-	// stands between a crashed worker's payment and a row stuck forever, and the
-	// only way to see it is to ask adoption directly — the same call the
-	// live-lease refusal above makes.
+	// The store call, not the worker: the worker would requeue the expired lease first and test only the queued branch.
 	adopted, err := f.store.AdoptLandedTransaction(
 		context.Background(), []uuid.UUID{f.blockchainID})
 	if err != nil {
@@ -350,8 +280,6 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 		t.Fatalf("consumed holds = %s, want the principal and fee this payment spent", got)
 	}
 
-	// Settling twice must not pay twice. SettleNext is a worker loop, so it runs
-	// again as a matter of course.
 	if err := f.store.SettleNext(context.Background(), "settler-expired"); err != nil &&
 		!errors.Is(err, ErrNothingToSettle) {
 		t.Fatalf("second settlement pass: %v", err)
@@ -363,7 +291,6 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 		t.Fatalf("settlement postings after a second pass = %s, want the same 2", got)
 	}
 
-	// Exactly one payment left the treasury, over exactly one coin.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {

@@ -9,8 +9,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// NetworkPolicyDigest identifies the complete, validated pricing policy used
-// to produce durable EVM fee evidence.
 func NetworkPolicyDigest(policy NetworkPolicy, feePolicy models.WithdrawalFeePolicy) (string, error) {
 	if err := policy.Validate(); err != nil {
 		return "", err

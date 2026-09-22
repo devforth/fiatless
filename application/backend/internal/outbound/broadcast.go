@@ -9,28 +9,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// BroadcastPolicy is what a send that was not cleanly accepted does to the
-// withdrawal; it is the chain's single-send property, not a preference.
+// BroadcastPolicy follows from the chain's single-send property; it is not a preference.
 type BroadcastPolicy int
 
 const (
-	// HoldInSigning leaves a rejected or unanswered send in `signing`: with no
-	// nonce a retry is a second includable transaction, so only the chain's
-	// own proof that the first cannot land may free the row (Solana, Tron).
+	// No nonce: a retry is a second includable tx, so only the chain's absence proof frees the row (Solana, Tron).
 	HoldInSigning BroadcastPolicy = iota
-	// RequeueRejectedParkAmbiguous requeues a rejected send, whose sequence
-	// was not consumed, and parks an unanswered one in `broadcast` for
-	// settlement or recovery to resolve (XRPL).
+	// A rejected send consumed no sequence, so it requeues; an unanswered one parks in `broadcast` (XRPL).
 	RequeueRejectedParkAmbiguous
-	// RequeueUnlessAccepted requeues every send not cleanly accepted: the
-	// retry spends the same outpoints, so the chain admits at most one (Bitcoin).
+	// The retry spends the same outpoints, so the chain admits at most one (Bitcoin).
 	RequeueUnlessAccepted
 )
 
-// Broadcast sends the exact persisted bytes and records what the node said
-// against the started attempt. The send happens outside the transaction so a
-// hanging node does not hold row locks. A transport failure is ambiguous;
-// only the node's own refusal is a rejection.
+// Sends outside the transaction so a hanging node holds no row locks.
+// A transport failure is ambiguous; only the node's own refusal is a rejection.
 func (s *Store) Broadcast(
 	ctx context.Context, prepared Prepared, policy BroadcastPolicy, retryDelay time.Duration,
 	send func(context.Context, []byte) (SendOutcome, string, error),
@@ -77,7 +69,7 @@ func (s *Store) Broadcast(
 		case policy == HoldInSigning:
 			return nil
 		case policy == RequeueRejectedParkAmbiguous && outcome == SendAmbiguous:
-			// The withdrawal's state must say a signed transaction may still be included.
+			// An unanswered send may still land, so the row must say `broadcast`.
 			return s.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
 		default:
 			return s.requeue(tx, prepared, retryDelay)
@@ -89,10 +81,7 @@ func (s *Store) Broadcast(
 	return outcome, nil
 }
 
-// MarkBroadcast moves the withdrawal out of signing so no second signing can
-// be claimed for it, carrying the hash settlement will look for. It is the
-// accepted send's write, and the same write a family performs when it adopts a
-// signed transaction found on chain after its send outcome was never learned.
+// MarkBroadcast leaves `signing`, so no second signing can be claimed.
 func (s *Store) MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, txHash string) error {
 	moved := tx.Exec(`
 		UPDATE withdrawals

@@ -35,10 +35,6 @@ const (
 	recoveryInvalidCaseContext        = `{"exact_signed_intent":false,"recovery":"expired_prepared_attempt"}`
 )
 
-// RecoverExpiredPreparedAttemptForNetworks converts one crash-after-prepare
-// boundary on the exact runtime EVM networks owned by the caller into durable
-// reconciliation work. It never performs a network request. An empty
-// allowlist is invalid.
 func (s *Store) RecoverExpiredPreparedAttemptForNetworks(
 	ctx context.Context,
 	recoveredBy string,
@@ -74,8 +70,7 @@ func (s *Store) recoverExpiredPreparedAttempt(
 			return err
 		}
 		if !recoveryStructuralEvidenceValid(candidate, allocation, reservations) {
-			// Missing or contradictory structural rows cannot safely identify the
-			// allocation and holds that operator attention would need to fence.
+			// Contradictory rows cannot identify the allocation and holds operator attention would fence.
 			return ErrInvalidPreparedRecoveryEvidence
 		}
 

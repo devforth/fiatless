@@ -12,24 +12,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// unloadableClaimCode is what a parked claim records as its safe error code.
 const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 
-// ExecutionSource is the FROM…FOR SHARE half of the statement each lane runs to
-// re-read its claimed withdrawal. Only the SELECT list and the asset-standard
-// predicate differ by chain, so everything that decides whether the withdrawal
-// may be signed at all is this one text: the chain is active, the asset's state
-// is active and withdraw-enabled at the withdrawal's own allowlist revision, a
-// native asset with decimals exists, a signer binding is activated, and the row
-// still carries this claim's status, owner and fencing token. The FOR SHARE
-// holds those five rows against a concurrent admission change for the rest of
-// the transaction — read-shared, never FOR UPDATE: the settling and reorg paths
-// take the withdrawal FOR UPDATE, and taking it here too would serialise them
-// behind signing.
-//
-// assetPredicate is ANDed into the chain_assets join as written, so it is a
-// package-level SQL fragment in the calling lane, never caller input. The five
-// placeholders bind ExecutionArgs, in order.
+// FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
+// assetPredicate is spliced in as SQL: package-level constants only, never input.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -60,28 +46,19 @@ func ExecutionSource(assetPredicate string) string {
 	`
 }
 
-// ExecutionArgs binds ExecutionSource's placeholders, in order.
 func ExecutionArgs(lease Lease) []any {
 	return []any{lease.WithdrawalID, lease.BlockchainID,
 		lease.Owner, lease.FencingToken}
 }
 
-// ClaimOptions are the places the lanes' claims differ.
 type ClaimOptions struct {
-	// Before runs first in the claim transaction (Bitcoin returns lapsed
-	// signings to the queue here so the claim can see them).
 	Before func(tx *gorm.DB) error
-	// CandidateFilter is an extra predicate ANDed into the candidate subquery
-	// as written (Bitcoin skips operator-fenced withdrawals).
+	// Raw SQL ANDed into the candidate subquery; never input.
 	CandidateFilter string
-	// ParkUnloadable commits a claim whose load failed back to the queue
-	// instead of rolling back, which would undo the attempt count and reclaim
-	// a poison row every cycle (Solana).
+	// Commit, not roll back: a rollback undoes the attempt count and re-claims the poison row every cycle.
 	ParkUnloadable bool
 }
 
-// Claim takes the next ready withdrawal under a fenced lease and hands it to
-// load in the same transaction.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 	options ClaimOptions, load func(tx *gorm.DB, lease Lease) error,
@@ -201,8 +178,6 @@ func (s *Store) Claim(
 	return lease, nil
 }
 
-// parkUnloadableClaim returns a counted claim to the queue behind the lease's
-// own duration: one attempt's worth of time before it comes back.
 func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time.Duration) error {
 	result := tx.Exec(`
 		UPDATE withdrawals
@@ -221,9 +196,7 @@ func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time
 	return nil
 }
 
-// ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
-// produced no signed transaction, recording a safe code. Claim matches only
-// `queued`, so without it every signing failure would strand the row.
+// Claim matches only `queued`, so a cycle that signed nothing must release or the row strands.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -238,12 +211,8 @@ func (s *Store) ReleaseClaim(
 	})
 }
 
-// ReleaseUnsignedClaim is ReleaseClaim for a chain with no nonce. It refuses
-// while this claim's fence has a signed intent: the intent, holds and started
-// attempt committed together, so a transaction may be includable and the
-// chain's proof of absence owns the row. Scoped to the fence, not the
-// withdrawal: an earlier episode's intent is already resolved, and counting it
-// would strand every retry whose node read failed.
+// Refuses while this fence has a signed intent: that tx may be includable, so the absence proof owns the row.
+// Scoped to the fence, not the withdrawal: an earlier episode's intent is already resolved.
 func (s *Store) ReleaseUnsignedClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -268,16 +237,7 @@ func (s *Store) ReleaseUnsignedClaim(
 	})
 }
 
-// FailUnsignedClaim closes a claimed withdrawal that can never be delivered as
-// claimed -- the project cannot cover it -- instead of returning it to the
-// queue to spend its remaining attempts on the same answer. Like
-// ReleaseUnsignedClaim it refuses while this claim's fence has a signed intent,
-// because that row belongs to the chain's proof of absence. No hold is
-// released here: the holds, the intent and the attempt commit together, so the
-// reservation that refused took every hold of this episode down with it, and an
-// earlier episode's holds are behind an intent this function refuses on. Only
-// `signing` under this fence is closed, so a lease that was lost cannot fail
-// somebody else's episode.
+// Refuses while this fence has a signed intent. Releases no hold: holds, intent and attempt commit together.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
 	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil {
 		return ErrInvalidStore

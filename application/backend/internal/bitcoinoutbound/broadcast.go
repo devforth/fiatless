@@ -17,10 +17,7 @@ import (
 
 var ErrStateConflict = outbound.ErrStateConflict
 
-// Broadcast sends the exact signed bytes and records what the node said. A
-// rejected or unknown outcome requeues: the retry spends the same reserved
-// outpoints (reject_release_of_signed_bitcoin_reservation), so at most one
-// transaction can confirm and no expiry sweep is needed.
+// Rejected or unknown requeues: the retry spends the same outpoints, so at most one tx can confirm.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -38,21 +35,14 @@ func (s *Store) Broadcast(
 				outcome = SendAmbiguous
 			}
 			if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
-				// A node that answers "already in the UTXO set" acknowledges without
-				// echoing a txid, and ck_outbound_broadcast_attempt_result requires one
-				// for an accepted attempt. The txid is the identity of the bytes sent.
+				// "Already in the UTXO set" echoes no txid, and ck_outbound_broadcast_attempt_result requires one.
 				providerReference = prepared.TxID
 			}
 			return outcome, providerReference, sendErr
 		})
 }
 
-// RecoverStrandedSend re-sends a send whose worker died before recording its
-// outcome: `signing` with a lapsed lease, a `started` attempt, durable bytes
-// possibly on the network, and no ordinary path back (a new attempt could not
-// carry the old intent's fencing token). Re-sending the same bytes is safe: a
-// node reports "in mempool" and "already mined" as acceptance. The attempt row
-// fences the outcome. ErrNoWork when nothing is stranded.
+// Re-sending the same bytes is safe: a node reports "in mempool" and "already mined" as acceptance.
 func (s *Store) RecoverStrandedSend(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -102,8 +92,7 @@ func (s *Store) RecoverStrandedSend(
 	if result.RowsAffected == 0 {
 		return "", ErrNoWork
 	}
-	// The one path that reads the bytes back out of the database, so the digest
-	// is checked here.
+	// The only path that reads the bytes back, so the digest is checked here.
 	if digest := sha256.Sum256(stranded.Wire); !bytes.Equal(digest[:], stranded.Digest) {
 		return "", fmt.Errorf(
 			"%w: stored Bitcoin transaction %s does not match its recorded digest",
@@ -117,21 +106,15 @@ func (s *Store) RecoverStrandedSend(
 	}, retryDelay, send)
 }
 
-// ErrNothingLanded is the ordinary idle outcome of the adoption lane.
 var ErrNothingLanded = errors.New("no Bitcoin withdrawal has a landed transaction to adopt")
 
-// AdoptedTransaction is one signed Bitcoin transaction found on chain.
 type AdoptedTransaction struct {
 	WithdrawalID uuid.UUID
 	TxID         string
 }
 
-// AdoptLandedTransaction moves a withdrawal onto the settlement path when the
-// chain shows one of its own transactions. A requeued send whose original then
-// confirms has no other route: settlement claims `broadcast` and `confirming`
-// only, and a retry finds no active reservation. Any of the withdrawal's
-// intents may have landed (all spend the same outpoints). A live signing
-// episode is left alone: its worker may be inside Broadcast.
+// The only route for a requeued send whose original confirmed: settlement claims `broadcast`/`confirming` only.
+// A live signing episode is left alone: its worker may be inside Broadcast.
 func (s *Store) AdoptLandedTransaction(
 	ctx context.Context, networkIDs []uuid.UUID,
 ) (AdoptedTransaction, error) {
@@ -179,8 +162,7 @@ func (s *Store) AdoptLandedTransaction(
 			return ErrNothingLanded
 		}
 
-		// The same write an accepted send performs; ck_withdrawals_queue and
-		// ck_withdrawals_lease require next_attempt_at and the lease cleared.
+		// ck_withdrawals_queue and ck_withdrawals_lease require next_attempt_at and the lease cleared.
 		moved := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
@@ -216,8 +198,7 @@ func (s *Store) AdoptLandedTransaction(
 	return adopted, nil
 }
 
-// safeErrorCode is a code, not a message: last_safe_error_code is surfaced, and
-// a raw Go error string can carry an address, an amount, or a node's reply.
+// A code, never a message: last_safe_error_code is surfaced, and raw errors can carry addresses or amounts.
 type safeErrorCode string
 
 const (
@@ -226,9 +207,7 @@ const (
 	CodeInsufficientFunds      safeErrorCode = "insufficient_funds"
 )
 
-// ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction; Claim matches `queued` only, so an ordinary
-// failure would otherwise strand the row in `signing`. Nothing durable is undone.
+// Claim matches only `queued`, so a signing that produced nothing must release or the row strands.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code safeErrorCode,
 ) error {

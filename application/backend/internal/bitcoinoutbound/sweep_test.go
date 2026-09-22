@@ -16,10 +16,6 @@ import (
 	"fiatless/internal/bitcoinutxo"
 )
 
-// fundDeposit adds one spendable coin on a DEPOSIT address rather than the
-// treasury. That distinction is the whole point of this lane: a withdrawal can
-// only spend the treasury, so a coin here is money the project cannot pay out
-// until a consolidation moves it.
 func (f *outboundFixture) fundDeposit(
 	t *testing.T, keySeed byte, txid string, vout int, sats int64,
 ) (uuid.UUID, string) {
@@ -42,8 +38,6 @@ func (f *outboundFixture) fundDeposit(
 	return id, address
 }
 
-// testKeyResolver hands back the deposit keys the fixture derived, which is what
-// the wallet manager does in production: look the address up and re-derive.
 type testKeyResolver struct{ keys map[string]*btcec.PrivateKey }
 
 func (r *testKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
@@ -54,8 +48,6 @@ func (r *testKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
 	return key, nil
 }
 
-// sweepSigner is the treasury signer plus the deposit keys, which is the only
-// difference between a signer that can withdraw and one that can consolidate.
 func (f *outboundFixture) sweepSigner(t *testing.T) *TreasurySigner {
 	t.Helper()
 	signer, err := f.signer.WithDepositKeys(&testKeyResolver{keys: f.depositKeys})
@@ -65,7 +57,6 @@ func (f *outboundFixture) sweepSigner(t *testing.T) *TreasurySigner {
 	return signer
 }
 
-// sweepWorker is a worker whose signer can spend deposit addresses.
 func (f *outboundFixture) sweepWorker(t *testing.T, node Node, fees FeeSource) *Worker {
 	t.Helper()
 	worker, err := NewWorker(f.store, node, fees, f.sweepSigner(t), WorkerConfig{
@@ -79,10 +70,6 @@ func (f *outboundFixture) sweepWorker(t *testing.T, node Node, fees FeeSource) *
 	return worker
 }
 
-// registerDepositWallet makes an address a deposit wallet, which is how the
-// lane learns the coin is one of ours. Without it the run cannot open at
-// all — deliberately, because a coin whose owner is unknown must not be swept
-// into the treasury.
 func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 	t.Helper()
 	if f.walletMetaID == uuid.Nil {
@@ -119,9 +106,6 @@ func (f *outboundFixture) sweepSettings() SweepSettings {
 	return SweepSettings{Enabled: true, MinimumSweepSat: 10_000}
 }
 
-// TestAConsolidationGathersDepositCoinsIntoTheTreasury is the lane end to end:
-// open a run, reserve every deposit coin, sign one transaction over exactly
-// them, and send it.
 func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -152,7 +136,6 @@ func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 		t.Fatalf("run status = %q, want broadcast", got)
 	}
 
-	// Exactly the two deposit coins are held, and the treasury's is untouched.
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_utxos
 		 WHERE blockchain_id = ? AND status = 'reserved'
@@ -165,7 +148,6 @@ func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 		t.Fatalf("the treasury coin is %q; a consolidation must not spend it", got)
 	}
 
-	// The intent balances: everything in, minus the fee, out to the treasury.
 	var intent struct {
 		InputTotal  int64 `gorm:"column:input_total_sat"`
 		TreasurySat int64 `gorm:"column:treasury_sat"`
@@ -190,13 +172,6 @@ func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 	}
 }
 
-// TestASweepLinksItsTreasuryBeforeConfirmation is the ledger-correctness test,
-// and the most important one here.
-//
-// The confirmation worker materialises a transaction's effects once and admits
-// the treasury's credit only if a link already names its address. Without the
-// link the project is debited for every deposit coin and credited nothing — the
-// swept principal vanishes from the ledger with no error anywhere.
 func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -212,7 +187,6 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 		t.Fatalf("run the sweep: %v", err)
 	}
 
-	// Nothing to link yet: the chain has not seen the transaction.
 	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("link with nothing on chain: %v", err)
 	}
@@ -221,8 +195,6 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 		t.Fatalf("%s links written before the transaction was seen", got)
 	}
 
-	// The scanner detects it — DETECTED, not confirmed, which is the state the
-	// link has to be written in.
 	sweepTxID := fixture.scalar(t, `
 		SELECT txid FROM bitcoin_sweep_intents WHERE blockchain_id = ?`, fixture.blockchainID)
 	fixture.observeDetected(t, sweepTxID)
@@ -231,7 +203,6 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 		t.Fatalf("link the detected sweep: %v", err)
 	}
 
-	// One treasury row, and one row per swept address.
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_sweep_transaction_links WHERE is_treasury`); got != "1" {
 		t.Fatalf("%s treasury links, want exactly 1", got)
@@ -250,15 +221,12 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 		}
 	}
 
-	// And the transaction is visible as a sweep at all, which the ownership
-	// query requires before it will read any link.
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM project_chain_transaction_roles
 		 WHERE blockchain_id = ? AND role = 'sweep'`, fixture.blockchainID); got != "1" {
 		t.Fatalf("%s sweep visibility roles, want 1", got)
 	}
 
-	// Idempotent: a second pass must not double the rows.
 	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("link a second time: %v", err)
 	}
@@ -268,7 +236,6 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 	}
 }
 
-// observeDetected records the sweep transaction on chain in the DETECTED state.
 func (f *outboundFixture) observeDetected(t *testing.T, txHash string) uuid.UUID {
 	t.Helper()
 	var policyID uuid.UUID
@@ -290,8 +257,6 @@ func (f *outboundFixture) observeDetected(t *testing.T, txHash string) uuid.UUID
 	return id
 }
 
-// TestASweepSettlesOnlyOnceItsCoinsAreGone. Retiring the run earlier would close
-// the only record still reporting the consolidation as unfinished.
 func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -312,7 +277,6 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 		t.Fatalf("link: %v", err)
 	}
 
-	// The coins are still reserved, so there is nothing to settle.
 	if err := worker.SettleSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("settle before the spend: %v", err)
 	}
@@ -322,10 +286,6 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 		t.Fatalf("run settled at %q before its coins were spent", got)
 	}
 
-	// The ingester observes the spend and consumes the reservation. Settlement
-	// waits for exactly that rather than doing it, because a reservation whose
-	// coins are gone but which is still active is subtracted from every solvency
-	// read forever.
 	reservationID := fixture.scalar(t, `
 		SELECT reservation_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
 	`, fixture.blockchainID)
@@ -352,8 +312,6 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	}
 }
 
-// TestASweepWaitsWhenTheCoinsAreNotWorthMoving. The lane must be quiet rather
-// than failing: dust becomes worth sweeping when the rate falls or more arrives.
 func TestASweepWaitsWhenTheCoinsAreNotWorthMoving(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
@@ -371,7 +329,6 @@ func TestASweepWaitsWhenTheCoinsAreNotWorthMoving(t *testing.T) {
 	if node.calls != 0 {
 		t.Fatalf("the node was called %d times for a sweep that should not have run", node.calls)
 	}
-	// Requeued, not stuck: the coins were never reserved so the run can retry.
 	if got := fixture.scalar(t, `
 		SELECT status FROM bitcoin_sweep_runs WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != "queued" {
@@ -384,8 +341,6 @@ func TestASweepWaitsWhenTheCoinsAreNotWorthMoving(t *testing.T) {
 	}
 }
 
-// TestASweepWithNoDepositCoinsIsQuiet. An empty deposit set is the ordinary
-// state of a healthy deployment between deposits.
 func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	// Only a treasury coin, which the sweep must ignore.
@@ -410,8 +365,6 @@ func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
 	}
 }
 
-// TestOnlyOneSweepRunsPerNetwork. Two concurrent runs would race for the same
-// coins.
 func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -421,8 +374,6 @@ func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
 		t.Fatalf("open the first sweep: %v", err)
 	}
-	// The second open is absorbed, not an error: it is the ordinary outcome of a
-	// loop that runs on a timer.
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
 		t.Fatalf("the second open reported an error instead of doing nothing: %v", err)
 	}
@@ -433,9 +384,6 @@ func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 	}
 }
 
-// TestARefusedSweepKeepsItsCoins. Handing them back would let a withdrawal spend
-// coins a still-valid consolidation can also spend — one confirms, the other is
-// invalid forever while its ledger entry says funded.
 func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -455,8 +403,6 @@ func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 		 WHERE blockchain_id = ? AND status = 'reserved'`, fixture.blockchainID); got != "2" {
 		t.Fatalf("%s coins still held after a rejected sweep, want 2", got)
 	}
-	// And the reservation cannot be handed back, because its transaction was
-	// signed and those bytes never expire.
 	reservationID := fixture.scalar(t, `
 		SELECT reservation_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
 	`, fixture.blockchainID)
@@ -481,9 +427,6 @@ func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 	}
 }
 
-// TestAConsolidationRetrySpendsTheSameCoins. It is the shared outpoints that
-// make the old transaction and the new one mutually exclusive on chain;
-// reserving a second, disjoint set would produce two that could both confirm.
 func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -495,7 +438,6 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 		t.Fatalf("open a sweep: %v", err)
 	}
 
-	// A lease short enough to lapse before the re-claim below.
 	run, err := fixture.store.ClaimSweep(
 		context.Background(), "sweep-worker", []uuid.UUID{fixture.blockchainID},
 		time.Millisecond)
@@ -511,14 +453,8 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 		t.Fatalf("prepare: %v", err)
 	}
 
-	// The lease lapses and another worker claims the same run. Both timestamps
-	// move: the CHECK requires expiry to be after acquisition, so backdating only
-	// the expiry describes a lease that ended before it began.
-	//
-	// Note what is NOT relied on here — this run's mutex is its RESERVATION, not
-	// its lease. Two workers claiming it would re-sign the same outpoints, which
-	// the chain makes mutually exclusive, so the lease is a politeness rather
-	// than a safety boundary as it is for a withdrawal.
+	// Move both timestamps: the CHECK requires expiry after acquisition.
+	// A sweep's mutex is its reservation, not its lease: two claimers re-sign the same outpoints.
 	mustExec(t, fixture.db, `
 		UPDATE bitcoin_sweep_runs
 		   SET lease_acquired_at = clock_timestamp() - interval '2 minutes',
@@ -533,7 +469,6 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 		t.Fatalf("the retry holds reservation %v, want the original %s",
 			retry.ReservationID, first.ReservationID)
 	}
-	// A higher fee rate: the fee may change, the coins may not.
 	second, err := fixture.store.PrepareSweep(
 		context.Background(), *retry, fixture.sweepSigner(t), 20, SweepPolicy{
 			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
@@ -559,9 +494,6 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	}
 }
 
-// TestASweepRefusesAMismatchedTreasury. The signer's address and the run's are
-// derived independently, and a divergence would send the whole sweep somewhere
-// this deployment cannot spend from.
 func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -587,9 +519,6 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 	}
 }
 
-// TestConsolidationSelectionExcludesTheTreasury at the store level, because a
-// sweep that swept the treasury would put the coins a withdrawal is about to
-// spend under a consolidation hold.
 func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
@@ -609,27 +538,6 @@ func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	}
 }
 
-// TestWaitingForMoreCoinsNeverExhaustsTheSweepLane is the other half of
-// TestASweepWaitsWhenTheCoinsAreNotWorthMoving, and the half that decides
-// whether Bitcoin can pay out at all.
-//
-// The lane is designed to wait: SweepSettings.MinimumSweepSat exists so a run
-// declines dust until more arrives or the fee rate falls, and the code says so
-// — "nothing to sweep and not worth sweeping are both ordinary waits". But
-// ClaimSweep increments attempt_count on every claim and ReleaseSweepClaim did
-// not give it back, so each ordinary wait spent one of twenty attempts. After
-// twenty (about twenty minutes at the default retry delay) ClaimSweep's
-// `attempt_count < max_attempts` predicate excluded the run forever.
-//
-// Nothing rescues it. The run sits in `queued`, which is inside
-// uq_bitcoin_sweep_runs_in_flight, so OpenSweep's INSERT ... ON CONFLICT DO
-// NOTHING can never create a replacement; AdoptLandedSweep and
-// RecoverStrandedSweepSend both require `signing`. Every sweep task then
-// returns nil forever with no error and no operator-attention case, while
-// deposits pile up on deposit addresses — and because a Bitcoin withdrawal
-// spends the treasury and nothing else, every payout fails for insufficient
-// funds. Waiting for a deposit to be worth moving would have disabled the
-// chain's ability to pay.
 func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 20_000)
@@ -657,8 +565,7 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read max_attempts: %v", err)
 	}
-	// One more than the budget: if waiting consumes attempts at all, the last
-	// cycle is the one that can no longer claim.
+	// One more than the budget, so a wait that spends attempts cannot claim on the last cycle.
 	for cycle := 0; cycle <= cycles; cycle++ {
 		if err := worker.SweepNext(context.Background(), settings); err != nil {
 			t.Fatalf("wait cycle %d reported an error instead of waiting: %v", cycle, err)
@@ -675,7 +582,6 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 			"be free, or the lane retires itself while deposits accumulate", cycles+1, got)
 	}
 
-	// The real proof: more coins arrive, and the lane must still be able to act.
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 9_000_000)
 	if err := worker.SweepNext(context.Background(), settings); err != nil {
 		t.Fatalf("the lane could not act once the coins were worth moving: %v", err)

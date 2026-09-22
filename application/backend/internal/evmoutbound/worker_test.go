@@ -75,8 +75,7 @@ func (n *fakeOutboundNode) TransactionByHash(
 	return n.found, n.pending, nil
 }
 
-// SendRawTransaction returns the real hash of the wire bytes so AcceptBroadcast,
-// which requires the provider hash to equal the locally computed one, succeeds.
+// Returns the real hash: AcceptBroadcast requires it to match the locally computed one.
 func (n *fakeOutboundNode) SendRawTransaction(_ context.Context, wire []byte) (common.Hash, error) {
 	n.sent = append(n.sent, wire)
 	if n.sendErr != nil {
@@ -262,8 +261,6 @@ func TestWorkerProcessNextRequeuesFeeAboveConfiguredCeiling(t *testing.T) {
 	}
 }
 
-// A failed send must never lose the signed evidence: it is persisted before the
-// network call, so reconciliation (not a blind rebroadcast) owns the outcome.
 func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing.T) {
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -285,8 +282,6 @@ func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing
 	}
 }
 
-// newWorker composes a worker from the lease/retry pair the tests have always
-// used; production composes through NewWorkerWithConfig.
 func newWorker(store *Store, owner string, leaseDuration, retryDelay time.Duration, networks map[uuid.UUID]Network) (*Worker, error) {
 	observationTimeout := defaultOutboundObservationTimeout
 	if halfLease := leaseDuration / 2; halfLease < observationTimeout {

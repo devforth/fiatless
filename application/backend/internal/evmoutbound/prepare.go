@@ -34,8 +34,6 @@ var (
 	providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 )
 
-// SignedAttemptEstimate is the redacted result of the RPC reads performed
-// before durable preparation. It contains no endpoint or signer credentials.
 type SignedAttemptEstimate struct {
 	ObservedPendingNonce  uint64
 	ObservedBlockPosition *int64
@@ -46,8 +44,6 @@ type SignedAttemptEstimate struct {
 	ProviderID            string
 }
 
-// PreparedSignedAttempt is the durable, pre-network-send boundary. Signed
-// bytes remain private and are copied whenever they leave this value.
 type PreparedSignedAttempt struct {
 	WithdrawalID           uuid.UUID
 	WithdrawalFencingToken int64
@@ -94,9 +90,7 @@ type validatedSignedAttemptEstimate struct {
 	providerID            string
 }
 
-// PrepareSignedAttempt atomically reserves funds, allocates a nonce, signs
-// locally, persists immutable wire evidence, and opens the first broadcast
-// attempt. It never performs a network send.
+// One transaction: holds, nonce, signature, wire evidence and the first attempt. Never sends.
 func (s *Store) PrepareSignedAttempt(
 	ctx context.Context,
 	lease Lease,

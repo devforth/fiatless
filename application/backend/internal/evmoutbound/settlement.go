@@ -22,9 +22,7 @@ var (
 	ErrCanonicalSettlementConflict = errors.New("EVM withdrawal canonical settlement evidence conflicts")
 )
 
-// CanonicalSettlementResult reports only safe durable identities. A detected
-// transaction may be linked before it is final; Settled is true only after the
-// exact principal/fee holds reach terminal accounting states.
+// Settled is true only once the principal and fee holds are terminal; a detected tx may be linked earlier.
 type CanonicalSettlementResult struct {
 	WithdrawalID       uuid.UUID
 	ChainTransactionID uuid.UUID
@@ -33,12 +31,7 @@ type CanonicalSettlementResult struct {
 	Settled            bool
 }
 
-// ProcessNextCanonicalWithdrawalForNetworks links one broadcast EVM withdrawal
-// on the caller's runtime networks to the canonical node transaction with the
-// same hash, then settles it once the shared confirmation worker has proved
-// the transaction confirmed. It never queries a node and never trusts an
-// indexer observation. An empty allowlist is invalid; it never means all
-// networks.
+// Never queries a node or trusts an indexer. An empty allowlist is invalid, never "all networks".
 func (s *Store) ProcessNextCanonicalWithdrawalForNetworks(
 	ctx context.Context,
 	workerID string,

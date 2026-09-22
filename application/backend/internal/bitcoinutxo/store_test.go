@@ -26,10 +26,7 @@ func newFixture(t *testing.T) fixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 
-	// Built by hand rather than through a shared confirmation-blockchain helper,
-	// which creates a chain with no native coin -- and provisioning.Seed refuses
-	// that, correctly: a network whose native asset is unknown cannot have a
-	// canonical asset.
+	// Built by hand: the shared chain helper has no native coin, which provisioning.Seed refuses.
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	testutil.MustExec(t, db, `
@@ -85,8 +82,6 @@ func newFixture(t *testing.T) fixture {
 	return fixture{db: db, blockchainID: blockchainID, blockID: blockID, chainTxID: chainTxID}
 }
 
-// addCoin inserts one available coin with a real P2WPKH script, so the size and
-// dust arithmetic under test is the arithmetic production runs.
 func (f fixture) addCoin(t *testing.T, txidByte string, vout int, sats int64) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -152,11 +147,7 @@ func newStore(t *testing.T, db *gorm.DB) *Store {
 	return store
 }
 
-// TestReserveHoldsExactlyTheCoinsItClaims proves the round trip AND that the
-// deferred totals trigger accepted it. The trigger fires at COMMIT, so a
-// reservation whose totals disagreed with its coins would fail here and nowhere
-// earlier -- which is why this test reads back through Load rather than trusting
-// the value Reserve returned.
+// Reads back through Load: the deferred totals trigger fires only at commit.
 func TestReserveHoldsExactlyTheCoinsItClaims(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
@@ -183,7 +174,6 @@ func TestReserveHoldsExactlyTheCoinsItClaims(t *testing.T) {
 		*pointer != reservation.ID {
 		t.Fatalf("the selected coin is %s pointing at %v", status, pointer)
 	}
-	// The coin that was not selected must be untouched and still selectable.
 	if status, pointer := f.coinStatus(t, small); status != "available" || pointer != nil {
 		t.Fatalf("an unselected coin became %s pointing at %v", status, pointer)
 	}
@@ -197,13 +187,7 @@ func TestReserveHoldsExactlyTheCoinsItClaims(t *testing.T) {
 	}
 }
 
-// TestTwoConcurrentReservationsNeverShareACoin is the reason this lane exists.
-//
-// Two transactions spending one outpoint are mutually exclusive on chain: one
-// confirms and the other is invalid forever, while both payments are recorded as
-// funded. The assertion is deliberately weak on WHICH outcome each caller gets --
-// a loser may legitimately see insufficient funds because the winner is holding
-// the window -- and absolute on the thing that must never happen.
+// Either caller may lose with insufficient funds; only a shared coin fails the test.
 func TestTwoConcurrentReservationsNeverShareACoin(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
@@ -250,8 +234,6 @@ func TestTwoConcurrentReservationsNeverShareACoin(t *testing.T) {
 	}
 }
 
-// TestOneWithdrawalGetsOneReservation. A second set of coins committed to a
-// payment that is already funded is money held twice for one obligation.
 func TestOneWithdrawalGetsOneReservation(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
@@ -272,9 +254,6 @@ func TestOneWithdrawalGetsOneReservation(t *testing.T) {
 	}
 }
 
-// TestReserveRefusesAMismatchedPurposeAndWithdrawal mirrors the CHECK in
-// migration 41 so the refusal is legible in Go rather than surfacing as a
-// constraint violation from three layers down.
 func TestReserveRefusesAMismatchedPurposeAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
@@ -304,8 +283,6 @@ func TestReserveRefusesAMismatchedPurposeAndWithdrawal(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			// The purpose guard, which runs before anything is locked. A
-			// selection or database error would mean coins were already touched.
 			_, err := store.Reserve(context.Background(), test.request)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
@@ -314,12 +291,6 @@ func TestReserveRefusesAMismatchedPurposeAndWithdrawal(t *testing.T) {
 	}
 }
 
-// TestASpentCoinRecordsTheReservationItWasSpentUnder.
-//
-// Migration 41 forces the spend to clear reserved_by_reservation_id, so this
-// carried copy is the ONLY surviving record of which reservation committed the
-// coin. Settlement reads it to find its own coins; without it that query matched
-// every spent coin on the network and refused every settlement after the first.
 func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
@@ -330,10 +301,7 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	// The spend is what ingestion writes when it observes the outpoint gone:
-	// the same UPDATE spendCoin issues, carrying the pointer over rather than
-	// clearing it. The subject below is the three fences on that column, so the
-	// setup must be the shape production actually produces.
+	// Mirrors spendCoin's UPDATE, so the fences below are tested against production's shape.
 	testutil.MustExec(t, f.db, `
 		UPDATE bitcoin_utxos
 		   SET status = 'spent',
@@ -355,9 +323,6 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 		t.Fatalf("coin was spent under %v, want reservation %s", spentUnder, reservation.ID)
 	}
 
-	// And it is evidence, not state: a settlement posts money against it, so
-	// re-pointing it at another reservation would move a confirmed payment's
-	// proof onto a different withdrawal.
 	err = f.db.Exec(`
 		UPDATE bitcoin_utxos SET spent_by_reservation_id = NULL WHERE id = ?
 	`, coin).Error
@@ -369,8 +334,6 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 		t.Fatalf("clearing it was refused for the wrong reason: %v", err)
 	}
 
-	// Nor may a coin still in the selectable set carry one: that would say a
-	// reservation had already consumed money anyone can still spend.
 	available := f.addCoin(t, "bb", 0, 900_000)
 	err = f.db.Exec(`
 		UPDATE bitcoin_utxos SET spent_by_reservation_id = ? WHERE id = ?
@@ -383,44 +346,11 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 	}
 }
 
-// TestACoinWhoseTransactionWasRevertedIsNotSelectable is the reorg case the
-// script matrix's empty reorg row was hiding.
-//
-// A coin is materialised only after its transaction confirms, and the Bitcoin
-// scanner refuses to start unless MaxReorgDepth < RequiredConfirmations — so a
-// SINGLE rewind can never reach a block whose coins exist. That clamp is the
-// entire defence: nothing anywhere retires a coin, and ReverseReorgTx reverses
-// ledger postings without touching bitcoin_utxos.
-//
-// The clamp bounds one rewind against the CURRENT head, and a successful rewind
-// LOWERS chain_sync_checkpoints.next_position to the ancestor while clearing
-// scanner_stale, halted_at and halt_reason — the lane comes back healthy at a
-// lower head. Meanwhile `confirmed` is sticky: the confirmation worker only ever
-// rewrites rows in ('detected','confirming'), so nothing demotes a transaction
-// when the yardstick that confirmed it moves backwards. A second rewind is then
-// measured from the new, lower head, and a depth of 1 can revert a transaction
-// that had six confirmations and a live coin. The scanner's revert is ungated on
-// confirmation count.
-//
-// What the deployment does next is the reason this matters: it selects a coin
-// that no longer exists, signs a consolidation over it, and the node rejects it
-// as bad-txns-inputs-missingorspent. The run keeps its coins and retries the
-// same impossible spend — and because a Bitcoin withdrawal spends only the
-// treasury, a wedged consolidation lane means no payouts at all.
-//
-// Selection is where the invariant is enforced, because selection is the only
-// door money leaves through: both the withdrawal and the consolidation paths
-// reach lockAvailableCoins.
 func TestACoinWhoseTransactionWasRevertedIsNotSelectable(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
 	f.addCoin(t, "aa", 0, 900_000)
 
-	// Exactly what the scanner writes when a rewind orphans the block: state
-	// reverted and the inclusion cleared. Nothing demotes it back.
-	// The scanner's own column set, not a shorthand: the confirmation-state
-	// CHECK refuses a partial revert, which is the schema insisting a reverted
-	// row cannot keep the progress it had.
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', inclusion_block_id = NULL,

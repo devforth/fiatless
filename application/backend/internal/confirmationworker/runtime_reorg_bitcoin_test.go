@@ -29,28 +29,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal is G2 item 2
-// for Bitcoin, and it asserts something different from its four siblings because
-// this runtime is built to make their outcome impossible.
-//
-// Bitcoin enforces MaxReorgDepth < RequiredConfirmations at construction. A
-// rewind of d blocks reverses a transaction that had d confirmations, so any
-// depth at or above the policy would rewrite one this deployment has already
-// called confirmed — and on Bitcoin that is not merely a posting to reverse:
-// bitcoinutxo materialises coins on confirmation and hands them to the
-// reservation lane, where they may already be reserved, signed, or spent by a
-// transaction that is out on the network. None of that is undoable.
-//
-// The config invariant is already proven next to the runtime. What is proven
-// here is the BEHAVIOUR it buys, through the deployment's own composition: a
-// fork deeper than the bound arrives, and the lane stops. It does not reverse
-// the withdrawal, it does not open a reorg case, it does not touch a posting,
-// and it marks the cursor halted — which is what closes the withdrawal spend
-// gate and stops the next payment until a human looks.
-//
-// A test that only asserted the constructor's refusal would leave the whole
-// question of what happens at RUNTIME unasked, and "the lane silently rewound
-// anyway" would look exactly like this test passing.
+// Coins materialised on confirmation may already be spent, so a fork past the bound must halt, not rewind.
 func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.T) {
 	lane := seedSettledBitcoinLane(t)
 	db := lane.db
@@ -70,10 +49,7 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 
 	before := bitcoinLedgerSnapshot(t, db, lane.withdrawalID, lane.transactionID)
 
-	// The fork starts AT the withdrawal's own block, not above it. A fork that
-	// began above would be repaired by a rewind the bound permits, and the
-	// withdrawal would survive for a reason that has nothing to do with the
-	// invariant this test is about.
+	// The fork starts at the withdrawal's block: one above it would be repaired by a permitted rewind.
 	lane.node.fork(inclusion.Position, bitcoinLaneReorgDepth+2)
 
 	if err := runLiveTaskExpectingFailure(t, bundle.Tasks(), "canonical-bitcoin-live"); err == nil {
@@ -84,9 +60,6 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 
 	assertBitcoinLaneHalted(t, db, lane.blockchainID)
 
-	// The withdrawal is untouched. Every one of these would be false if the lane
-	// had rewound: the transaction would be reverted, a case would be open, and
-	// the settlement postings would carry reversals.
 	after := bitcoinLedgerSnapshot(t, db, lane.withdrawalID, lane.transactionID)
 	if after != before {
 		t.Fatalf("the halted lane still moved money: %+v, was %+v", after, before)
@@ -98,8 +71,7 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 
 const (
 	bitcoinLaneConfirmations = 2
-	// bitcoinLaneReorgDepth stays strictly below the confirmation count, which
-	// the runtime enforces. It is the whole subject of this test.
+	// Strictly below the confirmation count, which the runtime enforces.
 	bitcoinLaneReorgDepth = 1
 )
 
@@ -110,13 +82,7 @@ func bitcoinLaneConfig(owner string) bitcoinruntime.Config {
 	}
 }
 
-// armTheBitcoinStreamAboveTheWithdrawal puts the runtime's cursor far enough
-// past the settled withdrawal that the scanner itself considers it confirmed.
-//
-// One block past — which is what the other families' fixtures arm — would leave
-// it one confirmation deep, where a rewind the bound PERMITS could still reach
-// it. The invariant under test is that a confirmed transaction is out of reach,
-// so the fixture has to place it out of reach the way the policy defines it.
+// Past the confirmation depth: one block past would leave it within a permitted rewind.
 func armTheBitcoinStreamAboveTheWithdrawal(
 	t *testing.T, db *gorm.DB, node *bitcoinForkNode, inclusion inclusionCoordinates,
 ) {
@@ -151,10 +117,7 @@ func armTheBitcoinStreamAboveTheWithdrawal(
 	}
 }
 
-// bitcoinLedgerState is everything a rewind would have changed.
-// Exported fields with column tags, because gorm cannot populate unexported
-// ones — it silently leaves them zero, which reads exactly like a query that
-// matched nothing.
+// Exported fields: gorm silently leaves unexported ones zero.
 type bitcoinLedgerState struct {
 	WithdrawalStatus string `gorm:"column:withdrawal_status"`
 	TransactionState string `gorm:"column:transaction_state"`
@@ -205,9 +168,7 @@ func bitcoinLedgerSnapshot(
 
 func assertBitcoinLaneHalted(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 	t.Helper()
-	// Coalesced rather than read into pointers: %v on a nil-able column prints
-	// the POINTER, and a failure message that shows an address instead of a halt
-	// reason costs a diagnostic round trip every time.
+	// Coalesced, not pointers: %v on a nil-able column prints the pointer.
 	var row struct {
 		Halted bool   `gorm:"column:halted"`
 		Reason string `gorm:"column:halt_reason"`
@@ -225,18 +186,12 @@ func assertBitcoinLaneHalted(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) 
 		t.Fatalf("checkpoint halt = halted:%t reason:%s, want reorg_depth_exceeded",
 			row.Halted, row.Reason)
 	}
-	// Migration 31's spend gate reads exactly this. A halted cursor that still
-	// reported a healthy scanner would keep admitting withdrawals against a chain
-	// nobody is scanning.
 	if !row.Stale {
 		t.Fatal("a halted Bitcoin checkpoint still reports a healthy scanner")
 	}
 }
 
-// runLiveTaskExpectingFailure is runLiveTask's counterpart for the lane that is
-// supposed to stop. It returns the error rather than failing on it, and still
-// fails if the runtime contributed no such task — a lane that vanished would
-// otherwise read as a lane that correctly refused.
+// Still fails if the runtime contributed no such task, so a vanished lane cannot pass as a refusal.
 func runLiveTaskExpectingFailure(
 	t *testing.T, scheduled []tasks.Task, prefix string,
 ) error {
@@ -250,8 +205,6 @@ func runLiveTaskExpectingFailure(
 	return nil
 }
 
-// ── the lane ───────────────────────────────────────────────────────────────
-
 type bitcoinLane struct {
 	db            *gorm.DB
 	node          *bitcoinForkNode
@@ -260,9 +213,6 @@ type bitcoinLane struct {
 	transactionID uuid.UUID
 }
 
-// seedSettledBitcoinLane drives the real Bitcoin outbound lane to a confirmed
-// withdrawal: a bound treasury whose key this test holds, one funded coin on it,
-// a signed and accepted transaction, and the spend observed and settled.
 func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -282,9 +232,7 @@ func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Bitcoin reorg test', 'BTC', 'signet')`, blockchainID, chainID)
 
-	// The same confirmation count the runtime is configured with. Seeding is
-	// idempotent but not permissive, and a disagreement here would be refused at
-	// Provision for a reason that has nothing to do with this test.
+	// Must match the runtime's count: Provision refuses a disagreeing policy.
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "bip122",
 		Reference:      bitcoinruntime.SignetReference,
@@ -357,8 +305,7 @@ func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 	}
 }
 
-// seedBitcoinCheckpoint satisfies migration 31's spend gate: a reservation is
-// refused unless the network has exactly one healthy canonical checkpoint.
+// A reservation is refused without exactly one healthy canonical checkpoint.
 func seedBitcoinCheckpoint(
 	t *testing.T, db *gorm.DB, node *bitcoinForkNode, blockchainID uuid.UUID,
 ) {
@@ -382,9 +329,6 @@ func seedBitcoinCheckpoint(
 		uuid.New(), blockchainID, blockID, hash, hash)
 }
 
-// seedBitcoinProvenance creates the block and transaction a coin must point at.
-// The provenance columns on bitcoin_utxos are NOT NULL, so a coin cannot exist
-// without saying where it came from.
 func seedBitcoinProvenance(
 	t *testing.T, db *gorm.DB, node *bitcoinForkNode, blockchainID uuid.UUID,
 ) (uuid.UUID, uuid.UUID) {
@@ -433,7 +377,7 @@ func seedBitcoinWithdrawal(
 	t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
-	// A real signet P2TR destination, because the signer derives its script.
+	// A real signet P2TR address: the signer derives its script.
 	destination, _ := bitcoinTaprootAddress(t, bitcoinTestKey(7))
 	withdrawalID := uuid.New()
 	confirmationworker.MustExec(t, db, `
@@ -449,8 +393,6 @@ func seedBitcoinWithdrawal(
 	return withdrawalID
 }
 
-// observeBitcoinSpend records the confirmed spend and runs the real coin
-// ingester over it, which is what marks the reserved coin spent.
 func observeBitcoinSpend(
 	t *testing.T, db *gorm.DB, node *bitcoinForkNode,
 	blockchainID, assetID uuid.UUID, treasury, spendHash string,
@@ -467,11 +409,7 @@ func observeBitcoinSpend(
 		blockID, blockchainID, position, blockHash, node.hashAt(position-1))
 
 	policyID, _, _ := confirmationworker.ConfirmationPolicyHead(t, db, blockchainID)
-	// Bitcoin settles WITHOUT a canonical fee effect: on a UTXO chain no address
-	// pays the fee — it is inputs minus outputs and the miner takes the
-	// difference — so the proof is the fee the scanner recorded on the
-	// transaction. It is read back from the intent that signed this txid, which
-	// is the same number by construction.
+	// Bitcoin settles without a fee effect: no address pays the fee, so the proof is the scanner's recorded fee.
 	var feeSat int64
 	if err := db.Raw(`
 		SELECT COALESCE(max(fee_sat), 0) FROM bitcoin_transaction_intents
@@ -523,28 +461,20 @@ func observeBitcoinSpend(
 	return txID
 }
 
-// ── the node ───────────────────────────────────────────────────────────────
-
 const (
 	bitcoinProvenancePosition = 5
 	bitcoinSpendPosition      = 10
 	bitcoinGenesisTime        = 1_690_000_000
-	// The node's block 0 proves which network it serves: SignetReference is the
-	// first 32 characters of signet's real genesis hash.
+	// SignetReference is the first 32 characters of signet's real genesis hash.
 	bitcoinSignetGenesisHash = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
 	bitcoinMinerAddress      = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy"
-	// A txid of one repeated byte reads the same forwards and backwards, so a
-	// derivation that wrongly reverses the bytes produces an identical value.
-	// These 64 characters are asymmetric.
+	// Asymmetric, so a byte-order reversal changes the value.
 	bitcoinNonPalindromicTxID = "0123456789abcdef" + "fedcba9876543210" +
 		"00112233445566ff" + "99aabbccddeeff00"
 )
 
-// bitcoinForkNode serves a synthetic Bitcoin chain over the same RPC boundary
-// the real node client implements, and can replace the branch above a height.
 type bitcoinForkNode struct {
-	head uint64
-	// salt distinguishes the replacement branch's hashes from the original's.
+	head     uint64
 	salt     uint64
 	forkFrom uint64
 }
@@ -553,8 +483,7 @@ func newBitcoinForkNode() *bitcoinForkNode {
 	return &bitcoinForkNode{head: bitcoinSpendPosition + bitcoinLaneConfirmations}
 }
 
-// fork replaces every block from position upward and builds depth blocks on the
-// new branch, so the scanner's backward walk exhausts its bound.
+// Builds depth blocks on the new branch, so the scanner's backward walk exhausts its bound.
 func (n *bitcoinForkNode) fork(position uint64, depth uint64) {
 	n.salt++
 	n.forkFrom = position
@@ -571,7 +500,7 @@ func (n *bitcoinForkNode) hashAt(position uint64) string {
 	return fmt.Sprintf("0x%064x", 0x1000+position)
 }
 
-// nodeHash is hashAt without the storage prefix, which is how Core spells it.
+// Core spells hashes without the storage prefix.
 func (n *bitcoinForkNode) nodeHash(position uint64) string {
 	return strings.TrimPrefix(n.hashAt(position), "0x")
 }
@@ -601,9 +530,6 @@ func (n *bitcoinForkNode) ChainInfo(context.Context) (chainbitcoin.ChainInfo, er
 	return chainbitcoin.ChainInfo{Version: 250100}, nil
 }
 
-// blockJSON carries only a coinbase. A reorg test is about the block that
-// DISAPPEARED; a replacement carrying its own payments would be testing
-// ingestion.
 func (n *bitcoinForkNode) blockJSON(position uint64) string {
 	parent := fmt.Sprintf("%064x", 0x0fff)
 	if position > 0 {
@@ -619,8 +545,6 @@ func (n *bitcoinForkNode) blockJSON(position uint64) string {
 		bitcoinGenesisTime+int64(position)*600, parent, coinbase)
 }
 
-// ── key material ───────────────────────────────────────────────────────────
-
 func bitcoinTestKey(seed byte) *btcec.PrivateKey {
 	raw := make([]byte, 32)
 	raw[31] = seed
@@ -628,8 +552,6 @@ func bitcoinTestKey(seed byte) *btcec.PrivateKey {
 	return key
 }
 
-// bitcoinTaprootAddress derives a real P2TR address and its script, so the
-// signer is exercised against the same address form production uses.
 func bitcoinTaprootAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) {
 	t.Helper()
 	outputKey := txscript.ComputeTaprootKeyNoScript(key.PubKey())

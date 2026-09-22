@@ -25,7 +25,6 @@ var (
 	ErrAttemptsExhausted      = errors.New("EVM withdrawal attempts exhausted")
 )
 
-// Store owns only the database transitions before network broadcast.
 type Store struct{ db *gorm.DB }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -35,7 +34,6 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Lease is the monotonic ownership token for one signing attempt.
 type Lease struct {
 	WithdrawalID uuid.UUID
 	Owner        string
@@ -46,8 +44,6 @@ type Lease struct {
 	ExpiresAt    time.Time
 }
 
-// Execution contains only immutable, non-secret preparation inputs plus its
-// fenced lease. Endpoint credentials and signer key material are never loaded.
 type Execution struct {
 	Lease Lease
 
@@ -111,11 +107,7 @@ func (row claimedLeaseRow) lease() Lease {
 	}
 }
 
-// ClaimForNetworks leases one ready EVM withdrawal on the exact runtime
-// networks owned by the caller, using PostgreSQL time and row locking. Expired
-// signing rows are excluded: they need the reconciliation path and can never
-// return to ordinary signing work. An empty allowlist is invalid; it must
-// never mean "all networks".
+// Expired signing rows are excluded: only reconciliation may handle them. An empty allowlist is invalid.
 func (s *Store) ClaimForNetworks(
 	ctx context.Context,
 	owner string,
@@ -534,8 +526,7 @@ func canonicalLowerAddress(value string) bool {
 	return address != (common.Address{}) && strings.ToLower(address.Hex()) == value
 }
 
-// Renew extends a live lease using database time. It never shortens an
-// existing lease and returns the authoritative expiry chosen by PostgreSQL.
+// Never shortens a lease; PostgreSQL chooses the authoritative expiry.
 func (s *Store) Renew(ctx context.Context, lease Lease, leaseDuration time.Duration) (Lease, error) {
 	if err := validateLease(lease); err != nil {
 		return Lease{}, err
@@ -569,9 +560,7 @@ func (s *Store) Renew(ctx context.Context, lease Lease, leaseDuration time.Durat
 	return renewed.lease(), nil
 }
 
-// RetryPreBroadcast returns an early preparation failure to the queue. Any
-// persisted reservation, nonce, signed bytes, or broadcast attempt blocks this
-// transition because v1 cannot safely discard that evidence.
+// Refused once any reservation, nonce, signature or attempt exists: that evidence cannot be discarded.
 func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string) error {
 	if err := validateLease(lease); err != nil {
 		return err
@@ -611,8 +600,7 @@ func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.D
 	})
 }
 
-// FailPreBroadcast terminally rejects an early preparation failure. The public
-// code and message must already be safe to expose.
+// The code and message must already be safe to expose.
 func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, safeMessage string) error {
 	if err := validateLease(lease); err != nil {
 		return err

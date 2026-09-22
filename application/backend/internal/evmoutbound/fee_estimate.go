@@ -11,22 +11,16 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// TransferFeeQuoteRPC is the read-only provider quote boundary used after gas
-// usage has been established for one transaction shape.
 type TransferFeeQuoteRPC interface {
 	SuggestGasPrice(context.Context) (*big.Int, error)
 	SuggestGasTipCap(context.Context) (*big.Int, error)
 }
 
-// TransferFeeRPC is the read-only node boundary needed to estimate and price
-// one ordinary outbound EVM call.
 type TransferFeeRPC interface {
 	TransferFeeQuoteRPC
 	EstimateGas(context.Context, ethereum.CallMsg) (uint64, error)
 }
 
-// TransferFeeEstimate is the exact capped fee envelope produced by
-// NetworkPolicy for one transaction shape.
 type TransferFeeEstimate struct {
 	ObservedBlockPosition int64
 	GasLimit              uint64
@@ -36,16 +30,12 @@ type TransferFeeEstimate struct {
 	MaximumFeeAtomic      *big.Int
 }
 
-// TransferFeeQuote is one provider price observation, separate from hash-bound
-// execution gas because standard EVM suggestion RPCs accept no historical block
-// selector.
+// Separate from execution gas: EVM fee suggestion RPCs accept no historical block selector.
 type TransferFeeQuote struct {
 	LegacyGasPrice       *big.Int
 	MaxPriorityFeePerGas *big.Int
 }
 
-// EstimateTransferFee applies the same gas headroom, fee multipliers, and
-// configured caps used by the withdrawal worker. It performs read-only RPCs.
 func EstimateTransferFee(
 	ctx context.Context,
 	node TransferFeeRPC,
@@ -66,9 +56,6 @@ func EstimateTransferFee(
 	return PriceTransferFee(ctx, node, policy, feePolicy, estimatedGas, header)
 }
 
-// PriceTransferFee applies the approved fee policy to an already-observed gas
-// estimate. This lets canonical planners bind execution gas to an exact block
-// hash while preserving the ordinary outbound worker's estimation behavior.
 func PriceTransferFee(
 	ctx context.Context,
 	node TransferFeeQuoteRPC,
@@ -95,8 +82,6 @@ func PriceTransferFee(
 	return PriceTransferFeeFromQuote(policy, feePolicy, estimatedGas, header, quote)
 }
 
-// ObserveTransferFeeQuote reads exactly one legacy price or EIP-1559 tip quote
-// for a validated header shape.
 func ObserveTransferFeeQuote(
 	ctx context.Context,
 	node TransferFeeQuoteRPC,
@@ -127,8 +112,6 @@ func ObserveTransferFeeQuote(
 	return TransferFeeQuote{MaxPriorityFeePerGas: new(big.Int).Set(tip)}, nil
 }
 
-// PriceTransferFeeFromQuote applies one immutable provider quote to one gas
-// estimate. Callers may reuse the same quote for dependent transaction legs.
 func PriceTransferFeeFromQuote(
 	policy NetworkPolicy,
 	feePolicy models.WithdrawalFeePolicy,

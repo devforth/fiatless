@@ -1,5 +1,3 @@
-// Package evmoutbound builds and verifies signed EVM transactions without
-// performing network or persistence operations.
 package evmoutbound
 
 import (
@@ -17,7 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// FeeMode is the transaction envelope's fee model.
 type FeeMode string
 
 const (
@@ -25,20 +22,16 @@ const (
 	FeeModeEIP1559 FeeMode = "eip1559"
 )
 
-// LegacyFee selects a legacy transaction and supplies its price per gas.
 type LegacyFee struct {
 	GasPrice *big.Int
 }
 
-// EIP1559Fee selects a dynamic-fee transaction.
 type EIP1559Fee struct {
 	MaxPriorityFeePerGas *big.Int
 	MaxFeePerGas         *big.Int
 }
 
-// Request contains every value needed to build a transaction. AssetContract
-// is nil for a native transfer and points to a canonical lowercase ERC-20
-// contract address for a token transfer.
+// AssetContract is nil for a native transfer, else the lowercase ERC-20 contract.
 type Request struct {
 	ChainID       *big.Int
 	Nonce         uint64
@@ -51,8 +44,6 @@ type Request struct {
 	EIP1559Fee *EIP1559Fee
 }
 
-// ProtocolIdentity is the deterministic, secret-free identity persisted next
-// to the signed wire bytes. Addresses are lowercase 0x-prefixed hex.
 type ProtocolIdentity struct {
 	Nonce                uint64  `json:"nonce"`
 	From                 string  `json:"from_address"`
@@ -67,8 +58,7 @@ type ProtocolIdentity struct {
 	MaxFeePerGas         string  `json:"max_fee_per_gas,omitempty"`
 }
 
-// SignedTransaction is immutable through its public API. WireBytes returns a
-// new copy so callers cannot alter the bytes retained for persistence.
+// WireBytes returns a copy so callers cannot alter the persisted bytes.
 type SignedTransaction struct {
 	wire     []byte
 	txHash   string
@@ -81,8 +71,6 @@ func (s SignedTransaction) TxHash() string                     { return s.txHash
 func (s SignedTransaction) SHA256() [sha256.Size]byte          { return s.digest }
 func (s SignedTransaction) ProtocolIdentity() ProtocolIdentity { return s.identity }
 
-// BuildSignedTransaction validates, signs, serializes, re-decodes, and verifies
-// one native or ERC-20 transfer. It never broadcasts the transaction.
 func BuildSignedTransaction(signer withdrawal.TransactionSigner, request Request) (SignedTransaction, error) {
 	if signer == nil {
 		return SignedTransaction{}, errors.New("transaction signer is required")

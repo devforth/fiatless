@@ -9,9 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// signAndLoseTheAnswer takes the withdrawal as far as one signed, sent
-// transaction whose outcome was never learned, which is the only state from
-// which exhaustion is reachable at all.
 func (f *outboundFixture) signAndLoseTheAnswer(t *testing.T) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -29,32 +26,16 @@ func (f *outboundFixture) signAndLoseTheAnswer(t *testing.T) PreparedTransaction
 	return prepared
 }
 
-// TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold.
-//
-// Running out of attempts says nothing about the transaction. A signed Bitcoin
-// transaction has no expiration: its bytes stay valid for as long as its inputs
-// are unspent, so it can confirm years later. Treating the attempt counter as
-// proof of a non-send — failing the withdrawal, releasing the holds, handing the
-// coins back — would credit the project for money that can still leave, and then
-// leave it invalid forever while the ledger says funded.
-//
-// So the only safe end is a fenced case with everything still held.
 func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
 
-	// The retries run out. Nothing about the chain has changed, and the counter
-	// is moved by lowering the ceiling rather than by writing the count: migration
-	// 8 refuses an attempt count that changes outside a fenced signing claim, and
-	// a fixture that could forge one would be testing a state production cannot
-	// reach.
+	// Lower the ceiling instead of writing the count: the schema refuses a count change outside a claim.
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp()
 		 WHERE id = ?`, f.withdrawalID)
 
-	// Through the worker: the lane has nothing claimable, which is exactly when a
-	// permanently stuck row has to be found.
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {
 		t.Fatalf("idle cycle: %v", err)
@@ -75,7 +56,6 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 		t.Fatalf("withdrawal reports %q, want %q", got, codeSignedAttemptsExhausted)
 	}
 
-	// NOTHING WAS RELEASED. This is the whole point of the test.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'`, f.withdrawalID); got != "2" {
@@ -96,8 +76,6 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 		t.Fatalf("withdrawal is %q; fencing must not decide its outcome", got)
 	}
 
-	// And it is not opened twice, because a second case would report a second
-	// incident for one stuck payment.
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {
 		t.Fatalf("second idle cycle: %v", err)
@@ -109,17 +87,11 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 	}
 }
 
-// TestAConfirmedConflictingSpendIsFencedRatherThanFailed. The reserved coins
-// were taken by a transaction this system did not sign, which makes the signed
-// one impossible forever — but where the money went is not a question this lane
-// can answer, and migration 42 refuses a re-signing over different coins. There
-// is no automated ending, so there is a case.
 func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
 
-	// Spent by a transaction this system never signed.
 	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
 
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
@@ -131,8 +103,6 @@ func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 		 WHERE withdrawal_id = ?`, f.withdrawalID); got != codeSignedCoinsSpentElsewhere {
 		t.Fatalf("attention reason = %q, want %q", got, codeSignedCoinsSpentElsewhere)
 	}
-	// The holds stay: nothing here proves the recipient was not paid, and nothing
-	// proves they were.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'`, f.withdrawalID); got != "2" {
@@ -145,15 +115,11 @@ func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 	}
 }
 
-// TestFencingNeverPreemptsAnAdoptableWithdrawal. If the transaction is on chain
-// the lane finishes it by itself, and calling that an incident would put a
-// completed payment in front of a human for no reason.
 func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	sent := f.signAndLoseTheAnswer(t)
 
-	// Exhausted AND landed.
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp()
 		 WHERE id = ?`, f.withdrawalID)
@@ -171,12 +137,9 @@ func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
 	}
 }
 
-// TestFencingIgnoresAWithdrawalThatNeverSigned. No bytes exist on any network
-// and no coins are held, so it is an ordinary retry rather than an incident.
 func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-	// Claimed once and released without ever signing, then exhausted.
 	execution := f.claim(t)
 	if err := f.store.ReleaseClaim(
 		context.Background(), execution.Lease, 0, CodeFeeEstimateUnavailable); err != nil {

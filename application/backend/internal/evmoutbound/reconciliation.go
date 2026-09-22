@@ -32,8 +32,7 @@ var (
 	ErrInvalidReconciliationWork = errors.New("invalid EVM reconciliation request")
 )
 
-// ReconciliationLease is the exact immutable transaction plus its fenced
-// database ownership. String formatting omits the signed bytes.
+// String formatting omits the signed bytes.
 type ReconciliationLease struct {
 	CaseID                     uuid.UUID
 	BlockchainID               uuid.UUID
@@ -103,11 +102,7 @@ type claimedReconciliationRow struct {
 	LeaseExpires  time.Time `gorm:"column:lease_expires_at"`
 }
 
-// ClaimReconciliationForNetworks claims one ready EVM reconciliation case on
-// the exact runtime networks wired to the caller. An expired RUNNING case is
-// first returned to RETRY and then claimed in this transaction. Exhausted or
-// malformed evidence is durably escalated instead of returned. An empty
-// allowlist is invalid and must never silently widen to every EVM network.
+// An empty allowlist is invalid; it must never widen to every EVM network.
 func (s *Store) ClaimReconciliationForNetworks(
 	ctx context.Context,
 	owner string,
@@ -199,8 +194,7 @@ func normalizeReconciliationNetworkAllowlist(networkIDs []uuid.UUID) ([]uuid.UUI
 	return allowed, nil
 }
 
-// RenewReconciliation monotonically extends a live fenced lease and reloads
-// immutable evidence from PostgreSQL rather than trusting the caller's copy.
+// Reloads evidence from PostgreSQL rather than trusting the caller's copy.
 func (s *Store) RenewReconciliation(
 	ctx context.Context,
 	lease ReconciliationLease,
@@ -251,8 +245,6 @@ func (s *Store) RenewReconciliation(
 	return renewed, nil
 }
 
-// RetryReconciliation records one safe classification and either schedules a
-// bounded retry or requests immutable operator attention at max attempts.
 func (s *Store) RetryReconciliation(
 	ctx context.Context,
 	lease ReconciliationLease,

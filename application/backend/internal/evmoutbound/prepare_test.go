@@ -464,17 +464,7 @@ func TestStorePrepareSignedAttemptExpiredAndStaleLeasesRollBack(t *testing.T) {
 			},
 		},
 		{
-			// Sleeps out whatever is LEFT of the lease rather than a fixed
-			// interval, and the lease itself is generous.
-			//
-			// At 100ms with a flat 120ms sleep this raced the seed's own claim:
-			// under load an audit-event INSERT inside claimPreparationWithdrawal
-			// took over a second, so the lease expired before the test reached
-			// the assertion and the failure was reported against the claim. The
-			// lease cannot simply be shortened after the fact either — the
-			// schema fences it, refusing any decrease, which is correct because
-			// shortening a live lease is how two replicas come to own one
-			// withdrawal.
+			// Waits out the rest of the lease: the schema refuses shortening one.
 			name: "expired database lease",
 			mutate: func(t *testing.T, fixture preparationFixture, lease Lease) Lease {
 				if err := fixture.db.Exec(`
@@ -496,10 +486,7 @@ func TestStorePrepareSignedAttemptExpiredAndStaleLeasesRollBack(t *testing.T) {
 			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
 			duration := 2 * time.Minute
 			if test.name == "expired database lease" {
-				// Long enough that the seed's claim cannot lose it under load,
-				// short enough that waiting it out costs seconds rather than
-				// minutes. The wait is derived from the row, so this is the only
-				// number that needs to be right.
+				// Long enough that the seed's claim cannot lose it under load, short enough to wait out in seconds.
 				duration = 3 * time.Second
 			}
 			execution := claimPreparationWithdrawal(t, fixture, withdrawalID, duration)
@@ -677,8 +664,7 @@ func TestValidateSignedAttemptEstimateRejectsUnsafeOrAmbiguousValues(t *testing.
 			GasLimit: 1, LegacyGasPrice: big.NewInt(1), MaxPriorityFeePerGas: big.NewInt(1),
 			MaxFeePerGas: big.NewInt(2), ProviderID: "provider",
 		}, want: oneFeeMode},
-		// Half a dynamic pair is a dynamic estimate, not an ambiguous one: it
-		// passes the mode test and is refused for the missing tip.
+		// Half a dynamic pair is a dynamic estimate: it passes the mode test and is refused for the missing tip.
 		{name: "partial dynamic fee", estimate: SignedAttemptEstimate{
 			GasLimit: 1, MaxFeePerGas: big.NewInt(2), ProviderID: "provider",
 		}, want: "maximum priority fee per gas must be positive"},

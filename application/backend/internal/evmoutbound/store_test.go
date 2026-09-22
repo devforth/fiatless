@@ -332,9 +332,7 @@ func TestStoreClaimFailsClosedUntilCanonicalCheckpointFullyRecovers(t *testing.T
 	}
 	assertNoCheckpointClaim("non-stale but still catching up")
 
-	// This tuple models the terminal step of an approved recovery after the
-	// canonical anchor has been independently verified and a scanner success has
-	// republished health. Partial/manual recovery remains closed above.
+	// Models the terminal step of an approved recovery; partial recovery stays closed above.
 	result = fixture.db.Model(&models.ChainSyncCheckpoint{}).
 		Where("blockchain_id = ? AND stream = ?", fixture.blockchainID, "live:evm:canonical:v1").
 		Updates(map[string]any{
@@ -537,12 +535,7 @@ func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 
 func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	// Two seconds, not the 500ms this used to take. The lease has to outlive the
-	// claim's OWN round trip: on 2026-09-22 at load average 15 the claim came
-	// back "EVM withdrawal lease lost" from the very statement that took it, and
-	// the test read as a broken expiry guard. The schema refuses to backdate
-	// lease_expires_at, so real time is the only way to expire one, and the
-	// bound is how slow a loaded runner can be -- not how fast this test is.
+	// Two seconds: the lease must outlive the claim's own round trip on a loaded runner.
 	execution, err := fixture.store.claimAllNetworks(t.Context(), "expired-worker", 2*time.Second)
 	if err != nil {
 		t.Fatalf("initial claim: %v", err)

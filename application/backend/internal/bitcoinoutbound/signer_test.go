@@ -19,13 +19,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// nonPalindromicTxID matters more than it looks.
-//
-// A txid of one repeated byte — "abab…ab" — reads the same forwards and
-// backwards, so a derivation that wrongly REVERSES the bytes produces an
-// identical hash and no assertion can tell the two apart. The first version of
-// this file used exactly that and passed against a deliberately broken
-// outpointOf. These 64 characters are asymmetric, so reversal changes the value.
+// Asymmetric, so a byte-order reversal changes the value; a repeated byte would hide it.
 const nonPalindromicTxID = "0123456789abcdef" + "fedcba9876543210" +
 	"00112233445566ff" + "99aabbccddeeff00"
 
@@ -36,8 +30,6 @@ func testKey(seed byte) *btcec.PrivateKey {
 	return key
 }
 
-// taprootAddress derives a real P2TR address and its script for a key, so the
-// signer is exercised against the same address form production uses.
 func taprootAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) {
 	t.Helper()
 	outputKey := txscript.ComputeTaprootKeyNoScript(key.PubKey())
@@ -63,15 +55,6 @@ func testSigner(t *testing.T, key *btcec.PrivateKey, treasury string) *TreasuryS
 	return signer
 }
 
-// TestTheSignedTransactionSpendsTheExactOutpoints is where the txid spelling
-// bites.
-//
-// This deployment stores a txid as "0x" + Core's reversed-hex DISPLAY form.
-// chainhash parses that display form directly, so only the prefix comes off —
-// reversing the bytes again would name a different, non-existent outpoint, and
-// the transaction would be rejected as spending nothing. Nothing else in the lane
-// would notice: the intent would be written, the holds taken, and only the node
-// would object.
 func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
@@ -94,8 +77,6 @@ func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 		t.Fatalf("SignReserved: %v", err)
 	}
 
-	// Round-trip the stored spelling through btcd and back: the outpoint the
-	// transaction names must be the one the reservation holds.
 	wantHash, err := chainhash.NewHashFromStr(strings.TrimPrefix(fundingTxID, "0x"))
 	if err != nil {
 		t.Fatalf("parse the funding txid: %v", err)
@@ -116,10 +97,6 @@ func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 	}
 }
 
-// TestTheTxIDIsInThisDeploymentsSpelling. Core answers in bare hex; every hash
-// here is 0x-prefixed and lowercase, and migration 42's CHECK refuses anything
-// else. A mismatch would be caught by the database — but only after the coins
-// were reserved and the transaction signed.
 func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
@@ -143,10 +120,6 @@ func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
 	}
 }
 
-// TestTheFeeIsReportedFromTheBuiltTransaction. The store compares this against
-// the reservation's independently derived fee, so it has to come from the
-// transaction rather than be echoed back from the plan — an echo would make that
-// comparison a tautology.
 func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
@@ -164,7 +137,6 @@ func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignReserved: %v", err)
 	}
-	// 900000 in, 890000 out.
 	if signed.FeeSat != 10_000 {
 		t.Fatalf("fee = %d, want the 10000 sat difference", signed.FeeSat)
 	}
@@ -173,9 +145,6 @@ func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
 	}
 }
 
-// TestACoinTheSignerCannotSpendIsRefused. Signing it with the treasury key would
-// produce an invalid transaction — after the holds were taken and the intent
-// written, which is the expensive moment to find out.
 func TestACoinTheSignerCannotSpendIsRefused(t *testing.T) {
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
@@ -196,27 +165,17 @@ func TestACoinTheSignerCannotSpendIsRefused(t *testing.T) {
 	}
 }
 
-// TestScriptForRefusesAnotherNetworksAddress. Paying one would create an output
-// nobody can spend, and the amount would still leave the treasury.
 func TestScriptForRefusesAnotherNetworksAddress(t *testing.T) {
 	key := testKey(1)
 	treasury, _ := taprootAddress(t, key)
 	signer := testSigner(t, key, treasury)
 
-	// A mainnet bech32 address, offered to a signet signer.
 	if _, err := signer.ScriptFor("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"); err == nil {
 		t.Fatal("a mainnet address must be refused on signet")
 	}
 }
 
-// TestSignedInputsOptIntoReplaceByFee.
-//
-// A fee bump spends the SAME outpoints as the attempt before it, so without a
-// BIP125 signal any node that has not enabled full-RBF answers
-// txn-mempool-conflict and refuses the replacement — while the original sits in
-// the mempool and confirms at the old rate. Full-RBF only became Core's default
-// in version 28, so relying on it would make the retry path silently depend on
-// the operator's node version.
+// Fee bumps reuse the outpoints; without BIP125 signalling, nodes without full-RBF refuse the replacement.
 func TestSignedInputsOptIntoReplaceByFee(t *testing.T) {
 	key := testKey(1)
 	treasury, script := taprootAddress(t, key)
@@ -247,9 +206,6 @@ func TestSignedInputsOptIntoReplaceByFee(t *testing.T) {
 	}
 }
 
-// wrappedSegwitAddress derives a real BIP-49 P2SH-P2WPKH address and its script
-// through the production constructor, so what is signed here is what allocation
-// would hand a depositor.
 func wrappedSegwitAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) {
 	t.Helper()
 	addr, err := btcaddress.NewBitcoinAddressFromPrivateKey(
@@ -264,13 +220,7 @@ func wrappedSegwitAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) 
 	return addr.String(), script
 }
 
-// verifyEveryInput runs each input through btcd's consensus script engine
-// against ITS OWN previous output.
-//
-// "SignReserved returned no error" is not the property that matters. A witness
-// can be well formed, the right length and made with a real key, and still fail
-// to unlock the output it is offered against — and the network is where that
-// would be discovered, after the coins were reserved and the run recorded.
+// Consensus-verifies each input against its own previous output; a clean SignReserved proves nothing.
 func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candidate) {
 	t.Helper()
 	tx, err := deserialize(wireBytes)
@@ -310,14 +260,7 @@ func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candid
 	}
 }
 
-// TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies walks the sweep lane's
-// exact arithmetic and signing path for a BIP-49 deployment.
-//
-// Every coin has a DISTINCT address and a DISTINCT value. That is not decoration:
-// a signer that reused one input's previous output for all of them produces the
-// right BIP143 preimage exactly when the coins are identical, and the wrong one
-// as soon as they are not — which is every real consolidation. A fixture where
-// they matched would pass against that bug.
+// Distinct addresses and values: identical coins hide a signer that reuses one input's prevout.
 func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 	treasuryKey := testKey(1)
 	treasury, treasuryScript := wrappedSegwitAddress(t, treasuryKey)
@@ -343,8 +286,6 @@ func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 		t.Fatalf("build the consolidation signer: %v", err)
 	}
 
-	// The same call the sweep lane makes, at the same shape: everything in, one
-	// output, no change.
 	priced, err := bitcoinutxo.Consolidate(coins, treasuryScript, 10, 0)
 	if err != nil {
 		t.Fatalf("price the consolidation: %v", err)
@@ -358,8 +299,6 @@ func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign the consolidation: %v", err)
 	}
-	// The sweep lane refuses a run whose signed fee disagrees with the priced
-	// one, so this is the check that would stop a BIP-49 deployment dead.
 	if signed.FeeSat != priced.FeeSat {
 		t.Fatalf("signer measured a %d sat fee, selector priced %d",
 			signed.FeeSat, priced.FeeSat)
@@ -369,14 +308,7 @@ func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 	}
 	verifyEveryInput(t, signed.Wire, priced.Coins)
 
-	// The fee estimate must cover the transaction that was actually built.
-	//
-	// txsize prices a wrapped input at 91 vB — the witness-discounted P2WPKH cost
-	// plus 23 undiscounted bytes of redeem script in the scriptSig — and every
-	// figure there is allowed to be high and never low. Too low and the
-	// transaction pays under the relay floor: no node propagates it, and nothing
-	// in this process reports a failure. Measuring the REAL vsize is the only
-	// check that answers whether 91 is right; restating the constant would not.
+	// Measure the real vsize: txsize constants may be high, never low, or the tx pays under the relay floor.
 	tx, err := deserialize(signed.Wire)
 	if err != nil {
 		t.Fatalf("deserialize: %v", err)
@@ -386,17 +318,13 @@ func TestAConsolidationOverWrappedSegwitCoinsSignsAndVerifies(t *testing.T) {
 		t.Fatalf("estimated %d vB for a transaction that serialized to %d vB: "+
 			"the fee would fall below the relay floor", signed.VSize, actualVSize)
 	}
-	// And not wildly above, or a BIP-49 deployment silently overpays every sweep.
-	// Three inputs of slack is the signature-length variation btcd's low-S
-	// grinding leaves.
+	// 3 vB per input of slack covers signature-length variation from btcd's low-S grinding.
 	if signed.VSize > actualVSize+3*len(coins) {
 		t.Fatalf("estimated %d vB against an actual %d: the estimate is not for "+
 			"this script type", signed.VSize, actualVSize)
 	}
 }
 
-// ownedAddress derives an address of any of the four owned forms, through the
-// same wallet code a deployment derives its deposit addresses with.
 func ownedAddress(
 	t *testing.T, key *btcec.PrivateKey, form btcaddress.BitcoinAddressType,
 ) (string, []byte) {
@@ -412,26 +340,7 @@ func ownedAddress(
 	return addr.String(), script
 }
 
-// TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm is R3's fee row of the
-// script matrix, which had exactly one cell filled.
-//
-// txsize prices each input form with a constant, and every one of those
-// constants is allowed to be high and never low. Too low and the transaction
-// pays under the relay floor: no node propagates it, nothing in this process
-// reports a failure, and the consolidation simply never confirms — on Bitcoin
-// that means the treasury is never topped up and every withdrawal fails for
-// insufficient funds. Measuring the REAL vsize of the transaction that was
-// actually built is the only check that answers whether a constant is right;
-// restating it in a test would not.
-//
-// Only P2SH-P2WPKH had that check. The other three constants — 58 vB for a
-// taproot key-path input, the discounted P2WPKH figure, and the undiscounted
-// legacy one — were unmeasured.
-//
-// The MIXED case is the one that cannot be inferred from the others: a signer
-// or a sizer that quietly assumes one script type per transaction is correct on
-// every single-form fixture and wrong on the first real consolidation, because a
-// deployment that has changed its address form over time holds coins of several.
+// The mixed case matters: a sizer assuming one script type per tx passes every single-form case.
 func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 	for _, form := range []struct {
 		name  string
@@ -447,8 +356,6 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 	} {
 		t.Run(form.name, func(t *testing.T) {
 			treasuryKey := testKey(1)
-			// The treasury is taproot throughout, so what varies between cases is
-			// the INPUT forms and nothing else.
 			treasury, treasuryScript := taprootAddress(t, treasuryKey)
 			base, err := NewTreasurySigner(treasuryKey, treasury, kernel.BitcoinSignet,
 				btcaddress.P2TR, &chaincfg.SigNetParams)
@@ -459,9 +366,7 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 			keys := map[string]*btcec.PrivateKey{}
 			var coins []bitcoinutxo.Candidate
 			for index, inputForm := range form.forms {
-				// A distinct key and a distinct value per coin: identical coins are
-				// the one arrangement in which a signer that reuses one input's
-				// previous output produces the right preimage anyway.
+				// Distinct keys and values: identical coins hide a signer that reuses one input's prevout.
 				key := testKey(byte(2 + index))
 				address, script := ownedAddress(t, key, inputForm)
 				keys[address] = key
@@ -493,8 +398,6 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 				t.Fatalf("signer measured a %d sat fee, selector priced %d",
 					signed.FeeSat, priced.FeeSat)
 			}
-			// Every input unlocks its OWN previous output, through btcd's
-			// consensus script engine.
 			verifyEveryInput(t, signed.Wire, priced.Coins)
 
 			tx, err := deserialize(signed.Wire)
@@ -507,9 +410,7 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 					"the fee falls below the relay floor and the consolidation never "+
 					"confirms", signed.VSize, actualVSize)
 			}
-			// And not wildly above, or the deployment overpays every consolidation.
-			// Three vB of slack per input is the signature-length variation btcd's
-			// low-S grinding leaves.
+			// 3 vB per input of slack covers signature-length variation from btcd's low-S grinding.
 			if signed.VSize > actualVSize+3*len(coins) {
 				t.Fatalf("estimated %d vB against an actual %d: the estimate is not "+
 					"for these script types", signed.VSize, actualVSize)

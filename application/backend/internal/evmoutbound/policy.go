@@ -12,8 +12,7 @@ const (
 	maximumFeeMultiplierBPS = uint64(100_000)
 )
 
-// NetworkPolicy is the deployment-approved monetary ceiling and pricing
-// policy for one concrete EVM network. Atomic values are native-asset units.
+// Atomic values are native-asset units.
 type NetworkPolicy struct {
 	GasHeadroomBPS         uint64
 	BaseFeeHeadroomBPS     uint64

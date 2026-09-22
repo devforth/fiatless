@@ -17,7 +17,6 @@ import (
 
 const signerKeyVersion = "local-signer-v1"
 
-// Hold is one reservation against the project's ledger balance.
 type Hold struct {
 	Purpose   string
 	AccountID uuid.UUID
@@ -25,26 +24,18 @@ type Hold struct {
 	Amount    ledger.ExactAmount
 }
 
-// Signed is what a chain's signing produced, and everything the shared
-// prepare records about it.
 type Signed struct {
-	// Wire is the exact serialized transaction; a rebroadcast sends it unchanged.
-	Wire []byte
-	// TxHash is 0x-prefixed and lowercase, in this deployment's one spelling.
-	TxHash string
-	// Identity is the protocol_identity object, whatever the chain records.
-	Identity any
-	// Principal and Fee are the two holds every chain takes; Extra is what a
-	// chain adds (Solana holds the destination account's rent).
+	// Exact signed bytes; a rebroadcast sends them unchanged.
+	Wire      []byte
+	TxHash    string
+	Identity  any
 	Principal Hold
 	Fee       Hold
 	Extra     []Hold
-	// Sidecar writes the chain's own intent row, whose guard is the chain's
-	// single-send rule; it runs after the signed intent and before the attempt.
+	// Sidecar's guard is the chain's single-send rule; it runs after the signed intent, before the attempt.
 	Sidecar func(tx *gorm.DB, prepared Prepared) error
 }
 
-// Prepared is the durable evidence one signing produced.
 type Prepared struct {
 	WithdrawalID              uuid.UUID
 	WithdrawalFencingToken    int64
@@ -59,11 +50,8 @@ type Prepared struct {
 	wire                []byte
 }
 
-// Wire returns the exact bytes to broadcast.
 func (p Prepared) Wire() []byte { return append([]byte(nil), p.wire...) }
 
-// PreparedFrom rebuilds the evidence of an earlier signing from what the
-// database holds, for a lane that re-sends persisted bytes.
 func PreparedFrom(
 	withdrawalID uuid.UUID, fence int64, intentID, attemptID, attemptToken uuid.UUID,
 	txHash string, wire []byte,
@@ -76,23 +64,16 @@ func PreparedFrom(
 	}
 }
 
-// PrepareOptions are the places the lanes' signings differ.
 type PrepareOptions struct {
-	// Before runs first, before any row lock (XRPL serialises sequence
-	// allocation here).
+	// Runs before any row lock (XRPL serialises sequence allocation here).
 	Before func(tx *gorm.DB) error
-	// ReleasePriorHoldsReason releases an earlier attempt's active holds before
-	// this one's are taken: uq_withdrawal_reservations_active permits one
-	// active hold per purpose, and inside one transaction the balance is never
-	// spendable to anyone else in between. Empty keeps them.
+	// uq_withdrawal_reservations_active allows one active hold per purpose, so prior holds go first. Empty keeps them.
 	ReleasePriorHoldsReason string
 	ProviderID              string
 }
 
-// Prepare signs one withdrawal and records the evidence (holds, signed intent,
-// the chain's sidecar, a started broadcast attempt) in one transaction, so no
-// state has coins held by nothing or an intent with no attempt. sign receives
-// the database clock because Tron's signed bytes carry it.
+// Holds, signed intent, sidecar and started attempt commit in one transaction.
+// sign gets the database clock because Tron's signed bytes carry it.
 func (s *Store) Prepare(
 	ctx context.Context, lease Lease, options PrepareOptions,
 	sign func(tx *gorm.DB, now time.Time) (Signed, error),
@@ -159,8 +140,6 @@ func (s *Store) Prepare(
 	return prepared, nil
 }
 
-// LockAccounts locks the project's asset accounts a signing holds against and
-// returns them by asset.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -186,7 +165,6 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 	return accounts, nil
 }
 
-// HoldsFor resolves the principal and fee holds every signing takes.
 func HoldsFor(
 	accounts map[uuid.UUID]uuid.UUID, lease Lease, principal ledger.ExactAmount,
 	nativeAssetID uuid.UUID, fee ledger.ExactAmount,
@@ -263,9 +241,7 @@ func (s *Store) insertSignedIntent(
 	return nil
 }
 
-// insertBroadcastAttempt opens the send record. The attempt number stays 1: a
-// re-claim increments the fencing token, so every signing generation gets its
-// own intent and attempt.
+// Attempt number stays 1: each re-claim bumps the fence, so every generation has its own intent and attempt.
 func (s *Store) insertBroadcastAttempt(
 	tx *gorm.DB, lease Lease, prepared Prepared, providerID string, startedAt time.Time,
 ) error {
@@ -288,17 +264,9 @@ func (s *Store) insertBroadcastAttempt(
 	return nil
 }
 
-// ErrInsufficientBalance is the reservation fence's refusal of a withdrawal
-// the project's confirmed balance cannot cover
-// (enforce_project_asset_balance_for_reservation, SQLSTATE 23514).
 var ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
 
-// IsInsufficientBalance reports whether err is that refusal, however wrapped.
-// It is a precondition of the payout, not a delivery that failed: a lane that
-// releases the claim and retries spends the whole attempt budget reaching the
-// same answer and then closes the payout as attempts_exhausted, which says
-// nothing about money. Every family classifies it through this one function so
-// the answer cannot differ by chain.
+// A precondition, not a failed delivery: retrying it only burns the attempt budget into attempts_exhausted.
 func IsInsufficientBalance(err error) bool {
 	if errors.Is(err, ErrInsufficientBalance) {
 		return true

@@ -55,7 +55,6 @@ func (r *outboundLifecycleRPC) BlockNumber(context.Context) (uint64, error) {
 
 func (r *outboundLifecycleRPC) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
 	if number == nil {
-		// The latest header is the one at the node's head.
 		number = new(big.Int).SetUint64(r.head)
 	}
 	header := r.headers[number.String()]
@@ -84,8 +83,6 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	ctx := context.Background()
 	fixture := seedOutboundLifecycleFixture(t)
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	// Seeded for its requested asset: that is what puts the native asset on the
-	// project's balance sheet. The balance itself is project scoped.
 	seedOutboundLifecycleBalanceWallet(t, fixture)
 
 	externalStore, err := repositories.NewExternalAPIStore(
@@ -93,12 +90,8 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		[]uuid.UUID{fixture.blockchainID},
 		map[uuid.UUID]string{fixture.blockchainID: "evm_hex"},
 		[]repositories.RuntimeAssetCapability{{
-			NetworkID: fixture.blockchainID,
-			Standard:  models.AssetStandardNative,
-			// The revision this "process" is pinned to. A capability without one
-			// is refused at construction, because a store that does not know
-			// which revision its loaders read cannot tell an asset admitted
-			// after startup from one it is actually serving.
+			NetworkID:         fixture.blockchainID,
+			Standard:          models.AssetStandardNative,
 			AllowlistRevision: 1,
 			WithdrawalEnabled: true,
 		}},
@@ -550,9 +543,6 @@ func assertOutboundLifecycleReplay(
 		}
 	}
 
-	// The terminal event names what was paid. EVM's own settlement payload
-	// omitted the amount entirely, so a merchant receiving `withdrawal.confirmed`
-	// still had to call back to learn what it was for.
 	var carriesMoney int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM outbox_events AS event

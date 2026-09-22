@@ -14,10 +14,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// probeNode answers a send and, while it is inside the call, reads back what the
-// database already knows. It is how "recorded BEFORE the send" is proved rather
-// than asserted: by the time a node has the bytes, the durable evidence either
-// exists or it does not.
+// Reads the database from inside the send, proving the evidence was durable before it.
 type probeNode struct {
 	db           *gorm.DB
 	wire         []byte
@@ -38,9 +35,7 @@ func (n *probeNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string
 	return SendAccepted, "node-1", nil
 }
 
-// lapseSweepLease ends the run's lease. Both timestamps move: the CHECK requires
-// expiry to be after acquisition, so backdating only the expiry describes a lease
-// that ended before it began.
+// Move both timestamps: the CHECK requires expiry after acquisition.
 func (f *outboundFixture) lapseSweepLease(t *testing.T, runID uuid.UUID) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -50,9 +45,6 @@ func (f *outboundFixture) lapseSweepLease(t *testing.T, runID uuid.UUID) {
 		 WHERE id = ?`, runID)
 }
 
-// consumeSweepReservation is what canonical ingestion does when it sees the
-// consolidation's inputs spent: the coins go, the reservation is consumed, and
-// the pointer from coin to reservation is cleared.
 func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 	t.Helper()
 	reservationID := f.scalar(t, `
@@ -72,14 +64,6 @@ func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 		 WHERE id = ?::uuid`, reservationID)
 }
 
-// TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending is the first half
-// of audit finding P0.7.
-//
-// The lane used to broadcast and only then write anything. The intent recorded
-// the transaction's shape but not its bytes, and nothing recorded that a send
-// had been attempted at all — so a crash left two indistinguishable states,
-// "signed, never offered" and "offered, answer unknown", of which only the
-// second can be finished by re-sending.
 func TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -98,7 +82,6 @@ func TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending(t *testing.T) {
 	if node.calls != 1 {
 		t.Fatalf("the node was called %d times, want 1", node.calls)
 	}
-	// THE POINT. Both facts were already durable when the bytes reached the node.
 	if node.intentsBytes != 1 {
 		t.Fatalf("%d consolidation intents held their exact bytes when the node was called, want 1",
 			node.intentsBytes)
@@ -107,7 +90,6 @@ func TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending(t *testing.T) {
 		t.Fatalf("%d send attempts were open when the node was called, want 1",
 			node.openAttempts)
 	}
-	// The persisted bytes are the ones that were sent, not a re-encoding.
 	stored := fixture.sweepWire(t)
 	if !bytes.Equal(stored, node.wire) {
 		t.Fatal("the bytes on the intent are not the bytes the node received")
@@ -134,19 +116,6 @@ func (f *outboundFixture) sweepWire(t *testing.T) []byte {
 	return wire
 }
 
-// TestACrashedConsolidationSendIsAdoptedFromTheChain is the money half of
-// P0.7.
-//
-// A crash between send and record left the run in `signing`. When the
-// transaction then confirmed, canonical ingestion consumed its coins — and after
-// that the run could not be rebuilt: a re-signing is refused over a non-active
-// reservation, and both LinkSweepTransaction and SettleSweep require
-// `broadcast`.
-//
-// The consequence is not a delay. The confirmation worker materialises effects
-// exactly once and admits the treasury credit only if a link already names that
-// address, so the depositor addresses are debited and nothing is credited back —
-// the project's ledger silently short by the whole swept amount.
 func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	first, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -154,9 +123,7 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	_ = first
 
 	settings := fixture.sweepSettings()
-	// The node REFUSES, the way bitcoind answers for a transaction it already has
-	// in a block (-27). Re-sending is therefore no route out at all, which leaves
-	// adoption as the only one — and lets this test tell the two apart.
+	// The node refuses, so a re-send cannot pass for adoption.
 	node := &stubNode{outcome: SendRejected,
 		err: errors.New("transaction already in block chain")}
 	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
@@ -176,7 +143,7 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// The crash is the absence of a SendSweep call. The attempt stays open.
+	// The crash is the absence of a SendSweep call.
 	if got := fixture.scalar(t, `
 		SELECT status FROM bitcoin_sweep_broadcast_attempts WHERE id = ?
 	`, prepared.AttemptID); got != "started" {
@@ -184,12 +151,9 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 	fixture.lapseSweepLease(t, run.ID)
 
-	// The transaction the dead worker sent is on chain, and its coins are gone.
 	fixture.observeDetected(t, prepared.TxID)
 	fixture.consumeSweepReservation(t, prepared.TxID)
 
-	// Nothing can re-sign it: the coins are consumed, which is exactly why
-	// re-signing is not a recovery on this lane.
 	reclaimed, err := fixture.store.ClaimSweep(
 		context.Background(), "sweep-worker-2", []uuid.UUID{fixture.blockchainID}, time.Hour)
 	if err != nil {
@@ -204,8 +168,7 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 	fixture.lapseSweepLease(t, run.ID)
 
-	// Through the worker, because an adoption nothing calls looks exactly like a
-	// lane with nothing to adopt.
+	// Through the worker: an adoption nothing calls would look like a lane with nothing to adopt.
 	if err := worker.SweepNext(context.Background(), settings); err != nil {
 		t.Fatalf("adopt the landed consolidation: %v", err)
 	}
@@ -223,8 +186,6 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 		t.Fatalf("the stranded attempt is %q, want accepted", got)
 	}
 
-	// THE TREASURY CREDIT. Without this link the confirmation worker skips it and
-	// there is no second pass.
 	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
 		t.Fatalf("link the adopted consolidation: %v", err)
 	}
@@ -258,7 +219,6 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	`, fixture.blockchainID); got != "confirmed" {
 		t.Fatalf("run status = %q, want confirmed", got)
 	}
-	// One consolidation transaction, not two. Adoption is never a second spend.
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_sweep_intents WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != "1" {
@@ -266,10 +226,6 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 }
 
-// TestACrashedConsolidationResendsItsExactBytes is the other exit from the same
-// crash: nothing landed, so the bytes may still be in the air. They are sent
-// again UNCHANGED — re-signing would produce a second valid transaction over the
-// same coins, and on Bitcoin both stay valid until one confirms.
 func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -322,9 +278,6 @@ func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 	}
 }
 
-// TestARefusedConsolidationRecordsItsRefusal. The run keeps its coins and stays
-// in `signing`, which is the safe state — but the refusal is now durable, so
-// "offered and refused" is distinguishable from "never offered".
 func TestARefusedConsolidationRecordsItsRefusal(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -360,10 +313,7 @@ func TestARefusedConsolidationRecordsItsRefusal(t *testing.T) {
 	}
 }
 
-// TestTheSweepAttemptTableIsWritableByTheRuntimeRole. A table with no grant is a
-// lane that fails at its first send in production and passes every test, because
-// tests connect as an owner. This deployment has shipped that exact defect
-// before.
+// Tests connect as the owner, so a missing grant passes everything else and fails in production.
 func TestTheSweepAttemptTableIsWritableByTheRuntimeRole(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole,
@@ -383,8 +333,7 @@ func TestTheSweepAttemptTableIsWritableByTheRuntimeRole(t *testing.T) {
 						privilege, granted, want)
 				}
 			}
-			// And the new intent columns, which a table-level grant covers but a
-			// column-level one would not.
+			// The new intent columns too, which a table-level grant covers but a column-level one would not.
 			var granted bool
 			if err := runtime.Raw(`
 				SELECT has_column_privilege(

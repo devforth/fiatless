@@ -11,8 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// drain runs the lane until it stops making progress, the way the scheduled task
-// does over successive cycles.
 func (f *ingestFixture) drain(t *testing.T, ingester *Ingester) {
 	t.Helper()
 	previous := cursorPositions{Next: -1, Replay: -1}
@@ -40,8 +38,6 @@ func (f *ingestFixture) cursor(t *testing.T) cursorPositions {
 	return row
 }
 
-// coinState is the whole answer a UTXO chain's history import has to produce:
-// which outpoints exist, and which of them the chain has already taken.
 type coinState struct {
 	TxID      string  `gorm:"column:txid"`
 	Vout      int     `gorm:"column:vout"`
@@ -62,10 +58,6 @@ func (f *ingestFixture) coins(t *testing.T) []coinState {
 	return coins
 }
 
-// at writes a transaction at an exact block position instead of the fixture's
-// running one. Historical import is defined by landing BELOW where the live
-// scanner already is, so a test that cannot choose the position cannot express
-// the case at all.
 func (f *ingestFixture) at(
 	t *testing.T, position int64, txByte, state string, effects map[string]string,
 ) (uuid.UUID, int64) {
@@ -84,10 +76,7 @@ func (f *ingestFixture) at(
 
 func hashOf(txByte string) string { return "0x" + strings.Repeat(txByte, 32) }
 
-// describe flattens a coin to a comparable string. The struct holds a pointer,
-// and comparing two of those compares ADDRESSES — which differ on every read, so
-// a struct comparison would fail on identical rows and, worse, could pass on
-// different ones if a pointer were ever reused.
+// coinState holds a pointer, so compare strings, not structs.
 func describe(coin coinState) string {
 	spent := "<none>"
 	if coin.SpentBy != nil {
@@ -97,35 +86,19 @@ func describe(coin coinState) string {
 		coin.TxID, coin.Vout, coin.AmountSat, coin.Status, spent)
 }
 
-// TestImportedHistoryBelowTheHighWaterMarkIsMaterialised is the reason this lane
-// gained a second cursor.
-//
-// The failure it pins is completely silent. bitcoin_utxo_ingestion_cursors.
-// next_position is monotonic by trigger, so once the live scanner has carried it
-// past a height, canonical rows written AT that height — which is exactly where
-// a pre-cutover wallet's history lands — are never examined. The wallet reaches
-// history_sync_status = 'completed', its balance is credited from chain_effects,
-// and not one of its outpoints exists. On a UTXO chain that is money the signer
-// cannot touch: every withdrawal reports insufficient funds against a balance
-// the operator can see.
-//
-// The first half of this test drives that hole deliberately, so the second half
-// is not a guard that would pass on a no-op.
+// The first half drives the hole, so the second cannot pass on a no-op.
 func TestImportedHistoryBelowTheHighWaterMarkIsMaterialised(t *testing.T) {
 	f := newIngestFixture(t)
 	ingester := f.ingester(t)
 
-	// Live: the scanner has carried the high-water mark to 101.
 	f.at(t, 100, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.005"})
 	f.drain(t, ingester)
 	if cursor := f.cursor(t); cursor.Next != 101 || cursor.Replay != 101 {
 		t.Fatalf("cursor = %+v, want both positions at 101", cursor)
 	}
 
-	// History: a pre-cutover deposit, mined eighty blocks earlier.
 	f.at(t, 20, "bb", "confirmed", map[string]string{"out:0": ownedAddress + "|0.007"})
 
-	// Nothing tells the lane about it yet, and this is what that costs.
 	f.drain(t, ingester)
 	if coins := f.coins(t); len(coins) != 1 {
 		t.Fatalf("coins = %d before the replay is registered, want only the live one; "+
@@ -163,21 +136,7 @@ func TestImportedHistoryBelowTheHighWaterMarkIsMaterialised(t *testing.T) {
 	}
 }
 
-// TestACoinSpentBeforeTheCutoverIsNotHeld is the money case, and it is the one
-// the newest-first address index makes easy to get wrong.
-//
-// Esplora pages an address's history newest first, so the transaction that SPENT
-// a coin is imported before the transaction that CREATED it. Marking a coin
-// spent is an UPDATE matching an existing row: apply the spend first and it
-// matches nothing, the creation follows, and the wallet is left holding an
-// `available` coin the chain took long ago. The reservation lane selects on
-// status alone, so that coin is then offered to the signer as fundable money —
-// producing a transaction that is invalid forever, against a balance report that
-// looks right.
-//
-// The two pages are registered here in the order Esplora would serve them, with
-// a full drain in between, which is the interleaving a 30-second ingest cycle
-// and a one-second history cycle actually produce.
+// Esplora pages newest first, so the spend is imported before the creation it consumes.
 func TestACoinSpentBeforeTheCutoverIsNotHeld(t *testing.T) {
 	f := newIngestFixture(t)
 	ingester := f.ingester(t)
@@ -185,7 +144,6 @@ func TestACoinSpentBeforeTheCutoverIsNotHeld(t *testing.T) {
 	f.at(t, 100, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.005"})
 	f.drain(t, ingester)
 
-	// Page one, newest first: the spend.
 	f.at(t, 60, "cc", "confirmed", map[string]string{
 		fmt.Sprintf("in:%s:0", hashOf("bb")): ownedAddress + "|-0.007",
 	})
@@ -194,7 +152,6 @@ func TestACoinSpentBeforeTheCutoverIsNotHeld(t *testing.T) {
 	}
 	f.drain(t, ingester)
 
-	// Page two, older: the deposit that spend consumed.
 	f.at(t, 30, "bb", "confirmed", map[string]string{"out:0": ownedAddress + "|0.007"})
 	if err := ReplayFrom(f.db, f.blockchainID, 30); err != nil {
 		t.Fatalf("register the second replay: %v", err)
@@ -221,14 +178,6 @@ func TestACoinSpentBeforeTheCutoverIsNotHeld(t *testing.T) {
 	}
 }
 
-// TestReplayWaitsForImportedHistoryToConfirm proves the trailing cursor inherits
-// the same barrier the high-water lane has.
-//
-// A history page lands `detected` and is confirmed later by the confirmation
-// worker. If the trailing cursor stepped over a position that still held
-// unconfirmed work it would never come back — it only moves forward within its
-// range — so the imported transaction it was pulled back FOR would be the one it
-// missed.
 func TestReplayWaitsForImportedHistoryToConfirm(t *testing.T) {
 	f := newIngestFixture(t)
 	ingester := f.ingester(t)
@@ -260,9 +209,6 @@ func TestReplayWaitsForImportedHistoryToConfirm(t *testing.T) {
 	}
 }
 
-// TestReplayIsIdempotent covers restart and re-delivery together: the history
-// worker may commit the same page twice, and the ingest task has no memory
-// between cycles beyond the two cursors.
 func TestReplayIsIdempotent(t *testing.T) {
 	f := newIngestFixture(t)
 	ingester := f.ingester(t)
@@ -275,7 +221,6 @@ func TestReplayIsIdempotent(t *testing.T) {
 	f.drain(t, ingester)
 
 	before := f.coins(t)
-	// Every page of the same wallet's history, replayed from the bottom again.
 	for repeat := 0; repeat < 3; repeat++ {
 		if err := ReplayFrom(f.db, f.blockchainID, 0); err != nil {
 			t.Fatalf("register replay %d: %v", repeat, err)
@@ -298,10 +243,6 @@ func TestReplayIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestReplayFromNeverLeadsTheHighWaterMark pins the direction of the pull-back.
-// LEAST, never an assignment: two wallets enrolled at once each name their own
-// oldest position and the lane owes the deeper of them, and a page whose oldest
-// position is above the high-water mark owes nothing at all.
 func TestReplayFromNeverLeadsTheHighWaterMark(t *testing.T) {
 	f := newIngestFixture(t)
 	ingester := f.ingester(t)
@@ -327,8 +268,6 @@ func TestReplayFromNeverLeadsTheHighWaterMark(t *testing.T) {
 	}
 }
 
-// TestReplayFromRefusesAnUnusableRequest keeps the durable pull-back from being
-// written on an argument nobody meant.
 func TestReplayFromRefusesAnUnusableRequest(t *testing.T) {
 	f := newIngestFixture(t)
 	for name, call := range map[string]func() error{
@@ -336,8 +275,6 @@ func TestReplayFromRefusesAnUnusableRequest(t *testing.T) {
 		"no network":      func() error { return ReplayFrom(f.db, uuid.Nil, 1) },
 		"negative height": func() error { return ReplayFrom(f.db, f.blockchainID, -1) },
 	} {
-		// The argument guard, not a database error: two of these hold a live
-		// *gorm.DB, so a statement failure would mean the guard let them past.
 		err := call()
 		if err == nil || !strings.Contains(err.Error(),
 			"bitcoin UTXO replay requires a transaction, a blockchain ID and a non-negative position") {
@@ -346,10 +283,6 @@ func TestReplayFromRefusesAnUnusableRequest(t *testing.T) {
 	}
 }
 
-// TestTheDatabaseRefusesATrailingCursorAboveTheHighWaterMark proves the
-// invariant is the schema's, not the caller's. A trailing position above the
-// high-water mark names a range that skips positions nothing has ever examined,
-// and every reader of `replay < next` would read it as "nothing owed".
 func TestTheDatabaseRefusesATrailingCursorAboveTheHighWaterMark(t *testing.T) {
 	f := newIngestFixture(t)
 	err := f.db.Exec(`

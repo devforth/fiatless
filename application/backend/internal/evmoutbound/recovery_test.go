@@ -16,12 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// recoveryTestLease must outlive the seed's OWN claim-and-prepare, not just the
-// test's patience. At 1500ms it did not: under a loaded host
-// PrepareSignedAttempt ran past it and the seed failed with "lease lost" -- the
-// product refusing an expired lease exactly as designed, surfacing as a flaky
-// test. The cost of the larger value is that waitForRecoveryLeaseExpiry sleeps
-// it out, so it is sized for headroom rather than made arbitrarily large.
+// Must outlive the seed's own claim-and-prepare on a loaded host; tests wait it out, so keep it modest.
 const recoveryTestLease = 5 * time.Second
 
 type recoveryPreparedFixture struct {
@@ -241,13 +236,7 @@ func seedRecoveryPreparedFixture(t *testing.T, leaseDuration time.Duration) reco
 	return recoveryPreparedFixture{preparationFixture: fixture, execution: execution, prepared: prepared}
 }
 
-// waitForRecoveryLeaseExpiry sleeps out the remainder of the claim's lease.
-//
-// It really does have to wait. Backdating lease_expires_at directly is refused
-// by the schema -- "running withdrawal lease ownership is fenced and expiry
-// cannot decrease" -- and correctly so: shortening a live lease is exactly how
-// two replicas come to believe they own the same withdrawal. So the only way to
-// reach an expired lease is for it to expire.
+// Must really wait: the schema refuses backdating a lease.
 func waitForRecoveryLeaseExpiry(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
 	t.Helper()
 	if err := db.Exec(`

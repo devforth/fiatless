@@ -27,19 +27,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestTheEVMRuntimeItselfProjectsAnOutboundReorg is G2 item 2 for EVM.
-//
-// EVM is the family whose reorg projection has the most existing coverage and
-// the least of it through the runtime: every test in evmoutbound reaches the
-// orphaned state by calling the projector inside a transaction the test opened,
-// and reaches the reappearance by inserting a canonical block. Neither proves
-// the scanner Provision builds detects the fork, and neither proves the
-// projector is wired into it.
-//
-// It is also the family where the fixture cannot choose its own hashes. An EVM
-// block hash is the keccak of its header, so the chain has to be built first
-// and the withdrawal seeded into a block that already exists — which is the
-// same order a real deployment experiences and a stronger fixture for it.
+// Block hashes are header keccaks, so the chain is built first and the withdrawal seeded into it.
 func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	lane := seedSettledEVMLane(t)
 	db := lane.db
@@ -63,9 +51,7 @@ func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 	runLiveTask(t, bundle.Tasks(), "canonical-evm-live")
 
-	// EVM rebroadcasts rather than re-signs, so one settled withdrawal has one
-	// signing generation. The shape is otherwise the shared one: a fence on each
-	// consumed hold, and a reversal of each settlement debit.
+	// EVM rebroadcasts rather than re-signs, so one settled withdrawal has one signing generation.
 	confirmationworker.AssertCanonicalOrphan(t, db, lane.withdrawalID, 1,
 		"network_fee,principal", "network_fee,principal")
 
@@ -77,14 +63,10 @@ func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	confirmationworker.AssertCanonicalReappearance(t, db, lane.withdrawalID, 2)
 }
 
-// ── the lane ───────────────────────────────────────────────────────────────
-
 const (
 	evmLaneChainID       = int64(8453)
 	evmLaneConfirmations = 2
-	// Lowercase because EVM addresses are case-insensitive and the canonical
-	// writer folds them; a fixture that disagreed with the fold would compare two
-	// spellings of one address and see two.
+	// Lowercase: the canonical writer folds EVM addresses.
 	evmLaneDestination = "0x00000000000000000000000000000000000000dd"
 )
 
@@ -99,10 +81,7 @@ type evmLane struct {
 	txHash        string
 }
 
-// signedTransaction reads back the bytes the lane DURABLY recorded and decodes
-// them into the transaction the node will re-mine. Rebuilding an equivalent
-// transaction here would produce a different hash and prove nothing: the point
-// of a reappearance is that the very bytes that were broadcast landed.
+// The durably recorded bytes: an equivalent rebuilt tx would hash differently.
 func (l evmLane) signedTransaction(t *testing.T) *types.Transaction {
 	t.Helper()
 	var raw []byte
@@ -126,8 +105,6 @@ func (l evmLane) signedTransaction(t *testing.T) *types.Transaction {
 	return transaction
 }
 
-// seedSettledEVMLane drives the real EVM outbound lane to a confirmed
-// withdrawal on a network the canonical runtime can serve.
 func seedSettledEVMLane(t *testing.T) evmLane {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -180,10 +157,7 @@ func seedSettledEVMLane(t *testing.T) evmLane {
 	}
 }
 
-// seedEVMNetwork writes the immutable configuration the canonical EVM runtime
-// reads and the withdrawal lane's admission gates require. The runtime does not
-// seed its own: unlike Tron, Solana and XRPL, an EVM network's identity, assets
-// and policy are provisioned outside it.
+// Unlike Tron, Solana and XRPL, an EVM network's identity, assets and policy are provisioned outside the runtime.
 func seedEVMNetwork(
 	t *testing.T, db *gorm.DB, node *evmForkNode, sender string,
 ) (uuid.UUID, uuid.UUID) {
@@ -197,10 +171,7 @@ func seedEVMNetwork(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, 'EVM', 'ETH', ?, true)`, chainID,
-		// The claim gate requires the logical chain's code to name the SAME
-		// numeric chain the runtime identity does, or be one of the two chains
-		// that predate the convention. A uuid-suffixed code is refused, and the
-		// refusal reads as "no eligible withdrawal" with nothing else to go on.
+		// The claim gate needs the chain code to name the runtime's numeric chain; otherwise it silently claims nothing.
 		"evm-"+strconv.FormatInt(evmLaneChainID, 10), coinID)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
@@ -266,11 +237,7 @@ func seedEVMNetwork(
 	return blockchainID, assetID
 }
 
-// seedHealthyEVMCheckpoint anchors the canonical stream at the node's genesis,
-// with the hash that header really has. Without it the withdrawal cannot even be
-// claimed: the spend gate refuses a network whose canonical cursor is missing,
-// stale or halted, which is the same refusal a real deployment gets while its
-// scanner is behind.
+// The spend gate refuses a network whose canonical cursor is missing, stale or halted.
 func seedHealthyEVMCheckpoint(
 	t *testing.T, db *gorm.DB, node *evmForkNode, blockchainID uuid.UUID,
 ) {
@@ -297,8 +264,7 @@ func seedHealthyEVMCheckpoint(
 func seedEVMWithdrawal(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID) uuid.UUID {
 	t.Helper()
 	withdrawalID := uuid.New()
-	// 2.5 against a fee that cannot equal it: the two settlement amounts must
-	// differ so a reversal posted to the wrong role cannot pass unnoticed.
+	// Principal and fee differ, so a reversal posted to the wrong role cannot pass.
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
@@ -313,9 +279,6 @@ func seedEVMWithdrawal(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUI
 	return withdrawalID
 }
 
-// observeEVMInclusion records the transaction in a block the NODE already
-// serves, so the runtime's scanner and this fixture agree about the chain's
-// shape. A hand-chosen block hash would be one no header could produce.
 func observeEVMInclusion(
 	t *testing.T, db *gorm.DB, node *evmForkNode,
 	blockchainID, assetID uuid.UUID, prepared evmoutbound.PreparedSignedAttempt,
@@ -405,22 +368,14 @@ func evmLaneRuntimeConfig() evmruntime.Config {
 	}
 }
 
-// ── the node ───────────────────────────────────────────────────────────────
-
-// evmForkNode serves a synthetic EVM chain whose branch above one height can be
-// replaced. Header hashes are keccak of the header, exactly as on a real chain,
-// so the fixture cannot choose them and every hash in the database has to come
-// from here.
 type evmForkNode struct {
-	mutex   sync.Mutex
-	chainID *big.Int
-	headers map[uint64]*types.Header
-	blocks  map[uint64]*types.Block
-	receipt *types.Receipt
-	remined common.Hash
-	head    uint64
-	// landingPosition is the height the withdrawal is seeded into: far enough
-	// below the head that the confirmation policy is already satisfied.
+	mutex           sync.Mutex
+	chainID         *big.Int
+	headers         map[uint64]*types.Header
+	blocks          map[uint64]*types.Block
+	receipt         *types.Receipt
+	remined         common.Hash
+	head            uint64
 	landingPosition uint64
 }
 
@@ -435,8 +390,6 @@ func newEVMForkNode(chainID int64, head uint64) *evmForkNode {
 	return node
 }
 
-// build lays a self-consistent run of headers, each naming the previous one's
-// real hash. salt distinguishes a replacement branch from the original.
 func (n *evmForkNode) build(from, to uint64, parent common.Hash, salt uint64) {
 	baseTime := uint64(time.Now().UTC().Add(-time.Hour).Unix())
 	for position := from; position <= to; position++ {
@@ -453,15 +406,12 @@ func (n *evmForkNode) build(from, to uint64, parent common.Hash, salt uint64) {
 	}
 }
 
-// hashAt is the real keccak hash of the header at a height, lowercased the way
-// the canonical writer stores an EVM hash.
 func (n *evmForkNode) hashAt(position uint64) string {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	return strings.ToLower(n.headers[position].Hash().Hex())
 }
 
-// landing is where the withdrawal is recorded as having landed.
 func (n *evmForkNode) landing() (uint64, string, string) {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
@@ -470,9 +420,6 @@ func (n *evmForkNode) landing() (uint64, string, string) {
 		strings.ToLower(header.ParentHash.Hex())
 }
 
-// fork replaces every block from position upward. Everything below keeps the
-// hash this deployment ingested, so the rewind walks back to the common
-// ancestor and stops.
 func (n *evmForkNode) fork(position uint64) {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
@@ -480,8 +427,6 @@ func (n *evmForkNode) fork(position uint64) {
 	n.build(position, n.head, n.headers[position-1].Hash(), 1)
 }
 
-// reappear mines the durably signed transaction again, above the current head,
-// and grows the branch far enough for the confirmation policy to be satisfied.
 func (n *evmForkNode) reappear(
 	t *testing.T, transaction *types.Transaction, depth uint64,
 ) {
@@ -531,9 +476,7 @@ func (n *evmForkNode) HeaderByNumber(
 		return n.headers[n.head], nil
 	}
 	if !number.IsUint64() {
-		// Safe and finalized are negative sentinels. This chain reports neither,
-		// which is the conservative shape: the scanner then anchors behind the
-		// accepted reorg window rather than at a tag it cannot trust.
+		// Reports no safe/finalized tags, so the scanner anchors behind the reorg window.
 		return nil, errors.New("this node exposes no block tags")
 	}
 	header, produced := n.headers[number.Uint64()]
@@ -575,7 +518,7 @@ func (n *evmForkNode) TransactionByHash(
 	return nil, false, errors.New("by-hash path is not exercised by this test")
 }
 
-// ── history dependencies the bundle refuses to compose without ─────────────
+// The bundle refuses to compose without history dependencies.
 
 type evmLaneHistoryClient struct{}
 

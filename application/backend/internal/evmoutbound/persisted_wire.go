@@ -12,13 +12,9 @@ import (
 
 const maxPersistedSignedTransactionWireBytes = 1 << 20
 
-// ErrPersistedTransactionEvidence is returned when persisted signed-transaction
-// evidence is incomplete, malformed, or inconsistent with the expected request.
-// It carries no decode or signer detail, so corrupt persistence exposes nothing.
+// Carries no decode or signer detail, so corrupt persistence exposes nothing.
 var ErrPersistedTransactionEvidence = errors.New("invalid persisted EVM transaction evidence")
 
-// PersistedSignedTransactionEvidence is the complete, secret-free transaction
-// evidence read from durable storage.
 type PersistedSignedTransactionEvidence struct {
 	WireBytes        []byte
 	TxHash           string
@@ -26,9 +22,6 @@ type PersistedSignedTransactionEvidence struct {
 	ProtocolIdentity ProtocolIdentity
 }
 
-// VerifyPersistedSignedTransaction validates persisted wire bytes against their
-// hashes, protocol identity, expected lowercase source, and original request.
-// It returns an immutable SignedTransaction whose WireBytes method is defensive.
 func VerifyPersistedSignedTransaction(
 	evidence PersistedSignedTransactionEvidence,
 	expectedSourceAddress string,

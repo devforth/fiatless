@@ -9,25 +9,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrNothingToPark is the ordinary idle outcome.
 var ErrNothingToPark = errors.New("no Bitcoin withdrawal needs operator attention")
 
-// A signed Bitcoin transaction never expires, so a signed withdrawal stops for
-// two reasons adoption cannot finish; neither releases anything.
+// A signed Bitcoin tx never expires, so neither code releases anything.
 const (
-	// codeSignedAttemptsExhausted: the retries ran out while the transaction
-	// can still confirm.
-	codeSignedAttemptsExhausted = "bitcoin_signed_attempts_exhausted"
-	// codeSignedCoinsSpentElsewhere: a transaction this system did not sign
-	// took the reserved outpoints, so the signed one can never confirm.
+	// Retries ran out; the transaction can still confirm.
+	codeSignedAttemptsExhausted   = "bitcoin_signed_attempts_exhausted"
 	codeSignedCoinsSpentElsewhere = "bitcoin_signed_coins_spent_elsewhere"
 )
 
-// ParkUnresolvableSigning opens an operator case for one signed Bitcoin
-// withdrawal with no automated way forward. It releases nothing: neither time
-// nor an attempt counter proves a no-send, and
-// reject_release_of_signed_bitcoin_reservation refuses the coin release. Leaving
-// operator_attention requires an audit event, so no worker can close the case.
+// Releases nothing: neither time nor an attempt count proves a no-send.
 func (s *Store) ParkUnresolvableSigning(
 	ctx context.Context, networkIDs []uuid.UUID, owner string,
 ) (uuid.UUID, error) {
@@ -139,7 +130,6 @@ func (s *Store) ParkUnresolvableSigning(
 			return ErrNothingToPark
 		}
 
-		// Straight to operator_attention: the remaining decision is a human's.
 		parked := tx.Exec(`
 			UPDATE outbound_reconciliation_cases
 			   SET status = 'operator_attention', next_attempt_at = NULL,
@@ -155,7 +145,6 @@ func (s *Store) ParkUnresolvableSigning(
 			return ErrStateConflict
 		}
 
-		// The withdrawal carries the code too: it is where an operator looks first.
 		flagged := tx.Exec(`
 			UPDATE withdrawals
 			   SET last_error = ?, last_error_at = clock_timestamp(),

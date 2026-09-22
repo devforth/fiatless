@@ -28,8 +28,7 @@ type observedReconciliationState struct {
 	holds     []reconciliationRebroadcastHoldRow
 }
 
-// ResolveObservedReconciliation records that an external lookup observed the
-// immutable intent hash. It creates no send attempt and preserves both holds.
+// Creates no send attempt and preserves both holds.
 func (s *Store) ResolveObservedReconciliation(
 	ctx context.Context,
 	lease ReconciliationLease,

@@ -34,42 +34,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// ── what this file is ──────────────────────────────────────────────────────
-//
-// The reorg tests next door compose a scan.Scanner by hand: a test stream, a
-// test decoder, allowlist revision 1, a provider called "rewind-test". They
-// prove the projection survives a real rewind transaction, which is what
-// mattered when the projection was broken.
-//
-// They do not prove the runtime a deployment actually starts is wired to do it.
-// Between a hand-composed scanner and the one Provision builds sit four things
-// that can each silently break a rewind and nothing else:
-//
-//	the stream       — the rewind reads and writes a cursor keyed by stream
-//	                   name. A runtime scanning live:tron:canonical:v1 while a
-//	                   test proves live:rewind:test:v1 proves a different cursor.
-//	the source       — the family's own node adapter decides how a block hash is
-//	                   SPELLED. Fork detection is a string comparison against the
-//	                   hash the writer stored; an adapter that spells it
-//	                   differently either never detects a fork or detects one on
-//	                   every block.
-//	the decoder      — pinned to the activated allowlist revision, not to 1.
-//	the ReorgProjector — the runtime passes its own confirmation processor. A
-//	                   runtime that passed nil would rewind blocks and silently
-//	                   leave every settled withdrawal in them paid and unreversed.
-//
-// So each test below seeds a settled withdrawal through that family's real
-// outbound lane, composes the family runtime through New + Provision, forks the
-// node under it, and runs the runtime's OWN live task. Only the node RPC is a
-// fixture; everything from Provision down is the deployment's.
+// Composes each family runtime through New + Provision; only the node RPC is a fixture.
 
-// tronReorgConfig matches the confirmation count the lane already provisioned.
-// Seeding is idempotent but not permissive: a runtime that disagreed with the
-// persisted policy would be refused, and that refusal is the wrong failure for
-// this test to be exercising.
-// tronRequiredConfirmations is the count the lane provisions, and therefore how
-// far above the reappearance the fork must be built before the transaction can
-// confirm again.
+// Must match what the lane provisions: a runtime disagreeing with the persisted policy is refused.
 const tronRequiredConfirmations = 20
 
 func tronReorgConfig(owner string) tronruntime.Config {
@@ -79,9 +46,6 @@ func tronReorgConfig(owner string) tronruntime.Config {
 	}
 }
 
-// reorgAttempts distinguishes a withdrawal that landed on its first signature
-// from one that landed on a re-signature: different shapes in the database, not
-// the same shape twice.
 var reorgAttempts = []struct {
 	name       string
 	resign     bool
@@ -91,7 +55,6 @@ var reorgAttempts = []struct {
 	{"second attempt", true, 2},
 }
 
-// TestTheTronRuntimeItselfProjectsAnOutboundReorg is G2 item 2 for Tron.
 func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	for _, attempt := range reorgAttempts {
 		t.Run(attempt.name, func(t *testing.T) {
@@ -108,25 +71,10 @@ func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compose the Tron runtime: %v", err)
 			}
-			// The state a healthy deployment is in the instant before the chain
-			// forks under it: the runtime's own stream, one past the block the
-			// withdrawal landed in, recording that block's hash. The lane seeds a
-			// cursor far behind it, because the lane's business is the withdrawal
-			// and not the scan.
-			//
-			// Before Provision, not after: Provision re-reads the existing
-			// checkpoint's anchor header from the node, so a cursor the node cannot
-			// serve fails there instead of rewinding here.
-			//
-			// This is the FIXTURE, not the subject. Everything the assertions read
-			// — the case, the fences, the reversals, the outbox — is written by the
-			// runtime's scanner from here on.
+			// Before Provision: it re-reads the checkpoint's anchor from the node and fails on one it cannot serve.
 			armTheStreamAtTheFork(t, db, inclusion, "live:tron:canonical:v1")
 
-			// Provisioned against the chain as it stood: Provision re-reads the
-			// checkpoint's anchor from the node and REFUSES when the two disagree.
-			// So a runtime never boots into a fork — it boots, and the fork
-			// arrives underneath it, which is the sequence below.
+			// Provision before forking: it refuses a checkpoint the node disagrees with.
 			if err := bundle.Provision(t.Context()); err != nil {
 				t.Fatalf("provision the Tron runtime: %v", err)
 			}
@@ -137,10 +85,6 @@ func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 			confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
 				attempt.generation, "network_fee,principal", "network_fee,principal")
 
-			// And the other half: the same transaction is mined again on the
-			// winning branch. Nothing here writes a block, a posting or a
-			// checkpoint — the node serves the transaction and the runtime's own
-			// two tasks re-import it, confirm it, and resolve the case.
 			assertReverted(t, db, orphan.TransactionID())
 			node.reappear(t, orphaned, tronRequiredConfirmations)
 			drainLiveAndConfirm(t, bundle.Tasks(), "tron", 4)
@@ -151,9 +95,6 @@ func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	}
 }
 
-// ── shared fixture ─────────────────────────────────────────────────────────
-
-// inclusionCoordinates is where a settled withdrawal's transaction landed.
 type inclusionCoordinates struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	BlockID      uuid.UUID `gorm:"column:inclusion_block_id"`
@@ -182,12 +123,7 @@ func readInclusion(t *testing.T, db *gorm.DB, transactionID uuid.UUID) inclusion
 	return inclusion
 }
 
-// armTheStreamAtTheFork moves the runtime's own cursor to one past the orphaned
-// block and records the ancestor the rewind has to land on.
-//
-// Without the ancestor row the scanner cannot rewind at all: walking back from a
-// block whose parent it has never seen is indistinguishable from being pointed
-// at a chain this deployment has no history of, and it halts instead.
+// Without the ancestor row the scanner halts instead of rewinding.
 func armTheStreamAtTheFork(
 	t *testing.T, db *gorm.DB, inclusion inclusionCoordinates, stream string,
 ) {
@@ -222,9 +158,6 @@ func armTheStreamAtTheFork(
 	}
 }
 
-// runLiveTask runs the runtime's own ingestion task, by the name it schedules it
-// under. A runtime that stopped contributing that task would fail here rather
-// than quietly assert nothing.
 func runLiveTask(t *testing.T, scheduled []tasks.Task, prefix string) {
 	t.Helper()
 	for _, task := range scheduled {
@@ -239,55 +172,35 @@ func runLiveTask(t *testing.T, scheduled []tasks.Task, prefix string) {
 	t.Fatalf("the provisioned runtime contributed no %s task", prefix)
 }
 
-// ── Tron node ──────────────────────────────────────────────────────────────
-
-// tronForkNode is a Tron node that has forked at the height the withdrawal
-// landed in: same ancestor, a different block, and empty blocks above it.
 type tronForkNode struct {
-	genesis  *api.BlockExtention
-	ancestor *api.BlockExtention
-	// reappearAt is the height on the fork where the orphaned transaction is
-	// mined again, and reappearance is what the node serves there.
+	genesis      *api.BlockExtention
+	ancestor     *api.BlockExtention
 	reappearAt   uint64
 	reappearance *api.TransactionExtention
 	reappearInfo *core.TransactionInfo
-	// original is the block the withdrawal landed in, by the hash this
-	// deployment recorded. The node serves it until fork() is called.
-	original  *api.BlockExtention
-	forkFrom  uint64
-	forked    bool
-	head      int64
-	blockTime int64
+	original     *api.BlockExtention
+	forkFrom     uint64
+	forked       bool
+	head         int64
+	blockTime    int64
 }
 
-// fork replaces the branch from the orphaned height upward. Everything below is
-// untouched, so the rewind walks back exactly to the common ancestor.
 func (n *tronForkNode) fork() {
 	n.forked = true
 	n.head = int64(n.forkFrom) + 2
 }
 
-// reappear mines the orphaned transaction again, one block up the fork, and
-// grows the branch far enough above it for the confirmation policy to be
-// satisfied. The transaction is rebuilt from the rows the lane wrote, so the
-// decoder produces the SAME event key and the SAME effect key rather than a
-// second event that merely looks alike.
+// Rebuilt from the lane's rows so the decoder yields the same event and effect keys.
 func (n *tronForkNode) reappear(t *testing.T, orphaned orphanedTransaction, depth int64) {
 	t.Helper()
 	owner, err := tronaddress.NewTronAddressFromBase58(orphaned.Sender)
 	if err != nil {
 		t.Fatalf("decode the Tron sender %q: %v", orphaned.Sender, err)
 	}
-	// A contract type this runtime does not model, carrying only owner_address.
-	// The decoder's default arm attributes its fee and emits nothing else, which
-	// is exactly the one fee event the lane recorded — a TransferContract would
-	// additionally emit a native transfer root the original never had.
+	// An unmodelled contract type: the decoder emits only the fee, like the original; a TransferContract would add a root.
 	body := protowire.AppendBytes(
 		protowire.AppendTag(nil, 1, protowire.BytesType), owner.Bytes())
-	// ABOVE the current head, never at a height the first drain has already
-	// committed. The rewind's own drain walks the fork forward as far as the node
-	// serves, so re-mining at fork+1 would put the transaction in a block this
-	// deployment has already ingested — and the scanner never reads a block twice.
+	// Above the head: the scanner never re-reads a block it already committed.
 	n.reappearAt = uint64(n.head) + 1
 	n.reappearance = &api.TransactionExtention{
 		Txid: decodeHash(t, orphaned.TxHash),
@@ -343,9 +256,6 @@ func newTronForkNode(t *testing.T, inclusion inclusionCoordinates) *tronForkNode
 	}
 }
 
-// forkedBlock is a block on the branch this deployment has never seen. Each
-// height gets its own id, because one id repeated would fail the scanner's
-// parent-linkage check for reasons unrelated to the fork.
 func (n *tronForkNode) forkedBlock(number int64) *api.BlockExtention {
 	id := n.forkedID(number)
 	parent := n.ancestor.Blockid
@@ -364,9 +274,7 @@ func (n *tronForkNode) forkedBlock(number int64) *api.BlockExtention {
 	return block
 }
 
-// forkedID gives each forked height its own id. One id repeated would make the
-// branch's blocks indistinguishable and fail the parent-linkage check for
-// reasons that have nothing to do with the fork.
+// Distinct per height: one repeated id fails the scanner's parent-linkage check.
 func (n *tronForkNode) forkedID(number int64) []byte {
 	id := bytes.Clone(n.original.Blockid)
 	id[0] ^= 0xff
@@ -421,9 +329,6 @@ func decodeHash(t *testing.T, hash string) []byte {
 	return raw
 }
 
-// ── Solana ─────────────────────────────────────────────────────────────────
-
-// solanaRequiredConfirmations is the count the lane provisions.
 const solanaRequiredConfirmations = 1
 
 func solanaReorgConfig(owner string) solanaruntime.Config {
@@ -433,10 +338,6 @@ func solanaReorgConfig(owner string) solanaruntime.Config {
 	}
 }
 
-// TestTheSolanaRuntimeItselfProjectsAnOutboundReorg is G2 item 2 for Solana, on
-// all three settled shapes: native, an SPL payment to a destination that already
-// held the mint, and one that had to open the destination's token account and so
-// carries a third settlement root for its rent.
 func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	for _, lane := range []struct {
 		name            string
@@ -444,9 +345,7 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 		rent            int64
 		fencePurposes   string
 		settlementRoles string
-		// compensations is how many settlement roots the landing generation had,
-		// and therefore how many reversal/re-debit pairs the resolution owes. The
-		// rent-bearing shape has three, which is the count a literal 2 got wrong.
+		// Settlement roots of the landing generation: the reversal/re-debit pairs owed.
 		compensations int
 	}{
 		{"native", false, 0, "network_fee,principal", "network_fee,principal", 2},
@@ -493,9 +392,7 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	}
 }
 
-// solanaForkNode is a Solana cluster that has forked at the slot the withdrawal
-// landed in. Only produced slots are listed by GetBlocks, which is how a node
-// distinguishes a real block from a slot whose leader missed its turn.
+// GetBlocks lists only produced slots, which is how a node tells a block from a skipped slot.
 type solanaForkNode struct {
 	genesis      solanago.Hash
 	reappearAt   uint64
@@ -607,10 +504,7 @@ func (n *solanaForkNode) GetBlockWithOpts(
 	return block, nil
 }
 
-// solanaHash reads the 32 bytes back out of the 0x-hex spelling the canonical
-// source writes. Solana's own JSON is base58, but the scanner compares the
-// stored spelling, so a fixture that fed base58 back in would compare two
-// different renderings of the same block and see a fork that is not there.
+// Stored hashes are 0x-hex, not Solana's base58; feeding base58 back would fake a fork.
 func solanaHash(t *testing.T, hash string) solanago.Hash {
 	if t != nil {
 		t.Helper()
@@ -627,23 +521,13 @@ func solanaHash(t *testing.T, hash string) solanago.Hash {
 	return value
 }
 
-// ── XRPL ───────────────────────────────────────────────────────────────────
-
 func xrplReorgConfig(owner string) xrplruntime.Config {
 	return xrplruntime.Config{
 		Enabled: true, Owner: owner,
 	}
 }
 
-// TestTheXRPLRuntimeItselfProjectsAnOutboundReorg is G2 item 2 for XRPL, and it
-// exercises the one divergence this runtime repairs rather than reports.
-//
-// XRPL pins MaxReorgDepth to 1 on purpose: a validated ledger cannot be
-// replaced, so reaching the reorg path at all means the assumption the runtime
-// rests on is false. Anything deeper than one ledger halts the lane and closes
-// the withdrawal spend gate. Exactly one is the documented residual — repaired
-// by a rewind — and a repair that reverses postings is only safe if it reverses
-// them completely. That is what is asserted here.
+// XRPL allows a one-ledger rewind; its repair is safe only if it reverses postings completely.
 func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	for _, attempt := range reorgAttempts {
 		t.Run(attempt.name, func(t *testing.T) {
@@ -686,10 +570,7 @@ func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	}
 }
 
-// xrplForkNode is a rippled endpoint whose validated ledger at the withdrawal's
-// sequence is replaced by another. It serves `ledger` and `server_info` over
-// real HTTP because the XRPL Source owns its own JSON-RPC client: there is no
-// node interface to stub.
+// Real HTTP: the XRPL Source owns its JSON-RPC client, so there is no interface to stub.
 type xrplForkNode struct {
 	mutex        sync.Mutex
 	reappearAt   uint64
@@ -724,7 +605,6 @@ func (n *xrplForkNode) fork() {
 	n.head = n.forkFrom
 }
 
-// forkedHash gives the replacing ledger a hash this deployment has never seen.
 func (n *xrplForkNode) forkedHash(position uint64) string {
 	raw := []byte(n.original)
 	raw[0] = 'F'
@@ -747,19 +627,12 @@ func (n *xrplForkNode) ledgerAt(position uint64) (hash, parent string, found boo
 	}
 }
 
-// reappear re-validates the orphaned transaction in a ledger above the current
-// head. XRPL settles on validation, so one ledger above is already final.
 func (n *xrplForkNode) reappear(t *testing.T, orphaned orphanedTransaction) {
 	t.Helper()
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	n.reappearAt = n.head + 1
-	// An AccountSet, deliberately NOT a Payment. The canonical writer refuses a
-	// re-import whose transaction ENVELOPE differs from the stored one — sender,
-	// recipient, fee, raw fee and success are hashed together — and the lane
-	// recorded no recipient. A Payment would carry a Destination, and the writer
-	// would reject the whole ledger with transaction_envelope_mismatch rather
-	// than resurrect the withdrawal.
+	// AccountSet, not Payment: the lane recorded no recipient, and a Destination would mismatch the envelope.
 	n.reappearance = fmt.Sprintf(`{
 		"Account": %[1]q,
 		"Fee": %[2]q,
@@ -844,15 +717,11 @@ func (n *xrplForkNode) transactionsAt(position uint64) []json.RawMessage {
 // rippleEpochOffset converts the Ripple epoch to Unix seconds.
 const rippleEpochOffset = 946684800
 
-// rippledHash spells a stored hash the way a node does: UPPERCASE bare hex. The
-// fixture must not pre-normalise it, or the decoder's own normalisation — the
-// thing that decides whether a fork is even visible — would go unexercised.
+// rippled's UPPERCASE bare hex, not pre-normalised, so the decoder's own normalisation is exercised.
 func rippledHash(hash string) string {
 	return strings.ToUpper(strings.TrimPrefix(hash, "0x"))
 }
 
-// orphanedTransaction is the identity a fork has to re-mine for a reappearance
-// to be the SAME transaction rather than a lookalike beside it.
 type orphanedTransaction struct {
 	TxHash string `gorm:"column:tx_hash"`
 	Sender string `gorm:"column:sender_address"`
@@ -876,9 +745,6 @@ func readOrphanedTransaction(
 	return orphaned
 }
 
-// assertReverted refuses to let a reappearance test run forward from a state
-// that was never orphaned, which would make it a first-arrival test wearing a
-// reappearance's name.
 func assertReverted(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 	t.Helper()
 	var state string
@@ -891,12 +757,6 @@ func assertReverted(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 	}
 }
 
-// assertReconfirmed names the reappearance's own precondition, so a resolution
-// that never ran reports why instead of leaving its counters at zero for an
-// unstated reason. The failure message carries the three things that separate
-// the ways this can go wrong: the transaction never came back, it came back as
-// a SECOND row beside the original, or it came back and has not accrued enough
-// confirmations yet.
 func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 	t.Helper()
 	var row struct {
@@ -936,25 +796,17 @@ func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 		t.Fatalf("the re-mined transaction is %q, not confirmed: %+v; the "+
 			"resolution only runs on the transition INTO confirmed", row.State, row)
 	}
-	// The fork's copy has to be recognised as the same transaction. A second row
-	// would resolve nothing and leave the withdrawal's accounts frozen forever.
 	if row.Rows != 1 {
 		t.Fatalf("the reappearance produced %d transaction rows for one hash: %+v",
 			row.Rows, row)
 	}
-	// At least one event at the NEW inclusion. Not "some event of this
-	// transaction": on a family whose decoder keys its event differently from
-	// the lane fixture the old orphaned event survives beside the new one, and
-	// reading either at random would make this assertion a coin toss.
+	// At the new inclusion: the old orphaned event can survive beside the new one.
 	if row.Canonical < 1 {
 		t.Fatalf("the reappeared transaction has no canonical event at its own "+
 			"inclusion: %+v", row)
 	}
 }
 
-// drainLiveAndConfirm runs the runtime's ingestion and confirmation tasks
-// alternately until they stop changing anything, which is what the scheduler
-// does at its own cadence.
 func drainLiveAndConfirm(t *testing.T, scheduled []tasks.Task, family string, rounds int) {
 	t.Helper()
 	for round := 0; round < rounds; round++ {
@@ -963,16 +815,7 @@ func drainLiveAndConfirm(t *testing.T, scheduled []tasks.Task, family string, ro
 	}
 }
 
-// ── re-mining a Solana transaction ─────────────────────────────────────────
-
-// reappear mines the orphaned transaction again above the current head.
-//
-// It is a self-transfer of zero lamports, so every account's delta is zero once
-// the fee is added back into account 0's — which means the decoder emits the fee
-// event and nothing else, under the SAME event key and effect key the lane
-// recorded. A transaction that actually moved lamports would emit a second
-// event the original never had, and the old orphaned one would survive beside
-// the new one instead of being carried forward.
+// A zero-lamport self-transfer, so the decoder emits only the fee event under the lane's keys.
 func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, depth uint64) {
 	t.Helper()
 	payer, err := solanago.PublicKeyFromBase58(orphaned.Sender)
@@ -1012,8 +855,6 @@ func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, de
 	n.head = n.reappearAt + depth
 }
 
-// solanaSignature reads the 64 bytes back out of the 0x-hex spelling the lane
-// stored, which is what makes the re-mined transaction the same transaction.
 func solanaSignature(t *testing.T, hash string) solanago.Signature {
 	t.Helper()
 	raw, err := hex.DecodeString(strings.TrimPrefix(hash, "0x"))

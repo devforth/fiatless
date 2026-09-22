@@ -34,10 +34,6 @@ func nodeWith(t *testing.T, response string) (*NodeRPC, *stubCaller) {
 	return node, caller
 }
 
-// TestEstimateSmartFeeReadsCoresUnit pins the unit at the boundary. Getting this
-// wrong by a factor of 1000 is invisible — the number is plausible either way —
-// and it either overpays a thousandfold or drops the transaction below the relay
-// floor where no node will forward it.
 func TestEstimateSmartFeeReadsCoresUnit(t *testing.T) {
 	// 0.00012 BTC/kvB is 12 sat/vB: 0.00012 * 100_000_000 / 1000.
 	node, caller := nodeWith(t, `{"feerate":0.00012,"blocks":6}`)
@@ -66,9 +62,6 @@ func TestEstimateSmartFeeReadsCoresUnit(t *testing.T) {
 	}
 }
 
-// TestNoEstimateIsUnavailableNotFree is the case a fresh or resyncing node
-// produces. Reading the absent feerate as zero and sending a zero-fee
-// transaction would look like a successful withdrawal that never confirms.
 func TestNoEstimateIsUnavailableNotFree(t *testing.T) {
 	node, _ := nodeWith(t, `{"errors":["Insufficient data or no feerate found"],"blocks":0}`)
 	if _, err := node.EstimateSmartFee(context.Background(), 6); err == nil {
@@ -87,9 +80,6 @@ func TestNoEstimateIsUnavailableNotFree(t *testing.T) {
 	}
 }
 
-// TestAnAbsurdEstimateIsRefusedNotClamped covers the ceiling. A compromised or
-// buggy node returning a wild number must stop the lane, not quietly spend the
-// maximum on every withdrawal.
 func TestAnAbsurdEstimateIsRefusedNotClamped(t *testing.T) {
 	node, _ := nodeWith(t, `{"feerate":0.05,"blocks":6}`) // 5000 sat/vB
 	source, err := NewPolicyFeeSource(node, bitcoinutxo.FeeRatePolicy{
@@ -107,8 +97,6 @@ func TestAnAbsurdEstimateIsRefusedNotClamped(t *testing.T) {
 	}
 }
 
-// TestAQuietNetworkIsClampedUpToTheFloor is the asymmetry: the floor clamps
-// where the ceiling refuses.
 func TestAQuietNetworkIsClampedUpToTheFloor(t *testing.T) {
 	node, _ := nodeWith(t, `{"feerate":0.00000100,"blocks":6}`) // 0.1 sat/vB -> ceil 1
 	source, err := NewPolicyFeeSource(node, bitcoinutxo.FeeRatePolicy{
@@ -126,8 +114,6 @@ func TestAQuietNetworkIsClampedUpToTheFloor(t *testing.T) {
 	}
 }
 
-// TestAnUnusablePolicyIsRefusedAtComposition: a ceiling below the floor would
-// refuse every withdrawal, and there is no reason to discover that later.
 func TestAnUnusablePolicyIsRefusedAtComposition(t *testing.T) {
 	node, _ := nodeWith(t, `{"feerate":0.00012,"blocks":6}`)
 	for name, policy := range map[string]bitcoinutxo.FeeRatePolicy{

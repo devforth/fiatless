@@ -11,11 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// acceptedSend takes the withdrawal to a send the node accepted, which moves it
-// to `broadcast`. Acceptance is the node's promise to relay, not the chain's
-// promise to mine: a transaction can be evicted from every mempool — expiry, a
-// full mempool at a low fee rate — and never confirm, while the withdrawal
-// still holds both ledger holds and the coins.
 func (f *outboundFixture) acceptedSend(t *testing.T) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -49,14 +44,6 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	}
 }
 
-// TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut.
-//
-// A signed Bitcoin transaction never expires, so an accepted send that never
-// confirms has no proof of absence to release anything on: the bytes stay
-// valid for as long as the coins are unspent. With no attempts left the only
-// honest ending is the operator case the lane already opens for exhausted
-// rows, and it must open it for a `broadcast` row too — the holds and the
-// coins stay exactly where they are.
 func TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -90,22 +77,8 @@ func TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut(t *testin
 	}
 }
 
-// TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmitsIt.
-//
-// With attempts left, the Bitcoin-correct recovery of an evicted send is a
-// requeue: the retry re-signs the SAME coins at a higher fee rate, and the
-// chain lets at most one of the two confirm, which is exactly why a rejected
-// or unanswered send requeues from `signing` today with no proof at all. The
-// proof an evicted `broadcast` row needs is therefore not one of absence but of
-// eviction — the node no longer holds the txid in its mempool (getmempoolentry
-// answers "not in mempool"), every reserved outpoint is still unspent
-// (gettxout), no chain transaction carries any of the withdrawal's intent
-// txids, and the coin reservation is still active — and the transition it
-// needs is broadcast -> queued, which migration 8's lifecycle trigger admits
-// only on the XRPL absence proof. Until a migration widens that arm for a
-// Bitcoin withdrawal whose coins are still reserved to it and whose intents are
-// all absent from the ingested chain, every loop steps over the row and it
-// stays parked, holds and coins intact. This test is that pin.
+// Pins a known gap: an evicted `broadcast` row cannot requeue until the lifecycle trigger admits
+// broadcast -> queued on a Bitcoin eviction proof; today it admits only XRPL's absence proof.
 func TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmitsIt(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -142,7 +115,6 @@ func TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmits
 		t.Fatalf("%s active ledger holds, want both kept while the row is parked", got)
 	}
 
-	// The requeue a fee bump needs, and the exact refusal it meets.
 	err := f.db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued', next_attempt_at = clock_timestamp(),

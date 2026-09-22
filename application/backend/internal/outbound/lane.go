@@ -1,9 +1,4 @@
-// Package outbound is the one withdrawal lane core: the claim, the ledger
-// holds and signed evidence, the broadcast record, hash-keyed settlement and
-// the recovery endings shared by every chain that signs one transaction per
-// withdrawal. What differs by chain (the sidecar intent table and its guard,
-// signing, classifying a node's answer, the proof a signed transaction cannot
-// land, XRPL's sequence, Bitcoin's coins) comes in through callbacks.
+// Package outbound is the withdrawal lane core shared by chains that sign one transaction per withdrawal.
 package outbound
 
 import (
@@ -24,13 +19,10 @@ var (
 	ErrSigningFailed   = errors.New("signing failed")
 	ErrStateConflict   = errors.New("outbound state changed underneath the worker")
 	ErrNothingToSettle = errors.New("no withdrawal is ready to settle")
-	// ErrClaimSigned is ReleaseUnsignedClaim's refusal: this claim's signing
-	// committed, so the chain's proof of absence owns the row.
-	ErrClaimSigned = errors.New("the claim's signing committed; recovery owns the withdrawal")
+	ErrClaimSigned     = errors.New("the claim's signing committed; recovery owns the withdrawal")
 )
 
-// SendOutcome is what a broadcast attempt established. Ambiguous is not a
-// failure: the outcome is unknown until chain-specific evidence resolves it.
+// Ambiguous is not a failure: the tx may still land until chain evidence resolves it.
 type SendOutcome string
 
 const (
@@ -39,7 +31,6 @@ const (
 	SendAmbiguous SendOutcome = "ambiguous"
 )
 
-// Lease is one worker's exclusive, fenced claim on a withdrawal.
 type Lease struct {
 	WithdrawalID uuid.UUID
 	BlockchainID uuid.UUID
@@ -50,20 +41,14 @@ type Lease struct {
 	ExpiresAt    time.Time
 }
 
-// Lane names one chain in the shared statements.
 type Lane struct {
-	// Name is the word error messages use ("Solana").
 	Name string
-	// Namespace is the chain_runtime_identities namespace the claim admits, so
-	// a withdrawal cannot be signed on a network the ledger is not scanning.
-	Namespace string
-	// Protocol is signed_transaction_intents.protocol.
-	Protocol string
-	// Serializer names the byte encoding of a signed intent.
+	// Namespace confines claims to networks the ledger is scanning.
+	Namespace  string
+	Protocol   string
 	Serializer string
 }
 
-// Store owns the shared durable transitions of one chain's withdrawal lane.
 type Store struct {
 	db   *gorm.DB
 	lane Lane
@@ -77,8 +62,7 @@ func NewStore(db *gorm.DB, lane Lane) (*Store, error) {
 	return &Store{db: db, lane: lane}, nil
 }
 
-// DatabaseTime is the one clock a decision compared to clock_timestamp() may
-// be stamped with.
+// Stamp any time a CHECK compares to clock_timestamp() with this, never the app clock.
 func DatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
 func (s *Store) transaction(ctx context.Context, body func(tx *gorm.DB) error) error {

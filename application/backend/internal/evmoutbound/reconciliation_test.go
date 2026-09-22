@@ -191,9 +191,7 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 		t.Fatalf("claim retry fixture: %v", err)
 	}
 	const safeCode = "provider_still_unavailable"
-	// An hour, not half a second: the assertion below is that an unelapsed delay
-	// is unclaimable, and with a sub-second delay the wall clock between these
-	// two statements decides the outcome. Under -p 4 it lost.
+	// An hour: with a sub-second delay the wall clock between statements decides the outcome.
 	const retryDelay = time.Hour
 	if err := fixture.store.RetryReconciliation(t.Context(), lease, retryDelay, safeCode); err != nil {
 		t.Fatalf("schedule reconciliation retry: %v", err)
@@ -247,9 +245,7 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 
 func TestStoreClaimReconciliationRecoversExpiredRunningLeaseAtomically(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	// Two seconds for the same reason as store_test.go's expiring claim: a
-	// 100ms lease can expire inside the claim's own round trip on a loaded
-	// runner, and the failure looks like a broken guard rather than a slow host.
+	// Two seconds: a shorter lease can expire inside the claim's own round trip on a loaded runner.
 	first, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "expired-reconciler", 2*time.Second)
 	if err != nil {
 		t.Fatalf("claim expiring reconciliation: %v", err)

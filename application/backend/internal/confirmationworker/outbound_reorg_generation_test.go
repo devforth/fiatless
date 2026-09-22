@@ -32,21 +32,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// reorgLane is one settled-withdrawal shape the reorg projection must handle.
-// The five here are every lane that re-signs rather than rebroadcasts, plus the
-// two SPL variants that differ only in whether the payment opened the
-// destination's token account.
 type reorgLane struct {
 	name  string
 	seed  func(*testing.T, bool) laneOrphan
 	shape orphanShape
 }
 
-// reorgAttempt distinguishes a withdrawal that landed on its first signature
-// from one that landed on a re-signature. They are different shapes in the
-// database, not the same shape twice: every earlier attempt's reservations stay
-// in the table forever, so a projection that reads holds across generations sees
-// twice what the payment cost.
+// Re-signed withdrawals keep every earlier attempt's holds, so the two shapes differ.
 type reorgAttempt struct {
 	name       string
 	resign     bool
@@ -78,9 +70,7 @@ var reorgLanes = []reorgLane{
 		},
 	},
 	{
-		// The destination already holds the mint, so nothing is created and
-		// the shape is the ordinary two. Kept next to the rent-bearing case
-		// so a repair that made rent MANDATORY would be caught here.
+		// No rent: catches a repair that made rent mandatory.
 		name: "solana spl without rent",
 		seed: func(t *testing.T, resign bool) laneOrphan {
 			return seedSettledSolanaLane(t, true, solanaRents(resign, 0)...)
@@ -110,26 +100,6 @@ var reorgLanes = []reorgLane{
 	},
 }
 
-// TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane is the regression for
-// two defects that shared one cause: the projection read a withdrawal's holds
-// and settlement roots as if a withdrawal were signed once and cost exactly two
-// things.
-//
-// Neither is true off EVM. Tron, Solana and XRPL re-sign rather than rebroadcast,
-// and every earlier attempt's reservations stay in the table forever — so a
-// second-attempt payment carried four holds where the loader demanded two and the
-// SQL fence guard demanded a fence for all four. And an SPL payment that opens a
-// destination token account carries a THIRD hold and a third settlement root for
-// its rent, which the fence purpose CHECK could not even name.
-//
-// Both failed the same way, and it is the worst way available: the projection
-// raised inside the canonical scanner's rewind transaction, so the entire rewind
-// rolled back. Not the withdrawal — the whole block. The chain could not rewind
-// past it again, ever, and every deposit in the same rewind was lost with it.
-//
-// Each lane below is driven through its own real store: claim, sign, broadcast,
-// observe, settle — and for the second attempt, through that lane's own recovery
-// path, so the several generations exist because the lane made them.
 func TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane(t *testing.T) {
 	for _, lane := range reorgLanes {
 		for _, attempt := range reorgAttempts {
@@ -145,29 +115,19 @@ func TestOutboundReorgProjectsTheMatchedGenerationOnEveryLane(t *testing.T) {
 	}
 }
 
-// laneOrphan is a settled withdrawal on some chain, ready to be orphaned.
 type laneOrphan struct {
 	db            *gorm.DB
 	withdrawalID  uuid.UUID
 	transactionID uuid.UUID
 }
 
-// orphanShape is what a projected orphan must own, by name rather than by count.
 type orphanShape struct {
-	// signingGeneration is the attempt whose holds and roots this case owns. It
-	// is the whole point of the repair: on a re-signed withdrawal the other
-	// generations' rows are still there and must be left alone.
 	signingGeneration int64
-	// fencePurposes and settlementRoles are comma-joined and sorted, so the
-	// failure message shows what was actually fenced rather than a count.
-	fencePurposes   string
-	settlementRoles string
+	fencePurposes     string
+	settlementRoles   string
 }
 
-// projectCanonicalOrphan reverts one settled outbound transaction and projects
-// the reorg in the scanner's own transaction, which is where ReverseReorgTx
-// really runs — and, crucially, where a projection failure takes the whole
-// rewind down with it.
+// One transaction like the scanner's rewind, so a projection failure fails the whole rewind.
 func projectCanonicalOrphan(t *testing.T, db *gorm.DB, transactionID uuid.UUID, workerID string) {
 	t.Helper()
 	processor, err := NewProcessor(db, workerID)
@@ -210,8 +170,6 @@ func projectCanonicalOrphan(t *testing.T, db *gorm.DB, transactionID uuid.UUID, 
 	}
 }
 
-// assertCanonicalOrphan checks the durable consequences, not that a row appeared.
-// A case with no reversal is the same silent loss wearing a row.
 func assertCanonicalOrphan(
 	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, want orphanShape,
 ) {
@@ -242,16 +200,11 @@ func assertCanonicalOrphan(
 	if caseRow.Cases != 1 || caseRow.Status != "open" || caseRow.FormerStatus != "confirmed" {
 		t.Fatalf("reorg case = %+v", caseRow)
 	}
-	// The case must name the intent that actually landed, which on a re-signed
-	// withdrawal is the LATEST generation and never the first.
 	if caseRow.SigningGeneration != want.signingGeneration {
 		t.Fatalf("case is against signing generation %d, want %d",
 			caseRow.SigningGeneration, want.signingGeneration)
 	}
 
-	// Every fence names a hold of that generation, and that hold is one the
-	// settlement CONSUMED — an earlier attempt's hold is released, so this is
-	// what distinguishes the two on lanes that re-sign to the same accounts.
 	var fences struct {
 		Purposes    *string `gorm:"column:purposes"`
 		Unmatched   int64   `gorm:"column:unmatched"`
@@ -312,8 +265,6 @@ func assertCanonicalOrphan(
 			"generation %d and every such hold fenced", fences, want.signingGeneration)
 	}
 
-	// Every settlement debit is reversed exactly once, by a credit of the same
-	// amount on the same account, linked to this case.
 	type reversalPair struct {
 		Role             string          `gorm:"column:role"`
 		DebitAmount      decimal.Decimal `gorm:"column:debit_amount"`
@@ -370,8 +321,7 @@ func assertCanonicalOrphan(
 			t.Fatalf("%s reversal = %+v", pair.Role, pair)
 		}
 	}
-	// The amounts must all differ, or a reversal credited to the wrong role
-	// would still balance and every assertion above would still pass.
+	// Amounts must differ, or a reversal on the wrong role would still balance.
 	for index, pair := range pairs {
 		for _, other := range pairs[index+1:] {
 			if pair.DebitAmount.Equal(other.DebitAmount) {
@@ -393,12 +343,7 @@ func assertCanonicalOrphan(
 	}
 }
 
-// ── Tron ───────────────────────────────────────────────────────────────────
-
-// seedSettledTronLane drives the real Tron lane to a confirmed withdrawal. When
-// resign is set it first signs a transaction, has the node reject it, lets the
-// reference-block window close and recovers — which is Tron's own re-sign path
-// and leaves generation 1's holds released in place.
+// resign: sign, reject, let the window close and recover, leaving generation 1's holds released.
 func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 	t.Helper()
 	fixture := seedTronNetwork(t)
@@ -409,8 +354,7 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 		if err != nil || execution == nil {
 			t.Fatalf("claim the Tron withdrawal: %v", err)
 		}
-		// A window short enough to close inside the test, and a rejection so the
-		// broadcast attempt is closed rather than left in flight.
+		// A window short enough to close in the test, and a rejection so the attempt is closed, not in flight.
 		prepared, err := fixture.store.PrepareSignedTransaction(
 			context.Background(), execution.Lease, fixture.signer, tronSigningRequest(100*time.Millisecond))
 		if err != nil {
@@ -471,12 +415,7 @@ func tronSigningRequest(window time.Duration) tronoutbound.SigningRequest {
 	}
 }
 
-// waitForTronExpiration polls the DATABASE clock rather than Go's, then stamps
-// the checkpoint's block with it. Since migration 31 the proof reads the CHAIN
-// clock, the newest canonical block's block_time, not clock_timestamp(): a
-// scanner that has not read past the expiration cannot prove absence. On a
-// container the two clocks are not the same clock, so the block is stamped
-// from the database's.
+// The absence proof reads the newest block's time, so stamp it from the database clock, not Go's.
 func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, expiration time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -501,10 +440,6 @@ func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, ex
 	t.Fatal("the Tron reference-block window never closed")
 }
 
-// ── Solana ─────────────────────────────────────────────────────────────────
-
-// solanaRents repeats one rent across both attempts, which is the ordinary case:
-// the destination's token account either exists throughout or does not.
 func solanaRents(resign bool, rent int64) []int64 {
 	if resign {
 		return []int64{rent, rent}
@@ -516,15 +451,12 @@ const (
 	solanaSourcePubkey      = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
 	solanaDestinationPubkey = "3n1mGMhVXfgCLZrLTGDFrPeqZKgNBiRLpvSEVh4ANHrY"
 	solanaBlockhash         = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
-	// solanaWatermarkSlot is deliberately nothing like the block heights below:
-	// a slot and a block height are different counters.
+	// Not a block height: a slot and a block height are different counters.
 	solanaWatermarkSlot = 500_000
 	solanaDecimals      = 9
-	// splDecimals is deliberately not nine, so a token amount scaled by the
-	// native decimals would be four hundred times the payment.
+	// Not nine, so a token amount scaled by native decimals is caught.
 	splDecimals = 6
-	// destinationRentLamports is a cluster's rent-exempt minimum for a 165-byte
-	// token account, and roughly four hundred times a signature fee.
+	// Rent-exempt minimum for a 165-byte token account.
 	destinationRentLamports int64 = 2_039_280
 )
 
@@ -538,8 +470,7 @@ type solanaReorgFixture struct {
 	withdrawalID  uuid.UUID
 }
 
-// solanaReorgSigner returns distinct bytes per signing: two signings ARE two
-// different transactions, and signed_transaction_intents is unique on the digest.
+// Distinct bytes per signing: signed_transaction_intents is unique on the digest.
 type solanaReorgSigner struct {
 	address string
 	seq     byte
@@ -555,18 +486,7 @@ func (s *solanaReorgSigner) Sign(solanaoutbound.TransferPlan) (string, string, e
 	return base64.StdEncoding.EncodeToString([]byte{1, s.seq}), base58.Encode(raw), nil
 }
 
-// seedSettledSolanaLane drives the real Solana lane to a confirmed withdrawal.
-//
-// rents carries one entry per attempt, in order, and a non-zero entry makes that
-// attempt fund a destination token account — the third hold and the third
-// settlement root. Two entries means the lane re-signs through its own recovery:
-// the blockhash ages out, ingestion has read past the window, and generation 1's
-// holds are released and left in place.
-//
-// The two entries need not agree, and in production they often will not: a token
-// account that did not exist when the first attempt was signed may exist by the
-// time the second is, because anybody may create it. That is a withdrawal whose
-// generations cost DIFFERENT things.
+// One rent per attempt; non-zero funds the destination token account, two entries re-sign via recovery.
 func seedSettledSolanaLane(t *testing.T, spl bool, rents ...int64) laneOrphan {
 	t.Helper()
 	if len(rents) == 0 || len(rents) > 2 {
@@ -595,8 +515,7 @@ func seedSettledSolanaLane(t *testing.T, spl bool, rents ...int64) laneOrphan {
 			}); err != nil {
 			t.Fatalf("hold the first Solana attempt: %v", err)
 		}
-		// Past the window, and ingestion has read past it too: the only state in
-		// which this lane may conclude the transaction never landed.
+		// Past the window, and ingestion has read past it too: only then may the lane conclude it never landed.
 		if err := fixture.store.RecoverExpired(context.Background(), "solana-recovery",
 			[]uuid.UUID{fixture.blockchainID}, 100_101,
 			solanaoutbound.IngestionHorizon{Slot: solanaWatermarkSlot, BlockHeight: 100_101},
@@ -738,9 +657,7 @@ func seedSolanaCheckpoint(t *testing.T, fixture *solanaReorgFixture) {
 		solanaWatermarkSlot, hash)
 }
 
-// seedSPLAsset publishes an allowlist revision carrying one SPL token AND adopts
-// it on the scanner's checkpoint. Publishing without adopting is a chain-wide
-// outage in production and, here, a spend gate that refuses every reservation.
+// Publish and adopt together: a published revision nobody adopted refuses every reservation.
 func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 	t.Helper()
 	mint := solanago.NewWallet().PublicKey().String()
@@ -802,8 +719,6 @@ func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 	return tokenID
 }
 
-// observeSolanaInclusion ingests the confirmed transaction with the fee effect
-// Solana attributes to its payer.
 func observeSolanaInclusion(
 	t *testing.T, fixture *solanaReorgFixture, txHash string, feeLamports int64,
 ) uuid.UUID {
@@ -854,8 +769,6 @@ func observeSolanaInclusion(
 	return txID
 }
 
-// ── XRPL ───────────────────────────────────────────────────────────────────
-
 const (
 	xrplTreasuryAddress    = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 	xrplDestinationAddress = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
@@ -871,8 +784,7 @@ type xrplReorgFixture struct {
 	withdrawalID uuid.UUID
 }
 
-// xrplReorgSigner returns a distinct hash per signing, in rippled's UPPERCASE
-// bare hex — normalising it is the lane's job, not the signer's.
+// rippled's UPPERCASE bare hex; normalising it is the lane's job, not the signer's.
 type xrplReorgSigner struct {
 	address string
 	seq     int
@@ -885,10 +797,7 @@ func (s *xrplReorgSigner) Sign(map[string]any) (string, string, error) {
 	return fmt.Sprintf("120000%02x", s.seq), strings.ToUpper(fmt.Sprintf("%064x", s.seq)), nil
 }
 
-// seedSettledXRPLLane drives the real XRPL lane to a confirmed withdrawal. The
-// re-sign uses the lane's own requeue-on-rejection: a tem-class rejection proves
-// the transaction never applied and never consumed the sequence, so the retry
-// re-reads the SAME sequence — which migration 44 admits.
+// Re-signs via a tem-class rejection, which consumes no sequence, so the retry reuses the same one.
 func seedSettledXRPLLane(t *testing.T, resign bool) laneOrphan {
 	t.Helper()
 	fixture := seedXRPLNetwork(t)
@@ -1024,10 +933,6 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	}
 }
 
-// observeXRPLInclusion ingests the confirmed transaction with NO fee effect,
-// which is what XRPL actually produces on a successful payment: the sender's
-// delta is amount+fee as one balance change. The balance-change EVENT is still
-// written, because the reorg projection needs the canonical inclusion evidence.
 func observeXRPLInclusion(
 	t *testing.T, fixture *xrplReorgFixture, txHash string, feeDrops int64,
 ) uuid.UUID {
@@ -1069,11 +974,6 @@ func observeXRPLInclusion(
 	return txID
 }
 
-// ── shared seeding ─────────────────────────────────────────────────────────
-
-// seedProjectAssetAccount opens one funded asset account. The credit is an
-// audited operator adjustment because that is the only source that can put a
-// balance there without a chain effect behind it.
 func seedProjectAssetAccount(
 	t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID, actor string,
 ) {
@@ -1130,7 +1030,6 @@ func assertWithdrawalConfirmed(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID
 	}
 }
 
-// seedTronNetwork is everything a Tron withdrawal needs except the signing.
 func seedTronNetwork(t *testing.T) tronReorgFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -1192,8 +1091,7 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 2.5 TRX principal against a 0.42 TRX fee: the two settlement amounts must
-	// differ so a reversal posted to the wrong role cannot pass unnoticed.
+	// Principal and fee differ, so a reversal posted to the wrong role cannot pass.
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, allowlist_revision,
@@ -1230,22 +1128,6 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	}
 }
 
-// TestOutboundReorgResolvesAReappearanceOnEveryLane closes the other half of the
-// projection, on the same five lanes and both attempts the orphan matrix covers.
-//
-// Opening the case is not the whole lane: when the very same signed transaction
-// becomes canonical again the case must RESOLVE, and resolution is guarded by a
-// count of compensating postings. That count was the literal 2, so a rent-bearing
-// withdrawal — three debits reversed, three re-debited — could open a case it
-// could never close, and its accounts stayed frozen forever with no operator
-// action able to release them. A withdrawal whose accounts are frozen cannot be
-// paid and cannot be refunded; it is money that has stopped moving in both
-// directions.
-//
-// The count is the visible symptom of the same mistake the orphan direction had:
-// treating "what this withdrawal cost" as a constant rather than as the roots of
-// the generation that actually landed. So the reappearance is proved over every
-// lane and both attempts, not only over the shape that first broke.
 func TestOutboundReorgResolvesAReappearanceOnEveryLane(t *testing.T) {
 	for _, lane := range reorgLanes {
 		for _, attempt := range reorgAttempts {
@@ -1261,18 +1143,13 @@ func TestOutboundReorgResolvesAReappearanceOnEveryLane(t *testing.T) {
 	}
 }
 
-// resolveCanonicalReappearance makes the orphaned transaction canonical again —
-// the same transaction, in the same block — and runs the production resolution
-// inside one transaction, exactly as the canonical scanner does.
 func resolveCanonicalReappearance(t *testing.T, orphan laneOrphan) {
 	t.Helper()
 	processor, err := NewProcessor(orphan.db, "reorg-projector")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Read from the database, never stamped here: the resolution compares this
-	// instant against clock_timestamp() in its own guards, and an application
-	// clock a few milliseconds off fails intermittently.
+	// From the database, not Go: the resolution's guards compare it to clock_timestamp().
 	var now time.Time
 	if err := orphan.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
 		t.Fatalf("read the database clock: %v", err)
@@ -1319,10 +1196,7 @@ func resolveCanonicalReappearance(t *testing.T, orphan laneOrphan) {
 	}
 }
 
-// assertCanonicalReappearance requires the four things a resolution owes: every
-// reversal paired with its own re-debit, no account left frozen, exactly one
-// event, and a closed case. `compensations` is how many settlement roots the
-// landing generation had — the number the old literal 2 got wrong.
+// compensations is the landing generation's settlement-root count.
 func assertCanonicalReappearance(
 	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, compensations int,
 ) {
@@ -1379,18 +1253,7 @@ func assertCanonicalReappearance(
 	}
 }
 
-// TestOutboundReorgFencesOnlyTheAttemptThatPaid is the case where the two
-// generations of one withdrawal cost DIFFERENT things.
-//
-// The first attempt had to open the destination's token account and held its
-// rent. That attempt expired without landing, and by the time the retry was
-// signed the account existed — anybody may create it — so the transaction that
-// actually landed paid no rent at all. Generation 1 therefore leaves an
-// account_rent hold behind that generation 2 has no counterpart for.
-//
-// Reading the holds across all generations makes that withdrawal unprojectable:
-// the case must fence a purpose it never spent, and the fence guard is deferred,
-// so the refusal arrives at COMMIT and takes the scanner's whole rewind with it.
+// Generation 1 held rent and expired; generation 2 landed without it.
 func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 	orphan := seedSettledSolanaLane(t, true, destinationRentLamports, 0)
 
@@ -1414,10 +1277,7 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 		settlementRoles:   "network_fee,principal",
 	})
 
-	// And the database refuses to be talked into the other reading. This fence
-	// names the abandoned attempt's rent hold: a real reservation, on an account
-	// this case has already frozen, for a purpose the case may carry — and still
-	// money this transaction never spent.
+	// The database must refuse a fence on the abandoned attempt's rent hold.
 	var fence struct {
 		CaseID    uuid.UUID `gorm:"column:case_id"`
 		ChainID   uuid.UUID `gorm:"column:blockchain_id"`
@@ -1448,8 +1308,7 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 		"canonical reorg account fence must own a withdrawal reservation")
 }
 
-// assertPostgresRefusal insists on WHICH refusal. A negative database test that
-// only checks "the write failed" passes on a misspelled column name.
+// Checks WHICH refusal: "the write failed" also passes on a misspelled column.
 func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	t.Helper()
 	if err == nil {

@@ -6,14 +6,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// TestSweepReappearanceDivergenceClassifies pins the rule that decides whether a
-// reappeared transaction may resolve a sweep automatically.
-//
-// Several of these cases cannot be produced by the current ingestion path — a
-// receipt outcome is immutable once known, so the same hash cannot come back
-// with a different result. The classifier is still exhaustive on purpose: it is
-// the last check before an automated path re-settles money, and it must fail
-// closed if a future ingestion route ever admits one of these.
+// Some cases are unreachable today; the classifier stays exhaustive so it fails closed if one appears.
 func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 	const (
 		hash   = "0xabc"
@@ -23,9 +16,7 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 	succeeded, failed := true, false
 	otherSender := "0x0000000000000000000000000000000000000001"
 	matchingSender := sender
-	// The checksummed spelling of the SAME EVM address. Canonical ingestion
-	// stores the lowercase form, so this is the tolerance the fold buys, not a
-	// case this lane sees today.
+	// The checksummed spelling of the same EVM address; ingestion stores lowercase.
 	checksummedSender := "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
 
 	for _, test := range []struct {
@@ -92,16 +83,7 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 	}
 }
 
-// TestSweepReappearanceRefusesACaseFoldedTronSender is the regression for the
-// comparison this classifier used to make.
-//
-// This lane carries Tron as well as EVM, and Tron addresses are base58check:
-// case is meaning there, so the two spellings below are two different addresses.
-// strings.EqualFold called them the same one, which would let a sweep leg
-// re-settle — moving money — against a sender that is not the one it was planned
-// and signed for. The EVM half of the test is the other direction: a comparison
-// tightened to plain equality would start parking healthy checksummed EVM cases
-// for an operator, so both answers have to be pinned by the same fixture.
+// Both directions: Tron case differences must park, checksummed EVM spellings must not.
 func TestSweepReappearanceRefusesACaseFoldedTronSender(t *testing.T) {
 	const (
 		hash        = "0x" + "ab" + "cd0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"

@@ -13,15 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// rewindObservation is the contents of a block on the fork the node now serves.
-// It carries nothing: a reorg test is about the block that DISAPPEARED, and a
-// replacement block with its own transactions would be testing ingestion.
 type rewindObservation struct{}
 
 type rewindSource struct {
-	// forkedHash is what the node now reports at the orphaned block's height.
-	// Different from the hash the checkpoint recorded, which is the whole
-	// signal a reorg exists.
 	forkedHash string
 	position   uint64
 	parentHash string
@@ -51,9 +45,6 @@ func (s rewindSource) Block(
 	}, nil
 }
 
-// hashAt keeps the fork's ancestry self-consistent: the orphaned height gets the
-// forked hash, and every height below it keeps the hash the fixture ingested, so
-// the rewind walks exactly one block back and stops.
 func (s rewindSource) hashAt(position uint64) string {
 	if position >= s.position {
 		return s.forkedHash
@@ -67,22 +58,7 @@ func (rewindDecoder) Decode(rewindObservation) (scan.DecodedTransaction, error) 
 	return scan.DecodedTransaction{}, nil
 }
 
-// TestOutboundReorgProjectsInsideTheRealScannerRewind drives the orphan matrix
-// through the canonical scanner's own rewind transaction rather than through a
-// test-owned one.
-//
-// This is the difference that mattered when the projection was broken. The
-// projector does not run on its own: the scanner calls it INSIDE the
-// transaction that rewinds the block, so a projection that raises does not fail
-// one withdrawal — it rolls back the entire rewind. The chain then cannot
-// rewind past that block again, ever, and every deposit in the same block is
-// lost with it. A test that opens its own transaction and calls the projector
-// proves the projection's arithmetic; only the scanner proves the projection can
-// live where it actually runs.
-//
-// Every lane and both attempts, because the shapes that broke the projection —
-// a second attempt's extra reservations, an SPL payment's third settlement root
-// — are exactly the ones whose failure would have arrived at COMMIT.
+// Through the scanner's own rewind: a projection that raises there rolls back the whole rewind.
 func TestOutboundReorgProjectsInsideTheRealScannerRewind(t *testing.T) {
 	for _, lane := range reorgLanes {
 		for _, attempt := range reorgAttempts {
@@ -98,10 +74,6 @@ func TestOutboundReorgProjectsInsideTheRealScannerRewind(t *testing.T) {
 	}
 }
 
-// rewindThroughTheCanonicalScanner composes a real scan.Scanner over the lane's
-// own network, with the production canonical writer and the production
-// confirmation processor as its reorg projector, and serves it a node that has
-// forked at the block the withdrawal landed in.
 func rewindThroughTheCanonicalScanner(t *testing.T, orphan laneOrphan) {
 	t.Helper()
 
@@ -135,18 +107,13 @@ func rewindThroughTheCanonicalScanner(t *testing.T, orphan laneOrphan) {
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
 	const stream = "live:rewind:test:v1"
-	// The block the orphaned one descends from. A rewind walks the ancestry, so
-	// without an ancestor to land on the scanner halts with a genesis mismatch
-	// instead of rewinding — it cannot tell "the chain forked" from "this
-	// deployment has never seen the chain this node is on".
+	// Without an ancestor row the scanner halts with a genesis mismatch instead of rewinding.
 	seedRewindAncestor(t, orphan.db, inclusion.BlockchainID,
 		inclusion.Position-1, inclusion.ParentHash)
 	seedRewindCheckpoint(t, orphan.db, inclusion.BlockchainID, stream,
 		inclusion.Position, inclusion.BlockID, inclusion.BlockHash)
 
 	source := rewindSource{
-		// A hash the deployment has never seen at this height: the node is on
-		// another branch, which is what a reorg IS.
 		forkedHash: "0x" + strings.Repeat("f0", 32),
 		position:   inclusion.Position,
 		parentHash: inclusion.ParentHash,
@@ -174,8 +141,6 @@ func rewindThroughTheCanonicalScanner(t *testing.T, orphan laneOrphan) {
 	}
 }
 
-// seedRewindAncestor records the block below the orphaned one, canonical and
-// final, with the hash the orphaned block names as its parent.
 func seedRewindAncestor(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, position uint64, blockHash string,
 ) {
@@ -192,9 +157,6 @@ func seedRewindAncestor(
 	}
 }
 
-// seedRewindCheckpoint puts the lane's stream exactly one block past the
-// transaction's inclusion, recording that block's hash — the state a healthy
-// scanner is in the instant before the chain forks under it.
 func seedRewindCheckpoint(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
 	stream string, position uint64, blockID uuid.UUID, blockHash string,

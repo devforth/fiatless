@@ -1,8 +1,4 @@
-// Package bitcoinoutbound is Bitcoin's durable withdrawal execution lane.
-//
-// The outpoint is Bitcoin's single-send rule: re-signing the same coins is
-// safe, and a signed transaction never expires, so a signed reservation can
-// only be consumed, never released, and there is no expiry sweep.
+// Package bitcoinoutbound is Bitcoin's withdrawal lane; a signed reservation is only consumed, never released.
 package bitcoinoutbound
 
 import (
@@ -17,29 +13,22 @@ import (
 	"fiatless/internal/outbound"
 )
 
-// rpcVerifyAlreadyInUTXOSet is Core's RPC_VERIFY_ALREADY_IN_UTXO_SET: the
-// transaction is already mined, which is a success. There is no "already in
-// mempool" arm: Core answers that case with the txid, not an error.
+// Core's RPC_VERIFY_ALREADY_IN_UTXO_SET: already mined, a success.
+// "Already in mempool" returns the txid, not an error, so it has no code here.
 const rpcVerifyAlreadyInUTXOSet = -27
 
-// SendOutcome is what a broadcast attempt established.
 type SendOutcome = outbound.SendOutcome
 
 const (
-	// SendAccepted means a node acknowledged the transaction, or already had it.
-	SendAccepted = outbound.SendAccepted
-	// SendRejected means the node stated a refusal; only this permits a retry.
-	SendRejected = outbound.SendRejected
-	// SendAmbiguous means no answer came back; only observation settles it.
+	SendAccepted  = outbound.SendAccepted
+	SendRejected  = outbound.SendRejected
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// Caller is the slice of the node client this lane needs.
 type Caller interface {
 	Call(ctx context.Context, method string, params ...any) (json.RawMessage, error)
 }
 
-// NodeRPC broadcasts signed transactions over canonical ingestion's node client.
 type NodeRPC struct {
 	client Caller
 }
@@ -51,10 +40,7 @@ func NewNodeRPC(client Caller) (*NodeRPC, error) {
 	return &NodeRPC{client: client}, nil
 }
 
-// SendRaw broadcasts signed transaction bytes and classifies the answer.
-// maxfeerate is pinned to 0 (Core's default is 0.10 BTC/kvB): the fee is
-// already policy-bounded, and a second limit here would strand a signed
-// transaction whose coins cannot be released.
+// maxfeerate 0 disables Core's own cap: the fee is policy-bounded, and a second limit would strand signed coins.
 func (n *NodeRPC) SendRaw(ctx context.Context, wire []byte) (SendOutcome, string, error) {
 	if n == nil || n.client == nil {
 		return SendAmbiguous, "", errors.New("bitcoin outbound node is not initialized")
@@ -75,8 +61,7 @@ func (n *NodeRPC) SendRaw(ctx context.Context, wire []byte) (SendOutcome, string
 	return SendAccepted, normalizeNodeTxID(txid), nil
 }
 
-// classifySendError: an error that is not an RPCError never reached a decision
-// (timeout, reset, DNS) and is ambiguous; only the node's stated refusal rejects.
+// Only an RPCError is the node's decision; anything else (timeout, reset, DNS) is ambiguous.
 func classifySendError(err error) (SendOutcome, string, error) {
 	var rpcError *chainbitcoin.RPCError
 	if !errors.As(err, &rpcError) {
@@ -87,13 +72,11 @@ func classifySendError(err error) (SendOutcome, string, error) {
 		// Already mined; a failure here would release holds a live transaction spends.
 		return SendAccepted, "", nil
 	default:
-		// -26 (RPC_VERIFY_REJECTED): dust, min-relay-fee, mempool conflict, inputs spent.
 		return SendRejected, "", err
 	}
 }
 
-// normalizeNodeTxID converts Core's bare hex into the 0x-prefixed lowercase
-// spelling bitcoin_transaction_intents_txid_check enforces: one identity per tx.
+// bitcoin_transaction_intents_txid_check requires 0x-prefixed lowercase; Core returns bare hex.
 func normalizeNodeTxID(txID string) string {
 	trimmed := strings.ToLower(strings.TrimSpace(txID))
 	if trimmed == "" {

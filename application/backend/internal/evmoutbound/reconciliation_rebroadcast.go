@@ -28,9 +28,7 @@ var (
 	ErrReconciliationRebroadcastConflict = errors.New("EVM reconciliation rebroadcast conflicts with persisted state")
 )
 
-// PreparedReconciliationRebroadcast is the exact immutable wire transaction
-// plus the durable attempt that owns one network send. Only SendRequired=true
-// authorizes a caller to send; idempotent replays return false.
+// Only SendRequired=true authorizes a send; idempotent replays return false.
 type PreparedReconciliationRebroadcast struct {
 	CaseID                    uuid.UUID
 	BlockchainID              uuid.UUID
@@ -152,9 +150,7 @@ type reconciliationRebroadcastHoldRow struct {
 	Blockchain       uuid.UUID `gorm:"column:blockchain_id"`
 }
 
-// PrepareReconciliationRebroadcast persists a reconciliation-owned STARTED
-// attempt before returning the exact bytes. The case row lock makes one caller
-// the sender; concurrent/idempotent callers receive SendRequired=false.
+// Persists the STARTED attempt before returning bytes; the case row lock makes exactly one caller the sender.
 func (s *Store) PrepareReconciliationRebroadcast(
 	ctx context.Context,
 	lease ReconciliationLease,
@@ -251,8 +247,7 @@ func (s *Store) PrepareReconciliationRebroadcast(
 	return prepared, nil
 }
 
-// AcceptReconciliationRebroadcast commits an acknowledgement only when the
-// provider names the hash derived from the exact immutable signed bytes.
+// Accepts only an ack naming the hash of the signed bytes.
 func (s *Store) AcceptReconciliationRebroadcast(
 	ctx context.Context,
 	prepared PreparedReconciliationRebroadcast,
@@ -307,8 +302,6 @@ func (s *Store) AcceptReconciliationRebroadcast(
 	return normalizeReconciliationRebroadcastError(err)
 }
 
-// MarkReconciliationRebroadcastAmbiguous preserves all money and nonce
-// evidence while scheduling a fenced retry or escalating the exhausted case.
 func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 	ctx context.Context,
 	prepared PreparedReconciliationRebroadcast,
@@ -354,9 +347,7 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 	return normalizeReconciliationRebroadcastError(err)
 }
 
-// DeferReconciliationRebroadcast records that final database authorization
-// prevented the network call. It returns the case to retry without consuming
-// the bounded reconciliation attempt budget.
+// Authorization blocked the send, so the retry consumes no attempt.
 func (s *Store) DeferReconciliationRebroadcast(
 	ctx context.Context,
 	prepared PreparedReconciliationRebroadcast,

@@ -7,10 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Production always names its runtime networks: the *ForNetworks methods are
-// the only entry points and an empty allowlist is an error. Tests widen to
-// every blockchain in the database so a fixture need not thread its network
-// ID through each call.
+// Test-only: production must name its networks, and an empty allowlist is an error.
 func (s *Store) allNetworkIDs() []uuid.UUID {
 	var ids []uuid.UUID
 	if err := s.db.Table("blockchains").Pluck("id", &ids).Error; err != nil {

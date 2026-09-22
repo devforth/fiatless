@@ -14,24 +14,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// G2 item 7: every Bitcoin interruption continued to TERMINAL ACCOUNTING.
-//
-// The lane's interruption cases were each proved to the state they reach —
-// recovered, requeued, resent — and stopped there. A status is not an ending.
-// What a payment owes at the end is a ledger: the holds consumed or released,
-// the coins spent or handed back, and a settlement posting for every root it
-// actually cost. Two of these cases stopped at "broadcast", which is the point
-// where the money has left and NOTHING about the accounting has happened yet;
-// a lane that lost the settlement from there would have left every one of those
-// tests green.
-//
-// Exhaustion and a confirmed conflicting spend are deliberately absent: both
-// already end at their own terminal accounting next door, holding everything,
-// because a signed Bitcoin transaction never expires and neither case may
-// decide an outcome. Adding them here would restate that, not extend it.
-
-// terminalAccounting is the whole ledger position of one withdrawal, read back
-// from the tables that own it rather than from the lane's own bookkeeping.
 type terminalAccounting struct {
 	Status         string `gorm:"column:status"`
 	SettlementRows int64  `gorm:"column:settlement_rows"`
@@ -44,10 +26,6 @@ type terminalAccounting struct {
 	SignedIntents  int64  `gorm:"column:signed_intents"`
 }
 
-// settledAccounting is what a Bitcoin payment that actually left looks like when
-// its story is over: two settlement roots, every hold consumed, the coin gone,
-// no operator case, and exactly one signed transaction — because a second one
-// over the same coins is a second payment the network could take.
 func settledAccounting() terminalAccounting {
 	return terminalAccounting{
 		Status: "confirmed", SettlementRows: 2,
@@ -92,12 +70,6 @@ func (f *outboundFixture) terminalAccounting(t *testing.T) terminalAccounting {
 	return got
 }
 
-// TestACrashAfterSendingReachesTerminalAccounting continues the crash case.
-//
-// TestACrashAfterSendingIsRecovered proves the recovery resends the exact bytes
-// and leaves the withdrawal `broadcast`. That is the moment the money is gone
-// and the ledger still says it is held. Everything after it — the chain taking
-// the coin, the holds becoming postings — had no coverage on this path at all.
 func TestACrashAfterSendingReachesTerminalAccounting(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -124,7 +96,6 @@ func TestACrashAfterSendingReachesTerminalAccounting(t *testing.T) {
 		t.Fatal("the recovery sent bytes other than the ones that were signed")
 	}
 
-	// And the chain takes it, which is where the accounting starts.
 	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
 	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
 		t.Fatalf("settle the recovered withdrawal: %v", err)
@@ -135,15 +106,7 @@ func TestACrashAfterSendingReachesTerminalAccounting(t *testing.T) {
 	}
 }
 
-// TestARejectedSendReachesTerminalAccounting continues the rejection case.
-//
-// A rejected send requeues and keeps the coins, which is right — and is where
-// the existing test stops. The withdrawal is then re-signed over the SAME coins,
-// sent again, and lands, and that ending had no accounting behind it either.
-//
-// The signed-intent count is the load-bearing assertion here rather than a
-// tidiness one: a re-signing that produced a SECOND live intent over the same
-// coins would be two transactions the network is free to choose between.
+// The intent count is load-bearing: a second live intent over the same coins is a second payment.
 func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -165,11 +128,7 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 		t.Fatalf("a rejected send left the withdrawal %q, want queued", got)
 	}
 
-	// The retry bumps the fee, and it has to: re-signing the same coins at the
-	// same rate produces byte-identical bytes, and
-	// uq_signed_transaction_intents_network_bytes refuses to record one signed
-	// transaction twice. That is the right refusal — two rows for one set of
-	// bytes would let the lane believe it had two independent attempts in flight.
+	// Bump the fee: the same coins at the same rate sign identical bytes, which the unique index refuses.
 	second := f.claim(t)
 	bumped := f.request()
 	bumped.FeeRateSatPerVByte = 15
@@ -191,23 +150,13 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 	}
 
 	want := settledAccounting()
-	// Two signings happened, and both are recorded: the rejected one is closed
-	// rather than erased, because "offered and refused" has to stay
-	// distinguishable from "never offered".
+	// Both signings stay recorded; the rejected one is closed, not erased.
 	want.SignedIntents = 2
 	if got := f.terminalAccounting(t); got != want {
 		t.Fatalf("a re-signed rejection ends at %+v, want %+v", got, want)
 	}
 }
 
-// TestACrashedConsolidationReachesTerminalAccounting continues the sweep's own
-// crash case all the way into the ledger.
-//
-// TestACrashedConsolidationResendsItsExactBytes stops at run status `broadcast`.
-// A consolidation that resends correctly and then never settles is the worst
-// shape this lane has: the deposits are debited from the ledger and the
-// treasury is credited nothing, so the principal leaves the ledger entirely with
-// no error anywhere.
 func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
@@ -272,9 +221,7 @@ func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 
 	assertConsolidationPostings(t, fixture, txid, coins, treasurySat, feeSat)
 
-	// Replaying the confirmation must not post twice. A recovered send has been
-	// through the lane once already, which is exactly when a second claim is
-	// most plausible.
+	// Two passes: replaying the confirmation must not post twice.
 	for pass := 0; pass < 2; pass++ {
 		if err := processor.ProcessNext(
 			context.Background(), fixture.blockchainID, chainbitcoin.Stream,
@@ -284,7 +231,6 @@ func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	}
 	assertConsolidationPostings(t, fixture, txid, coins, treasurySat, feeSat)
 
-	// One signed consolidation, still. Recovery re-sends; it never re-signs.
 	if got := fixture.scalar(t, `
 		SELECT count(*)::text FROM bitcoin_sweep_intents WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != "1" {

@@ -1,8 +1,6 @@
 package evmoutbound
 
-// GORM row types for the outbound tables these tests read back. Production
-// code reaches these tables only through SQL in the store, so the row models
-// are test-only.
+// Test-only row types: production reaches these tables only through SQL.
 
 import (
 	"time"

@@ -8,19 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted.
-//
-// A token admitted after a wallet's transactions were already confirmed is
-// backfilled by the history lane, which attaches NEW events to those
-// transactions as observed/provisional and relies on this worker to promote
-// them. Nothing did: cursor claims serve only detected and confirming
-// transactions, and the late-link claim reads only canonical events. On Nile
-// (2026-09-14) the first TRC-20 wallet's 42 inbound DFCN events sat
-// provisional forever on confirmed transactions: the balance view read the
-// wallet at -29,917 DFCN against a chain balance of zero, and nothing was
-// sweepable. A confirmed transaction that owns a provisional event at its own
-// inclusion block is re-claimed, the event promoted, and its effect posted,
-// exactly once.
 func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-event-test")
@@ -35,7 +22,6 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 		t.Fatalf("postings after the canonical effect = %d, want 1", count)
 	}
 
-	// The token history lane arrives later and attaches its event, provisional.
 	var walletID uuid.UUID
 	if err := fixture.db.Raw(`SELECT wallet_id FROM deposit_wallets WHERE address = ?`,
 		fixture.depositAddress).Row().Scan(&walletID); err != nil {
@@ -87,8 +73,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); !errors.Is(err, ErrNoTransaction) {
 		t.Fatalf("re-claim after promotion = %v, want ErrNoTransaction", err)
 	}
-	// A provisional event in ANOTHER block than the transaction's inclusion is
-	// a stale observation, not evidence, and must stay untouched.
+	// A provisional event in another block is a stale observation and must stay untouched.
 	stray := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_events (
@@ -111,16 +96,6 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 	}
 }
 
-// TestAProvisionalEventOnAMainWalletTransactionIsPromoted: the treasury is a
-// main wallet, not a deposit wallet, and its effects carry no wallet row --
-// only the address. A late-event claim that finds the owner through
-// deposit_wallets never sees them, so a token walked onto the treasury after
-// its transactions confirmed stayed provisional forever: on Nile (2026-09-15)
-// 165 DFCN events worth ten billion tokens sat observed on confirmed
-// transactions while the treasury's ledger read 26,412.5. Every stored
-// transaction is a tracked-address transaction, so a confirmed transaction
-// with a provisional event at its own inclusion block is promoted whoever
-// the effect belongs to; what gets POSTED is still decided by ownership.
 func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-event-test")
@@ -171,7 +146,6 @@ func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 	if state.Status != "canonical" || state.Finality != "confirmed" {
 		t.Fatalf("treasury's late event = %s/%s, want canonical/confirmed", state.Status, state.Finality)
 	}
-	// Promotion is not attribution: an effect nobody owns posts nothing.
 	if count := chainEffectPostings(t, fixture); count != 1 {
 		t.Fatalf("postings after the treasury's late event = %d, want the deposit wallet's 1 only", count)
 	}

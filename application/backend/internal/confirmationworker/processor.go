@@ -1,6 +1,4 @@
-// Package confirmationworker advances persisted confirmation snapshots only
-// from continuously processed scanner checkpoints. It also materializes and
-// reverses exact project postings at the confirmation/reorg boundary.
+// Package confirmationworker advances confirmations from scanner checkpoints and posts or reverses exact project postings.
 package confirmationworker
 
 import (
@@ -37,10 +35,7 @@ func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	return &Processor{db: db, workerID: workerID}, nil
 }
 
-// ProcessNext locks and advances one transaction; SKIP LOCKED lets replicas
-// cooperate without a queue. Cursor-following work runs under the checkpoint
-// lock; the late-link search runs only when that finds nothing, in its own
-// transaction, because it reads the chain's whole ownership history.
+// The late-link search runs only when cursor work finds nothing, in its own transaction: it reads the whole chain's history.
 func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
@@ -86,15 +81,8 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	})
 }
 
-// lateEventClaim finds a confirmed transaction that has since gained an event
-// at its own inclusion block that is still provisional: the history lane
-// attaches a newly admitted token's events to transactions the cursor claims
-// have already passed. Whoever owns the effect: every stored transaction is a
-// tracked-address transaction, and the treasury's effects carry no wallet row
-// (a main wallet has no deposit_wallets entry), so a claim that looked for the
-// owner through deposit_wallets left the treasury's token history provisional
-// forever. Promotion is not attribution; materializeConfirmedEffects still
-// posts only what is owned.
+// Finds confirmed txs that gained a provisional event at their inclusion block (late token admissions).
+// Any owner: treasury effects have no wallet row. Promotion is not attribution; only owned effects post.
 func lateEventClaim(blockchainID uuid.UUID) claim {
 	return claim{
 		sql: fmt.Sprintf(claimSelect, `
@@ -110,10 +98,6 @@ func lateEventClaim(blockchainID uuid.UUID) claim {
 	}
 }
 
-// promoteLateEvents gives a confirmed transaction's provisional events at its
-// inclusion block the status advanceTx would have given them, so
-// materializeConfirmedEffects sees their effects. Idempotent: a promoted event
-// is no longer observed.
 func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	result := tx.Model(&models.ChainEvent{}).
 		Where("chain_transaction_id = ? AND block_position = ? AND block_hash = ? AND status = 'observed'",
@@ -134,9 +118,7 @@ func decisionError(transactionID uuid.UUID, err error) error {
 	return &TransactionError{TransactionID: transactionID, Err: err}
 }
 
-// claim is one candidate predicate over chain_transactions. Each is its own
-// statement keyed on the state column so idx_chain_transactions_state bounds
-// it; folded into one OR they would scan the whole chain.
+// One statement per predicate so idx_chain_transactions_state bounds each; an OR would scan the whole chain.
 type claim struct {
 	sql  string
 	args []any
@@ -151,9 +133,6 @@ const claimSelect = `
 	 LIMIT 1
 	 FOR UPDATE SKIP LOCKED`
 
-// cursorClaims are the transactions the checkpoint has moved past, in the
-// order they are served: a transaction still counting confirmations, then a
-// reverted one whose postings were never reversed.
 func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continuousPosition int64) []claim {
 	return []claim{
 		{
@@ -184,15 +163,8 @@ func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continu
 	}
 }
 
-// lateLinkClaim finds a confirmed transaction with an owned effect nobody has
-// posted: sweep settlement links the treasury leg after the transaction
-// confirmed, and nothing else revisits a confirmed transaction. The ownership
-// union is scoped to the chain, not correlated per row, so it runs once per
-// claim.
-//
-// ponytail: O(history) per caught-up cycle; upgrade path is a materialization
-// watermark invalidated by triggers on the link tables, never a time bound
-// (which reintroduces the silent drop for anything older).
+// Links can arrive after confirmation, and nothing else revisits a confirmed transaction.
+// O(history) per caught-up cycle; if that costs too much, use a trigger-invalidated watermark, never a time bound.
 func lateLinkClaim(blockchainID uuid.UUID) claim {
 	return claim{
 		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
@@ -208,8 +180,7 @@ func lateLinkClaim(blockchainID uuid.UUID) claim {
 	}
 }
 
-// skipArray renders the parked ids as a uuid[] literal: GORM expands an empty
-// Go slice into (NULL), which filters every row out.
+// GORM expands an empty slice to (NULL), which filters out every row, so render a uuid[] literal.
 func skipArray(skip []uuid.UUID) string {
 	ids := make([]string, 0, len(skip))
 	for _, id := range skip {
@@ -243,11 +214,8 @@ type checkpointSnapshot struct {
 	HaltedAt            *time.Time `gorm:"column:halted_at"`
 }
 
-// loadCheckpoint reads the cursor a decision is computed from and holds it for
-// the transaction. KEY SHARE is exactly enough: it refuses the scanner's
-// FOR UPDATE rewind and commit, but not its NO KEY UPDATE lease claim, which
-// under SKIP LOCKED would otherwise read the row as another replica's lease
-// and drain nothing.
+// KEY SHARE blocks the scanner's FOR UPDATE rewind and commit but not its NO KEY UPDATE lease claim,
+// which under SKIP LOCKED would read a stronger lock as another replica's lease and drain nothing.
 func loadCheckpoint(tx *gorm.DB, blockchainID uuid.UUID, stream string) (checkpointSnapshot, error) {
 	var checkpoint checkpointSnapshot
 	result := tx.Raw(`
@@ -431,8 +399,6 @@ type confirmedEffectRow struct {
 	EffectIndex  int                    `gorm:"column:effect_index"`
 }
 
-// ownedTransactionAmounts sums what the install's own effects moved in a
-// transaction, per asset, by the same ownership rule materialisation uses.
 func ownedTransactionAmounts(
 	tx *gorm.DB, transactionID uuid.UUID,
 ) ([]map[string]string, error) {
@@ -466,14 +432,8 @@ func ownedTransactionAmounts(
 	return amounts, nil
 }
 
-// ownedConfirmedEffectsQuery resolves which effects the install owns; scope is
-// the predicate on `event` (one transaction for materialization, the whole
-// chain for the late-link claim), and both must render the same text or the
-// claim re-selects a transaction forever or never reaches an effect. The
-// three UNION branches are disjoint: deposit-wallet custody, then the
-// treasury side of an EVM-shaped and a Bitcoin-shaped sweep, which require
-// the absence of wallet ownership. A duplicate claim would be a duplicate
-// posting.
+// Materialisation and the late-link claim must share this text, or the claim loops or misses effects.
+// The UNION branches must stay disjoint: a duplicate row is a duplicate posting.
 func ownedConfirmedEffectsQuery(scope string) string {
 	return fmt.Sprintf(`
 		SELECT effect.id AS effect_id,
@@ -642,8 +602,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
-	// A link that arrived after confirmation must still be notified; the
-	// outbox deduplicates per transaction, status and scope.
+	// A link that arrived after confirmation must still be notified; the outbox deduplicates per transaction, status and scope.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
@@ -669,8 +628,7 @@ func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time)
 	return account, nil
 }
 
-// ReverseReorgTx exactly inverts every confirmed posting for a reverted chain
-// transaction, inside the scanner's own rollback transaction.
+// Runs inside the scanner's own rollback transaction.
 func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transactionID uuid.UUID, now time.Time) error {
 	if p == nil || tx == nil || transactionID == uuid.Nil {
 		return errors.New("invalid reorg reversal request")
@@ -737,9 +695,7 @@ func (p *Processor) appendStatusOutbox(
 	status models.ChainTransactionState,
 	now time.Time,
 ) error {
-	// A visibility row is what makes a transaction the install's own; the
-	// treasury's own movements have none. This used to fan the emission out
-	// once per project, so it read the column; now only its existence matters.
+	// A visibility row makes a transaction the install's own; the treasury's movements have none.
 	var visible bool
 	if err := tx.Raw(`
 		SELECT EXISTS (
@@ -866,9 +822,7 @@ func loadCanonicalityGeneration(tx *gorm.DB, transactionID, blockchainID uuid.UU
 	return row.Generation, nil
 }
 
-// latestOutboundReorgGeneration distinguishes later canonicality cycles that
-// reuse the same block hash: a reverted event belongs to the unresolved case,
-// a confirmed observation to the latest one even while operator-fenced.
+// Cycles can reuse a block hash: a reverted event belongs to the unresolved case, a confirmed one to the latest.
 func latestOutboundReorgGeneration(tx *gorm.DB, transactionID uuid.UUID, unresolvedOnly bool) (int64, bool, error) {
 	var row struct {
 		Generation int64 `gorm:"column:generation"`

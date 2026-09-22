@@ -28,9 +28,7 @@ const (
 	canonicalSendDeferredCode            = "canonical_send_deferred"
 )
 
-// AcceptBroadcast records a provider acknowledgement only when it names the
-// exact hash computed from the immutable signed bytes. It is safe to replay
-// the same prepared attempt and provider result.
+// Accepts only an ack naming the hash of the signed bytes; replaying the same result is safe.
 func (s *Store) AcceptBroadcast(
 	ctx context.Context,
 	prepared PreparedSignedAttempt,
@@ -77,8 +75,7 @@ func (s *Store) AcceptBroadcast(
 	})
 }
 
-// MarkBroadcastAmbiguous records every RPC error or crash-after-send boundary
-// as reconciliation work. Signed evidence and both balance holds remain live.
+// Every RPC error is ambiguous: signed evidence and both holds stay live for reconciliation.
 func (s *Store) MarkBroadcastAmbiguous(
 	ctx context.Context,
 	prepared PreparedSignedAttempt,
@@ -119,10 +116,7 @@ func (s *Store) MarkBroadcastAmbiguous(
 	})
 }
 
-// DeferInitialBroadcast records that final database authorization denied the
-// network call. Signed bytes, nonce ownership, and exact holds remain durable,
-// but the attempt is explicitly rejected as never sent rather than mislabeled
-// ambiguous. Reconciliation may retry the exact bytes after admission recovers.
+// Authorization denied the call, so the attempt is a proven no-send, not ambiguous; evidence and holds stay.
 func (s *Store) DeferInitialBroadcast(
 	ctx context.Context,
 	prepared PreparedSignedAttempt,

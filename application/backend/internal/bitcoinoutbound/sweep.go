@@ -14,10 +14,7 @@ import (
 	"fiatless/internal/bitcoinutxo"
 )
 
-// The consolidation sweep gathers deposit-address coins into the treasury,
-// which is all withdrawals spend: without it every payout reports insufficient
-// funds. It lives here because it shares the signer, node, fee source and
-// safety argument with the withdrawal lane.
+// Withdrawals spend only the treasury, so without this sweep every payout reports insufficient funds.
 
 var (
 	ErrNoSweepWork      = errors.New("no Bitcoin consolidation is ready")
@@ -26,7 +23,6 @@ var (
 	ErrInvalidSweepPlan = errors.New("invalid Bitcoin consolidation plan")
 )
 
-// SweepRun is one claimed consolidation.
 type SweepRun struct {
 	ID              uuid.UUID
 	BlockchainID    uuid.UUID
@@ -37,13 +33,11 @@ type SweepRun struct {
 	ReservationID   *uuid.UUID
 }
 
-// PreparedSweep is a signed consolidation, ready to broadcast.
 type PreparedSweep struct {
 	RunID         uuid.UUID
 	IntentID      uuid.UUID
 	ReservationID uuid.UUID
-	// AttemptID and AttemptToken are the fenced send record, opened before the
-	// bytes reach a node; the token is what makes recording an outcome exclusive.
+	// Opened before the bytes reach a node; the token makes recording an outcome exclusive.
 	AttemptID    uuid.UUID
 	AttemptToken uuid.UUID
 	TxID         string
@@ -53,21 +47,16 @@ type PreparedSweep struct {
 	signedBytes  []byte
 }
 
-// SignedBytes are the exact bytes to broadcast; a rebroadcast resends them unchanged.
+// A rebroadcast resends these exact bytes.
 func (p PreparedSweep) SignedBytes() []byte { return p.signedBytes }
 
-// SweepPolicy bounds what a consolidation will do.
 type SweepPolicy struct {
-	// MinimumSweepSat is what must reach the treasury for a sweep to be worth its fee.
-	MinimumSweepSat int64
-	// CoinLeaseDuration is how long the coin hold survives without progress.
+	MinimumSweepSat   int64
 	CoinLeaseDuration time.Duration
-	// ProviderID names the node the send is offered to, recorded on the attempt.
-	ProviderID string
+	ProviderID        string
 }
 
-// OpenSweep creates a queued run when none is in flight; ErrNoSweepWork
-// otherwise (uq_bitcoin_sweep_runs_in_flight permits one per network).
+// ErrNoSweepWork when a run is already in flight (one per network).
 func (s *Store) OpenSweep(
 	ctx context.Context, network SweepNetwork, owner string,
 ) (uuid.UUID, error) {
@@ -108,9 +97,6 @@ func (s *Store) OpenSweep(
 	return runID, nil
 }
 
-// requireSweepableCoins refuses a run that would have nothing to consolidate;
-// the treasury's own coins are excluded. It used to resolve WHICH project owned
-// them and refuse a run spanning two, which one ledger can no longer produce.
 func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 	var found []int
 	if err := tx.Raw(`
@@ -135,7 +121,6 @@ func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 	return nil
 }
 
-// SweepNetwork is the network a consolidation runs on.
 type SweepNetwork struct {
 	BlockchainID    uuid.UUID
 	ChainAssetID    uuid.UUID
@@ -152,7 +137,6 @@ func (n SweepNetwork) validate() error {
 	return nil
 }
 
-// ClaimSweep takes the next runnable consolidation under a fenced lease.
 func (s *Store) ClaimSweep(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*SweepRun, error) {
@@ -170,8 +154,7 @@ func (s *Store) ClaimSweep(
 			Fence           int64      `gorm:"column:lease_fencing_token"`
 			ReservationID   *uuid.UUID `gorm:"column:reservation_id"`
 		}
-		// Claimable when queued, or when signing under a lapsed lease (a worker
-		// that died mid-cycle; the retry re-signs the same reserved outpoints).
+		// Also claims `signing` under a lapsed lease: the retry re-signs the same reserved outpoints.
 		result := tx.Raw(`
 			UPDATE bitcoin_sweep_runs AS target
 			   SET status = 'signing', next_attempt_at = NULL,
@@ -222,9 +205,7 @@ func (s *Store) ClaimSweep(
 	return run, nil
 }
 
-// PrepareSweep reserves the deposit coins, signs one transaction over exactly
-// them, and records the intent. An existing reservation is reused: a retry
-// must spend the same outpoints.
+// An existing reservation is reused: a retry must spend the same outpoints.
 func (s *Store) PrepareSweep(
 	ctx context.Context, run SweepRun, signer *TreasurySigner,
 	feeRateSatPerVByte int64, policy SweepPolicy,
@@ -240,7 +221,6 @@ func (s *Store) PrepareSweep(
 		return PreparedSweep{}, fmt.Errorf(
 			"%w: a provider is required to open a send attempt", ErrInvalidSweepPlan)
 	}
-	// The signer's treasury and the run's are derived independently; they must agree.
 	if signer.TreasuryAddress() != run.TreasuryAddress {
 		return PreparedSweep{}, fmt.Errorf(
 			"%w: the signer holds %s but the run sweeps to %s",
@@ -269,18 +249,14 @@ func (s *Store) PrepareSweep(
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
-		// Catches a signer that dropped, added or altered an output; the rate and
-		// size are ck_bitcoin_sweep_intents_relay_floor's.
+		// Catches a signer that changed an output; the relay-floor CHECK covers rate and size.
 		if signed.FeeSat != reservation.FeeSat {
 			return fmt.Errorf(
 				"%w: signer computed a %d sat fee but the reservation holds %d",
 				ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
 		}
 
-		// The exact bytes and the attempt go in before the send: once the
-		// transaction confirms, validate_new_bitcoin_sweep_intent refuses a
-		// re-signing, so re-sending these bytes is the only recovery.
-		// ck_bitcoin_sweep_intents_exact_bytes ties the digest to them.
+		// Bytes and attempt persist before the send: once confirmed, re-signing is refused, so resending is the only recovery.
 		intentID := uuid.New()
 		digest := sha256.Sum256(signed.Wire)
 		if err := tx.Exec(`
@@ -323,8 +299,6 @@ func (s *Store) PrepareSweep(
 	return prepared, nil
 }
 
-// sweepReservation returns the run's existing coin hold, re-priced, or takes a
-// new one.
 func (s *Store) sweepReservation(
 	tx *gorm.DB, run SweepRun, treasuryScript []byte,
 	feeRateSatPerVByte int64, policy SweepPolicy,
@@ -375,23 +349,15 @@ func (s *Store) sweepReservation(
 	return reservation, nil
 }
 
-// SweepRelease says whether the released cycle spent one of the run's attempts.
 type SweepRelease bool
 
 const (
-	// SweepAttempted is a cycle that tried and failed; it spends an attempt.
 	SweepAttempted SweepRelease = true
-	// SweepWaited is a cycle that declined to act; it spends nothing.
-	SweepWaited SweepRelease = false
+	SweepWaited    SweepRelease = false
 )
 
-// ReleaseSweepClaim returns a run to the queue after a cycle that never
-// reserved anything. A waited cycle gives its attempt back: ClaimSweep charges
-// one before the cycle knows its kind, and the lane is meant to decline while
-// deposits are not worth moving; twenty charged waits retire the run inside
-// uq_bitcoin_sweep_runs_in_flight forever, and every payout then fails for
-// insufficient funds. A run holding coins is not covered
-// (ck_bitcoin_sweep_runs_reservation_by_status); it waits out its lease.
+// A waited cycle gets its attempt back: ClaimSweep charges one up front, and charged waits would exhaust
+// the run and wedge the network's only in-flight slot. A run holding coins waits out its lease instead.
 func (s *Store) ReleaseSweepClaim(
 	ctx context.Context, run SweepRun, retryDelay time.Duration,
 	code string, release SweepRelease,
@@ -402,8 +368,7 @@ func (s *Store) ReleaseSweepClaim(
 	if strings.TrimSpace(code) == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
-	// GREATEST guards `attempt_count >= 0`; ck_bitcoin_sweep_runs_lease's `> 0`
-	// arm binds only while status = 'signing', which this row is leaving.
+	// GREATEST keeps attempt_count >= 0; the lease CHECK's > 0 arm binds only in `signing`, which this row leaves.
 	attempts := "attempt_count"
 	if release == SweepWaited {
 		attempts = "GREATEST(attempt_count - 1, 0)"

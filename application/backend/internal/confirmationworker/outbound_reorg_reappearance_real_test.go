@@ -14,41 +14,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// TestOutboundReorgResolvesAReappearanceInsideTheRealCanonicalPath closes R2's
-// last item: the reappearance half of the matrix, driven through production
-// instead of through a test-owned transaction.
-//
-// # What the hand-written version could not prove
-//
-// resolveCanonicalReappearance writes chain_events back to 'canonical' and
-// chain_transactions straight to state='confirmed' with its own SQL, then calls
-// the unexported resolveOutboundCanonicalReorg. Setting 'confirmed' by hand skips
-// the guard the production promotion actually passes through —
-// processor.go:191 advances only rows in ('detected','confirming') — and skips
-// materializeConfirmedEffects with it, which is the OTHER thing that fires on
-// reaching 'confirmed'. So the hand-written version proved the resolution's
-// arithmetic while stepping over the two things that must happen beside it.
-//
-// # What runs here instead
-//
-// Every state transition is production's:
-//
-//	scanner rewind      -> transaction 'reverted', events orphaned  (already proved
-//	                       by TestOutboundReorgProjectsInsideTheRealScannerRewind)
-//	canonical.Writer    -> resurrects it to 'detected' at new coordinates, clearing
-//	                       reverted_at and resetting the confirmation counters
-//	scanner, forward    -> the checkpoint advances over the new branch, which is
-//	                       what makes confirmations accrue
-//	Processor.ProcessNext -> promotes 'detected' -> 'confirmed' and fires
-//	                       materializeConfirmedEffects and
-//	                       resolveOutboundCanonicalReorg together, in one
-//	                       transaction, exactly as production does
-//
-// The only thing this test supplies is what a NODE would say: the block the
-// transaction reappeared in, and the batch reporting it. That batch is read back
-// out of the database rather than invented, so it is byte-for-byte the identity
-// the lane itself produced — a different event key would create a second event and
-// the "exactly one event" assertion would catch it.
+// Every transition is production's; the test supplies only what a node would report.
 func TestOutboundReorgResolvesAReappearanceInsideTheRealCanonicalPath(t *testing.T) {
 	for _, lane := range reorgLanes {
 		for _, attempt := range reorgAttempts {
@@ -56,9 +22,6 @@ func TestOutboundReorgResolvesAReappearanceInsideTheRealCanonicalPath(t *testing
 				orphan := lane.seed(t, attempt.resign)
 				rewindThroughTheCanonicalScanner(t, orphan)
 
-				// The reversal really happened before the reappearance is offered.
-				// Without this the test could pass over a transaction that was never
-				// orphaned, which is the one shape that proves nothing.
 				if state := transactionState(t, orphan.db, orphan.transactionID); state !=
 					string(models.ChainTransactionStateReverted) {
 					t.Fatalf("the transaction is %q after the rewind, want reverted", state)
@@ -82,16 +45,7 @@ func TestOutboundReorgResolvesAReappearanceInsideTheRealCanonicalPath(t *testing
 	}
 }
 
-// reappearThroughTheCanonicalWriter reports the orphaned transaction again, at a
-// new block on the branch the node now serves, through the production canonical
-// writer.
-//
-// The batch is reconstructed from the rows the lane wrote: same tx hash, same
-// event key, same effects. That matters twice. It is the identity a real node
-// would report for the same transaction, and it is what makes the writer RECOGNISE
-// the event instead of creating a second one — writer.go writes effects only when
-// the event row is new, so a reconstructed batch adds nothing and the resurrection
-// is the only change.
+// Rebuilt from the lane's rows, so the writer recognises the event rather than creating a second.
 func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 	t.Helper()
 
@@ -151,19 +105,9 @@ func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 	`, orphan.transactionID, row.EventKey).Scan(&effectRows).Error; err != nil {
 		t.Fatalf("read the orphaned transaction's effects: %v", err)
 	}
-	// Zero effects is legitimate and is not a broken fixture: the XRPL lane records
-	// its event with no canonical effects at all, while the Tron and Solana lanes
-	// record several. Either way the event already exists, and the writer adds
-	// effects only when it creates the event row, so what matters here is that the
-	// batch carries the event's OWN effects — however many that is — rather than
-	// inventing any.
 	effects := make([]canonical.Effect, 0, len(effectRows))
 	for _, effect := range effectRows {
-		// `amount` is the decimal amount and `raw_amount` the atomic one. The
-		// writer cross-checks them against the asset's decimals, so reading both
-		// from their own columns is what makes the reconstructed batch valid —
-		// parsing the atomic string into both fails with "exact amount differs
-		// from raw atomic amount".
+		// Read amount and raw_amount from their own columns: the writer cross-checks them against decimals.
 		amount, err := ledger.ParseExactAmount(effect.Amount)
 		if err != nil {
 			t.Fatalf("parse the recorded effect amount %q: %v", effect.Amount, err)
@@ -176,10 +120,7 @@ func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 		})
 	}
 
-	// The block on the new branch, placed past every canonical block this network
-	// already has. uq_chain_blocks_canonical_position admits one canonical block per
-	// height, and the rewind left rows around the old inclusion — a reappearance
-	// AHEAD of the head is also what a fork that kept building actually looks like.
+	// Past every canonical block: uq_chain_blocks_canonical_position allows one per height.
 	var head int64
 	if err := orphan.db.Raw(`
 		SELECT COALESCE(MAX(position), 0) FROM chain_blocks
@@ -200,10 +141,7 @@ func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 	if err != nil {
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
-	// `fee` is decimal and `raw_fee` atomic, the same split the effects have. The
-	// envelope comparison checks BOTH (writer.go:721), so parsing the atomic value
-	// into the exact one reads as a different transaction and the batch is refused
-	// with transaction_envelope_mismatch.
+	// fee and raw_fee both feed the envelope comparison, so parse each from its own column.
 	var fee *ledger.ExactAmount
 	if row.Fee != nil {
 		parsed, parseErr := ledger.ParseExactAmount(*row.Fee)
@@ -222,18 +160,14 @@ func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 			Block: canonical.BlockReference{
 				ID: &blockID, Position: reappearedPosition, Hash: reappearedHash,
 			},
-			// chain_transactions does not persist the transaction index, so it
-			// cannot be read back. It is provenance rather than monetary content
-			// and the resurrection does not touch it.
+			// Not persisted, so not readable; the resurrection does not touch it.
 			TransactionIndex: 0,
 			SenderAddress:    row.Sender, RecipientAddress: row.Recipient,
 			Fee: fee, RawFee: row.RawFee, Succeeded: row.Succeeded,
 			Metadata: json.RawMessage(`{}`),
 			Events: []canonical.Event{{
 				EventKey: row.EventKey, TxID: row.TxID, EventKind: row.EventKind,
-				// A new observation key: this is a genuinely new sighting, by a
-				// node that is now on the other branch. Reusing the old one would
-				// be replay provenance rather than a reappearance.
+				// A new observation key: reusing the old one would be replay provenance, not a reappearance.
 				ObservationKey: "reappearance:" + row.EventKey,
 				EventTime:      row.EventTime,
 				Metadata:       json.RawMessage(`{}`),
@@ -245,8 +179,6 @@ func reappearThroughTheCanonicalWriter(t *testing.T, orphan laneOrphan) {
 	}
 }
 
-// seedReappearanceBlock records the block the node now serves at that height,
-// canonical, because a NODE batch must cite an authoritative block row.
 func seedReappearanceBlock(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, position int64, hash string,
 ) uuid.UUID {
@@ -264,14 +196,6 @@ func seedReappearanceBlock(
 	return id
 }
 
-// confirmThroughTheRealProcessor advances the checkpoint past the reappearance and
-// lets Processor.ProcessNext promote the transaction the way production does.
-//
-// The checkpoint move is the transport half — it is what a scanner that kept
-// importing the new branch would have written — and the promotion itself is
-// entirely the processor's: it is what passes the ('detected','confirming') guard
-// and what fires materializeConfirmedEffects and resolveOutboundCanonicalReorg in
-// the same transaction.
 func confirmThroughTheRealProcessor(t *testing.T, orphan laneOrphan) {
 	t.Helper()
 
@@ -298,8 +222,6 @@ func confirmThroughTheRealProcessor(t *testing.T, orphan laneOrphan) {
 	`, target.BlockchainID).Row().Scan(&stream); err != nil {
 		t.Fatalf("read the lane's checkpoint stream: %v", err)
 	}
-	// Enough of the new branch imported for the reappearance to be buried by its
-	// own required depth. Nothing about the transaction is touched here.
 	if err := orphan.db.Exec(`
 		UPDATE chain_sync_checkpoints
 		   SET next_position = ?, observed_position = ?,

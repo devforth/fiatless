@@ -35,8 +35,6 @@ const (
 	reconciliationInterruptedAfterStartCode = "reconciliation_interrupted_after_start"
 )
 
-// NodeRPC is the minimal outbound node capability the worker needs. It is
-// satisfied by *pkg/blockchains/ethereum/utils/client.EthereumClient.
 type NodeRPC interface {
 	PendingNonceAt(ctx context.Context, account common.Address) (uint64, error)
 	EstimateGas(ctx context.Context, call ethereum.CallMsg) (uint64, error)
@@ -47,7 +45,6 @@ type NodeRPC interface {
 	SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error)
 }
 
-// Network binds one canonical EVM network's node and treasury signer.
 type Network struct {
 	Provider string
 	Node     NodeRPC
@@ -63,9 +60,7 @@ type WorkerConfig struct {
 	RetryDelay         time.Duration
 }
 
-// Worker drives claimed withdrawals through prepare -> broadcast against real
-// nodes. Confirmation is not polled here: the canonical scanner ingests the
-// broadcast transaction and ProcessNextCanonicalWithdrawal settles it.
+// Confirmation is not polled here: the canonical scanner ingests the tx and settlement follows.
 type Worker struct {
 	store              *Store
 	networks           map[uuid.UUID]Network
@@ -107,8 +102,6 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 	}, nil
 }
 
-// ProcessNext claims and drives one withdrawal one step forward. It returns nil
-// when there is no ready work.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	execution, err := w.store.ClaimForNetworks(ctx, w.owner, w.leaseDuration, w.networkIDs)
 	if errors.Is(err, ErrNoWithdrawal) {
@@ -120,14 +113,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 
 	network, ok := w.networks[execution.BlockchainID]
 	if !ok {
-		// ponytail: fail-closed until a per-network allowlist filters claiming.
 		return w.store.FailPreBroadcast(ctx, execution.Lease, "network_not_wired", "no outbound RPC worker is wired for this network")
 	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
 	estimate, err := w.estimate(observationContext, network, execution)
 	cancelObservation()
 	if err != nil {
-		// Only node reads happened; nothing durable. Requeue with backoff.
+		// Only node reads happened, nothing durable, so a plain requeue is safe.
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
 		return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_failed")
@@ -173,13 +165,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	defer cancel()
 	if sendErr != nil {
 		if !sendInvoked {
-			// Database admission proved the node callback was never entered. This
-			// is a durable no-send deferral, not an ambiguous RPC outcome.
+			// Database admission proved the node was never called: a durable no-send deferral, not ambiguous.
 			transitioned = true
 			return w.store.DeferInitialBroadcast(cleanupContext, prepared, w.retryDelay)
 		}
-		// Never assume the send did not land: signed evidence + holds stay live
-		// and reconciliation owns the ambiguous outcome.
+		// Never assume the send did not land: signed evidence and holds stay live for reconciliation.
 		err = w.store.MarkBroadcastAmbiguous(cleanupContext, prepared, "rpc_send_failed")
 		transitioned = err == nil
 		return err
@@ -193,8 +183,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return nil
 }
 
-// SettleNext links one broadcast withdrawal to its canonical chain transaction
-// and advances confirmation. It returns nil when there is no settlement work.
 func (w *Worker) SettleNext(ctx context.Context) error {
 	_, err := w.store.ProcessNextCanonicalWithdrawalForNetworks(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoCanonicalWithdrawal) {
@@ -203,8 +191,6 @@ func (w *Worker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// RecoverExpired reclaims a prepared attempt whose signing lease expired before
-// broadcast, routing it to reconciliation. It is a no-op when nothing expired.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if err := w.store.RecoverExpiredPreparedAttemptForNetworks(ctx, w.owner, w.networkIDs); err != nil {
 		return err
@@ -212,10 +198,8 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	return w.store.RecoverExpiredUnsignedClaimForNetworks(ctx, w.owner, w.networkIDs)
 }
 
-// ReconcileNext resolves one ambiguous signed transaction without ever
-// rebuilding it. A known hash is accepted as observed; a missing hash is
-// eligible only for an exact-byte rebroadcast after the account nonce proves
-// it has not advanced beyond the immutable transaction's nonce.
+// Never rebuilds the transaction. A missing hash may only be rebroadcast byte-exact,
+// and only after the account nonce proves it has not advanced past the transaction's.
 func (w *Worker) ReconcileNext(ctx context.Context) error {
 	lease, err := w.store.ClaimReconciliationForNetworks(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
@@ -312,8 +296,7 @@ func (w *Worker) ReconcileNext(ctx context.Context) error {
 	defer cancel()
 	if sendErr != nil {
 		if !sendInvoked {
-			// The exact rebroadcast never reached the node. Return the case to
-			// retry without consuming its bounded reconciliation budget.
+			// The rebroadcast never reached the node, so the retry consumes no reconciliation attempt.
 			transitioned = true
 			return w.store.DeferReconciliationRebroadcast(
 				cleanupContext, prepared, w.retryDelay,

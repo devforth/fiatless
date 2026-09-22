@@ -30,8 +30,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// tronReorgFixture is a settled native Tron withdrawal: the smallest complete
-// non-EVM outbound history a reorg can be projected onto.
 type tronReorgFixture struct {
 	db            *gorm.DB
 	store         *tronoutbound.Store
@@ -44,8 +42,7 @@ type tronReorgFixture struct {
 	txHash        string
 }
 
-// tronReorgSigner is a real secp256k1 key: the Tron builder verifies that the
-// signature recovers to the expected sender, so a stub never reaches signing.
+// A real key: the Tron builder checks the signature recovers to the sender.
 type tronReorgSigner struct {
 	key     *ecdsa.PrivateKey
 	address string
@@ -57,17 +54,6 @@ func (s *tronReorgSigner) Sign(digest []byte) ([]byte, error) {
 	return crypto.Sign(digest, s.key)
 }
 
-// TestOutboundReorgOpensACaseOnANonEVMWithdrawal is the regression for a lane
-// that was EVM-only by accident of a WHERE clause.
-//
-// The candidate query carried `intent.protocol = 'evm'`, so when a CONFIRMED
-// withdrawal was orphaned on Tron nothing opened a case: the settlement debits
-// stayed on the ledger for a payment that was no longer on the chain,
-// the accounts that funded it stayed spendable, and no operator was told. The
-// money was gone from the books and present on the network.
-//
-// The postings are asserted, not just the case row. A case with no reversal is
-// the same silent loss wearing a row.
 func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 	fixture := seedSettledTronWithdrawal(t)
 
@@ -99,14 +85,10 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 		caseRow.FormerTransactionState != "confirmed" {
 		t.Fatalf("reorg case = %+v", caseRow)
 	}
-	// A Tron intent owns no EVM nonce allocation, and the case must say so with
-	// a NULL rather than with a zero UUID that references nothing.
 	if caseRow.NonceAllocationID != nil {
 		t.Fatalf("Tron reorg case carries nonce allocation %v, want NULL", *caseRow.NonceAllocationID)
 	}
 
-	// Both settlement debits are reversed, once each, by a credit of the exact
-	// same amount on the exact same account.
 	type reversalPair struct {
 		Role              string          `gorm:"column:role"`
 		DebitAmount       decimal.Decimal `gorm:"column:debit_amount"`
@@ -158,14 +140,11 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 			t.Fatalf("%s reversal = %+v", pair.Role, pair)
 		}
 	}
-	// The two amounts must differ, or a reversal credited to the wrong role
-	// would still balance and this assertion would not notice.
 	if pairs[0].DebitAmount.Equal(pairs[1].DebitAmount) {
 		t.Fatalf("the fixture's principal and fee are both %s, so a swapped "+
 			"reversal would pass", pairs[0].DebitAmount)
 	}
 
-	// And the balance that funded the payment is fenced, not merely annotated.
 	var account struct {
 		Status     string  `gorm:"column:status"`
 		ReasonCode *string `gorm:"column:status_reason_code"`
@@ -188,9 +167,6 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 			"and a network-fee fence", account)
 	}
 
-	// One event, and it names what the reorg put back in doubt. A merchant told
-	// only "your withdrawal was reorganised" cannot reconcile without calling
-	// back for the number that moved.
 	var events int64
 	if err := fixture.db.Raw(`
 		SELECT count(*) FROM outbox_events AS event
@@ -207,16 +183,11 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 	}
 }
 
-// reverseTronOutbound reverts the settled transaction and projects the reorg in
-// the scanner's own transaction, which is where ReverseReorgTx really runs.
 func reverseTronOutbound(t *testing.T, fixture tronReorgFixture, workerID string) {
 	t.Helper()
 	projectCanonicalOrphan(t, fixture.db, fixture.transactionID, workerID)
 }
 
-// seedSettledTronWithdrawal drives the real Tron lane end to end — claim, sign,
-// broadcast, observe, settle — so the ledger state a reorg is projected onto is
-// the one the lane actually writes rather than one this test invented.
 func seedSettledTronWithdrawal(t *testing.T) tronReorgFixture {
 	t.Helper()
 	fixture := seedTronNetwork(t)
@@ -248,14 +219,11 @@ func seedSettledTronWithdrawal(t *testing.T) tronReorgFixture {
 	return fixture
 }
 
-// observeTronInclusion ingests the confirmed transaction the signed intent
-// named, with the fee effect Tron attributes to its payer.
 func observeTronInclusion(
 	t *testing.T, fixture tronReorgFixture, txHash string, feeSun int64,
 ) uuid.UUID {
 	t.Helper()
-	// Bare lowercase hex: Tron's own spelling, which is what the decoder now
-	// writes and what a fork node in these tests reports back.
+	// Bare lowercase hex: Tron's own spelling, as the decoder writes it.
 	blockHash := strings.Repeat("5b", 32)
 	blockID := uuid.New()
 	mustExec(t, fixture.db, `
