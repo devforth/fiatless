@@ -11,8 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// stubTronNode is a TronSweepRPC that answers from fields, so the observation
-// path's ordering and refusals can be exercised without a node.
 type stubTronNode struct {
 	reference      string
 	balance        *big.Int
@@ -48,19 +46,7 @@ func (node stubTronNode) ReferenceBlockAtHead(
 	return node.referenceBlock, nil
 }
 
-// TestHeadBalanceRuleIsOneSided is the rule the Tron observation rests on, and it
-// is deliberately NOT an equality.
-//
-// The EVM path can require the node balance and the confirmed balance to agree,
-// because both are read at the same block hash. A Tron node serves no historical
-// state, so its answer is at HEAD while the confirmed balance is at the confirmed
-// block. Requiring equality would fail on every deposit that arrived in between
-// — constantly — and the natural next "fix" would be to delete the check.
-//
-// The direction that must hold is the other one: the head balance can never be
-// BELOW the confirmed balance, because the address lane mutex means nothing else
-// spends from a deposit address. When it is below, our ledger believes in money
-// the chain does not show.
+// A Tron node answers at head, so equality would refuse every newer deposit; only head below confirmed is wrong.
 func TestHeadBalanceRuleIsOneSided(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		head, confirmed *big.Int
@@ -78,9 +64,7 @@ func TestHeadBalanceRuleIsOneSided(t *testing.T) {
 		"both zero is fine": {
 			head: big.NewInt(0), confirmed: big.NewInt(0), want: true,
 		},
-		// A confirmed balance that was never projected is not the same as zero.
-		// Zero is a real balance the ledger can confirm; nil means nobody computed
-		// one, and letting those coincide would pass an unprojected item.
+		// nil means never projected, not zero; letting them coincide would pass an unprojected item.
 		"nil confirmed is refused": {
 			head: big.NewInt(100), confirmed: nil, want: false,
 		},
@@ -97,13 +81,7 @@ func TestHeadBalanceRuleIsOneSided(t *testing.T) {
 	}
 }
 
-// TestTronObservationNetworkRejectsAnEVMShapedIdentity proves the constructor
-// will not accept a chain id where a reference belongs.
-//
-// The two are both "the network's id" in casual speech and are not
-// interchangeable: a decimal chain id passed here would be compared against the
-// genesis-hash prefix a Tron node returns, never match, and the lane would refuse
-// every item with a node-identity error while the real fault was configuration.
+// A decimal chain id never matches the genesis-hash reference a Tron node returns.
 func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 	node := stubTronNode{reference: "0x2b6653dc", balance: big.NewInt(0)}
 
@@ -115,9 +93,7 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 		t.Fatalf("network fields were not retained: %+v", valid)
 	}
 
-	// The reference cases must name the REFERENCE. A generic "invalid network"
-	// here would mean the shape was never checked and the value fell through
-	// some other guard.
+	// The refusal must name the reference, proving the shape check fired rather than another guard.
 	for name, reference := range map[string]string{
 		"EIP-155 chain id": "56",
 		"chain code":       "tron-nile",
@@ -131,8 +107,7 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 		}
 	}
 
-	// A typed-nil node passes an `== nil` check and then panics on first use, which
-	// is why every constructor here screens through nilInterface.
+	// A typed-nil node passes an `== nil` check and panics on first use.
 	const badNetwork = "invalid tron sweep observation network"
 	var absent TronSweepRPC
 	_, err = NewTronObservationNetwork(uuid.New(), "0x2b6653dc", "trongrid", absent)
@@ -149,9 +124,6 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 	}
 }
 
-// TestStubTronNodeSatisfiesTheInterface is a compile-time assertion in test form.
-// It exists so that widening TronSweepRPC breaks here — where the fix is to
-// implement the new method — rather than in the middle of a fixture.
 func TestStubTronNodeSatisfiesTheInterface(t *testing.T) {
 	var node TronSweepRPC = stubTronNode{}
 	if nilInterface(node) {

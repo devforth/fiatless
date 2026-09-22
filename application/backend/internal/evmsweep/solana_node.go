@@ -12,66 +12,37 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// solanaReferenceLength is the CAIP-30 truncation of the base58 genesis hash;
-// the profile's ReferencePattern pins the same 32.
+// CAIP-30 truncation of the base58 genesis hash; must match the profile's ReferencePattern.
 const solanaReferenceLength = 32
 
 var (
-	// ErrSolanaObservationNode reports a node that is not the expected network,
-	// or that answered something a plan cannot be built from.
 	ErrSolanaObservationNode = errors.New(
 		"Solana sweep observation node identity is invalid",
 	)
-	// ErrSolanaBalanceBehindLedger reports the node's head balance below what
-	// the canonical ledger already confirmed; see headBalanceIsConsistent.
 	ErrSolanaBalanceBehindLedger = errors.New(
 		"Solana node head balance is below the confirmed canonical balance",
 	)
 )
 
-// SolanaSweepRPC is the read-only cluster surface the consolidation lane needs.
-// It is not solanaoutbound.RPC because that interface can send, and an
-// observation path must be structurally unable to broadcast. Every read is at
-// head: the RPC serves no historical account state, so as on Tron the
-// confirmed-effects balance stays authoritative and the node figure is a
-// one-sided cross-check.
+// Read-only on purpose (not solanaoutbound.RPC, which can send): observation must be unable to broadcast.
 type SolanaSweepRPC interface {
-	// NetworkReference is the cluster's CAIP-2 reference, the first 32
-	// characters of its base58 genesis hash, read from the chain rather than
-	// configured.
 	NetworkReference(ctx context.Context) (string, error)
-	// LamportBalanceAtHead reads native SOL, in lamports.
 	LamportBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
-	// SPLBalanceAtHead reads one mint's balance held by one owner through the
-	// derived associated token account; zero for an owner with no account.
 	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
-	// TokenAccountRentLamports is what creating the owner's associated token
-	// account for the mint costs, zero when it already exists and is usable.
-	// The treasury pays it and owns the account created.
 	TokenAccountRentLamports(ctx context.Context, owner, mint string) (int64, error)
-	// BlockhashWindow reads the blockhash a signature commits to and the height
-	// it stops being accepted at, from one call.
 	BlockhashWindow(ctx context.Context) (solanaoutbound.BlockhashWindow, error)
-	// BlockHeight is the cluster's current height, the only unit a blockhash
-	// horizon can be compared against.
+	// Block height, not slot: the only unit a blockhash horizon compares against.
 	BlockHeight(ctx context.Context) (uint64, error)
 }
 
-// SolanaSweepNode adapts the cluster RPC to SolanaSweepRPC. The genesis hash
-// and balance reads go to the solana-go client directly; window, height and
-// token-account inspection delegate to solanaoutbound.NodeRPC, which already
-// refuses a Token-2022, wrong-mint, wrong-owner, uninitialised or frozen
-// account. Both are fields rather than embedded so Send does not leak onto
-// this type.
+// Fields, not embedded, so outbound's Send does not leak onto this read-only type.
 type SolanaSweepNode struct {
 	client     *solanarpc.Client
 	outbound   *solanaoutbound.NodeRPC
 	commitment solanarpc.CommitmentType
 }
 
-// NewSolanaSweepNode wraps one cluster client. The commitment defaults to
-// finalized, matching the withdrawal lane: a balance read at confirmed can
-// describe a slot the cluster later drops.
+// Defaults to finalized: a balance read at confirmed can describe a slot the cluster later drops.
 func NewSolanaSweepNode(
 	client *solanarpc.Client,
 	outbound *solanaoutbound.NodeRPC,
@@ -86,8 +57,7 @@ func NewSolanaSweepNode(
 	return &SolanaSweepNode{client: client, outbound: outbound, commitment: commitment}, nil
 }
 
-// SolanaSweepRPCError is a log-safe boundary around node failures: no endpoint
-// or response body reaches a log line.
+// Log-safe: Error() omits the cause so no endpoint or response body reaches a log.
 type SolanaSweepRPCError struct{ cause error }
 
 func (e *SolanaSweepRPCError) Error() string { return "Solana sweep node RPC failed" }
@@ -99,14 +69,12 @@ func (e *SolanaSweepRPCError) Unwrap() error {
 	return e.cause
 }
 
-// NetworkReference derives the CAIP-2 reference from the genesis hash.
 func (node *SolanaSweepNode) NetworkReference(ctx context.Context) (string, error) {
 	hash, err := node.client.GetGenesisHash(ctx)
 	if err != nil {
 		return "", &SolanaSweepRPCError{cause: err}
 	}
 	encoded := hash.String()
-	// Truncated, never padded: a short answer is not a 32-byte hash.
 	if len(encoded) < solanaReferenceLength {
 		return "", fmt.Errorf(
 			"Solana genesis hash is %d characters, want at least %d",
@@ -116,7 +84,6 @@ func (node *SolanaSweepNode) NetworkReference(ctx context.Context) (string, erro
 	return encoded[:solanaReferenceLength], nil
 }
 
-// LamportBalanceAtHead reads native SOL.
 func (node *SolanaSweepNode) LamportBalanceAtHead(
 	ctx context.Context, address string,
 ) (*big.Int, error) {
@@ -131,16 +98,10 @@ func (node *SolanaSweepNode) LamportBalanceAtHead(
 	if balance == nil {
 		return nil, errors.New("Solana node returned no balance")
 	}
-	// uint64 on the wire; the conversion is widening.
 	return new(big.Int).SetUint64(balance.Value), nil
 }
 
-// SPLBalanceAtHead reads one mint's balance for one owner. The account is
-// inspected first because the address is derived: rent > 0 means no account
-// and therefore a truthful zero; rent = 0 means a usable account; an error
-// means something at the address this lane must not touch (Token-2022, another
-// mint or owner, frozen), and refusing beats planning a transfer the cluster
-// rejects after a fee hold was taken.
+// rent > 0 means no account (a true zero); an error means one this lane must not touch.
 func (node *SolanaSweepNode) SPLBalanceAtHead(
 	ctx context.Context, owner, mint string,
 ) (*big.Int, error) {
@@ -177,30 +138,23 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 	return amount, nil
 }
 
-// TokenAccountRentLamports is the rent-exempt minimum for one owner's
-// associated token account, and zero when it already exists and is usable.
 func (node *SolanaSweepNode) TokenAccountRentLamports(
 	ctx context.Context, owner, mint string,
 ) (int64, error) {
 	return node.outbound.DestinationAccountRent(ctx, owner, mint)
 }
 
-// BlockhashWindow reads the blockhash a signature will commit to and its
-// horizon.
 func (node *SolanaSweepNode) BlockhashWindow(
 	ctx context.Context,
 ) (solanaoutbound.BlockhashWindow, error) {
 	return node.outbound.Window(ctx)
 }
 
-// BlockHeight is the cluster's current block height.
 func (node *SolanaSweepNode) BlockHeight(ctx context.Context) (uint64, error) {
 	return node.outbound.BlockHeight(ctx)
 }
 
-// solanaSweepPublicKey parses an address that has passed the profile's shape
-// check. The shape check is not redundant: base58 decodes the '1'-padded
-// system constants too, and canonicalStoredAddress is what refuses those.
+// The shape check is not redundant: base58 also decodes the '1'-padded system constants.
 func solanaSweepPublicKey(address string) (solana.PublicKey, error) {
 	if !SolanaProfile.canonicalStoredAddress(address) {
 		return solana.PublicKey{}, fmt.Errorf(

@@ -1,9 +1,6 @@
 package evmsweep_test
 
-// The console's "sweep now" and per-asset policy, driven against the real Tron
-// lane fixture. The property under test is that the console adds no second
-// way to open a session: what it opens is the row the tick would have opened,
-// under every gate the tick applies, and never a second one for an asset.
+// The console must open exactly the session the tick would, under the same gates, and never a second one.
 
 import (
 	"context"
@@ -34,9 +31,7 @@ type consoleSweepHarness struct {
 	router *routes.Router
 }
 
-// newConsoleSweepHarness mounts the sweep routes over the fixture's lane. The
-// opener map is the shape server/router.go builds from
-// chains.CollectSweepSessionOpeners: the worker itself, under its network.
+// The opener map mirrors what server/router.go builds: the worker itself, under its network.
 func newConsoleSweepHarness(t *testing.T, laneEnabled bool) *consoleSweepHarness {
 	t.Helper()
 	fixture := evmsweep.NewConsoleSweepFixture(t)
@@ -49,9 +44,7 @@ func newConsoleSweepHarness(t *testing.T, laneEnabled bool) *consoleSweepHarness
 	return &consoleSweepHarness{ConsoleSweepFixture: fixture, router: router}
 }
 
-// newRequest authenticates as the console's service key, the way authorizeAPI
-// would have: the routes are mounted bare here, so the principal is attached
-// by hand.
+// The routes are mounted bare, so the service-key principal is attached by hand.
 func (h *consoleSweepHarness) newRequest(t *testing.T, method, path, body string) *http.Request {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -126,10 +119,7 @@ func sessionIDs(t *testing.T, body map[string]any) []string {
 	return ids
 }
 
-// sessionShape is every column of a session that does not vary between two
-// openings of the same (network, asset): identity, pinned policy and
-// treasury, bounds, ownership. Timestamps, ids and the request token differ by
-// construction; the cancellation columns differ because the test cancels one.
+// sessionShape holds the session columns that must match between two openings of one (network, asset).
 type sessionShape struct {
 	BlockchainID      uuid.UUID `gorm:"column:blockchain_id"`
 	ChainAssetID      uuid.UUID `gorm:"column:chain_asset_id"`
@@ -160,9 +150,6 @@ func (h *consoleSweepHarness) shape(t *testing.T, sessionID string) sessionShape
 	return found
 }
 
-// TestConsoleOpensTheRowTheTickWouldHaveOpened: the tick opens one; it is
-// cancelled so the asset is free again; the console opens the next. Column for
-// column the two are the same session, because they came from the same code.
 func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 	ctx := context.Background()
@@ -182,8 +169,7 @@ func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 	tickShape := h.shape(t, tick.ID.String())
-	// Cancelling is the one pre-sign transition the schema allows a queued
-	// session, and it frees uq_evm_sweep_sessions_active_asset for the asset.
+	// Cancelling is the only pre-sign transition the schema allows, and it frees the asset's unique slot.
 	testutil.MustExec(t, h.DB, `
 		UPDATE evm_sweep_sessions
 		   SET status = 'cancelled', cancelled_by = 'test', cancelled_at = now(),
@@ -206,7 +192,6 @@ func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
 		t.Fatalf("the console's session differs from the tick's:\n console=%+v\n tick=%+v",
 			consoleShape, tickShape)
 	}
-	// Both carry the lane's own owner: the console is not a second creator.
 	if consoleShape.CreatedBy != h.Owner || consoleShape.TreasuryAddress != h.Treasury ||
 		consoleShape.ChainAssetID != h.NativeAsset || consoleShape.MaxAttempts != 20 {
 		t.Fatalf("session shape = %+v", consoleShape)
@@ -221,8 +206,6 @@ func TestConsoleOpensTheRowTheTickWouldHaveOpened(t *testing.T) {
 	}
 }
 
-// TestConsoleReturnsTheOpenSessionInsteadOfASecond: pressing the button twice
-// answers the same session; the tick afterwards recognises it as its own.
 func TestConsoleReturnsTheOpenSessionInsteadOfASecond(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 
@@ -246,10 +229,7 @@ func TestConsoleReturnsTheOpenSessionInsteadOfASecond(t *testing.T) {
 	}
 }
 
-// TestConsoleRacingTheTickOpensOneSession holds the tick's insert uncommitted
-// while the console runs, so the console's own insert has to wait on the
-// partial unique index and lose. Without the held transaction the two would
-// never overlap and the test would pass on any code.
+// The tick's insert is held uncommitted so the console must wait on the unique index; unheld, they never overlap.
 func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 
@@ -286,8 +266,7 @@ func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
 		done <- outcome{status: status, body: body, err: err}
 	}()
 
-	// The console must actually be blocked on the held row before it is
-	// released, or the race was never a race.
+	// Wait until the console is blocked on the held row, or the race was never a race.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var waiting int64
@@ -331,8 +310,7 @@ func TestConsoleRacingTheTickOpensOneSession(t *testing.T) {
 	}
 }
 
-// TestConsoleRefusesWithAReasonAnOperatorCanActOn: each 409 reason on its own
-// fixture, and every one leaves no session behind.
+// Each 409 reason on its own fixture; none may leave a session behind.
 func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	cases := []struct {
 		name, reason string
@@ -347,12 +325,7 @@ func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 					UPDATE chain_asset_states SET sweep_enabled = false
 					 WHERE blockchain_id = ?`, h.NetworkID)
 			}},
-		// no_deposit_wallets has no case here. It used to be arranged by suspending
-		// the project; with one project that switch is gone, and the schema refuses
-		// every other arrangement on purpose -- an allocated deposit wallet's
-		// identity is immutable and its requested assets cannot be deleted. The
-		// reason is still live and still reachable on a network that never had a
-		// wallet, which needs a fixture this harness does not build.
+		// no_deposit_wallets needs a network that never had a wallet, which this harness does not build.
 		{name: "history incomplete", reason: "history_incomplete", laneEnabled: true,
 			arrange: func(t *testing.T, h *consoleSweepHarness) {
 				testutil.MustExec(t, h.DB, `
@@ -398,8 +371,6 @@ func TestConsoleRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 }
 
-// TestConsoleListsSessionsWithItemCounts: the read the console renders, after
-// the lane's planner has enrolled the wallet into the console's session.
 func TestConsoleListsSessionsWithItemCounts(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 	ctx := context.Background()
@@ -439,9 +410,7 @@ func TestConsoleListsSessionsWithItemCounts(t *testing.T) {
 	}
 }
 
-// TestConsoleSetsThePolicyTheTickReads: removing the policy stops the very next
-// tick and setting it opens again. The lane's thresholds are its own, loaded at
-// composition, so only the capability moves here. Refusals are named.
+// Thresholds load at composition, so only the capability moves here; removing it stops the very next tick.
 func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 	h := newConsoleSweepHarness(t, true)
 	assetPath := "/api/v1/sweeps/assets/" + h.NativeAsset.String()
@@ -537,7 +506,6 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 	})
 
 	t.Run("refuses a non-active asset", func(t *testing.T) {
-		// Quarantine forces every capability off and takes the policy with it.
 		testutil.MustExec(t, h.DB, `
 			UPDATE chain_asset_states
 			   SET state = 'quarantined', reason_code = 'operator_hold',
@@ -551,8 +519,6 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 			t.Fatalf("the refusal does not name the state: %v", body["message"])
 		}
 
-		// The database owns the invariant: bypassing the handler is refused by
-		// ck_chain_asset_states_capabilities, SQLSTATE 23514, by name.
 		err := h.DB.Exec(`
 			UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`,
 			h.NativeAsset).Error

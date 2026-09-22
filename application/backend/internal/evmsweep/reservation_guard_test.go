@@ -16,39 +16,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// This file covers the fences inside reserveLatestNativePlan's money-moving
-// transaction: the address-lane mutex and the two freshness revalidations.
-//
-// A mutation audit of this package found every one of them defeatable with the
-// suite still green. The reason is structural rather than accidental: the
-// happy-path integration tests reach these lines but never take their refusal
-// branch, and a refusal branch that no test reaches is not covered by the test
-// that runs past it. Each test below therefore drives the REAL entrypoint into
-// the state that makes one fence fire, and asserts which error came back.
-//
-// All three exercise the shared body through XRPL. reserveLatestNativePlan is
-// one function for Tron, Solana and XRPL, so one mutation of a line here
-// changes all three chains at once -- which is exactly why the audit's zero
-// failures meant zero coverage on all three.
+// Fires each fence in reserveLatestNativePlan through XRPL; the body is shared with Tron and Solana.
 
 const (
-	// The shortest quote window the policy set admits is one second
-	// (MinimumProviderQuoteMaxAge). Three gives the reservation room to reach
-	// the first freshness check on a loaded host while still going stale inside
-	// a test that waits rather than sleeps for minutes.
+	// Long enough to reach the first freshness check on a loaded host, short enough to go stale in a test.
 	xrplGuardQuoteMaxAge = 3 * time.Second
-	// Comfortably above the whole test, so a quote that expires here expires on
-	// the quote rule and not on the observation rule -- two different branches
-	// of revalidateNativeReservationFreshness, and a test that could not tell
-	// them apart would not know which one it proved.
+	// Outlasts the test, so a quote expires on the quote rule, not the observation rule.
 	xrplGuardObservationMaxAge = 90 * time.Second
-	// How long a poll waits before declaring that the thing it was watching for
-	// never happened.
-	xrplGuardWaitTimeout = 30 * time.Second
+	xrplGuardWaitTimeout       = 30 * time.Second
 )
 
-// xrplGuardPolicies is xrplSweepPolicies with the freshness windows named
-// explicitly.
 func xrplGuardPolicies(t *testing.T) PolicySet {
 	t.Helper()
 	set, err := NewPolicySet([]AssetPolicy{{
@@ -66,17 +43,13 @@ func xrplGuardPolicies(t *testing.T) PolicySet {
 	return set
 }
 
-// reservationOutcome is what the contending goroutine hands back. A test must
-// never call t.Fatal off the test's own goroutine, so every failure is carried
-// here and asserted by the test.
+// Carries the goroutine's failures back: t.Fatal must not run off the test goroutine.
 type reservationOutcome struct {
 	reservation EVMSweepFeeReservation
 	replayed    bool
 	err         error
 }
 
-// reserveInBackground starts one real XRPL reservation and returns the channel
-// its outcome will arrive on.
 func reserveInBackground(
 	fixture *xrplSweepFixture, observationID uuid.UUID,
 ) <-chan reservationOutcome {
@@ -95,12 +68,7 @@ func reserveInBackground(
 	return done
 }
 
-// holdAddressLane takes the deposit address's lane in a transaction that is
-// left open, and returns the release.
-//
-// acquire_evm_address_lane_lock is pg_advisory_xact_lock, so the lock lives
-// exactly as long as this transaction and cannot leak into another test's
-// database -- each test gets its own.
+// holdAddressLane holds the lane lock in an open transaction until release; an xact advisory lock cannot leak.
 func holdAddressLane(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, address string,
 ) func() {
@@ -126,19 +94,8 @@ func holdAddressLane(
 	return release
 }
 
-// waitForBlockedBackend polls pg_stat_activity until a backend other than this
-// one is WAITING on a lock in this test's own database, and returns the
-// statement it is waiting in.
-//
-// This is the whole point of the mutex test. N goroutines racing to insert
-// produce no loser -- they serialise and all succeed -- so a test that spawned
-// contenders and asserted that one failed would pass whether or not the mutex
-// existed. Observing the contender parked in the lock manager cannot be
-// satisfied by a lock that was never taken.
-//
-// done is watched alongside the poll: a reservation that finished is a
-// reservation that never blocked, which is the mutation's signature and is
-// reported as such rather than as a timeout.
+// Racing inserts serialise and all succeed, so only a backend parked in the lock manager proves the mutex.
+// A reservation that finishes first never blocked, and is reported as such rather than as a timeout.
 func waitForBlockedBackend(
 	t *testing.T, db *gorm.DB, done <-chan reservationOutcome, what string,
 ) (waitEvent string, query string) {
@@ -180,7 +137,6 @@ func waitForBlockedBackend(
 	}
 }
 
-// awaitReservation collects the background reservation's outcome.
 func awaitReservation(t *testing.T, done <-chan reservationOutcome) reservationOutcome {
 	t.Helper()
 	select {
@@ -192,13 +148,7 @@ func awaitReservation(t *testing.T, done <-chan reservationOutcome) reservationO
 	}
 }
 
-// waitForExpiredQuote blocks until the DATABASE says the plan's fee quote has
-// aged past the policy window.
-//
-// The age is read from the database on both sides. The guard compares against
-// clock_timestamp(), so a test that stamped the deadline in Go would be
-// comparing two unsynchronised clocks and would flake on skew rather than on
-// the property.
+// The quote age is read from the database: the guard uses clock_timestamp(), and a Go clock would skew.
 func waitForExpiredQuote(t *testing.T, db *gorm.DB, planID uuid.UUID, window time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(xrplGuardWaitTimeout)
@@ -225,9 +175,7 @@ func waitForExpiredQuote(t *testing.T, db *gorm.DB, planID uuid.UUID, window tim
 	}
 }
 
-// xrplGuardFixture provisions the XRPL lane, enrols the deposit account,
-// observes it and writes its plan, which is the state every test below starts
-// a reservation from.
+// xrplGuardFixture stops at a written plan, where every reservation below starts.
 func xrplGuardFixture(t *testing.T, policies PolicySet) (*xrplSweepFixture, uuid.UUID, uuid.UUID) {
 	t.Helper()
 	fixture := newXRPLSweepFixtureWithPolicies(t, policies)
@@ -248,8 +196,7 @@ func xrplGuardFixture(t *testing.T, policies PolicySet) (*xrplSweepFixture, uuid
 	return fixture, observed.Observation.ID, plan.ID
 }
 
-// assertNoHold states the money consequence of a refusal: no fee was held and
-// the item is still queued, so the next tick can try again.
+// assertNoHold: no fee held and the item still queued for the next tick.
 func assertNoHold(t *testing.T, fixture *xrplSweepFixture) {
 	t.Helper()
 	if got := fixture.scalar(t, `
@@ -264,28 +211,7 @@ func assertNoHold(t *testing.T, fixture *xrplSweepFixture) {
 	}
 }
 
-// TestTheAddressLaneMutexBlocksAConcurrentSweepReservation covers
-// reservation.go's lockAndRequireFreeEVMLanes call -- the double-spend fence
-// that stops two sweeps, or a sweep and a withdrawal, spending one address at
-// once.
-//
-// TestTheSolanaAddressLaneIsAMutex already proves the DATABASE function
-// excludes. This proves the RESERVATION takes it: those are different claims,
-// and the second one is what a mutation audit found no test making. Passing the
-// call an empty address list compiles, takes no lock, returns no error, and
-// leaves the whole suite green.
-//
-// The observation is of the contender parked in the lock manager, not of an
-// error it returned. A reservation that is refused for any of a dozen reasons
-// also "fails"; only a reservation that WAITS proves a mutex is in the path.
-//
-// WHERE it waits has to be asserted, not just that it waited.
-// validate_new_evm_sweep_fee_reservation takes the same lane lock again inside
-// the insert, so a reservation with the Go-side call defeated still ends up
-// waiting on the same advisory lock -- one statement later, after the account
-// is locked and the row is being written. Measured: with the address list
-// emptied, this test sees a backend blocked on wait_event 'advisory' inside the
-// INSERT. Asserting only "something waited on a lock" would have passed.
+// Must block inside acquire_evm_address_lane_lock: the insert trigger takes the same advisory lock later.
 func TestTheAddressLaneMutexBlocksAConcurrentSweepReservation(t *testing.T) {
 	fixture, observationID, _ := xrplGuardFixture(t, xrplSweepPolicies(t))
 
@@ -297,9 +223,6 @@ func TestTheAddressLaneMutexBlocksAConcurrentSweepReservation(t *testing.T) {
 	waitEvent, query := waitForBlockedBackend(
 		t, fixture.db, done, "the contending sweep reservation",
 	)
-	// WHICH lock, not merely that something waited. A reservation blocked on a
-	// row lock somewhere else in the same transaction would satisfy a laxer
-	// assertion while the lane mutex went untaken.
 	if waitEvent != "advisory" {
 		t.Fatalf("the contender waited on %q, not the advisory lane lock; query: %s",
 			waitEvent, strings.TrimSpace(query))
@@ -308,17 +231,14 @@ func TestTheAddressLaneMutexBlocksAConcurrentSweepReservation(t *testing.T) {
 		t.Fatalf("the contender blocked inside %q, not inside the address lane lock",
 			strings.TrimSpace(query))
 	}
-	// It blocked BEFORE writing anything. The mutex is placed ahead of the
-	// account lock and the insert precisely so a contended address never
-	// consumes solvency headroom while it waits.
+	// Blocked before writing: a waiting address must not consume solvency headroom.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM evm_sweep_fee_reservations WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != 0 {
 		t.Fatalf("the blocked reservation had already written %d fee holds", got)
 	}
 
-	// And the lane is a queue, not a refusal: once the holder lets go, the same
-	// reservation completes. Without this the guard could be "always refuse".
+	// A queue, not a refusal: once released, the same reservation completes.
 	release()
 	outcome := awaitReservation(t, done)
 	if outcome.err != nil {
@@ -335,20 +255,7 @@ func TestTheAddressLaneMutexBlocksAConcurrentSweepReservation(t *testing.T) {
 	}
 }
 
-// TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold covers the FIRST
-// revalidateNativeReservationFreshness call, the one between the locks and the
-// write.
-//
-// The fee quote is taken before any of these locks exist, so a reservation can
-// sit in the lane mutex for as long as whoever holds it takes. This test makes
-// that wait outlast the policy's quote window: fresh when the transaction
-// checked it on the way in, stale by the time the locks were granted.
-//
-// The canary is what pins the failure to THIS call rather than to the second
-// revalidation a few lines later, which would catch the same staleness after
-// the hold had been written and rolled back. A trigger that refuses any insert
-// into evm_sweep_fee_reservations turns "wrote it and rolled back" into a
-// different, loud error -- so defeating this guard changes the answer.
+// The quote goes stale on the lane mutex; a canary trigger ensures the first freshness check refuses it.
 func TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold(t *testing.T) {
 	fixture, observationID, planID := xrplGuardFixture(t, xrplGuardPolicies(t))
 	testutil.MustExec(t, fixture.db, `
@@ -388,36 +295,7 @@ func TestASweepPlanThatGoesStaleUnderTheAddressLaneTakesNoHold(t *testing.T) {
 	assertNoHold(t, fixture)
 }
 
-// TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold covers the SECOND
-// revalidateNativeReservationFreshness call -- the one after the row is
-// written, which the code's own comment calls the only moment the quote's age
-// is authoritative.
-//
-// Nothing between the two calls can be blocked from another session, so the
-// window is opened where the write itself is: a trigger that delays the insert
-// past the quote window. That is not an exotic state -- a slow disk, a lock
-// wait or a saturated pool does the same thing, and the guard exists because
-// the transaction can take arbitrarily long to reach its commit.
-//
-// Defeating this one COMMITS the reservation: the hold exists, the item is
-// reserved, and the sweep goes on to sign against a quote the policy already
-// considers expired. Nothing else in the transaction notices.
-//
-// # The insert has to be PROVEN to have happened
-//
-// Without that proof this test can pass for the wrong guard. Its window is
-// short (ProviderQuoteMaxAge is 3s), and on a loaded host -- -p 4, fourteen
-// containers -- more than that can elapse between the plan's write and the
-// FIRST revalidation. Then :548 refuses instead: same ErrReservationStale, same
-// ErrPlanningEvidenceExpired, same empty tables, and a green test that proved
-// the other guard. A later mutation run would read :571 as uncovered and nobody
-// would know why.
-//
-// A sequence is the pin. nextval survives the rollback that undoes the insert,
-// so `is_called` is durable evidence that the transaction really reached the
-// write -- which it can only do by passing :548 with a fresh quote. The trigger
-// also refuses outright if the insert begins after the window has already
-// closed, which under unmutated code means :548 let a stale plan through.
+// A trigger delays the insert past the quote window; its sequence survives rollback, proving the write ran.
 func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 	fixture, observationID, _ := xrplGuardFixture(t, xrplGuardPolicies(t))
 	testutil.MustExec(t, fixture.db, `CREATE SEQUENCE test_fee_hold_inserts`)
@@ -441,8 +319,6 @@ func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 		FOR EACH ROW EXECUTE FUNCTION test_delay_fee_hold()`)
 
 	outcome := awaitReservation(t, reserveInBackground(fixture, observationID))
-	// This first: an assertion about WHICH guard refused is worthless until the
-	// transaction is known to have got as far as the write.
 	if fixture.scalar(t, `SELECT is_called::int FROM test_fee_hold_inserts`) != 1 {
 		t.Fatalf("the reservation never reached the fee-hold insert (err=%v), so it "+
 			"was refused before the pre-commit revalidation -- most likely by the "+
@@ -459,30 +335,10 @@ func TestASweepPlanThatGoesStaleBeforeCommitTakesNoHold(t *testing.T) {
 		t.Fatalf("a stale plan produced reservation %s (replayed=%t)",
 			outcome.reservation.ID, outcome.replayed)
 	}
-	// The write really did happen and really was undone.
 	assertNoHold(t, fixture)
 }
 
-// TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept covers the rule the
-// per-chain validate hook carries, as a pure function.
-//
-// The CALL SITE at reservation.go:504 is unreachable (see the closing comment
-// below) -- but that only relocates the exposure, it does not close it.
-// enforce_xrpl_sweep_native_plan_reserve raises on
-// `NEW.retain_amount_atomic < required_drops` and on nothing else: a retain
-// ABOVE the reserve satisfies every constraint in the schema, and a plan
-// retaining more than it should sweeps less than it should, silently and
-// forever. validXRPLNativePlan is where that rule lives, it is the ONLY place
-// it lives, and it had no test at any of its three call sites.
-//
-// It matters most on the create-in-this-call path: buildXRPLNativePlan hands
-// its plan to persistNativePlan without validating it, so for a plan written
-// during a reservation's own buildPlan, this function is the first and only
-// thing that ever checks the row.
-//
-// The base plan comes from the real builder rather than a literal, so the case
-// that must PASS is the one production actually produces; every refusal case
-// below moves exactly one number off it.
+// The schema only refuses a retain below the reserve; only validXRPLNativePlan catches one above it.
 func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 	const (
 		ceilingDrops  = int64(100_000_000)
@@ -535,40 +391,25 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 			base.AmountAtomic.Coefficient(), expectedDrops)
 	}
 
-	// Conservation (retain + fee + amount = ceiling) is checked at the end of
-	// the validator, and the amount is recomputed from the claim's own retain.
-	// Between them they IMPLY the exact-equality clause: a plan whose retain
-	// differs from claim.RetainWithReserve cannot satisfy both. So no case here
-	// isolates that clause, and none pretends to -- what is asserted is the
-	// PROPERTY, that such a plan is refused.
+	// Conservation plus the amount recomputation imply the retain equality, so no case isolates that clause.
 	for _, test := range []struct {
 		name  string
 		plan  models.EVMSweepNativePlan
 		claim xrplPlanClaim
 	}{
 		{
-			// THE ONE THE SCHEMA WOULD TAKE. One drop more retained than the
-			// reserve rule allows, with the amount lowered to keep the account's
-			// arithmetic consistent, so this is a plan every CHECK and the
-			// migration-103 trigger accept.
+			// Every CHECK and the reserve trigger accept this plan.
 			name:  "one drop more retained than the rule allows",
 			claim: claim,
 			plan:  withDrops(base, retainDrops+1, expectedDrops-1),
 		},
 		{
-			// The direction the trigger does catch, stated in Go's own terms so
-			// the two never disagree about it.
 			name:  "one drop less retained than the rule allows",
 			claim: claim,
 			plan:  withDrops(base, retainDrops-1, expectedDrops+1),
 		},
 		{
-			// The reserve-floor restatement, isolated: the account acquired
-			// objects and its reserve rose past what this plan retains. Nothing
-			// else moves -- RetainWithReserve still equals the plan's retain, so
-			// the equality clause, the recomputation and conservation all still
-			// hold, and only the floor is violated. Sweeping this plan would
-			// leave the account below its reserve.
+			// Only the reserve floor is violated: sweeping this would leave the account below its reserve.
 			name: "a reserve that grew past the plan's retain",
 			claim: func() xrplPlanClaim {
 				grown := claim
@@ -578,8 +419,6 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 			plan: base,
 		},
 		{
-			// The amount recomputation: one drop more swept than the claim's own
-			// numbers allow.
 			name:  "one drop more swept than the claim allows",
 			claim: claim,
 			plan:  withDrops(base, retainDrops, expectedDrops+1),
@@ -594,8 +433,6 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 			}
 		})
 	}
-	// And the plan the builder actually produces is accepted, or every refusal
-	// above would be satisfied by a validator that refuses everything.
 	t.Run("the builder's own plan", func(t *testing.T) {
 		if !validXRPLNativePlan(base, claim, network) {
 			t.Fatal("the validator refused the plan buildXRPLNativePlan produced")
@@ -603,42 +440,11 @@ func TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept(t *testing.T) {
 	})
 }
 
-// withDrops restates one plan's retain and amount. Both move together because
-// the validator's conservation identity ties them to the ceiling.
+// withDrops moves retain and amount together; conservation ties both to the ceiling.
 func withDrops(plan models.EVMSweepNativePlan, retain, amount int64) models.EVMSweepNativePlan {
 	plan.RetainAmountAtomic = exactAtomic(big.NewInt(retain))
 	plan.AmountAtomic = exactAtomic(big.NewInt(amount))
 	return plan
 }
 
-// The two remaining CALL SITES named by the audit are not covered here, and the
-// reason is a finding rather than an omission: no state a test can build reaches
-// either branch. That is a statement about the call sites only. The rule behind
-// one of them is NOT held by the database and is tested directly above
-// (TestValidXRPLNativePlanRefusesARetainTheSchemaWouldAccept); the rule behind
-// the other is, and its function is tested in execution_types_test.go.
-//
-// reservation.go's per-chain `validate` hook compares the persisted plan
-// against a claim rebuilt under lock. Every input to that comparison is frozen
-// before the reservation starts: evm_sweep_native_plans, evm_sweep_balance_
-// observations and xrpl_sweep_account_reserves each carry a BEFORE UPDATE OR
-// DELETE trigger that refuses mutation outright; evm_sweep_items.source_address
-// and derivation_path are frozen by protect_evm_sweep_item_pre_sign_lifecycle;
-// the policy is compared by digest against the session inside prepareNativePlan
-// and the session's treasury against chain_signer_bindings.main_address inside
-// lockPlanningAuthority; and PlanXRPLNativeLeg applies the SAME validator to
-// the same evidence on its replay path microseconds earlier, from outside the
-// transaction. A divergence therefore surfaces as ErrPolicyDrift or
-// ErrNativePlanConflict from the planner, never from the hook.
-//
-// tron_worker.go's `!validPreparationLease(*lease)` is the same shape. Every
-// clause maps onto a CHECK on evm_sweep_leg_executions (plan_generation > 0,
-// max_attempts > 0, attempt_count <= max_attempts, the kind and address shape
-// sets, and ck_evm_sweep_leg_executions_lease, which requires a positive
-// fencing token, a positive attempt count and lease_expires_at > lease_
-// acquired_at on exactly the 'signing' rows a claim produces), onto
-// samePreparationExecution -- which re-checks the ordinal, kind, addresses,
-// ids and generation inside ClaimPreparation -- or onto a Go argument
-// ClaimPreparation validated on entry. The function itself is covered by
-// TestValidPreparationLeaseNativeAndOneLegShapes; the call site cannot be
-// reached without a row Postgres will not store.
+// The validate hook and validPreparationLease call sites are untested: the schema makes them unreachable.

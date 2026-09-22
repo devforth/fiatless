@@ -13,12 +13,8 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// simulatingTronNode answers the way java-tron does: TriggerContract BUILDS a
-// transaction for a non-constant method and executes nothing, so it reports
-// no energy; only TriggerConstantContract runs the call and reports what it
-// used. Measured on Nile, 2026-09-14: the same DFCN transfer answered
-// energy_used 0 through the first and 13045 through the second, and the sweep
-// planner refused the zero as "Tron energy estimate is not positive".
+// Like java-tron: TriggerContract only builds the transaction and reports no energy;
+// TriggerConstantContract executes the call and reports the energy it used.
 type simulatingTronNode struct {
 	api_tronpb.UnimplementedWalletServer
 	built, simulated int
@@ -71,8 +67,6 @@ func serveTronNode(t *testing.T, node api_tronpb.WalletServer) *TronSweepNode {
 	return sweepNode
 }
 
-// TestEnergyEstimateSimulatesTheCallInsteadOfBuildingIt pins which RPC an
-// estimate is: the one that executes.
 func TestEnergyEstimateSimulatesTheCallInsteadOfBuildingIt(t *testing.T) {
 	node := &simulatingTronNode{}
 	sweepNode := serveTronNode(t, node)
@@ -91,9 +85,6 @@ func TestEnergyEstimateSimulatesTheCallInsteadOfBuildingIt(t *testing.T) {
 	}
 }
 
-// TestTRC20BalanceReadsThroughTheConstantCallToo: balanceOf is a view, which
-// java-tron happens to execute either way, but a read is a simulation and
-// must not travel the transaction-building RPC.
 func TestTRC20BalanceReadsThroughTheConstantCallToo(t *testing.T) {
 	node := &simulatingTronNode{}
 	sweepNode := serveTronNode(t, node)

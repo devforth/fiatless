@@ -7,13 +7,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// TestTheThreeAddressBandsDoNotOverlap is the property that lets one CHECK carry
-// three families without any of them weakening another.
-//
-// Solana's alphabet SUBSUMES Tron's -- base58 includes 'T' -- so the only thing
-// keeping "a malformed Tron address" and "a Solana address" distinguishable is
-// the length band. Tron is exactly 34 characters; Solana starts at 35. If that
-// floor is ever relaxed to base58's mathematical minimum of 32, this fails.
+// Base58 includes 'T', so only length separates Tron (34 chars) from Solana (35+).
 func TestTheThreeAddressBandsDoNotOverlap(t *testing.T) {
 	profiles := map[string]ProtocolProfile{
 		"EVM":    EIP155Profile,
@@ -41,7 +35,6 @@ func TestTheThreeAddressBandsDoNotOverlap(t *testing.T) {
 				sample, address, matched)
 		}
 	}
-	// And the two malformed ones belong to nobody at all.
 	for _, address := range []string{
 		"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6", "aR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 	} {
@@ -53,26 +46,19 @@ func TestTheThreeAddressBandsDoNotOverlap(t *testing.T) {
 	}
 }
 
-// TestTheSolanaProfileRefusesWhatASweepMustNeverName covers the canonical-form
-// rule the item lock and the signer boundary both go through.
 func TestTheSolanaProfileRefusesWhatASweepMustNeverName(t *testing.T) {
 	accepted := "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 	if !SolanaProfile.canonicalStoredAddress(accepted) {
 		t.Fatalf("%q is not a canonical stored Solana address", accepted)
 	}
-	// Case is NOT folded. Two base58 strings differing in case are two accounts,
-	// so a folded comparison would let a custody check pass on a mismatch.
+	// Base58 is case-significant: folding would let a custody check pass on a different account.
 	if SolanaProfile.comparableAddress(accepted) != accepted {
 		t.Fatal("the Solana profile folds case")
 	}
 	if SolanaProfile.sameAddress(accepted, strings.ToLower(accepted)) {
 		t.Fatal("the Solana profile treats two spellings as one account")
 	}
-	// A lowercased spelling is deliberately NOT in this list. On a non-folding
-	// chain it is not a malformed address, it is a DIFFERENT one -- 44 legal
-	// base58 characters naming an account nobody holds a key for. That it is a
-	// different account is asserted above, by sameAddress; asserting it were
-	// invalid would be asserting something untrue about base58.
+	// A lowercased spelling is not listed: it is a different valid account, not a malformed one.
 	for name, address := range map[string]string{
 		"the incinerator":    SolanaProfile.BurnAddress,
 		"the system program": "11111111111111111111111111111111",
@@ -88,14 +74,7 @@ func TestTheSolanaProfileRefusesWhatASweepMustNeverName(t *testing.T) {
 	}
 }
 
-// TestSolanaSweepsTheOriginalTokenProgramOnly states a limitation rather than
-// letting it be discovered.
-//
-// Token-2022 supports transfer hooks and a transfer fee, so the amount that
-// arrives is not necessarily the amount sent -- and a consolidation plan is
-// built from the amount it expects to move. Refusing it by name is the honest
-// answer until that is priced; the failure lands at policy validation with the
-// standard named, not at settlement with an unattributable shortfall.
+// Token-2022 transfer hooks and fees change the arriving amount, so it is refused at policy validation.
 func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
 	if !sweepableStandards[models.AssetStandardSolanaSPL][SolanaProfile.Namespace] {
 		t.Fatal("the original SPL Token Program is not sweepable on Solana")
@@ -106,8 +85,6 @@ func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
 	if !sweepableStandards[models.AssetStandardNative][SolanaProfile.Namespace] {
 		t.Fatal("native SOL is not sweepable")
 	}
-	// The standards must not leak across families: an SPL policy on Tron would
-	// plan against a mint that is not a contract there.
 	if sweepableStandards[models.AssetStandardSolanaSPL][TronProfile.Namespace] ||
 		sweepableStandards[models.AssetStandardSolanaSPL][EIP155Profile.Namespace] {
 		t.Fatal("an SPL asset is sweepable off Solana")
@@ -116,7 +93,6 @@ func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
 		t.Fatalf("the Solana token standard is %q, want %q",
 			got, models.AssetStandardSolanaSPL)
 	}
-	// And the other two families' answers did not move.
 	if got := tokenStandardFor(TronProfile); got != models.AssetStandardTronTRC20 {
 		t.Fatalf("the Tron token standard became %q", got)
 	}
@@ -125,29 +101,20 @@ func TestSolanaSweepsTheOriginalTokenProgramOnly(t *testing.T) {
 	}
 }
 
-// TestTheSolanaAssetKeyPrefixMatchesTheCanonicalIdentity ties the profile to
-// internal/assets.
-//
-// The planning and observation paths re-derive an asset key from the mint and
-// compare it to the stored one. A prefix that disagreed with what the ingestion
-// side writes would not error: it would match no row, and the lane would report
-// "no eligible item" forever.
+// A prefix that disagrees with ingestion matches no row, and the lane silently finds nothing to sweep.
 func TestTheSolanaAssetKeyPrefixMatchesTheCanonicalIdentity(t *testing.T) {
 	const mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 	want := "solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:" + mint
 	if got := SolanaProfile.tokenAssetKey(mint); got != want {
 		t.Fatalf("the Solana asset key is %q, want %q", got, want)
 	}
-	// It must not fold the mint: base58 is case significant, and a folded key
-	// would name a different asset.
+	// Base58 is case-significant: a folded key names a different asset.
 	mixed := SolanaProfile.tokenAssetKey(mint)
 	if !strings.HasSuffix(mixed, mint) {
 		t.Fatalf("the asset key rewrote the mint: %q", mixed)
 	}
 }
 
-// TestASolanaSweepPolicyIsResolvable exercises the validation every candidate
-// query's policy goes through, on the Solana namespace.
 func TestASolanaSweepPolicyIsResolvable(t *testing.T) {
 	profile, err := profileFor(SolanaProfile.Namespace)
 	if err != nil {
@@ -172,8 +139,7 @@ func TestASolanaSweepPolicyIsResolvable(t *testing.T) {
 	if err := policy.validateProtocol(); err != nil {
 		t.Fatalf("a Solana sweep policy on a devnet reference is invalid: %v", err)
 	}
-	// The reference is the CAIP-2 genesis prefix, not the chain code. Confusing
-	// the two yields a query that matches no network and sweeps nothing.
+	// The reference is the CAIP-2 genesis prefix; the chain code matches no network.
 	wrong := AssetPolicy{Namespace: SolanaProfile.Namespace, Reference: "solana-devnet"}
 	if err := wrong.validateProtocol(); err == nil {
 		t.Fatal("a chain code was accepted as a Solana runtime reference")

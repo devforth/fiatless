@@ -28,15 +28,11 @@ var (
 	ErrExecutionConflict   = errors.New("EVM sweep execution conflicts with persisted evidence")
 	ErrExecutionLaneBusy   = errors.New("EVM sweep nonce lane is already active")
 	ErrExecutionNonceLimit = errors.New("EVM sweep account nonce is exhausted")
-	// ErrExecutionNonceDrift means the node's pending nonce is ahead of the
-	// database cursor for a source only this system may spend: an out-of-band
-	// spend or a mispointed provider, reviewed before signing.
+	// An out-of-band spend or a mispointed provider; reviewed before anything is signed.
 	ErrExecutionNonceDrift = errors.New(
 		"EVM sweep account nonce drifted ahead of its database cursor",
 	)
-	// ErrExecutionUnavailable means the database refused the attempt for a
-	// transient reason (deadlock, lock or statement timeout, lost connection).
-	// No durable evidence conclusion may be drawn from it; retry instead.
+	// Transient database refusal: draw no durable conclusion from it, retry.
 	ErrExecutionUnavailable = errors.New(
 		"EVM sweep execution is temporarily unavailable",
 	)
@@ -47,13 +43,10 @@ var (
 	)
 )
 
-// ExecutionStore owns the durable EVM sweep boundary from a reserved plan to
-// immutable signed evidence. It never broadcasts a transaction.
 type ExecutionStore struct {
 	db       *gorm.DB
 	policies PolicySet
-	// Exactly one resolver is set: a store serves one family, so a lease on the
-	// wrong Prepare path finds a nil resolver and refuses.
+	// Exactly one is set: a lease on the wrong family's Prepare path finds nil and refuses.
 	resolver       SourceSignerResolver
 	tronResolver   TronSourceSignerResolver
 	solanaResolver SolanaSourceSignerResolver
@@ -86,7 +79,6 @@ func NewExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, resolver: resolver}, nil
 }
 
-// NewTronExecutionStore builds a store for the Tron lane.
 func NewTronExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -101,9 +93,6 @@ func NewTronExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, tronResolver: resolver}, nil
 }
 
-// NewSolanaExecutionStore builds a store for the Solana lane; its resolver is
-// called twice per consolidation, for the treasury fee payer and the
-// deposit-wallet authority.
 func NewSolanaExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -118,8 +107,6 @@ func NewSolanaExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, solanaResolver: resolver}, nil
 }
 
-// NewXRPLExecutionStore builds a store for the XRPL lane; an XRPL Payment names
-// one account that signs and pays, so there is one key to resolve.
 func NewXRPLExecutionStore(
 	db *gorm.DB,
 	policies PolicySet,
@@ -134,8 +121,7 @@ func NewXRPLExecutionStore(
 	return &ExecutionStore{db: db, policies: policies, xrplResolver: resolver}, nil
 }
 
-// nilInterface reports a nil interface including a typed nil pointer, which
-// passes `== nil` and panics on first use.
+// Also catches a typed nil pointer, which passes `== nil` and panics on first use.
 func nilInterface(value any) bool {
 	if value == nil {
 		return true
@@ -150,8 +136,6 @@ func nilInterface(value any) bool {
 	}
 }
 
-// PreparationLease is the database-fenced ownership token for exactly one
-// immutable native or one-leg ERC-20 transfer.
 type PreparationLease struct {
 	ExecutionID  uuid.UUID
 	SessionID    uuid.UUID
@@ -161,17 +145,12 @@ type PreparationLease struct {
 
 	PlanID         uuid.UUID
 	PlanGeneration int64
-	// PlanLegID is uuid.Nil for a native transfer and the immutable leg ID for
-	// an ERC-20 transfer.
-	PlanLegID  uuid.UUID
-	LegOrdinal int16
-	// Kind decides which key signs: 'gas_top_up' the treasury, everything else
-	// the deposit wallet. SourceAddress is the signing address either way.
+	PlanLegID      uuid.UUID
+	LegOrdinal     int16
+	// 'gas_top_up' is signed by the treasury, every other kind by the deposit wallet.
 	Kind          string
 	SourceAddress string
-	// Namespace is the lease's chain family from chain_runtime_identities, so
-	// SourceAddress can be validated against its own chain's shape.
-	Namespace string
+	Namespace     string
 
 	Owner        string
 	FencingToken int64
@@ -181,8 +160,6 @@ type PreparationLease struct {
 	ExpiresAt    time.Time
 }
 
-// PendingNonceObservation is the secret-free result of
-// eth_getTransactionCount(address, "pending") immediately before preparation.
 type PendingNonceObservation struct {
 	PendingNonce           uint64
 	BlockchainID           uuid.UUID
@@ -195,13 +172,11 @@ type PendingNonceObservation struct {
 	ReferenceBlockHash     string
 	ObservedAt             time.Time
 	ProviderID             string
-	// HeadBaseFeeAtomic is the head block's base fee when the pending nonce was
-	// read: zero on a chain with none, nil when not observed (feeCeilingAdmits).
+	// Zero on a chain without a base fee, nil when not observed; the two differ (feeCeilingAdmits).
 	HeadBaseFeeAtomic *big.Int
 }
 
-// PreparedSweepAttempt is the durable no-send result. Bytes are copied at the
-// boundary so callers cannot mutate the persisted transaction.
+// Bytes are copied at the boundary so callers cannot mutate the persisted transaction.
 type PreparedSweepAttempt struct {
 	ExecutionID             uuid.UUID
 	ExecutionFencingToken   int64
@@ -371,7 +346,6 @@ func deriveExecutionIDs(
 }
 
 func validPreparationLease(lease PreparationLease) bool {
-	// An unknown namespace fails rather than falling back to the EVM shape.
 	profile, err := profileFor(lease.Namespace)
 	if err != nil {
 		return false
@@ -389,8 +363,6 @@ func validPreparationLease(lease PreparationLease) bool {
 		lease.ExpiresAt.IsZero() || !lease.ExpiresAt.After(lease.AcquiredAt) {
 		return false
 	}
-	// Ordinal 1 exists only for the token transfer of a two-leg plan, which by
-	// definition has a plan leg.
 	if lease.LegOrdinal == 0 {
 		return true
 	}
@@ -441,8 +413,7 @@ func normalizeExecutionError(err error) error {
 	if err == nil {
 		return nil
 	}
-	// Return the stable sentinel itself, never a wrapped database/provider
-	// message that may contain operational or secret-adjacent details.
+	// Only the sentinel escapes: a wrapped database or provider message may leak secret-adjacent details.
 	for _, sentinel := range []error{
 		context.Canceled,
 		context.DeadlineExceeded,

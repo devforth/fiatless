@@ -19,9 +19,7 @@ var (
 	ErrCustodyIdentity = errors.New("EVM sweep wallet custody identity is inconsistent")
 )
 
-// QueueSessionRequest contains only caller-owned command identity. Mutable
-// chain policy, the allowlist revision, treasury, and cutoff are resolved and
-// pinned by PostgreSQL inside Store.QueueSession.
+// Policy, allowlist revision, treasury and cutoff are pinned by PostgreSQL in QueueSession, never passed in.
 type QueueSessionRequest struct {
 	BlockchainID uuid.UUID
 	ChainAssetID uuid.UUID
@@ -29,7 +27,6 @@ type QueueSessionRequest struct {
 	CreatedBy    string
 }
 
-// PlanningLease is the database-fenced ownership token for one planning pass.
 type PlanningLease struct {
 	SessionID         uuid.UUID
 	BlockchainID      uuid.UUID
@@ -45,7 +42,6 @@ type PlanningLease struct {
 	Cursor            *uuid.UUID
 }
 
-// PlanningPage describes one atomically persisted wallet page.
 type PlanningPage struct {
 	Scanned   int
 	Enrolled  int

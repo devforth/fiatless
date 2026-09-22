@@ -30,7 +30,7 @@ var (
 	ErrERC20PlanNode = errors.New("EVM ERC-20 sweep planning node identity is invalid")
 )
 
-// ERC20PlanningRPC is read-only: no pending nonce, signing, keys, holds, or send.
+// Read-only on purpose: no pending nonce, signing, keys, holds or send.
 type ERC20PlanningRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	CanonicalHeaderAtHash(context.Context, common.Hash, int64) (int64, *big.Int, error)
@@ -99,10 +99,9 @@ type erc20PlanItem struct {
 	NativeDecimals       int       `gorm:"column:native_decimals"`
 	Namespace            string    `gorm:"column:namespace"`
 	Reference            string    `gorm:"column:reference"`
-	// Derived from Reference in Go; zero off EIP-155.
-	ChainID        int64
-	Status         models.EVMSweepItemStatus `gorm:"column:status"`
-	SkipReasonCode *string                   `gorm:"column:skip_reason_code"`
+	ChainID              int64
+	Status               models.EVMSweepItemStatus `gorm:"column:status"`
+	SkipReasonCode       *string                   `gorm:"column:skip_reason_code"`
 }
 
 type erc20PlanClaim struct {
@@ -121,8 +120,6 @@ type erc20PlanEvidence struct {
 	legs []models.EVMSweepERC20PlanLeg
 }
 
-// PlanERC20Legs persists a deterministic skip or an exact token transaction
-// shape with an optional preceding treasury gas top-up. It cannot move money.
 func (s *Store) PlanERC20Legs(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -279,9 +276,6 @@ func (s *Store) PlanERC20Legs(
 	return planned.plan, cloneERC20PlanLegs(planned.legs), replayed, nil
 }
 
-// probeERC20Replay re-reads the chain id, re-proves both accounts are
-// code-free and re-simulates the token transfer at the observation's
-// canonical block before a persisted transfer plan is replayed.
 func probeERC20Replay(
 	ctx context.Context,
 	network ERC20PlanningNetwork,
@@ -363,8 +357,6 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	// The token standard must be this family's, not a constant: ERC-20 on Tron
-	// would encode a call the chain cannot execute.
 	if digest != session.SweepPolicyDigest ||
 		authority.Standard != tokenStandardFor(profile) || authority.Decimals == nil {
 		return erc20PlanClaim{}, nil, ErrPolicyUnavailable
@@ -377,8 +369,6 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
-	// The fence the authority implies must be the one the observation recorded;
-	// off EIP-155 both are zero, paired by assert_sweep_chain_identity_pairing.
 	authorityChainID, err := profile.chainIDFrom(authority.Reference)
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
@@ -515,13 +505,11 @@ func lockERC20PlanItem(
 	if result.Error != nil {
 		return erc20PlanItem{}, fmt.Errorf("lock ERC-20 sweep planning item: %w", result.Error)
 	}
-	// Derived in Go: `reference::bigint` raises 22P02 on a non-numeric
-	// reference and aborts the transaction. Zero off EIP-155.
+	// Derived in Go: a SQL cast raises 22P02 on a Tron reference.
 	item.ChainID, err = profile.chainIDFrom(item.Reference)
 	if err != nil {
 		return erc20PlanItem{}, err
 	}
-	// Both addresses and the asset key are checked against the item's own family.
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		item.TokenChainAssetID == uuid.Nil || item.NativeChainAssetID == uuid.Nil ||
 		item.TokenChainAssetID == item.NativeChainAssetID ||
@@ -996,40 +984,20 @@ func persistERC20Plan(
 	return *persisted, insert.RowsAffected == 0, nil
 }
 
-// referenceTokenLegPlanner is what one account-model chain contributes to
-// planReferenceTokenLegs below.
 type referenceTokenLegPlanner struct {
 	blockchainID uuid.UUID
-	// profile pins the family the claimed item must belong to.
-	profile ProtocolProfile
-	// nodeErr answers a claim that belongs to another network or family.
-	nodeErr error
-	// badRequest is the programming-error message for a malformed call.
+	profile      ProtocolProfile
+	nodeErr      error
 	badRequest   string
 	validNetwork func() bool
-	// price fills in the fee legs of a transfer plan; it is the only step
-	// that talks to a node, and it is skipped entirely for a plan that will
-	// not transfer.
-	price func(
+	price        func(
 		ctx context.Context, claim erc20PlanClaim, proposed erc20PlanEvidence,
 	) (erc20PlanEvidence, error)
-	// validate re-checks persisted evidence against the claim it must match.
 	validate func(erc20PlanEvidence, erc20PlanClaim) bool
 }
 
-// planReferenceTokenLegs fixes one immutable token consolidation plan, and the
-// fee legs it is made of, for one observed item on an account-model chain. The
-// pricing runs between two short, fully revalidated database transactions, and
-// no key, hold, nonce, signature or send capability is used.
-//
-// The order of the guards is load-bearing, and the same as the native
-// planner's: a plan is immutable once written, so a replay is handed back only
-// after its quote's freshness; pricing happens only for a plan that will
-// actually transfer; and the second transaction refuses a claim that moved
-// before re-checking the pending quote against its own database clock.
-//
-// EVM's PlanERC20Legs is not folded in: it re-reads the chain id and proves
-// the accounts code-free on the replay path, which these chains do not do.
+// Order matters: a replay re-checks quote freshness before returning, or an aged quote gets signed.
+// Not folded into EVM's PlanERC20Legs, whose replay also re-proves the chain id and code-free accounts.
 func planReferenceTokenLegs(
 	s *Store,
 	ctx context.Context,
@@ -1100,7 +1068,6 @@ func planReferenceTokenLegs(
 			evidence, replayed = *persisted, true
 			return nil
 		}
-		// A claim that moved means the fee was priced against the old one.
 		if !sameERC20PlanClaim(claim, revalidated) {
 			return ErrERC20PlanStale
 		}
@@ -1111,8 +1078,6 @@ func planReferenceTokenLegs(
 				return err
 			}
 		}
-		// persistERC20Plan does not derive the generation; a zero is refused by
-		// ck_evm_sweep_erc20_plans_generation.
 		generation, err := nextERC20PlanGeneration(
 			tx, revalidated.Item.ItemID, revalidated.Observation,
 		)
@@ -1133,17 +1098,7 @@ func planReferenceTokenLegs(
 	return evidence.plan, cloneERC20PlanLegs(evidence.legs), replayed, nil
 }
 
-// sameERC20PlanIdentity reports that a persisted token plan is the plan this
-// claim describes: the same deterministic row id, item and observation, the
-// same network, the same token and native assets, the same token contract,
-// the same two addresses, the same policy digest, the same four amounts, and
-// the outcome and token amount the conservation arithmetic recomputed. It is
-// the identity half of validERC20Plan and its Tron and Solana twins, which
-// differ only in the fee shape they check on top of it.
-//
-// wantOutcome and wantAmount are passed rather than recomputed here because
-// each chain calls its own calculator, and recomputing with the wrong one
-// would be exactly the divergence this predicate exists to catch.
+// wantOutcome and wantAmount come from each chain's own calculator, never recomputed here.
 func sameERC20PlanIdentity(
 	plan models.EVMSweepERC20Plan,
 	claim erc20PlanClaim,
@@ -1159,10 +1114,8 @@ func sameERC20PlanIdentity(
 		plan.NativeChainAssetID == claim.Item.NativeChainAssetID &&
 		plan.TokenContractAddress == claim.Item.TokenContractAddress &&
 		plan.SourceAddress == claim.Item.SourceAddress &&
-		// The session's treasury is already in canonical stored form;
-		// re-folding corrupts a base58check address.
+		// Exact: the session treasury is already canonical; re-folding corrupts a base58 address.
 		plan.TreasuryAddress == claim.Session.TreasuryAddress &&
-		// Off EIP-155 there is no fence, in both directions.
 		sameReplayFence(plan.EIP155ChainID, claim.Item.ChainID) &&
 		plan.SweepPolicyDigest == claim.Session.SweepPolicyDigest &&
 		plan.TokenBalanceCeilingAtomic.Cmp(exactAtomic(claim.TokenCeiling)) == 0 &&

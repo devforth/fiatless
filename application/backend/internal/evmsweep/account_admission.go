@@ -9,11 +9,9 @@ import (
 )
 
 var (
-	// V1 admits only code-free source and treasury accounts. This rejects both
-	// contract accounts and EIP-7702 delegation designators.
+	// Also refuses EIP-7702 delegated EOAs: their code is a delegation designator.
 	ErrUnsupportedSweepAccount = errors.New("EVM sweep source or treasury is not code-free")
-	// V1 requires the canonical ERC-20 ABI boolean true. Empty/no-return and
-	// false-return compatibility profiles remain disabled until explicitly reviewed.
+	// No-return and false-return tokens are refused on purpose until reviewed.
 	ErrUnsupportedERC20TransferReturn = errors.New("EVM sweep ERC-20 transfer did not return canonical ABI true")
 )
 

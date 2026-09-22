@@ -8,13 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ReserveLatestSolanaNativePlan fixes one SOL consolidation plan and takes its
-// fee hold through reserveLatestNativePlan, shared with Tron and XRPL. The plan
-// is built by PlanSolanaNativeLeg (no fee subtracted; the treasury pays it) and
-// validated by validSolanaNativePlan, because validNativePlan knows only the EVM
-// fee modes. The lane mutex takes the deposit address only: unlike a Tron
-// top-up, the treasury signs no transaction of its own here, so holding its
-// lane would serialise every concurrent consolidation for no safety gain.
+// Only the deposit lane is locked; locking the fee-paying treasury would serialise every consolidation.
 func (s *Store) ReserveLatestSolanaNativePlan(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -35,9 +29,6 @@ func (s *Store) ReserveLatestSolanaNativePlan(
 	)
 }
 
-// ReserveLatestSolanaSPLPlan fixes one SPL consolidation plan and takes the hold
-// that covers its single leg, so the hold and the leg's ceiling are one number.
-// Only the deposit address's lane is held; see ReserveLatestSolanaNativePlan.
 func (s *Store) ReserveLatestSolanaSPLPlan(
 	ctx context.Context,
 	request ReservePlanRequest,

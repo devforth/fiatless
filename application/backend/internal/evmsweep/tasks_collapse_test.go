@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// stubLaneWorker satisfies laneWorker with no-op methods. It exists only so
-// TestCollapsedSweepTasksKeepEveryRegisteredName can call sweepTasks without
-// standing up a real chain worker.
 type stubLaneWorker struct{}
 
 func (stubLaneWorker) QueueSessions(context.Context) error      { return nil }
@@ -19,14 +16,9 @@ func (stubLaneWorker) RecoverExpired(context.Context) error     { return nil }
 func (stubLaneWorker) TerminaliseExpired(context.Context) error { return nil }
 
 func TestCollapsedSweepTasksKeepEveryRegisteredName(t *testing.T) {
-	// Task names are the scheduler's identity and appear in task_health rows
-	// and readiness. Renaming one silently retires a lane, so the collapse
-	// must be name-for-name identical to what the three builders produced.
+	// Task names are the scheduler's identity: renaming one silently retires a lane.
 	want := map[string][]string{
-		// Every family schedules the expiry loop since version 28: a leg
-		// rejected before its send is provably unsent anywhere, and the loop is
-		// what releases its wedged fee hold. Its absence is silent, which is
-		// why it is pinned here for all three.
+		// Every family needs the expiry loop: it releases the fee hold of a leg rejected before send.
 		"tron": {
 			"canonical-tron-sweep-session", "canonical-tron-sweep-reserve",
 			"canonical-tron-sweep-planning", "canonical-tron-sweep-broadcast",

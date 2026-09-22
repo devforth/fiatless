@@ -12,9 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// XRPLObservationNetwork binds one admitted database network to one
-// provider/node pair. It carries a runtime reference (the network ordinal)
-// rather than a chain id; see sweepReferenceObservationNetwork.
 type XRPLObservationNetwork = sweepReferenceObservationNetwork[XRPLSweepRPC]
 
 func NewXRPLObservationNetwork(
@@ -28,30 +25,16 @@ func NewXRPLObservationNetwork(
 	)
 }
 
-// XRPLObservedAccount is one balance observation with the reserve evidence
-// recorded beside it; the two are one reading and travel as one value.
 type XRPLObservedAccount struct {
-	Observation models.EVMSweepBalanceObservation
-	// ReserveDrops is the database's generated reserve_drops for this
-	// observation, which is what enforce_xrpl_sweep_native_plan_reserve compares.
+	Observation  models.EVMSweepBalanceObservation
 	ReserveDrops int64
-	// Sequence and ValidatedLedger show what the observation stood on; signing
-	// reads them again under the lane lock.
+	// Informational: signing re-reads both under the lane lock.
 	Sequence        uint32
 	ValidatedLedger uint32
 	Replayed        bool
 }
 
-// ObserveXRPLNativeBalance persists immutable XRP balance evidence and the
-// account reserve that bounds what may be swept from it. The durable half is
-// shared (prepareNativeObservation, persistNativeObservation). Identity is the
-// network ordinal asked of the node. The balance is read at the validated
-// ledger, not the observation's canonical hash, so
-// confirmed_effects_balance_atomic stays authoritative and the node figure is
-// a one-sided cross-check. The reserve is recorded in the same transaction,
-// pinned to this observation and immutable. On a replay the persisted reserve
-// wins, which is safe only while the reserve falls; a fresh reading above it
-// is ErrXRPLReserveGrew and the item waits for the next round.
+// On replay the persisted reserve wins, safe only while it falls; a grown reserve waits a round.
 func (s *Store) ObserveXRPLNativeBalance(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -76,13 +59,11 @@ func (s *Store) ObserveXRPLNativeBalance(
 	if err != nil {
 		return XRPLObservedAccount{}, err
 	}
-	// The family is checked too: an XRPL node asked about a 0x address answers
-	// actNotFound, indistinguishable from an unfunded wallet.
+	// Family checked too: asked about a 0x address, rippled answers actNotFound, like an unfunded wallet.
 	if claim.Session.BlockchainID != network.blockchainID ||
 		claim.Namespace != XRPLProfile.Namespace {
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
-	// No EIP-155 fence, caught here before a node call rather than at INSERT.
 	if claim.ChainID != 0 {
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
@@ -106,8 +87,7 @@ func (s *Store) ObserveXRPLNativeBalance(
 	if !validObservedAtomic(headBalance) {
 		return XRPLObservedAccount{}, ErrXRPLObservationNode
 	}
-	// One-sided cross-check: only this lane spends from a deposit address, so
-	// the validated balance may only be at or above the confirmed one.
+	// One-sided: only this lane spends from a deposit address, so the node's balance may only be higher.
 	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
 		return XRPLObservedAccount{}, ErrXRPLBalanceBehindLedger
 	}
@@ -141,9 +121,7 @@ func (s *Store) ObserveXRPLNativeBalance(
 	return observed, nil
 }
 
-// persistXRPLObservedReserve writes the reserve evidence for one observation
-// and returns the total the database computed, so the planner's retain and the
-// trigger's comparison cannot disagree.
+// Returns the database's computed reserve, so the planner's retain and the trigger cannot disagree.
 func persistXRPLObservedReserve(
 	tx *gorm.DB,
 	observation models.EVMSweepBalanceObservation,
@@ -159,8 +137,7 @@ func persistXRPLObservedReserve(
 	if int64(reading.ValidatedLedger) > xrplMaxLedgerIndex {
 		return 0, ErrXRPLObservationNode
 	}
-	// ON CONFLICT DO NOTHING: the row is immutable evidence, and a replay reads
-	// the committed reserve instead of racing to overwrite it.
+	// Immutable evidence: a replay reads the committed reserve instead of overwriting it.
 	insert := tx.Exec(`
 		INSERT INTO xrpl_sweep_account_reserves (
 			balance_observation_id, evm_sweep_item_id, blockchain_id, account_address,
@@ -198,7 +175,7 @@ func persistXRPLObservedReserve(
 	if row.Account != claim.SourceAddress {
 		return 0, ErrXRPLObservationNode
 	}
-	// The replay direction that is unsafe. See ObserveXRPLNativeBalance.
+	// A reserve that grew since the observation is the unsafe replay direction.
 	if reading.ReserveDrops() > row.ReserveDrops {
 		return 0, fmt.Errorf(
 			"%w: %s now owes %d drops of reserve but its observation recorded %d",
@@ -209,9 +186,7 @@ func persistXRPLObservedReserve(
 	return row.ReserveDrops, nil
 }
 
-// loadXRPLObservedReserve reads the committed reserve evidence for one
-// observation. No row is an error, not zero: "never observed" and "no
-// reserve" are different facts.
+// No row is an error, not zero: "never observed" and "no reserve" are different facts.
 func loadXRPLObservedReserve(
 	tx *gorm.DB,
 	observationID uuid.UUID,

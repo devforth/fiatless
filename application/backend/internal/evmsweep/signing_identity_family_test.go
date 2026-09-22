@@ -6,8 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// tronSigningIdentityFixture is a complete, VALID Tron custody identity: the
-// exact shape readExecutionCustody produces for a Tron deposit wallet at index 1.
+// tronSigningIdentityFixture is the valid identity readExecutionCustody yields for a Tron deposit at index 1.
 func tronSigningIdentityFixture() SourceSignerIdentity {
 	return SourceSignerIdentity{
 		Role:            SignerRoleDepositWallet,
@@ -16,8 +15,7 @@ func tronSigningIdentityFixture() SourceSignerIdentity {
 		DepositWalletID: uuid.New(),
 		WalletID:        uuid.New(),
 		WalletMetaID:    uuid.New(),
-		// Zero, and correctly so: Tron carries no EIP-155 replay fence, and
-		// assert_sweep_chain_identity_pairing refuses a row that claims one.
+		// Tron carries no EIP-155 fence; the pairing check refuses a row that claims one.
 		EIP155ChainID:  0,
 		CoinType:       TronProfile.CoinType,
 		WalletIndex:    1,
@@ -42,15 +40,6 @@ func evmSigningIdentityFixture() SourceSignerIdentity {
 	}
 }
 
-// TestASigningIdentityIsValidatedAgainstItsOwnFamily is the guard on the defect
-// that made the whole Tron sweep lane inert.
-//
-// validSourceSignerIdentity demanded `EIP155ChainID > 0` and a lowercase 0x
-// address. Every Tron identity fails both by construction, so PrepareTronSigned
-// Attempt refused every leg — after the reservation had already frozen a fee hold
-// and spent two node round trips. The lane queued sessions, enrolled wallets,
-// planned, reserved, and then swept nothing, on every tick, forever, reporting an
-// ordinary worker error that is indistinguishable from a node hiccup.
 func TestASigningIdentityIsValidatedAgainstItsOwnFamily(t *testing.T) {
 	if !validSourceSignerIdentity(TronProfile, tronSigningIdentityFixture()) {
 		t.Fatal("a well-formed Tron signing identity was refused")
@@ -59,9 +48,7 @@ func TestASigningIdentityIsValidatedAgainstItsOwnFamily(t *testing.T) {
 		t.Fatal("a well-formed EVM signing identity was refused")
 	}
 
-	// The families are not interchangeable, in either direction. Each identity is
-	// refused against the other's profile — the address shape and the replay
-	// fence are both wrong, and either alone must be enough.
+	// Either the address shape or the replay fence alone must be enough to refuse.
 	if validSourceSignerIdentity(EIP155Profile, tronSigningIdentityFixture()) {
 		t.Fatal("a Tron identity passed as an EVM one")
 	}
@@ -69,9 +56,6 @@ func TestASigningIdentityIsValidatedAgainstItsOwnFamily(t *testing.T) {
 		t.Fatal("an EVM identity passed as a Tron one")
 	}
 
-	// The EVM rules are unchanged by the widening, which is the half that had no
-	// symptom to report if it broke: a missing replay fence, a checksummed
-	// (non-canonical) address, and the burn address are all still refused.
 	noFence := evmSigningIdentityFixture()
 	noFence.EIP155ChainID = 0
 	if validSourceSignerIdentity(EIP155Profile, noFence) {
@@ -89,10 +73,7 @@ func TestASigningIdentityIsValidatedAgainstItsOwnFamily(t *testing.T) {
 		t.Fatal("the EVM burn address was accepted as a signing source")
 	}
 
-	// And Tron gains no slack from being family-aware. A fence it must not carry,
-	// a folded address (base58check is case-significant, so the lowercase form is
-	// a DIFFERENT string that no ledger row can equal), and a derivation path that
-	// disagrees with the index are all refused.
+	// base58check is case-significant: a lowercased address is a different string no ledger row equals.
 	fenced := tronSigningIdentityFixture()
 	fenced.EIP155ChainID = 1
 	if validSourceSignerIdentity(TronProfile, fenced) {

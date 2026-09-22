@@ -7,11 +7,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ConsoleSweepFixture is the Tron consolidation fixture, exported for the
-// console control-plane test in this directory (package evmsweep_test): a
-// provisioned network with a fresh checkpoint, signer binding and runtime
-// identity, one sweepable deposit wallet with completed history, and the
-// lane's real worker whose QueueSessions is what the console calls.
+// ConsoleSweepFixture exposes the Tron consolidation fixture to package evmsweep_test.
 type ConsoleSweepFixture struct {
 	DB          *gorm.DB
 	NetworkID   uuid.UUID

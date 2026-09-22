@@ -11,17 +11,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// The signing boundary of every account-model lane must run the proof the
-// broadcast boundary runs. BroadcastInitial re-proves the plan's freshness
-// before sending and durably rejects what fails; a prepare that signed first
-// left signed bytes and a reconciliation case behind for a transaction no lane
-// on these families resolves (there is no reconciliation loop off EVM, and only
-// Tron can prove an expiry). The Tron token leg found it on Nile; these pin the
-// same boundary on the other two families with the cheapest staleness there
-// is: a fee quote older than the policy allows.
+// A prepare must re-prove plan freshness before signing, as BroadcastInitial does before sending.
 
-// quoteExpiringPolicies rebuilds a policy set with the shortest quote window
-// the policy accepts, so a test can outwait it in a second instead of a minute.
+// quoteExpiringPolicies sets the shortest quote window the policy accepts, so a test can outwait it.
 func quoteExpiringPolicies(t *testing.T, set PolicySet) PolicySet {
 	t.Helper()
 	entries := make([]AssetPolicy, 0, len(set.entries))

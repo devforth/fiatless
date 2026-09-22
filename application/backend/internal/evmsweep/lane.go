@@ -15,15 +15,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The front half of a sweep lane, shared by every family: a session is opened
-// per project/asset pair, deposit wallets are enrolled as items, an item's
-// balance is observed, and a plan with a fee hold is committed. Nothing else
-// creates the work ClaimPreparation claims. The two selectors below are the
-// only chain-shaped part, parameterised by CAIP-2 namespace and sweepable
-// standards because both are money-path selectors.
-
-// sweepReservationCandidateWindow bounds the pool one reservation tick draws
-// from. See nextReservableSweepItem for why the pick inside it is random.
 const sweepReservationCandidateWindow = 50
 
 type sweepSessionCandidate struct {
@@ -37,13 +28,8 @@ type sweepReservationCandidate struct {
 	Standard     models.AssetStandard `gorm:"column:standard"`
 }
 
-// sweepSessionCandidates lists the project/asset pairs on these networks that
-// hold sweepable deposits and have no open session. "Open" is the three
-// pre-terminal statuses AND completed_at IS NULL: 'planned' has no successor,
-// so without the completed_at half a session would occupy its asset forever and
-// no wallet created after it would ever be swept (see CompleteFinishedSessions).
-// An asset must be active AND sweep_enabled, and a wallet must have finished
-// history sync, or its confirmed balance is not trustworthy.
+// Open = pre-terminal status AND completed_at IS NULL: 'planned' has no successor status.
+// Wallets must have finished history sync, or their confirmed balance is not trustworthy.
 func sweepSessionCandidates(
 	ctx context.Context,
 	db *gorm.DB,
@@ -93,16 +79,8 @@ func sweepSessionCandidates(
 	return candidates, nil
 }
 
-// CompleteFinishedSessions closes the enrolment window of every planned
-// session on these networks with no item still 'queued' and no fee reservation
-// still 'active', and returns how many it closed. Until the window closes
-// uq_evm_sweep_sessions_active_asset refuses a second session for the asset,
-// and a session only sees the wallets that existed at its frozen
-// planning_cutoff_at. A hold stuck 'active' stalls its asset, and must: a
-// second session mid-flight could plan the same address.
-// ponytail: an asset whose wallets all skip opens and closes one session per
-// poll interval forever, two rows a tick; a backoff keyed on "the last session
-// enrolled nothing" is the fix if the row count ever matters.
+// An active hold must stall its asset: a second session mid-flight could plan the same address.
+// An asset whose wallets all skip opens and closes a session every tick; add a backoff if rows matter.
 func (s *Store) CompleteFinishedSessions(
 	ctx context.Context,
 	blockchainIDs []uuid.UUID,
@@ -137,13 +115,7 @@ func (s *Store) CompleteFinishedSessions(
 	return result.RowsAffected, nil
 }
 
-// openSweepSessions queues one session per candidate and treats ordinary
-// contention or a not-currently-sweepable network as progress. The request
-// token is random: QueueSession replays by (project, request_token), so a token
-// derived from a time bucket would return that bucket's already completed
-// session instead of opening a new one. Duplicate suppression is
-// uq_evm_sweep_sessions_active_asset, which turns two racing workers into one
-// session and one 23505.
+// Random token on purpose: QueueSession replays by token, so a derived one would return a finished session.
 func openSweepSessions(
 	ctx context.Context,
 	store *Store,
@@ -161,8 +133,7 @@ func openSweepSessions(
 			isSweepSessionAlreadyOpen(err) {
 			continue
 		}
-		// A network that is not currently sweepable (stale checkpoint, paused
-		// asset, revision mid-migration) is an ordinary state; the next tick retries.
+		// Not currently sweepable (stale checkpoint, paused asset) is ordinary; the next tick retries.
 		if errors.Is(err, ErrPolicyDrift) || errors.Is(err, ErrPolicyUnavailable) ||
 			errors.Is(err, gorm.ErrRecordNotFound) {
 			continue
@@ -172,15 +143,8 @@ func openSweepSessions(
 	return nil
 }
 
-// nextReservableSweepItem picks one enrolled item that has no fee hold yet.
-// It takes no lock: the reservation path takes every lock that matters, and
-// the race is bounded by deriving the reservation token from the item, so two
-// workers converge on one reservation. The pick is random inside a window
-// because a failed observation writes no row, so `ORDER BY item.id LIMIT 1`
-// would retry one poison item forever and reach no other. attempt_count and
-// max_attempts bound how long such an item lives (a session cannot close with
-// a queued item, and only one session per asset may be open), and the backoff
-// keeps a fast loop from spending the budget on one passing node fault.
+// No lock: the reservation path takes them, and the derived token makes racing workers converge.
+// Random in a window: a failed observation writes no row, so LIMIT 1 would retry one poison item forever.
 func nextReservableSweepItem(
 	ctx context.Context,
 	db *gorm.DB,
@@ -239,33 +203,22 @@ func nextReservableSweepItem(
 	return candidate, true, nil
 }
 
-// sweepReservationToken derives the idempotency key from the item, so two
-// workers racing the same item issue the same command and the loser replays the
-// winner's reservation instead of being refused after its node calls were spent.
-// The salt is per family and must never change: a different salt is a different
-// command, and an in-flight reservation would stop replaying.
+// The salt must never change: a different salt is a different command, and in-flight ones stop replaying.
 func sweepReservationToken(itemID uuid.UUID, salt string) uuid.UUID {
 	return uuid.NewSHA1(itemID, []byte(salt))
 }
 
-// isSweepSessionAlreadyOpen reports the partial unique index firing: two
-// workers raced, which is expected rather than an error.
 func isSweepSessionAlreadyOpen(err error) bool {
 	var databaseError *pgconn.PgError
 	return errors.As(err, &databaseError) && databaseError.Code == "23505" &&
 		databaseError.ConstraintName == "uq_evm_sweep_sessions_active_asset"
 }
 
-// evmSweepStandards are the two asset standards the EIP-155 lane can sweep.
 var evmSweepStandards = []models.AssetStandard{
 	models.AssetStandardNative,
 	models.AssetStandardEVMERC20,
 }
 
-// QueueSessions closes the sessions that are finished and opens one per project
-// holding sweepable balances on a wired network. Closing and opening are one
-// tick: a lane that only opened would sweep each asset once, and one that only
-// closed would never sweep.
 func (w *SweepWorker) QueueSessions(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -273,10 +226,6 @@ func (w *SweepWorker) QueueSessions(ctx context.Context) error {
 	return w.planning.QueueDueEVMSessions(ctx, w.owner, w.networkIDs)
 }
 
-// QueueDueEVMSessions is the whole session tick; it lives on the store because
-// it makes no node call. The account-model lanes share one opener,
-// chainSweepWorker.QueueSessions, which selects by its lane's Standards(); both
-// openers close finished sessions through CompleteFinishedSessions.
 func (s *Store) QueueDueEVMSessions(
 	ctx context.Context, owner string, blockchainIDs []uuid.UUID,
 ) error {
@@ -295,9 +244,6 @@ func (s *Store) QueueDueEVMSessions(
 	return openSweepSessions(ctx, s, owner, candidates)
 }
 
-// PlanNext advances one planning session by one page. It makes no node request:
-// enrolment reads deposit wallets, and every balance and fee read happens later,
-// per item, under that item's own freshness window.
 func (w *SweepWorker) PlanNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -322,9 +268,7 @@ func (w *SweepWorker) PlanNext(ctx context.Context) error {
 	return err
 }
 
-// ReserveNext takes one queued item through balance observation, planning and
-// the fee hold in one tick, because all three are checked against one
-// freshness window at commit.
+// Observe, plan and hold in one tick: the three share one freshness window.
 func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -368,9 +312,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) {
-		// Another owner holds this address; the next tick picks another item.
-		// Not an attempt: two assets at one address take turns through this
-		// refusal, so charging it would starve the second asset.
+		// Not charged as an attempt: two assets at one address take turns through this refusal.
 		return nil
 	}
 	if err != nil {
@@ -381,16 +323,9 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 
 const evmSweepReservationSalt = "evm-sweep-reservation:1"
 
-// sweepItemMaxAttemptsReason is the skip reason an exhausted item leaves behind.
 const sweepItemMaxAttemptsReason = "reservation_attempts_exhausted"
 
-// chargeSweepItemAttempt records one failed reservation attempt against the
-// item, skips the item if that was its last, and returns the original failure
-// so the task runner still sees a failing lane.
-// ponytail: every failure counts, including a node outage. The ceiling is
-// churn, not loss: an exhausted item is skipped, its round closes, and the next
-// round re-enrols the wallet with a fresh budget. Split item-scoped failures
-// from lane-wide ones when a soak shows the churn matters.
+// Every failure counts, node outages included: churn, not loss, since the next round re-enrols the wallet.
 func (w *SweepWorker) chargeSweepItemAttempt(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -404,8 +339,6 @@ func (w *SweepWorker) chargeSweepItemAttempt(
 	return cause
 }
 
-// sweepItemFailureCode compresses a reservation failure to the stable operator
-// vocabulary on the row. Nothing branches on it.
 func sweepItemFailureCode(err error) string {
 	switch {
 	case err == nil:
@@ -429,9 +362,7 @@ func sweepItemFailureCode(err error) string {
 	}
 }
 
-// chargeItemAttempt increments one item's attempt counter and, when the budget
-// is spent, skips it. The `status = 'queued'` predicate is the fence: a worker
-// that reserved the item meanwhile affects zero rows.
+// status = 'queued' is the fence: an item reserved meanwhile affects zero rows.
 func (s *Store) chargeItemAttempt(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -474,14 +405,6 @@ func (s *Store) chargeItemAttempt(
 	})
 }
 
-// observeItemForStandard reads the balances one item's plan is built from,
-// under one node timeout, and returns the observation id. The two standards a
-// lane sweeps land in different tables, so the id is the only shared return.
-// A standard that is neither is an asset that changed standard under a running
-// session: every downstream path assumes one of the two shapes, so the only
-// safe answer is to refuse. Shared by the EVM, Tron and Solana lanes; XRPL
-// sweeps one standard and reads the account reserve in the same call, so it
-// keeps its own.
 func observeItemForStandard(
 	ctx context.Context,
 	timeout time.Duration,
@@ -505,9 +428,6 @@ func observeItemForStandard(
 	)
 }
 
-// observedItemID rejects a persisted observation that carries no id: the node
-// answered, but no evidence was written, and a plan built on that would stand
-// on nothing.
 func observedItemID(id uuid.UUID, err error, absent error) (uuid.UUID, error) {
 	if err != nil {
 		return uuid.Nil, err

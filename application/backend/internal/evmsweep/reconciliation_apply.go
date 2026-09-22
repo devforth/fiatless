@@ -10,12 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ApplySweepReconciliationObservation applies one provider observation of the
-// exact persisted transaction to its fenced case; it never rebuilds, re-signs,
-// or sends. An exact on-chain match resolves the case; a different transaction
-// escalates to operator attention; a drifted pending nonce schedules a retry;
-// only an exact pending nonce opens one started attempt and returns the
-// authorization RebroadcastSweepReconciliation must re-lock before sending.
+// Never rebuilds, re-signs or sends; only an exact pending nonce opens a started rebroadcast attempt.
 func (s *ExecutionStore) ApplySweepReconciliationObservation(
 	ctx context.Context,
 	lease SweepReconciliationLease,
@@ -66,9 +61,7 @@ func (s *ExecutionStore) ApplySweepReconciliationObservation(
 				sweepReconciliationEvidenceInvalidCode
 		}
 
-		// A current-fence attempt exists only when this exact lease already
-		// authorized a rebroadcast. Replay returns that same durable evidence
-		// instead of opening a second attempt for one signed transaction.
+		// Replay returns the existing attempt instead of opening a second one for the same signed transaction.
 		if existing := currentFenceSweepAttempt(
 			state.Attempts, reconciliation,
 		); existing != nil {
@@ -148,11 +141,7 @@ func (s *ExecutionStore) ApplySweepReconciliationObservation(
 	return outcome, authorization, nil
 }
 
-// RebroadcastSweepReconciliation re-locks the exact authorized evidence and
-// sends the same persisted bytes; it never re-signs or chooses a new nonce. The
-// pending-nonce callback is the final pre-send gate: drift or error is a proven
-// no-send rejection. Only an exact nonce reaches the raw send callback, whose
-// failure or hash drift is always ambiguous.
+// Same bytes, never re-signed; a nonce-gate failure is a proven no-send, a send failure ambiguous.
 func (s *ExecutionStore) RebroadcastSweepReconciliation(
 	ctx context.Context,
 	authorization SweepRebroadcastAuthorization,
@@ -231,8 +220,7 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 			return ErrSweepReconciliationConflict
 		}
 
-		// The accepted transition must prove a live fenced callback, so the
-		// case lease is renewed before the first external call.
+		// Renew the case lease before the first external call: acceptance must prove a live fenced callback.
 		if err := renewLockedSweepReconciliationLease(
 			tx, reconciliation, leaseDuration,
 		); err != nil {
@@ -254,8 +242,7 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 					code = sweepReconciliationNonceBehindCode
 				}
 			}
-			// No callback ever reached the network, so this is durable proof of
-			// a no-send rejection rather than an ambiguous outcome.
+			// Nothing reached the network: a proven no-send rejection, not an ambiguous outcome.
 			if err := terminalizeSweepRebroadcastAttempt(
 				tx, *attempt, "rejected", code,
 			); err != nil {
@@ -328,8 +315,7 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 		return outcome, nil
 	}
 
-	// The exact bytes may already be on the network. Persist that uncertainty
-	// on a fresh context so a cancelled or failed commit cannot erase it.
+	// The bytes may be on the network: record the ambiguity on a fresh context a failed commit cannot erase.
 	if sendEntered {
 		cleanupContext, cancel := context.WithTimeout(
 			context.WithoutCancel(ctx),
@@ -346,8 +332,6 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 	return SweepReconciliationOutcome{}, normalizeSweepReconciliationError(err)
 }
 
-// cleanupSweepRebroadcast records an unknown send outcome for the exact
-// authorized attempt after its owning transaction failed to commit.
 func (s *ExecutionStore) cleanupSweepRebroadcast(
 	ctx context.Context,
 	authorization SweepRebroadcastAuthorization,
@@ -413,8 +397,7 @@ func (s *ExecutionStore) cleanupSweepRebroadcast(
 	return outcome, nil
 }
 
-// openSweepRebroadcastAttempt persists one reconciliation-owned started attempt
-// before any send authorization leaves the database.
+// Persisted before any send authorization leaves the database.
 func openSweepRebroadcastAttempt(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -426,8 +409,6 @@ func openSweepRebroadcastAttempt(
 		reconciliation.LeaseOwner == nil {
 		return SweepRebroadcastAuthorization{}, ErrSweepReconciliationConflict
 	}
-	// The insert guard requires the attempt number to equal both the claim
-	// attempt count and the lease fence, so they must already agree.
 	if reconciliation.AttemptCount != int(reconciliation.LeaseFence) {
 		return SweepRebroadcastAuthorization{}, ErrSweepReconciliationConflict
 	}
@@ -471,8 +452,6 @@ func openSweepRebroadcastAttempt(
 	)
 }
 
-// acceptSweepRebroadcast records the only accepted rebroadcast result: the
-// exact persisted hash, its shared nonce ownership, and the resolved case.
 func acceptSweepRebroadcast(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -505,9 +484,7 @@ func acceptSweepRebroadcast(
 	)
 }
 
-// resolveSweepReconciliationCase returns one exact signed transaction to the
-// broadcast lifecycle and closes its case. Terminal reconciliation state is
-// never cleared by a raw status update elsewhere.
+// The only path that clears reconciliation state; never do it with a raw status update elsewhere.
 func resolveSweepReconciliationCase(
 	tx *gorm.DB,
 	state sweepBroadcastState,
@@ -561,8 +538,6 @@ func resolveSweepReconciliationCase(
 	return requireSweepReconciliationRow(result)
 }
 
-// renewLockedSweepReconciliationLease extends the already-locked live lease of
-// the exact current owner and fence.
 func renewLockedSweepReconciliationLease(
 	tx *gorm.DB,
 	reconciliation sweepBroadcastReconciliationRow,
@@ -586,8 +561,6 @@ func renewLockedSweepReconciliationLease(
 	return requireSweepReconciliationRow(result)
 }
 
-// sweepRebroadcastLocator resolves the immutable root attempt of an authorized
-// case so the shared locked evidence shape can be rebuilt.
 func sweepRebroadcastLocator(
 	tx *gorm.DB,
 	authorization SweepRebroadcastAuthorization,
@@ -747,8 +720,7 @@ func liveSweepReconciliationLease(
 		reconciliation.AttemptCount == lease.AttemptCount
 }
 
-// deterministicSweepRebroadcastID keeps one identity per case fence so a
-// retried transaction cannot open a second attempt for the same claim.
+// One identity per case fence, so a retried transaction cannot open a second attempt.
 func deterministicSweepRebroadcastID(
 	caseID uuid.UUID,
 	fence int64,

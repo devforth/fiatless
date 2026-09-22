@@ -13,24 +13,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrXRPLSweepBroadcastRefused reports a network that did not accept the
-// bytes. It is an error, not a rejection: see broadcastXRPLSweep.
 var ErrXRPLSweepBroadcastRefused = errors.New("XRPL network refused the sweep broadcast")
 
-// XRPLSweepBroadcaster is the one capability XRPLSweepRPC lacks, so a balance
-// or reserve read cannot broadcast even by mistake; *xrploutbound.NodeRPC
-// satisfies both.
+// Kept out of XRPLSweepRPC so a balance or reserve read cannot broadcast by mistake.
 type XRPLSweepBroadcaster interface {
 	Submit(ctx context.Context, blob string) (xrploutbound.SendOutcome, string, error)
 }
 
-// XRPLSweepWorkerConfig is WorkerConfig under this chain's name; see
-// TronSweepWorkerConfig.
 type XRPLSweepWorkerConfig = WorkerConfig
 
-// XRPLSweepWorker drives one XRPL network through the consolidation lane. It
-// embeds chainSweepWorker rather than reusing SweepWorker, whose
-// SweepWorkerNode is stated in go-ethereum types.
 type XRPLSweepWorker struct {
 	chainSweepWorker
 
@@ -50,8 +41,6 @@ func NewXRPLSweepWorker(
 	if nilInterface(broadcaster) {
 		return nil, ErrInvalidSweepWorker
 	}
-	// Both views must name the same network, or the worker would quote a fee
-	// for a chain the transaction is never broadcast to.
 	if observation.blockchainID == uuid.Nil ||
 		observation.blockchainID != planning.blockchainID ||
 		observation.reference != planning.reference ||
@@ -62,8 +51,6 @@ func NewXRPLSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	if executions == nil || nilInterface(executions.xrplResolver) {
-		// A store built for another family would take leases and refuse every
-		// signature: a lane that consolidates nothing.
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &XRPLSweepWorker{
@@ -83,26 +70,16 @@ func (w XRPLSweepWorker) String() string { return "<XRPL sweep worker>" }
 
 func (w XRPLSweepWorker) GoString() string { return w.String() }
 
-// xrplSweepStandards is the one standard this lane can consolidate. An issued
-// currency is amount_model 'xrpl_decimal' with NULL decimals, which no sweep
-// selector admits, so it cannot be enrolled as a sweep item at all.
 var xrplSweepStandards = []models.AssetStandard{models.AssetStandardNative}
-
-// Namespace, Standards, reserve, prepare and broadcast are XRPLSweepWorker's
-// implementation of chainLane.
 
 func (w *XRPLSweepWorker) Namespace() string { return XRPLProfile.Namespace }
 
 func (w *XRPLSweepWorker) Standards() []models.AssetStandard { return xrplSweepStandards }
 
-// reserve calls ObserveXRPLNativeBalance directly: the plan needs the account
-// reserve beside the balance.
 func (w *XRPLSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
 	if candidate.Standard != models.AssetStandardNative {
-		// The selector filters to one standard; reaching here means an asset
-		// changed standard under a running session.
 		return fmt.Errorf(
 			"%w: an XRPL sweep item carries the unsupported standard %q",
 			ErrPolicyDrift, candidate.Standard,
@@ -144,21 +121,12 @@ func (w *XRPLSweepWorker) broadcast(
 	return w.broadcastXRPLSweep(ctx, wire, expectedHash)
 }
 
-// broadcastXRPLSweep submits the exact persisted bytes. Anything but a clean
-// accept is an error, which BroadcastInitial records as ambiguous:
-// classifyEngineResult already folds tefALREADY and tefPAST_SEQ there because
-// our own hash may be in a ledger, and a tec* result means the fee is burned
-// in a validated ledger. tem* and malformed tef* never applied, but with no
-// expired-unsent exit on this family there is no path out of `broadcast` for
-// a rejection either, so the fee hold stays until something proves the
-// absence. The returned reference is the hash of our own bytes; the node's
-// echo is compared, and a disagreement is a refusal.
+// Anything but a clean accept is recorded as ambiguous, so the fee hold stays until absence is proven.
 func (w *XRPLSweepWorker) broadcastXRPLSweep(
 	ctx context.Context,
 	wire []byte,
 	expectedHash string,
 ) (string, error) {
-	// Uppercase hex, the form rippled's own tooling produces.
 	outcome, reported, err := w.broadcaster.Submit(
 		ctx, strings.ToUpper(hex.EncodeToString(wire)),
 	)
@@ -168,7 +136,6 @@ func (w *XRPLSweepWorker) broadcastXRPLSweep(
 	if outcome != xrploutbound.SendAccepted {
 		return "", fmt.Errorf("%w: %s", ErrXRPLSweepBroadcastRefused, outcome)
 	}
-	// An accept without an echoed id: our own hash is the ledger's hash.
 	if reported == "" {
 		return expectedHash, nil
 	}

@@ -10,37 +10,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronExpiredUnsentCandidateWindow bounds the pool one expiry tick draws from.
 const tronExpiredUnsentCandidateWindow = 20
 
-// The skip and release reason codes are pinned by the schema, so a released
-// hold is always traceable to the proof that justified it.
+// Reason codes are pinned by the schema.
 const (
-	tronExpiredUnsentSkipReason    = "expired_unsent"
-	tronExpiredUnsentReleaseReason = "expired_without_inclusion"
-	// tronRejectedBeforeSendReleaseReason records the other proof: every
-	// broadcast attempt was durably rejected before its send.
+	tronExpiredUnsentSkipReason         = "expired_unsent"
+	tronExpiredUnsentReleaseReason      = "expired_without_inclusion"
 	tronRejectedBeforeSendReleaseReason = "rejected_before_send"
-	// tronExpiredUnsentParkReason marks a leg the expiry lane selected but
-	// could not terminalise: the selector and the trigger disagree about it.
-	tronExpiredUnsentParkReason = "expiry_proof_refused"
+	tronExpiredUnsentParkReason         = "expiry_proof_refused"
 )
 
-// ErrNoExpiredUnsentExecution reports that nothing is eligible for the exit.
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
 
-// TerminaliseExpiredUnsent releases one sweep whose signed bytes provably
-// cannot be included, on two proofs. Rejected before send, any family: every
-// broadcast attempt was durably rejected before its send, so the bytes never
-// left the process. Expired, Tron only: the expiration inside the signed bytes
-// passed without inclusion while the scanner was current.
-// protect_evm_sweep_leg_execution enforces both, and this function only
-// writes the rows in an order the schema accepts. Left active, the hold
-// understates the project's balance and blocks the asset's next session.
-// A two-leg TRC-20 plan shares one hold: releasing it after the top-up settled
-// loses nothing, because the settled spend is an immutable
-// evm_sweep_fee_settlements row. The exit fires only for the last live leg on
-// the hold, and the execution goes first because the item's skip is gated on it.
+// The trigger enforces the proofs; the execution goes first because the item's skip is gated on it.
+// Releasing a shared hold after a settled top-up loses nothing: that spend is its own settlement row.
 func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	ctx context.Context,
 	owner string,
@@ -61,9 +44,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 		executionID = candidate.ExecutionID
 		itemID, blockchainID = candidate.ItemID, candidate.BlockchainID
 
-		// 1. The execution. ck_evm_sweep_leg_executions_lease requires all three
-		// lease columns NULL off 'signing'; the fence, attempt count and last
-		// attempt time must not move on a status change.
+		// Lease columns must be NULL off 'signing'; the fence and attempt counters must not move.
 		result := tx.Exec(`
 			UPDATE evm_sweep_leg_executions
 			   SET status = 'expired_unsent',
@@ -79,8 +60,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return err
 		}
 
-		// 2. The allocation. broadcast_at stays as it is: whether the bytes
-		// reached a node is real information either way.
+		// broadcast_at stays: whether the bytes reached a node is real information either way.
 		result = tx.Exec(`
 			UPDATE evm_sweep_nonce_allocations
 			   SET status = 'expired_unsent',
@@ -95,7 +75,6 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return err
 		}
 
-		// 3. The item. Legal only now, and only with this reason code.
 		result = tx.Exec(`
 			UPDATE evm_sweep_items
 			   SET status = 'skipped', skip_reason_code = ?,
@@ -108,7 +87,6 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return err
 		}
 
-		// 4. The hold: the money comes back, and the reason code records why.
 		result = tx.Exec(`
 			UPDATE evm_sweep_fee_reservations
 			   SET status = 'released',
@@ -135,13 +113,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	return executionID, nil
 }
 
-// parkUnterminalisableExpiry is the exit's own exit. A refusal means the
-// selector and the trigger disagree about this row, and retrying would pick
-// the same row every tick while every other expired hold waits behind it. One
-// refusal parks it as operator_attention, which the parent-consistency barrier
-// admits beside a reserved item and an active hold; no money moves. It runs in
-// its own transaction (the failed one is rolled back) and returns the original
-// conflict, since the park is survival, not success.
+// Parks a trigger-refused row so it cannot block every other hold; no money moves.
 func (s *ExecutionStore) parkUnterminalisableExpiry(
 	ctx context.Context,
 	executionID, itemID, blockchainID uuid.UUID,
@@ -180,24 +152,15 @@ type expiredUnsentCandidate struct {
 	BlockchainID     uuid.UUID `gorm:"column:blockchain_id"`
 	FeeReservationID uuid.UUID `gorm:"column:fee_reservation_id"`
 	Status           string    `gorm:"column:status"`
-	// Proof is the release reason the hold records: which no-send proof
-	// selected this leg.
-	Proof string `gorm:"column:proof"`
+	Proof            string    `gorm:"column:proof"`
 }
 
-// claimExpiredUnsentCandidate locks one execution whose bytes provably expired
-// unsent. The predicate mirrors tronoutbound's resolveDead and is repeated here
-// rather than left to the trigger because a worker offering a refused exit
-// would spin on it; the trigger stays the authority.
+// Mirrors the trigger so the worker never spins on a refused exit; the trigger stays the authority.
 func claimExpiredUnsentCandidate(
 	tx *gorm.DB,
 	blockchainIDs []uuid.UUID,
 ) (expiredUnsentCandidate, error) {
-	// A window, not LIMIT 1: a strict expiration order starves the lane on one
-	// row the trigger refuses.
-	//
-	// ponytail: bounds the blast radius, does not quarantine the row. A durable
-	// per-execution attempt counter is the real fix and needs a schema change.
+	// A window, not LIMIT 1: a strict order starves the lane on one row the trigger refuses.
 	var candidates []expiredUnsentCandidate
 	result := tx.Raw(expiredUnsentCandidateSQL(),
 		blockchainIDs, TronProfile.CheckpointStream,
@@ -212,7 +175,6 @@ func claimExpiredUnsentCandidate(
 	}
 	candidate := candidates[0]
 	if len(candidates) > 1 {
-		// Spread across ticks by the database clock's microseconds.
 		var offset int64
 		if err := tx.Raw(
 			`SELECT (EXTRACT(MICROSECONDS FROM clock_timestamp())::bigint % ?)`,
@@ -232,15 +194,7 @@ func claimExpiredUnsentCandidate(
 	return candidate, nil
 }
 
-// expiredUnsentCandidateSQL is the selector, hoisted so a test can read it:
-// "nothing eligible" is this exit's ordinary answer, so a wrong join reads as
-// a healthy lane with no expired holds.
-// rejectedBeforeSendProof is the family-neutral no-send proof: every broadcast
-// attempt of the intent was durably rejected before its send, so the bytes
-// never left the process. One ambiguous or accepted attempt disqualifies it.
-// The network_send_attempted test restates what the status already means --
-// a send that ran is recorded `ambiguous`, and terminal attempts are immutable,
-// so no row can be `rejected` and sent -- and is kept as the row's own word.
+// Every attempt was durably rejected before its send; one ambiguous or accepted attempt disqualifies it.
 const rejectedBeforeSendProof = `(
 		       EXISTS (
 		           SELECT 1

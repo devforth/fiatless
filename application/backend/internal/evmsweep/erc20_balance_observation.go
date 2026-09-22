@@ -25,7 +25,6 @@ var (
 	ErrERC20ObservationNode = errors.New("EVM ERC-20 balance observation node identity is invalid")
 )
 
-// ERC20BalanceRPC can only identify the node and read exact canonical state.
 type ERC20BalanceRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	BalanceAtCanonicalHash(context.Context, common.Address, common.Hash) (*big.Int, error)
@@ -37,9 +36,6 @@ type ERC20BalanceRPC interface {
 	) (*big.Int, error)
 }
 
-// ERC20ObservationNetwork binds one admitted network to one read-only node; the
-// token contract stays database-owned. It is an alias of
-// sweepChainIDObservationNetwork, shared with NativeObservationNetwork.
 type ERC20ObservationNetwork = sweepChainIDObservationNetwork[ERC20BalanceRPC]
 
 func NewERC20ObservationNetwork(
@@ -54,7 +50,7 @@ func NewERC20ObservationNetwork(
 	)
 }
 
-// ERC20ObservationRPCError is a log-safe boundary around node failures.
+// Log-safe: Error() omits the cause so no endpoint or response body reaches a log.
 type ERC20ObservationRPCError struct{ cause error }
 
 func (e *ERC20ObservationRPCError) Error() string {
@@ -87,7 +83,7 @@ type erc20ObservationClaim struct {
 	ConfirmationVersion  int64
 	ReferenceBlockID     uuid.UUID
 	ReferencePosition    int64
-	// ReferenceHash is chain_blocks.block_hash as stored; see the native claim.
+	// Exactly as stored in chain_blocks.block_hash: compare the stored string, never a re-rendered hash.
 	ReferenceHash         string
 	ConfirmedTokenAtomic  *big.Int
 	ConfirmedNativeAtomic *big.Int
@@ -109,13 +105,9 @@ type erc20ObservationItem struct {
 	NativeDecimals       int       `gorm:"column:native_decimals"`
 	Namespace            string    `gorm:"column:namespace"`
 	Reference            string    `gorm:"column:reference"`
-	// ChainID is derived from Reference in Go, not cast in SQL. It is zero
-	// off EIP-155, matching what the schema stores there.
-	ChainID int64
+	ChainID              int64
 }
 
-// ObserveERC20Balances persists token and native-gas ceilings at one exact
-// canonical hash. It creates no leg, key, nonce, hold, signature, or send.
 func (s *Store) ObserveERC20Balances(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -461,13 +453,11 @@ func lockERC20ObservationItem(
 	if result.Error != nil {
 		return erc20ObservationItem{}, fmt.Errorf("lock ERC-20 sweep observation item: %w", result.Error)
 	}
-	// Derived in Go: `reference::bigint` raises 22P02 on a non-numeric
-	// reference and aborts the transaction. Zero off EIP-155.
+	// Derived in Go: a SQL cast raises 22P02 on a Tron reference.
 	item.ChainID, err = profile.chainIDFrom(item.Reference)
 	if err != nil {
 		return erc20ObservationItem{}, err
 	}
-	// Checked against the item's own family.
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
 		item.TokenChainAssetID == uuid.Nil || item.NativeChainAssetID == uuid.Nil ||
 		item.TokenChainAssetID == item.NativeChainAssetID ||
@@ -500,9 +490,7 @@ func loadConfirmedSweepAtomic(
 	decimals int,
 	includeFee bool,
 ) (*big.Int, error) {
-	// Family-aware for the reason loadConfirmedNativeAtomic is: a one-sided
-	// fold matches zero rows and durably skips a funded wallet, here for both
-	// the token amount and the gas ceiling.
+	// Fold both sides by family: a one-sided fold matches nothing and durably skips a funded wallet.
 	profile, _, err := readNetworkProfile(tx, blockchainID)
 	if err != nil {
 		return nil, err
@@ -601,38 +589,18 @@ func validObservedAtomic(value *big.Int) bool {
 	return value != nil && value.Sign() >= 0 && value.BitLen() <= 256
 }
 
-// referenceTokenChain is the per-chain half of observeReferenceTokenBalances:
-// everything the account-model token observers spell differently.
 type referenceTokenChain[N sweepReferenceNode] struct {
-	// profile gates both the wallet and the token address.
 	profile ProtocolProfile
-	// tokenBalanceAtHead reads the token balance held by one wallet. The
-	// parameters are named because the two chains take them in opposite orders
-	// — Tron's constant-call is (contract, holder), Solana's derivation is
-	// (owner, mint) — and reversing either returns an address that exists,
-	// holds nothing, and reads as an empty wallet.
+	// Tron's call takes (contract, holder), Solana's (owner, mint); reversed, either reads as an empty wallet.
 	tokenBalanceAtHead func(
 		ctx context.Context, node N, wallet, token string,
 	) (*big.Int, error)
-	// nativeBalanceAtHead reads the gas/rent ceiling recorded beside it.
 	nativeBalanceAtHead func(N, context.Context, string) (*big.Int, error)
-	// badRequest is the programming-error message for a malformed call.
-	badRequest string
-	// nodeErr answers every identity or unusable-answer refusal; behindErr
-	// answers only a token balance below the confirmed canonical one.
-	nodeErr, behindErr error
+	badRequest          string
+	nodeErr, behindErr  error
 }
 
-// observeReferenceTokenBalances persists the token and native ceilings an
-// account-model token consolidation plan is built from. prepareERC20Observation
-// and persistERC20Observation are shared with EVM; identity is the CAIP-2
-// reference, and both balances are read at head because these nodes serve no
-// historical state, with the confirmed_* columns authoritative.
-//
-// The one-sided cross-check applies to the token balance only: nothing but this
-// lane moves the token, but the native balance rises with a treasury top-up and
-// falls with an earlier attempt's fee, which is exactly the case these plans
-// exist to handle.
+// The one-sided check covers the token only: the native balance moves with top-ups and earlier fees.
 func observeReferenceTokenBalances[N sweepReferenceNode](
 	ctx context.Context,
 	s *Store,
@@ -659,13 +627,10 @@ func observeReferenceTokenBalances[N sweepReferenceNode](
 	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
-	// The family is checked too: a node of one family asked about another's
-	// address answers "no such account", indistinguishable from an empty
-	// wallet.
+	// Family checked too: asked about another family's address, a node answers like an empty wallet.
 	if claim.Session.BlockchainID != network.blockchainID || claim.ChainID != 0 {
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
 	}
-	// The token goes through the same canonical-address gate as the wallet.
 	if !chain.profile.canonicalStoredAddress(claim.SourceAddress) ||
 		!chain.profile.canonicalStoredAddress(claim.TokenContractAddress) {
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
@@ -689,7 +654,6 @@ func observeReferenceTokenBalances[N sweepReferenceNode](
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
 	}
 	tokenBalance = new(big.Int).Set(tokenBalance)
-	// One-sided, token only; see the doc comment.
 	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
 		return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
 	}

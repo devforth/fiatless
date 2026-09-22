@@ -29,16 +29,11 @@ var (
 	ErrNativeObservationNode = errors.New("EVM native balance observation node identity is invalid")
 )
 
-// NativeBalanceRPC can identify the node and read native state, but cannot
-// sign or send.
 type NativeBalanceRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 	BalanceAtCanonicalHash(context.Context, common.Address, common.Hash) (*big.Int, error)
 }
 
-// NativeObservationNetwork binds one admitted network to one provider/client
-// pair; runtime composition owns construction. It is an alias of
-// sweepChainIDObservationNetwork, shared with ERC20ObservationNetwork.
 type NativeObservationNetwork = sweepChainIDObservationNetwork[NativeBalanceRPC]
 
 func NewNativeObservationNetwork(
@@ -53,7 +48,7 @@ func NewNativeObservationNetwork(
 	)
 }
 
-// NativeObservationRPCError is a log-safe boundary around node failures.
+// Log-safe: Error() omits the cause so no endpoint or response body reaches a log.
 type NativeObservationRPCError struct{ cause error }
 
 func (e *NativeObservationRPCError) Error() string {
@@ -68,15 +63,13 @@ func (e *NativeObservationRPCError) Unwrap() error {
 }
 
 type nativeObservationClaim struct {
-	Session         planningSessionRow
-	ItemID          uuid.UUID
-	DepositWalletID uuid.UUID
-	WalletID        uuid.UUID
-	SourceAddress   string
-	DerivationPath  string
-	Decimals        int
-	// Namespace lets the node-identity check between the two transactions
-	// verify the kind of node, not merely the chain id (Tron has none).
+	Session              planningSessionRow
+	ItemID               uuid.UUID
+	DepositWalletID      uuid.UUID
+	WalletID             uuid.UUID
+	SourceAddress        string
+	DerivationPath       string
+	Decimals             int
 	Namespace            string
 	ChainID              int64
 	CheckpointID         uuid.UUID
@@ -85,12 +78,7 @@ type nativeObservationClaim struct {
 	ConfirmationVersion  int64
 	ReferenceBlockID     uuid.UUID
 	ReferencePosition    int64
-	// ReferenceHash is chain_blocks.block_hash as stored, in the family's own
-	// spelling (pkg/chainhash: 0x-prefixed on EVM, bare on Tron). It is
-	// compared and persisted as that string; only an EVM node call turns it
-	// into a common.Hash. Rendering it through common.Hash.Hex() spelled every
-	// family's block EVM-style, so the persist-side block lock never matched a
-	// Tron row and the lane reported "became stale" on every cycle.
+	// As stored, in the family's spelling (bare on Tron): never re-render it through common.Hash.Hex().
 	ReferenceHash   string
 	ConfirmedAtomic *big.Int
 }
@@ -120,8 +108,7 @@ type nativeObservationItem struct {
 	Decimals        int       `gorm:"column:decimals"`
 	Namespace       string    `gorm:"column:namespace"`
 	Reference       string    `gorm:"column:reference"`
-	// Derived from Reference in Go; zero off EIP-155.
-	ChainID int64
+	ChainID         int64
 }
 
 type nativeObservationBlock struct {
@@ -130,10 +117,6 @@ type nativeObservationBlock struct {
 	BlockHash string    `gorm:"column:block_hash"`
 }
 
-// ObserveNativeBalance persists immutable, hash-bound balance evidence. It
-// performs the node calls between two short database transactions and then
-// revalidates every authority row before committing. It creates no leg, key,
-// nonce, signed bytes, hold, or broadcast attempt.
 func (s *Store) ObserveNativeBalance(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -199,9 +182,7 @@ func (s *Store) prepareNativeObservation(
 	tx *gorm.DB,
 	itemID uuid.UUID,
 ) (nativeObservationClaim, error) {
-	// Coordinate with migration downgrade: without this table-level lock,
-	// downgrade can hold sessions while waiting for this item read and deadlock
-	// on the session row.
+	// Table lock first: without it a migration downgrade can deadlock with this read on the session row.
 	if err := tx.Exec(`LOCK TABLE evm_sweep_sessions IN ROW SHARE MODE`).Error; err != nil {
 		return nativeObservationClaim{}, fmt.Errorf("lock EVM sweep observation sessions: %w", err)
 	}
@@ -451,8 +432,7 @@ func lockNativeObservationReference(
 	if err != nil {
 		return nativeObservationReference{}, nativeObservationBlock{}, err
 	}
-	// The locked checkpoint's safe/finalized position and hash are the tag
-	// authority; chain_blocks rows are not upgraded when those heads advance.
+	// The locked checkpoint is the tag authority: chain_blocks rows are not upgraded as those heads advance.
 	return reference, block, nil
 }
 
@@ -470,8 +450,7 @@ func lockNativeObservationBlock(
 		  FROM chain_blocks
 		 WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`
 	args := []any{blockchainID, position}
-	// Exact, in the stored spelling: the hash came out of this table or the
-	// checkpoint the scanner writes, never out of a renderer of our own.
+	// Exact, in the stored spelling: the hash comes from this table or the scanner's checkpoint.
 	if expectedHash != "" {
 		query += " AND block_hash = ?"
 		args = append(args, expectedHash)
@@ -532,8 +511,6 @@ func lockNativeObservationItem(
 		return nativeObservationItem{}, err
 	}
 	if result.RowsAffected != 1 || item.ItemID == uuid.Nil || item.WalletID == uuid.Nil ||
-		// The fence must be present exactly when the family has one, and the
-		// address must be in the chain's canonical stored form.
 		(item.ChainID > 0) != (profile.Namespace == EIP155Profile.Namespace) ||
 		!profile.canonicalStoredAddress(item.SourceAddress) {
 		return nativeObservationItem{}, ErrNoNativeObservationItem
@@ -555,10 +532,7 @@ func loadConfirmedNativeAtomic(
 	item nativeObservationItem,
 	referencePosition int64,
 ) (*big.Int, error) {
-	// The address predicate folds on both sides or neither, per the item's
-	// family. A one-sided fold matches zero rows on Tron and returns 0, and zero
-	// is the worst wrong answer: it is the authoritative balance a plan is built
-	// from, so a funded wallet would be durably skipped with nothing logged.
+	// Fold both sides by family: a one-sided fold reads zero and durably skips a funded wallet.
 	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
 	if err != nil {
 		return nil, err
@@ -601,8 +575,6 @@ func sameNativeObservationSession(left, right planningSessionRow) bool {
 		left.BlockchainID == right.BlockchainID && left.ChainAssetID == right.ChainAssetID &&
 		left.AllowlistRevision == right.AllowlistRevision &&
 		left.SweepPolicyDigest == right.SweepPolicyDigest &&
-		// Exact: both sides are the same session column read twice, already in
-		// canonical stored form.
 		left.TreasuryAddress == right.TreasuryAddress &&
 		left.PlanningCutoffAt.Equal(right.PlanningCutoffAt)
 }
@@ -660,19 +632,14 @@ func nativeObservationID(
 	return uuid.NewSHA1(itemID, name)
 }
 
-// observationProviderPattern is the same literal the fee_provider CHECKs carry.
+// Must match the literal in the fee_provider CHECKs.
 var observationProviderPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 
 func validObservationProvider(provider string) bool {
 	return observationProviderPattern.MatchString(provider)
 }
 
-// headBalanceIsConsistent reports whether a node's head-of-chain balance can
-// coexist with the confirmed canonical balance a plan is built from; the
-// account-model nodes serve no historical state, so the cross-check is read at
-// head. Head may exceed confirmed (later deposits) but never fall short, since
-// the lane mutex means nothing else spends from this address: a one-sided
-// inequality, not an equality. A nil balance is inconsistent, not zero.
+// One-sided: head may exceed confirmed (later deposits) but never fall short; the lane mutex owns spending.
 func headBalanceIsConsistent(head, confirmed *big.Int) bool {
 	if head == nil || confirmed == nil {
 		return false
@@ -683,50 +650,20 @@ func headBalanceIsConsistent(head, confirmed *big.Int) bool {
 	return head.Cmp(confirmed) >= 0
 }
 
-// sweepReferenceNode is the one call every CAIP-2-reference node answers: the
-// network it actually serves, asked of the node rather than configured.
 type sweepReferenceNode interface {
 	NetworkReference(context.Context) (string, error)
 }
 
-// referenceNativeChain is the per-chain half of observeReferenceNativeBalance:
-// everything the account-model native observers spell differently.
 type referenceNativeChain[N sweepReferenceNode] struct {
-	// profile pins the family the claimed item must belong to.
-	profile ProtocolProfile
-	// validSource gates the address before a node is called. Solana passes
-	// canonicalStoredAddress; Tron passes the weaker validAddress, which admits
-	// the burn address. That difference predates this fold and is carried, not
-	// chosen: a deposit wallet cannot be the burn address, since nobody holds
-	// its key, so no observation reaches either predicate with one.
-	validSource func(string) bool
-	// balanceAtHead reads the chain's native balance for one address; nodes
-	// serving no historical state is why it is read at head, not at the
-	// observation's canonical block.
+	profile       ProtocolProfile
+	validSource   func(string) bool
 	balanceAtHead func(N, context.Context, string) (*big.Int, error)
-	// badRequest is the programming-error message for a malformed call.
-	badRequest string
-	// nodeErr answers every identity or unusable-answer refusal; behindErr
-	// answers only a head balance below the confirmed canonical one, which is
-	// a different fact and must stay separable by the caller.
+	badRequest    string
+	// Keep behindErr separate: a head balance below confirmed is a different fact from a bad node.
 	nodeErr, behindErr error
 }
 
-// observeReferenceNativeBalance persists immutable, hash-bound native balance
-// evidence for one account-model chain. prepareNativeObservation and
-// persistNativeObservation are shared with EVM; identity is the CAIP-2
-// reference the node reports. confirmed_effects_balance_atomic stays
-// authoritative, computed from our own chain_effects at the confirmed block;
-// node_balance_atomic is a one-sided cross-check, because the address lane
-// mutex means nothing else spends from a deposit address. A head balance below
-// the confirmed one means a node behind, a fork, or money moved by a path we
-// do not control, and planning must refuse.
-//
-// XRPL is deliberately not folded in: it reads a whole account (sequence,
-// owner count and the network's reserve parameters), writes reserve evidence
-// in the same transaction as the observation, and returns all of that to its
-// caller, so its body is a different shape rather than a differently spelled
-// one.
+// XRPL is deliberately not folded in: it also reads and persists reserve evidence in the same transaction.
 func observeReferenceNativeBalance[N sweepReferenceNode](
 	ctx context.Context,
 	s *Store,
@@ -752,14 +689,11 @@ func observeReferenceNativeBalance[N sweepReferenceNode](
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
-	// The family is checked too: a node of one family asked about another's
-	// address answers "no such account", indistinguishable from an unfunded
-	// wallet.
+	// Family checked too: asked about another family's address, a node answers like an unfunded wallet.
 	if claim.Session.BlockchainID != network.blockchainID ||
 		claim.Namespace != chain.profile.Namespace {
 		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
-	// No EIP-155 fence; caught here before a node call rather than at INSERT.
 	if claim.ChainID != 0 {
 		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
@@ -783,10 +717,7 @@ func observeReferenceNativeBalance[N sweepReferenceNode](
 		return models.EVMSweepBalanceObservation{}, false, chain.nodeErr
 	}
 	headBalance = new(big.Int).Set(headBalance)
-	// One-sided: the two numbers are read at different points in the chain's
-	// history, so equality would fail on every deposit after the confirmed
-	// block. Refusing, not clamping: a lower head balance means our ledger
-	// believes in money the chain does not show.
+	// Refuse, never clamp: a lower head balance means the ledger believes in money the chain does not show.
 	if !headBalanceIsConsistent(headBalance, claim.ConfirmedAtomic) {
 		return models.EVMSweepBalanceObservation{}, false, chain.behindErr
 	}

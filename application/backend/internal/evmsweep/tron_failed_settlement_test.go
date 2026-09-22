@@ -16,13 +16,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// This file drives a real Tron sweep, end to end and against Postgres, to the
-// point where the chain has answered — and then answers BOTH ways.
-//
-// Every other Tron sweep test in this package either checks a pure function or
-// proves a raw query parses. None of them could see P0.5, because P0.5 is not a
-// query that fails: it is a query that succeeds and then ignores what it read.
-
 const (
 	tronSweepFixtureReference = "0x2b6653dc"
 	tronSweepFixtureOwner     = "tron-sweep-settlement-test"
@@ -52,10 +45,7 @@ func newTronSweepKey(t *testing.T) *tronSweepKey {
 	return &tronSweepKey{key: key, address: parsed.String()}
 }
 
-// tronSweepFixtureResolver hands back the deposit wallet's own key. Production
-// derives it from the mnemonic; here it is generated, and the fixture writes the
-// SAME address into deposit_wallets, so a resolver that returned the wrong key
-// would be caught by the signing boundary rather than quietly signing.
+// The fixture writes this key's address into deposit_wallets, so a wrong key trips the signing boundary.
 type tronSweepFixtureResolver struct{ key *tronSweepKey }
 
 func (r tronSweepFixtureResolver) ResolveTronSourceSigner(
@@ -85,8 +75,7 @@ func tronSweepPolicies(t *testing.T) PolicySet {
 	return set
 }
 
-// sweepToReservation runs the lane up to and including the fee hold, which is
-// the state in which a preparation is claimable. It stops short of signing.
+// sweepToReservation runs the lane through the fee hold and stops short of signing.
 func (f *tronSweepFixture) sweepToReservation(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -114,9 +103,7 @@ func (f *tronSweepFixture) sweepToReservation(t *testing.T) {
 	}
 }
 
-// sweepToBroadcast runs the real lane: open the session, enrol the wallet,
-// observe and plan and hold the fee, then sign and send. It returns the exact
-// signed hash, which is the only handle settlement joins on.
+// sweepToBroadcast returns the signed hash, the only handle settlement joins on.
 func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -131,19 +118,14 @@ func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 		    ON execution.id = intent.evm_sweep_leg_execution_id
 		 WHERE execution.blockchain_id = ? AND execution.status = 'broadcast'
 	`, f.blockchainID)
-	// Asked of pkg/chainhash rather than of a length and a prefix: version 18
-	// gave Tron its native bare-hex spelling, and a fixture that restates the
-	// rule by hand is a fixture that can disagree with the writer -- which is
-	// exactly what it did, asserting "0x" + 64 while the lane had moved on.
+	// Ask chainhash rather than a hand-written length and prefix that can drift from the writer.
 	if !chainhash.ValidTransaction(chainhash.Tron, hash) {
 		t.Fatalf("broadcast Tron sweep intent is not in Tron's spelling: %q", hash)
 	}
 	return hash
 }
 
-// tronSweepFixture is the shared consolidation core plus the Tron worker and
-// its keys. The fee is burned from the swept account and the fee effect names
-// the deposit wallet, which is how the Tron decoder records it.
+// The fee is burned from the swept account and its effect names the deposit wallet, as the Tron decoder records it.
 type tronSweepFixture struct {
 	*consolidationCore
 	worker   *TronSweepWorker
@@ -214,8 +196,6 @@ func newTronSweepFixture(t *testing.T) *tronSweepFixture {
 	return fixture
 }
 
-// ── consolidationLane ────────────────────────────────────────────────────
-
 func (f *tronSweepFixture) core() *consolidationCore { return f.consolidationCore }
 
 func (f *tronSweepFixture) settle(t *testing.T) *SweepSettlementResult {
@@ -238,8 +218,7 @@ func (f *tronSweepFixture) queueSessions(ctx context.Context) error {
 	return f.worker.QueueSessions(ctx)
 }
 
-// secondRound: the same address is enrolled again, which the per-asset lane
-// index only allows because the first item left 'reserved'.
+// Re-enrolling the address is allowed only because the first item left 'reserved'.
 func (f *tronSweepFixture) secondRound(t *testing.T, _ uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()

@@ -17,15 +17,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// reappearanceTimedOutReason is the safe operator vocabulary for a sweep whose
-// orphaned transaction never returned.
 const reappearanceTimedOutReason = "reappearance_timed_out"
 
 var (
 	ErrInvalidReorgEscalation = errors.New("invalid EVM sweep reorg escalation")
 
-	// ErrReorgEscalationConflict means another replica moved the same case
-	// first. The caller retries on its next cycle.
 	ErrReorgEscalationConflict = errors.New("EVM sweep reorg case changed concurrently")
 )
 
@@ -36,12 +32,7 @@ type staleReorgCase struct {
 	TxHash      string    `gorm:"column:tx_hash"`
 }
 
-// ParkStaleReorgCases escalates open canonical reorg cases whose transaction
-// has not reappeared within olderThan, and returns how many it moved. Freezing
-// is only half a safety property; escalation converts silence into an alert
-// without thawing anything, since the value's whereabouts are unproven.
-// networkIDs scopes it to the runtimes the caller operates: every family shares
-// this table, and the audit trail must name the right worker.
+// Escalates to an operator without thawing anything: the value's whereabouts are unproven.
 func ParkStaleReorgCases(
 	ctx context.Context,
 	db *gorm.DB,
@@ -71,8 +62,6 @@ func ParkStaleReorgCases(
 
 	parked := 0
 	for _, candidate := range candidates {
-		// One transaction per case: a failure to escalate one must not roll back
-		// the escalations that already succeeded.
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			return parkStaleReorgCase(tx, workerID, candidate)
 		})

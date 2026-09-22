@@ -10,11 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The four addresses no sweep row may ever name, and the two shapes that are
-// legal on the other two families. They are literals rather than derived values
-// because they are protocol constants: the all-zero pubkey is what an
-// uninitialised Solana Pubkey serialises to, and the incinerator is where funds
-// go to be provably unrecoverable.
+// Literals on purpose: these are protocol constants (the all-zero pubkey, the incinerator).
 const (
 	solanaSchemaTestPubkey     = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 	solanaSchemaTestProgram    = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -26,12 +22,10 @@ const (
 	solanaSchemaTronBurn       = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 	solanaSchemaTronShapedB58  = "aR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	solanaSchemaChecksummedEVM = "0x52908400098527886E0F7030069857D2E4169EE7"
-	// A value that is a legal address on some family and is never one of the
-	// values under test, so it can stand in for a sibling column.
+	// Legal on some family and never under test, so it can fill a sibling column.
 	solanaSchemaOtherAddress = "0x00000000000000000000000000000000000000ff"
 )
 
-// addressUnionConstraint is one CHECK that speaks the multi-chain address union.
 type addressUnionConstraint struct {
 	Table      string `gorm:"column:table_name"`
 	Constraint string `gorm:"column:constraint_name"`
@@ -39,34 +33,11 @@ type addressUnionConstraint struct {
 	Columns    string `gorm:"column:columns"`
 }
 
-// TestEveryMultiChainAddressCheckAdmitsSolana is the coverage guard the first
-// attempt at this lane failed.
-//
-// That attempt widened nineteen CHECKs and tested sixteen, and the three it
-// missed were exactly the ones carrying an extra branch -- the
-// `destination_address <> source_address` clause a regex widening eats. The fix
-// is not a longer list. A list is the thing that goes stale.
-//
-// So the set under test is DISCOVERED, and it is discovered by the property that
-// actually matters rather than by a name pattern: every CHECK anywhere in this
-// schema that excludes the Tron burn address is a constraint that speaks the
-// multi-chain address union, and no such constraint may admit Tron while
-// refusing Solana. A migration that adds a twenty-first fails here on the day it
-// lands, and a migration that quietly drops an arm from an existing one fails
-// here too.
-//
-// Each constraint is EVALUATED, not string-matched. pg_get_constraintdef returns
-// the live expression; running it over a one-row subquery asks the database the
-// same question an INSERT would, for every value, without needing twenty tables
-// of valid parent rows -- which is what made the shortcut of testing sixteen
-// tempting in the first place.
+// The CHECKs are discovered, not listed, and each is evaluated rather than string-matched.
 func TestEveryMultiChainAddressCheckAdmitsSolana(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	constraints := multiChainAddressChecks(t, db)
 
-	// Twenty is what migration 86 widened: nineteen under evm_sweep% plus
-	// evm_account_nonce_states, which is the parent upsertPreparationNonceState
-	// writes first on the signing path and the one a name-pattern search misses.
 	if len(constraints) < 20 {
 		t.Fatalf(
 			"only %d multi-chain address CHECKs found; migration 86 widened 20, so "+
@@ -98,11 +69,7 @@ func TestEveryMultiChainAddressCheckAdmitsSolana(t *testing.T) {
 		"the Solana incinerator":    solanaSchemaIncinerator,
 		"a checksummed EVM address": solanaSchemaChecksummedEVM,
 		"an empty address":          "",
-		// 34 base58 characters without Tron's T prefix. The Tron arm is exactly 34
-		// and the Solana arm starts at 35, so the two length bands do not overlap
-		// and a malformed Tron address cannot enter through the Solana door. If
-		// the Solana floor is ever relaxed to base58's mathematical minimum of 32,
-		// this is the case that catches it.
+		// Tron is exactly 34 characters and Solana starts at 35; a Solana floor of 32 would admit this.
 		"a Tron-length base58 string": solanaSchemaTronShapedB58,
 	}
 
@@ -123,17 +90,7 @@ func TestEveryMultiChainAddressCheckAdmitsSolana(t *testing.T) {
 	}
 }
 
-// TestSelfTransferBranchSurvivedTheSolanaWidening covers the exact clause the
-// first attempt's schema test dropped.
-//
-// Three of these constraints carry `destination_address <> source_address`
-// alongside the shapes, in ONE expression -- which is why a regex widening eats
-// it and why nothing else notices. Losing it lets a sweep plan a transfer from
-// an address to itself: the fee is spent and nothing moves.
-//
-// The subtest is separate because it needs the two columns to hold the SAME
-// value, which is the one input the coverage test above deliberately never
-// produces.
+// Losing `destination_address <> source_address` lets a sweep pay a fee to move nothing.
 func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -148,8 +105,7 @@ func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
 			t.Fatalf("%s.%s compares source_address against itself",
 				constraint.Table, constraint.Constraint)
 		}
-		// A perfectly good Solana address on both sides. The shapes pass; only
-		// the self-transfer clause can refuse it.
+		// Valid on both sides, so only the self-transfer clause can refuse it.
 		if evaluateCheck(
 			t, db, constraint, column, solanaSchemaTestPubkey, solanaSchemaTestPubkey,
 		) {
@@ -157,8 +113,6 @@ func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
 				"`%s <> source_address` clause was eaten by the widening",
 				constraint.Table, constraint.Constraint, column)
 		}
-		// And it still admits a real pair, so the clause did not become a blanket
-		// refusal.
 		if !evaluateCheck(
 			t, db, constraint, column, solanaSchemaTestPubkey, solanaSchemaTestProgram,
 		) {
@@ -173,13 +127,7 @@ func TestSelfTransferBranchSurvivedTheSolanaWidening(t *testing.T) {
 	}
 }
 
-// multiChainAddressChecks discovers every CHECK in the schema that speaks the
-// multi-chain address union.
-//
-// Keying on the Tron burn address rather than on a table-name pattern is what
-// makes this complete: `evm_account_nonce_states` does not start with
-// `evm_sweep`, and it is the one whose omission would have made every Solana
-// signature fail.
+// Keyed on the Tron burn address, not a table-name pattern, which would miss evm_account_nonce_states.
 func multiChainAddressChecks(t *testing.T, db *gorm.DB) []addressUnionConstraint {
 	t.Helper()
 	var rows []addressUnionConstraint
@@ -211,15 +159,7 @@ func multiChainAddressChecks(t *testing.T, db *gorm.DB) []addressUnionConstraint
 	return rows
 }
 
-// addressColumnOf reads the constrained column out of the DEFINITION, the same
-// way migration 86 does.
-//
-// Not out of the constraint NAME: one of these names is truncated at Postgres's
-// 63-character identifier limit
-// (ck_evm_sweep_erc20_balance_observations_token_contract_address_), and
-// reconstructing a column from a truncated identifier silently yields the wrong
-// column -- and a test that then evaluated a different column would pass while
-// proving nothing.
+// Read from the definition, not the name: Postgres truncates identifiers at 63 characters.
 func addressColumnOf(t *testing.T, constraint addressUnionConstraint) string {
 	t.Helper()
 	const marker = " ~ '^0x[0-9a-f]{40}$'"
@@ -238,18 +178,8 @@ func addressColumnOf(t *testing.T, constraint addressUnionConstraint) string {
 	return column
 }
 
-// evaluateCheck asks the database whether the live constraint expression is true
-// for one candidate value.
-//
-// The expression is run over a one-row subquery that supplies every column the
-// constraint references: the column under test gets `value`, and any sibling
-// column -- in practice only `source_address` -- gets `sibling`. That is what
-// lets a constraint carrying two columns be evaluated at all, and it is the
-// difference between covering sixteen of nineteen and covering all of them.
-//
-// A NULL result is reported as accepted, deliberately: a CHECK admits NULL, and
-// a test that silently read NULL as "refused" would report a pass for a
-// constraint whose column name it had got wrong.
+// evaluateCheck runs the live expression over a one-row subquery; a sibling column gets `sibling`.
+// NULL counts as accepted, as it does for a CHECK.
 func evaluateCheck(
 	t *testing.T,
 	db *gorm.DB,

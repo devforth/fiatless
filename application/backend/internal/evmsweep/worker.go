@@ -38,8 +38,7 @@ var (
 	)
 )
 
-// SweepWorkerNode is the small network boundary of the sweep worker; receipt
-// and confirmation reads stay with canonical ingestion.
+// Receipt and confirmation reads stay with canonical ingestion, never here.
 type SweepWorkerNode interface {
 	ChainID(context.Context) (*big.Int, error)
 	HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
@@ -51,9 +50,7 @@ type SweepWorkerNode interface {
 	SendRawTransaction(context.Context, []byte) (common.Hash, error)
 }
 
-// SweepPlanningViews are the four read-only node bindings the front half of the
-// lane needs. They are mandatory: a worker holding only the back half claims
-// work nothing creates, indistinguishable from a lane with nothing to sweep.
+// Mandatory: without the front half the worker claims work nothing creates, which looks like an idle lane.
 type SweepPlanningViews struct {
 	NativeObservation NativeObservationNetwork
 	ERC20Observation  ERC20ObservationNetwork
@@ -61,8 +58,6 @@ type SweepPlanningViews struct {
 	ERC20Planning     ERC20PlanningNetwork
 }
 
-// boundTo reports whether every view names the exact network the back half is
-// bound to, or a fee could be quoted at the wrong chain's gas prices.
 func (views SweepPlanningViews) boundTo(blockchainID uuid.UUID, chainID int64, provider string) bool {
 	return views.NativeObservation.blockchainID == blockchainID &&
 		views.NativeObservation.chainID == chainID &&
@@ -84,9 +79,6 @@ func (views SweepPlanningViews) boundTo(blockchainID uuid.UUID, chainID int64, p
 		validERC20ReservationNetwork(views.ERC20Planning)
 }
 
-// SweepWorkerNetwork binds one database network identity to one exact EIP-155
-// identity, provider label, and node. Its fields are private so callers cannot
-// mutate identity independently after construction.
 type SweepWorkerNetwork struct {
 	blockchainID uuid.UUID
 	chainID      int64
@@ -144,10 +136,7 @@ func (network SweepWorkerNetwork) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// PendingNonceObservationAuthority is advisory, secret-free database evidence
-// used to scope the node reads immediately before signed preparation.
-// PrepareSignedAttempt re-locks and revalidates every field after these locks
-// are released, so checkpoint or reference drift can only reject signing.
+// Advisory: PrepareSignedAttempt re-locks and revalidates every field, so drift can only reject signing.
 type PendingNonceObservationAuthority struct {
 	BlockchainID           uuid.UUID
 	EIP155ChainID          int64
@@ -160,8 +149,7 @@ type PendingNonceObservationAuthority struct {
 	ObservedAt             time.Time
 }
 
-// ObservationAuthorityForLease reads the current checkpoint/reference scope for
-// a live preparation lease, releasing its shared locks before the caller's RPC.
+// Releases its shared locks before the caller's node calls.
 func (s *ExecutionStore) ObservationAuthorityForLease(
 	ctx context.Context,
 	lease PreparationLease,
@@ -256,8 +244,7 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 			row.PlanGeneration != lease.PlanGeneration {
 			return ErrExecutionLeaseLost
 		}
-		// Checked after the join rather than in it: as a predicate a
-		// foreign-family network returned zero rows and reported a lost lease.
+		// Checked after the join, not in it: as a predicate a foreign family would read as a lost lease.
 		profile, err := profileFor(row.Namespace)
 		if err != nil {
 			return err
@@ -277,7 +264,6 @@ func (s *ExecutionStore) ObservationAuthorityForLease(
 		if err != nil {
 			return err
 		}
-		// Zero off EIP-155, which is what the schema stores there.
 		eip155ChainID, err := profile.chainIDFrom(row.Reference)
 		if err != nil {
 			return err
@@ -379,14 +365,9 @@ type SweepWorkerConfig struct {
 	ObservationTimeout time.Duration
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
-	// PlanningPageSize bounds how many deposit wallets one planning tick enrols.
-	PlanningPageSize int
+	PlanningPageSize   int
 }
 
-// SweepWorker drives one or more EVM networks through the whole sweep lane:
-// opening sessions, enrolling wallets, observing balances, planning and holding
-// the fee, then preparation, exact-byte broadcast, crash recovery, canonical
-// settlement and reconciliation.
 type SweepWorker struct {
 	store              sweepWorkerStore
 	planning           *Store
@@ -474,8 +455,6 @@ func (w SweepWorker) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// ProcessNext prepares and broadcasts one exact signed sweep transaction. It
-// returns nil when no eligible work exists.
 func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -560,12 +539,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	)
 }
 
-// reobserveDependentTokenLeg re-reads the source wallet's balances before the
-// second leg of a two-leg ERC-20 sweep is signed. The top-up it depends on has
-// confirmed, so the wallet's native balance has changed, and
-// validateDependentTokenLegEvidence refuses to sign without an observation
-// newer than the plan's. It sits on the only path that reaches signing so it
-// cannot be composed out.
+// On the only path to signing, so it cannot be composed out: signing refuses the plan's older observation.
 func (w *SweepWorker) reobserveDependentTokenLeg(
 	ctx context.Context,
 	network SweepWorkerNetwork,
@@ -588,8 +562,6 @@ func (w *SweepWorker) reobserveDependentTokenLeg(
 	return nil
 }
 
-// RecoverExpired routes one expired crash-after-prepare attempt into durable
-// reconciliation. Unsigned leases remain safely reclaimable by ClaimPreparation.
 func (w *SweepWorker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -601,10 +573,6 @@ func (w *SweepWorker) RecoverExpired(ctx context.Context) error {
 	)
 }
 
-// SettleNext links one broadcast sweep to its canonical transaction and, once
-// the shared confirmation runtime has confirmed it and canonical ingestion has
-// posted the exact network fee, consumes the fee hold and closes the leg. It
-// makes no node request and returns nil when there is no settlement work.
 func (w *SweepWorker) SettleNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -616,9 +584,7 @@ func (w *SweepWorker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// ReconcileNext resolves one ambiguous exact signed transaction. Only an
-// explicit ethereum.NotFound result may reach the pending-nonce callback, and
-// only an exact nonce may reach the exact-byte raw-send callback.
+// Only an explicit ethereum.NotFound may reach the pending-nonce check; only an exact nonce reaches the send.
 func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -652,8 +618,6 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 		ctx,
 		w.observationTimeout,
 	)
-	// Every observation failure below ends the same way: stop the node call,
-	// then persist a retry against the unchanged lease.
 	retryAfterObservation := func(code string) error {
 		cancelObservation()
 		return w.retryReconciliation(ctx, *lease, code)
@@ -773,8 +737,7 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 	return err
 }
 
-// SweepWorkerNodeError keeps provider and transport detail out of ordinary
-// logs while retaining errors.Is/errors.As for local handling.
+// Log-safe: Error() omits provider and transport detail; errors.Is/As still reach the cause.
 type SweepWorkerNodeError struct {
 	cause error
 }
@@ -853,8 +816,7 @@ func observeSweepPendingNonce(
 	if err != nil {
 		return PendingNonceObservation{}, &SweepWorkerNodeError{cause: err}
 	}
-	// Zero, not nil, on a chain without a base fee: there is nothing to move
-	// past. Nil is reserved for "not observed", which refuses to sign.
+	// Zero, not nil, without a base fee: nil means "not observed" and refuses to sign.
 	headBaseFee := new(big.Int)
 	if head.BaseFee != nil {
 		headBaseFee.Set(head.BaseFee)

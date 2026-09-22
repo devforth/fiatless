@@ -25,30 +25,15 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// This file drives a real XRP consolidation, end to end and against Postgres,
-// from a chain effect through observation, planning, the fee hold, a real
-// signature and a submit — and then proves the reserve rule from both sides, the
-// crash recovery from the persisted bytes, and that the same deposit account is
-// swept TWICE.
-//
-// Nothing here injects a worker, a plan, a signer or a prepared attempt. Every
-// step goes through the same store methods the composed lane calls, because a
-// test that hands the lane its own evidence proves nothing about whether the
-// lane can reach that evidence.
+// A real XRP consolidation through the lane's own store methods: reserve rule, crash recovery and a second sweep.
 
 const (
-	// The CAIP-2 reference for Testnet. XRPL's references are ORDINALS, not
-	// chain ids and not genesis hashes — server_info reports the same number as
-	// network_id, which is what the identity check compares against.
+	// XRPL references are network_id ordinals (Testnet is 1), as server_info reports them.
 	xrplSweepFixtureReference = "1"
 	xrplSweepFixtureOwner     = "xrpl-sweep-reserve-test"
 	xrplSweepFixtureProvider  = "xrpl-sweep-jsonrpc"
 
-	// Every number below is DISTINCT from every other and from every sum and
-	// difference of the others. Twice in this project a test passed against
-	// deliberately broken code because a fixture made the right and the wrong
-	// answer equal — a node balance that equals the confirmed balance cannot
-	// tell `min(confirmed, node)` from either input on its own.
+	// Every number is distinct from the others and their sums, so a right and a wrong answer never coincide.
 	xrplSweepConfirmedDrops = int64(100_000_000) // what our own ledger confirmed
 	xrplSweepNodeDrops      = int64(100_500_000) // what the node reports: HIGHER
 	xrplSweepReserveBase    = int64(1_000_000)
@@ -60,26 +45,17 @@ const (
 	xrplSweepPolicyRetainDrops = int64(500_000)
 	xrplSweepRetainDrops       = xrplSweepReserveDrops + xrplSweepPolicyRetainDrops
 	xrplSweepFeeDrops          = int64(20)
-	// ceiling(100_000_000) - retain(1_900_000) - fee(20)
-	xrplSweepAmountDrops = xrplSweepConfirmedDrops - xrplSweepRetainDrops - xrplSweepFeeDrops
+	xrplSweepAmountDrops       = xrplSweepConfirmedDrops - xrplSweepRetainDrops - xrplSweepFeeDrops
 
 	xrplSweepValidatedLedger = uint32(4_200_000)
 	xrplSweepAccountSequence = uint32(77)
 	// The window the lane signs: validated head plus xrplSweepLedgerWindow.
 	xrplSweepLastLedger = int64(4_200_020)
-	// What the node reports for the SECOND round, after the first consolidation
-	// landed and a 40 XRP deposit arrived. It stays above the confirmed sum of
-	// 41_900_020 for the same reason the first one does.
+	// The node's second-round balance, kept above the confirmed sum (41_900_020) like the first.
 	xrplSweepSecondNodeDrops = int64(42_000_000)
 )
 
-// xrplSweepKey is one real XRPL keypair in the two forms this lane needs: the
-// classic address the ledger stores, and the signer the SDK signs with.
-//
-// It is DERIVED rather than hardcoded because this fixture signs. A base58check
-// address has a checksum, so a random string matching the shape regex is an
-// address no key can ever hold — and a test that used one could reach the
-// signing boundary and never get past it.
+// Derived, not hardcoded: a random base58check address matches the shape but no key can sign for it.
 type xrplSweepKey struct {
 	signer  *xrploutbound.KeySigner
 	address string
@@ -95,27 +71,18 @@ func newXRPLSweepKey(t *testing.T) *xrplSweepKey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The SAME construction production uses: pkg/blockchains/xrpl/wallet builds
-	// the SDK wallet from a BIP-32 key, so this fixture's keys are the shape the
-	// wallet manager derives rather than a second scheme that happens to work.
+	// Built as production builds it, from a BIP-32 key via xrplwallet.
 	signer, err := xrploutbound.NewKeySigner(xrplwallet.FromBip32Key(master))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The profile's own gate, applied to the fixture's own key. A derived address
-	// that is not canonical would otherwise fail somewhere far from here.
 	if !XRPLProfile.canonicalStoredAddress(signer.Address()) {
 		t.Fatalf("derived a key whose address %q is not canonical", signer.Address())
 	}
 	return &xrplSweepKey{signer: signer, address: signer.Address()}
 }
 
-// xrplSweepFixtureResolver hands back the key for the deposit account.
-//
-// It is asked for ONE identity per consolidation, unlike Solana's: an XRPL
-// Payment names one account, which signs it and burns its fee. The roles map
-// records what it was asked for, so a test can assert the lane resolved the
-// deposit wallet rather than the treasury.
+// An XRPL Payment names one account, which signs and burns the fee, so only the deposit key is asked for.
 type xrplSweepFixtureResolver struct {
 	keys  map[string]*xrplSweepKey
 	roles map[string]SignerRole
@@ -134,7 +101,6 @@ func (r xrplSweepFixtureResolver) ResolveXRPLSourceSigner(
 	)
 }
 
-// stubXRPLNode answers every read the lane makes and records what it was asked.
 type stubXRPLNode struct {
 	reference    string
 	reading      XRPLAccountReading
@@ -162,19 +128,14 @@ func (s *stubXRPLNode) AccountAtValidatedLedger(
 
 var _ XRPLSweepRPC = (*stubXRPLNode)(nil)
 
-// stubXRPLBroadcaster records the exact bytes it was handed and answers as the
-// network would.
 type stubXRPLBroadcaster struct {
 	outcome  xrploutbound.SendOutcome
 	err      error
 	calls    int
 	lastBlob string
-	// reported is what the node echoes back. Empty means the arm where a node
-	// accepted without repeating the id.
+	// Empty is the arm where the node accepted without repeating the id.
 	reported string
-	// echoOwnHash makes the stub answer with the hash of the bytes it was given,
-	// in rippled's own UPPERCASE BARE form, which is what a healthy node does and
-	// what NormalizeHash exists to translate.
+	// echoOwnHash answers with the bytes' hash in rippled's uppercase bare form, as a healthy node does.
 	echoOwnHash bool
 }
 
@@ -202,26 +163,15 @@ func (s *stubXRPLBroadcaster) Submit(
 
 var _ XRPLSweepBroadcaster = (*stubXRPLBroadcaster)(nil)
 
-// xrplSweepPolicies is the deployment policy for the one asset XRPL can
-// consolidate.
-//
-// XRP only. An issued currency is amount_model 'xrpl_decimal' with NULL
-// decimals (migration 92), and every selector in this package requires
-// 'atomic_integer' with bounded decimals — so an issued asset cannot become a
-// sweep item at all and sweepableStandards refuses the standard by omission.
+// XRP only: an issued currency has no decimals and can never become a sweep item.
 func xrplSweepPolicies(t *testing.T) PolicySet {
 	t.Helper()
 	set, err := NewPolicySet([]AssetPolicy{{
 		Namespace: XRPLProfile.Namespace, Reference: xrplSweepFixtureReference,
 		AssetKey: "native",
-		// One drop, stated at XRP's own scale of 6. A policy carrying more
-		// precision than the asset supports is refused at session creation with a
-		// message about precision — and openSweepSessions treats that as an
-		// ordinary "not sweepable right now", so the asset silently never gets a
-		// session.
+		// One drop at XRP's own scale: excess precision silently denies the asset a session.
 		MinimumSweepAmount: "0.000001",
-		// 0.5 XRP, so the plan's retain is provably the SUM of the policy and the
-		// reserve rather than either one alone.
+		// Non-zero, so the retain provably sums the policy and the reserve.
 		RetainAmount:         "0.5",
 		ReferenceMaxBlockGap: 30,
 	}})
@@ -231,26 +181,13 @@ func xrplSweepPolicies(t *testing.T) PolicySet {
 	return set
 }
 
-// newXRPLSweepFixture provisions a canonical XRPL network with one funded
-// deposit account and returns a worker wired to it.
-//
-// The deposit's balance is a REAL chain_effect, never a hardcoded observation
-// row: the confirmed-effects sum is the authoritative figure a plan is built
-// from, and a fixture that wrote the number directly could not tell a correct
-// sum from one that matches nothing and returns zero.
+// The balance is a real chain_effect: a hardcoded observation could not catch a sum that matches nothing.
 func newXRPLSweepFixture(t *testing.T) *xrplSweepFixture {
 	t.Helper()
 	return newXRPLSweepFixtureWithPolicies(t, xrplSweepPolicies(t))
 }
 
-// advanceChain moves the canonical head to a later ledger and points the
-// checkpoint at it, so effects written afterwards are visible to the next
-// observation.
-//
-// It exists because the confirmed-effects projection only sums effects at or
-// before the REFERENCE block. A fixture that left the head where it was would
-// hide the money leaving the account — and a second round planning against a
-// balance that never fell is exactly the bug a swept-twice test is for.
+// advanceChain moves head and checkpoint; the projection only sums effects up to the reference block.
 func (f *xrplSweepFixture) advanceChain(t *testing.T, position int64) {
 	t.Helper()
 	blockID := uuid.New()
@@ -273,13 +210,7 @@ func (f *xrplSweepFixture) advanceChain(t *testing.T, position int64) {
 	f.blockID, f.blockPosition = blockID, position
 }
 
-// enrol opens the session and advances planning until the deposit account is a
-// queued item, then records which item and session it became.
-//
-// It goes through the WORKER's own session tick rather than through
-// QueueSession directly, because that tick is what closes a finished round
-// before opening the next one — and a lane that only ever opened them would
-// sweep each address exactly once.
+// Through the worker's session tick, which closes a finished round before opening the next.
 func (f *xrplSweepFixture) enrol(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -312,9 +243,7 @@ func (f *xrplSweepFixture) enrol(t *testing.T) {
 	`, f.itemID))
 }
 
-// sweepToBroadcast runs the real lane: enrol, observe, plan, hold the fee, then
-// sign and submit. It returns the exact signed hash, which is the only handle
-// settlement joins on.
+// sweepToBroadcast returns the signed hash, the only handle settlement joins on.
 func (f *xrplSweepFixture) sweepToBroadcast(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
@@ -338,22 +267,13 @@ func (f *xrplSweepFixture) sweepToBroadcast(t *testing.T) string {
 		    ON execution.id = intent.evm_sweep_leg_execution_id
 		 WHERE execution.blockchain_id = ? AND execution.status = 'broadcast'
 	`, f.blockchainID)
-	// 64 hex characters plus the 0x prefix. A 130-character value here would mean
-	// the lane wrote a Solana-shaped hash and settlement could never join it.
 	if !strings.HasPrefix(hash, "0x") || len(hash) != 66 {
 		t.Fatalf("no broadcast XRPL consolidation intent: %q", hash)
 	}
 	return hash
 }
 
-// TestAnXRPConsolidationRetainsTheAccountReserve is the whole lane's reason for
-// existing, driven through the real store methods.
-//
-// It asserts the EXACT accounting rather than "a plan was made". The reserve is
-// what the goal forbids moving below, so a plan that swept one drop too much
-// would still be a plan, would still satisfy every shape CHECK, and would still
-// fail on chain with tecINSUFFICIENT_RESERVE after burning its fee — on every
-// retry, forever.
+// Exact accounting: one drop too many fails on chain with tecINSUFFICIENT_RESERVE, burning the fee on every retry.
 func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
@@ -368,16 +288,12 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	if observed.Observation.ID == uuid.Nil {
 		t.Fatal("the observation produced no row")
 	}
-	// The node was asked about the DEPOSIT account, not the treasury. Asking the
-	// wrong one would read a healthy balance and plan a sweep of money that is
-	// not there.
 	if len(fixture.node.askedFor) != 1 ||
 		fixture.node.askedFor[0] != fixture.deposit.address {
 		t.Fatalf("the lane read %v, want exactly [%s]",
 			fixture.node.askedFor, fixture.deposit.address)
 	}
-	// The reserve came back from the DATABASE's generated column, so this proves
-	// the column's arithmetic, not this process's.
+	// Read from the database's generated column, so this proves its arithmetic.
 	if observed.ReserveDrops != xrplSweepReserveDrops {
 		t.Fatalf("the recorded reserve is %d drops, want %d (base %d + %d objects * %d)",
 			observed.ReserveDrops, xrplSweepReserveDrops,
@@ -399,9 +315,7 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
 		t.Fatalf("the plan's outcome is %q, want a transfer", plan.Outcome)
 	}
-	// Every number is read back off the PERSISTED plan, and each is checked
-	// against a literal rather than against a re-derivation of the same
-	// expression the planner used.
+	// Checked against literals, not a re-derivation of the planner's own expression.
 	assertXRPLDrops(t, "balance ceiling",
 		plan.BalanceCeilingAtomic.Coefficient(), xrplSweepConfirmedDrops)
 	assertXRPLDrops(t, "retain", plan.RetainAmountAtomic.Coefficient(), xrplSweepRetainDrops)
@@ -414,8 +328,6 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	if plan.GasLimit != 0 {
 		t.Fatalf("the plan carries gas limit %d; XRPL has no gas dimension", plan.GasLimit)
 	}
-	// The retain is the SUM, not either input. A planner that used only the
-	// reserve, or only the policy, produces a number this refuses.
 	if plan.RetainAmountAtomic.Coefficient().Cmp(big.NewInt(xrplSweepReserveDrops)) == 0 {
 		t.Fatal("the plan retained only the reserve and dropped the policy's own retain")
 	}
@@ -423,8 +335,6 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 		big.NewInt(xrplSweepPolicyRetainDrops)) == 0 {
 		t.Fatal("the plan retained only the policy amount and ignored the account reserve")
 	}
-	// And the account is never swept below its reserve, stated as the property
-	// rather than as the arithmetic that produced it.
 	left := new(big.Int).Sub(
 		plan.BalanceCeilingAtomic.Coefficient(), plan.AmountAtomic.Coefficient())
 	left.Sub(left, plan.MaximumFeeAtomic.Coefficient())
@@ -459,12 +369,7 @@ func TestAnXRPConsolidationRetainsTheAccountReserve(t *testing.T) {
 	}
 }
 
-// TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes is the signing half.
-//
-// The hash is re-derived from the BROADCAST BYTES rather than trusted from the
-// row, because that is the whole point of HashSignedBlob: the bytes column and
-// the hash column are two separate claims until something binds them, and
-// settlement joins on the second while a rebroadcast sends the first.
+// The hash is re-derived from the broadcast bytes: settlement joins on the hash, a rebroadcast sends the bytes.
 func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	hash := fixture.sweepToBroadcast(t)
@@ -484,9 +389,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 		t.Fatalf("the persisted hash %s is not the hash of the submitted bytes %s",
 			hash, derived)
 	}
-	// The persisted bytes are the submitted bytes. A rebroadcast sends this
-	// column, so a lane that submitted a re-rendering would send different bytes
-	// on a retry and produce a second includable transaction.
+	// A rebroadcast sends this column; different bytes would be a second includable transaction.
 	var stored []byte
 	if err := fixture.db.Raw(`
 		SELECT signed_transaction_bytes FROM evm_sweep_signed_transaction_intents
@@ -498,10 +401,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 		t.Fatal("the persisted bytes are not the bytes that were submitted")
 	}
 
-	// THE TRANSACTION, read off the wire rather than re-derived from the row that
-	// produced it. Each literal below is what the ledger will act on; a test that
-	// compared these against the plan columns would agree with a builder that put
-	// the wrong number in both places.
+	// Read off the wire and checked against literals: plan columns would agree with a builder wrong in both.
 	signed, fields := decodeSignedXRPLPayment(t, fixture.broadcaster.lastBlob)
 	if signed.TransactionType != "Payment" {
 		t.Fatalf("the lane signed a %q, not a Payment", signed.TransactionType)
@@ -531,9 +431,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 	if signed.TxnSignature == "" || signed.SigningPubKey == "" {
 		t.Fatal("the blob carries no signature; the ledger would refuse it as unsigned")
 	}
-	// THE RESERVE, stated over the numbers actually signed. Every other statement
-	// of this rule in the suite reads a column the planner wrote; this one reads
-	// what the account will really be left with.
+	// The reserve rule over the signed numbers, not the planner's columns.
 	amountDrops, err := strconv.ParseInt(signed.Amount, 10, 64)
 	if err != nil {
 		t.Fatalf("the signed amount %q is not a drops integer: %v", signed.Amount, err)
@@ -546,10 +444,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 		t.Fatalf("the signed Payment leaves %d drops against a %d drop reserve",
 			left, xrplSweepReserveDrops)
 	}
-	// And nothing that would let the ledger deliver less than that amount, or
-	// route it by tag. Absence is asserted rather than assumed: this lane credits
-	// the treasury with the planned figure, so a partial payment would book money
-	// that never arrived.
+	// No partial-payment or routing fields: the treasury is credited the planned amount.
 	for _, forbidden := range []string{
 		"SendMax", "DeliverMin", "DestinationTag", "Flags", "Paths",
 	} {
@@ -558,9 +453,6 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 		}
 	}
 
-	// ONE identity was resolved, and it was the deposit wallet. An XRPL Payment
-	// names one account: the treasury signs nothing, so a lane that resolved its
-	// key would be holding a key it has no use for.
 	if role := fixture.resolver.roles[fixture.deposit.address]; role != SignerRoleDepositWallet {
 		t.Fatalf("the deposit wallet was resolved as %q", role)
 	}
@@ -579,9 +471,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 		xrplSweepFeeDrops, fixture.deposit.address); got != 1 {
 		t.Fatal("the consolidation pinned no account sequence and ledger window")
 	}
-	// The intent carries the protocol vocabulary migration 102 admits, and NO
-	// account nonce — XRPL's sequence lives in the sidecar, not in the shared
-	// allocation column.
+	// No account nonce: XRPL's sequence lives in the sidecar.
 	if protocol := fixture.text(t, `
 		SELECT protocol FROM evm_sweep_signed_transaction_intents
 		 WHERE blockchain_id = ? AND tx_hash = ?
@@ -596,19 +486,7 @@ func TestAnXRPConsolidationSignsAndSubmitsItsOwnBytes(t *testing.T) {
 	}
 }
 
-// TestAnXRPConsolidationRefusesAKeyForAnotherAccount is the signer/execution
-// identity guard, on its own.
-//
-// The custody layer is made to answer with a real, usable key — for the WRONG
-// account. That is the shape a derivation-index bug takes: every address is
-// valid, every signature verifies, and the transaction is simply signed by
-// somebody who does not own the money. On XRPL the ledger would refuse it as
-// tefBAD_AUTH after the lane recorded it as sent.
-//
-// The refusal is asserted BY NAME. Without the guard the SDK's own account check
-// still stops the signing, but it reports a signing failure — a retryable class
-// this lane retries forever — instead of a custody inconsistency, and the guard
-// itself would be dead code nothing exercised.
+// A valid key for the wrong account must be a named custody refusal, not the SDK's retryable signing failure.
 func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
@@ -623,7 +501,6 @@ func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
 		t.Fatalf("claim the XRP consolidation for signing: lease=%v err=%v", lease, err)
 	}
 
-	// The treasury's key, handed back for the deposit account's identity.
 	fixture.resolver.keys[fixture.deposit.address] = fixture.treasury
 	_, err = fixture.executions.PrepareXRPLSignedAttempt(ctx, *lease, fixture.planning)
 	if !errors.Is(err, ErrCustodyIdentity) {
@@ -635,8 +512,7 @@ func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
 		t.Fatalf("%d intents were signed by a key for another account", got)
 	}
 
-	// And the SAME lease signs once custody answers correctly, so the refusal is
-	// the identity mismatch rather than a wedged execution or a stale lease.
+	// The same lease then signs, so the refusal was the identity, not a wedged execution.
 	fixture.resolver.keys[fixture.deposit.address] = fixture.deposit
 	attempt, err := fixture.executions.PrepareXRPLSignedAttempt(
 		ctx, *lease, fixture.planning,
@@ -644,8 +520,6 @@ func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
 	if err != nil || attempt == nil {
 		t.Fatalf("the lane refused a correctly resolved key: %v", err)
 	}
-	// The bytes are signed by the account that owns the money, proved off the wire
-	// rather than off the row the signer was chosen from.
 	signed, _ := decodeSignedXRPLPayment(t, strings.ToUpper(
 		hex.EncodeToString(attempt.SignedTransactionBytes())))
 	if signed.Account != fixture.deposit.address {
@@ -654,12 +528,7 @@ func TestAnXRPConsolidationRefusesAKeyForAnotherAccount(t *testing.T) {
 	}
 }
 
-// sweepToSignature runs the lane to a COMMITTED signature and stops there,
-// which is the state a worker is in the instant before it submits.
-//
-// It claims and prepares explicitly rather than calling ProcessNext, because
-// ProcessNext broadcasts — and the crash this models is the one where the
-// process died between the two.
+// sweepToSignature stops at a committed signature; ProcessNext would also broadcast.
 func (f *xrplSweepFixture) sweepToSignature(
 	t *testing.T,
 ) (PreparationLease, *PreparedSweepAttempt) {
@@ -682,14 +551,7 @@ func (f *xrplSweepFixture) sweepToSignature(
 	return *lease, attempt
 }
 
-// TestAReserveThatGrowsBeforeSigningStopsTheSignature is the last moment the
-// reserve can be re-checked, and it is checked there.
-//
-// The plan is immutable and was quoted against the reserve its observation
-// recorded. A trust line created between planning and signing raises the reserve
-// the ledger will enforce, and honouring the plan would then leave the account
-// below it — the Payment fails with tecINSUFFICIENT_RESERVE and burns its fee.
-// So the signing boundary asks the LIVE reading, not the recorded one.
+// The plan is immutable, so signing re-checks the live reserve: a trust line may have raised it.
 func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
@@ -698,9 +560,7 @@ func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 		t.Fatalf("reserve the XRP consolidation: %v", err)
 	}
 
-	// The lease is taken once and used twice, which is what a worker does across
-	// two ticks: the claim commits on its own, so a rolled-back signing leaves the
-	// execution leased and the next attempt reuses it.
+	// One lease, used twice: a rolled-back signing leaves the execution leased for the next tick.
 	lease, err := fixture.executions.ClaimPreparation(
 		ctx, xrplSweepFixtureOwner, 2*time.Minute, []uuid.UUID{fixture.blockchainID},
 	)
@@ -708,8 +568,7 @@ func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 		t.Fatalf("claim the XRP consolidation for signing: lease=%v err=%v", lease, err)
 	}
 
-	// Eight more reserve-bearing objects: the reserve is now 3_000_000 drops,
-	// which is more than the 2_400_000 the plan would leave behind.
+	// The reserve is now 3_000_000 drops, above the 2_400_000 the plan leaves.
 	fixture.node.reading.OwnerCount = xrplSweepOwnerCount + 8
 	if _, err := fixture.executions.PrepareXRPLSignedAttempt(
 		ctx, *lease, fixture.planning,
@@ -722,8 +581,7 @@ func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 		t.Fatalf("%d intents were signed against a breached reserve", got)
 	}
 
-	// And the SAME lease signs once the account releases those objects, so the
-	// refusal is the reserve rather than a wedged execution or a stale lease.
+	// The same lease then signs, so the refusal was the reserve.
 	fixture.node.reading.OwnerCount = xrplSweepOwnerCount
 	attempt, err := fixture.executions.PrepareXRPLSignedAttempt(
 		ctx, *lease, fixture.planning,
@@ -741,14 +599,7 @@ func TestAReserveThatGrowsBeforeSigningStopsTheSignature(t *testing.T) {
 	}
 }
 
-// TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName is the guard the lane
-// rests on, proved from the database's side.
-//
-// The Go planner is bypassed on purpose. A guard that only exists in the code
-// that computes the value it guards is not a guard; this inserts the plan row
-// directly, exactly as a future planner with a subtraction in the wrong place
-// would, and requires PostgreSQL to refuse it with a message an operator can act
-// on.
+// Bypasses the Go planner and inserts the row directly: the database itself must refuse it.
 func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
@@ -761,10 +612,7 @@ func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
 		t.Fatalf("observe the XRPL deposit account: %v", err)
 	}
 
-	// One drop short of the reserve, with the rest of the row perfectly
-	// well-formed: the conservation identity still holds, so
-	// ck_evm_sweep_native_plans_outcome is satisfied and only the reserve trigger
-	// can refuse this.
+	// One drop short, otherwise well-formed: only the reserve trigger can refuse this.
 	shortRetain := xrplSweepReserveDrops - 1
 	amount := xrplSweepConfirmedDrops - shortRetain - xrplSweepFeeDrops
 	err = fixture.insertNativePlan(observed.Observation.ID, shortRetain, amount)
@@ -781,10 +629,7 @@ func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
 		}
 	}
 
-	// And the same row with the reserve exactly covered is ACCEPTED, so the
-	// refusal above is the reserve rule rather than a blanket rejection of every
-	// hand-built plan. This is the half that makes the negative test non-vacuous:
-	// without it, a typo in any other column would produce the same failure.
+	// Exactly covered is accepted, so a typo elsewhere cannot fake the refusal above.
 	exactAmount := xrplSweepConfirmedDrops - xrplSweepReserveDrops - xrplSweepFeeDrops
 	if err := fixture.insertNativePlan(
 		observed.Observation.ID, xrplSweepReserveDrops, exactAmount,
@@ -793,14 +638,7 @@ func TestAPlanThatWouldBreachTheXRPLReserveIsRefusedByName(t *testing.T) {
 	}
 }
 
-// TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded closes the
-// fail-open.
-//
-// A node that answers the account but not the reserve parameters — an old
-// rippled, a proxy that strips server_state — must not read as "this account has
-// no reserve". That reading would authorise a sweep to zero, which is the one
-// thing this lane exists to prevent, and it would leave immutable evidence
-// claiming the reserve was nothing.
+// An old rippled or a proxy may omit the reserve parameters; that must not read as a zero reserve.
 func TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
@@ -814,8 +652,7 @@ func TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded(t *testing.T) {
 	if !errors.Is(err, ErrXRPLReserveUnobserved) {
 		t.Fatalf("an unobserved reserve produced %v, want ErrXRPLReserveUnobserved", err)
 	}
-	// Nothing was written. An observation without its reserve is the state the
-	// planner cannot proceed from, so recording one would strand the item.
+	// Recording an observation without its reserve would strand the item.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM evm_sweep_balance_observations WHERE blockchain_id = ?
 	`, fixture.blockchainID); got != 0 {
@@ -828,13 +665,7 @@ func TestAnUnobservedXRPLReserveRefusesBeforeAnythingIsRecorded(t *testing.T) {
 	}
 }
 
-// TestAGrownXRPLReserveRefuses covers the one direction in which replaying an
-// immutable reserve is unsafe.
-//
-// The reserve rises when the account acquires a ledger object — a trust line
-// above all, which is exactly what a deposit account needs before it can receive
-// an issued currency. A plan built against the older, smaller reserve would then
-// sweep below the new one. Falling is safe and is deliberately not refused.
+// A grown reserve (e.g. a new trust line) would be swept below; a fallen one is safe and replays.
 func TestAGrownXRPLReserveRefuses(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	fixture.enrol(t)
@@ -846,7 +677,6 @@ func TestAGrownXRPLReserveRefuses(t *testing.T) {
 		t.Fatalf("observe the XRPL deposit account: %v", err)
 	}
 
-	// One more trust line: the account now owes one more increment.
 	fixture.node.reading.OwnerCount = xrplSweepOwnerCount + 1
 	_, err := fixture.store.ObserveXRPLNativeBalance(
 		ctx, fixture.itemID, fixture.observation,
@@ -855,8 +685,6 @@ func TestAGrownXRPLReserveRefuses(t *testing.T) {
 		t.Fatalf("a grown reserve produced %v, want ErrXRPLReserveGrew", err)
 	}
 
-	// And a SMALLER reserve replays cleanly against the recorded one, so the
-	// refusal above is the direction and not the comparison.
 	fixture.node.reading.OwnerCount = xrplSweepOwnerCount - 1
 	replayed, err := fixture.store.ObserveXRPLNativeBalance(
 		ctx, fixture.itemID, fixture.observation,
@@ -870,12 +698,7 @@ func TestAGrownXRPLReserveRefuses(t *testing.T) {
 	}
 }
 
-// insertNativePlan writes one plan row directly, with everything except the
-// retain and the amount taken from the fixture.
-//
-// It exists so a test can produce the row a broken planner would, which is the
-// only way to prove the database's own guard fires. The generation is 1 because
-// this is the first plan for the observation.
+// insertNativePlan writes the row a broken planner would; all but retain and amount come from the fixture.
 func (f *xrplSweepFixture) insertNativePlan(
 	observationID uuid.UUID, retainDrops, amountDrops int64,
 ) error {
@@ -904,19 +727,7 @@ func (f *xrplSweepFixture) insertNativePlan(
 		xrplSweepFeeDrops, amountDrops, f.sessionID).Error
 }
 
-// signedXRPLPayment is a consolidation as the WIRE says it is, rather than as
-// the columns that produced it say.
-//
-// Every field is read back out of the serialization the signature covers. That
-// is the only way a test can see the two mutations no column check can: a
-// Payment for one drop instead of the balance, and a Payment addressed to a
-// stranger. Both still hash correctly, still pin the right sequence, still
-// satisfy every CHECK — and both move the money somewhere else.
-//
-// Amount is a STRING because XRP drops are. An issued currency serializes an
-// OBJECT there, so a lane that ever signed one would fail to decode into this
-// shape rather than pass quietly — which is the containment migration 92 states
-// from the other side.
+// Amount is a string because XRP drops are; an issued currency's object amount fails to decode.
 type signedXRPLPayment struct {
 	TransactionType    string `json:"TransactionType"`
 	Account            string `json:"Account"`
@@ -929,14 +740,7 @@ type signedXRPLPayment struct {
 	TxnSignature       string `json:"TxnSignature"`
 }
 
-// decodeSignedXRPLPayment parses a signed blob with the SDK's own binary codec —
-// the decoder half of the encoder that produced these bytes.
-//
-// It returns the typed view AND the raw field map, because the two answer
-// different questions: the struct says what the transaction does, and the map
-// says what is ABSENT. A SendMax or a partial-payment flag appearing later would
-// let the ledger deliver less than the amount this lane then credits, and only
-// the map can show they are not there.
+// decodeSignedXRPLPayment uses the SDK's codec; the raw map is what shows a field is absent.
 func decodeSignedXRPLPayment(
 	t *testing.T, blob string,
 ) (signedXRPLPayment, map[string]any) {
@@ -963,9 +767,7 @@ func assertXRPLDrops(t *testing.T, name string, got *big.Int, want int64) {
 	}
 }
 
-// xrplSweepFixture is the shared consolidation core plus what only XRPL has:
-// the account reserve the plan must retain, the ledger sequence the signature
-// commits to, and a node stub that answers both.
+// XRPL adds the account reserve the plan retains and the sequence the signature commits to.
 type xrplSweepFixture struct {
 	*consolidationCore
 	worker        *XRPLSweepWorker
@@ -1054,10 +856,7 @@ func newXRPLSweepFixtureWithPolicies(t *testing.T, policies PolicySet) *xrplSwee
 	return fixture
 }
 
-// observeOutcome adds what canonical ingestion records for a successful XRP
-// Payment on top of the fee rows every family shares: the transfer effect that
-// moves the swept drops out of the deposit account. Without it the next
-// round's confirmed-effects sum would still hold the money that left.
+// XRPL also records the transfer effect; without it the next round would still count the swept drops.
 func (f *xrplSweepFixture) observeOutcome(
 	t *testing.T, txHash string, feeDrops int64, succeeded bool,
 ) {
@@ -1098,8 +897,6 @@ func (f *xrplSweepFixture) observeOutcome(
 		f.deposit.address, transferAmount, "-"+transferAmount)
 }
 
-// ── consolidationLane ────────────────────────────────────────────────────
-
 func (f *xrplSweepFixture) core() *consolidationCore { return f.consolidationCore }
 
 func (f *xrplSweepFixture) settle(t *testing.T) *SweepSettlementResult {
@@ -1110,10 +907,7 @@ func (f *xrplSweepFixture) settle(t *testing.T) *SweepSettlementResult {
 	return nil
 }
 
-// secondDeposit: the chain moves on and a SECOND deposit arrives in the new
-// head. The consolidation that just landed is behind it, so the
-// confirmed-effects sum the next round plans against has already fallen by
-// what was swept.
+// The landed consolidation is behind the new head, so the confirmed sum has already fallen by what was swept.
 func (f *xrplSweepFixture) secondDeposit(t *testing.T) {
 	t.Helper()
 	f.advanceChain(t, 100)
@@ -1140,9 +934,7 @@ func (f *xrplSweepFixture) secondRound(t *testing.T, first uuid.UUID) {
 	`, f.blockchainID); got != 2 {
 		t.Fatalf("the lane opened %d sessions, want 2 — a second round never started", got)
 	}
-	// The second signature commits to the NEXT sequence. Reusing the first would
-	// be refused by the network as tefPAST_SEQ, and the lane would burn attempts
-	// until the window closed.
+	// The next sequence: reusing the first is refused as tefPAST_SEQ.
 	if got := f.scalar(t, `
 		SELECT account_sequence FROM xrpl_sweep_transaction_intents
 		 WHERE blockchain_id = ? AND transaction_hash = ?
@@ -1150,9 +942,7 @@ func (f *xrplSweepFixture) secondRound(t *testing.T, first uuid.UUID) {
 		t.Fatalf("the second consolidation signed sequence %d, want %d",
 			got, xrplSweepAccountSequence+1)
 	}
-	// And the second round planned against what is LEFT, not against the
-	// original balance. A lane whose confirmed sum never fell would sweep the
-	// same money twice, which is the shape of the bug this test exists for.
+	// Planned against what is left; otherwise the same money would be swept twice.
 	if got := f.text(t, `
 		SELECT plan.amount_atomic::text
 		  FROM evm_sweep_native_plans AS plan
@@ -1166,16 +956,12 @@ func (f *xrplSweepFixture) secondRound(t *testing.T, first uuid.UUID) {
 	}
 }
 
-// ── replayLane ───────────────────────────────────────────────────────────
-
 func (f *xrplSweepFixture) signOnce(t *testing.T) (PreparationLease, *PreparedSweepAttempt) {
 	t.Helper()
 	return f.sweepToSignature(t)
 }
 
-// replay empties the resolver and breaks the node first: a replay that needed
-// either would fail here, which is the assertion — recovery is a read of
-// committed evidence, not a re-sign against a fresh account state.
+// replay removes the keys and breaks the node first, so recovery must read committed evidence.
 func (f *xrplSweepFixture) replay(t *testing.T, lease PreparationLease) *PreparedSweepAttempt {
 	t.Helper()
 	f.resolver.keys = map[string]*xrplSweepKey{}
@@ -1189,9 +975,7 @@ func (f *xrplSweepFixture) replay(t *testing.T, lease PreparationLease) *Prepare
 
 func (f *xrplSweepFixture) sidecar() string { return "xrpl_sweep_transaction_intents" }
 
-// afterReplay re-derives the hash from the REPLAYED bytes, which is what makes
-// the recovery exact: the row's own claim about its hash is not evidence, the
-// hash of its bytes is.
+// afterReplay hashes the replayed bytes rather than trusting the row's hash.
 func (f *xrplSweepFixture) afterReplay(t *testing.T, first, replayed *PreparedSweepAttempt) {
 	t.Helper()
 	derived, err := xrploutbound.HashSignedBlob(replayed.SignedTransactionBytes())
@@ -1203,30 +987,13 @@ func (f *xrplSweepFixture) afterReplay(t *testing.T, first, replayed *PreparedSw
 	}
 }
 
-// The shape canonical ingestion writes for an XRPL fee, stated once: the
-// fixtures seed it, and TestTheXRPLSweepFixtureSeedsWhatIngestionWrites proves
-// the decoder emits it.
+// The XRPL fee shape ingestion writes; TestTheXRPLSweepFixtureSeedsWhatIngestionWrites pins it to the decoder.
 const (
 	xrplFeeEventKind   = "xrpl_transaction_fee"
 	xrplEventKeyPrefix = "xrpl"
 )
 
-// TestTheXRPLSweepFixtureSeedsWhatIngestionWrites is the check whose absence let
-// a dead lane look green.
-//
-// This lane's settlement charges its fee hold against the network_fee posting
-// canonical ingestion writes, and nothing else will do; these fixtures seed that
-// posting by hand from an `xrpl_transaction_fee` event carrying a `payer:`
-// effect. The XRPL decoder emitted no such event — it folded the fee into the
-// sender's one balance delta — so every consolidation test passed while every
-// real XRP consolidation stayed in `broadcast` with its hold active, which
-// uq_evm_sweep_sessions_active_asset then turns into "no XRP sweep on this
-// network, ever", reported as no work.
-//
-// A fixture that claims to write what ingestion writes is only as good as the
-// comparison nobody had made. This is that comparison: the real decoder, over a
-// Payment of the shape this lane broadcasts, against the two values the fixture
-// seeds from.
+// Settlement needs the fee posting ingestion writes: run the real decoder and compare with what the fixture seeds.
 func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
 	source, destination := newXRPLSweepKey(t), newXRPLSweepKey(t)
 	nativeID := uuid.New()
@@ -1274,8 +1041,6 @@ func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
 			"events = %#v", len(fees), xrplFeeEventKind, decoded.Events)
 	}
 	got := fees[0]
-	// Exactly the row writeOutcome seeds: the event key, the payer effect key,
-	// the fee kind, and the signer as the address the hold is charged for.
 	if want := xrplEventKeyPrefix + ":" + canonicalHash + ":fee"; got.key != want {
 		t.Fatalf("fee event key = %s, want the seeded %s", got.key, want)
 	}
@@ -1288,7 +1053,6 @@ func TestTheXRPLSweepFixtureSeedsWhatIngestionWrites(t *testing.T) {
 	}
 }
 
-// scanEventShape is the handful of fields the fixture comparison above reads.
 type scanEventShape struct {
 	key       string
 	effects   int

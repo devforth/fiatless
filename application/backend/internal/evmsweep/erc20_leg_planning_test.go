@@ -91,18 +91,14 @@ func TestERC20PlanIDsAreDeterministicAndKindSeparated(t *testing.T) {
 	}
 }
 
-// sameERC20PlanEvidence compares 21 of the 23 plan columns; FeeQuoteStartedAt
-// and PlannedAt are database-stamped and compared by samePlanningEvidenceTimes
-// on the replay path. A new column must be added to the predicate or excluded
-// on purpose here, or a replay silently ignores it.
+// A new column must join sameERC20PlanEvidence or be excluded here, as the two DB-stamped times are.
 func TestSameERC20PlanEvidenceCoversEveryColumn(t *testing.T) {
 	if fields := reflect.TypeOf(models.EVMSweepERC20Plan{}).NumField(); fields != 23 {
 		t.Fatalf("EVMSweepERC20Plan has %d fields; sameERC20PlanEvidence covers 21 + 2 excluded", fields)
 	}
 }
 
-// sameERC20PlanLeg compares every one of the 21 leg columns. A new column must
-// be added to the predicate or excluded on purpose here.
+// A new column must join sameERC20PlanLeg or be excluded here, or a replay ignores it.
 func TestSameERC20PlanLegCoversEveryColumn(t *testing.T) {
 	if fields := reflect.TypeOf(models.EVMSweepERC20PlanLeg{}).NumField(); fields != 21 {
 		t.Fatalf("EVMSweepERC20PlanLeg has %d fields; sameERC20PlanLeg covers 21", fields)

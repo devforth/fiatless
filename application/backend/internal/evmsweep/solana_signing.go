@@ -11,32 +11,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// solanaSweepSerializer names the encoder that produced the persisted bytes.
 const solanaSweepSerializer = "solana-transaction-binary-v1"
 
-// SolanaSigningInput is everything the persistence step needs that it cannot
-// derive. The transaction arrives already built: building needs a node round
-// trip and two signer calls, none of which may happen while this transaction
-// holds the nonce cursor and the address-lane lock.
+// Built before persistence: no node call or signing may happen while the lane lock is held.
 type SolanaSigningInput struct {
-	Signed solanaoutbound.SignedSweep
-	// MaximumFeeLamports is the ceiling the leg was reserved against, recorded
-	// on the sidecar.
+	Signed             solanaoutbound.SignedSweep
 	MaximumFeeLamports int64
-	// KeyReference and KeyVersion identify the authority's key without
-	// revealing it; the treasury's participation is durable as fee_payer_address.
-	KeyReference string
-	KeyVersion   string
-	// ProviderID labels the node the initial broadcast attempt goes through.
-	ProviderID string
+	KeyReference       string
+	KeyVersion         string
+	ProviderID         string
 }
 
-// solanaSignedAttemptEvidence is what the caller must carry into
-// PreparedSweepAttempt; validInitialBroadcastAttempt requires both ids.
-// persistSolanaSignedAttempt validates the signing input, marshals the
-// protocol identity the 'solana' insert trigger requires, and hands the rest
-// to persistReferenceSignedAttempt. The sidecar is
-// solana_sweep_transaction_intents.
 func persistSolanaSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -71,10 +56,7 @@ func persistSolanaSignedAttempt(
 		})
 }
 
-// insertSolanaSweepIntentSidecar writes the typed protocol record. The BIGINT
-// last_valid_block_height is the only form a no-send proof could compare; the
-// same value in protocol_identity JSONB compares as text. Every value comes
-// from the signed transaction's own accessors, never from the caller.
+// Typed BIGINT horizon for the no-send proof: the JSONB copy compares as text.
 func insertSolanaSweepIntentSidecar(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -105,9 +87,6 @@ func insertSolanaSweepIntentSidecar(
 	)
 }
 
-// marshalSolanaProtocolIdentity renders the identity document
-// validate_new_evm_sweep_signed_intent reads: recent_blockhash,
-// last_valid_block_height and a from_address equal to the allocation's.
 func marshalSolanaProtocolIdentity(
 	signed solanaoutbound.SignedSweep,
 ) ([]byte, error) {
@@ -122,9 +101,6 @@ func marshalSolanaProtocolIdentity(
 	return encoded, nil
 }
 
-// requireSolanaIdentityKeys refuses a document the intent trigger would. A
-// JSON null satisfies its `->> 'x' IS NULL` test, and by trigger time the
-// allocation row is already written.
 func requireSolanaIdentityKeys(identity map[string]any) error {
 	for _, required := range []string{
 		"from_address", "fee_payer", "recent_blockhash", "last_valid_block_height",
@@ -140,8 +116,6 @@ func requireSolanaIdentityKeys(identity map[string]any) error {
 	return nil
 }
 
-// validSolanaSigningInput refuses an input that cannot produce a valid row
-// before any statement runs, so a failure names the value, not a constraint.
 func validSolanaSigningInput(
 	input SolanaSigningInput,
 	execution preparationExecutionRow,
@@ -152,8 +126,7 @@ func validSolanaSigningInput(
 	if !validObservationProvider(input.ProviderID) {
 		return errors.New("Solana sweep signing requires a valid provider id")
 	}
-	// 128 hex, not 64: a Solana transaction is identified by its first
-	// signature, which is 64 bytes.
+	// 128 hex, not 64: a Solana transaction is identified by its 64-byte first signature.
 	if !matchesPOSIX(`^0x[0-9a-f]{128}$`, input.Signed.TxHash()) {
 		return fmt.Errorf(
 			"%w: Solana sweep transaction hash %q is not 0x-prefixed 128 hex",
@@ -169,8 +142,7 @@ func validSolanaSigningInput(
 			ErrExecutionSigning,
 		)
 	}
-	// Authority and fee payer are read back out of the signed bytes, not off
-	// the request.
+	// Authority and fee payer are read back out of the signed bytes, not off the request.
 	verified, err := verifySolanaSweepBytes(input.Signed, execution)
 	if err != nil {
 		return err
@@ -185,8 +157,6 @@ func validSolanaSigningInput(
 	return nil
 }
 
-// verifySolanaSweepBytes parses a freshly built consolidation back and checks it
-// against the execution row it belongs to.
 func verifySolanaSweepBytes(
 	signed solanaoutbound.SignedSweep,
 	execution preparationExecutionRow,
@@ -209,17 +179,11 @@ func verifySolanaSweepBytes(
 	return verified, nil
 }
 
-// solanaHorizonOf reads the blockhash horizon out of the identity document.
 func solanaHorizonOf(signed solanaoutbound.SignedSweep) uint64 {
 	horizon, _ := signed.ProtocolIdentity()["last_valid_block_height"].(uint64)
 	return horizon
 }
 
-// verifyPersistedSolanaSweep is the replay-side check: it re-derives the
-// consolidation from the stored bytes and refuses any disagreement with the
-// row or the lease. The sidecar and the JSONB identity are two more copies of
-// the same facts, and a disagreement is how a crash recovery broadcasts or
-// terminalises the wrong transaction.
 func verifyPersistedSolanaSweep(
 	wire []byte,
 	txHash string,
@@ -246,8 +210,7 @@ func verifyPersistedSolanaSweep(
 			ErrExecutionConflict, err,
 		)
 	}
-	// The JSONB document is checked against the sidecar rather than the bytes
-	// because the horizon is not in the bytes.
+	// Checked against the sidecar, not the bytes: the horizon is not in the bytes.
 	if documentString(identity, "from_address") != expectedSource ||
 		documentString(identity, "fee_payer") != feePayer ||
 		documentString(identity, "recent_blockhash") != blockhash ||
@@ -265,9 +228,7 @@ func documentString(identity map[string]any, key string) string {
 	return value
 }
 
-// documentUint64 reads a number back out of a decoded JSON document, where
-// encoding/json has made it a float64 (53-bit mantissa; a block height is far
-// below that).
+// encoding/json decodes numbers as float64: exact below 2^53, far above any height or sequence.
 func documentUint64(identity map[string]any, key string) uint64 {
 	switch value := identity[key].(type) {
 	case float64:

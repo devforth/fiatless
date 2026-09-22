@@ -78,28 +78,11 @@ func TestNormalizeReservationErrorKeepsStablePublicErrors(t *testing.T) {
 	}
 }
 
-// TestCollapsedNativeReservationRefusesAnInvalidNetwork covers the generic
-// reserveLatestNativePlan body all four ReserveLatest{,Tron,Solana,XRPL}
-// NativePlan entrypoints now share. Each one used to check its own network
-// inline and return (zero, false, nil) on refusal -- identical to an empty
-// queue. A caller had no way to ask "was this refused, or was there nothing
-// to do" without parsing an error string.
-//
-// EVM joined last and is the reason this test names it: its old inline check
-// returned a bare errors.New, so a refused EVM network was exactly the
-// unidentifiable refusal the other three were collapsed to stop producing.
-//
-// It exercises the real, exported entrypoints rather than the unexported
-// generic function directly: the collapse binds each chain's network into
-// its own closures at the call site (see ReserveLatestTronNativePlan and
-// its Solana/XRPL twins), so there is no way to hand the shared body a
-// network of the wrong chain's type in the first place -- that mismatch is
-// caught at compile time, not at run time.
+// Every ReserveLatest*NativePlan entrypoint must return an identifiable refusal, not the empty-queue result.
 func TestCollapsedNativeReservationRefusesAnInvalidNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	store := &Store{db: db}
-	// The request is shaped validly so the ONLY reason any of these three
-	// calls can fail is the zero-value network each one is given.
+	// A valid request, so only the zero-value network can cause a refusal.
 	request := ReservePlanRequest{
 		ItemID:           uuid.New(),
 		ObservationID:    uuid.New(),

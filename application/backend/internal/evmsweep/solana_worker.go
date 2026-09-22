@@ -14,22 +14,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrSolanaSweepBroadcastRefused reports a cluster that did not accept the
-// bytes. An error, not a rejection: see broadcastSolanaSweep.
 var ErrSolanaSweepBroadcastRefused = errors.New("Solana cluster refused the sweep broadcast")
 
-// SolanaSweepBroadcaster is the one capability SolanaSweepRPC lacks, so an
-// observation or planning path cannot broadcast; see TronSweepBroadcaster.
+// Kept out of SolanaSweepRPC so an observation or planning path cannot broadcast.
 type SolanaSweepBroadcaster interface {
 	Send(ctx context.Context, encoded string) (solanaoutbound.SendOutcome, string, error)
 }
 
-// SolanaSweepWorkerConfig is WorkerConfig under this chain's name; see
-// TronSweepWorkerConfig.
 type SolanaSweepWorkerConfig = WorkerConfig
 
-// SolanaSweepWorker drives one Solana cluster through the whole consolidation
-// lane; see TronSweepWorker for why it embeds chainSweepWorker.
 type SolanaSweepWorker struct {
 	chainSweepWorker
 
@@ -49,8 +42,6 @@ func NewSolanaSweepWorker(
 	if nilInterface(broadcaster) {
 		return nil, ErrInvalidSweepWorker
 	}
-	// Both network views must name the same cluster, or a fee is quoted for a
-	// chain the transaction never reaches.
 	if observation.blockchainID == uuid.Nil ||
 		observation.blockchainID != planning.blockchainID ||
 		observation.reference != planning.reference ||
@@ -61,8 +52,6 @@ func NewSolanaSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	if executions == nil || nilInterface(executions.solanaResolver) {
-		// A store built for another family would take leases here and refuse
-		// every signature: a lane that runs and consolidates nothing.
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &SolanaSweepWorker{
@@ -82,24 +71,16 @@ func (w SolanaSweepWorker) String() string { return "<Solana sweep worker>" }
 
 func (w SolanaSweepWorker) GoString() string { return w.String() }
 
-// solanaSweepStandards are the two asset standards this lane can consolidate.
-// Token-2022 is absent: transfer hooks and fees mean the amount that arrives is
-// not the amount sent, and sweepableStandards refuses it by name.
+// No Token-2022: transfer hooks and fees make the amount received differ from the amount sent.
 var solanaSweepStandards = []models.AssetStandard{
 	models.AssetStandardNative,
 	models.AssetStandardSolanaSPL,
 }
 
-// Namespace, Standards, reserve, prepare and broadcast are SolanaSweepWorker's
-// implementation of chainLane.
-
 func (w *SolanaSweepWorker) Namespace() string { return SolanaProfile.Namespace }
 
 func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSweepStandards }
 
-// reserve is Solana's ReserveNext body: observe the standard the item carries,
-// then reserve the matching plan. The standard comes from the session's chain
-// asset; a SOL and an SPL consolidation of one address look alike otherwise.
 func (w *SolanaSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
@@ -135,12 +116,7 @@ func (w *SolanaSweepWorker) broadcast(
 	return w.broadcastSolanaSweep(ctx, wire, expectedHash)
 }
 
-// broadcastSolanaSweep sends the exact persisted bytes. Anything but a clean
-// accept is an error, which BroadcastInitial records as ambiguous: a preflight
-// failure and a lost connection look the same from outside, and "already
-// processed" means the transaction is already in the ledger (NodeRPC.Send folds
-// it into accepted). The hash returned is our own 0x-hex spelling; the node's
-// base58 echo is compared, and a disagreement is a refusal.
+// Anything but a clean accept is recorded as ambiguous: a preflight failure looks like a lost connection.
 func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	ctx context.Context,
 	wire []byte,
@@ -155,7 +131,7 @@ func (w *SolanaSweepWorker) broadcastSolanaSweep(
 	if outcome != solanaoutbound.SendAccepted {
 		return "", fmt.Errorf("%w: %s", ErrSolanaSweepBroadcastRefused, outcome)
 	}
-	// An empty signature is the "already processed" arm; our own hash is right.
+	// An empty signature means "already processed": our own hash is the one that landed.
 	if signature == "" {
 		return expectedHash, nil
 	}

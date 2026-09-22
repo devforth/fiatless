@@ -7,7 +7,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// Every refused case is one the lane would otherwise skip in silence at claim time.
 func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T) {
 	six, eighteen := 6, 18
 
@@ -29,13 +28,11 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 			minimum: "1.0", retain: "0.50", wantMinimum: "1", wantRetain: "0.5",
 		},
 		{
-			// On the bound: exactly six decimals on a six-decimal token.
 			name:      "a threshold at the token's own precision",
 			namespace: "tron", standard: models.AssetStandardTronTRC20, decimals: &six,
 			minimum: "0.000001", retain: "0", wantMinimum: "0.000001", wantRetain: "0",
 		},
 		{
-			// One digit past the bound. The lane would skip this at claim time.
 			name:      "a threshold finer than the token can hold",
 			namespace: "tron", standard: models.AssetStandardTronTRC20, decimals: &six,
 			minimum: "0.0000001", retain: "0", wantErr: "precision",
@@ -51,22 +48,18 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 			minimum: "0.001", retain: "0", wantMinimum: "0.001", wantRetain: "0",
 		},
 		{
-			// A TRC-20 cannot be swept on EVM: the plan would encode the wrong
-			// transfer against a non-contract.
 			name:      "a token standard on the wrong family",
 			namespace: "eip155", standard: models.AssetStandardTronTRC20, decimals: &six,
 			minimum: "1", retain: "0", wantErr: "not sweepable",
 		},
 		{
-			// amount_model xrpl_decimal with no decimals: no sweep item can ever
-			// be made from one.
+			// xrpl_decimal amounts carry no decimals, so no sweep item can ever be made.
 			name:      "an XRPL issued currency",
 			namespace: "xrpl", standard: models.AssetStandardXRPLIssued, decimals: nil,
 			minimum: "1", retain: "0", wantErr: "not sweepable",
 		},
 		{
-			// Transfer hooks and fees: the amount that arrives is not the amount
-			// sent, and a plan is built from the amount it expects to move.
+			// Transfer hooks and fees make the arriving amount differ from the amount planned.
 			name:      "a Token-2022 mint",
 			namespace: "solana", standard: models.AssetStandardSolanaToken2022, decimals: &six,
 			minimum: "1", retain: "0", wantErr: "not sweepable",
@@ -110,8 +103,7 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 					minimum, retain, test.wantMinimum, test.wantRetain)
 			}
 
-			// The whole point: what this accepts, the lane accepts. Built the
-			// way the loader builds it, resolved the way a claim resolves it.
+			// Built as the loader builds it and resolved as a claim does: what this accepts, the lane accepts.
 			policy := AssetPolicy{
 				Namespace: test.namespace, AssetKey: "native",
 				MinimumSweepAmount: minimum, RetainAmount: retain,

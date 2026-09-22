@@ -13,13 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestTronTRC20ObservationPersistsTheStoredBlockSpelling drives
-// ObserveTronTRC20Balances end to end on a Tron chain whose blocks are spelled
-// the way the scanner stores them (bare lowercase hex). Until 2026-09-14
-// nothing in the suite called this method at all: the TRC-20 lane -- USDT on
-// Tron -- was covered only by the EVM and Solana token tests, which cannot
-// spell a Tron hash, so the observation table's EVM-only block_hash CHECK and
-// the 0x rendering in the shared persist path were both invisible.
+// Tron blocks are stored as bare lowercase hex; the observation must persist that spelling.
 func TestTronTRC20ObservationPersistsTheStoredBlockSpelling(t *testing.T) {
 	treasury, deposit := newTronSweepKey(t), newTronSweepKey(t)
 	core := seedConsolidationChain(t, consolidationSeed{

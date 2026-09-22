@@ -2,18 +2,7 @@ package evmsweep
 
 import "testing"
 
-// TestAFreeTronConsolidationSettlesWithoutAFeePosting.
-//
-// On Tron a sweep paid by staked or free bandwidth costs nothing, and the first
-// sweep that ever reached Nile (2026-09-14) was exactly that. Settlement waited
-// for ingestion to write a network_fee posting -- "the next pass settles" --
-// and ingestion never will, because a zero fee has no effect to post. The leg
-// stayed in `broadcast`, the item `reserved`, the fee hold active, and the
-// task reported success on every cycle. A fee of zero settles like any other:
-// the leg and item settle, the fee settlement records the zero it charged
-// with no posting behind it, and the hold is consumed with no posting to name,
-// because "consumed exactly when every leg has charged its fee" is the
-// invariant and zero is a charged fee.
+// Zero is a charged fee: the leg, item and hold settle with no posting behind them.
 func TestAFreeTronConsolidationSettlesWithoutAFeePosting(t *testing.T) {
 	fixture := newTronSweepFixture(t)
 	hash := fixture.sweepToBroadcast(t)

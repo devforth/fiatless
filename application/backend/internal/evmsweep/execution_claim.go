@@ -30,8 +30,7 @@ type lockedExecutionItem struct {
 	SourceAddress   string    `gorm:"column:source_address"`
 	DerivationPath  string    `gorm:"column:derivation_path"`
 	Status          string    `gorm:"column:status"`
-	// Namespace is the item's family from chain_runtime_identities, not inferred
-	// from the address, because every address check downstream is family-dependent.
+	// From chain_runtime_identities, never inferred from the address shape.
 	Namespace string `gorm:"-"`
 }
 
@@ -39,8 +38,7 @@ type executionPlanEvidence struct {
 	feeReservation EVMSweepFeeReservation
 	nativePlan     *models.EVMSweepNativePlan
 	erc20Plan      *models.EVMSweepERC20Plan
-	// erc20Leg is the leg this preparation signs; erc20Legs is the plan's
-	// complete set, needed because the fee rule spans it.
+	// erc20Leg is the one being signed; erc20Legs is the whole set, because the fee rule spans every leg.
 	erc20Leg  *models.EVMSweepERC20PlanLeg
 	erc20Legs []models.EVMSweepERC20PlanLeg
 }
@@ -67,8 +65,6 @@ func (e executionPlanEvidence) legID() *uuid.UUID {
 	return &value
 }
 
-// gasTopUp reports whether the selected leg funds the source wallet from the
-// treasury, the one case where a sweep leg's direction reverses.
 func (e executionPlanEvidence) gasTopUp() bool {
 	return e.erc20Leg != nil &&
 		e.erc20Leg.Kind == models.EVMSweepERC20PlanLegKindGasTopUp
@@ -84,8 +80,7 @@ func (e executionPlanEvidence) kind() string {
 	return "token_transfer"
 }
 
-// sourceAddress is the address that signs and pays. For a gas top-up that is
-// the treasury, not the customer's deposit wallet.
+// For a gas top-up the signer is the treasury, not the deposit wallet.
 func (e executionPlanEvidence) sourceAddress() string {
 	if e.nativePlan != nil {
 		return e.nativePlan.SourceAddress
@@ -96,9 +91,7 @@ func (e executionPlanEvidence) sourceAddress() string {
 	return e.erc20Leg.FromAddress
 }
 
-// destinationAddress is the logical beneficiary. A gas top-up runs the opposite
-// way to every other leg: the treasury funds the source wallet so it can pay
-// for its own token transfer.
+// A gas top-up runs the other way: the treasury funds the source wallet.
 func (e executionPlanEvidence) destinationAddress() string {
 	if e.nativePlan != nil {
 		return e.nativePlan.DestinationAddress
@@ -109,10 +102,7 @@ func (e executionPlanEvidence) destinationAddress() string {
 	return e.erc20Plan.TreasuryAddress
 }
 
-// legSet is the plan's complete persisted leg set. It falls back to the single
-// signing leg when no set was captured, which is correct for a one-leg plan and
-// fails closed for a two-leg one: a lone token leg's fee cannot equal a
-// two-leg aggregate, so the signing boundary refuses it.
+// The single-leg fallback fails closed on a two-leg plan: one leg's fee cannot equal the aggregate.
 func (e executionPlanEvidence) legSet() []models.EVMSweepERC20PlanLeg {
 	if len(e.erc20Legs) > 0 {
 		return e.erc20Legs
@@ -123,7 +113,6 @@ func (e executionPlanEvidence) legSet() []models.EVMSweepERC20PlanLeg {
 	return []models.EVMSweepERC20PlanLeg{*e.erc20Leg}
 }
 
-// signerRole names the key that must sign this leg.
 func (e executionPlanEvidence) signerRole() SignerRole {
 	if e.gasTopUp() {
 		return SignerRoleTreasury
@@ -131,8 +120,6 @@ func (e executionPlanEvidence) signerRole() SignerRole {
 	return SignerRoleDepositWallet
 }
 
-// legOrdinal is pinned to the plan leg's ordinal by
-// fk_evm_sweep_leg_executions_erc20_leg; a two-leg token transfer sits at 1.
 func (e executionPlanEvidence) legOrdinal() int16 {
 	if e.erc20Leg == nil {
 		return 0
@@ -164,9 +151,7 @@ type preparationExecutionRow struct {
 	MaxAttempts        int        `gorm:"column:max_attempts"`
 }
 
-// ClaimPreparation materializes and leases one exact reserved native or
-// one-leg ERC-20 transfer. Expired signing work is reclaimable only when it
-// has no nonce, intent, attempt, or reconciliation evidence.
+// Expired signing work is reclaimable only with no nonce, intent, attempt or reconciliation evidence.
 func (s *ExecutionStore) ClaimPreparation(
 	ctx context.Context,
 	owner string,
@@ -399,9 +384,7 @@ func lockPreparationItem(
 		strings.TrimSpace(item.DerivationPath) == "" {
 		return lockedExecutionItem{}, ErrNoPreparation
 	}
-	// Checked against the item's own family: the EVM shape refuses every
-	// base58check address, and a lane that never claims looks like a lane with
-	// no work.
+	// Per the item's family: the EVM shape would refuse every base58 address and the lane would look idle.
 	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
 	if err != nil {
 		return lockedExecutionItem{}, err
@@ -458,8 +441,7 @@ func lockExecutionAuthority(
 		return AssetPolicy{}, ErrPolicyUnavailable
 	}
 	if digest != session.SweepPolicyDigest {
-		// The deployment policy changed after the session was planned: not
-		// retryable, or every retry burns an attempt and wedges the item.
+		// Policy changed since planning: a conflict, not retryable, or every retry burns an attempt.
 		return AssetPolicy{}, ErrExecutionConflict
 	}
 	if err := lockPlanningCheckpoint(tx, planning); err != nil {
@@ -598,9 +580,6 @@ func lockPreparationERC20Plan(
 	}, nil
 }
 
-// selectPreparationERC20Leg picks which leg of an ERC-20 plan this preparation
-// is for, after proving the legs are shaped as the planner writes them. The
-// top-up runs first because the token transfer spends the gas it delivers.
 func selectPreparationERC20Leg(
 	tx *gorm.DB,
 	plan models.EVMSweepERC20Plan,
@@ -627,16 +606,13 @@ func selectPreparationERC20Leg(
 		if settled {
 			return token, nil
 		}
-		// The top-up itself is claimable until it settles. Anything already in
-		// flight on it is caught by the execution row's own lease, not here.
+		// Claimable until settled; an in-flight top-up is fenced by its execution row's lease, not here.
 		return topUp, nil
 	default:
 		return models.EVMSweepERC20PlanLeg{}, ErrExecutionConflict
 	}
 }
 
-// validGasTopUpLeg pins the shape the planner writes for a top-up: ordinal 0,
-// no dependency, treasury pays the source a positive value with no calldata.
 func validGasTopUpLeg(
 	leg models.EVMSweepERC20PlanLeg,
 	plan models.EVMSweepERC20Plan,
@@ -652,8 +628,7 @@ func validGasTopUpLeg(
 		legValueIsPositiveAtomic(leg.ValueAtomic)
 }
 
-// legValueIsPositiveAtomic mirrors the signing boundary's own amount rule, so a
-// leg this claim accepts cannot later be rejected as unsignable.
+// Mirrors the signing boundary's amount rule, so a claimed leg cannot later prove unsignable.
 func legValueIsPositiveAtomic(amount ledger.ExactAmount) bool {
 	_, ok := positiveAtomicAmount(amount)
 	return ok
@@ -680,9 +655,7 @@ func validTokenTransferLeg(
 	return leg.DependsOnLegID != nil && *leg.DependsOnLegID == *dependsOn
 }
 
-// gasTopUpLegSettled reports whether the top-up has landed and been posted.
-// Only 'settled' counts: a broadcast top-up may still be reorged out, and
-// validate_new_evm_sweep_leg_execution applies the same rule.
+// Only 'settled' counts: a broadcast top-up may still be reorged out.
 func gasTopUpLegSettled(
 	tx *gorm.DB,
 	reservation EVMSweepFeeReservation,
@@ -724,8 +697,6 @@ func materializePreparationExecution(
 ) (preparationExecutionRow, error) {
 	for _, existing := range existingRows {
 		if existing.ExecutionID != executionID {
-			// Another execution at this generation's ordinal is a conflict; the
-			// sibling leg of a two-leg plan lives at its own ordinal.
 			if existing.PlanGeneration == evidence.planGeneration() &&
 				existing.LegOrdinal == evidence.legOrdinal() {
 				return preparationExecutionRow{}, ErrExecutionConflict
@@ -735,9 +706,7 @@ func materializePreparationExecution(
 		if !samePreparationExecution(existing, session, item, evidence) {
 			return preparationExecutionRow{}, ErrExecutionConflict
 		}
-		// The insert guard orders the legs only at INSERT. A materialized token
-		// transfer can outlive its settled top-up (a reorg moves it back out of
-		// 'settled'), and re-leasing would sign a transfer the source cannot pay.
+		// Re-check: a reorg can unsettle the top-up after the token leg was materialized.
 		if existing.Kind == "token_transfer" && evidence.erc20Leg != nil &&
 			evidence.erc20Leg.DependsOnLegID != nil {
 			settled, err := gasTopUpLegSettledByID(

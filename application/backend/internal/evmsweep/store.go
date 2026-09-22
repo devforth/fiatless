@@ -22,21 +22,15 @@ const (
 	planningAttemptsLimitCode = "planning_attempts_exhausted"
 )
 
-// Store owns durable sweep planning control and immutable observation/leg
-// evidence. It never loads signer material, allocates a nonce, or sends.
+// Never loads signer material, allocates a nonce, or sends.
 type Store struct {
-	db       *gorm.DB
-	policies PolicySet
-	// balanceSkipQuietPeriod overrides the default; see the constant.
+	db                     *gorm.DB
+	policies               PolicySet
 	balanceSkipQuietPeriod time.Duration
 }
 
-// StoreOption tunes a Store at construction.
 type StoreOption func(*Store)
 
-// WithBalanceSkipQuietPeriod sets how long a wallet's balance skip keeps it
-// out of planning while the ledger is quiet for it. Tests shorten it; a
-// non-positive value keeps the default.
 func WithBalanceSkipQuietPeriod(period time.Duration) StoreOption {
 	return func(store *Store) {
 		if period > 0 {
@@ -56,10 +50,6 @@ func NewStore(db *gorm.DB, policies PolicySet, options ...StoreOption) (*Store, 
 	return store, nil
 }
 
-// requireOneRow reports the outcome of a guarded single-row write: a driver
-// error is wrapped with what the statement was doing, and any row count other
-// than one means the WHERE clause no longer matched — someone else moved the
-// row first — which is the caller's conflict sentinel, never a bare error.
 func requireOneRow(result *gorm.DB, doing string, conflict error) error {
 	if result.Error != nil {
 		return fmt.Errorf("%s: %w", doing, result.Error)
@@ -70,9 +60,7 @@ func requireOneRow(result *gorm.DB, doing string, conflict error) error {
 	return nil
 }
 
-// QueueSession validates mutable chain policy and pins its database-owned
-// revision, signer treasury, and cutoff in one transaction. Replaying the same
-// project-scoped request token returns the original command.
+// Idempotent: replaying the same request token returns the original session.
 func (s *Store) QueueSession(
 	ctx context.Context,
 	request QueueSessionRequest,
@@ -86,8 +74,7 @@ func (s *Store) QueueSession(
 
 	var queued models.EVMSweepSession
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Downgrade locks sweep tables before mutable chain policy; take the same
-		// table first so queueing cannot invert that order.
+		// Take the sessions table first, as downgrade does, so queueing cannot invert the lock order.
 		if err := tx.Exec("LOCK TABLE evm_sweep_sessions IN ROW EXCLUSIVE MODE").Error; err != nil {
 			return fmt.Errorf("lock EVM sweep session queue: %w", err)
 		}
@@ -151,8 +138,6 @@ func (s *Store) QueueSession(
 			policy.DatabaseTime.IsZero() {
 			return ErrPolicyDrift
 		}
-		// Family, shapes, treasury, sweepability and deployment policy are
-		// checked here so the failing condition is named.
 		_, _, policyDigest, treasuryAddress, err := policy.resolvePolicy(s.policies)
 		if err != nil {
 			return err
@@ -242,8 +227,6 @@ func (row planningClaimRow) lease() (PlanningLease, error) {
 	return lease, nil
 }
 
-// ClaimPlanningForNetworks leases the earliest eligible planning session from
-// the caller's exact runtime network allowlist.
 func (s *Store) ClaimPlanningForNetworks(
 	ctx context.Context,
 	owner string,
@@ -539,14 +522,7 @@ type planningCandidate struct {
 	DerivationPath  string    `gorm:"column:derivation_path"`
 }
 
-// AdvancePlanningPage copies one stable UUID-keyset page into durable items and
-// advances its cursor in the same transaction.
-// balanceSkipQuietPeriod is how long a wallet's balance skip keeps it out of
-// planning when the ledger has not moved for it since. One hour turns one
-// skipped row per wallet per asset per minute into one per hour, and bounds
-// how long a node's wrong zero can hide a funded wallet.
-// ponytail: a skip whose ledger balance was itself zero could suppress until
-// the next effect with no bound at all; add that when the hourly churn matters.
+// Caps skip-row churn, and bounds how long a node's wrong zero can hide a funded wallet.
 const balanceSkipQuietPeriod = time.Hour
 
 func (s *Store) AdvancePlanningPage(
@@ -732,9 +708,6 @@ func (s *Store) AdvancePlanningPage(
 	return page, nil
 }
 
-// validatePlanningCandidate proves a candidate's addresses agree before any
-// money is planned against them, with the profile's equality: on base58check
-// two addresses differing only in case are different addresses.
 func validatePlanningCandidate(
 	profile ProtocolProfile,
 	session planningSessionRow,
@@ -767,10 +740,6 @@ type planningPolicyRow struct {
 	Decimals     *int                 `gorm:"column:decimals"`
 }
 
-// lockPlanningAuthority re-reads and locks the authority a planning session was
-// queued under. The family is resolved first because the treasury predicate is
-// a real selection: the fold on the column and on the bound parameter must be
-// the same one, and on base58check that fold is the identity.
 func lockPlanningAuthority(
 	tx *gorm.DB, session planningSessionRow,
 ) (planningPolicyRow, ProtocolProfile, error) {
@@ -827,8 +796,7 @@ func lockPlanningAuthority(
 	if result.RowsAffected != 1 || row.BlockchainID != session.BlockchainID {
 		return planningPolicyRow{}, ProtocolProfile{}, ErrPolicyDrift
 	}
-	// The chain-code regex above cannot express the cross-check that an
-	// `evm-<n>` code's suffix equals the runtime reference, so that stays here.
+	// The SQL regex cannot check that an evm-<n> suffix equals the runtime reference.
 	if err := profile.validateChainCode(row.ChainCode, row.Reference); err != nil {
 		return planningPolicyRow{}, ProtocolProfile{}, err
 	}
@@ -855,8 +823,6 @@ func (s *Store) lockPlanningPolicy(tx *gorm.DB, session planningSessionRow) erro
 	if err != nil {
 		return err
 	}
-	// The digest binds the whole policy including the namespace, so a session
-	// queued under an EVM policy cannot be planned under a Tron one.
 	if digest != session.SweepPolicyDigest {
 		return ErrPolicyUnavailable
 	}

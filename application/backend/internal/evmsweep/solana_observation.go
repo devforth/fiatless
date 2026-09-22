@@ -9,10 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// SolanaObservationNetwork binds one admitted database network to one
-// provider/node pair. It carries a runtime reference rather than a chain id:
-// Solana's CAIP-2 reference is the genesis hash prefix, which is what
-// chain_runtime_identities stores. See sweepReferenceObservationNetwork.
 type SolanaObservationNetwork = sweepReferenceObservationNetwork[SolanaSweepRPC]
 
 func NewSolanaObservationNetwork(
@@ -26,12 +22,7 @@ func NewSolanaObservationNetwork(
 	)
 }
 
-// ObserveSolanaNativeBalance persists immutable SOL balance evidence. The body
-// is observeReferenceNativeBalance, shared with Tron; identity is the CAIP-2
-// genesis-hash prefix, and the balance is read at head because the RPC serves
-// no historical state. The one-sided cross-check is sound here because the
-// treasury pays every fee, so nothing this system does reduces a deposit
-// address's SOL.
+// The one-sided behind-ledger check is sound only because the treasury pays every fee.
 func (s *Store) ObserveSolanaNativeBalance(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -48,13 +39,6 @@ func (s *Store) ObserveSolanaNativeBalance(
 		})
 }
 
-// ObserveSolanaSPLBalances persists the token and native ceilings an SPL
-// consolidation plan is built from; the body is observeReferenceTokenBalances,
-// shared with Tron TRC-20. The native balance funds nothing (the treasury pays
-// fee and rent) and is recorded only because the observation row carries both
-// figures; the planner subtracts nothing from it. SPLBalanceAtHead refuses a
-// source token account this lane may not transfer from, frozen included, before
-// a blockhash window and a fee are spent on it.
 func (s *Store) ObserveSolanaSPLBalances(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -66,9 +50,7 @@ func (s *Store) ObserveSolanaSPLBalances(
 			tokenBalanceAtHead: func(
 				ctx context.Context, node SolanaSweepRPC, wallet, token string,
 			) (*big.Int, error) {
-				// (owner, mint), not (mint, owner): reversed, it derives an
-				// address that exists, holds nothing, and reads as an empty
-				// wallet.
+				// (owner, mint): reversed, it derives an empty account and reads as a zero balance.
 				return node.SPLBalanceAtHead(ctx, wallet, token)
 			},
 			nativeBalanceAtHead: SolanaSweepRPC.LamportBalanceAtHead,

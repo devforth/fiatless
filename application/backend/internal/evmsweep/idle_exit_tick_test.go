@@ -10,12 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestAnIdleExitTickIsNotAnError pins the two "nothing to release" sentinels
-// through normalizeExecutionError. Neither was in its list, so the store
-// folded both into ErrExecutionConflict and every idle tick of the Tron expiry
-// loop and the EVM unpreparable loop reported a failure: a healthy lane that
-// failed every poll, which is the mirror image of the silent lane this package
-// keeps guarding against, and just as good at hiding a real one.
+// normalizeExecutionError must not fold the "nothing to release" sentinels into ErrExecutionConflict.
 func TestAnIdleExitTickIsNotAnError(t *testing.T) {
 	ctx := context.Background()
 	tron := newTronSweepFixture(t)

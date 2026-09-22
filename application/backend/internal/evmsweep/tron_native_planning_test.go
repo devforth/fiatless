@@ -12,14 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestTronPlanZeroesEveryEVMFeeField pins the shape migration 34's
-// `tron_resource` arm demands.
-//
-// That CHECK requires gas_limit, both gas prices, the priority fee and the
-// observed base fee to be ZERO. A non-zero in any of them is a Tron plan claiming
-// a fee dimension the chain does not have, and the insert would be refused — but
-// the error names a fee-shape constraint, not the field, so pinning them here
-// makes the diagnosis a unit test instead of a database trace.
+// The schema's tron_resource arm refuses any non-zero EVM fee field, naming the constraint rather than the field.
 func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
@@ -53,20 +46,14 @@ func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 	if plan.FeeObservedBaseFeeAtomic.Cmp(zero) != 0 {
 		t.Fatalf("observed base fee = %s, want 0", plan.FeeObservedBaseFeeAtomic)
 	}
-	// The fee that IS charged must be present and positive, or the plan asserts
-	// the sweep is free.
 	if plan.MaximumFeeAtomic.Cmp(exactAtomic(big.NewInt(320_000))) != 0 {
 		t.Fatalf("maximum fee = %s, want 320000", plan.MaximumFeeAtomic)
 	}
-	// No EIP-155 fence: NULL, not zero. The column keeps its `> 0` CHECK, which
-	// NULL satisfies and zero violates.
+	// NULL, not zero: the column's `> 0` CHECK passes NULL and refuses zero.
 	if plan.EIP155ChainID != nil {
 		t.Fatalf("a Tron plan carries an EIP-155 fence: %d", *plan.EIP155ChainID)
 	}
-	// The quote must be anchored to the OBSERVATION's block, not the node's head:
-	// that is the block the confirmed balance was projected at, and pairing a
-	// balance from one block with a fee from another would still satisfy the
-	// conservation identity.
+	// Anchored to the observation's block, not head: a mismatched pair would still satisfy conservation.
 	if plan.FeeObservedBlockHash != claim.Observation.BlockHash {
 		t.Fatalf("fee anchored to %q, want the observation's %q",
 			plan.FeeObservedBlockHash, claim.Observation.BlockHash)
@@ -74,16 +61,14 @@ func TestTronPlanZeroesEveryEVMFeeField(t *testing.T) {
 	if plan.FeeQuoteStartedAt == nil {
 		t.Fatal("a quoted plan carries no quote timestamp")
 	}
-	// The treasury must not have been re-folded: a base58check destination has to
-	// survive verbatim.
+	// base58check must survive verbatim; a case fold corrupts it.
 	if plan.DestinationAddress != claim.Session.TreasuryAddress {
 		t.Fatalf("destination = %q, want the session treasury %q",
 			plan.DestinationAddress, claim.Session.TreasuryAddress)
 	}
 }
 
-// TestTronPlanWithNoFeeIsInert covers the skip path: a plan that quoted nothing
-// must look like it quoted nothing, or the fee-shape CHECK's `none` arm refuses it.
+// Otherwise the fee-shape CHECK's `none` arm refuses the plan.
 func TestTronPlanWithNoFeeIsInert(t *testing.T) {
 	claim := tronPlanClaimFixture(0)
 	plan, err := buildTronNativePlan(claim, tronPlanNetworkFixture(t), nil)
@@ -106,9 +91,6 @@ func TestTronPlanWithNoFeeIsInert(t *testing.T) {
 	}
 }
 
-// TestTronPlanValidationRecomputesConservation proves the replay check would
-// reject a plan whose amount does not satisfy the identity, rather than trusting
-// that the database already did.
 func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
@@ -128,8 +110,7 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 		t.Fatal("a freshly built plan failed its own validation")
 	}
 
-	// Tamper with the amount only. The identity no longer holds, and nothing else
-	// about the row changed — so only the recomputation can catch it.
+	// Only the amount changes, so only the recomputation can catch it.
 	tampered := plan
 	tampered.AmountAtomic = exactAtomic(
 		new(big.Int).Add(plan.AmountAtomic.Coefficient(), big.NewInt(1)),
@@ -138,21 +119,18 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 		t.Fatal("a plan violating the conservation identity was accepted")
 	}
 
-	// An EVM fee mode on a Tron plan must be rejected outright.
 	wrongMode := plan
 	wrongMode.FeeMode = models.EVMSweepFeeModeEIP1559
 	if validTronNativePlan(wrongMode, claim, network) {
 		t.Fatal("a Tron plan with an EIP-1559 fee mode was accepted")
 	}
 
-	// A fence appearing on a Tron plan must be rejected in that direction too.
 	withFence := plan
 	withFence.EIP155ChainID = eip155Fence(56)
 	if validTronNativePlan(withFence, claim, network) {
 		t.Fatal("a Tron plan carrying an EIP-155 fence was accepted")
 	}
 
-	// And a fee anchored somewhere other than the observation's block.
 	driftedAnchor := plan
 	driftedAnchor.FeeObservedBlockHash = "0x" + strings.Repeat("c", 64)
 	if validTronNativePlan(driftedAnchor, claim, network) {
@@ -160,11 +138,7 @@ func TestTronPlanValidationRecomputesConservation(t *testing.T) {
 	}
 }
 
-// TestTronPlanningNetworkRequiresAPolicyDigest proves the digest is mandatory.
-//
-// It is what binds a plan to the policy it was quoted under, and the schema
-// requires the sha256 form. Without this check the failure would arrive after a
-// node round trip, as a fee-shape constraint violation.
+// Without it the failure arrives after a node round trip, as a fee-shape constraint violation.
 func TestTronPlanningNetworkRequiresAPolicyDigest(t *testing.T) {
 	node := stubTronNode{
 		reference: "0x2b6653dc",
@@ -218,8 +192,7 @@ func tronPlanClaimFixture(ceiling int64) nativePlanClaim {
 		Session: planningSessionRow{
 			SessionID: sessionID, BlockchainID: blockchainID,
 			ChainAssetID: chainAssetID,
-			// Base58check, deliberately mixed-case: a re-fold anywhere downstream
-			// corrupts it into a string no arm can match.
+			// Mixed-case on purpose: a case fold downstream would corrupt it.
 			TreasuryAddress:   "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 			SweepPolicyDigest: "sha256:" + strings.Repeat("b", 64),
 		},
@@ -237,17 +210,7 @@ func tronPlanClaimFixture(ceiling int64) nativePlanClaim {
 	}
 }
 
-// TestFeeQuoteRefusesAnUnstampedClock pins the contract that the caller supplies
-// a DATABASE timestamp.
-//
-// ck_evm_sweep_native_plans_fee_quote_started_at requires
-// fee_quote_started_at <= planned_at, and planned_at is clock_timestamp() at
-// insert. The first draft of this planner stamped the quote with Go's time.Now(),
-// which compares two unsynchronised clocks: any forward skew on the application
-// host makes the CHECK fail — intermittently, and with an error naming a
-// timestamp rather than a clock. The stamp now comes from
-// loadPlanningDatabaseTime, and a zero value is refused so a caller that forgets
-// cannot silently write one.
+// Stamp the quote with the database clock: a skewed Go clock intermittently fails the planned_at CHECK.
 func TestFeeQuoteRefusesAnUnstampedClock(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)

@@ -1,12 +1,6 @@
 package evmsweep
 
-// The three non-EVM consolidation lanes (Solana, XRPL, Tron) share every row
-// the schema needs before a sweep can run and every property a sweep must have
-// once it has run. What differs is the chain: its keys, its node stub, how a
-// fee is denominated and who pays it. This file holds the shared half, and the
-// tests at the bottom run once per lane over the chain-specific fixtures in
-// solana_consolidation_test.go, xrpl_consolidation_test.go and
-// tron_failed_settlement_test.go.
+// The shared consolidation fixture and properties, run once per non-EVM lane (Solana, XRPL, Tron).
 
 import (
 	"context"
@@ -23,8 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// consolidationSeed is what a lane has to say about itself before the shared
-// schema rows can be written.
 type consolidationSeed struct {
 	coinCode, coinName, symbol string
 	chainCode, chainName       string
@@ -39,22 +31,16 @@ type consolidationSeed struct {
 	depositAddress             string
 	owner                      string
 	seedCredit                 string // the ledger's opening balance, in display units
-	// feeEventKind names the fee effect canonical ingestion writes for this
-	// family; keyPrefix is the family's event-key namespace; txHashWidth is how
-	// many times an 8-hex key repeats in a fake transaction hash (8 -> 64 hex,
-	// 16 -> Solana's 128).
+	// txHashWidth: repeats of an 8-hex key in a fake transaction hash (8 -> 64 hex, 16 -> Solana's 128).
 	feeEventKind string
 	keyPrefix    string
 	txHashWidth  int
-	// feePayerIsTreasury: Solana's fee payer is the treasury (it co-signs), the
-	// other families burn the fee from the swept account.
+	// Solana's treasury co-signs and pays the fee; the other families burn it from the swept account.
 	feePayerIsTreasury bool
-	// feeEffectNamesWallet: whether the fee effect carries the deposit wallet's
-	// row id (Tron) or NULL (a fee the wallet did not own).
+	// The fee effect carries the deposit wallet's row id (Tron) or NULL.
 	feeEffectNamesWallet bool
 }
 
-// consolidationCore is the shared state every lane fixture embeds.
 type consolidationCore struct {
 	seed         consolidationSeed
 	db           *gorm.DB
@@ -74,17 +60,7 @@ type consolidationCore struct {
 	suffix       string
 }
 
-// seedConsolidationChain writes the rows every lane needs: the chain and its
-// canonical provisioning, the treasury signer binding, one finalized block and
-// the checkpoint that names it, the treasury and deposit wallets, the native
-// asset account with an opening credit, and the deposit wallet enrolled with a
-// completed history sync. The requested asset is left to the caller
-// (requestAsset), because Solana's may be a token that does not exist yet.
-// blockHash spells a fixture block hash the way this family's scanner stores
-// it. Tron writes bare lowercase hex (pkg/chainhash, migration 18); the others
-// still store the 0x-prefixed form. A fixture that spells every family's block
-// EVM-style is how the sweep observation lane stayed green while its block
-// lock could never match a real Tron row.
+// blockHash spells a block hash as this family's scanner stores it: bare hex on Tron, 0x elsewhere.
 func (seed consolidationSeed) blockHash(t *testing.T, fill string) string {
 	t.Helper()
 	raw := strings.Repeat(fill, 32)
@@ -209,8 +185,6 @@ func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidation
 	}
 }
 
-// requestAsset enrols the deposit wallet for one asset; it is the asset the
-// lane's session will sweep.
 func (c *consolidationCore) requestAsset(t *testing.T, assetID uuid.UUID) {
 	t.Helper()
 	testutil.MustExec(t, c.db, `
@@ -238,9 +212,7 @@ func (c *consolidationCore) text(t *testing.T, query string, args ...any) string
 	return value
 }
 
-// creditDeposit writes one confirmed inbound transfer of amount (display
-// units) to the deposit wallet in the current head block, which is what the
-// confirmed-effects sum the lane plans against is made of.
+// creditDeposit writes one confirmed inbound transfer (display units) in the current head block.
 func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amount string) {
 	t.Helper()
 	key := uuid.New().String()[:8]
@@ -253,10 +225,6 @@ func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amoun
 		t.Fatalf("read the head block: hash=%q err=%v", block.Hash, err)
 	}
 	txID, eventID := uuid.New(), uuid.New()
-	// Each family spells a hash its own way now (pkg/chainhash). Tron has been
-	// converted to its native bare lowercase hex; the others still store the
-	// old 0x-prefixed form and move as they are converted, so this asks
-	// chainhash for the families it knows and leaves the rest alone.
 	txHash := "0x" + strings.Repeat(key, c.seed.txHashWidth)
 	if protocol := chainhash.Protocol(c.seed.keyPrefix); protocol == chainhash.Tron {
 		normalized, err := chainhash.Transaction(protocol, strings.Repeat(key, c.seed.txHashWidth))
@@ -293,11 +261,7 @@ func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amoun
 		c.depositRowID, c.seed.depositAddress, amount, amount)
 }
 
-// observeOutcome writes what canonical ingestion would after the broadcast
-// transaction lands: the confirmed transaction, its fee event and effect, and
-// the network-fee debit posting on the native asset account. On every
-// family the fee is burned whether or not the transfer succeeded, so the fee
-// rows are written either way; the success flag is the transaction's own.
+// observeOutcome writes what ingestion would, fee rows included even for a failed transfer.
 func (c *consolidationCore) observeOutcome(
 	t *testing.T, txHash string, feeAtomic int64, succeeded bool,
 ) {
@@ -305,8 +269,7 @@ func (c *consolidationCore) observeOutcome(
 	c.writeOutcome(t, txHash, feeAtomic, succeeded)
 }
 
-// writeOutcome is observeOutcome's body; it returns the rows it wrote for the
-// one lane (XRPL) that records a transfer effect alongside the fee.
+// writeOutcome returns the rows it wrote, for XRPL, which also records a transfer effect.
 func (c *consolidationCore) writeOutcome(
 	t *testing.T, txHash string, feeAtomic int64, succeeded bool,
 ) (blockID uuid.UUID, txID uuid.UUID, blockHash string) {
@@ -350,9 +313,7 @@ func (c *consolidationCore) writeOutcome(
 			'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, c.blockchainID, txHash, blockID, blockHash, succeeded,
 		payer, feeDisplay, feeDisplay, c.policyID, version, required, required)
-	// A fee of zero -- ordinary on Tron, where staked or free bandwidth pays
-	// -- leaves the transaction's fee KNOWN at zero and writes no fee event,
-	// effect or posting, exactly as the decoder and ingestion do.
+	// A zero fee (ordinary on Tron) is known, not missing: no fee event, effect or posting, as ingestion does.
 	if feeAtomic == 0 {
 		return blockID, txID, blockHash
 	}
@@ -384,23 +345,16 @@ func (c *consolidationCore) writeOutcome(
 	return blockID, txID, blockHash
 }
 
-// ── the lane, as the shared tests see it ─────────────────────────────────
-
-// consolidationLane is what a chain fixture must be able to do for the shared
-// properties below to be stated once.
 type consolidationLane interface {
 	core() *consolidationCore
 	sweepToBroadcast(t *testing.T) string
 	observeOutcome(t *testing.T, txHash string, feeAtomic int64, succeeded bool)
-	// settle runs the lane's settlement once. Lanes whose worker reports a
-	// result return it; XRPL settles through its worker and returns nil.
+	// settle returns nil for XRPL, which settles through its worker.
 	settle(t *testing.T) *SweepSettlementResult
-	// secondDeposit credits the deposit account again and moves whatever
-	// chain-specific state (head block, node reading) the next round needs.
+	// secondDeposit credits again and moves the chain-specific state (head, node reading) the next round needs.
 	secondDeposit(t *testing.T)
 	queueSessions(ctx context.Context) error
-	// secondRound plans and, where the lane can, sweeps the second round; it
-	// carries the chain-specific assertions of the repeatability property.
+	// secondRound carries the chain-specific assertions of the repeatability property.
 	secondRound(t *testing.T, firstSession uuid.UUID)
 }
 
@@ -408,12 +362,9 @@ type consolidationLaneCase struct {
 	name string
 	open func(t *testing.T) consolidationLane
 	fee  int64 // the fee the fake chain burns, in atomic units
-	// attentionReason is the reason code a failed leg must be parked with; empty
-	// means only that a reason is recorded.
+	// Empty attentionReason means only that some reason is recorded.
 	attentionReason string
-	// sidecar is the family's signed-intent sidecar table and the immutability
-	// refusal it raises; orphanSidecar inserts a sidecar for a signed intent that
-	// does not exist and returns the refusal.
+	// orphanSidecar inserts a sidecar for a nonexistent signed intent and returns the refusal.
 	sidecar          string
 	sidecarImmutable string
 	orphanSidecar    func(t *testing.T, c *consolidationCore) error
@@ -515,15 +466,7 @@ func refusedWith(err error, sqlState, message string) bool {
 		strings.Contains(err.Error(), message)
 }
 
-// ── the shared properties ────────────────────────────────────────────────
-
-// TestAFailedConsolidationSettlesFeeOnly: every family burns the fee whether or
-// not the transfer succeeds. The leg must settle for the FEE and nothing else:
-// a lane that left a failed execution in `broadcast` would keep its hold
-// forever, one that credited the treasury would invent money that never moved,
-// and one that marked the leg settled would unlock a dependent leg. The hold is
-// consumed against the exact posting the fee was charged on, joined rather
-// than counted apart.
+// A failed transfer still burns its fee: the leg settles for the fee alone, consuming the hold against that posting.
 func TestAFailedConsolidationSettlesFeeOnly(t *testing.T) {
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
@@ -583,10 +526,6 @@ func TestAFailedConsolidationSettlesFeeOnly(t *testing.T) {
 	}
 }
 
-// TestASuccessfulConsolidationSettles is the other half, and it is what stops
-// the fix behind the test above from being "refuse everything": reading the
-// verdict backwards, or refusing every confirmed leg, would pass the failure
-// test and silently break every real sweep.
 func TestASuccessfulConsolidationSettles(t *testing.T) {
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
@@ -617,14 +556,7 @@ func TestASuccessfulConsolidationSettles(t *testing.T) {
 	}
 }
 
-// TestTheSameDepositAddressIsConsolidatedTwice is the repeatability property.
-//
-// sweepSessionCandidates requires `completed_at IS NULL`, and the only writer
-// of that column is CompleteFinishedSessions — which every lane must call
-// itself. A lane that never did would enrol the wallets existing at its first
-// tick and be blind to every later deposit forever, while looking correct: the
-// shared selector carries the right predicate and has no writer. That is how
-// the Tron lane shipped.
+// Only CompleteFinishedSessions writes completed_at, so a lane that never calls it enrols each wallet once.
 func TestTheSameDepositAddressIsConsolidatedTwice(t *testing.T) {
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
@@ -644,9 +576,7 @@ func TestTheSameDepositAddressIsConsolidatedTwice(t *testing.T) {
 			`, c.blockchainID, first); got != 1 {
 				t.Fatal("the finished session never closed its enrolment window")
 			}
-			// Scoped to the asset under test: a cluster may carry two
-			// consolidatable assets, and an unscoped count would pass on the
-			// OTHER asset's still-open session and prove nothing about repetition.
+			// Scoped to the asset: an unscoped count would pass on another asset's open session.
 			if got := c.scalar(t, `
 				SELECT count(*) FROM evm_sweep_sessions
 				 WHERE blockchain_id = ? AND chain_asset_id = ? AND id <> ?
@@ -659,13 +589,7 @@ func TestTheSameDepositAddressIsConsolidatedTwice(t *testing.T) {
 	}
 }
 
-// TestASweepSidecarIsImmutableAndBoundToItsIntent pins the per-family
-// sidecar guards of migration 8: <family>_sweep_transaction_intents_immutable
-// and <family>_sweep_transaction_intents_validate. The sidecar is the replay
-// evidence (blockhash, sequence, expiration) a restarted worker re-signs
-// against; one that could be edited, or that could describe an intent that
-// does not exist, would let a second independently includable transaction be
-// signed.
+// The sidecar is replay evidence; an editable or orphaned one would let a second includable transaction be signed.
 func TestASweepSidecarIsImmutableAndBoundToItsIntent(t *testing.T) {
 	for _, lane := range consolidationLanes() {
 		t.Run(lane.name, func(t *testing.T) {
@@ -695,32 +619,17 @@ func TestASweepSidecarIsImmutableAndBoundToItsIntent(t *testing.T) {
 	}
 }
 
-// ── the replay property ──────────────────────────────────────────────────
-
-// replayLane is a lane whose signing can be interrupted between the signature
-// and the send, and asked for the same evidence again.
 type replayLane interface {
 	core() *consolidationCore
-	// signOnce drives the lane to a signed, unsent attempt and returns the lease
-	// a restarted worker would still hold.
+	// signOnce returns a signed, unsent attempt and the lease a restarted worker still holds.
 	signOnce(t *testing.T) (PreparationLease, *PreparedSweepAttempt)
-	// replay is the same call the restarted replica makes; a lane may first
-	// take away everything a re-sign would need (keys, node) so that recovery
-	// is provably a read of committed evidence.
+	// replay may first remove keys and node, so recovery is provably a read of committed evidence.
 	replay(t *testing.T, lease PreparationLease) *PreparedSweepAttempt
 	sidecar() string
 	afterReplay(t *testing.T, first, replayed *PreparedSweepAttempt)
 }
 
-// TestACrashBetweenSigningAndSubmittingReplaysTheSameEvidence proves the
-// replay path. A worker that signed and then died leaves committed evidence
-// and a lease that runs out. The retry must hand back the SAME bytes — never a
-// second signature, which on these chains is an independently includable
-// transaction: a fresh blockhash or sequence is a fresh transaction and the
-// network would accept both. Nothing here is injected; the schema will not let
-// the lease be shortened, reclaimed or re-fenced once evidence exists
-// (protect_evm_sweep_leg_execution), which is precisely the guard that stops a
-// second worker signing a SECOND transaction, so recovery is the same call.
+// A second signature is a second includable transaction, so the retry must return the same bytes.
 func TestACrashBetweenSigningAndSubmittingReplaysTheSameEvidence(t *testing.T) {
 	for _, lane := range []struct {
 		name string
@@ -744,7 +653,6 @@ func TestACrashBetweenSigningAndSubmittingReplaysTheSameEvidence(t *testing.T) {
 			if replayed.SignedTransactionSHA256 != first.SignedTransactionSHA256 {
 				t.Fatal("the replay produced a different digest")
 			}
-			// Exactly one signed intent and one sidecar, ever.
 			for _, table := range []string{"evm_sweep_signed_transaction_intents", fixture.sidecar()} {
 				if got := c.scalar(t, "SELECT count(*) FROM "+table+" WHERE blockchain_id = ?",
 					c.blockchainID); got != 1 {

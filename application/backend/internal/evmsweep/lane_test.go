@@ -17,10 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// stubSweepPlanningNode satisfies every read-only planning and observation
-// boundary. It answers only the chain id, because the tests that use it are
-// about wiring and SQL shape; a node call reaching further should be a loud
-// failure rather than a plausible-looking zero.
+// stubSweepPlanningNode answers only the chain id; any other call fails loudly instead of returning zero.
 type stubSweepPlanningNode struct{ chainID int64 }
 
 var errStubSweepPlanningNode = errors.New("stub sweep planning node was called")
@@ -73,9 +70,6 @@ func (node *stubSweepPlanningNode) SuggestGasTipCap(context.Context) (*big.Int, 
 	return nil, errStubSweepPlanningNode
 }
 
-// refusingSourceSignerResolver stands in for custody in a wiring test. It
-// refuses every request, so a test that accidentally reached signing fails loudly
-// instead of signing with a key the fixture invented.
 type refusingSourceSignerResolver struct{}
 
 func (*refusingSourceSignerResolver) ResolveSourceSigner(
@@ -130,20 +124,11 @@ func testSweepPlanningViews(
 	}
 }
 
-// TestSweepWorkerRefusesPlanningViewsForAnotherNetwork is the guard that keeps a
-// worker from observing one chain and pricing on another. A fee quoted at the
-// wrong chain's gas prices is not a visible failure — it produces a plan that
-// signs and broadcasts.
-//
-// Each view is corrupted ON ITS OWN. Swapping all four at once passes against a
-// check that only looks at one of them, which is exactly how a fixture makes the
-// right and the wrong answer coincide.
+// Each view is corrupted on its own: swapping all four at once passes a check that looks at only one.
 func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
 	blockchainID := uuid.New()
 	const provider = "worker-test"
-	// Same blockchain, different EIP-155 chain. A foreign blockchain id would be
-	// caught by the identity comparison alone and would prove nothing about the
-	// chain-id one.
+	// Same blockchain, different chain id: a foreign blockchain id would trip the identity check alone.
 	foreign := testSweepPlanningViews(t, blockchainID, 2, provider)
 
 	for name, corrupt := range map[string]func(SweepPlanningViews) SweepPlanningViews{
@@ -175,8 +160,7 @@ func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
 		})
 	}
 
-	// The untouched set must still be accepted, or every arm above passes for
-	// the wrong reason.
+	// The untouched set must be accepted, or every arm above passes for the wrong reason.
 	if _, err := NewSweepWorkerNetwork(
 		blockchainID, 1, provider,
 		&fakeSweepWorkerNode{chainID: big.NewInt(1)},
@@ -186,14 +170,7 @@ func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
 	}
 }
 
-// TestSweepLaneSelectorsParseAgainstTheLiveSchema runs the two raw selectors of
-// the EVM lane's front half against the real schema.
-//
-// A misspelled column in either is not a compile error; it surfaces as 42703 the
-// first time a real deposit exists. Worse, a selector that runs but matches
-// nothing is indistinguishable from a lane with nothing to sweep, which is this
-// codebase's most repeated defect — so both are exercised for "runs and returns
-// nothing" against an empty schema rather than merely "does not error".
+// A misspelled column is not a compile error: run both selectors against the empty live schema.
 func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networks := []uuid.UUID{uuid.New()}
@@ -217,10 +194,7 @@ func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 		t.Fatalf("an empty schema produced item %s", item.ItemID)
 	}
 
-	// The third statement of the same tick. Its semantics are proved against
-	// real sessions in internal/repositories; here it only has to be SQL the
-	// live schema accepts, because a misspelled column would stop the lane
-	// opening any session at all.
+	// CompleteFinishedSessions' semantics are tested in internal/repositories; here it only has to parse.
 	store := &Store{db: db}
 	completed, err := store.CompleteFinishedSessions(t.Context(), networks)
 	if err != nil {
@@ -231,14 +205,7 @@ func TestSweepLaneSelectorsParseAgainstTheLiveSchema(t *testing.T) {
 	}
 }
 
-// TestSweepTaskConfigProjectsWorkerBoundsThatConstruct proves a worker built
-// from the shipped defaults actually constructs and emits exactly the loops
-// ValidateTasks expects.
-//
-// The four durations are related by three inequalities NewSweepWorker enforces
-// silently — it returns one opaque ErrInvalidSweepWorker naming none of them —
-// so a projection that violated any of them would refuse every start of the lane
-// with an error that points nowhere.
+// NewSweepWorker refuses bad duration bounds with one opaque error, so the shipped defaults must construct.
 func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	policies, err := NewPolicySet(nil)
@@ -274,9 +241,7 @@ func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
 	}
 
 	emitted := worker.Tasks(config)
-	// Pinned literally, in order. Task names are the scheduler's identity and
-	// appear in task_health rows and readiness; renaming one silently retires a
-	// loop, and TaskNames is derived from Tasks so it cannot catch that itself.
+	// Pinned literally: renaming a task silently retires a loop, and TaskNames derives from Tasks.
 	names := []string{
 		"canonical-evm-sweep-session", "canonical-evm-sweep-planning",
 		"canonical-evm-sweep-reserve", "canonical-evm-sweep-broadcast",
@@ -303,14 +268,7 @@ func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
 	}
 }
 
-// sharedUnitPlanningStore hands the back-half unit tests the planning store
-// NewSweepWorker now requires.
-//
-// The requirement is not ceremony: a worker without one can only claim work that
-// nothing creates. These tests drive the back half against a fake execution
-// store and never reach a planning query, so the handle is deliberately not
-// connected — a query that did reach it panics loudly instead of quietly reading
-// an empty schema and passing.
+// sharedUnitPlanningStore is deliberately unconnected: a planning query from these tests panics.
 func sharedUnitPlanningStore(t *testing.T) *Store {
 	t.Helper()
 	return &Store{db: &gorm.DB{}}

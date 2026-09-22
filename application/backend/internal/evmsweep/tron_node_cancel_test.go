@@ -14,9 +14,7 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// hangingTronNode answers TriggerContract only once the RPC's own context ends,
-// and reports that it did. A node that never answers is what a sweep deadline
-// exists for.
+// hangingTronNode answers TriggerContract only once the RPC's context ends, and records that it did.
 type hangingTronNode struct {
 	api_tronpb.UnimplementedWalletServer
 	released chan error
@@ -30,11 +28,7 @@ func (n *hangingTronNode) TriggerConstantContract(
 	return nil, ctx.Err()
 }
 
-// TestTronSweepNodeCancellationReachesTheNode: a cancelled sweep context must
-// abort the RPC itself, not only the wait for it. The former wrapper returned
-// to the caller on ctx.Done() but left the call running under the client's own
-// 30 s timeout in a goroutine nothing could reach, so the node kept serving a
-// request whose result had already been discarded.
+// A cancelled sweep context must abort the RPC itself, not only the wait for it.
 func TestTronSweepNodeCancellationReachesTheNode(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

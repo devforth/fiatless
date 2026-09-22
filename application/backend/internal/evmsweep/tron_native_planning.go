@@ -14,15 +14,10 @@ import (
 )
 
 var (
-	// ErrTronPlanningNode reports the node is not the network this deployment
-	// expects, or answered something a fee ceiling cannot be built from.
 	ErrTronPlanningNode = errors.New("Tron sweep planning node identity is invalid")
-	// ErrNoTronPlanItem reports there is no eligible Tron item to plan.
-	ErrNoTronPlanItem = errors.New("no eligible Tron native sweep item")
+	ErrNoTronPlanItem   = errors.New("no eligible Tron native sweep item")
 )
 
-// TronPlanningNetwork binds one admitted network to the node and deployment
-// policy a Tron plan is quoted against.
 type TronPlanningNetwork struct {
 	blockchainID uuid.UUID
 	reference    string
@@ -48,8 +43,6 @@ func NewTronPlanningNetwork(
 			"%q is not a Tron runtime reference", reference,
 		)
 	}
-	// The schema requires the sha256 form; an unset digest fails the fee-shape
-	// CHECK after a node round trip.
 	if !matchesPOSIX(`^sha256:[0-9a-f]{64}$`, policyDigest) {
 		return TronPlanningNetwork{}, fmt.Errorf(
 			"Tron sweep planning requires a sha256 fee policy digest, got %q", policyDigest,
@@ -61,10 +54,6 @@ func NewTronPlanningNetwork(
 	}, nil
 }
 
-// PlanTronNativeLeg fixes an immutable TRX sweep plan for one observed item.
-// The durable body is planReferenceNativeLeg, shared with Solana and XRPL; the
-// conservation arithmetic (ceiling = retain + maximum_fee + amount, which the
-// schema CHECKs) is calculateNativePlan, and only the fee quote differs.
 func (s *Store) PlanTronNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -99,15 +88,13 @@ func (s *Store) PlanTronNativeLeg(
 		})
 }
 
-// quoteTronNativeFee prices one TRX transfer at the node's current prices.
 func quoteTronNativeFee(
 	ctx context.Context,
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
 	quoteStartedAt time.Time,
 ) (*referenceNativeFeeEvidence, error) {
-	// Identity first: a node on the wrong network returns well-formed prices for
-	// a chain this plan never reaches.
+	// Identity first: a node on the wrong network returns well-formed prices for another chain.
 	observedReference, err := network.node.NetworkReference(ctx)
 	if err != nil {
 		return nil, err
@@ -116,7 +103,7 @@ func quoteTronNativeFee(
 		return nil, ErrTronPlanningNode
 	}
 
-	// Stamped before the round trip, so its duration counts against the window.
+	// Stamped before the round trip, so its duration counts against the freshness window.
 	if quoteStartedAt.IsZero() {
 		return nil, errors.New("Tron fee quote requires a database timestamp")
 	}
@@ -128,8 +115,7 @@ func quoteTronNativeFee(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrTronPlanningNode, err)
 	}
-	// Anchored to the observation's canonical block, where the confirmed balance
-	// was projected, not to the node's head.
+	// Anchored to the observation's canonical block, where the balance was projected, not the head.
 	if claim.Observation.BlockHash == "" {
 		return nil, fmt.Errorf("%w: observation carries no canonical block hash", ErrTronPlanningNode)
 	}
@@ -141,8 +127,6 @@ func quoteTronNativeFee(
 	}, nil
 }
 
-// buildTronNativePlan renders the plan row in the shape the tron_resource CHECK
-// arm accepts; every EVM fee field is explicitly zero.
 func buildTronNativePlan(
 	claim nativePlanClaim,
 	network TronPlanningNetwork,
@@ -160,8 +144,6 @@ func buildTronNativePlan(
 		return plan, nil
 	}
 	plan.FeeMode = models.EVMSweepFeeModeTronResource
-	// 'normal' because the CHECK requires one of three speeds and governance
-	// pricing offers no choice; if Tron gains one, this field has to grow.
 	plan.FeePolicy = tronSweepFeePolicy
 	plan.FeeProvider = network.provider
 	plan.FeePolicyDigest = network.policyDigest
@@ -170,13 +152,10 @@ func buildTronNativePlan(
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
 	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
-	// gas_limit stays 0: the tron_resource fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan, nil
 }
 
-// validTronNativePlan cross-checks a persisted plan against the claim it was
-// built from, so a replay cannot accept a plan built for different evidence.
 func validTronNativePlan(
 	plan models.EVMSweepNativePlan,
 	claim nativePlanClaim,
@@ -186,15 +165,12 @@ func validTronNativePlan(
 		return false
 	}
 	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-		// A non-transfer plan quoted no fee, so every fee field must be inert.
 		return plan.FeeMode == models.EVMSweepFeeModeNone &&
 			plan.MaximumFeeAtomic.Cmp(exactAtomic(big.NewInt(0))) == 0 &&
 			plan.AmountAtomic.Cmp(exactAtomic(big.NewInt(0))) == 0
 	}
-	// Recomputed rather than trusted, so a wrong amount is refused on replay.
 	if plan.FeeMode != models.EVMSweepFeeModeTronResource ||
 		plan.FeeProvider != network.provider ||
-		// The schema admits all three speeds; only 'normal' is this chain's.
 		plan.FeePolicy != tronSweepFeePolicy ||
 		plan.FeePolicyDigest != network.policyDigest ||
 		plan.FeeQuoteStartedAt == nil ||

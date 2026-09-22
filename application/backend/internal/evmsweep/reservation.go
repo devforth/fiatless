@@ -30,16 +30,13 @@ var (
 	ErrReservationConflict = errors.New(
 		"EVM sweep fee reservation conflicts with persisted evidence",
 	)
-	// ErrInvalidReservationNetwork reports a native-plan reservation asked to
-	// run against a network that fails its chain's admission check.
 	ErrInvalidReservationNetwork = errors.New(
 		"EVM sweep native reservation network is invalid",
 	)
 	ErrAddressLaneBusy = errors.New("EVM address lane is already active")
 )
 
-// ReservePlanRequest is the idempotent command identity for one exact,
-// already-observed plan. ReservedBy is audit evidence, not a lease owner.
+// Idempotent command identity; ReservedBy is audit evidence, not a lease owner.
 type ReservePlanRequest struct {
 	ItemID           uuid.UUID
 	ObservationID    uuid.UUID
@@ -54,8 +51,6 @@ func (status EVMSweepFeeReservationStatus) valid() bool {
 		status == EVMSweepFeeReservationStatusReleased
 }
 
-// EVMSweepFeeReservation is an inert native-fee hold. It grants no nonce,
-// key, signing, task, or send authority.
 type EVMSweepFeeReservation struct {
 	ID                    uuid.UUID                    `gorm:"column:id"`
 	EVMSweepItemID        uuid.UUID                    `gorm:"column:evm_sweep_item_id"`
@@ -113,9 +108,7 @@ type reservationAccountRow struct {
 	Decimals int       `gorm:"column:decimals"`
 }
 
-// ReserveLatestNativePlan replays all read-only planning admission before it
-// creates one exact native-fee hold. An exact durable replay does not require
-// the RPC to remain available.
+// An exact durable replay succeeds without the node being reachable.
 func (s *Store) ReserveLatestNativePlan(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -136,8 +129,7 @@ func (s *Store) ReserveLatestNativePlan(
 	)
 }
 
-// ReserveLatestERC20Plan reserves only the aggregate persisted native fee.
-// A gas-top-up contributes its treasury address to the shared address lanes.
+// A gas top-up adds the treasury address to the locked lanes.
 func (s *Store) ReserveLatestERC20Plan(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -158,37 +150,21 @@ func (s *Store) ReserveLatestERC20Plan(
 	)
 }
 
-// nativePlanClaimant is satisfied by every claim a native-plan reservation
-// prepares under lock. xrplPlanClaim widens nativePlanClaim with
-// account-reserve evidence and projects back to it, since Go will not convert
-// a wider struct to an embedded field's type on its own.
 type nativePlanClaimant interface {
 	baseNativePlanClaim() nativePlanClaim
 }
 
 func (c nativePlanClaim) baseNativePlanClaim() nativePlanClaim { return c }
 
-// nativePlanPreparer prepares a fresh, lock-scoped claim for one native-plan
-// reservation attempt. s.prepareNativePlan and s.prepareXRPLNativePlan both
-// already satisfy it.
 type nativePlanPreparer[C nativePlanClaimant] func(
 	tx *gorm.DB, itemID, observationID uuid.UUID, update bool,
 ) (C, *models.EVMSweepNativePlan, error)
 
-// reserveLatestNativePlan is the durable body the Tron, Solana and XRPL native
-// reservations share: replay loader, session lock, address-lane mutex, account
-// lock, freshness revalidation and insert. A chain contributes four closures:
-// network admission, plan quoting, lock-scoped claim preparation, and
-// validation of the persisted plan against that claim; only C, the claim
-// shape, varies. The EVM path (ReserveLatestNativePlan) is not folded in.
 func reserveLatestNativePlan[C nativePlanClaimant](
 	s *Store,
 	ctx context.Context,
 	request ReservePlanRequest,
 	blockchainID uuid.UUID,
-	// chainID is the EIP-155 chain id the reservation rows are keyed by; it is
-	// zero on every chain that has none, and those rows store zero too, so the
-	// lookups below are exact and not "chain id ignored".
 	chainID int64,
 	profile ProtocolProfile,
 	validNetwork func() bool,
@@ -215,8 +191,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 
 	plan, _, err := buildPlan(ctx, request.ItemID, request.ObservationID)
 	if err != nil {
-		// The plan may have committed before the error; report a reservation
-		// that already succeeded rather than stranding the hold.
+		// The plan may have committed before the error: report a reservation that already exists.
 		if reservation, found, replayErr := s.findNativeReservation(
 			ctx, request, blockchainID, chainID,
 		); replayErr != nil || found {
@@ -273,9 +248,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if err != nil {
 			return err
 		}
-		// The address-lane mutex. acquire_evm_address_lane_lock is family-aware;
-		// its advisory-lock key must never change in a migration that adds a
-		// family, because a changed key splits the mutex across a rolling deploy.
+		// Never change acquire_evm_address_lane_lock's key: a changed key splits the mutex across a rolling deploy.
 		if err := lockAndRequireFreeEVMLanes(tx, plan.BlockchainID, addresses); err != nil {
 			return err
 		}
@@ -307,8 +280,7 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if !exists || persistedReservation.Amount.Cmp(amount) != 0 {
 			return ErrReservationConflict
 		}
-		// Revalidated again after the write: the quote predates every lock, so
-		// its age is only authoritative at commit.
+		// Again after the write: the quote predates every lock, so only its age at commit counts.
 		if err := revalidateNativeReservationFreshness(tx, &base, *persisted); err != nil {
 			return err
 		}
@@ -318,16 +290,12 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 	return reserved, replayed, normalizeReservationError(err)
 }
 
-// reserveLatestERC20Plan is the token twin of reserveLatestNativePlan, shared
-// by the TRC-20 and SPL reservations. The lane mutex covers every leg's source
-// (the treasury too on a two-leg TRC-20 plan). The hold is always in the native
-// asset, because fees and rent are paid in it whichever token is swept.
+// Locks every leg's source (the treasury too on a two-leg plan); the hold is always in the native asset.
 func reserveLatestERC20Plan(
 	s *Store,
 	ctx context.Context,
 	request ReservePlanRequest,
 	blockchainID uuid.UUID,
-	// chainID keys the reservation rows; zero on the chains that have none.
 	chainID int64,
 	profile ProtocolProfile,
 	validNetwork func() bool,
@@ -402,7 +370,6 @@ func reserveLatestERC20Plan(
 			return ErrReservationConflict
 		}
 
-		// Every leg's source address takes a lane.
 		from := make([]string, 0, len(persisted.legs))
 		for _, leg := range persisted.legs {
 			from = append(from, leg.FromAddress)
@@ -509,9 +476,6 @@ func validERC20ReservationNetwork(network ERC20PlanningNetwork) bool {
 		validObservationProvider(network.provider) && err == nil && network.policyDigest == digest
 }
 
-// findNativeReservation takes the network identity as two values so the
-// account-model paths can share it. replayFence is the EIP-155 chain id, or 0
-// off EIP-155; sameReplayFence treats 0 and SQL NULL as the same absence.
 func (s *Store) findNativeReservation(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -533,8 +497,6 @@ func (s *Store) findNativeReservation(
 	return reservation, found, err
 }
 
-// findERC20Reservation is findNativeReservation for token plans, with the same
-// replayFence convention.
 func (s *Store) findERC20Reservation(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -588,8 +550,7 @@ type nativeReservationPlanRow struct {
 	ObservationID      uuid.UUID `gorm:"column:observation_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
-	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
-	// NULL into a bare int64.
+	// A pointer: NULL off EIP-155, and database/sql refuses NULL into a bare int64.
 	EIP155ChainID       *int64             `gorm:"column:eip155_chain_id"`
 	PlanGeneration      int64              `gorm:"column:plan_generation"`
 	MaximumFeeAtomic    ledger.ExactAmount `gorm:"column:maximum_fee_atomic"`
@@ -671,8 +632,7 @@ type erc20ReservationPlanRow struct {
 	ObservationID      uuid.UUID `gorm:"column:observation_id"`
 	BlockchainID       uuid.UUID `gorm:"column:blockchain_id"`
 	NativeChainAssetID uuid.UUID `gorm:"column:native_chain_asset_id"`
-	// Nullable off EIP-155; scanned as a pointer because database/sql refuses
-	// NULL into a bare int64.
+	// A pointer: NULL off EIP-155, and database/sql refuses NULL into a bare int64.
 	EIP155ChainID       *int64             `gorm:"column:eip155_chain_id"`
 	PlanGeneration      int64              `gorm:"column:plan_generation"`
 	MaximumFeeAtomic    ledger.ExactAmount `gorm:"column:maximum_fee_atomic"`
@@ -774,14 +734,8 @@ func validFeeReservation(
 		!reservation.TerminalAt.Before(reservation.CreatedAt)
 }
 
-// lockReservationSessionForItem pins the session an item belongs to for the
-// duration of a reservation or broadcast. It is FOR UPDATE, and narrowing it to
-// FOR SHARE deadlocks: prepareNativePlan later takes FOR UPDATE on this same
-// row, and under FOR SHARE that is a lock upgrade two concurrent reservations
-// perform into each other (40P01). The cost is that a reservation for another
-// item waits out the broadcast path's node round trip, which BroadcastTimeout
-// bounds. The LOCK TABLE ... IN ROW SHARE MODE is only a deadlock-ordering
-// device; this row lock is what serializes.
+// FOR UPDATE, never FOR SHARE: prepareNativePlan later locks this row FOR UPDATE,
+// and two concurrent upgrades from a shared lock deadlock (40P01).
 func lockReservationSessionForItem(
 	tx *gorm.DB,
 	itemID uuid.UUID,
@@ -863,10 +817,7 @@ func lockReservationSessionTable(tx *gorm.DB) error {
 	return nil
 }
 
-// reservationAddresses validates and de-duplicates the addresses whose lanes a
-// reservation locks, in the chain's canonical stored form, which is what
-// acquire_evm_address_lane_lock requires; folding a base58check address here
-// produced a string the lock function refuses.
+// Canonical stored form, as acquire_evm_address_lane_lock requires; never fold a base58 address.
 func reservationAddresses(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,

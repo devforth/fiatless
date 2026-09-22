@@ -60,10 +60,7 @@ func mustPlanBigInt(t *testing.T, raw string) *big.Int {
 
 var maxEVMUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
 
-// sameNativePlanEvidence compares 27 of the 29 columns; FeeQuoteStartedAt and
-// PlannedAt are database-stamped and compared by samePlanningEvidenceTimes on
-// the replay path. A new column must be added to the predicate or excluded on
-// purpose here, or a replay silently ignores it.
+// A new column must join sameNativePlanEvidence or be excluded here, as the two DB-stamped times are.
 func TestSameNativePlanEvidenceCoversEveryColumn(t *testing.T) {
 	if fields := reflect.TypeOf(models.EVMSweepNativePlan{}).NumField(); fields != 29 {
 		t.Fatalf("EVMSweepNativePlan has %d fields; sameNativePlanEvidence covers 27 + 2 excluded", fields)

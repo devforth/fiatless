@@ -8,11 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// ReserveLatestTronNativePlan fixes one TRX sweep plan and takes its fee hold
-// through reserveLatestNativePlan, shared with Solana and XRPL. The plan is
-// built by PlanTronNativeLeg (bytes against governance prices) and validated by
-// validTronNativePlan, because validNativePlan knows only the EVM fee modes;
-// the replay fence is absent, which sameReplayFence pairs with a stored NULL.
 func (s *Store) ReserveLatestTronNativePlan(
 	ctx context.Context,
 	request ReservePlanRequest,
@@ -33,12 +28,7 @@ func (s *Store) ReserveLatestTronNativePlan(
 	)
 }
 
-// ReserveLatestTronTRC20Plan fixes one TRC-20 sweep plan and takes the single
-// aggregate fee hold that covers both legs: the top-up exists only so the
-// transfer can happen, and holding for one without the other would take a
-// balance for a sweep never performed. Both legs' from-addresses go into the
-// lane mutex, so two concurrent TRC-20 sweeps cannot plan top-ups against the
-// same treasury balance.
+// One hold covers both legs; both from-addresses are locked so two top-ups cannot share a treasury balance.
 func (s *Store) ReserveLatestTronTRC20Plan(
 	ctx context.Context,
 	request ReservePlanRequest,

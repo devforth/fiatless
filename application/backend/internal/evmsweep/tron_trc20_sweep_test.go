@@ -18,32 +18,18 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// This file drives a real two-leg TRC-20 sweep, end to end and against
-// Postgres: the treasury tops up a deposit wallet that holds tokens but no TRX,
-// the top-up confirms and settles, and the deposit wallet then pays the token
-// transfer with the TRX it was given. Until 2026-09-14 no test in the suite
-// ran the Tron lane past a single native leg, which is how the token leg could
-// be signed against evidence taken before the top-up and refused at broadcast
-// on the first real TRC-20 sweep on Nile.
+// A real two-leg TRC-20 sweep: the treasury tops up a token-only deposit wallet, which then pays the token transfer.
 
 const trc20SweepFixtureContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
-// The stub chain's prices are 1000 SUN per byte, 420 SUN per energy unit, one
-// energy unit per transfer and no activation fee, so:
-//
-//	token leg ceiling  = 400 bytes * 1000 + 1 * 420 = 400,420 SUN
-//	gas top-up ceiling = 320 bytes * 1000           = 320,000 SUN
-//
-// The deposit wallet starts with no TRX, so the top-up delivers the whole token
-// ceiling and the one hold is the sum of both ceilings.
+// Stub prices 1000 SUN/byte and 420 SUN/energy, 1 energy per transfer: token 400*1000+420, top-up 320*1000.
+// The deposit starts with no TRX, so the top-up delivers the whole token ceiling; the hold is both ceilings.
 const (
 	trc20FixtureTokenCeilingSun = 400_420
 	trc20FixtureTopUpCeilingSun = 320_000
 )
 
-// tronLedgerNode answers per address, so the deposit wallet can start empty of
-// TRX and be topped up between the two legs. The worker's networks hold the
-// pointer, and the test moves the balances after they are built.
+// tronLedgerNode answers per address; tests move balances through the pointer the worker already holds.
 type tronLedgerNode struct {
 	reference      string
 	trx            map[string]*big.Int
@@ -82,8 +68,7 @@ func (n *tronLedgerNode) ReferenceBlockAtHead(context.Context) (tronoutbound.Ref
 	return n.referenceBlock, nil
 }
 
-// tronSweepKeyring resolves by address the two keys a two-leg sweep needs: the
-// treasury signs the top-up, the deposit wallet signs the token transfer.
+// The treasury signs the top-up; the deposit wallet signs the token transfer.
 type tronSweepKeyring map[string]*tronSweepKey
 
 func (r tronSweepKeyring) ResolveTronSourceSigner(
@@ -167,8 +152,7 @@ func newTronTRC20SweepFixture(t *testing.T) *tronTRC20SweepFixture {
 		t.Fatal(err)
 	}
 	node := &tronLedgerNode{
-		reference: tronSweepFixtureReference,
-		// The treasury is funded; the deposit wallet holds the tokens and no TRX.
+		reference:      tronSweepFixtureReference,
 		trx:            map[string]*big.Int{treasury.Address(): big.NewInt(50_000_000)},
 		token:          map[string]*big.Int{deposit.Address(): big.NewInt(100_000_000)},
 		prices:         TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 420},
@@ -209,16 +193,14 @@ func newTronTRC20SweepFixture(t *testing.T) *tronTRC20SweepFixture {
 	}
 }
 
-// reserve runs the lane up to and including the fee hold: the session, the
-// planning page, the observation of both balances and the two-leg plan.
+// reserve runs the lane through the two-leg plan's fee hold.
 func (f *tronTRC20SweepFixture) reserve(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	if err := f.worker.QueueSessions(ctx); err != nil {
 		t.Fatalf("queue the Tron sweep session: %v", err)
 	}
-	// The cluster opens two sessions, native TRX and the token; plan both so
-	// the token item is enrolled whichever the planner claims first.
+	// Two sessions open (TRX and token); plan both so the token item is enrolled whichever is claimed first.
 	for planned := 0; planned < 2; planned++ {
 		lease, err := f.store.ClaimPlanningForNetworks(
 			ctx, "tron-planner", time.Minute, []uuid.UUID{f.blockchainID},
@@ -251,7 +233,6 @@ func (f *tronTRC20SweepFixture) reserve(t *testing.T) {
 	}
 }
 
-// broadcastNext signs and sends the next claimable leg and returns its hash.
 func (f *tronTRC20SweepFixture) broadcastNext(t *testing.T, kind string) string {
 	t.Helper()
 	if err := f.worker.ProcessNext(context.Background()); err != nil {
@@ -267,11 +248,7 @@ func (f *tronTRC20SweepFixture) broadcastNext(t *testing.T, kind string) string 
 	`, f.blockchainID, kind)
 }
 
-// advanceHead writes the next canonical block and moves the checkpoint onto
-// it, the way the scanner does between a broadcast and its confirmation. The
-// reference block the lane observes against follows the checkpoint, so a
-// second observation of the same item lands on a new row rather than replaying
-// the plan's.
+// advanceHead commits the next block, so a later observation lands on a new row instead of replaying the plan's.
 func (f *tronTRC20SweepFixture) advanceHead(t *testing.T) {
 	t.Helper()
 	parent := f.text(t, `SELECT block_hash FROM chain_blocks WHERE id = ?`, f.blockID)
@@ -296,10 +273,7 @@ func (f *tronTRC20SweepFixture) advanceHead(t *testing.T) {
 	f.blockID = blockID
 }
 
-// confirm writes what canonical ingestion would once a broadcast leg lands in
-// the head block: the confirmed transaction from payer, and the fee it burned
-// as an event, an effect on the payer's wallet and a debit on the native
-// asset account.
+// confirm writes what ingestion would for a landed leg: the transaction and the fee it burned.
 func (f *tronTRC20SweepFixture) confirm(
 	t *testing.T, txHash, payer string, payerWallet uuid.UUID, feeSun int64,
 ) {
@@ -365,9 +339,7 @@ func (f *tronTRC20SweepFixture) confirm(
 		feeDisplay, feeDisplay, effectID, f.seed.owner)
 }
 
-// topUpLands is what the chain shows once the gas top-up confirmed: the
-// deposit wallet now holds the TRX the token leg will burn, both in the
-// confirmed ledger and at the node's head.
+// topUpLands credits the top-up to the deposit wallet in both the confirmed ledger and the node's head.
 func (f *tronTRC20SweepFixture) topUpLands(t *testing.T, gasHash string) {
 	t.Helper()
 	f.advanceHead(t)
@@ -388,18 +360,7 @@ func (f *tronTRC20SweepFixture) settle(t *testing.T) SweepSettlementResult {
 	return result
 }
 
-// TestATRC20SweepToppedUpByTheTreasuryTransfersTheToken is the positive
-// property of the two-leg lane: after the top-up settles, the token leg is
-// signed against a balance observed AFTER the top-up, sent, and settled with
-// the plan's one hold consumed.
-//
-// The plan's own observation predates the top-up by construction, and
-// validateDependentTokenLegEvidence refuses to prove a token leg against it;
-// the EVM worker re-observes before signing for exactly this reason. A Tron
-// lane that skipped that step signed the token leg anyway, and the broadcast
-// re-proof refused what signing had accepted: on the first real TRC-20 sweep
-// on Nile the top-up was delivered into the deposit wallet and the token leg
-// parked in reconciliation with nothing sent.
+// The token leg must be re-observed after the top-up: the plan's own observation predates it.
 func TestATRC20SweepToppedUpByTheTreasuryTransfersTheToken(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
@@ -438,12 +399,7 @@ func TestATRC20SweepToppedUpByTheTreasuryTransfersTheToken(t *testing.T) {
 	}
 }
 
-// TestATronTokenLegIsNotSignedWithoutAFreshObservation is the signing
-// boundary's half: a dependent token leg whose only evidence predates the
-// top-up must be refused BEFORE a key is used, not after, by the same
-// freshness proof the broadcast path applies. Signing first and refusing at
-// broadcast leaves signed bytes and a reconciliation case behind for a
-// transaction that was never sendable.
+// Refused before any key is used: signing first leaves signed bytes and a reconciliation case behind.
 func TestATronTokenLegIsNotSignedWithoutAFreshObservation(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
@@ -470,20 +426,7 @@ func TestATronTokenLegIsNotSignedWithoutAFreshObservation(t *testing.T) {
 	}
 }
 
-// TestAPreSendRefusalNamesItsCause: the broadcast path re-proves the plan's
-// evidence before sending, and a refusal there is a durable rejection with
-// nothing sent. That rejection used to surface as the bare sentinel, which
-// hid WHICH proof refused it; the token leg on Nile parked in reconciliation
-// behind "rejected before send" and the cause had to be recovered by reading
-// every pre-send check. The cause is one of this package's sentinels or a
-// database refusal -- no node is called before the send -- so it is safe to
-// name.
-// rejectTokenLegBeforeSend drives a two-leg sweep to a signed token leg and
-// then makes its pre-send proof fail: the wallet's TRX is gone by a newer
-// observation. BroadcastInitial rejects it durably with nothing sent. It
-// returns the signed attempt and the rejection as BroadcastInitial reported
-// it, and leaves the leg in reconciliation_required with the plan's hold
-// still active.
+// rejectTokenLegBeforeSend signs the token leg, then empties the wallet's TRX so BroadcastInitial rejects it unsent.
 func (f *tronTRC20SweepFixture) rejectTokenLegBeforeSend(t *testing.T) (*PreparedSweepAttempt, error) {
 	t.Helper()
 	f.reserve(t)
@@ -505,8 +448,6 @@ func (f *tronTRC20SweepFixture) rejectTokenLegBeforeSend(t *testing.T) (*Prepare
 	if err != nil || prepared == nil {
 		t.Fatalf("sign the token leg: prepared=%v err=%v", prepared, err)
 	}
-	// Between signing and sending the wallet's TRX is gone, and a newer
-	// observation says so: the leg can no longer pay its own fee.
 	f.advanceHead(t)
 	f.node.trx[f.deposit.Address()] = big.NewInt(0)
 	if _, _, err := f.store.ObserveTronTRC20Balances(ctx, f.itemID(t), f.worker.observation); err != nil {

@@ -15,14 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// seedSolanaSweepNetwork provisions one canonical Solana network through the
-// REAL seeder, and returns its blockchain id.
-//
-// It goes through provisioning.Seed rather than inserting a
-// chain_runtime_identities row directly. That row is immutable and is what every
-// family-scoped query keys on, so a test that hand-wrote one could disagree with
-// what a deployment actually provisions and prove nothing about the deployed
-// lane.
+// seedSolanaSweepNetwork uses the real seeder: a hand-written runtime identity could disagree with a deployment.
 func seedSolanaSweepNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -47,9 +40,7 @@ func seedSolanaSweepNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 		RequiredConfirmations: 1,
 		ProvisioningReason:    "solana sweep lane test",
 		VerificationSource:    "test",
-		// Deliberately false. This test is about the address lane mutex, and the
-		// mutex must admit the family before any capability flag is worth
-		// flipping -- that ordering is the whole point.
+		// Deliberately false: the mutex must admit the family before any capability matters.
 		SweepEnabled: false,
 	}}, "solana-sweep-lane-test"); err != nil {
 		t.Fatalf("provision the canonical Solana network: %v", err)
@@ -57,23 +48,12 @@ func seedSolanaSweepNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	return blockchainID
 }
 
-// TestTheAddressLaneMutexAdmitsSolana is rejection reason one, tested at
-// runtime rather than by reading the function's text.
-//
-// acquire_evm_address_lane_lock is the mutex every sweep reservation takes. Its
-// ELSE arm fails closed, so before migration 86 every Solana reservation aborted
-// with 23514 'address lane does not support namespace solana' -- which reads
-// like a validation bug in the caller rather than "this chain was never
-// admitted". No amount of Go could have got past it: this is the database half,
-// and the first attempt at this lane shipped without it.
+// acquire_evm_address_lane_lock fails closed (23514) for any namespace it does not admit.
 func TestTheAddressLaneMutexAdmitsSolana(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedSolanaSweepNetwork(t, db)
 
-	// A real base58 pubkey, mixed case. Accepting it is also the proof that the
-	// family does NOT fold case: the EVM arm requires the canonical lowercase
-	// form, and applying that rule here would refuse every Solana address, since
-	// a base58 pubkey is mixed-case by construction.
+	// Mixed case on purpose: the EVM arm's lowercase rule would refuse every Solana pubkey.
 	if err := takeSolanaLaneLock(db, blockchainID, solanaSchemaTestPubkey); err != nil {
 		t.Fatalf("the address lane refused a canonical Solana pubkey: %v", err)
 	}
@@ -91,25 +71,13 @@ func TestTheAddressLaneMutexAdmitsSolana(t *testing.T) {
 			t.Errorf("the Solana address lane accepted %s (%q)", name, address)
 			continue
 		}
-		// It must be refused by the ADDRESS identity rule, not by something
-		// incidental -- a negative test that passes on an unrelated failure
-		// proves nothing about what the lane admits.
 		if !strings.Contains(err.Error(), "invalid solana address lane identity") {
 			t.Errorf("%s was refused for an unrelated reason: %v", name, err)
 		}
 	}
 }
 
-// TestTheSolanaAddressLaneIsAMutex proves the lock actually excludes, rather
-// than merely being callable.
-//
-// A validation function that returns without taking a lock reads as success at
-// every call site: reservations proceed, nothing errors, and two workers sign
-// from one address. The only way to tell the difference is to hold it from one
-// session and watch a second session block.
-//
-// lock_timeout turns "blocks forever" into a deterministic 55P03 in fifty
-// milliseconds, so this stays a fast test rather than a flaky one.
+// lock_timeout turns a blocked second session into a fast, deterministic 55P03.
 func TestTheSolanaAddressLaneIsAMutex(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedSolanaSweepNetwork(t, db)
@@ -126,7 +94,6 @@ func TestTheSolanaAddressLaneIsAMutex(t *testing.T) {
 		t.Fatalf("the first session could not take the Solana lane: %v", err)
 	}
 
-	// The SAME address, from another session: must not be granted.
 	contended := db.Session(&gorm.Session{NewDB: true}).Begin()
 	if contended.Error != nil {
 		t.Fatalf("open the contending transaction: %v", contended.Error)
@@ -149,9 +116,7 @@ func TestTheSolanaAddressLaneIsAMutex(t *testing.T) {
 	}
 	_ = contended.Rollback()
 
-	// A DIFFERENT address on the same network must still be free, or the lane
-	// would be a per-network mutex and would serialise every deposit wallet
-	// behind one another.
+	// A different address must stay free, or the lock serialises the whole network.
 	other := db.Session(&gorm.Session{NewDB: true}).Begin()
 	if other.Error != nil {
 		t.Fatalf("open the third transaction: %v", other.Error)
@@ -168,14 +133,7 @@ func TestTheSolanaAddressLaneIsAMutex(t *testing.T) {
 	}
 }
 
-// takeSolanaLaneLock calls the mutex inside a transaction that is always rolled
-// back. pg_advisory_xact_lock releases at commit or rollback, so nothing leaks
-// between cases.
-//
-// The sentinel is what forces the rollback on the SUCCESS path, and it is
-// unwrapped here rather than returned: a caller that saw it would read a granted
-// lock as a refusal, which is precisely the direction this whole file is testing
-// against.
+// takeSolanaLaneLock always rolls back; the sentinel that forces it on success is swallowed, not returned.
 func takeSolanaLaneLock(db *gorm.DB, blockchainID uuid.UUID, address string) error {
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(
@@ -191,5 +149,4 @@ func takeSolanaLaneLock(db *gorm.DB, blockchainID uuid.UUID, address string) err
 	return err
 }
 
-// errRollbackSolanaLaneProbe unwinds a successful probe without committing.
 var errRollbackSolanaLaneProbe = errors.New("solana lane probe rollback")

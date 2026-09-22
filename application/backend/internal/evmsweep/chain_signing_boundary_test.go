@@ -7,15 +7,10 @@ import (
 	"testing"
 )
 
-// secretBearingSigner stands in for a real chain signer: it carries the kind of
-// value that must never reach a log.
 type secretBearingSigner struct{ secret string }
 
 func (s secretBearingSigner) Address() string { return "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" }
 
-// TestAResolvedChainSignerNeverPrintsItsKey is the redaction guard the three
-// chain signer wrappers lacked: a %+v in a log line, or a JSON encoding of a
-// struct that embeds one, would have dumped the wrapped signer.
 func TestAResolvedChainSignerNeverPrintsItsKey(t *testing.T) {
 	const secret = "hunter2-private-key-bytes"
 	resolved, err := newResolvedSigner(
@@ -41,7 +36,6 @@ func TestAResolvedChainSignerNeverPrintsItsKey(t *testing.T) {
 			t.Fatalf("%s did not render the redaction marker: %s", name, rendered)
 		}
 	}
-	// And the wrapper still does its job.
 	if resolved.Address() != "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t" ||
 		resolved.signerFor().secret != secret {
 		t.Fatal("redaction changed what the wrapper hands the builder")

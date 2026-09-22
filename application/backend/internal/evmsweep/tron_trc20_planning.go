@@ -14,23 +14,11 @@ import (
 )
 
 var (
-	// ErrTronTRC20PlanNode reports a node that is not the expected network, or
-	// that answered something a fee ceiling cannot be built from.
-	ErrTronTRC20PlanNode = errors.New("Tron TRC-20 sweep planning node identity is invalid")
-	// ErrTronTRC20PlanUnaffordable reports that the treasury shortfall cannot be
-	// funded because the plan's own arithmetic would not balance.
+	ErrTronTRC20PlanNode         = errors.New("Tron TRC-20 sweep planning node identity is invalid")
 	ErrTronTRC20PlanUnaffordable = errors.New("Tron TRC-20 sweep plan cannot fund its own fees")
 )
 
-// PlanTronTRC20Legs fixes an immutable TRC-20 sweep plan, with a preceding
-// treasury gas top-up when the deposit address cannot pay for its own transfer.
-// The free bandwidth allowance does not cover a contract call's energy, and an
-// address never funded with TRX has none to burn, so the transfer would fail
-// on chain after the hold was taken. DelegateResourceContract would be cheaper
-// but needs a staking position and its own reclaim lifecycle; funding the
-// shortfall in TRX reuses the two-leg machinery the schema already orders.
-// prepareERC20Plan, buildERC20PlanWithoutFees, calculateERC20Plan and
-// persistERC20Plan are shared; only the pricing differs.
+// Shortfall funded by a TRX top-up: resource delegation would need staking and a reclaim lifecycle.
 func (s *Store) PlanTronTRC20Legs(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -59,8 +47,7 @@ func (s *Store) PlanTronTRC20Legs(
 		})
 }
 
-// priceTronTRC20Plan quotes both legs against one reading of the governance
-// prices; two readings could produce an aggregate that funds neither leg.
+// One price reading for both legs: two readings could yield an aggregate that funds neither.
 func priceTronTRC20Plan(
 	ctx context.Context,
 	db *gorm.DB,
@@ -76,8 +63,6 @@ func priceTronTRC20Plan(
 		return erc20PlanEvidence{}, ErrTronTRC20PlanNode
 	}
 
-	// The calldata is built once and stored, so the signature commits to the
-	// bytes that were priced.
 	transferData, err := tronTRC20TransferCalldataFor(
 		proposed.plan.TreasuryAddress, proposed.plan.TokenAmountAtomic.Coefficient(),
 	)
@@ -93,9 +78,7 @@ func priceTronTRC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	// The constant call estimates energy and proves the transfer would succeed:
-	// a revert is an error, and EstimateEnergyAtHead refuses a returned false,
-	// which is how a frozen holder's token reports failure.
+	// Also proves the transfer succeeds: a revert errors, and a returned false (frozen holder) is refused.
 	energy, err := network.node.EstimateEnergyAtHead(
 		ctx, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData,
 	)
@@ -115,8 +98,7 @@ func priceTronTRC20Plan(
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
 
-	// The shortfall is computed against the observed native ceiling, the number
-	// the conservation identity is checked against, not a fresh head read.
+	// Against the observed native ceiling (what conservation checks), not a fresh head read.
 	tokenMaximum := big.NewInt(tokenFeeSun)
 	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
 	if shortfall.Sign() < 0 {
@@ -127,8 +109,6 @@ func priceTronTRC20Plan(
 	var dependency *uuid.UUID
 	aggregate := new(big.Int).Set(tokenMaximum)
 	if shortfall.Sign() > 0 {
-		// The top-up pays bandwidth plus the account-activation fee: an address
-		// needing a top-up has never held TRX, so the treasury pays to create it.
 		topUpFeeSun, feeErr := tronMaximumFeeSun(
 			TronAccountActivatingTransferRequirement(), prices,
 		)
@@ -161,8 +141,6 @@ func priceTronTRC20Plan(
 	return proposed, nil
 }
 
-// buildTronTRC20PlanLeg builds one leg in the shape the tron_resource arm
-// accepts: no gas dimension and a positive absolute ceiling in SUN.
 func buildTronTRC20PlanLeg(
 	planID uuid.UUID,
 	blockchainID uuid.UUID,
@@ -192,19 +170,15 @@ func buildTronTRC20PlanLeg(
 		FeeObservedBaseFeeAtomic: exactAtomic(new(big.Int)),
 		FeeProvider:              provider,
 		FeeMode:                  models.EVMSweepFeeModeTronResource,
-		// Every EVM fee dimension is zero, as the tron_resource arm requires.
-		GasLimit:             0,
-		LegacyGasPriceAtomic: exactAtomic(new(big.Int)),
-		MaxPriorityFeeAtomic: exactAtomic(new(big.Int)),
-		MaxFeePerGasAtomic:   exactAtomic(new(big.Int)),
-		MaximumFeeAtomic:     exactAtomic(big.NewInt(maximumFeeSun)),
+		GasLimit:                 0,
+		LegacyGasPriceAtomic:     exactAtomic(new(big.Int)),
+		MaxPriorityFeeAtomic:     exactAtomic(new(big.Int)),
+		MaxFeePerGasAtomic:       exactAtomic(new(big.Int)),
+		MaximumFeeAtomic:         exactAtomic(big.NewInt(maximumFeeSun)),
 	}
 }
 
-// validTronTRC20Plan cross-checks a persisted plan against the claim it was
-// built from. It recomputes the shortfall and the aggregate: the schema checks
-// the aggregate against the legs but not that the shortfall came from this
-// observation's native ceiling, and a wrong top-up underfunds or overfunds.
+// Recomputes the shortfall: the schema cannot check it came from this observation's native ceiling.
 func validTronTRC20Plan(
 	evidence erc20PlanEvidence,
 	claim erc20PlanClaim,
@@ -285,7 +259,6 @@ func validTronTRC20PlanLeg(
 		leg.FeeObservedBlockHash == claim.Observation.BlockHash &&
 		leg.FeeProvider == network.provider &&
 		leg.FeeMode == models.EVMSweepFeeModeTronResource &&
-		// The EVM fee vocabulary must be absent, as the tron_resource arm requires.
 		leg.GasLimit == 0 &&
 		leg.FeeObservedBaseFeeAtomic.IsZero() &&
 		leg.LegacyGasPriceAtomic.IsZero() &&
@@ -295,9 +268,7 @@ func validTronTRC20PlanLeg(
 		leg.MaximumFeeAtomic.Cmp(exactAtomic(new(big.Int))) > 0
 }
 
-// tronTRC20TransferCalldataFor encodes transfer(address,uint256) through the
-// package that signs these calls, so the bytes priced and digested are by
-// construction the bytes later signed.
+// Encoded by the signing package, so the bytes priced are the bytes later signed.
 func tronTRC20TransferCalldataFor(
 	destination string, amount *big.Int,
 ) ([]byte, error) {

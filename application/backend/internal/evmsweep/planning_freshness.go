@@ -27,11 +27,7 @@ type latestPlanObservation struct {
 	CheckpointVersion int64     `gorm:"column:checkpoint_version"`
 }
 
-// lockLatestPlanObservation share-locks an item's newest plan row and the
-// observation it was built from, so a concurrent planner cannot advance the
-// generation underneath the caller. planTable, obsTable and obsCol are the
-// family's own identifiers (constants, never input); family labels the error.
-// No row is not an error: the item has never been planned.
+// planTable, obsTable and obsCol are interpolated into SQL: pass constants only, never input.
 func lockLatestPlanObservation(
 	tx *gorm.DB,
 	itemID uuid.UUID,

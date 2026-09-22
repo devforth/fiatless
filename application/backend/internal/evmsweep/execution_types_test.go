@@ -181,9 +181,7 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 			}(),
 		},
 		{
-			// Ordinal 1 is the token transfer of a two-leg ERC-20 plan, whose
-			// gas top-up occupies ordinal 0. It is only meaningful with a plan
-			// leg: a native sweep can never reach it.
+			// Ordinal 1 is the token leg of a two-leg ERC-20 plan; the gas top-up is ordinal 0.
 			name:  "two leg token transfer at ordinal one",
 			valid: true,
 			lease: func() PreparationLease {
@@ -220,10 +218,6 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 			}(),
 		},
 		{
-			// A Tron lease, valid on its own terms. Before the address check
-			// followed the family, this was rejected -- and rejected as a generic
-			// invalid lease, so the whole Tron preparation lane looked idle
-			// rather than broken.
 			name:  "tron lease with a base58check address",
 			valid: true,
 			lease: func() PreparationLease {
@@ -234,10 +228,7 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 			}(),
 		},
 		{
-			// The pairing must fail closed in BOTH directions. An address alone
-			// cannot say which chain it belongs to, so a check that accepted
-			// either shape would let a Tron lease carry an address that spends on
-			// a different chain entirely.
+			// Fails closed both ways: an address shape alone cannot say which chain it spends on.
 			name: "tron namespace carrying an EVM address",
 			lease: func() PreparationLease {
 				lease := base
@@ -262,8 +253,6 @@ func TestValidPreparationLeaseNativeAndOneLegShapes(t *testing.T) {
 			}(),
 		},
 		{
-			// An unsupported family must not fall back to the EVM shape, which
-			// would make an unsupported chain look like a well-formed EVM lease.
 			name: "an unsupported family with a well-formed EVM address",
 			lease: func() PreparationLease {
 				lease := base

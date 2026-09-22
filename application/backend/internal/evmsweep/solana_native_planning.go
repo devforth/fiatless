@@ -14,21 +14,15 @@ import (
 )
 
 var (
-	// ErrSolanaPlanningNode reports the node is not the network this deployment
-	// expects, or answered something a fee ceiling cannot be built from.
 	ErrSolanaPlanningNode = errors.New("Solana sweep planning node identity is invalid")
 )
 
-// SolanaPlanningNetwork binds one admitted network to the node and deployment
-// policy a Solana plan is quoted against.
 type SolanaPlanningNetwork struct {
-	blockchainID uuid.UUID
-	reference    string
-	provider     string
-	node         SolanaSweepRPC
-	policyDigest string
-	// lamportsPerSignature is the cluster's base fee, hashed into policyDigest
-	// so a change makes plans quoted before and after non-comparable.
+	blockchainID         uuid.UUID
+	reference            string
+	provider             string
+	node                 SolanaSweepRPC
+	policyDigest         string
 	lamportsPerSignature int64
 }
 
@@ -49,13 +43,11 @@ func NewSolanaPlanningNetwork(
 			"%q is not a Solana runtime reference", reference,
 		)
 	}
-	// Validated at construction so a bad price fails once, not per item.
 	if _, err := solanaMaximumFeeLamports(SolanaFeeRequirement{
 		LamportsPerSignature: lamportsPerSignature,
 	}); err != nil {
 		return SolanaPlanningNetwork{}, err
 	}
-	// The digest is derived from the price so the two cannot disagree.
 	return SolanaPlanningNetwork{
 		blockchainID: blockchainID, reference: reference, provider: provider,
 		node: node, policyDigest: SolanaFeePolicyDigest(lamportsPerSignature),
@@ -63,12 +55,6 @@ func NewSolanaPlanningNetwork(
 	}, nil
 }
 
-// PlanSolanaNativeLeg fixes an immutable SOL consolidation plan for one observed
-// item. prepareNativePlan and persistNativePlan are shared with EVM and Tron;
-// the fee is a flat lamport cap, and calculateNativePlan runs with NO fee term:
-// the treasury pays the fee, so amount = ceiling - retain, not
-// ceiling - retain - fee. ck_evm_sweep_native_plans_outcome encodes that, and
-// subtracting the fee would strand maximum_fee in every address forever.
 func (s *Store) PlanSolanaNativeLeg(
 	ctx context.Context,
 	itemID uuid.UUID,
@@ -89,9 +75,7 @@ func (s *Store) PlanSolanaNativeLeg(
 				return validSolanaNativePlan(plan, claim, network)
 			},
 			sameClaim: sameNativePlanClaim,
-			// nativePlanNeedsFee tests ceiling - retain, which IS the Solana
-			// amount, so the test is exact.
-			needsFee: nativePlanNeedsFee,
+			needsFee:  nativePlanNeedsFee,
 			quote: func(
 				ctx context.Context, claim nativePlanClaim, quoteStartedAt time.Time,
 			) (*referenceNativeFeeEvidence, error) {
@@ -105,15 +89,13 @@ func (s *Store) PlanSolanaNativeLeg(
 		})
 }
 
-// quoteSolanaNativeFee prices one SOL consolidation.
 func quoteSolanaNativeFee(
 	ctx context.Context,
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
 	quoteStartedAt time.Time,
 ) (*referenceNativeFeeEvidence, error) {
-	// Identity first: a node on the wrong cluster would quote a well-formed plan
-	// for a chain the transaction never reaches.
+	// Identity first: a node on the wrong cluster returns a well-formed quote for another chain.
 	observedReference, err := network.node.NetworkReference(ctx)
 	if err != nil {
 		return nil, err
@@ -131,8 +113,7 @@ func quoteSolanaNativeFee(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSolanaPlanningNode, err)
 	}
-	// Anchored to the observation's canonical block, where the confirmed balance
-	// was projected, not to the node's head.
+	// Anchored to the observation's canonical block, where the balance was projected, not the head.
 	if claim.Observation.BlockHash == "" {
 		return nil, fmt.Errorf(
 			"%w: observation carries no canonical block hash", ErrSolanaPlanningNode,
@@ -146,14 +127,12 @@ func quoteSolanaNativeFee(
 	}, nil
 }
 
-// buildSolanaNativePlan renders the plan row in the shape the solana_lamports
-// CHECK arms accept; every EVM fee field is explicitly zero.
 func buildSolanaNativePlan(
 	claim nativePlanClaim,
 	network SolanaPlanningNetwork,
 	fee *referenceNativeFeeEvidence,
 ) models.EVMSweepNativePlan {
-	// No fee term: the treasury pays, so the source keeps ceiling - retain.
+	// No fee term: the treasury pays it, so amount = ceiling - retain.
 	outcome, amount := calculateNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, nil,
 	)
@@ -170,13 +149,10 @@ func buildSolanaNativePlan(
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBlockPosition = fee.blockPosition
 	plan.MaximumFeeAtomic = exactAtomic(big.NewInt(fee.maximumFeeAtomic))
-	// gas_limit stays 0: the solana_lamports fee-shape arm refuses anything else.
 	plan.GasLimit = 0
 	return plan
 }
 
-// validSolanaNativePlan cross-checks a persisted plan against the claim it was
-// built from, so a replay cannot accept a plan built for different evidence.
 func validSolanaNativePlan(
 	plan models.EVMSweepNativePlan,
 	claim nativePlanClaim,
@@ -193,7 +169,6 @@ func validSolanaNativePlan(
 		return false
 	}
 	if plan.Outcome != models.EVMSweepNativePlanOutcomeTransfer {
-		// A non-transfer plan quoted no fee, so every fee field must be inert.
 		return plan.FeeMode == models.EVMSweepFeeModeNone &&
 			plan.MaximumFeeAtomic.Cmp(exactAtomic(big.NewInt(0))) == 0
 	}
@@ -206,8 +181,7 @@ func validSolanaNativePlan(
 		plan.GasLimit != 0 {
 		return false
 	}
-	// The conservation identity, recomputed: the fee is not subtracted because
-	// the treasury pays it.
+	// No fee in the sum: the treasury pays it.
 	spent := new(big.Int).Add(
 		plan.RetainAmountAtomic.Coefficient(), plan.AmountAtomic.Coefficient(),
 	)

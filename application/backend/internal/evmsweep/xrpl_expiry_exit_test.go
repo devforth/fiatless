@@ -10,15 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// An XRPL consolidation whose submit rippled refused (a tec/tem code with no
-// hash echoed back) is recorded ambiguous, because "already applied" is one of
-// the refusal shapes, and until version 30 had no way out: the hold stayed
-// active and the account was never swept again. The signed bytes carry
-// LastLedgerSequence; once the scanner has committed every ledger past it
-// without the hash, the bytes can never be applied and the exit releases the
-// hold. protect_evm_sweep_leg_execution reads the sidecar's last_ledger_sequence
-// against the XRPL checkpoint's next_position for the same proof, so a direct
-// write cannot end the leg early either.
+// Once the scanner passes LastLedgerSequence without the hash, the exit releases the hold.
 func TestAnXRPLRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 	fixture := newXRPLSweepFixture(t)
 	ctx := context.Background()
@@ -66,7 +58,6 @@ func TestAnXRPLRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 		UPDATE evm_sweep_leg_executions SET status = 'expired_unsent', updated_at = clock_timestamp() WHERE id = ?
 	`, executionID).Error, "55000", "ledger")
 
-	// The scanner commits the ledger past the horizon without the hash.
 	fixture.advanceChain(t, horizon)
 
 	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {

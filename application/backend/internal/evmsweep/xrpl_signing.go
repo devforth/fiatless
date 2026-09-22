@@ -11,57 +11,30 @@ import (
 	"gorm.io/gorm"
 )
 
-// xrplSweepSerializer names the encoder that produced the persisted bytes; the
-// same spelling the withdrawal lane records, because it is the same encoder.
 const xrplSweepSerializer = "xrpl-binary-v1"
 
-// XRPLSignedSweep is one signed consolidation, blob already decoded from
-// rippled's hex, in the form the persistence step needs.
 type XRPLSignedSweep struct {
-	// WireBytes are the exact bytes a rebroadcast must send.
-	WireBytes []byte
-	// TxHash is 0x-prefixed lowercase hex, re-derived from WireBytes.
-	TxHash string
-	// AccountSequence and LastLedgerSequence are the replay fence, pinned into
-	// the intent's identity document (which validate_new_evm_sweep_signed_intent
-	// reads) and into the typed sidecar (which a no-send proof reads).
+	WireBytes          []byte
+	TxHash             string
 	AccountSequence    uint32
 	LastLedgerSequence uint32
-	// SignedAtLedger is the validated ledger the sequence was read at. The
-	// sidecar's CHECK requires the window to be ahead of it.
-	SignedAtLedger uint32
-	FeeDrops       int64
-	SourceAddress  string
+	SignedAtLedger     uint32
+	FeeDrops           int64
+	SourceAddress      string
 }
 
-// sha256Digest is the digest the intent row stores beside the bytes.
 func (signed XRPLSignedSweep) sha256Digest() [sha256.Size]byte {
 	return sha256.Sum256(signed.WireBytes)
 }
 
-// XRPLSigningInput is everything the persistence step needs that it cannot
-// derive.
 type XRPLSigningInput struct {
-	Signed XRPLSignedSweep
-	// KeyReference and KeyVersion identify the signing key without revealing it.
+	Signed       XRPLSignedSweep
 	KeyReference string
 	KeyVersion   string
-	// ProviderID labels the node the initial broadcast attempt goes through.
-	ProviderID string
+	ProviderID   string
 }
 
-// xrplSignedAttemptEvidence is what the caller must carry into
-// PreparedSweepAttempt; both fields are required by validInitialBroadcastAttempt.
-// persistXRPLSignedAttempt writes every durable row one signature produces,
-// in the order the schema requires (the same as the other families, since
-// later guards read earlier rows): evm_account_nonce_states FOR UPDATE (the
-// lock, not the nonce, serialises two signers of one address);
-// evm_sweep_nonce_allocations 'allocated' (allocate_evm_sweep_account_nonce
-// assigns a NULL nonce for an r-address, so the real sequence lives in the
-// sidecar); the signed intent with protocol='xrpl'; the xrpl sidecar, which is
-// the row a no-send proof reads; the allocation 'signed'; the broadcast
-// attempt 'started'. No execution status update: the claim committed
-// 'signing', and the reclaim predicate keys off these evidence rows.
+// XRPL's nonce allocation is NULL; the real account sequence lives in the sidecar.
 func persistXRPLSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -84,13 +57,11 @@ func persistXRPLSignedAttempt(
 				Protocol:         XRPLProfile.Namespace,
 				Serializer:       xrplSweepSerializer,
 				ProtocolIdentity: identity,
-				// Fields, not methods: XRPLSignedSweep is a value the signer
-				// hands back whole, not a wrapper over an encoder.
-				TxHash:       input.Signed.TxHash,
-				WireBytes:    input.Signed.WireBytes,
-				SHA256:       input.Signed.sha256Digest(),
-				KeyReference: input.KeyReference,
-				KeyVersion:   input.KeyVersion,
+				TxHash:           input.Signed.TxHash,
+				WireBytes:        input.Signed.WireBytes,
+				SHA256:           input.Signed.sha256Digest(),
+				KeyReference:     input.KeyReference,
+				KeyVersion:       input.KeyVersion,
 			},
 			sidecar: func(tx *gorm.DB) error {
 				return insertXRPLSweepIntentSidecar(tx, ids, lease, input.Signed)
@@ -98,9 +69,7 @@ func persistXRPLSignedAttempt(
 		})
 }
 
-// insertXRPLSweepIntentSidecar writes the typed protocol record a no-send
-// proof reads: last_ledger_sequence as a BIGINT, since the JSONB copy's
-// `->> 'last_ledger_sequence'` compares as text, where '9' sorts after '10'.
+// The no-send proof needs a BIGINT: the JSONB copy compares as text, where '9' sorts after '10'.
 func insertXRPLSweepIntentSidecar(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -122,11 +91,6 @@ func insertXRPLSweepIntentSidecar(
 	)
 }
 
-// marshalXRPLProtocolIdentity renders the identity document
-// validate_new_evm_sweep_signed_intent reads: account_sequence,
-// last_ledger_sequence and a from_address equal to the allocation's;
-// validate_new_xrpl_sweep_transaction_intent then compares the two sequences
-// against the sidecar's columns as text.
 func marshalXRPLProtocolIdentity(signed XRPLSignedSweep) ([]byte, error) {
 	if signed.SourceAddress == "" || signed.AccountSequence == 0 ||
 		signed.LastLedgerSequence == 0 {
@@ -147,8 +111,6 @@ func marshalXRPLProtocolIdentity(signed XRPLSignedSweep) ([]byte, error) {
 	return encoded, nil
 }
 
-// validXRPLSigningInput refuses an input that cannot produce a valid row
-// before any statement runs, so a failure names the value, not a constraint.
 func validXRPLSigningInput(
 	input XRPLSigningInput,
 	execution preparationExecutionRow,
@@ -160,7 +122,6 @@ func validXRPLSigningInput(
 		return errors.New("XRPL sweep signing requires a valid provider id")
 	}
 	signed := input.Signed
-	// An XRPL transaction id is a 32-byte SHA-512Half, the same width as an EVM hash.
 	if !matchesPOSIX(`^0x[0-9a-f]{64}$`, signed.TxHash) {
 		return fmt.Errorf(
 			"%w: XRPL sweep transaction hash %q is not 0x-prefixed 64 hex",
@@ -170,9 +131,7 @@ func validXRPLSigningInput(
 	if len(signed.WireBytes) == 0 {
 		return fmt.Errorf("%w: XRPL sweep signed bytes are empty", ErrExecutionSigning)
 	}
-	// The bytes are re-hashed: without it signed_transaction_bytes and tx_hash
-	// are two independent claims, and settlement joins on one while a
-	// rebroadcast sends the other.
+	// Re-hashed: otherwise settlement could join on one hash while a rebroadcast sends other bytes.
 	if err := xrploutbound.RequireBlobHash(signed.WireBytes, signed.TxHash); err != nil {
 		return fmt.Errorf("%w: %v", ErrExecutionSigning, err)
 	}
@@ -191,8 +150,7 @@ func validXRPLSigningInput(
 			signed.SignedAtLedger, signed.LastLedgerSequence,
 		)
 	}
-	// On XRPL the account that signs also pays and is where the money leaves,
-	// so one comparison covers all three.
+	// On XRPL the signer is also the fee payer and the source, so one comparison covers all three.
 	if !XRPLProfile.canonicalStoredAddress(signed.SourceAddress) ||
 		signed.SourceAddress != execution.SourceAddress {
 		return fmt.Errorf(
@@ -203,16 +161,7 @@ func validXRPLSigningInput(
 	return nil
 }
 
-// verifyPersistedXRPLSweep is the replay-side check: the transaction id is a
-// hash of exactly these bytes, and the three copies of the replay fence (typed
-// sidecar, JSONB identity, the lease's source) must agree, so a crash recovery
-// never terminalises or re-broadcasts the wrong transaction.
-//
-// ponytail: does NOT decode the serialization to confirm amount and
-// destination, as tronoutbound and solanaoutbound do; on the replay path the
-// bytes were built from locked rows and nothing rewrites the column. Upgrade,
-// if an issued-currency lane ever writes a second Amount shape here: decode
-// with the SDK's binary-codec and compare against the plan the sidecar names.
+// Does not decode amount and destination (Tron and Solana do); add that before any issued-currency lane.
 func verifyPersistedXRPLSweep(
 	wire []byte,
 	txHash string,
@@ -241,9 +190,7 @@ func verifyPersistedXRPLSweep(
 			ErrExecutionConflict, sidecarSource, expectedSource,
 		)
 	}
-	// The JSONB copy is checked against the sidecar, not the bytes (see the
-	// ponytail note): if the two disagreed, a no-send proof would fire against
-	// a window the intent does not have.
+	// Checked against the sidecar: if they disagreed, a no-send proof would fire on the wrong window.
 	if documentString(identity, "from_address") != expectedSource ||
 		documentUint64(identity, "account_sequence") != uint64(accountSequence) ||
 		documentUint64(identity, "last_ledger_sequence") != uint64(lastLedgerSequence) {

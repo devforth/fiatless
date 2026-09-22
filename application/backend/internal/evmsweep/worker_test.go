@@ -1241,8 +1241,7 @@ func TestNewSweepWorkerRejectsUnsafeCallbackBudgetAndTypedNilNode(t *testing.T) 
 		t.Fatalf("unsafe callback budget error = %v", err)
 	}
 
-	// A worker with no planning store can only claim work nothing creates, which
-	// is indistinguishable at runtime from a lane with nothing to sweep.
+	// Without a planning store the lane idles forever, indistinguishable from having nothing to sweep.
 	if _, err := NewSweepWorker(
 		fixture.store,
 		nil,
@@ -1272,8 +1271,6 @@ func TestNewSweepWorkerRejectsUnsafeCallbackBudgetAndTypedNilNode(t *testing.T) 
 	}
 }
 
-// TestSweepWorkerSettleNextScopesToWiredNetworks proves settlement is driven
-// with the worker's own identity and only its composed runtime networks.
 func TestSweepWorkerSettleNextScopesToWiredNetworks(t *testing.T) {
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.claimErr = ErrNoPreparation
@@ -1300,8 +1297,6 @@ func TestSweepWorkerSettleNextScopesToWiredNetworks(t *testing.T) {
 	}
 }
 
-// TestSweepWorkerSettleNextTreatsNoWorkAsIdle proves an empty queue is not an
-// error, so the recurring task stays quiet.
 func TestSweepWorkerSettleNextTreatsNoWorkAsIdle(t *testing.T) {
 	fixture := newSweepWorkerFixture(t)
 	fixture.store.claimErr = ErrNoPreparation

@@ -8,11 +8,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// TestHeadBalanceIsConsistent covers the shared predicate that replaces three
-// byte-identical per-chain copies (tronHeadBalanceIsConsistent,
-// solanaHeadBalanceIsConsistent, xrplHeadBalanceIsConsistent). A wrong ZERO
-// here silently skips a funded wallet, so each boundary is asserted rather
-// than sampled.
+// A wrong zero here silently skips a funded wallet, so every boundary is asserted.
 func TestHeadBalanceIsConsistent(t *testing.T) {
 	n := func(i int64) *big.Int { return big.NewInt(i) }
 	for _, tc := range []struct {
@@ -37,9 +33,7 @@ func TestHeadBalanceIsConsistent(t *testing.T) {
 	}
 }
 
-// sameNativeBalanceObservation compares every one of the 16 observation
-// columns. A new column must be added to the predicate or excluded on purpose
-// here, or a replay silently ignores it.
+// A new column must join sameNativeBalanceObservation or be excluded here, or a replay ignores it.
 func TestSameNativeBalanceObservationCoversEveryColumn(t *testing.T) {
 	if fields := reflect.TypeOf(models.EVMSweepBalanceObservation{}).NumField(); fields != 16 {
 		t.Fatalf("EVMSweepBalanceObservation has %d fields; sameNativeBalanceObservation covers 16", fields)

@@ -18,14 +18,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// PrepareSolanaSignedAttempt signs one Solana consolidation and commits the
-// evidence. Locking is shared with the EVM and Tron twins through
-// lockPreparationAuthority, so all three take session, item and execution in
-// ClaimPreparation's order. Two keys sign one atomic transaction (treasury as
-// fee payer, deposit wallet as authority), both resolved before the fenced
-// transaction opens; the recent blockhash replaces the nonce as the replay
-// fence; timestamps come from the database clock. A consolidation is always
-// exactly one leg, SOL or SPL, chosen by solanaSweepPlan.
+// Locks session, item, execution in ClaimPreparation's order; both keys and the node are read before it.
 func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 	ctx context.Context,
 	lease PreparationLease,
@@ -45,9 +38,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		return nil, ErrExecutionConflict
 	}
 
-	// Two preflight reads, neither authoritative: they keep key material out of
-	// a request that cannot sign and a node call out of a retry that must
-	// replay. The transaction re-proves both under locks.
+	// Preflight only, not authoritative: the transaction below re-proves both under locks.
 	live, err := s.leaseIsLive(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -72,8 +63,6 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		if err != nil {
 			return nil, normalizeExecutionError(err)
 		}
-		// custody.identity already refuses a treasury row equal to the deposit
-		// wallet's; this restates it on the addresses.
 		if sourceIdentity.SourceAddress == treasuryIdentity.SourceAddress {
 			return nil, ErrCustodyIdentity
 		}
@@ -85,8 +74,6 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		if err != nil {
 			return nil, normalizeExecutionError(err)
 		}
-		// The node call, outside the fenced transaction. Its answer is validated
-		// inside, against the identity the locks confirm.
 		window, err = network.node.BlockhashWindow(ctx)
 		if err != nil {
 			return nil, normalizeExecutionError(err)
@@ -130,8 +117,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 			return nil
 		}
 		if signedAlready {
-			// The preflight saw evidence that is not here under locks. Never sign
-			// without keys resolved for these exact identities; retry instead.
+			// Evidence vanished under locks: never sign without keys resolved for these identities; retry.
 			return ErrExecutionUnavailable
 		}
 		now, err := loadPlanningDatabaseTime(tx)
@@ -141,8 +127,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
 			return err
 		}
-		// The treasury identity, re-derived under the locks and compared whole:
-		// lockPreparationAuthority only compares the leg's own role.
+		// Re-derived under locks and compared whole: lockPreparationAuthority checks only the leg's own role.
 		lockedTreasury, err := authority.Custody.identity(
 			session.BlockchainID, SignerRoleTreasury,
 		)
@@ -165,8 +150,7 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 		}
 		evidence, err := persistSolanaSignedAttempt(
 			tx, ids, lease, authority.Execution, SolanaSigningInput{
-				Signed: signed,
-				// The ceiling this leg was reserved against, for the sidecar.
+				Signed:             signed,
 				MaximumFeeLamports: solanaLegMaximumFeeLamports(authority.Evidence),
 				KeyReference:       source.SignerKeyReference(),
 				KeyVersion:         source.SignerKeyVersion(),
@@ -177,9 +161,8 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 			return err
 		}
 		attempt = PreparedSweepAttempt{
-			ExecutionID:           lease.ExecutionID,
-			ExecutionFencingToken: lease.FencingToken,
-			// Both are required by validInitialBroadcastAttempt.
+			ExecutionID:             lease.ExecutionID,
+			ExecutionFencingToken:   lease.FencingToken,
 			NonceStateID:            evidence.NonceStateID,
 			NonceAllocationID:       ids.NonceAllocationID,
 			AllocationFencingToken:  evidence.AllocationFencingToken,
@@ -204,9 +187,6 @@ func (s *ExecutionStore) PrepareSolanaSignedAttempt(
 	return &attempt, nil
 }
 
-// loadSolanaTreasuryIdentity reads the treasury's custody identity outside any
-// transaction, advisory like loadCustodyIdentity: the transaction re-reads it
-// under locks and compares the whole struct.
 func (s *ExecutionStore) loadSolanaTreasuryIdentity(
 	ctx context.Context,
 	lease PreparationLease,
@@ -221,8 +201,6 @@ func (s *ExecutionStore) loadSolanaTreasuryIdentity(
 	return custody.identity(lease.BlockchainID, SignerRoleTreasury)
 }
 
-// validSolanaBlockhashWindow refuses a window that is already closed: signing
-// against one persists evidence of a send that can never happen.
 func validSolanaBlockhashWindow(window solanaoutbound.BlockhashWindow) error {
 	if window.Blockhash == "" || window.LastValidBlockHeight == 0 ||
 		window.CurrentHeight == 0 {
@@ -240,21 +218,18 @@ func validSolanaBlockhashWindow(window solanaoutbound.BlockhashWindow) error {
 	return nil
 }
 
-// solanaSweepPlan builds the consolidation from the locked plan. Every value
-// comes from a row this transaction holds a lock on, never from the caller.
+// Every value comes from a locked row, never from the caller.
 func solanaSweepPlan(
 	authority preparationAuthority,
 	source ResolvedSolanaSourceSigner,
 	treasury ResolvedSolanaSourceSigner,
 	window solanaoutbound.BlockhashWindow,
 ) (solanaoutbound.SweepPlan, error) {
-	// The signer must be the execution's source, re-proved against the locked
-	// row because the builder takes its authority from the signer.
+	// Re-proved against the locked row: the builder takes the authority from the signer.
 	if source.Address() != authority.Execution.SourceAddress {
 		return solanaoutbound.SweepPlan{}, ErrCustodyIdentity
 	}
-	// The fee payer and the destination are the same account: the money is
-	// going home, so a mismatch means the key paying is not the key being paid.
+	// The fee payer is the destination (the treasury); a mismatch means the payer is not the payee.
 	if treasury.Address() != authority.Execution.DestinationAddress {
 		return solanaoutbound.SweepPlan{}, ErrCustodyIdentity
 	}
@@ -292,10 +267,7 @@ func solanaSweepPlan(
 	return plan, nil
 }
 
-// solanaSPLSweepPlan builds the token half. The amount and the scale are read
-// back off the priced calldata, not the plan's columns: decoding the bytes the
-// digest was pinned over is the only proof the signature commits to them, and
-// the decoded amount is cross-checked against the plan's token amount.
+// Amount and scale come from the priced calldata, not the plan's columns, then cross-checked.
 func solanaSPLSweepPlan(
 	authority preparationAuthority,
 	plan solanaoutbound.SweepPlan,
@@ -314,7 +286,6 @@ func solanaSPLSweepPlan(
 	if leg.ERC20PlanID != tokenPlan.ID || leg.BlockchainID != tokenPlan.BlockchainID {
 		return solanaoutbound.SweepPlan{}, ErrExecutionConflict
 	}
-	// A Solana consolidation has no funding leg.
 	if leg.Kind != models.EVMSweepERC20PlanLegKindTokenTransfer {
 		return solanaoutbound.SweepPlan{}, fmt.Errorf(
 			"%w: a Solana consolidation has no %s leg", ErrExecutionConflict, leg.Kind,
@@ -354,10 +325,7 @@ func solanaSPLSweepPlan(
 	return plan, nil
 }
 
-// decodeSolanaSPLTransferData reads the amount and scale out of a priced
-// instruction payload and refuses anything that does not re-encode to the same
-// bytes: reading the fields alone would accept a burn or close-account whose
-// amount bytes still parsed.
+// Must re-encode to the same bytes: field reads alone would accept a burn whose amount still parses.
 func decodeSolanaSPLTransferData(data []byte) (uint64, uint8, error) {
 	if len(data) != solanaoutbound.SPLTransferInstructionDataLength {
 		return 0, 0, fmt.Errorf(
@@ -382,9 +350,7 @@ func decodeSolanaSPLTransferData(data []byte) (uint64, uint8, error) {
 	return amount, decimals, nil
 }
 
-// solanaLamportAmount narrows a stored atomic amount to the u64 an instruction
-// carries. Uint64() on a wider value truncates, which would sweep a small
-// number and leave the rest while every address check still passed.
+// Uint64() on a wider value truncates, which would sweep a small number and leave the rest.
 func solanaLamportAmount(amount *big.Int) (uint64, error) {
 	if amount == nil || amount.Sign() <= 0 {
 		return 0, fmt.Errorf(
@@ -400,7 +366,6 @@ func solanaLamportAmount(amount *big.Int) (uint64, error) {
 	return amount.Uint64(), nil
 }
 
-// solanaLegMaximumFeeLamports is the ceiling this leg was reserved against.
 func solanaLegMaximumFeeLamports(evidence executionPlanEvidence) int64 {
 	if evidence.erc20Leg != nil {
 		return evidence.erc20Leg.MaximumFeeAtomic.Coefficient().Int64()
@@ -411,11 +376,7 @@ func solanaLegMaximumFeeLamports(evidence executionPlanEvidence) int64 {
 	return 0
 }
 
-// loadPersistedSolanaSweepAttempt replays committed evidence, re-verifying the
-// bytes rather than trusting the row. It cannot reuse loadPersistedSweepAttempt
-// (parses a nonce that is NULL here, decodes an EVM identity) or the Tron twin
-// (joins the Tron sidecar). The sidecar is joined for the blockhash horizon,
-// which is not in the signed bytes.
+// The sidecar supplies the blockhash horizon, which is not in the signed bytes.
 func loadPersistedSolanaSweepAttempt(
 	tx *gorm.DB,
 	lease PreparationLease,
@@ -489,8 +450,6 @@ func loadPersistedSolanaSweepAttempt(
 	if result.RowsAffected == 0 {
 		return PreparedSweepAttempt{}, false, nil
 	}
-	// Every identifier must be the deterministic one, so a replay can never
-	// return another lease's evidence.
 	if row.IntentID != ids.SignedIntentID ||
 		row.AllocationID != ids.NonceAllocationID ||
 		row.AttemptID != ids.BroadcastAttemptID ||
@@ -502,15 +461,12 @@ func loadPersistedSolanaSweepAttempt(
 		row.Protocol != SolanaProfile.Namespace {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// A Solana allocation must carry no nonce. One appearing here means the lane
-	// burned a replay slot this signature knows nothing about.
 	if row.Nonce != nil && *row.Nonce != "" {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
 	if len(row.SignedTransactionSHA256) != sha256.Size {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// A replayed attempt must be as broadcastable as a fresh one.
 	if row.NonceStateID == uuid.Nil || len(row.SignedTransactionBytes) == 0 {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}

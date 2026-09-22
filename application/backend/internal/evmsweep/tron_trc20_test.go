@@ -29,8 +29,7 @@ func exactFromString(t *testing.T, raw string) ledger.ExactAmount {
 	return amount
 }
 
-// trc20SigningFixture builds an authority whose plan, leg, execution and signer
-// all agree, so each test below breaks exactly one agreement.
+// trc20SigningFixture's plan, leg, execution and signer agree; each test breaks exactly one agreement.
 func trc20SigningFixture(
 	t *testing.T, kind models.EVMSweepERC20PlanLegKind,
 ) (preparationAuthority, ResolvedTronSourceSigner) {
@@ -69,10 +68,7 @@ func trc20SigningFixture(
 
 	switch kind {
 	case models.EVMSweepERC20PlanLegKindGasTopUp:
-		// treasury -> source, native TRX. The TREASURY signs this leg, so the
-		// generated key has to be the treasury; signerRoleForKind is what routes
-		// the two kinds to different wallets, and the custody check here is what
-		// enforces it.
+		// Gas top-up: treasury -> source in TRX, signed by the treasury.
 		plan.TreasuryAddress = signer.Address()
 		plan.SourceAddress = trc20TestTreasury
 		leg.FromAddress = signer.Address()
@@ -91,12 +87,7 @@ func trc20SigningFixture(
 		leg.Calldata = data
 	}
 
-	// The execution's destination is NOT always the leg's to-address. On a token
-	// transfer the leg is addressed to the CONTRACT while the execution's
-	// destination is the TREASURY -- which is what actually receives the tokens
-	// and what migration 39's trigger pins. This fixture originally set them
-	// equal, which agreed with a production guard that was also wrong, so the
-	// test passed while no TRC-20 leg could be signed.
+	// On a token transfer the leg goes to the contract, but the execution's destination is the treasury.
 	destination := leg.ToAddress
 	if kind == models.EVMSweepERC20PlanLegKindTokenTransfer {
 		destination = plan.TreasuryAddress
@@ -111,13 +102,7 @@ func trc20SigningFixture(
 	}, resolved
 }
 
-// TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury is the single most
-// dangerous confusion in a TRC-20 transfer, and it is silent.
-//
-// The transaction is addressed to the CONTRACT; the recipient lives in the
-// calldata. Passing the contract as the recipient produces a valid transaction
-// that transfers the tokens to the token contract itself. It succeeds on chain,
-// the sweep settles, and the funds are unrecoverable.
+// Naming the contract as recipient sends the tokens to the contract itself: the call succeeds and the funds are gone.
 func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 	authority, resolved := trc20SigningFixture(
 		t, models.EVMSweepERC20PlanLegKindTokenTransfer,
@@ -132,7 +117,6 @@ func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 		t.Fatalf("contract = %v, want the token contract %q",
 			request.Contract, trc20TestContract)
 	}
-	// The RECIPIENT must be the treasury, never the contract.
 	if request.To != trc20TestTreasury {
 		t.Fatalf("recipient = %q, want the treasury %q", request.To, trc20TestTreasury)
 	}
@@ -145,19 +129,12 @@ func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 	if request.AmountSun == nil || request.AmountSun.Int64() != 1_500_000 {
 		t.Fatalf("amount = %v, want the plan's token amount", request.AmountSun)
 	}
-	// A contract call spends energy, so the fee limit must be the leg's ceiling.
-	// Zero would let the call run out of energy and revert with the fee spent.
+	// A zero fee limit would let the call run out of energy and revert with the fee spent.
 	if request.FeeLimitSun != 15_000_000 {
 		t.Fatalf("fee limit = %d, want the leg's ceiling 15000000", request.FeeLimitSun)
 	}
 }
 
-// TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX proves the other leg moves
-// the opposite asset in the opposite direction.
-//
-// Getting this backwards would send TRX from the deposit address to the
-// treasury, leaving the source even less able to pay for the transfer it was
-// being funded for -- and the token leg would then revert with the fee spent.
 func TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX(t *testing.T) {
 	authority, resolved := trc20SigningFixture(
 		t, models.EVMSweepERC20PlanLegKindGasTopUp,
@@ -179,31 +156,23 @@ func TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX(t *testing.T) {
 		t.Fatalf("to = %q, want the deposit source %q",
 			request.To, authority.Evidence.erc20Plan.SourceAddress)
 	}
-	// The direction must be treasury -> source, never the reverse.
 	if request.From == request.To {
 		t.Fatal("the top-up runs from an address to itself")
 	}
-	// The value is the leg's shortfall, NOT the plan's token amount. Using the
-	// token amount would send a TRX quantity derived from a token balance.
 	if request.AmountSun == nil || request.AmountSun.Int64() != 9_000_000 {
 		t.Fatalf("value = %v, want the leg's shortfall 9000000", request.AmountSun)
 	}
-	// A plain TRX transfer spends bandwidth, not energy: a non-zero fee limit is
-	// what migration 34's tron_resource arm refuses.
+	// A TRX transfer spends bandwidth, not energy; the schema refuses a non-zero fee limit.
 	if request.FeeLimitSun != 0 {
 		t.Fatalf("fee limit = %d, want 0 on a native top-up", request.FeeLimitSun)
 	}
 }
 
-// TestTRC20SigningRefusesEveryDisagreement covers each way the leg, the plan and
-// the execution can contradict each other.
 func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 	reference := tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}
 	now := time.Now().UTC()
 
-	// `want` is the sentinel and `wantText` the arm, where the production error
-	// carries one. A bare ErrExecutionConflict means the code refuses with the
-	// sentinel alone, which is all there is to pin.
+	// wantText pins the arm where the error names one; otherwise only the sentinel is pinned.
 	tests := []struct {
 		name     string
 		mutate   func(*preparationAuthority)
@@ -224,8 +193,6 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 			wantText: "TRC-20 plan has nothing to sign",
 		},
 		{
-			// An EVM-priced leg on a Tron chain. Signing it would commit to a fee
-			// model this chain does not have.
 			name: "a leg priced as eip1559",
 			mutate: func(a *preparationAuthority) {
 				a.Evidence.erc20Leg.FeeMode = models.EVMSweepFeeModeEIP1559
@@ -234,15 +201,12 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 			wantText: "cannot be signed for Tron",
 		},
 		{
-			// The resolved signer still holds the ORIGINAL source, so the custody
-			// check fires first; this never reaches the leg comparison.
+			// The signer still holds the original source, so the custody check fires first.
 			name:   "an execution disagreeing with the leg's source",
 			mutate: func(a *preparationAuthority) { a.Execution.SourceAddress = trc20TestContract },
 			want:   ErrCustodyIdentity,
 		},
 		{
-			// The tokens must go to the planned treasury. An execution naming any
-			// other destination is a sweep to somewhere nobody authorised.
 			name: "an execution destination that is not the treasury",
 			mutate: func(a *preparationAuthority) {
 				a.Execution.DestinationAddress = trc20TestContract
@@ -250,9 +214,6 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 			want: ErrExecutionConflict,
 		},
 		{
-			// The calldata the plan priced must be the calldata that gets signed. A
-			// mismatch means the fee was quoted for one call and the signature
-			// commits to another.
 			name: "calldata that does not match the plan",
 			mutate: func(a *preparationAuthority) {
 				a.Evidence.erc20Leg.Calldata = []byte{0x01, 0x02, 0x03}
@@ -315,7 +276,6 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 		t.Fatalf("a foreign signer gave %v, want ErrCustodyIdentity", err)
 	}
 
-	// A gas top-up with no value has nothing to fund.
 	topUp, topUpSigner := trc20SigningFixture(
 		t, models.EVMSweepERC20PlanLegKindGasTopUp,
 	)
@@ -327,12 +287,7 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 	}
 }
 
-// TestTronTRC20LegShapeMatchesTheSchema pins the leg fields migration 34's
-// tron_resource arm requires.
-//
-// Every EVM fee dimension must be zero. A non-zero one would be refused at
-// INSERT with an error naming a CHECK constraint rather than the fee model, and
-// only after a node round trip had already priced the plan.
+// The schema's tron_resource arm needs every EVM fee field zero, and refuses at INSERT after the node round trip.
 func TestTronTRC20LegShapeMatchesTheSchema(t *testing.T) {
 	planID := uuid.New()
 	leg := buildTronTRC20PlanLeg(
@@ -366,26 +321,18 @@ func TestTronTRC20LegShapeMatchesTheSchema(t *testing.T) {
 	if leg.ID != erc20PlanLegID(planID, models.EVMSweepERC20PlanLegKindTokenTransfer) {
 		t.Fatal("the leg id is not derived from its plan and kind")
 	}
-	// The two kinds must derive different ids, or a two-leg plan would collide
-	// with itself on insert.
 	topUpID := erc20PlanLegID(planID, models.EVMSweepERC20PlanLegKindGasTopUp)
 	if leg.ID == topUpID {
 		t.Fatal("both leg kinds derive the same id")
 	}
 }
 
-// TestTokenAssetKeyFollowsTheFamily proves the key a sweep re-derives matches
-// what internal/assets writes.
-//
-// Both TRC-20 gates compared against a hardcoded "evm:erc20:" prefix, so every
-// Tron token item was refused as "no eligible item" -- silently, because that is
-// also what an idle lane returns.
+// A wrong prefix matches no item, which looks exactly like an idle lane.
 func TestTokenAssetKeyFollowsTheFamily(t *testing.T) {
 	if got := TronProfile.tokenAssetKey(trc20TestContract); got != "tron:trc20:"+trc20TestContract {
 		t.Fatalf("Tron token asset key = %q", got)
 	}
-	// EVM folds its address; Tron must not, because two base58check strings
-	// differing in case are two different addresses.
+	// EVM folds its address; Tron must not, since base58check is case-significant.
 	mixed := "0x52908400098527886E0F7030069857D2E4169EE7"
 	if got := EIP155Profile.tokenAssetKey(mixed); got != "evm:erc20:"+
 		"0x52908400098527886e0f7030069857d2e4169ee7" {
@@ -397,13 +344,7 @@ func TestTokenAssetKeyFollowsTheFamily(t *testing.T) {
 	}
 }
 
-// TestReplayFenceValidityIsPerFamily covers the gate that refused every Tron
-// token item before the check learned about families.
-//
-// `chainID <= 0` was the EVM way of saying "present and sane". Off EIP-155 the
-// correct value is exactly 0, so that test rejected every Tron item -- and a
-// non-zero value there would be written to eip155_chain_id, which the schema's
-// chain-identity pairing refuses at INSERT, after the node calls are spent.
+// Off EIP-155 the only valid fence is 0; the schema refuses any other value at INSERT.
 func TestReplayFenceValidityIsPerFamily(t *testing.T) {
 	if !validReplayFenceForProfile(EIP155Profile, 56) {
 		t.Fatal("a real EVM chain id was rejected")
@@ -419,14 +360,7 @@ func TestReplayFenceValidityIsPerFamily(t *testing.T) {
 	}
 }
 
-// TestGasTopUpPricesAccountActivation is the regression test for a shortfall
-// that would have been paid by the treasury and never reserved.
-//
-// A deposit address needing a native top-up has, by definition, never held TRX
-// -- TRC-20 receipts write contract storage and do not create a Tron account --
-// so it is unactivated, and the sender is charged the account-creation fee on
-// top of bandwidth. Quoting the top-up as a plain transfer under-reserved by
-// roughly 1 TRX in exactly the case the top-up exists for.
+// A deposit that needs a top-up never held TRX, so it is unactivated and the sender pays account creation.
 func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	prices := TronFeePrices{
 		BandwidthPerByte:   1000,
@@ -452,7 +386,6 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 		t.Fatalf("activation cost %d, want the chain parameter %d",
 			activating-plain, prices.AccountCreationSun)
 	}
-	// A chain that charges nothing to activate must not be penalised.
 	free := prices
 	free.AccountCreationSun = 0
 	zeroCost, err := tronMaximumFeeSun(
@@ -472,8 +405,7 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	); err == nil {
 		t.Fatal("a negative activation fee was accepted")
 	}
-	// The derivation changed, so the policy digest must have changed with it --
-	// that is the whole point of deriving the digest from the fee model.
+	// The fee model is part of the policy digest, so this change must show in it.
 	if !strings.Contains(
 		tronFeePolicyDigestInput(320, 400), "top_up_assumes_account_activation=true",
 	) {
@@ -484,14 +416,7 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	}
 }
 
-// TestTRC20TransferReturningFalseIsRefused covers the viability check that the
-// planner's comment claimed to make and did not.
-//
-// tronConstantCallOutcome only proves the call did not revert. A TRC-20 token is
-// allowed to report failure by returning false instead, and several widely held
-// ones do -- notably on a frozen or blacklisted holder. Pricing that as viable
-// would take a fee hold, top the address up from the treasury, and broadcast a
-// transfer that moves nothing.
+// A TRC-20 may return false instead of reverting (e.g. a blacklisted holder); such a transfer moves nothing.
 func TestTRC20TransferReturningFalseIsRefused(t *testing.T) {
 	falseWord := make([]byte, 32)
 	if err := requireTronTRC20True([][]byte{falseWord}); err == nil {
@@ -503,8 +428,7 @@ func TestTRC20TransferReturningFalseIsRefused(t *testing.T) {
 	if err := requireTronTRC20True([][]byte{trueWord}); err != nil {
 		t.Fatalf("a transfer returning true was refused: %v", err)
 	}
-	// USDT and other long-lived tokens declare transfer as returning NOTHING.
-	// Refusing those would make the most common asset on this chain unsweepable.
+	// USDT's transfer returns nothing; refusing an empty result would make it unsweepable.
 	for name, result := range map[string][][]byte{
 		"no result at all": nil,
 		"an empty word":    {{}},
@@ -513,8 +437,6 @@ func TestTRC20TransferReturningFalseIsRefused(t *testing.T) {
 			t.Fatalf("%s was refused: %v", name, err)
 		}
 	}
-	// A word that is not 32 bytes is a decode this code does not understand, and
-	// guessing at it is how a false becomes a true.
 	if err := requireTronTRC20True([][]byte{{0x01}}); err == nil {
 		t.Fatal("a malformed return word was accepted")
 	}

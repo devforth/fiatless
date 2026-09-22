@@ -8,19 +8,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// baseNativePlanClaim projects an XRPL claim to the nativePlanClaim the shared
-// freshness checks take; Go does not convert the wider struct on assignment.
 func (c xrplPlanClaim) baseNativePlanClaim() nativePlanClaim { return c.nativePlanClaim }
 
-// ReserveLatestXRPLNativePlan fixes one XRP consolidation plan and takes its
-// fee hold through reserveLatestNativePlan. The plan comes from
-// PlanXRPLNativeLeg (retain carries the reserve) and is validated by
-// validXRPLNativePlan, since validNativePlan has no 'xrpl_drops' arm and
-// would refuse it as a conflict; the claim comes from prepareXRPLNativePlan
-// for the reserve evidence. The lane mutex takes the deposit address only: the
-// treasury signs nothing, and XRPL sequences are strictly ordered per account,
-// so two workers signing from one deposit account produce mutually exclusive
-// transactions.
+// Only the deposit address's lane is locked: the treasury signs nothing on XRPL.
 func (s *Store) ReserveLatestXRPLNativePlan(
 	ctx context.Context,
 	request ReservePlanRequest,

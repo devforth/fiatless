@@ -11,28 +11,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronSweepSerializer names the encoder that produced the persisted bytes; it
-// is the withdrawal lane's value, because both use the same protobuf marshal.
 const tronSweepSerializer = "tron-protobuf-raw-v1"
 
-// TronSigningInput is everything the persistence step needs that it cannot
-// derive. The transaction arrives already built: building needs a node round
-// trip and a signer call, neither of which may happen while this transaction
-// holds the nonce cursor and the address-lane lock.
+// Built before persistence: no node call or signing may happen while the lane lock is held.
 type TronSigningInput struct {
-	Signed tronoutbound.SignedTransaction
-	// KeyReference and KeyVersion identify the key without revealing it.
+	Signed       tronoutbound.SignedTransaction
 	KeyReference string
 	KeyVersion   string
-	// ProviderID labels the node the initial broadcast attempt goes through.
-	ProviderID string
+	ProviderID   string
 }
 
-// persistTronSignedAttempt validates the signing input, marshals the protocol
-// identity the 'tron' insert trigger requires (ref_block_number, expiration_ms
-// and from_address), and hands the rest to persistReferenceSignedAttempt. The
-// sidecar is tron_sweep_transaction_intents, which is what the expired_unsent
-// proof reads.
 func persistTronSignedAttempt(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -67,12 +55,7 @@ func persistTronSignedAttempt(
 		})
 }
 
-// insertTronSweepIntentSidecar writes the typed protocol record the
-// expired_unsent proof reads: a TIMESTAMPTZ expiration is the only form
-// protect_evm_sweep_leg_execution can compare against clock_timestamp(); the
-// JSONB expiration_ms compares as text. Every value comes from Parameters(),
-// which the builder returned from the transaction it produced, and the
-// sidecar's insert trigger proves the hash matches the intent's.
+// The expiry proof needs this typed TIMESTAMPTZ: JSONB expiration_ms would compare as text.
 func insertTronSweepIntentSidecar(
 	tx *gorm.DB,
 	ids deterministicExecutionIDs,
@@ -104,9 +87,6 @@ func insertTronSweepIntentSidecar(
 	)
 }
 
-// marshalTronProtocolIdentity renders the identity document
-// validate_new_evm_sweep_signed_intent reads: ref_block_number, expiration_ms
-// and a from_address (recovered from the signature) equal to the allocation's.
 func marshalTronProtocolIdentity(
 	signed tronoutbound.SignedTransaction,
 ) ([]byte, error) {
@@ -121,8 +101,6 @@ func marshalTronProtocolIdentity(
 	return encoded, nil
 }
 
-// validTronSigningInput refuses an input that cannot produce a valid row before
-// any statement runs, so a failure names the value, not a constraint.
 func validTronSigningInput(
 	input TronSigningInput,
 	execution preparationExecutionRow,
@@ -133,9 +111,7 @@ func validTronSigningInput(
 	if !validObservationProvider(input.ProviderID) {
 		return errors.New("Tron sweep signing requires a valid provider id")
 	}
-	// pkg/chainhash decides Tron's spelling (bare lowercase hex, the way Tron
-	// itself writes it) and migration 18's CHECK is built from the same rule,
-	// so this refuses exactly what the database would.
+	// Tron hashes are bare lowercase hex (no 0x), the same rule as the database CHECK.
 	if !chainhash.ValidTransaction(chainhash.Tron, input.Signed.TxHash()) {
 		return fmt.Errorf(
 			"%w: Tron sweep transaction hash %q is not a canonical Tron transaction id",
@@ -145,8 +121,7 @@ func validTronSigningInput(
 	if len(input.Signed.WireBytes()) == 0 {
 		return fmt.Errorf("%w: Tron sweep signed bytes are empty", ErrExecutionSigning)
 	}
-	// The builder derives `from` from the signer, so this checks the resolved
-	// key belongs to this item.
+	// `from` is derived from the signer, so this proves the resolved key belongs to this item.
 	parameters := input.Signed.Parameters()
 	if parameters.SourceAddress != execution.SourceAddress {
 		return fmt.Errorf(
@@ -160,7 +135,6 @@ func validTronSigningInput(
 			ErrCustodyIdentity, parameters.SourceAddress,
 		)
 	}
-	// A closed window would persist evidence of a send that cannot happen.
 	if !parameters.Expiration.After(parameters.TransactionTimestamp) {
 		return fmt.Errorf(
 			"%w: Tron sweep expiration %s is not after its timestamp %s",
@@ -170,9 +144,6 @@ func validTronSigningInput(
 	return nil
 }
 
-// requireTronIdentityKeys refuses a document the intent trigger would. A JSON
-// null satisfies its `->> 'x' IS NULL` test, and by trigger time the allocation
-// row is already written.
 func requireTronIdentityKeys(identity map[string]any) error {
 	for _, required := range []string{"ref_block_number", "expiration_ms", "from_address"} {
 		value, present := identity[required]

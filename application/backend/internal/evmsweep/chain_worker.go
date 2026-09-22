@@ -12,32 +12,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// chainLane is what varies per chain family in the sweep lifecycle: which
-// balance a candidate is observed and reserved against, which signed bytes get
-// prepared, how they reach the network, and the family's namespace and
-// sweepable standards. Everything else is one chainSweepWorker shared by every
-// account-model chain. EVM keeps its own SweepWorker: it also carries
-// reconciliation, reorg escalation and unpreparable-terminalisation.
 type chainLane interface {
-	// Namespace is this lane's chain_runtime_identities.namespace;
-	// newChainSweepWorker checks it against the profile it was given.
 	Namespace() string
-	// Standards are the asset standards this lane enrols into sweep sessions.
 	Standards() []models.AssetStandard
-	// reserve observes and plans one candidate, holding its fee. Tron and
-	// Solana dispatch on standard through observeForStandard; XRPL inlines its
-	// observation because its plan needs the account reserve too.
 	reserve(ctx context.Context, candidate sweepReservationCandidate) error
-	// prepare signs one claimed leg; its network argument is chain-typed, which
-	// is why ProcessNext cannot call Prepare*SignedAttempt directly.
 	prepare(ctx context.Context, lease PreparationLease) (*PreparedSweepAttempt, error)
-	// broadcast sends the exact persisted bytes and returns the hash to settle
-	// against: always this lane's own hash, never the network's raw reply.
+	// Returns this lane's own hash, never the network's raw reply.
 	broadcast(ctx context.Context, wire []byte, expectedHash string) (string, error)
 }
 
-// WorkerConfig bounds one chainSweepWorker; every per-chain
-// {Tron,Solana,XRPL}SweepWorkerConfig projects onto it at construction.
 type WorkerConfig struct {
 	Owner            string
 	LeaseDuration    time.Duration
@@ -46,10 +29,6 @@ type WorkerConfig struct {
 	BroadcastTimeout time.Duration
 }
 
-// chainSweepWorker drives one account-model chain through the whole sweep
-// lane: session queueing, planning, reservation, signing and broadcast,
-// settlement and crash recovery. TronSweepWorker, SolanaSweepWorker and
-// XRPLSweepWorker each embed one and supply the chainLane operations.
 type chainSweepWorker struct {
 	store      *Store
 	executions *ExecutionStore
@@ -64,9 +43,6 @@ type chainSweepWorker struct {
 	broadcastTimeout time.Duration
 }
 
-// newChainSweepWorker builds the shared half of a chain sweep worker. It takes
-// store and executions directly because the chain-neutral loops never go
-// through the lane.
 func newChainSweepWorker(
 	store *Store,
 	executions *ExecutionStore,
@@ -88,7 +64,6 @@ func newChainSweepWorker(
 		cfg.BroadcastTimeout >= cfg.LeaseDuration-sweepWorkerPersistenceMargin {
 		return nil, ErrInvalidSweepWorker
 	}
-	// A lane built for one chain must never drive a worker labelled for another.
 	if lane.Namespace() != profile.Namespace {
 		return nil, ErrInvalidSweepWorker
 	}
@@ -101,13 +76,7 @@ func newChainSweepWorker(
 	}, nil
 }
 
-// QueueSessions closes every finished sweep session on this lane's networks and
-// then opens one per project/asset holding sweepable balances; a no-op for a
-// project/asset that already has an open one. The completion call is not
-// optional: sweepSessionCandidates requires completed_at IS NULL and
-// uq_evm_sweep_sessions_active_asset admits one open session per (project,
-// blockchain, asset), so a lane that never completes sessions enrols only the
-// wallets that existed at its first tick, forever.
+// Complete first: one open session per asset, so an uncompleted session blocks new wallets forever.
 func (w *chainSweepWorker) QueueSessions(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -124,9 +93,6 @@ func (w *chainSweepWorker) QueueSessions(ctx context.Context) error {
 	return openSweepSessions(ctx, w.store, w.owner, candidates)
 }
 
-// PlanNext advances one planning session by one page. It makes no node request:
-// enrolment reads deposit wallets, and every balance and fee read happens later,
-// per item, under that item's own freshness window.
 func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -145,16 +111,12 @@ func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 	}
 	_, err = w.store.AdvancePlanningPage(ctx, *lease, w.planningPageSize)
 	if errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrPolicyDrift) {
-		// Both are ordinary outcomes of a contended or drifting lane, and both
-		// already recorded their own durable consequence. Returning them would
-		// make a healthy lane log errors on every tick.
+		// Ordinary on a contended or drifting lane and already recorded durably; not worth an error log.
 		return nil
 	}
 	return err
 }
 
-// nextReservableItem picks one enrolled item on this lane that has no fee hold
-// yet. See nextReservableSweepItem for why the pick is windowed and random.
 func (w *chainSweepWorker) nextReservableItem(
 	ctx context.Context,
 ) (sweepReservationCandidate, bool, error) {
@@ -164,20 +126,12 @@ func (w *chainSweepWorker) nextReservableItem(
 	)
 }
 
-// reservationToken derives the idempotency key of one item's reservation. A
-// random token per attempt would make two workers racing one item issue two
-// different commands, and the loser would be refused as a conflict after its
-// node calls were spent; deriving it makes the loser replay the winner. The
-// salt must never change for a family: a different salt is a different
-// command, and an in-flight reservation would stop replaying.
+// Deterministic, so racing workers converge on one command; never change the salt.
 func (w *chainSweepWorker) reservationToken(itemID uuid.UUID) uuid.UUID {
 	return sweepReservationToken(itemID, w.lane.Namespace()+"-sweep-reservation:1")
 }
 
-// ReserveNext takes one queued item through balance observation, planning and
-// the fee hold in one tick, because the three share one freshness window;
-// spreading them across tasks would let an item's evidence expire between
-// them. Only the candidate pick is shared; chainLane.reserve does the rest.
+// Observe, plan and hold in one tick: the three share one freshness window.
 func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -192,14 +146,12 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) {
-		// A withdrawal or an earlier sweep holds this address; the next tick
-		// picks another item.
+		// A withdrawal or an earlier sweep holds this address; the next tick picks another item.
 		return nil
 	}
 	return err
 }
 
-// ProcessNext signs and broadcasts one reserved sweep.
 func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -217,9 +169,7 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		return ErrExecutionConflict
 	}
 	if lease.Namespace != w.lane.Namespace() {
-		// A blockchain changed family under a running deployment; signing the
-		// lease with the wrong chain's key would spend on whatever chain it
-		// moved to.
+		// Signing with the wrong family's key would spend on whatever chain the blockchain moved to.
 		return fmt.Errorf(
 			"%w: a %s sweep worker claimed a %s lease",
 			ErrPolicyDrift, w.lane.Namespace(), lease.Namespace,
@@ -234,8 +184,7 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		return ErrExecutionConflict
 	}
 
-	// Detached from cancellation: once bytes may have reached a node, the
-	// outcome must be recorded even during shutdown.
+	// Detached from cancellation: once bytes may have reached a node, the outcome must be recorded.
 	broadcastContext, cancelBroadcast := context.WithTimeout(
 		context.WithoutCancel(ctx), w.leaseDuration,
 	)
@@ -248,8 +197,6 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 	)
 }
 
-// SettleNext links one broadcast sweep to its canonical transaction and closes
-// the leg once ingestion has posted the exact fee. It makes no node request.
 func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -261,11 +208,6 @@ func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// TerminaliseExpired releases one sweep whose signed bytes provably cannot be
-// included, returning a wedged fee hold to the project: rejected before send
-// on any family, or expired without inclusion on Tron, whose expiration the
-// schema can read. A refused send on Solana or XRPL is ambiguous and still has
-// no exit; their horizons sit in sidecars the trigger does not read.
 func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -277,9 +219,6 @@ func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	return err
 }
 
-// RecoverExpired routes one crashed-after-prepare attempt into reconciliation.
-// It makes no node request and leaves the signed bytes untouched; the replay
-// path re-verifies them from scratch.
 func (w *chainSweepWorker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker

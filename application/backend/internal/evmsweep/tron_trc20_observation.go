@@ -10,16 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// ErrTronTRC20ObservationNode reports a node that is not the expected network,
-// or that answered something a plan cannot be built from.
 var ErrTronTRC20ObservationNode = errors.New(
 	"Tron TRC-20 sweep observation node identity is invalid",
 )
 
-// ObserveTronTRC20Balances persists the token and native-gas ceilings a TRC-20
-// sweep plan is built from. The body is observeReferenceTokenBalances, shared
-// with Solana SPL; identity is the CAIP-2 reference, and both balances are read
-// at head because Tron nodes serve no historical state.
+// Both balances are read at head: Tron nodes serve no historical state.
 func (s *Store) ObserveTronTRC20Balances(
 	ctx context.Context,
 	itemID uuid.UUID,

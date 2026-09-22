@@ -9,11 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestNormalizeExecutionErrorPreservesRetryability locks the execution error
-// taxonomy. The distinction it encodes is behavioural: a caller reads
-// ErrExecutionConflict as "durable evidence disagrees, stop", so a transient or
-// replica-local failure reported that way would escalate a healthy leg to
-// operator attention instead of retrying it.
+// Callers read ErrExecutionConflict as "stop": a transient error mapped to it escalates a healthy leg.
 func TestNormalizeExecutionErrorPreservesRetryability(t *testing.T) {
 	passthrough := []error{
 		context.Canceled,
@@ -95,8 +91,7 @@ func TestNormalizeExecutionErrorMapsPostgresStates(t *testing.T) {
 		{name: "statement timeout", code: "57014", want: ErrExecutionUnavailable},
 		{name: "too many connections", code: "53300", want: ErrExecutionUnavailable},
 		{name: "connection failure", code: "08006", want: ErrExecutionUnavailable},
-		// An unmapped state must not claim anything about durable evidence
-		// beyond the conservative default.
+		// An unmapped state gets the conservative default.
 		{name: "privilege denied", code: "42501", want: ErrExecutionConflict},
 	}
 

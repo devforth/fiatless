@@ -10,32 +10,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// One shared reason code: the attention code on the execution is the proof,
-// the skip code on the item is what the trigger demands beside it, and the
-// release code on the hold keeps the released money traceable to it.
+// All three stay equal: the item trigger admits the skip only beside this attention code.
 const (
 	exhaustedPreparationAttentionCode = "preparation_attempts_exhausted"
 	exhaustedPreparationSkipReason    = "preparation_attempts_exhausted"
 	exhaustedPreparationReleaseReason = "preparation_attempts_exhausted"
 )
 
-// exhaustedPreparationCandidateWindow bounds the pool one tick draws from;
-// LIMIT 1 on a strict order starves the lane on a row the trigger refuses.
 const exhaustedPreparationCandidateWindow = 20
 
-// ErrNoExhaustedPreparation reports that nothing is eligible for this exit.
 var ErrNoExhaustedPreparation = errors.New("no exhausted-preparation sweep execution")
 
-// TerminaliseExhaustedPreparation gives an EVM sweep leg that can never be
-// prepared (attempts exhausted, provably unsigned) a terminal state and
-// releases its fee hold. Left active, the hold understates the project's
-// balance and keeps the address in active_evm_address_lanes, so every asset on
-// it defers with ErrAddressLaneBusy forever, indistinguishable from contention.
-// Releasing loses nothing: a settled top-up's spend is its own fee posting,
-// tied to the hold by an immutable evm_sweep_fee_settlements row. The item is
-// skipped, not cancelled, so the next round re-plans the already-funded address.
-// The item trigger admits the skip only beside an execution already in
-// 'operator_attention' with this code, which forces the write order below.
+// Skipped, not cancelled, so the next round re-plans the already-funded address.
+// Write order matters: the item trigger admits the skip only after the execution is in operator_attention.
 func TerminaliseExhaustedPreparation(
 	ctx context.Context,
 	db *gorm.DB,
@@ -56,9 +43,7 @@ func TerminaliseExhaustedPreparation(
 		}
 		executionID = candidate.ExecutionID
 
-		// 1. The execution. ck_evm_sweep_leg_executions_lease requires all three
-		// lease columns NULL off 'signing'; the fence, attempt count and last
-		// attempt time must not move on a status change.
+		// Lease columns must be NULL off 'signing'; the fence and attempt counters must not move.
 		result := tx.Exec(`
 			UPDATE evm_sweep_leg_executions
 			   SET status = 'operator_attention',
@@ -77,7 +62,6 @@ func TerminaliseExhaustedPreparation(
 			return err
 		}
 
-		// 2. The item. Legal only now, and only with this reason code.
 		result = tx.Exec(`
 			UPDATE evm_sweep_items
 			   SET status = 'skipped', skip_reason_code = ?,
@@ -90,7 +74,6 @@ func TerminaliseExhaustedPreparation(
 			return err
 		}
 
-		// 3. The hold: the money comes back, traceable by the reason code.
 		result = tx.Exec(`
 			UPDATE evm_sweep_fee_reservations
 			   SET status = 'released',
@@ -118,10 +101,7 @@ type exhaustedPreparationCandidate struct {
 	FeeReservationID uuid.UUID `gorm:"column:fee_reservation_id"`
 }
 
-// claimExhaustedPreparationCandidate locks one leg execution that has spent
-// its preparation budget. It selects only rows the trigger will accept, since a
-// worker offering a refused exit would spin on it; the trigger stays the
-// authority and a disagreement releases nothing.
+// Select only rows the trigger will accept, or the worker spins on a refused exit.
 func claimExhaustedPreparationCandidate(
 	tx *gorm.DB,
 	blockchainIDs []uuid.UUID,
@@ -148,10 +128,6 @@ func claimExhaustedPreparationCandidate(
 	return candidate, nil
 }
 
-// exhaustedPreparationCandidateSQL is the selector, hoisted so a test can read
-// it: "nothing eligible" is this exit's ordinary answer, so a wrong join reads
-// as a healthy lane. The last clause fires only when every other leg on the
-// hold has settled, so nothing in flight is terminalised around.
 func exhaustedPreparationCandidateSQL() string {
 	return `
 		SELECT execution.id AS execution_id,

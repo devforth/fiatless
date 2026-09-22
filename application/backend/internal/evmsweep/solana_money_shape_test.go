@@ -10,25 +10,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps is the money half
-// of the "no funding leg" design, asserted against the live constraint.
-//
-// A Solana transaction names its FEE PAYER separately from the accounts it acts
-// on, so the treasury pays for a transfer the deposit wallet authorises. That
-// makes `balance_ceiling = retain + maximum_fee + amount` -- an identity on EVM
-// and Tron, where the signer pays -- false here.
-//
-// The consequence of getting this wrong is not an error. It is silent, permanent
-// dust: every Solana plan would have to leave exactly `maximum_fee` lamports
-// behind in the deposit address, and no later sweep could ever collect them,
-// because collecting them would again have to leave the same amount behind.
+// The treasury pays the fee, so ceiling = retain + fee + amount would strand maximum_fee lamports per address.
 func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	expression := constraintExpression(
 		t, db, "evm_sweep_native_plans", "ck_evm_sweep_native_plans_outcome")
 
-	// Ten lamports on the deposit address, all ten swept, and a five-lamport fee
-	// the treasury pays out of its own balance.
 	if !evaluateNativeOutcome(t, db, expression, nativeOutcomeRow{
 		Outcome: "native_transfer", FeeMode: "solana_lamports",
 		BalanceCeiling: 10, Retain: 0, MaximumFee: 5, Amount: 10,
@@ -37,9 +24,6 @@ func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 			"pay the fee is refused; every deposit address would keep permanent dust")
 	}
 
-	// The same row shaped the EVM way -- amount reduced by the fee -- must be
-	// refused, or both spellings would be legal and the schema would have stopped
-	// saying anything about where the money went.
 	if evaluateNativeOutcome(t, db, expression, nativeOutcomeRow{
 		Outcome: "native_transfer", FeeMode: "solana_lamports",
 		BalanceCeiling: 10, Retain: 0, MaximumFee: 5, Amount: 5,
@@ -48,8 +32,6 @@ func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 			"still accepted; two spellings of one plan are now legal")
 	}
 
-	// A fee is still REQUIRED to be quoted. Zero would mean nothing priced the
-	// transaction at all.
 	if evaluateNativeOutcome(t, db, expression, nativeOutcomeRow{
 		Outcome: "native_transfer", FeeMode: "solana_lamports",
 		BalanceCeiling: 10, Retain: 0, MaximumFee: 0, Amount: 10,
@@ -58,9 +40,6 @@ func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 			"and the fee shape")
 	}
 
-	// And the arithmetic the other families depend on is untouched. This is the
-	// arm a careless rewrite drops, and dropping it would let an EVM plan sweep
-	// money it also has to spend on gas.
 	if evaluateNativeOutcome(t, db, expression, nativeOutcomeRow{
 		Outcome: "native_transfer", FeeMode: "eip1559",
 		BalanceCeiling: 10, Retain: 0, MaximumFee: 5, Amount: 10,
@@ -87,12 +66,7 @@ func TestASolanaNativePlanDoesNotPayItsFeeFromTheBalanceItSweeps(t *testing.T) {
 	}
 }
 
-// TestAnSPLTransferLegCarriesTenBytesOfInstructionData covers the other money
-// shape, and the one that decides whether an SPL sweep can be planned at all.
-//
-// 68 is the ERC-20/TRC-20 `transfer(address,uint256)` ABI encoding: a 4-byte
-// selector and two 32-byte words. An SPL TransferChecked instruction is a 1-byte
-// discriminator, a little-endian u64 amount and a 1-byte decimals field.
+// SPL TransferChecked is a 1-byte discriminator, a u64 amount and a decimals byte; 68 is the ERC-20 ABI size.
 func TestAnSPLTransferLegCarriesTenBytesOfInstructionData(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	expression := constraintExpression(
@@ -115,13 +89,7 @@ func TestAnSPLTransferLegCarriesTenBytesOfInstructionData(t *testing.T) {
 	}
 }
 
-// TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex covers the shape a
-// Solana sweep's own identity has to fit through.
-//
-// Every hash CHECK on this lane read `^0x[0-9a-f]{64}$`, which is 32 bytes: an
-// EVM transaction hash, a Tron transaction id, a block hash on any of the three.
-// A Solana transaction is identified by its FIRST SIGNATURE, which is 64 bytes,
-// so its 0x-hex spelling here is 128 characters.
+// A Solana transaction is identified by its first signature: 64 bytes, 128 hex characters.
 func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -129,9 +97,7 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 	evmHash := "0x" + strings.Repeat("cd", 32)
 	tronHash := strings.Repeat("ef", 32)
 
-	// THE ANCHOR. Version 20 moved the per-family format rule off the tables
-	// four families share and left it where it names one family, so this is the
-	// constraint that actually decides a Solana signature's shape now.
+	// The per-family intent table is the constraint that decides a Solana signature's shape.
 	solanaExpression := constraintExpression(t, db,
 		"solana_sweep_transaction_intents",
 		"solana_sweep_transaction_intents_transaction_hash_check")
@@ -161,18 +127,7 @@ func TestASolanaTransactionIdentityIsAHundredAndTwentyEightHex(t *testing.T) {
 	}
 }
 
-// TestTheSharedSweepHashChecksFollowTheFamily is the other half of version 20,
-// and the reason the test above had to move.
-//
-// Every hash CHECK on this lane used to read `^0x[0-9a-f]{64}$` or the 128-hex
-// Solana variant -- on tables that hold four families' rows. Version 18 gave
-// Tron bare lowercase hex, so those CHECKs refused a Tron sweep at its first
-// write and the lane could not broadcast at all.
-//
-// What replaces them is not "no format anywhere". It is format where the table
-// names one family, and, on the one shared table that carries a `protocol`
-// discriminator, an arm that still pins EVM -- because EVM has no per-family
-// intent table of its own, so that arm IS its anchor.
+// Hash formats live on single-family tables; the shared intent table pins only EVM, which has none of its own.
 func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -180,7 +135,6 @@ func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
 	evmHash := "0x" + strings.Repeat("cd", 32)
 	tronHash := strings.Repeat("ef", 32)
 
-	// The shared intent table, per protocol. The EVM arm is the strict one.
 	expression := constraintExpression(t, db,
 		"evm_sweep_signed_transaction_intents",
 		"evm_sweep_signed_transaction_intents_tx_hash_check")
@@ -210,10 +164,7 @@ func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
 		}
 	}
 
-	// The link and reorg tables carry no discriminator, so they hold whatever
-	// the equality triggers copied down from the intent. Non-empty is the whole
-	// constraint, and that is deliberate: a format rule here could only be one
-	// family's, and it would be wrong for the other three.
+	// No discriminator here, so non-empty is the whole rule: any format would be one family's.
 	for _, target := range []struct{ table, name string }{
 		{"evm_sweep_transaction_links", "evm_sweep_transaction_links_tx_hash_check"},
 		{"evm_sweep_canonical_reorg_cases", "evm_sweep_canonical_reorg_cases_tx_hash_check"},
@@ -241,9 +192,6 @@ func TestTheSharedSweepHashChecksFollowTheFamily(t *testing.T) {
 		}
 	}
 
-	// And the broadcast attempt's result arms, which were the fourth CHECK to
-	// pin the EVM spelling: the pairing of status, completion and error code is
-	// what that constraint is for, and it survives intact.
 	attempts := constraintExpression(t, db,
 		"evm_sweep_broadcast_attempts", "ck_evm_sweep_broadcast_attempts_result")
 	for name, probe := range map[string]struct {
@@ -323,9 +271,6 @@ func evaluateLegKindShape(
 	return verdict == nil || *verdict
 }
 
-// feeShapeRefusesZeroLamports reports whether the fee shape already refuses a
-// zero lamport cap, so the outcome test does not double-assert a rule that lives
-// somewhere else.
 func feeShapeRefusesZeroLamports(t *testing.T, db *gorm.DB) bool {
 	t.Helper()
 	definition := constraintExpression(
@@ -334,9 +279,7 @@ func feeShapeRefusesZeroLamports(t *testing.T, db *gorm.DB) bool {
 		strings.Contains(definition, "maximum_fee_atomic > (0)::numeric")
 }
 
-// constraintExpression returns the live CHECK body, so every assertion in this
-// file is made against what the database actually enforces rather than against
-// the migration text that was supposed to produce it.
+// constraintExpression reads the live CHECK body, not the migration text.
 func constraintExpression(t *testing.T, db *gorm.DB, table, name string) string {
 	t.Helper()
 	var definition string

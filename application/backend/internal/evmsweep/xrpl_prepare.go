@@ -18,21 +18,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// xrplSweepLedgerWindow is how many ledgers a signed consolidation stays
-// includable for: about eighty seconds, the same window the withdrawal lane
-// offers. Too short and a congested network drops the plan; too long and a
-// no-send proof cannot release a wedged fee hold for that long.
+// ~80 s: shorter drops the plan under congestion, longer delays the no-send proof that frees a hold.
 const xrplSweepLedgerWindow = uint32(20)
 
-// PrepareXRPLSignedAttempt signs one XRP consolidation and commits the
-// evidence. It shares its locking with the other families through
-// lockPreparationAuthority, so all take session, item and execution in the
-// same order as ClaimPreparation. One key signs: the treasury is only the
-// destination. The account sequence replaces the nonce column and is read
-// from the node before the fenced transaction opens, so a node round trip is
-// never made while holding the nonce cursor and the address-lane lock. The
-// ledger window is chosen here, not autofilled, so the exact window is
-// recorded. Only XRP reaches this path; an issued currency cannot be a sweep item.
+// Locks session, item, execution in ClaimPreparation's order; node calls happen before the transaction.
+// The ledger window is set here, not autofilled, so the exact window is recorded.
 func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 	ctx context.Context,
 	lease PreparationLease,
@@ -52,8 +42,7 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		return nil, ErrExecutionConflict
 	}
 
-	// Two cheap preflight reads, neither authoritative; the transaction below
-	// re-proves both under locks.
+	// Preflight only, not authoritative: the transaction below re-proves both under locks.
 	live, err := s.leaseIsLive(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -78,9 +67,7 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		if err != nil {
 			return nil, normalizeExecutionError(err)
 		}
-		// The node call, outside the fenced transaction. The sequence is read
-		// fresh, not reused from the observation: one the chain has since
-		// consumed yields tefPAST_SEQ after the fee hold is taken.
+		// Read fresh, not reused from the observation: a consumed sequence fails tefPAST_SEQ after the hold.
 		reading, err = network.node.AccountAtValidatedLedger(ctx, lease.SourceAddress)
 		if err != nil {
 			return nil, normalizeExecutionError(err)
@@ -121,8 +108,7 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 			return nil
 		}
 		if signedAlready {
-			// The preflight saw evidence that is not here under locks. Never sign
-			// without a key resolved for this exact identity; retry instead.
+			// Evidence vanished under locks: never sign without a key resolved for this identity; retry.
 			return ErrExecutionUnavailable
 		}
 		now, err := loadPlanningDatabaseTime(tx)
@@ -157,9 +143,8 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 			return err
 		}
 		attempt = PreparedSweepAttempt{
-			ExecutionID:           lease.ExecutionID,
-			ExecutionFencingToken: lease.FencingToken,
-			// Both are required by validInitialBroadcastAttempt.
+			ExecutionID:             lease.ExecutionID,
+			ExecutionFencingToken:   lease.FencingToken,
 			NonceStateID:            evidence.NonceStateID,
 			NonceAllocationID:       ids.NonceAllocationID,
 			AllocationFencingToken:  evidence.AllocationFencingToken,
@@ -184,9 +169,6 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 	return &attempt, nil
 }
 
-// xrplSweepPlan is the fence and the amounts one signing commits to, carried
-// from the builder to the decoder so the sidecar cannot describe a different
-// transaction than the one that was signed.
 type xrplSweepPlan struct {
 	source             string
 	accountSequence    uint32
@@ -195,18 +177,13 @@ type xrplSweepPlan struct {
 	feeDrops           int64
 }
 
-// xrplSweepPayment builds the Payment from rows this transaction holds locks
-// on, never from the caller. No SendMax, no partial-payment flag (both let
-// the ledger deliver less than planned) and no DestinationTag (the treasury is
-// this deployment's own account).
+// No SendMax or partial-payment flag: both let the ledger deliver less than planned.
 func xrplSweepPayment(
 	authority preparationAuthority,
 	resolved ResolvedXRPLSourceSigner,
 	reading XRPLAccountReading,
 	network XRPLPlanningNetwork,
 ) (map[string]any, xrplSweepPlan, error) {
-	// An XRPL consolidation is always a native Payment; no issued asset can
-	// become a sweep item.
 	if authority.Evidence.erc20Plan != nil {
 		return nil, xrplSweepPlan{}, fmt.Errorf(
 			"%w: an XRPL consolidation has no token leg", ErrExecutionConflict,
@@ -249,17 +226,14 @@ func xrplSweepPayment(
 	if err != nil {
 		return nil, xrplSweepPlan{}, err
 	}
-	// The signed fee must be the one the hold was sized from: larger overdraws
-	// the hold, smaller queues below the open-ledger cost forever.
+	// Must equal the fee the hold was sized from: larger overdraws it, smaller may queue forever.
 	if feeDrops != network.feeDrops {
 		return nil, xrplSweepPlan{}, fmt.Errorf(
 			"%w: the plan reserved %d drops of fee but this network offers %d",
 			ErrExecutionConflict, feeDrops, network.feeDrops,
 		)
 	}
-	// The reserve rule restated against the live reading: a trust line created
-	// between planning and signing raises the reserve, and this is the last
-	// moment to notice.
+	// Re-checked on the live reading: a trust line created since planning raises the reserve.
 	spend := new(big.Int).Add(big.NewInt(amount), big.NewInt(feeDrops))
 	remaining := new(big.Int).Sub(big.NewInt(reading.BalanceDrops), spend)
 	if remaining.Cmp(big.NewInt(reading.ReserveDrops())) < 0 {
@@ -302,8 +276,6 @@ func xrplSweepPayment(
 	}, nil
 }
 
-// decodeXRPLSignedSweep turns the signer's hex blob into the durable form. The
-// hash is re-derived from the bytes and compared with the signer's claim.
 func decodeXRPLSignedSweep(
 	blob, hash string, plan xrplSweepPlan,
 ) (XRPLSignedSweep, error) {
@@ -339,9 +311,7 @@ func decodeXRPLSignedSweep(
 	}, nil
 }
 
-// xrplDropAmount narrows a stored atomic amount to int64. Int64() on a wider
-// value wraps, which would sign a small or negative amount with every address
-// check still passing.
+// Int64() on a wider value wraps, which would sign a small or negative amount.
 func xrplDropAmount(amount *big.Int) (int64, error) {
 	if amount == nil || amount.Sign() <= 0 {
 		return 0, fmt.Errorf(
@@ -357,11 +327,7 @@ func xrplDropAmount(amount *big.Int) (int64, error) {
 	return amount.Int64(), nil
 }
 
-// loadPersistedXRPLSweepAttempt replays committed evidence, re-deriving the
-// transaction id from the stored bytes. It cannot reuse the other families'
-// loaders: those parse a nonce (NULL here) or join sidecars an XRPL intent has
-// no row in. The sidecar's typed sequence and window are what a no-send proof
-// compares against, so they are read rather than decoded from the bytes.
+// Not the shared loaders: they parse a nonce (NULL here) or join other families' sidecars.
 func loadPersistedXRPLSweepAttempt(
 	tx *gorm.DB,
 	lease PreparationLease,
@@ -435,8 +401,6 @@ func loadPersistedXRPLSweepAttempt(
 	if result.RowsAffected == 0 {
 		return PreparedSweepAttempt{}, false, nil
 	}
-	// Every identifier must be the deterministic one, so a replay can never
-	// return another lease's evidence.
 	if row.IntentID != ids.SignedIntentID ||
 		row.AllocationID != ids.NonceAllocationID ||
 		row.AttemptID != ids.BroadcastAttemptID ||
@@ -448,14 +412,12 @@ func loadPersistedXRPLSweepAttempt(
 		row.Protocol != XRPLProfile.Namespace {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// An XRPL allocation must carry no nonce.
 	if row.Nonce != nil && *row.Nonce != "" {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
 	if len(row.SignedTransactionSHA256) != sha256.Size {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}
-	// A replayed attempt must be as broadcastable as a fresh one.
 	if row.NonceStateID == uuid.Nil || len(row.SignedTransactionBytes) == 0 {
 		return PreparedSweepAttempt{}, false, ErrExecutionConflict
 	}

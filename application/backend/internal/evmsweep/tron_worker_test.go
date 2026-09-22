@@ -29,19 +29,10 @@ func (s *stubTronBroadcaster) BroadcastRaw(
 	return s.accepted, s.code, s.err
 }
 
-// tronNodeTestReference is Tron mainnet's CAIP-2 reference, the genesis block's
-// hash prefix.
+// tronNodeTestReference is Tron mainnet's CAIP-2 reference.
 const tronNodeTestReference = "0x2b6653dc"
 
-// validationOnlyStores returns stores whose handles are non-nil and MUST NOT be
-// used for a query. The execution store carries an empty Tron keyring so the
-// Tron worker's resolver guard admits it; a Solana or XRPL test swaps in its
-// own resolver.
-//
-// The tests below exercise constructor argument validation, which happens before
-// any statement runs, so a real database would add a container to a package that
-// currently runs in milliseconds and would test nothing extra. Anything that
-// actually reads or writes belongs in internal/repositories, against Postgres.
+// validationOnlyStores' handles must never run a query; the empty Tron keyring passes the resolver guard.
 func validationOnlyStores(t *testing.T) (*Store, *ExecutionStore) {
 	t.Helper()
 	return &Store{db: &gorm.DB{}},
@@ -81,11 +72,7 @@ func tronWorkerFixture(t *testing.T) (*TronSweepWorker, *stubTronBroadcaster) {
 	return worker, broadcaster
 }
 
-// stubLane is the minimal chainLane fake used to prove that the shared worker
-// itself -- not just its three per-chain callers -- refuses a lane from
-// another chain, both at construction and against a claimed lease. Its
-// reserve/prepare/broadcast methods panic because no test using it may ever
-// reach a money decision: reaching one IS the failure.
+// stubLane's money methods panic: a test that reaches one has already failed.
 type stubLane struct{ namespace string }
 
 func (l stubLane) Namespace() string                 { return l.namespace }
@@ -105,23 +92,13 @@ func (l stubLane) broadcast(context.Context, []byte, string) (string, error) {
 	panic("stubLane.broadcast must never run")
 }
 
-// validChainWorkerConfig clears every bound newChainSweepWorker enforces, so
-// the two tests below isolate the one thing they are named for -- the
-// namespace check -- rather than an incidentally empty config. (A zero-value
-// WorkerConfig fails LeaseDuration/Owner validation regardless of namespace,
-// which would make TestChainSweepWorkerAcceptsItsOwnLane fail for the wrong
-// reason.)
+// validChainWorkerConfig passes every other bound, so only the namespace check can refuse.
 var validChainWorkerConfig = WorkerConfig{
 	Owner: "chain-sweep-test", LeaseDuration: 2 * time.Minute,
 	PlanningPageSize: 10, NodeTimeout: 5 * time.Second,
 	BroadcastTimeout: 3 * time.Second,
 }
 
-// TestChainSweepWorkerRefusesAMismatchedLane proves newChainSweepWorker itself
-// refuses a lane from another chain. Each per-chain constructor validated its
-// own namespace in a dedicated block; one generic constructor must keep that
-// refusal, or a Solana worker could drive the XRPL lane and sign against the
-// wrong reserve.
 func TestChainSweepWorkerRefusesAMismatchedLane(t *testing.T) {
 	store, executions := validationOnlyStores(t)
 	_, err := newChainSweepWorker(
@@ -136,8 +113,6 @@ func TestChainSweepWorkerRefusesAMismatchedLane(t *testing.T) {
 	}
 }
 
-// TestChainSweepWorkerAcceptsItsOwnLane is the non-vacuity check for the test
-// above: a lane whose namespace matches the profile must be accepted.
 func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
 	store, executions := validationOnlyStores(t)
 	if _, err := newChainSweepWorker(
@@ -148,29 +123,12 @@ func TestChainSweepWorkerAcceptsItsOwnLane(t *testing.T) {
 	}
 }
 
-// TestAChainSweepWorkerRefusesALeaseFromAnotherFamily covers the SECOND
-// namespace check, the one inside the shared ProcessNext.
-//
-// It is a different guard from the constructor's: this one fires after a lease
-// has already been claimed and is held by this worker, which is what a
-// blockchain changing family underneath a running deployment looks like.
-// Signing there would spend with the wrong chain's key.
-//
-// It was measured VACUOUS before this test existed. Mutating the comparison to
-// `false && lease.Namespace != w.lane.Namespace()` left all 392 tests green,
-// so the only thing between a re-pointed blockchain and a wrong-key signature
-// was a line no test ever executed.
-//
-// Returning ErrPolicyDrift rather than nil is the positive half: ProcessNext
-// swallows ErrNoPreparation and returns nil, so a lane with no work in it
-// cannot satisfy this assertion -- a lease really was claimed and refused.
+// ProcessNext's check after a claim; ErrPolicyDrift, not nil, proves a lease was claimed and refused.
 func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
 	fixture := newTronSweepFixture(t)
 	fixture.sweepToReservation(t)
 
-	// A worker labelled XRPL pointed at the blockchain holding a claimable Tron
-	// preparation. Construction is legitimate -- the lane and the profile agree
-	// -- so only the claimed lease can reveal the mismatch.
+	// Construction is legitimate (lane and profile agree), so only the claimed lease reveals the mismatch.
 	foreign, err := newChainSweepWorker(
 		fixture.store, fixture.executions, XRPLProfile, fixture.blockchainID,
 		stubLane{namespace: XRPLProfile.Namespace}, validChainWorkerConfig,
@@ -189,9 +147,7 @@ func TestAChainSweepWorkerRefusesALeaseFromAnotherFamily(t *testing.T) {
 	}
 }
 
-// TestTronSweepWorkerRefusesAStoreWithoutATronResolver mirrors the Solana and
-// XRPL guards: an execution store built for another family would take Tron
-// leases and refuse every signature, a lane that consolidates nothing.
+// Otherwise the lane would claim Tron leases and refuse every signature, sweeping nothing.
 func TestTronSweepWorkerRefusesAStoreWithoutATronResolver(t *testing.T) {
 	store, executions := validationOnlyStores(t)
 	foreign := &ExecutionStore{db: executions.db}
@@ -227,13 +183,7 @@ func TestTronSweepWorkerRefusesAStoreWithoutATronResolver(t *testing.T) {
 	}
 }
 
-// TestTronSweepWorkerRefusesMismatchedNetworks proves the three network views
-// must describe the same chain.
-//
-// They are separate values so each can be built where its own evidence lives,
-// which means nothing structural stops them disagreeing. A worker that observed
-// one network and quoted against another would price a sweep on the wrong
-// chain's governance parameters and pin that price into an immutable plan.
+// Observing one network and quoting another would pin the wrong chain's price into an immutable plan.
 func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 	node := stubTronNode{reference: tronNodeTestReference}
 	config := TronSweepWorkerConfig{
@@ -262,8 +212,7 @@ func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 		t.Fatalf("two different blockchains were composed into one worker: %v", err)
 	}
 
-	// The same must hold for the provider label, which is what an audit reads to
-	// tell which component produced a row.
+	// The provider label must agree too: audits read it to tell which component wrote a row.
 	mismatchedProvider, err := NewTronPlanningNetwork(
 		left, tronNodeTestReference, "other-provider", node, TronFeePolicyDigest(),
 	)
@@ -277,13 +226,7 @@ func TestTronSweepWorkerRefusesMismatchedNetworks(t *testing.T) {
 	}
 }
 
-// TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease covers the bound that is
-// easy to misconfigure and expensive to get wrong.
-//
-// Every node call happens inside the lease, and the write that follows needs the
-// lease still valid. A timeout at or beyond the lease means the call can consume
-// the whole window and the signature then lands against an expired lease — which
-// the database refuses, after the signing key has already been used.
+// A timeout that outlives the lease lets the write land on an expired lease after the key was used.
 func TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease(t *testing.T) {
 	store, executions := validationOnlyStores(t)
 	blockchainID := uuid.New()
@@ -326,13 +269,7 @@ func TestTronSweepWorkerRefusesTimeoutsThatOutliveTheLease(t *testing.T) {
 	}
 }
 
-// TestTronBroadcastReturnsOurOwnHash proves the value handed back to
-// BroadcastInitial is the intent's hash rather than the node's reply.
-//
-// Tron's broadcast reply carries a result CODE, not a transaction id. Returning
-// that code would fail BroadcastInitial's hash comparison on every single send,
-// and the sweep would be recorded ambiguous — signed, possibly sent, and never
-// settled — every time.
+// Tron's broadcast reply carries a result code, not a transaction id.
 func TestTronBroadcastReturnsOurOwnHash(t *testing.T) {
 	worker, broadcaster := tronWorkerFixture(t)
 	wire := []byte{0x0a, 0x02, 0x03}
@@ -353,14 +290,7 @@ func TestTronBroadcastReturnsOurOwnHash(t *testing.T) {
 	}
 }
 
-// TestTronBroadcastTreatsARefusalAsAmbiguous is the most counter-intuitive rule
-// in the lane, and the one worth pinning.
-//
-// Tron answers a duplicate submission with DUP_TRANSACTION_ERROR — a refusal
-// that means the transaction was ALREADY accepted. Reporting a refusal as a
-// durable rejection would release the fee hold and re-plan the address while the
-// first transfer was still confirming, which is a double spend of the plan.
-// Returning an error keeps it ambiguous, and the expiration resolves it.
+// Tron refuses a duplicate with DUP_TRANSACTION_ERROR although it was accepted, so a refusal stays ambiguous.
 func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
 	worker, broadcaster := tronWorkerFixture(t)
 	broadcaster.accepted, broadcaster.code = false, "DUP_TRANSACTION_ERROR"
@@ -374,14 +304,11 @@ func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
 	if returned != "" {
 		t.Fatalf("a refused broadcast returned the hash %q", returned)
 	}
-	// The node's own classification must survive into the error, because it is
-	// the only clue an operator has about why the send did not land.
 	if !strings.Contains(err.Error(), "DUP_TRANSACTION_ERROR") {
 		t.Fatalf("the refusal lost the node's code: %v", err)
 	}
 
-	// A transport error is likewise never a rejection: the bytes may well have
-	// reached a node.
+	// A transport error is never a rejection: the bytes may have reached a node.
 	broadcaster.accepted, broadcaster.err = false, errors.New("connection reset")
 	if _, err := worker.broadcastTronSweep(
 		t.Context(), []byte{0x01}, "0x"+strings.Repeat("cd", 32),
@@ -390,12 +317,7 @@ func TestTronBroadcastTreatsARefusalAsAmbiguous(t *testing.T) {
 	}
 }
 
-// TestSweepReservationTokensAreDerivedFromTheItemAndFamily proves two workers racing the
-// same item converge instead of colliding.
-//
-// ReservationToken is the idempotency key. A random one per attempt would make
-// the two workers issue two DIFFERENT commands for one item, and the loser would
-// be refused as a conflict after its node calls were already spent.
+// The token is the idempotency key: racing workers must issue the same command for one item.
 func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 	item := uuid.New()
 	tron := &chainSweepWorker{lane: stubLane{namespace: TronProfile.Namespace}}
@@ -408,14 +330,10 @@ func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 	if tron.reservationToken(item) == uuid.Nil {
 		t.Fatal("the reservation token derived to the nil UUID")
 	}
-	// It must also not collide with the plan id derived from the same item, which
-	// is a different identity in the same table family.
 	if tron.reservationToken(item) == nativePlanID(item, item) {
 		t.Fatal("the reservation token collides with a plan id")
 	}
-	// The salts are load-bearing and pinned literally: a changed salt is a
-	// different command for the same item, so every in-flight reservation on
-	// that family would stop replaying and be refused as a conflict.
+	// Pinned literally: a changed salt makes every in-flight reservation stop replaying.
 	for namespace, salt := range map[string]string{
 		TronProfile.Namespace:   "tron-sweep-reservation:1",
 		SolanaProfile.Namespace: "solana-sweep-reservation:1",
@@ -428,14 +346,7 @@ func TestSweepReservationTokensAreDerivedFromTheItemAndFamily(t *testing.T) {
 	}
 }
 
-// TestTronSweepTaskNamesCoverEveryTask is the guard on ValidateTasks.
-// TestTronSweepTaskNamesCoverEveryTask is the guard on ValidateTasks.
-//
-// ValidateTasks compares the scheduled set against TaskNames. If Tasks
-// grew a loop that the name list did not, coverage would still pass and the new
-// loop would be reported as unexpected — but if the list grew and Tasks did not,
-// startup would fail with a missing task nobody wrote. Either drift is caught
-// here rather than at boot.
+// Tasks and TaskNames must match, or ValidateTasks fails at boot.
 func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
 	worker, _ := tronWorkerFixture(t)
 	config := TronSweepTaskConfig{PollInterval: time.Minute}
@@ -462,21 +373,13 @@ func TestTronSweepTaskNamesCoverEveryTask(t *testing.T) {
 			t.Fatalf("task %q has no cycle delay", task.Name)
 		}
 	}
-	// The expiry loop is the one whose absence is silent: without it a wedged fee
-	// hold is never released and a project's available balance stays understated
-	// with nothing logging an error.
+	// Without the expiry loop a wedged fee hold is never released, and nothing logs an error.
 	if _, ok := named["canonical-tron-sweep-expiry"]; !ok {
 		t.Fatal("the expiry task is not in the name list")
 	}
 }
 
-// TestTronFeePolicyDigestTracksTheFeeModel proves the digest is derived rather
-// than declared.
-//
-// A plan pins the digest of the policy it was quoted under so a reader can tell
-// whether two plans are comparable. A hand-set constant would stay put while the
-// byte estimates changed underneath it, and plans quoted under materially
-// different rules would claim to share a policy.
+// A hand-set digest would not move when the byte estimates change.
 func TestTronFeePolicyDigestTracksTheFeeModel(t *testing.T) {
 	digest := TronFeePolicyDigest()
 	if !matchesPOSIX(`^sha256:[0-9a-f]{64}$`, digest) {
@@ -485,7 +388,6 @@ func TestTronFeePolicyDigestTracksTheFeeModel(t *testing.T) {
 	if digest != TronFeePolicyDigest() {
 		t.Fatal("the fee policy digest is not stable across calls")
 	}
-	// And it must actually depend on the constants it claims to describe.
 	if !strings.Contains(
 		tronFeePolicyDigestInput(tronNativeTransferBytes, tronTRC20TransferBytes),
 		"native_bytes=320",

@@ -11,16 +11,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// A leg whose broadcast was durably rejected BEFORE the send never left the
-// process: the attempt row says so (`rejected`, network_send_attempted false).
-// That record is a no-send proof on every family, and it is available at once
-// -- unlike the expiry proof, which needs the intent's expiration to pass and
-// the scanner to be current so the chain's silence counts as evidence. On Nile
-// (2026-09-14) a token leg rejected before send held the project's TRX for
-// eleven hours behind an expiry it did not need, because the exit knew only
-// the expiry proof; on Solana and XRPL the same leg has no exit at all.
+// A `rejected` attempt with no network send is a no-send proof, available at once unlike the expiry proof.
 
-// releasedState reads the three rows the exit must leave behind.
 type releasedState struct {
 	Execution string
 	Item      string
@@ -48,8 +40,7 @@ func TestATronLegRejectedBeforeSendReleasesItsHoldAtOnce(t *testing.T) {
 	prepared, _ := f.rejectTokenLegBeforeSend(t)
 	ctx := context.Background()
 
-	// Neither proof the expiry exit relies on is available: the intent has not
-	// expired and the scanner is behind the head.
+	// The expiry proof is unavailable: the intent is live and the scanner lags.
 	var unexpired bool
 	if err := f.db.Raw(`
 		SELECT expiration > clock_timestamp() FROM tron_sweep_transaction_intents
@@ -113,9 +104,7 @@ func TestAnXRPLLegRejectedBeforeSendReleasesItsHold(t *testing.T) {
 	}
 }
 
-// TestASentLegIsNotReleasedByTheRejectionProof is the guard: a refusal that
-// came back from the NODE is ambiguous -- Tron's refusal codes include "already
-// accepted" -- so only the expiry proof may release it, never this one.
+// A node refusal is ambiguous (Tron's codes include "already accepted"): only the expiry proof may release it.
 func TestASentLegIsNotReleasedByTheRejectionProof(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	f.reserve(t)
