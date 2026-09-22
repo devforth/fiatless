@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -180,4 +181,57 @@ func provisionedXRPLChainWithNativePolicy(
 		t.Fatalf("enter the XRP sweep policy: %v", err)
 	}
 	return provisionedXRPLChain(t, db, nodeURL, overrides)
+}
+
+// TestAComposedLaneWithNoPolicyYetStillStarts: the default since migration 33.
+// The API store refused it once, which crash-looped the whole backend.
+func TestAComposedLaneWithNoPolicyYetStillStarts(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t),
+		map[string]string{"XRPL_SWEEP_ENABLED": "true"})
+	if chain.sweepWorker == nil {
+		t.Fatal("XRPL_SWEEP_ENABLED=true composed no lane, so this proves nothing")
+	}
+
+	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	store, err := repositories.NewSQLExternalAPIStore(
+		db, []uuid.UUID{networkID}, nil, chain.PublicAssetCapabilities())
+	if err != nil {
+		t.Fatalf("the API store refused a lane with no sweep policy: %v", err)
+	}
+	listed, err := store.ListAssets(context.Background(), repositories.AssetListQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deposits := 0
+	for _, asset := range listed {
+		if asset.NetworkID != networkID {
+			continue
+		}
+		if asset.DepositEnabled {
+			deposits++
+		}
+		if asset.SweepEnabled {
+			t.Errorf("%s advertises a sweep no policy allows", asset.AssetKey)
+		}
+	}
+	if deposits == 0 {
+		t.Fatal("no XRPL asset takes deposits, so the store never applied the capability")
+	}
+
+	// No policy is no work: every sweep tick idles instead of failing.
+	ran := 0
+	for _, task := range chain.Tasks() {
+		if !strings.Contains(task.Name, "-sweep-") {
+			continue
+		}
+		ran++
+		if err := task.Do(context.Background()); err != nil {
+			t.Errorf("%s failed with no policy: %v", task.Name, err)
+		}
+	}
+	if ran == 0 {
+		t.Fatal("the composed lane scheduled no sweep task")
+	}
 }

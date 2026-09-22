@@ -127,8 +127,8 @@ type evmChain struct {
 	// for, and the published capability must not advertise those.
 	sweepNetworkIDs map[uuid.UUID]struct{}
 
-	// sweepAssetKeys are the asset keys EVM_SWEEP_POLICIES_JSON names per
-	// network; the published sweep capability is ANDed with membership.
+	// sweepAssetKeys are the asset keys the loaded policies name per network;
+	// the published sweep capability is ANDed with membership.
 	sweepAssetKeys map[uuid.UUID][]string
 	// assetRevisions is the allowlist revision every decoder this process
 	// composed is pinned to, per network; see pinAssetRevision.

@@ -185,8 +185,9 @@ func (s *ExecutionStore) ClaimPreparation(
 	if err != nil {
 		return nil, err
 	}
+	// No policy yet: nothing this replica may prepare.
 	if len(policyDigests) == 0 {
-		return nil, ErrPolicyUnavailable
+		return nil, ErrNoPreparation
 	}
 
 	var lease PreparationLease

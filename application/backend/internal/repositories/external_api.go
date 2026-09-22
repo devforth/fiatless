@@ -85,8 +85,7 @@ func (c RuntimeAssetCapability) currentRevision() int64 {
 }
 
 // sweepsAsset reports whether this capability covers one asset by key. An
-// empty set means no asset, never all of them; the constructor refuses
-// SweepEnabled with no keys so the mistake is a startup failure.
+// empty set means no asset, never all of them: a lane with no policy yet.
 func (c RuntimeAssetCapability) sweepsAsset(assetKey string) bool {
 	for _, key := range c.SweepAssetKeys {
 		if key == assetKey {
@@ -148,14 +147,6 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 			return nil, fmt.Errorf(
 				"runtime asset capability for network %s standard %s names no pinned "+
 					"allowlist revision", capability.NetworkID, capability.Standard)
-		}
-		// A sweep capability with no asset keys would publish nothing, silently;
-		// refuse it so a chain that forgets its policy assets fails to start.
-		if capability.SweepEnabled && len(capability.SweepAssetKeys) == 0 {
-			return nil, fmt.Errorf(
-				"runtime asset capability for network %s standard %s advertises "+
-					"sweeping but names no policy asset key",
-				capability.NetworkID, capability.Standard)
 		}
 		key := runtimeAssetCapabilityKey{networkID: capability.NetworkID, standard: capability.Standard}
 		if _, duplicate := assetCapabilities[key]; duplicate {
