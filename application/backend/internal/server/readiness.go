@@ -96,6 +96,10 @@ type readinessProbe struct {
 	db        *gorm.DB
 	scheduler gocron.Scheduler
 	lanes     []string
+	// failures are the chains that were configured and did not compose. They
+	// are absent from a.Chains by then, and absent looks exactly like never
+	// configured -- so this is carried separately or the degradation is silent.
+	failures []app.ChainFailure
 }
 
 func newReadinessProbe(a *app.App) readinessCheck {
@@ -107,6 +111,7 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			probe.lanes = append(probe.lanes, chain.Name())
 		}
 		sort.Strings(probe.lanes)
+		probe.failures = a.ChainFailures
 	}
 	return probe.report
 }
@@ -130,6 +135,7 @@ func (p *readinessProbe) report(ctx context.Context) readinessReport {
 	}
 	report.Checks = append(report.Checks,
 		p.checkSchema(ctx),
+		p.checkChains(),
 		p.checkTasks(ctx),
 		p.checkMoneyLanes(ctx),
 	)
@@ -411,4 +417,28 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 			lanes.Halted)
 	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
+}
+
+// checkChains reports the chains that were configured and did not compose.
+//
+// It is deliberately checkFailed rather than a note: a configured chain that
+// is not running is not a healthy deployment, and /readyz saying "degraded" is
+// how an operator finds out before a user does. It does not restart anything
+// -- the container's restart policy acts on the process exiting, not on the
+// health status -- which is the whole point, because the lanes that DID
+// compose keep settling money while this is red.
+func (p *readinessProbe) checkChains() readinessCheckResult {
+	if len(p.failures) == 0 {
+		return readinessCheckResult{Name: "chains", Status: checkOK}
+	}
+	reasons := make([]string, 0, len(p.failures))
+	for _, failure := range p.failures {
+		reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
+	}
+	sort.Strings(reasons)
+	return readinessCheckResult{
+		Name: "chains", Status: checkFailed,
+		Detail: "configured but not composed, so nothing is watching them -- " +
+			strings.Join(reasons, "; "),
+	}
 }

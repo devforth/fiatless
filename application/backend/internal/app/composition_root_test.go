@@ -97,30 +97,29 @@ func composeEnvironment(t *testing.T, nodeURL string) {
 	t.Setenv("BITCOIN_CANONICAL_ENABLED", "true")
 }
 
-// TestUnsafeConfigurationRefusesBeforeTasksOrListenersStart is the first test to
-// call app.New at all (R0).
+// TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt is the composition
+// root's safety unit (R0), restated 2026-09-22.
 //
-// The ordering in cmd/fiatless/main.go is the whole safety argument:
+// It used to assert the opposite: a Bitcoin node serving another network's
+// genesis made app.New return an error and a nil App, so main.go's log.Fatalf
+// ran and nothing started. That is the stronger-sounding guarantee and it was
+// measured to be the more dangerous one. On 2026-09-22 three unrelated
+// provisioning failures inside one hour -- a Solana provider's monthly cap, a
+// four-day-old image against a current override, and an EVM sweep policy naming
+// a token not yet admitted -- each killed the whole backend. The first had been
+// crash-looping 1,919 times and had frozen four healthy chains for three days,
+// while their own nodes were fine.
 //
-//	application, err := app.New(ctx, cfg)   // ← refuses here
-//	if err != nil { log.Fatalf(...) }
-//	application.StartTasks()                 // ← never reached
-//	server.New(application).Run(ctx)         // ← never reached
-//
-// So "unsafe configurations fail before any listener or money task starts" is
-// enforced entirely by app.New returning an error. Nothing executed that until
-// now: every composition test in this repository enters at the chain's own
-// envconfig → Init → Provision sequence, one level below the seam where tasks
-// are registered and the HTTP listener is mounted.
-//
-// Both halves run the same harness and differ in one value — the genesis hash
-// the node serves — so the refusal is demonstrably the only difference.
-func TestUnsafeConfigurationRefusesBeforeTasksOrListenersStart(t *testing.T) {
+// The guarantee that actually matters is not that the process dies. It is that
+// the misconfigured chain cannot move money. Both halves below prove exactly
+// that, and the process stays up either way, because the lanes that DID compose
+// are still settling other people's money.
+func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 	// Bitcoin signet's real truncated genesis, which is what a testnet
 	// deployment's CAIP-2 reference is.
 	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 
-	t.Run("a node on another network refuses", func(t *testing.T) {
+	t.Run("a node on another network composes nothing", func(t *testing.T) {
 		composeEnvironment(t, bitcoinGenesisNode(t, "deadbeef"))
 		cfg, err := config.LoadConfig()
 		if err != nil {
@@ -128,26 +127,51 @@ func TestUnsafeConfigurationRefusesBeforeTasksOrListenersStart(t *testing.T) {
 		}
 
 		application, err := New(context.Background(), cfg)
-		if err == nil {
-			t.Fatal("app.New accepted a Bitcoin node serving another network's " +
-				"genesis. main.go would then call StartTasks and mount the HTTP " +
-				"listener over a runtime ingesting the wrong chain")
+		if err != nil {
+			t.Fatalf("app.New killed the process over one chain: %v. Every other "+
+				"chain in a deployment would be down with it", err)
 		}
-		// A nil App is what makes the refusal structural rather than advisory:
-		// main.go's next statement is application.StartTasks(), so there is
-		// nothing to start tasks on.
-		if application != nil {
-			t.Fatal("a refused composition returned a usable App, so StartTasks " +
-				"and the listener are reachable after the refusal")
+		if application == nil {
+			t.Fatal("app.New returned no error and no App")
 		}
-		if !strings.Contains(err.Error(), "provision") {
-			t.Fatalf("refusal %q does not name the provisioning step an operator "+
-				"has to act on", err)
+		t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+
+		// The whole safety argument. a.Chains is what the task collector, the
+		// router, readiness and the public API store all read, so a chain absent
+		// from it schedules no work and POST /wallets will not hand out an
+		// address on it. Bitcoin was the ONLY configured chain here, so an empty
+		// list is the complete statement.
+		if len(application.Chains) != 0 {
+			t.Fatalf("a chain whose node serves another network composed anyway: %d "+
+				"chains are live", len(application.Chains))
+		}
+
+		// Absent is indistinguishable from never-configured, and a lane that is
+		// silently not running is this system's worst failure shape. The failure
+		// has to be recorded and it has to name the reason an operator acts on.
+		if len(application.ChainFailures) != 1 {
+			t.Fatalf("ChainFailures = %#v, want exactly the one chain that failed",
+				application.ChainFailures)
+		}
+		failure := application.ChainFailures[0]
+		if failure.Chain != "Bitcoin" {
+			t.Fatalf("the recorded failure names %q, not the chain that failed",
+				failure.Chain)
+		}
+		if failure.Err == nil || !strings.Contains(failure.Err.Error(), "provision") {
+			t.Fatalf("the recorded reason %v does not name the provisioning step",
+				failure.Err)
+		}
+
+		// And the step main.go takes next must still work, or "the process
+		// survives it" is a phrase rather than a property.
+		if err := application.StartTasks(); err != nil {
+			t.Fatalf("StartTasks failed after a chain did not compose: %v", err)
 		}
 	})
 
-	// The positive control. Without it the test above would pass if app.New
-	// refused EVERYTHING — including a correct configuration — which is a broken
+	// The positive control. Without it the case above would pass if app.New
+	// composed NOTHING — including a correct configuration — which is a dead
 	// deployment that looks like a working guard.
 	t.Run("the same harness composes when the node is right", func(t *testing.T) {
 		composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
@@ -159,23 +183,29 @@ func TestUnsafeConfigurationRefusesBeforeTasksOrListenersStart(t *testing.T) {
 		application, err := New(context.Background(), cfg)
 		if err != nil {
 			t.Fatalf("app.New refused a correctly configured deployment: %v. The "+
-				"negative case above would then prove nothing", err)
+				"case above would then prove nothing", err)
 		}
 		if application == nil {
 			t.Fatal("app.New returned no error and no App")
 		}
 		t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
-		// And the step main.go takes next actually works, which is what makes
-		// "before tasks start" a meaningful boundary rather than a phrase.
+		if len(application.Chains) != 1 {
+			t.Fatalf("composed %d chains on a correct configuration, want 1",
+				len(application.Chains))
+		}
+		if len(application.ChainFailures) != 0 {
+			t.Fatalf("a correct configuration recorded failures: %#v",
+				application.ChainFailures)
+		}
+
 		if err := application.StartTasks(); err != nil {
 			t.Fatalf("StartTasks failed on a composed application: %v", err)
 		}
 		jobs := application.Scheduler.Jobs()
 		if len(jobs) == 0 {
-			t.Fatal("StartTasks registered no jobs, so the negative case's " +
-				"refusal is not being compared against a deployment that would " +
-				"otherwise have scheduled work")
+			t.Fatal("StartTasks registered no jobs, so the case above is not being " +
+				"compared against a deployment that would otherwise schedule work")
 		}
 	})
 }
@@ -215,4 +245,86 @@ func compositionBlockHeight(genesis, hash string) (uint64, error) {
 		return 0, fmt.Errorf("unknown block hash %q", hash)
 	}
 	return height, nil
+}
+
+// refusingSolanaNode answers every Solana RPC the way a provider over its
+// monthly allowance does. getGenesisHash is the first call canonical
+// provisioning makes, so this is where the chain stops.
+func refusingSolanaNode(t *testing.T) string {
+	t.Helper()
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0", "id": request.ID,
+			"error": map[string]any{
+				"code": 429, "message": "Monthly capacity limit exceeded",
+			},
+		})
+	}))
+	t.Cleanup(node.Close)
+	return node.URL
+}
+
+// TestOneChainsProviderDoesNotStopTheOthers is the scenario, reproduced.
+//
+// On 2026-09-22 a Solana provider's monthly cap was reached at 00:50. By 05:20
+// Bitcoin, Ethereum, Tron and XRPL had all stopped ingesting -- not because
+// anything was wrong with them, but because the Solana provisioning error
+// reached main.go's log.Fatalf and Docker restarted the process, 1,919 times
+// over three days.
+//
+// The chain that fails here is the one that failed there, refused by the same
+// error its provider returned. What must NOT happen is the healthy chain going
+// with it.
+func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
+	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+
+	// A second chain, configured exactly as a deployment configures it, whose
+	// provider is over its allowance.
+	t.Setenv("SOLANA_WALLET_MNEMONIC",
+		"abandon abandon abandon abandon abandon abandon "+
+			"abandon abandon abandon abandon abandon about")
+	t.Setenv("SOLANA_NODE_URL", refusingSolanaNode(t))
+	t.Setenv("SOLANA_CANONICAL_ENABLED", "true")
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
+	application, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("one chain's provider took the whole composition down: %v", err)
+	}
+	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+
+	var composed []string
+	for _, chain := range application.Chains {
+		composed = append(composed, chain.Name())
+	}
+	if len(composed) != 1 || composed[0] != "Bitcoin" {
+		t.Fatalf("composed %v, want only Bitcoin: the healthy chain must survive "+
+			"the unhealthy one, and the unhealthy one must not compose", composed)
+	}
+	if len(application.ChainFailures) != 1 ||
+		application.ChainFailures[0].Chain != "Solana" {
+		t.Fatalf("ChainFailures = %#v, want exactly Solana", application.ChainFailures)
+	}
+	if reason := application.ChainFailures[0].Err.Error(); !strings.Contains(
+		reason, "Monthly capacity limit exceeded") {
+		t.Fatalf("the recorded reason %q does not carry what the provider said, "+
+			"which is the only thing that tells an operator to go top up", reason)
+	}
+
+	// The healthy chain is not merely listed: its work is scheduled.
+	if err := application.StartTasks(); err != nil {
+		t.Fatalf("StartTasks failed while one chain was degraded: %v", err)
+	}
+	if len(application.Scheduler.Jobs()) == 0 {
+		t.Fatal("no job was scheduled, so 'the others keep running' is unproven")
+	}
 }

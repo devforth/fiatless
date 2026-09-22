@@ -53,6 +53,21 @@ type App struct {
 	// DepositWalletAddressTypes is the runtime capability map POST /wallets
 	// admits against; a network absent from it cannot accept allocation commands.
 	DepositWalletAddressTypes map[uuid.UUID]string
+
+	// ChainFailures names every configured chain that could not provision, with
+	// the reason. Such a chain is absent from Chains, so nothing schedules work
+	// against it and the public API will not hand out an address for it -- but
+	// absent is indistinguishable from never-configured, and a lane that is
+	// silently not running is this system's worst failure shape. This is what
+	// makes it say so: readiness reports it and the console renders the chain
+	// as not composed.
+	ChainFailures []ChainFailure
+}
+
+// ChainFailure is one configured chain that did not compose.
+type ChainFailure struct {
+	Chain string
+	Err   error
 }
 
 // New connects the database, seeds reference data and wires up every chain the
@@ -139,15 +154,39 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	// Provision runs after every chain is initialized and before the
 	// deposit-wallet worker is built, so a chain's activation hook exists before
 	// the allocation store and no money worker starts against a partial runtime.
+	//
+	// A chain that cannot provision does NOT take the process with it. It is
+	// dropped from a.Chains, and a.Chains is what every consumer reads: the task
+	// collector, the router, readiness, and the public API store. So nothing
+	// schedules work against it, and POST /wallets refuses an address on that
+	// network rather than handing out one nothing is watching. markComposedChains
+	// then clears its chains.is_active, which the console renders as not composed.
+	//
+	// It used to return the error, which main.go turns into log.Fatalf. Measured
+	// 2026-09-22: three unrelated failures inside one hour -- a Solana provider's
+	// monthly cap, a four-day-old image against a current override, and an EVM
+	// sweep policy naming a token not yet admitted -- and every one of them took
+	// the whole backend down. The first had been crash-looping 1,919 times and
+	// had frozen four healthy chains for three days. The blast radius is the
+	// defect; each individual refusal was correct.
+	provisioned := make([]chains.Chain, 0, len(a.Chains))
 	for _, chain := range a.Chains {
 		provisioner, ok := chain.(chains.Provisioner)
 		if !ok {
+			provisioned = append(provisioned, chain)
 			continue
 		}
 		if err := provisioner.Provision(ctx); err != nil {
-			return nil, fmt.Errorf("provision %s: %w", chain.Name(), err)
+			a.ChainFailures = append(a.ChainFailures,
+				ChainFailure{Chain: chain.Name(), Err: err})
+			applog.L().Error(
+				"chain did not compose; the process continues without it",
+				"chain", chain.Name(), "error", err)
+			continue
 		}
+		provisioned = append(provisioned, chain)
 	}
+	a.Chains = provisioned
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
