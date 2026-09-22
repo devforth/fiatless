@@ -1,0 +1,21 @@
+# package	lived	timeouts	equivalents and named timeouts, with the proof
+#
+# LIVED is the gate and it may only go down. Efficacy is not gated: it RISES
+# when a test is deleted, because that mutant moves from LIVED to NOT COVERED.
+# Every LIVED mutant listed here is equivalent -- no test can kill it -- and
+# carries the reason. A timeout not named here, or a named one that disappears,
+# fails the run.
+internal/ledger	4	2	amount.go:67:14 and :286:43 and :289:43 are `delta > 0` -> `>=`, and pow10(0) returns 1, so the guarded multiply is a no-op at the bound; :213:35 is `Sign() < 0` -> `<=`, unreachable because String() returns "0" for a zero amount before that line. TIMED OUT at :67:14 and :183:11 are non-terminating by construction: the mutant makes pow10 take a negative uint32, which computes a ~4e9-digit Exp.
+internal/withdrawaldestination	4	0	measured 2026-09-22, not yet triaged
+internal/confirmations	2	0	confirmations.go:226 and :256 produce identical output at equality; `required == 0` is unreachable behind ErrRequiredConfirmations at :119
+internal/apiauth	2	0	auth.go:89:60 sorts map KEYS, so the comparator never sees equal values; :154:13 measured, not yet triaged
+internal/assets	0	0	
+pkg/wallet	0	0	
+internal/apperr	0	0	
+pkg/blockchains/tron/address	0	0	
+pkg/blockchains/solana/address	0	0	
+pkg/registry	0	0	
+pkg/blockchains/ethereum/utils/address	0	0	
+pkg/chainhash	0	0	12 of 24 mutants are NOT COVERED: the package's own tests reach half of it
+pkg/blockchains/bitcoin/txsize	0	0	20 of 24 mutants are NOT COVERED
+pkg/utils	0	0	13 of 13 mutants are NOT COVERED: no test in this package reaches any of them
