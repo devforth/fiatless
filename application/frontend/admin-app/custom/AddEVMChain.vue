@@ -7,50 +7,34 @@
     </template>
 
     <div class="space-y-4">
-      <p class="text-[13px] text-consoleTextDim">Stages the network as pending. It composes on the next backend restart.</p>
+      <p class="text-[13px] text-consoleTextDim">Takes effect after a backend restart.</p>
       <p v-if="registryError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
         {{ registryError }}
       </p>
       <div>
-        <label class="block mb-1 text-sm font-medium text-consoleText text-consoleTextDim">Select EVM chain from the registry</label>
+        <label class="block mb-1 text-sm font-medium text-consoleTextDim">Chain</label>
         <Select class="w-full" v-model="selectedChainId" :options="chainOptions" @update:modelValue="onChainSelected" placeholder="Select a chain" />
       </div>
 
       <div v-if="selectedChain" class="space-y-3">
-        <p class="text-xs text-consoleTextDim">
-          Use the testnet profile IDs registered by your operations team, with a node profile for
-          chain {{ selectedChain.chain_id }}. No endpoint URL, mnemonic or API key is sent by this form.
-        </p>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Signer profile ID</label>
+          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Signer profile ID<InfoTip text="Profile IDs from the backend configuration. No secrets are sent." /></label>
           <Input type="text" fullWidth v-model="signerProfile" placeholder="evm-hot-a" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Node profile ID</label>
+          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Node profile ID</label>
           <Input type="text" fullWidth v-model="nodeProfile" placeholder="polygon-node" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Historical indexer profile ID</label>
+          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Indexer profile ID</label>
           <Input type="text" fullWidth v-model="indexerProfile" placeholder="polygon-indexer" />
         </div>
         <div>
-          <label class="block mb-1 text-xs font-medium text-consoleText text-consoleTextDim">Coin type (SLIP-44)</label>
+          <label class="block mb-1 text-xs font-medium text-consoleTextDim">Coin type (SLIP-44)<InfoTip text="The treasury is derived at this coin type and fixed at restart. EVM default: 60." /></label>
           <Input type="number" fullWidth v-model="slip44" />
-          <p class="mt-1 text-xs text-consoleTextDim">
-            60 is what EVM wallets and the built-in networks derive with on every chain. The treasury address derived
-            at this coin type is bound immutably when the backend restarts.
-            <span v-if="registrySlip44 !== null && registrySlip44 !== slip44">
-              The registry lists {{ registrySlip44 }} for this chain; that is a registry label, not a derivation default.
-            </span>
-          </p>
         </div>
-        <p
-          class="text-xs"
-          :class="isV1NativeAssetSupported ? 'text-consoleTextDim' : 'text-consoleNegative'"
-        >
-          Dynamic EVM v1 supports native assets with exactly 18 decimals.
-          <span v-if="selectedNativeDecimals === null">This registry entry does not declare decimals, so 18 will be sent explicitly.</span>
-          <span v-else>Selected registry value: {{ selectedNativeDecimals }}.</span>
+        <p v-if="!isV1NativeAssetSupported" class="text-xs text-consoleNegative">
+          Native asset must have {{ REQUIRED_NATIVE_DECIMALS }} decimals (registry: {{ selectedNativeDecimals }}).
         </p>
       </div>
 
@@ -73,6 +57,7 @@
 import { ref, computed } from 'vue';
 import { Select, Input, Dialog, Button } from '@/afcl';
 import { can } from './can';
+import InfoTip from './InfoTip.vue';
 import {
   DEFAULT_EVM_SLIP44,
   REQUIRED_NATIVE_DECIMALS,
@@ -103,11 +88,6 @@ const chainOptions = computed(() =>
   availableChains.value.map((c) => ({ label: `${c.name} (${c.chain_id})`, value: c.chain_id })),
 );
 
-const registrySlip44 = computed<number | null>(() => {
-  const value = selectedChain.value?.slip44;
-  return typeof value === 'number' && value > 0 ? value : null;
-});
-
 const selectedNativeDecimals = computed(() => nativeDecimalsOf(selectedChain.value));
 
 const isV1NativeAssetSupported = computed(
@@ -124,7 +104,7 @@ const dialogButtons = computed(() =>
           options: { variant: 'secondary', disabled: saving.value },
         },
         {
-          label: 'Stage this chain',
+          label: 'Add chain',
           onclick: () => void saveBlockchain(),
           options: { disabled: !selectedChain.value || saving.value, loader: saving.value },
         },
@@ -148,9 +128,7 @@ async function openDialog() {
     if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${res.status}`);
     availableChains.value = data?.chains ?? [];
   } catch (err) {
-    registryError.value =
-      `Could not load the chain registry: ${err instanceof Error ? err.message : String(err)}. ` +
-      'The backend reads it from chainid.network.';
+    registryError.value = `Could not load the chain registry (chainid.network): ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 

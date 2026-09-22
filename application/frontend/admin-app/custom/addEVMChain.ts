@@ -56,7 +56,7 @@ export function buildCreateEVMChainPayload(
   if (!chain) return { error: "Select a chain from the registry." };
   const decimals = nativeDecimalsOf(chain);
   if (decimals !== null && decimals !== REQUIRED_NATIVE_DECIMALS) {
-    return { error: `Dynamic EVM v1 supports native assets with exactly 18 decimals; the registry lists ${decimals}.` };
+    return { error: `Native asset must have ${REQUIRED_NATIVE_DECIMALS} decimals (registry: ${decimals}).` };
   }
   const profiles = {
     signer_profile: selection.signer_profile.trim(),
@@ -64,10 +64,10 @@ export function buildCreateEVMChainPayload(
     indexer_profile: selection.indexer_profile.trim(),
   };
   for (const [field, value] of Object.entries(profiles)) {
-    if (value === "") return { error: `${field.replace("_", " ")} is required.` };
+    if (value === "") return { error: `${field.charAt(0).toUpperCase()}${field.slice(1).replace("_", " ")} ID is required.` };
   }
   if (!Number.isInteger(selection.slip44) || selection.slip44 < 0 || selection.slip44 >= MAX_SLIP44) {
-    return { error: "slip44 must be an integer between 0 and 2147483647." };
+    return { error: "Coin type must be a whole number from 0 to 2147483647." };
   }
   const native = chain.native_currency ?? {};
   const nativeSymbol = native.symbol || chain.chain;
@@ -95,13 +95,7 @@ export function describeStagingResult(
 ): { ok: boolean; message: string } {
   const record = (body ?? {}) as { id?: unknown; status?: unknown; error?: unknown };
   if (status === 202 && record.status === "pending_restart") {
-    return {
-      ok: true,
-      message:
-        `${chainName} is staged as blockchain ${String(record.id ?? "?")} (pending_restart). ` +
-        "Nothing is ingested yet: restart the Fiatless backend, which admits the chain on startup, " +
-        "then check Chain Sync for a checkpoint on this blockchain id.",
-    };
+    return { ok: true, message: `${chainName} staged. Restart the backend to start it.` };
   }
   const reason = typeof record.error === "string" && record.error !== "" ? record.error : `HTTP ${status}`;
   return { ok: false, message: `${chainName} was not staged: ${reason}` };

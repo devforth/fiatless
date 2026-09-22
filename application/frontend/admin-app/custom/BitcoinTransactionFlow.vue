@@ -1,90 +1,88 @@
 <template>
   <section v-if="showPanel" class="bitcoin-flow" aria-labelledby="bitcoin-flow-title" :aria-busy="loading">
     <header class="flow-header">
-      <div>
-        <h2 id="bitcoin-flow-title">Bitcoin transaction flow</h2>
-        <p>All inputs and outputs<span v-if="data?.network"> · {{ data.network }}</span><span v-if="isWalletMovement">. Your wallet movement is listed below.</span></p>
-      </div>
-      <div v-if="available" class="flow-controls">
-        <label>Amounts in
-          <select v-model="unit" aria-label="Bitcoin amount unit"><option value="BTC">BTC</option><option value="sat">satoshis</option></select>
-        </label>
-        <button type="button" :aria-expanded="diagramVisible" aria-controls="bitcoin-flow-diagram" @click="diagramVisible = !diagramVisible">{{ diagramVisible ? 'Hide diagram' : 'Show diagram' }}</button>
-      </div>
+      <h2 id="bitcoin-flow-title">Inputs and outputs<span v-if="data?.network" class="flow-network"> · {{ data.network }}</span></h2>
+      <a v-if="available && explorerUrl" :href="explorerUrl" target="_blank" rel="noopener noreferrer">View in block explorer <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
     </header>
 
     <p v-if="loading" class="flow-message" role="status">Loading inputs and outputs…</p>
     <div v-else-if="!available" class="flow-message">
-      <p role="status">{{ error || data?.reason || 'Complete transaction data is unavailable.' }}</p>
+      <p role="status">{{ error || data?.reason || 'Transaction data is unavailable.' }}</p>
       <button v-if="retryable && data?.retryable !== false" type="button" @click="load">Try again</button>
     </div>
     <template v-else>
       <div class="flow-totals">
         <div><span>{{ coinbase ? 'Input type' : 'Total inputs' }}</span><strong v-if="coinbase">Coinbase</strong><strong v-else>{{ data.inputs_visible ? amount(inputTotal) : 'Withheld' }} <small v-if="inputTotal !== null">{{ unit }}</small></strong></div>
         <div><span>Total outputs</span><strong>{{ data.outputs_visible ? amount(outputTotal) : 'Withheld' }} <small v-if="outputTotal !== null">{{ unit }}</small></strong></div>
-        <div><span>Network fee</span><strong>{{ coinbase ? 'Not applicable' : !data.inputs_visible || !data.outputs_visible ? 'Withheld' : amount(fee) }} <small v-if="fee !== null">{{ unit }}</small></strong></div>
+        <div><span>Network fee</span><strong>{{ coinbase ? 'None' : !data.inputs_visible || !data.outputs_visible ? 'Withheld' : amount(fee) }} <small v-if="fee !== null">{{ unit }}</small></strong></div>
       </div>
+      <p v-if="missingPrevouts" class="flow-note">Input values incomplete; fee unknown.</p>
 
-      <figure v-show="diagramVisible" id="bitcoin-flow-diagram" class="flow-figure" :aria-label="diagramSummary">
-        <div class="flow-diagram" aria-hidden="true">
-          <div class="flow-nodes">
-            <div v-for="(node, n) in inputPreview" :key="n" class="flow-node">
-              <span class="flow-node-index">{{ node.entry ? `#${node.entry.index}` : '+' }}</span>
-              <div><span>{{ node.entry ? entryLabel(node.entry, true) : `${node.count} more inputs` }}</span><strong>{{ node.entry?.coinbase ? 'Subsidy + collected fees' : `${amount(node.value_sats)}${node.value_sats !== null ? ` ${unit}` : ''}` }}</strong></div>
-            </div>
-            <span v-if="!data.inputs_visible" class="flow-withheld">Input details withheld</span>
-          </div>
-          <div class="flow-bridge">
-            <svg viewBox="0 0 300 240" preserveAspectRatio="none" focusable="false">
-              <path v-for="(_, n) in inputPreview" :key="`in-${n}`" :d="inputPath(n)" />
-              <path v-for="(_, n) in outputPreview" :key="`out-${n}`" :d="outputPath(n)" />
-              <path v-if="fee !== null && fee !== '0'" d="M150 134 C150 150 150 162 150 177" class="flow-fee-line" />
-            </svg>
-            <div class="flow-hub"><span class="bitcoin-mark">₿</span><span>Transaction</span></div>
-            <span v-if="fee !== null && fee !== '0'" class="flow-fee-label">Network fee</span>
-          </div>
-          <div class="flow-nodes">
-            <div v-for="(node, n) in outputPreview" :key="n" class="flow-node">
-              <span class="flow-node-index">{{ node.entry ? `#${node.entry.index}` : '+' }}</span>
-              <div><span>{{ node.entry ? entryLabel(node.entry, false) : `${node.count} more outputs` }}</span><strong>{{ `${amount(node.value_sats)}${node.value_sats !== null ? ` ${unit}` : ''}` }}</strong></div>
-            </div>
-            <span v-if="!data.outputs_visible" class="flow-withheld">Output details withheld</span>
-          </div>
+      <details class="flow-details">
+        <summary>Details</summary>
+        <div class="flow-controls">
+          <label>Amounts in
+            <select v-model="unit" aria-label="Bitcoin amount unit"><option value="BTC">BTC</option><option value="sat">satoshis</option></select>
+          </label>
         </div>
-        <div class="flow-compact" aria-hidden="true"><span>{{ data.inputs_visible ? data.inputs.length : '—' }} {{ data.inputs.length === 1 ? 'input' : 'inputs' }}</span><span class="compact-arrow">→ <b>₿</b> →</span><span>{{ data.outputs_visible ? data.outputs.length : '—' }} {{ data.outputs.length === 1 ? 'output' : 'outputs' }}</span></div>
-        <figcaption>{{ coinbase ? 'A coinbase transaction pays the block subsidy and collected fees to its outputs.' : 'Inputs join one transaction, then split into outputs and the network fee.' }} Line widths do not represent amounts.</figcaption>
-      </figure>
 
-      <p v-if="missingPrevouts" class="flow-note">Some previous output values are unavailable. The input total and network fee cannot be calculated.</p>
-      <p v-if="coinbase" class="flow-note">The block reward includes the subsidy and collected transaction fees. No previous outputs are spent.</p>
-
-      <div class="flow-lists">
-        <section v-for="side in sides" :key="side.key" :aria-labelledby="`bitcoin-${side.key}-title`" class="flow-list">
-          <header><h3 :id="`bitcoin-${side.key}-title`">{{ side.title }} <span v-if="side.visible">{{ side.entries.length }}</span></h3><span>{{ side.key === 'inputs' ? coinbase ? 'Coinbase · no previous outputs spent' : 'Previous outputs spent' : 'New outputs created' }}</span></header>
-          <p v-if="!side.visible" class="flow-message">{{ side.singular }} details are withheld by your permissions.</p>
-          <ol v-else>
-            <li v-for="entry in (expanded[side.key] ? side.entries : side.entries.slice(0, 6))" :key="entry.index" :aria-label="`${side.singular} ${entry.index}`">
-              <div class="flow-entry-top"><span class="flow-entry-index">#{{ entry.index }}</span><span v-if="entry.coinbase" class="flow-kind">Coinbase</span><span v-else-if="entry.script_type === 'nulldata'" class="flow-kind">OP_RETURN</span><span v-else class="flow-kind">{{ side.singular }}</span><strong>{{ entry.coinbase ? 'Block reward' : amount(entry.value_sats) }} <small v-if="entry.value_sats !== null && !entry.coinbase">{{ unit }}</small></strong></div>
-              <div class="flow-address">
-                <code v-if="entry.address">{{ entry.address }}</code>
-                <span v-else class="flow-note flow-data">{{ entry.coinbase ? 'Block subsidy + collected fees' : dataPreview(entry) || (entry.script_type === 'nulldata' ? 'Data output · no recipient address' : 'No address available') }}</span>
-                <button v-if="entry.address" type="button" class="flow-copy" :aria-label="`Copy address for ${side.singular.toLowerCase()} ${entry.index}`" @click="copyAddress(entry.address, `${side.key}-${entry.index}`)">
-                  <svg v-if="copied !== `${side.key}-${entry.index}`" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6" y="6" width="10" height="11" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v1"/></svg>
-                  <svg v-else viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
-                </button>
+        <figure class="flow-figure" :aria-label="diagramSummary">
+          <div class="flow-diagram" aria-hidden="true">
+            <div class="flow-nodes">
+              <div v-for="(node, n) in inputPreview" :key="n" class="flow-node">
+                <span class="flow-node-index">{{ node.entry ? `#${node.entry.index}` : '+' }}</span>
+                <div><span>{{ node.entry ? entryLabel(node.entry, true) : `${node.count} more inputs` }}</span><strong>{{ node.entry?.coinbase ? 'Subsidy + fees' : `${amount(node.value_sats)}${node.value_sats !== null ? ` ${unit}` : ''}` }}</strong></div>
               </div>
-              <details v-if="entry.txid || entry.script_hex" class="flow-entry-details">
-                <summary>{{ entry.txid ? 'Previous output' : opReturnText(entry.script_hex) ? 'Data and script' : 'Script details' }}</summary>
-                <div v-if="entry.txid"><span>Transaction</span><a v-if="previousTxUrl(entry.txid)" :href="previousTxUrl(entry.txid)!" target="_blank" rel="noopener noreferrer">{{ entry.txid }}<span class="sr-only"> (opens in a new tab)</span></a><code v-else>{{ entry.txid }}</code><span>Output #{{ entry.vout }}</span></div>
-                <div v-if="opReturnText(entry.script_hex)"><span>Text data</span><p class="flow-data">{{ opReturnText(entry.script_hex) }}</p></div>
-                <div v-if="entry.script_hex"><span>{{ entry.script_type === 'nulldata' ? 'OP_RETURN script · hexadecimal' : 'Output script · hexadecimal' }}</span><code>{{ entry.script_hex }}</code></div>
-              </details>
-            </li>
-          </ol>
-          <button v-if="side.visible && side.entries.length > 6" type="button" class="flow-expand" :aria-expanded="expanded[side.key]" @click="expanded[side.key] = !expanded[side.key]">{{ expanded[side.key] ? `Show fewer ${side.key}` : `Show all ${side.entries.length} ${side.key} (${side.entries.length - 6} more)` }}</button>
-        </section>
-      </div>
-      <footer class="flow-footer"><span>Source: Bitcoin node<span v-if="data.observed_at"> · Retrieved {{ formatConsoleDateTime(data.observed_at) }}</span></span><a v-if="explorerUrl" :href="explorerUrl" target="_blank" rel="noopener noreferrer">View in block explorer <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a></footer>
+              <span v-if="!data.inputs_visible" class="flow-withheld">Input details withheld</span>
+            </div>
+            <div class="flow-bridge">
+              <svg viewBox="0 0 300 240" preserveAspectRatio="none" focusable="false">
+                <path v-for="(_, n) in inputPreview" :key="`in-${n}`" :d="inputPath(n)" />
+                <path v-for="(_, n) in outputPreview" :key="`out-${n}`" :d="outputPath(n)" />
+                <path v-if="fee !== null && fee !== '0'" d="M150 134 C150 150 150 162 150 177" class="flow-fee-line" />
+              </svg>
+              <div class="flow-hub"><span class="bitcoin-mark">₿</span><span>Transaction</span></div>
+              <span v-if="fee !== null && fee !== '0'" class="flow-fee-label">Network fee</span>
+            </div>
+            <div class="flow-nodes">
+              <div v-for="(node, n) in outputPreview" :key="n" class="flow-node">
+                <span class="flow-node-index">{{ node.entry ? `#${node.entry.index}` : '+' }}</span>
+                <div><span>{{ node.entry ? entryLabel(node.entry, false) : `${node.count} more outputs` }}</span><strong>{{ `${amount(node.value_sats)}${node.value_sats !== null ? ` ${unit}` : ''}` }}</strong></div>
+              </div>
+              <span v-if="!data.outputs_visible" class="flow-withheld">Output details withheld</span>
+            </div>
+          </div>
+          <div class="flow-compact" aria-hidden="true"><span>{{ data.inputs_visible ? data.inputs.length : '—' }} {{ data.inputs.length === 1 ? 'input' : 'inputs' }}</span><span class="compact-arrow">→ <b>₿</b> →</span><span>{{ data.outputs_visible ? data.outputs.length : '—' }} {{ data.outputs.length === 1 ? 'output' : 'outputs' }}</span></div>
+        </figure>
+
+        <div class="flow-lists">
+          <section v-for="side in sides" :key="side.key" :aria-labelledby="`bitcoin-${side.key}-title`" class="flow-list">
+            <header><h3 :id="`bitcoin-${side.key}-title`">{{ side.title }} <span v-if="side.visible">{{ side.entries.length }}</span></h3></header>
+            <p v-if="!side.visible" class="flow-message">Withheld for your role.</p>
+            <ol v-else>
+              <li v-for="entry in (expanded[side.key] ? side.entries : side.entries.slice(0, 6))" :key="entry.index" :aria-label="`${side.singular} ${entry.index}`">
+                <div class="flow-entry-top"><span class="flow-entry-index">#{{ entry.index }}</span><span v-if="entry.coinbase" class="flow-kind">Coinbase</span><span v-else-if="entry.script_type === 'nulldata'" class="flow-kind">OP_RETURN</span><span v-else class="flow-kind">{{ side.singular }}</span><strong>{{ entry.coinbase ? 'Block reward' : amount(entry.value_sats) }} <small v-if="entry.value_sats !== null && !entry.coinbase">{{ unit }}</small></strong></div>
+                <div class="flow-address">
+                  <code v-if="entry.address">{{ entry.address }}</code>
+                  <span v-else class="flow-note flow-data">{{ entry.coinbase ? 'Subsidy + fees' : dataPreview(entry) || (entry.script_type === 'nulldata' ? 'Data output' : 'No address') }}</span>
+                  <button v-if="entry.address" type="button" class="flow-copy" :aria-label="`Copy address for ${side.singular.toLowerCase()} ${entry.index}`" @click="copyAddress(entry.address, `${side.key}-${entry.index}`)">
+                    <svg v-if="copied !== `${side.key}-${entry.index}`" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6" y="6" width="10" height="11" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v1"/></svg>
+                    <svg v-else viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
+                  </button>
+                </div>
+                <details v-if="entry.txid || entry.script_hex" class="flow-entry-details">
+                  <summary>{{ entry.txid ? 'Previous output' : opReturnText(entry.script_hex) ? 'Data and script' : 'Script' }}</summary>
+                  <div v-if="entry.txid"><span>Transaction</span><a v-if="previousTxUrl(entry.txid)" :href="previousTxUrl(entry.txid)!" target="_blank" rel="noopener noreferrer">{{ entry.txid }}<span class="sr-only"> (opens in a new tab)</span></a><code v-else>{{ entry.txid }}</code><span>Output #{{ entry.vout }}</span></div>
+                  <div v-if="opReturnText(entry.script_hex)"><span>Text</span><p class="flow-data">{{ opReturnText(entry.script_hex) }}</p></div>
+                  <div v-if="entry.script_hex"><span>Script (hex)</span><code>{{ entry.script_hex }}</code></div>
+                </details>
+              </li>
+            </ol>
+            <button v-if="side.visible && side.entries.length > 6" type="button" class="flow-expand" :aria-expanded="expanded[side.key]" @click="expanded[side.key] = !expanded[side.key]">{{ expanded[side.key] ? `Show fewer ${side.key}` : `Show all ${side.entries.length} ${side.key}` }}</button>
+          </section>
+        </div>
+        <footer class="flow-footer">Bitcoin node<span v-if="data.observed_at"> · {{ formatConsoleDateTime(data.observed_at) }}</span></footer>
+      </details>
     </template>
     <span class="sr-only" role="status">{{ copyStatus }}</span>
   </section>
@@ -92,7 +90,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { type BitcoinFlow, type BitcoinFlowEntry, feeSatoshis, flowPreview, formatSatoshis, totalSatoshis, opReturnText } from './bitcoinFlow';
+import { type BitcoinFlow, type BitcoinFlowEntry, feeSatoshis, flowPreview, formatSatoshis, totalSatoshis, opReturnText, showsFlowPanel } from './bitcoinFlow';
 import { shortAddress } from './addressDisplay';
 import { CONSOLE_BASE_URL } from './consoleUrl';
 import { formatConsoleDateTime } from './consoleDate';
@@ -104,16 +102,14 @@ const error = ref('');
 const loading = ref(false);
 const retryable = ref(true);
 const unit = ref<'BTC' | 'sat'>('BTC');
-const diagramVisible = ref(true);
 const expanded = ref({ inputs: false, outputs: false });
 const copied = ref('');
 const copyStatus = ref('');
 let request: AbortController | undefined;
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 const supportedHint = computed(() => props.record?._chain_code === 'bitcoin' || /^Bitcoin\b/i.test(String(props.record?.blockchain_id?.label ?? '')));
-const showPanel = computed(() => Boolean(data.value?.supported || ((loading.value || error.value) && supportedHint.value)));
+const showPanel = computed(() => showsFlowPanel(data.value, loading.value || Boolean(error.value), supportedHint.value));
 const available = computed(() => data.value?.status === 'available' && !loading.value && !error.value);
-const isWalletMovement = computed(() => props.resource?.resourceId === 'wallet_transactions');
 const inputs = computed(() => data.value?.inputs ?? []);
 const outputs = computed(() => data.value?.outputs ?? []);
 const coinbase = computed(() => inputs.value.some(entry => entry.coinbase));
@@ -130,7 +126,7 @@ const sides = computed(() => [
   { key: 'inputs' as const, title: 'Inputs', singular: 'Input', visible: data.value?.inputs_visible, entries: inputs.value },
   { key: 'outputs' as const, title: 'Outputs', singular: 'Output', visible: data.value?.outputs_visible, entries: outputs.value },
 ]);
-const diagramSummary = computed(() => `Bitcoin flow: ${data.value?.inputs_visible ? `${inputs.value.length} inputs` : 'input details withheld'} join one transaction, creating ${data.value?.outputs_visible ? `${outputs.value.length} outputs` : 'outputs with details withheld'}. Exact amounts are in the lists below.`);
+const diagramSummary = computed(() => `${data.value?.inputs_visible ? inputs.value.length : 'Withheld'} inputs, ${data.value?.outputs_visible ? outputs.value.length : 'withheld'} outputs.`);
 const inputPath = (n: number) => `M0 ${(n + .5) * 240 / inputPreview.value.length} C65 ${(n + .5) * 240 / inputPreview.value.length}, 65 120, 122 120`;
 const outputPath = (n: number) => `M178 120 C235 120, 235 ${(n + .5) * 240 / outputPreview.value.length}, 300 ${(n + .5) * 240 / outputPreview.value.length}`;
 function entryLabel(entry: BitcoinFlowEntry, input: boolean) {
@@ -158,14 +154,14 @@ async function load() {
     if (!response.ok) {
       if ([401, 403, 404].includes(response.status)) {
         retryable.value = false;
-        error.value = response.status === 401 ? 'Sign in again to view transaction details.' : response.status === 403 ? 'Your permissions do not allow these transaction details.' : 'Transaction details are not available on this deployment.';
+        error.value = response.status === 401 ? 'Sign in again.' : response.status === 403 ? 'Your role cannot view these details.' : 'Not available on this deployment.';
         return;
       }
       throw new Error('Transaction data is unavailable');
     }
     data.value = { ...body, inputs: body.inputs ?? [], outputs: body.outputs ?? [] };
   } catch {
-    if (!controller.signal.aborted) error.value = 'Complete transaction data is unavailable. Try again in a moment.';
+    if (!controller.signal.aborted) error.value = 'Transaction data is unavailable.';
   } finally {
     if (!controller.signal.aborted) loading.value = false;
   }
@@ -175,9 +171,9 @@ async function copyAddress(address: string, key: string) {
   try {
     await navigator.clipboard.writeText(address);
     copied.value = key;
-    copyStatus.value = 'Address copied.';
+    copyStatus.value = 'Copied.';
     copyTimer = setTimeout(() => { copied.value = ''; copyStatus.value = ''; }, 2500);
-  } catch { copyStatus.value = 'Select the address to copy it manually.'; }
+  } catch { copyStatus.value = 'Copy failed; select the address.'; }
 }
 watch(() => [props.resource?.resourceId, props.record?.id], load, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); clearTimeout(copyTimer); });
@@ -185,16 +181,19 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(copyTimer); });
 
 <style scoped>
 .bitcoin-flow { --flow-text:#E9EEF4; --flow-dim:#9AA7B4; --flow-surface:#151C23; --flow-raised:#1C242D; --flow-line:#2C3742; --flow-link:#6BA6FF; color:var(--flow-text); background:var(--flow-surface); border:1px solid var(--flow-line); border-radius:12px; overflow:hidden; min-width:0; font-size:14px; line-height:1.5; }
-.flow-header { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:22px 24px 20px; }
-h2 { font-size:18px; line-height:1.4; font-weight:600; letter-spacing:-.015em; margin:0 0 5px; scroll-margin-top:80px; }
-.flow-header p,.flow-note { color:var(--flow-dim); font-size:13px; margin:0; }
-.flow-controls { display:flex; align-items:center; gap:12px; flex-shrink:0; }
+.flow-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px 20px; padding:18px 24px 14px; font-size:13px; }
+h2 { font-size:16px; line-height:1.4; font-weight:600; letter-spacing:-.015em; margin:0; scroll-margin-top:80px; }
+.flow-network { color:var(--flow-dim); font-weight:400; }
+.flow-note { color:var(--flow-dim); font-size:13px; margin:0; }
+.flow-controls { display:flex; align-items:center; gap:12px; padding:14px 24px 0; }
 .flow-controls label { display:flex; align-items:center; gap:8px; color:var(--flow-dim); font-size:13px; }
 button,select { background:transparent; color:var(--flow-text); border:1px solid var(--flow-line); border-radius:6px; min-height:36px; padding:6px 10px; font:inherit; font-size:13px; cursor:pointer; }
 select { background:var(--flow-raised); }
 button:hover { background:var(--flow-raised); }
 :is(button,select,summary,a):focus-visible { outline:2px solid var(--flow-link); outline-offset:3px; }
-.flow-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 24px; padding:18px 0; border-top:1px solid var(--flow-line); border-bottom:1px solid var(--flow-line); gap:20px; }
+.flow-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 24px; padding:16px 0; border-top:1px solid var(--flow-line); gap:20px; }
+.flow-details { border-top:1px solid var(--flow-line); }
+.flow-details>summary { padding:12px 24px; font-size:13px; }
 .flow-totals>div { min-width:0; }
 .flow-totals span { display:block; color:var(--flow-dim); font-size:13px; margin-bottom:5px; }
 .flow-totals strong { font-size:18px; font-weight:500; font-variant-numeric:tabular-nums; letter-spacing:-.025em; overflow-wrap:anywhere; }
@@ -215,17 +214,15 @@ small { font-size:12px; font-weight:400; color:var(--flow-dim); letter-spacing:0
 .flow-hub { position:absolute; top:86px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:5px; font-size:12px; background:var(--flow-surface); padding:0 8px; }
 .bitcoin-mark { display:grid; place-items:center; width:44px; height:44px; border:1px solid #F7931A; border-radius:50%; font-size:27px; color:#F7931A; background:var(--flow-raised); }
 .flow-fee-label { position:absolute; top:184px; width:100%; text-align:center; font-size:12px; color:var(--flow-dim); }
-figcaption { color:var(--flow-dim); font-size:12px; max-width:75ch; line-height:1.6; }
 .flow-compact { display:none; }
 .flow-withheld { font-size:13px; color:var(--flow-dim); }
-.bitcoin-flow> .flow-note { margin:0 24px 20px; }
+.bitcoin-flow> .flow-note { margin:0 24px 16px; }
 .flow-lists { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--flow-line); }
 .flow-list { min-width:0; }
 .flow-list+.flow-list { border-left:1px solid var(--flow-line); }
 .flow-list>header { padding:18px 24px 14px; border-bottom:1px solid var(--flow-line); }
 h3 { font-size:15px; font-weight:600; margin:0 0 3px; }
 h3 span { display:inline-block; margin-left:6px; padding:0 7px; background:var(--flow-raised); border-radius:5px; font-size:12px; font-weight:500; color:var(--flow-dim); }
-.flow-list>header>span { font-size:12px; color:var(--flow-dim); }
 ol { list-style:none; padding:0; margin:0; }
 li { padding:16px 24px; border-bottom:1px solid var(--flow-line); }
 .flow-entry-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
@@ -249,10 +246,9 @@ a:hover { text-decoration:underline; }
 .flow-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:16px 24px; color:var(--flow-dim); font-size:12px; border-top:1px solid var(--flow-line); }
 .flow-message { margin:0; padding:24px; color:var(--flow-dim); }
 .flow-message button { margin-top:12px; }
-@media(max-width:1100px) { .flow-header { flex-direction:column; gap:14px; } .flow-controls { flex-wrap:wrap; } }
 @media(max-width:900px) { .flow-lists { grid-template-columns:minmax(0,1fr); } .flow-list+.flow-list { border-left:0; border-top:1px solid var(--flow-line); } .flow-diagram { grid-template-columns:minmax(0,1fr) minmax(110px,.75fr) minmax(0,1fr); } }
 @media(max-width:600px) {
-  .flow-header { padding:18px 16px; } .flow-controls { gap:8px; width:100%; justify-content:space-between; }
+  .flow-header { padding:16px; } .flow-controls { padding:12px 16px 0; } .flow-details>summary { padding:12px 16px; }
   button,select { min-height:44px; } .flow-controls label { gap:6px; }
   .flow-totals { margin:0 16px; grid-template-columns:minmax(0,1fr); gap:14px; padding:16px 0; }
   .flow-totals>div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px; }

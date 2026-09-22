@@ -4,6 +4,7 @@ import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "a
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { ADDRESSES_UNRESOLVED, ADDRESS_ANNOTATIONS, shortAddress } from "../custom/addressDisplay.js";
 import { NETWORK_MODE_ENUM, NETWORK_MODE_FIELD } from "../custom/networkMode.js";
+import { TRANSACTION_STATES, transactionStateBadge } from "../custom/transactionState.js";
 import { sensitiveColumn } from "../permissions.js";
 import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
 
@@ -13,9 +14,15 @@ import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
 // On failure rows are marked unresolved, not bare: bare would show our own treasury as an external party.
 const addressColumns = ["sender_address", "recipient_address"] as const;
 
-const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
+const annotateMovements: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
+  try {
+    await annotateNetworks(rows, adminforth);
+  } catch (error: unknown) {
+    // The rows still render; only the chain name, logo and explorer link are missing.
+    console.error(`transaction network lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   const probes = new Set<string>();
   for (const row of rows) {
@@ -47,7 +54,6 @@ const markOurAddresses: AfterDataSourceResponseFunction = async ({ response, adm
         row[ADDRESS_ANNOTATIONS[column]] = owner ?? null;
       }
     }
-    await annotateNetworks(rows, adminforth);
   } catch (error: unknown) {
     console.error(
       `address ownership lookup failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -73,20 +79,17 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     },
     // event_time is block time, so this is chain order.
     defaultSort: { columnName: "event_time", direction: "desc" },
-    pageInjections: { show: { afterBreadcrumbs: ["@@/BitcoinTransactionFlow.vue"] } },
-    showFieldGroups: [
-      { groupName: "Wallet movement", columns: ["event_time", "blockchain_id", "wallet_amount", "symbol", "sender_address", "recipient_address"] },
-      { groupName: "Confirmation", columns: ["state", "current_confirmation_count", "required_confirmation_count", "confirmation_mode", "current_phase", "target_phase", "scanner_stale", "confirmed_at"] },
-      { groupName: "Chain record", columns: ["tx_hash", "block_position", "fee", "chain_transaction_id"] },
-      { groupName: "Record identifiers", columns: ["id", "wallet_id", "chain_asset_id"] },
-    ],
   },
+  // The show page is TransactionDetail.vue, which reads the same annotations.
   hooks: {
     list: {
       beforeDatasourceRequest: filterByNetworkMode(mode),
-      afterDatasourceResponse: markOurAddresses,
+      afterDatasourceResponse: annotateMovements,
     },
-    show: { beforeDatasourceRequest: filterByNetworkMode(mode) },
+    show: {
+      beforeDatasourceRequest: filterByNetworkMode(mode),
+      afterDatasourceResponse: annotateMovements,
+    },
   },
   columns: [
     {
@@ -103,7 +106,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     },
     {
       name: "blockchain_id",
-      label: "Chain",
+      label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
       components: { list: "@@/LedgerChain.vue" },
@@ -136,12 +139,13 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "tx_hash",
       label: "Transaction",
       type: AdminForthDataTypes.STRING,
-      components: { list: "@@/TransactionHash.vue" },
+      showIn: { show: true, list: false, filter: true },
     },
     {
       name: "state",
-      label: "Confirmation",
+      label: "Status",
       type: AdminForthDataTypes.STRING,
+      enum: TRANSACTION_STATES.map((value) => ({ value, label: transactionStateBadge(value).label })),
       components: {
         list: "@@/TransactionConfirmation.vue",
         show: "@@/TransactionState.vue",
@@ -172,7 +176,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "required_confirmation_count",
       label: "Required Confirmations",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
+      showIn: { show: true, list: false, filter: false },
     },
     {
       name: NETWORK_MODE_FIELD,
@@ -187,7 +191,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "confirmation_mode",
       label: "Confirmation Mode",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
+      showIn: { show: true, list: false, filter: false },
     },
     {
       // Phase-based chains (EVM, Solana, XRPL) show progress from these; the badge needs them on the row.

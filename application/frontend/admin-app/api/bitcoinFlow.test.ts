@@ -51,9 +51,9 @@ function consoleWith(options: {
         async get(filters: unknown) {
           lookups.push({ resource, filters });
           if (options.lookupError) throw options.lookupError;
-          if (resource === "wallet_transactions" || resource === "chain_transactions") {
+          if (resource === "wallet_transactions" || resource === "payments" || resource === "chain_transactions") {
             return options.record === undefined
-              ? { id: resource === "wallet_transactions" ? MOVEMENT_ID : CANONICAL_ID, chain_transaction_id: CANONICAL_ID, blockchain_id: BLOCKCHAIN_ID, tx_hash: TX_HASH }
+              ? { id: resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID, chain_transaction_id: CANONICAL_ID, blockchain_id: BLOCKCHAIN_ID, tx_hash: TX_HASH }
               : options.record;
           }
           if (resource === "blockchains") {
@@ -97,10 +97,10 @@ test("the one read route is authorized and sits under the admin cookie prefix", 
 });
 
 test("each resource requires its own show permission before any lookup or backend call", async () => {
-  for (const resource of ["wallet_transactions", "chain_transactions"]) {
+  for (const resource of ["wallet_transactions", "payments", "chain_transactions"]) {
     for (const permissions of [[], [`${resource}:list`], [resource === "wallet_transactions" ? "chain_transactions:show" : "wallet_transactions:show"]]) {
       const c = consoleWith();
-      const answer = await c.call(resource, resource === "wallet_transactions" ? MOVEMENT_ID : CANONICAL_ID, session(permissions));
+      const answer = await c.call(resource, resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID, session(permissions));
       assert.equal(answer.status, 403);
       assert.match(answer.body.error, new RegExp(`${resource}:show`));
       assert.deepEqual(c.lookups, []);
@@ -118,6 +118,7 @@ test("resource whitelist and exact record-id shapes reject arbitrary lookups", a
     ["chain_transactions", MOVEMENT_ID], ["chain_transactions", `${CANONICAL_ID}' OR TRUE`],
     ["wallet_transactions", CANONICAL_ID], ["wallet_transactions", `${MOVEMENT_ID}:extra`],
     ["wallet_transactions", `${WALLET_ID}:${ASSET_ID}:not-a-uuid`],
+    ["payments", CANONICAL_ID], ["payments", `${MOVEMENT_ID}:extra`],
   ]) {
     const c = consoleWith();
     assert.equal((await c.call(resource, id)).status, 400);
@@ -151,10 +152,10 @@ test("canonical records use their own grant and retain null previous-output evid
 });
 
 test("deployment mode fences both resources before any backend request", async () => {
-  for (const resource of ["wallet_transactions", "chain_transactions"]) {
+  for (const resource of ["wallet_transactions", "payments", "chain_transactions"]) {
     for (const [mode, network] of [["testnet", "MAINNET"], ["mainnet", "SIGNET"]] as const) {
       const c = consoleWith({ mode, network });
-      const answer = await c.call(resource, resource === "wallet_transactions" ? MOVEMENT_ID : CANONICAL_ID);
+      const answer = await c.call(resource, resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID);
       assert.equal(answer.status, 404);
       assert.deepEqual(c.requests, []);
     }
@@ -197,6 +198,25 @@ test("field grants expose only their own side and no future payload properties",
     for (const marker of ["envelope-private", "future-private", "nested-private", "input-total-private", "output-total-private"]) assert.ok(!encoded.includes(marker));
     if (!inputsVisible) for (const marker of ["input-private", "input-script-private", "9007199254740993", "b".repeat(64)]) assert.ok(!encoded.includes(marker));
     if (!outputsVisible) for (const marker of ["output-private", "output-script-private", "9007199254740900"]) assert.ok(!encoded.includes(marker));
+  }
+});
+
+test("a payment reads its own record and reveals each side only by its own payments field grant", async () => {
+  const movementGrants = ["field:wallet_transactions.sender_address", "field:wallet_transactions.recipient_address"];
+  for (const [inputsVisible, outputsVisible] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const grants = ["payments:show", ...movementGrants];
+    if (inputsVisible) grants.push("field:payments.sender_address");
+    if (outputsVisible) grants.push("field:payments.deposit_address");
+    const c = consoleWith();
+    const answer = await c.call("payments", MOVEMENT_ID, session(grants));
+    assert.equal(answer.status, 200);
+    assert.deepEqual(c.lookups[0], { resource: "payments", filters: [{ field: "id", operator: "eq", value: MOVEMENT_ID }] });
+    assert.deepEqual(c.requests.map((request) => request.path), [`/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`]);
+    assert.equal(answer.body.inputs_visible, inputsVisible);
+    assert.equal(answer.body.outputs_visible, outputsVisible);
+    const encoded = JSON.stringify(answer.body);
+    assert.equal(encoded.includes("input-private"), inputsVisible);
+    assert.equal(encoded.includes("output-private"), outputsVisible);
   }
 });
 

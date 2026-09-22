@@ -16,33 +16,17 @@ function badge(tone: ConsoleTone, label: string, title: string): TransactionStat
 }
 
 const UNKNOWN: Omit<TransactionStateBadge, "label"> = {
-  title: "This state is not one this console knows.",
+  title: "Unknown state.",
   tone: "neutral",
   pill: TONES.neutral.pill,
   dot: TONES.neutral.dot,
 };
 
 const BADGES: Record<string, TransactionStateBadge> = {
-  detected: badge(
-    "neutral",
-    "Detected",
-    "Seen on chain. No confirmations yet, and not yet spendable.",
-  ),
-  confirming: badge(
-    "warning",
-    "Confirming",
-    "Accruing confirmations towards this chain's policy.",
-  ),
-  confirmed: badge(
-    "positive",
-    "Confirmed",
-    "Met the confirmation policy. This is the only state that is money.",
-  ),
-  reverted: badge(
-    "negative",
-    "Reverted",
-    "A reorg orphaned the block that carried it. The movement did not happen.",
-  ),
+  detected: badge("neutral", "Pending", "Seen on chain, no confirmations yet."),
+  confirming: badge("warning", "Confirming", "Gaining confirmations."),
+  confirmed: badge("positive", "Confirmed", "Final. Only confirmed money counts."),
+  reverted: badge("negative", "Reverted", "Dropped by a reorg; it did not happen."),
 };
 
 // An unknown state renders verbatim in neutral, so a new upstream state is noticed, not hidden.
@@ -61,7 +45,7 @@ const IN_FLIGHT = new Set(["detected", "confirming"]);
 const EMPTY_HEADLINES = new Set(["- / -", "Phase unavailable"]);
 
 export type TransactionStateSummary = TransactionStateBadge & {
-  /** "10 / 25", or "Included → Finalized" on a chain that counts phases. Null when settled. */
+  /** "10 of 25", or "Included → Finalized" on a chain that counts phases. Null when settled. */
   detail: string | null;
 };
 
@@ -71,5 +55,5 @@ export function transactionStateSummary(record: Record<string, unknown>): Transa
     return { ...badge, detail: null };
   }
   const { headline } = formatConfirmationProgress(record ?? {});
-  return { ...badge, detail: EMPTY_HEADLINES.has(headline) ? null : headline };
+  return { ...badge, detail: EMPTY_HEADLINES.has(headline) ? null : headline.replace(" / ", " of ") };
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  assetStateLabel,
   buildAdmitRequest,
   buildCoinRequest,
   buildEnableRequest,
@@ -74,7 +75,7 @@ test("an admission needs a looked-up contract, a chosen coin and a stated reason
   assert.deepEqual(buildAdmitRequest({ ...input, reason: "   " }), { ok: false, error: "A reason is required." });
   assert.deepEqual(buildAdmitRequest({ ...input, reason: "x".repeat(201) }), { ok: false, error: "A reason is at most 200 characters." });
   assert.equal(buildAdmitRequest({ ...input, reason: "x".repeat(200) }).ok, true);
-  assert.deepEqual(buildAdmitRequest({ ...input, coin: " " }), { ok: false, error: "Choose the ledger coin this contract is credited as." });
+  assert.deepEqual(buildAdmitRequest({ ...input, coin: " " }), { ok: false, error: "Choose an asset." });
   assert.deepEqual(buildAdmitRequest({ ...input, contract: "" }), { ok: false, error: "Look the contract up first." });
   for (const decimals of [null, undefined, "6", 6.5, -1, Number.NaN]) {
     assert.equal(buildAdmitRequest({ ...input, decimals }).ok, false, String(decimals));
@@ -91,8 +92,8 @@ test("a new coin is the backend's CreateCoinRequestBody with the code normalised
   for (const code of ["", "-usd", "usd.e", "us d", "a".repeat(65)]) {
     assert.deepEqual(buildCoinRequest({ code, name: "n", symbol: "s" }), { ok: false, error: rule }, JSON.stringify(code));
   }
-  assert.deepEqual(buildCoinRequest({ code: "usdx", name: " ", symbol: "s" }), { ok: false, error: "The new coin needs a name." });
-  assert.deepEqual(buildCoinRequest({ code: "usdx", name: "n", symbol: "" }), { ok: false, error: "The new coin needs a symbol." });
+  assert.deepEqual(buildCoinRequest({ code: "usdx", name: " ", symbol: "s" }), { ok: false, error: "Name the new asset." });
+  assert.deepEqual(buildCoinRequest({ code: "usdx", name: "n", symbol: "" }), { ok: false, error: "Give the new asset a symbol." });
 });
 
 test("enabling needs a capability, how it was verified, and a reason", () => {
@@ -142,7 +143,7 @@ test("202 is an admission in the backend's own words, 200 an asset already there
   assert.doesNotMatch(stale.message, /evision/);
   const already = describeAdmitResult(200, { chain_asset_id: "a", revision: 6, already_admitted: true, status: "admitted" });
   assert.equal(already.ok, true);
-  assert.match(already.message, /already admitted on this network; nothing was changed/);
+  assert.equal(already.message, "Already admitted; nothing changed.");
   assert.equal(
     describeAdmitResult(200, { already_admitted: true, status: "admitted", message: "USDT was already admitted on Tron (NILE); nothing changed." }).message,
     "USDT was already admitted on Tron (NILE); nothing changed.",
@@ -165,4 +166,12 @@ test("an asset's identity is its contract, mint or issuer, whether the JSON arri
   assert.equal(identityOf(null), "-");
   assert.equal(identityOf({}), "-");
   assert.equal(identityOf("not json"), "not json");
+});
+
+test("an asset state reads as a word, and an unknown one keeps its spelling", () => {
+  assert.equal(assetStateLabel("pending_validation"), "Admitted");
+  assert.equal(assetStateLabel("pending_backfill"), "Backfilling");
+  assert.equal(assetStateLabel("active"), "Active");
+  assert.equal(assetStateLabel("frozen_by_something_new"), "frozen_by_something_new");
+  assert.equal(assetStateLabel(null), "Unknown");
 });

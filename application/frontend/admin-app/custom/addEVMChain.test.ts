@@ -71,7 +71,7 @@ test("what the dialog can see is wrong is refused before a round trip, and nothi
   assert.deepEqual(buildCreateEVMChainPayload(undefined, profiles), { error: "Select a chain from the registry." });
   assert.deepEqual(
     buildCreateEVMChainPayload({ ...base, native_currency: { symbol: "X", decimals: 6 } }, profiles),
-    { error: "Dynamic EVM v1 supports native assets with exactly 18 decimals; the registry lists 6." },
+    { error: "Native asset must have 18 decimals (registry: 6)." },
   );
   // No decimals declared: the payload states 18 explicitly, as the backend requires.
   assert.equal(nativeDecimalsOf({ ...base, native_currency: null }), null);
@@ -82,15 +82,15 @@ test("what the dialog can see is wrong is refused before a round trip, and nothi
   assert.equal(undeclared.payload.native_symbol, "ETH");
 
   for (const [field, label] of [
-    ["signer_profile", "signer profile"],
-    ["node_profile", "node profile"],
-    ["indexer_profile", "indexer profile"],
+    ["signer_profile", "Signer profile"],
+    ["node_profile", "Node profile"],
+    ["indexer_profile", "Indexer profile"],
   ] as const) {
-    assert.deepEqual(buildCreateEVMChainPayload(base, { ...profiles, [field]: "   " }), { error: `${label} is required.` });
+    assert.deepEqual(buildCreateEVMChainPayload(base, { ...profiles, [field]: "   " }), { error: `${label} ID is required.` });
   }
   for (const slip44 of [-1, 1.5, 2 ** 31, Number.NaN]) {
     assert.deepEqual(buildCreateEVMChainPayload(base, { ...profiles, slip44 }), {
-      error: "slip44 must be an integer between 0 and 2147483647.",
+      error: "Coin type must be a whole number from 0 to 2147483647.",
     });
   }
   // The backend's own rules (reserved chain ids and so on) are not restated here.
@@ -104,8 +104,7 @@ test("202 pending_restart is staged-not-live, and every other answer quotes the 
     "Base",
   );
   assert.equal(staged.ok, true);
-  assert.match(staged.message, /^Base is staged as blockchain 6f0c4a2e-1d2b-5c3f-8a9b-0c1d2e3f4a5b \(pending_restart\)\./);
-  assert.match(staged.message, /restart the Fiatless backend/);
+  assert.equal(staged.message, "Base staged. Restart the backend to start it.");
 
   // The exact text the backend test pins for a profile the catalog lacks.
   const refused = describeStagingResult(

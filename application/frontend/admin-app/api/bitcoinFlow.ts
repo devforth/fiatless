@@ -8,8 +8,15 @@ import { explorerTxUrl } from "../custom/explorerLink.js";
 import { inModeBlockchainIds } from "../custom/networkMode.js";
 import { callFiatless, CONSOLE_API_BASE, isUuid } from "./fiatless.js";
 
-const RESOURCES = ["wallet_transactions", "chain_transactions"] as const;
+const RESOURCES = ["wallet_transactions", "payments", "chain_transactions"] as const;
 type TransactionResource = (typeof RESOURCES)[number];
+
+// The field grant that reveals each side; a payment's receiving side is its deposit address.
+const SIDE_FIELDS: Record<TransactionResource, { inputs: string; outputs: string }> = {
+  wallet_transactions: { inputs: "sender_address", outputs: "recipient_address" },
+  payments: { inputs: "sender_address", outputs: "deposit_address" },
+  chain_transactions: { inputs: "sender_address", outputs: "recipient_address" },
+};
 
 function recordIdValid(resource: TransactionResource, id: string): boolean {
   if (resource === "chain_transactions") return isUuid(id);
@@ -79,8 +86,8 @@ export function initBitcoinFlowApi(
         // admin.resource().get skips the resource's show hooks, so the network fence is enforced here.
         const record = await admin.resource(resource).get([Filters.EQ("id", recordId)]);
         const blockchainId = foreignKeyOf(record, "blockchain_id");
-        const canonicalId = resource === "wallet_transactions"
-          ? foreignKeyOf(record, "chain_transaction_id") : record?.id;
+        const canonicalId = resource === "chain_transactions"
+          ? record?.id : foreignKeyOf(record, "chain_transaction_id");
         if (!record || !isUuid(blockchainId) || !isUuid(canonicalId)) {
           res.status(404).json({ error: "Transaction not found" });
           return;
@@ -102,8 +109,8 @@ export function initBitcoinFlowApi(
           blockchain_id: blockchainId,
           network: chain.network,
           ...(family.code === "bitcoin" && explorerTxUrl(chain.explorer_url, record.tx_hash, "bitcoin") ? { explorer_url: chain.explorer_url } : {}),
-          inputs_visible: sessionCan(req.adminUser, fieldKey(resource, "sender_address")),
-          outputs_visible: sessionCan(req.adminUser, fieldKey(resource, "recipient_address")),
+          inputs_visible: sessionCan(req.adminUser, fieldKey(resource, SIDE_FIELDS[resource].inputs)),
+          outputs_visible: sessionCan(req.adminUser, fieldKey(resource, SIDE_FIELDS[resource].outputs)),
           inputs: [] as BitcoinFlowEntry[],
           outputs: [] as BitcoinFlowEntry[],
         };

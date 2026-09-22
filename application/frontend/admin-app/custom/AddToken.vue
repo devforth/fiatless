@@ -20,8 +20,7 @@
         <Input type="text" fullWidth v-model="contract" placeholder="0x… or T…" @update:modelValue="resetLookup" />
       </div>
       <p class="rounded border border-pillWarningEdge p-3 text-consoleWarning">
-        Anyone can deploy a token, including a copy of an existing one. Attaching a contract to an existing coin
-        makes Fiatless credit that coin for it. Verify the contract on the network's explorer before you confirm.
+        Anyone can deploy a copycat token. Check the contract on the explorer first.
       </p>
       <div class="flex flex-wrap items-center gap-3">
         <Button variant="secondary" :disabled="!canLookUp || lookingUp" :loader="lookingUp" @click="() => void lookUp()">Look up</Button>
@@ -29,7 +28,7 @@
       </div>
 
       <div v-if="described" class="rounded border border-consoleLine p-3 border-consoleLineStrong">
-        <p class="font-medium">What the chain says</p>
+        <p class="font-medium">On chain</p>
         <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           <dt class="text-consoleTextDim">Standard</dt>
           <dd>{{ described.standard }}</dd>
@@ -43,27 +42,26 @@
           <dd class="tabular-nums">{{ described.decimals }}</dd>
         </dl>
         <p v-if="described.already_admitted" class="mt-3 rounded border border-pillWarningEdge p-2 text-consoleWarning">
-          Already admitted on this network, state <code>{{ described.state ?? "unknown" }}</code>. There is nothing to add;
-          enable or inspect it on <a :href="networkHref" class="underline">the network's page</a>.
+          Already admitted ({{ assetStateLabel(described.state) }}). Enable it on <a :href="networkHref" class="underline">the network page</a>.
         </p>
       </div>
 
       <template v-if="described && !described.already_admitted">
         <fieldset class="space-y-2">
-          <legend class="font-medium">Ledger coin</legend>
+          <legend class="font-medium">Asset</legend>
           <p v-if="suggestion" class="rounded border border-pillWarningEdge p-2 text-consoleWarning">
-            Same symbol as {{ suggestion.name }} ({{ suggestion.code }}). Only attach if this is that coin's real contract on this network.
+            Same symbol as {{ suggestion.name }}. Attach only if this is its real contract.
           </p>
           <label class="flex items-center gap-2">
             <input type="radio" value="existing" v-model="coinMode" />
-            Existing coin
+            Existing asset
           </label>
           <div v-if="coinMode === 'existing'" class="ml-6">
-            <Select class="w-full" v-model="coinCode" :options="coinOptions" placeholder="Select a coin" />
+            <Select class="w-full" v-model="coinCode" :options="coinOptions" placeholder="Select an asset" />
           </div>
           <label class="flex items-center gap-2">
             <input type="radio" value="new" v-model="coinMode" />
-            New coin
+            New asset
           </label>
           <div v-if="coinMode === 'new'" class="ml-6 grid gap-2 sm:grid-cols-3">
             <label class="block">
@@ -83,10 +81,7 @@
 
         <label class="block">
           <span class="mb-1 block font-medium text-consoleText text-consoleTextDim">Reason</span>
-          <Input type="text" fullWidth v-model="reason" placeholder="Why this token is admitted on this network" />
-          <span class="mt-1 block text-consoleTextDim">
-            Required, 1–{{ REASON_MAX_LENGTH }} characters; recorded against your name in the console audit trail and on the backend's.
-          </span>
+          <Input type="text" fullWidth v-model="reason" placeholder="Saved to the audit log" />
         </label>
       </template>
 
@@ -109,7 +104,7 @@ import { computed, ref } from "vue";
 import { Button, Dialog, Input, Select } from "@/afcl";
 import { can } from "./can";
 import {
-  REASON_MAX_LENGTH,
+  assetStateLabel,
   buildAdmitRequest,
   buildCoinRequest,
   describeAdmitResult,
@@ -170,7 +165,7 @@ const dialogButtons = computed(() =>
     ? [{ label: "Close", onclick: (dialog: { hide: () => void }) => dialog.hide() }]
     : [
         {
-          label: "Confirm",
+          label: "Add token",
           onclick: () => void confirm(),
           options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
         },
@@ -216,7 +211,7 @@ async function openDialog() {
     networks.value = networkPage.data ?? [];
     coins.value = coinList.coins ?? [];
   } catch (err) {
-    loadError.value = `Could not load the networks and coins: ${err instanceof Error ? err.message : String(err)}`;
+    loadError.value = `Could not load networks and assets: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
@@ -276,9 +271,9 @@ async function confirm() {
       const created = await fetch("/admin/api/coins", postJSON(coin.body));
       const body: unknown = await created.json().catch(() => null);
       if (created.status === 409) {
-        note.value = `Coin ${coin.body.code} already exists; continuing with it.`;
+        note.value = `${coin.body.code} already exists; using it.`;
       } else if (created.status !== 201) {
-        result.value = { ok: false, message: `The coin was not created: ${describeErrorText(created.status, body)}` };
+        result.value = { ok: false, message: `Asset not created: ${describeErrorText(created.status, body)}` };
         return;
       }
     }

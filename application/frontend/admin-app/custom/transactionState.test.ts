@@ -16,6 +16,7 @@ test("every state the database allows has its own badge", () => {
     assert.ok(badge.pill === TONES[badge.tone].pill, `${state} should use a console tone`);
     assert.ok(badge.dot.length > 0);
   }
+  assert.equal(transactionStateBadge("detected").label, "Pending");
   assert.equal(transactionStateBadge("confirmed").label, "Confirmed");
   assert.equal(transactionStateBadge("reverted").label, "Reverted");
 });
@@ -54,7 +55,7 @@ test("an in-flight state carries the progress that qualifies it", () => {
       current_confirmation_count: 10,
       required_confirmation_count: 25,
     }).detail,
-    "10 / 25",
+    "10 of 25",
   );
   assert.equal(
     transactionStateSummary({
@@ -63,7 +64,7 @@ test("an in-flight state carries the progress that qualifies it", () => {
       current_confirmation_count: 0,
       required_confirmation_count: 19,
     }).detail,
-    "0 / 19",
+    "0 of 19",
   );
   assert.equal(
     transactionStateSummary({

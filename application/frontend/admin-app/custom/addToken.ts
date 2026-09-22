@@ -84,9 +84,9 @@ export function buildAdmitRequest(input: { contract: string; coin: string; decim
   const contract = input.contract.trim();
   const coin = input.coin.trim();
   if (contract === "") return { ok: false, error: "Look the contract up first." };
-  if (coin === "") return { ok: false, error: "Choose the ledger coin this contract is credited as." };
+  if (coin === "") return { ok: false, error: "Choose an asset." };
   if (typeof input.decimals !== "number" || !Number.isInteger(input.decimals) || input.decimals < 0) {
-    return { ok: false, error: "The chain reported no usable decimals for this contract." };
+    return { ok: false, error: "The contract reports no usable decimals." };
   }
   const why = reasonError(input.reason);
   if (why) return { ok: false, error: why };
@@ -98,8 +98,8 @@ export function buildCoinRequest(input: { code: string; name: string; symbol: st
   const name = input.name.trim();
   const symbol = input.symbol.trim();
   if (!COIN_CODE.test(code)) return { ok: false, error: COIN_CODE_RULE };
-  if (name === "") return { ok: false, error: "The new coin needs a name." };
-  if (symbol === "") return { ok: false, error: "The new coin needs a symbol." };
+  if (name === "") return { ok: false, error: "Name the new asset." };
+  if (symbol === "") return { ok: false, error: "Give the new asset a symbol." };
   return { ok: true, body: { code, name, symbol, is_active: true, rate_sources: {} } };
 }
 
@@ -135,25 +135,12 @@ export function describeAdmitResult(status: number, body: unknown): { ok: boolea
   const said = typeof record.message === "string" && record.message.trim() !== "" ? record.message : null;
   if (status === 202) {
     if (record.status === "pending_restart") {
-      return {
-        ok: true,
-        message:
-          said ??
-          "The token is admitted, but this backend has not picked it up. Restart the backend, then enable the token on the network's page.",
-      };
+      return { ok: true, message: said ?? "Admitted. Restart the backend, then enable it on the network page." };
     }
-    return {
-      ok: true,
-      message:
-        said ??
-        "The token is admitted and the scanner already decodes it. It stays inert until you enable it on the network's page.",
-    };
+    return { ok: true, message: said ?? "Admitted. Enable it on the network page to use it." };
   }
   if (status === 200 && record.already_admitted === true) {
-    return {
-      ok: true,
-      message: said ?? "This contract is already admitted on this network; nothing was changed. Enable it on the network's page.",
-    };
+    return { ok: true, message: said ?? "Already admitted; nothing changed." };
   }
   return { ok: false, message: describeErrorText(status, body) };
 }
@@ -179,4 +166,18 @@ export function identityOf(identity: unknown): string {
 /** Only a pending asset can be enabled; the backend answers 409 to anything else. */
 export function canEnable(state: string): boolean {
   return state === "pending_validation" || state === "pending_backfill";
+}
+
+const ASSET_STATES: Record<string, string> = {
+  active: "Active",
+  pending_validation: "Admitted",
+  pending_backfill: "Backfilling",
+  quarantined: "Quarantined",
+  rejected: "Rejected",
+};
+
+// A state this console does not know keeps its own spelling, so it is noticed.
+export function assetStateLabel(state: string | null | undefined): string {
+  if (!state) return "Unknown";
+  return ASSET_STATES[state] ?? state;
 }

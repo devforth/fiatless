@@ -75,7 +75,7 @@ export default {
   dataSource: "maindb",
   table: "coins",
   resourceId: "coins",
-  label: "Coins",
+  label: "Assets",
   recordLabel: (r) => `${r.name} (${r.symbol})`,
   options: {
     allowedActions: {
@@ -84,10 +84,10 @@ export default {
     },
     defaultSort: { columnName: "symbol", direction: "asc" },
     showFieldGroups: [
-      { groupName: "Coin", columns: ["name", "symbol", "is_active"] },
-      { groupName: "Market reference sources", columns: ["meta"] },
+      { groupName: "Asset", columns: ["name", "symbol", "is_active"] },
+      { groupName: "Price sources", columns: ["meta"] },
       { groupName: "Network deployments", columns: [], noTitle: true },
-      { groupName: "Registry details", columns: ["id", "code", "logo_url"] },
+      { groupName: "Identifiers", columns: ["id", "code", "logo_url"] },
     ],
   },
   plugins: [
@@ -107,6 +107,7 @@ export default {
             filter: false,
           };
         }
+        resourceConfig.label = "Networks";
         resourceConfig.options!.listPageSize = 5;
       },
     }),
@@ -115,40 +116,18 @@ export default {
     {
       // No fillOnCreate: the backend derives the id from the code.
       name: "id",
-      label: "Coin ID",
+      label: "Asset ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
       showIn: { list: false, edit: false, create: false },
     },
     {
-      name: "coin",
-      label: "Coin",
-      type: AdminForthDataTypes.STRING,
-      virtual: true,
-      showIn: {
-        show: false,
-        list: true,
-        filter: false,
-        edit: false,
-        create: false,
-      },
-      components: {
-        list: {
-          file: "@@/IdentityCell.vue",
-        },
-      },
-    },
-    {
       name: "code",
-      label: "Registry code",
+      label: "Code",
       type: AdminForthDataTypes.STRING,
       required: true,
       isUnique: true,
-      editingNote: {
-        create:
-          "1-64 lowercase letters, digits, '-' or '_'; the backend trims and lowercases what you type. " +
-          "The code is the coin's stable identity and cannot be changed later.",
-      },
+      editingNote: { create: "Lowercase, 1–64 chars (a–z, 0–9, - _). Permanent." },
       showIn: { list: false },
     },
     {
@@ -167,14 +146,12 @@ export default {
       name: "logo_url",
       label: "Logo file",
       type: AdminForthDataTypes.STRING,
-      editingNote: {
-        create: "Optional. A file the backend serves from /static/, e.g. /static/usdt.svg; anything else is refused.",
-      },
+      editingNote: { create: "Optional, e.g. /static/usdt.svg." },
       showIn: { list: false },
     },
     {
       name: "meta",
-      label: "Provider mappings",
+      label: "Price sources",
       type: AdminForthDataTypes.JSON,
       // Must show on create, or AdminForth refuses the value as "restricted from creation".
       showIn: { show: true, list: false, filter: false, edit: false, create: true },
@@ -185,7 +162,7 @@ export default {
     },
     {
       name: "is_active",
-      label: "Enabled",
+      label: "Quoted",
       type: AdminForthDataTypes.BOOLEAN,
       required: true,
       suggestOnCreate: true,

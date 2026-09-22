@@ -27,6 +27,11 @@ export type BitcoinFlow = {
   outputs: BitcoinFlowEntry[];
 };
 
+/** Before an answer, only a Bitcoin record shows its loading or error state; a non-retryable answer (mainnet, another family) shows nothing. */
+export function showsFlowPanel(flow: Pick<BitcoinFlow, 'supported' | 'retryable'> | null, pending: boolean, bitcoinHint: boolean): boolean {
+  return flow ? flow.supported && flow.retryable !== false : pending && bitcoinHint;
+}
+
 function satoshis(value: unknown): bigint | null {
   return typeof value === 'string' && /^\d{1,40}$/.test(value) ? BigInt(value) : null;
 }

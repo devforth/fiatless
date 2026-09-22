@@ -2,12 +2,15 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
 import { shortAddress } from "../custom/addressDisplay.js";
+import { TRANSACTION_STATES, transactionStateBadge } from "../custom/transactionState.js";
 
-const hiddenExactColumn = (name: string, label: string) => ({
+const showOnly = { show: true, list: false, filter: false };
+
+// The confirmation cell reads these from the row, so they stay declared but are not shown twice.
+const rowOnly = (name: string) => ({
   name,
-  label,
   type: AdminForthDataTypes.STRING,
-  showIn: { show: true, list: false },
+  showIn: { all: false },
 });
 
 // Read-only snapshots: the confirmation cell shows persisted values and never estimates from a node head.
@@ -24,12 +27,11 @@ export default {
       delete: false,
     },
     defaultSort: { columnName: "confirmation_calculated_at", direction: "desc" },
-    pageInjections: { show: { afterBreadcrumbs: ["@@/BitcoinTransactionFlow.vue"] } },
+    pageInjections: { show: { bottom: ["@@/BitcoinTransactionFlow.vue"] } },
     showFieldGroups: [
-      { groupName: "Transaction", columns: ["blockchain_id", "tx_hash", "state", "sender_address", "recipient_address", "fee", "raw_fee"] },
-      { groupName: "Confirmation", columns: ["current_confirmation_count", "confirmation_mode", "required_confirmation_count", "remaining_confirmation_count", "progress_percent", "current_phase", "target_phase", "confirmation_calculated_at"] },
-      { groupName: "Chain evidence", columns: ["scanner_stale", "scanner_lag", "effective_policy_id", "effective_policy_version", "inclusion_position", "processed_position", "required_position", "inclusion_block_hash"] },
-      { groupName: "Record history", columns: ["id", "confirmed_at", "reverted_at", "created_at", "updated_at"] },
+      { groupName: "Transaction", columns: ["blockchain_id", "tx_hash", "state", "sender_address", "recipient_address", "fee", "confirmed_at", "reverted_at"] },
+      { groupName: "Confirmation", columns: ["current_confirmation_count", "confirmation_mode", "scanner_stale", "scanner_lag", "inclusion_position", "inclusion_block_hash", "processed_position", "required_position", "effective_policy_id", "effective_policy_version", "confirmation_calculated_at"] },
+      { groupName: "Identifiers", columns: ["id", "raw_fee", "created_at", "updated_at"] },
     ],
   },
   columns: [
@@ -42,20 +44,21 @@ export default {
     },
     {
       name: "blockchain_id",
-      label: "Blockchain",
+      label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
     },
     {
       name: "tx_hash",
-      label: "Transaction Hash",
+      label: "Transaction",
       type: AdminForthDataTypes.STRING,
     },
     {
       name: "state",
-      label: "Confirmation state",
+      label: "Status",
       type: AdminForthDataTypes.STRING,
-      components: { show: "@@/TransactionState.vue" },
+      enum: TRANSACTION_STATES.map((value) => ({ value, label: transactionStateBadge(value).label })),
+      components: { list: "@@/TransactionState.vue", show: "@@/TransactionState.vue" },
     },
     {
       name: "current_confirmation_count",
@@ -65,27 +68,19 @@ export default {
         list: "@@/ConfirmationProgress.vue",
         show: "@@/ConfirmationProgress.vue",
       },
+      showIn: { show: true, list: true, filter: false },
     },
     {
       name: "confirmation_mode",
-      label: "Confirmation mode",
+      label: "Mode",
       type: AdminForthDataTypes.STRING,
+      showIn: showOnly,
     },
-    hiddenExactColumn("required_confirmation_count", "Required Confirmations"),
-    hiddenExactColumn("remaining_confirmation_count", "Remaining Confirmations"),
-    hiddenExactColumn("progress_percent", "Progress (%)"),
-    {
-      name: "current_phase",
-      label: "Current Phase",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
-    },
-    {
-      name: "target_phase",
-      label: "Target Phase",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
-    },
+    rowOnly("required_confirmation_count"),
+    rowOnly("remaining_confirmation_count"),
+    rowOnly("progress_percent"),
+    rowOnly("current_phase"),
+    rowOnly("target_phase"),
     {
       // STRING, not BOOLEAN, for the same reason as chain_sync_checkpoints.ts: true is the bad answer here.
       name: "scanner_stale",
@@ -97,77 +92,43 @@ export default {
       ],
       showIn: { show: true, list: false, filter: true },
     },
-    hiddenExactColumn("scanner_lag", "Scanner Lag"),
+    { name: "scanner_lag", label: "Scanner lag", type: AdminForthDataTypes.STRING, showIn: showOnly },
     {
       name: "confirmation_calculated_at",
-      label: "Last confirmation check",
+      label: "Last check",
       type: AdminForthDataTypes.DATETIME,
+      showIn: { show: true, list: true, filter: false },
     },
-    {
-      name: "effective_policy_id",
-      label: "Confirmation policy ID",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
-    },
-    hiddenExactColumn("effective_policy_version", "Policy Version"),
-    hiddenExactColumn("inclusion_position", "Inclusion Position"),
-    hiddenExactColumn("processed_position", "Processed Position"),
-    hiddenExactColumn("required_position", "Required Position"),
-    {
-      name: "inclusion_block_hash",
-      label: "Inclusion Block Hash",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
-    },
+    { name: "effective_policy_id", label: "Policy ID", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "effective_policy_version", label: "Policy version", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "inclusion_position", label: "Block", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "inclusion_block_hash", label: "Block hash", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "processed_position", label: "Processed up to", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "required_position", label: "Confirms at block", type: AdminForthDataTypes.STRING, showIn: showOnly },
     {
       name: "sender_address",
-      label: "Sender",
+      label: "From",
       type: AdminForthDataTypes.STRING,
       components: { show: "@@/TransactionParty.vue" },
-      ...sensitiveColumn("chain_transactions", "sender_address", { list: false }),
+      ...sensitiveColumn("chain_transactions", "sender_address", { list: false, filter: false }),
     },
     {
       name: "recipient_address",
-      label: "Recipient",
+      label: "To",
       type: AdminForthDataTypes.STRING,
       components: { show: "@@/TransactionParty.vue" },
-      ...sensitiveColumn("chain_transactions", "recipient_address", { list: false }),
+      ...sensitiveColumn("chain_transactions", "recipient_address", { list: false, filter: false }),
     },
-    {
-      name: "fee",
-      label: "Network fee",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
-    },
-    {
-      name: "raw_fee",
-      label: "Raw Fee",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false },
-    },
+    { name: "fee", label: "Network fee", type: AdminForthDataTypes.STRING, showIn: showOnly },
+    { name: "raw_fee", label: "Raw fee", type: AdminForthDataTypes.STRING, showIn: showOnly },
     {
       name: "confirmed_at",
-      label: "Confirmed At",
+      label: "Confirmed",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false },
+      showIn: { show: true, list: false, filter: true },
     },
-    {
-      name: "reverted_at",
-      label: "Reverted At",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false },
-    },
-    {
-      name: "created_at",
-      label: "Created At",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false },
-    },
-    {
-      name: "updated_at",
-      label: "Updated At",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false },
-    },
+    { name: "reverted_at", label: "Reverted", type: AdminForthDataTypes.DATETIME, showIn: showOnly },
+    { name: "created_at", label: "Created", type: AdminForthDataTypes.DATETIME, showIn: showOnly },
+    { name: "updated_at", label: "Updated", type: AdminForthDataTypes.DATETIME, showIn: showOnly },
   ],
 } as AdminForthResourceInput;

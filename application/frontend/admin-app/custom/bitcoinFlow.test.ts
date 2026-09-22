@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feeSatoshis, flowPreview, formatSatoshis, totalSatoshis, opReturnText } from './bitcoinFlow.js';
+import { feeSatoshis, flowPreview, formatSatoshis, totalSatoshis, opReturnText, showsFlowPanel } from './bitcoinFlow.js';
 
 const entries = (...values: (string | null)[]) => values.map((value_sats, index) => ({ index, value_sats }));
 
@@ -40,4 +40,14 @@ test('OP_RETURN displays valid pushed text, leaving binary and malformed scripts
   assert.equal(opReturnText('6a0248690320e282'), null, 'invalid UTF-8 must not be invented as replacement text');
   assert.equal(opReturnText('6a02486902c2a3'), 'Hi £');
   for (const hex of ['6a', '6a6', '6a4d01', '6a05ff', '6a0100', '6a51', '5120', '6a01ff']) assert.equal(opReturnText(hex), null);
+});
+
+test('the panel is absent where evidence can never exist, and waits for the answer only on Bitcoin', () => {
+  assert.equal(showsFlowPanel({ supported: true, retryable: false }, false, true), false, 'mainnet answers once and for all');
+  assert.equal(showsFlowPanel({ supported: false, retryable: false }, false, true), false);
+  assert.equal(showsFlowPanel({ supported: true }, false, false), true, 'a node that answered unavailable can be retried');
+  assert.equal(showsFlowPanel({ supported: true, retryable: true }, false, false), true);
+  assert.equal(showsFlowPanel(null, true, true), true);
+  assert.equal(showsFlowPanel(null, true, false), false, 'another chain shows nothing while it loads');
+  assert.equal(showsFlowPanel(null, false, true), false);
 });
